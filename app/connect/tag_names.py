@@ -168,6 +168,30 @@ def _apply(anki, changes, on):
             anki.tag(list(notes[i:i + CHUNK]), " ".join(tags), on=on)
 
 
+def _still_wanted(anki, rec):
+    """A resumed plan (state `writing`) -> the same, less each planned sentence tag on a note that has had another put
+    on since (an in-place swap between the kill and this run: its tag names where the sentence is from now). One
+    `notesInfo` of those notes, in chunks; only on a resume."""
+    sentence = _FOLDED[runfile.SENTENCE_PREFIX]
+    planned = {t: ids for t, ids in (rec.get("add") or {}).items() if _fold(t).startswith(sentence)}
+    if not planned:
+        return rec
+    ids = sorted({n for notes in planned.values() for n in notes})
+    now = {}
+    for i in range(0, len(ids), CHUNK):
+        for n in anki.notes(ids[i:i + CHUNK]) or ():
+            if isinstance(n, dict) and n.get("noteId"):
+                now[int(n["noteId"])] = {f for f in map(_fold, n.get("tags") or ()) if f.startswith(sentence)}
+    add = dict(rec["add"])
+    for tag, notes in planned.items():
+        keep = [n for n in notes if not (now.get(int(n), set()) - {_fold(tag)})]
+        if keep:
+            add[tag] = keep
+        else:
+            del add[tag]
+    return dict(rec, add=add)
+
+
 def run(anki, ledger, open_store):
     """The rename, once (see the module) -> the record's counts {"notes", "added", "removed"}, or None when there was
     nothing to do now (done or undone before; you're reviewing — tried at the next run). Raises the writer's Busy and
@@ -191,6 +215,9 @@ def run(anki, ledger, open_store):
             _write(ledger, rec)                     # before Anki: a kill after is finished by the next run
         elif rec.get("state") != WRITING:
             return None
+        else:                                       # resumed after a kill: what changed since is the card's own
+            rec = _still_wanted(anki, rec)
+            _write(ledger, rec)
         _apply(anki, rec.get("add") or {}, True)    # the new names on first: a kill midway leaves both, never none
         _apply(anki, rec.get("remove") or {}, False)
         rec = dict(rec, state=DONE)

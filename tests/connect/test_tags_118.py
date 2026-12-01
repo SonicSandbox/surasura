@@ -292,6 +292,29 @@ def test_a_kill_midway_leaves_both_names_and_the_next_run_finishes_the_recorded_
     assert anki.tags[102] == ["Surasura::from::Later"], "the plan recorded first is the one finished"
 
 
+def test_a_swap_between_a_kill_and_the_resume_keeps_its_sentence_tag_and_never_gets_a_second(ledger, stores):
+    """TAGS-118 review (state, refuted REAL): killed before its writes, then an in-place swap puts episode 4's sentence
+    tag on note 100 (first made from episode 1); the resumed plan leaves its planned sentence tag off that note (the
+    swap's names where the sentence is from now) and still finishes the rest — first-met on, from off; note 101 (made
+    from episode 4) gets its planned one."""
+    _made(ledger, "ja", 3, 100)
+    _made(ledger, "ja", 8, 101)
+    slug = runfile.show_slug(BOCCHI)
+    anki = FakeAnki({100: [f"Surasura::from::{slug}"], 101: [f"Surasura::from::{slug}"]})
+    anki.fail_after = 0
+    with pytest.raises(ConnectionError):
+        tag_names.run(anki, ledger, stores)
+    swapped = f"Surasura::sentence::{slug}::s01e04"
+    anki.tags[100].append(swapped)
+    anki.fail_after = None
+    tag_names.run(anki, ledger, stores)
+    sentences = {n: [t for t in anki.tags[n] if t.startswith(runfile.SENTENCE_PREFIX)] for n in (100, 101)}
+    assert sentences == {100: [swapped], 101: [swapped]}, "101 is episode 4's too: its planned tag goes on"
+    assert f"Surasura::first-met::{slug}::s01e01" in anki.tags[100] and tag_names.done(ledger)
+    assert not any(t.startswith("Surasura::from::") for n in (100, 101) for t in anki.tags[n])
+    assert tag_names.undo(anki, ledger) and swapped in anki.tags[100], "the Undo never takes off the swap's tag"
+
+
 def test_while_you_review_nothing_is_read_or_written(ledger, stores):
     anki = FakeAnki({100: ["Surasura::from::Bocchi"]})
     anki.review = True

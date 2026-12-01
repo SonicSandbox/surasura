@@ -963,14 +963,13 @@ function hl(text, w) {
   return esc(text);
 }
 const PLAYABLE = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;
-function lineHtml(id, w, k, p, sel, meet) {         // line k of the word's, shown p-th; `meet`: the first-meeting one
+function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one; `pick`: Surasura's pick
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
-  const ck = cardLine(w), pick = ck < 0 && k === 0 && (w[6] & 8);
-  const tags = [k === ck ? "On your card" : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
+  const tags = [k === cardLine(w) ? "On your card" : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
@@ -1031,7 +1030,10 @@ function linesPart(id, w, list) {
   const { ks, meet, hid } = shownLines(id, w), left = w[9].length - ks.length - (hid ? 1 : 0);
   let h = "";
   const sel = !list ? S.line : CHOSEN.has(id) ? Math.min(CHOSEN.get(id), ks.length - 1) : -1;   // List: only a line chosen on its card
-  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet); });
+  // a carded word none of whose shown lines is its card's (none matched, or Sentences per word stops before it): the
+  // first shown is Surasura's pick, as the lines' ? says
+  const pk = (w[6] & 8) && !ks.includes(cardLine(w)) ? ks[0] : -1;
+  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
   return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}</div>`;
 }

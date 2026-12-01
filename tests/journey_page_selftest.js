@@ -1027,13 +1027,16 @@
         const st = $("#stage"); st.scrollTop = 0; J.listScrolled(); await settle();
         const ids = J.seq(L.i), id = ids[L.k], w = J.wordNow(id), card = () => $(`#stage .lc[data-k="${L.k}"]`);
         ok("List: the top card is the word before any press", J.S.wi === 0, J.S.wi);
+        // a line chosen earlier on another word (another group, a word view: each word keeps its own) stays as it was
+        const others = () => $$("#stage .lc .ln.sel").filter((el) => el.closest(".lc") !== card()).map((el) => el.closest(".lc").dataset.k + ":" + el.dataset.li).join(" ");
+        const before = others();
         card().querySelectorAll(".lines > .ln")[1].querySelector(".tx").click(); await settle();
-        const sels = $$("#stage .lc .ln.sel");
-        ok("List: a click on a card's second line chooses that line, on that card only", J.S.wi === L.k && sels.length === 1 && sels[0].closest(".lc") === card() && sels[0].dataset.li === "1", JSON.stringify([J.S.wi, sels.length, sels[0] && sels[0].closest(".lc").dataset.k]));
+        const sels = card().querySelectorAll(".ln.sel");
+        ok("List: a click on a card's second line chooses that line, on that card only", J.S.wi === L.k && sels.length === 1 && sels[0].dataset.li === "1" && others() === before, JSON.stringify([J.S.wi, sels.length, before, others()]));
         ok("List: the card pressed is the current card", card().classList.contains("cur") && $$("#stage .lc.cur").length === 1);
         key("ArrowRight"); await settle();
-        const sels2 = $$("#stage .lc .ln.sel"), n = J.shownLines(id, w).ks.length;
-        ok("List: → moves the chosen line on that card only, never the same place on every card", sels2.length === 1 && sels2[0].closest(".lc") === card() && sels2[0].dataset.li === String(Math.min(2, n - 1)), sels2.length);
+        const sels2 = card().querySelectorAll(".ln.sel"), n = J.shownLines(id, w).ks.length;
+        ok("List: → moves the chosen line on that card only, never the same place on every card", sels2.length === 1 && sels2[0].dataset.li === String(Math.min(2, n - 1)) && others() === before, JSON.stringify([sels2.length, before, others()]));
         key("ArrowLeft"); await settle();
         const pickB = card().querySelector('[data-act="pick"]');
         if (pickB) {
@@ -1062,7 +1065,7 @@
           const un = $(".flagp [data-unflag]"); if (un) { un.click(); await settle(); }
         }
         st.scrollTop = 0; J.listScrolled(); await settle();
-        ok("List: scrolled back, the top card is the word again, the chosen line stays on its own card", J.S.wi === 0 && !!card().querySelector(".ln.sel") && $$("#stage .lc .ln.sel").length === 1);
+        ok("List: scrolled back, the top card is the word again, the chosen line stays on its own card", J.S.wi === 0 && card().querySelectorAll(".ln.sel").length === 1 && others() === before, JSON.stringify([J.S.wi, before, others()]));
         J.toggleList(); await settle();
       }
       // the chosen item, marked apart from hover: the accent bar, which no hover draws (the hover rules are read below)
@@ -1100,6 +1103,13 @@
       const tagOf = (li) => { const el = $(`#stage .lines > .ln[data-li="${li}"] .oc`); return el ? el.textContent : ""; };
       const tags = () => $$("#stage .lines > .ln .oc").map((el) => el.textContent).join(" | ");
       if (kinds.second) { await goWord(kinds.second.i, kinds.second.wi); ok("#808: the card holds the second line: it says On your card, the first says nothing of the card", /On your card/.test(tagOf(1)) && !/On your card|Surasura's pick/.test(tagOf(0)), tags()); }
+      if (kinds.second) {             // Sentences per word stops before the card's line: none shown is the card's
+        const was = J.SET.sentences;
+        J.setSetting("sentences", 1); await settle();
+        ok("#808: the card's line not shown (Sentences per word 1): the first says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags());
+        J.setSetting("sentences", was); await settle();
+        ok("#808: shown again, the card's line says On your card again", /On your card/.test(tagOf(1)) && !/Surasura's pick/.test(tags()), tags());
+      }
       if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("#808: the card holds the first line: On your card there, once", /On your card/.test(tagOf(0)) && (tags().match(/On your card/g) || []).length === 1, tags()); }
       if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("#808: a card none of whose lines is here: the first line says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags()); }
       if (kinds.none) { await goWord(kinds.none.i, kinds.none.wi); ok("#808: a word with no card: neither", !/On your card|Surasura's pick/.test(tags()), tags()); }

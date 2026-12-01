@@ -240,14 +240,16 @@ def in_anki(row, keys, owners, language):
 
 
 def card_sentences(saved, language, script=None):
-    """{a waiting card's key: [its sentence]} (#808): each new card's line as the known-words sync kept it in the
-    backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), under the card's own keys (its word and
-    its kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys.
-    `saved`: the backlog the render read once. {} with none."""
+    """{a waiting card's key: {its sentence, as Swap compares lines}} (#808): each new card's line as the known-words
+    sync kept it in the backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), normalised once
+    (`connect.sentences.norm_line`: markup, sound tags, punctuation out), under the card's own keys (its word and its
+    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys. One pass
+    over the cards; a sentence two cards share is kept once. `saved`: the backlog the render read once. {} with none."""
     notes = saved.get("notes") if isinstance(saved, dict) else None
     out = {}
     if not isinstance(notes, dict):
         return out
+    from app.connect.sentences import norm_line
     to_script = None
     if language == "zh" and script and script != "asis":
         from app.zh_script import convert
@@ -256,11 +258,12 @@ def card_sentences(saved, language, script=None):
         line = (entry.get("line") or entry.get("sentence")) if isinstance(entry, dict) else None
         if not isinstance(line, str) or not line.strip():
             continue
-        if to_script:
-            line = to_script(line)
+        line = norm_line(to_script(line) if to_script else line)
+        if len(line) < 2:                       # no line Swap would match
+            continue
         for key in entry.get("keys") or ():
             if key:
-                out.setdefault(to_script(str(key)) if to_script else str(key), []).append(line)
+                out.setdefault(to_script(str(key)) if to_script else str(key), set()).add(line)
     return out
 
 
@@ -268,19 +271,21 @@ def card_line(row, lines, cards, language):
     """#808: the number of the row's line its waiting card holds (`cards`: `card_sentences`), the first of `lines`
     ((text, …) in the page's order) that is the card's sentence by Swap's own rule (`connect.sentences.same_line`:
     the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
-    is the row's by its own spellings (word, orth, forms; Japanese their kana fold), as `in_anki` reads them."""
-    held = []
+    is the row's by its own spellings (word, orth, forms; Japanese their kana fold), as `in_anki` reads them. Each
+    spelling looked up once, each sentence held once, each line normalised once (`same_normed`)."""
+    spellings = set()
     for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
         key = _text(raw).strip()
-        if not key:
-            continue
-        for spelling in ((key, _fold(key)) if language == "ja" else (key,)):
-            held += cards.get(spelling, ())
+        if key:
+            spellings.update((key, _fold(key)) if language == "ja" else (key,))
+    held = set()
+    for spelling in spellings:
+        held |= cards.get(spelling, set())
     if not held:
         return None
-    from app.connect.sentences import same_line
+    from app.connect.sentences import norm_line, same_normed
     for k, line in enumerate(lines):
-        if same_line(line[0], held):
+        if same_normed(norm_line(line[0]), held):
             return k
     return None
 

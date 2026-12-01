@@ -96,7 +96,7 @@ def test_a_chinese_card_in_traditional_finds_its_line_in_a_simplified_list():
     # the report's script (zh_script "s"): the card's key and its sentence read in it, as the keys already are
     saved = {"notes": {"1": {"word": "頻道", "keys": ["頻道"], "line": "大家好，歡迎回到我的頻道。"}}}
     cards = jr.card_sentences(saved, "zh", "s")
-    assert cards == {"频道": ["大家好，欢迎回到我的频道。"]}
+    assert cards == {"频道": {"大家好欢迎回到我的频道"}}             # normalised once, as Swap compares lines
     rows = [_row("zh", "频道", "", ["今天我们要去台北的夜市吃东西。", "大家好，欢迎回到我的频道。"])]
     out = jr.build("zh", rows, [], settings={}, backlog=["频道"], cards=cards, pitch=_NoPitch())
     assert _words(out)["频道"][10] == 1
@@ -108,7 +108,10 @@ def test_card_sentences_take_the_line_then_the_kana_sentence_and_skip_empty_or_b
                        "3": {"word": "準備", "keys": ["準備"], "line": "   "},
                        "4": {"word": "冒険", "keys": ["冒険"]},
                        "5": "not an entry"}}
-    assert jr.card_sentences(saved, "ja") == {"授業": ["二時間目の授業、ちゃんと聞いてた？"], "まく": ["水を<b>まく</b>"]}
+    # normalised once, as Swap compares lines (markup and punctuation out); each card's sentence a key holds kept once
+    assert jr.card_sentences(saved, "ja") == {"授業": {"二時間目の授業ちゃんと聞いてた"}, "まく": {"水をまく"}}
+    twice = {"notes": {"1": {"keys": ["授業", "授業"], "line": "授業だ。"}, "2": {"keys": ["授業"], "line": "授業だ！"}}}
+    assert jr.card_sentences(twice, "ja") == {"授業": {"授業だ"}}
     assert jr.card_sentences({}, "ja") == {} and jr.card_sentences({"notes": []}, "ja") == {}
     assert jr.card_line({"Word": "授業"}, [("授業",)], {}, "ja") is None
 

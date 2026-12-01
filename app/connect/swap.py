@@ -212,6 +212,44 @@ def _parse_line_id(text):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+# BOOK-PLAY ⇄ (3.0.22): a book's line is its part's item and its text — a time names no line in a book whose audiobook
+# is split in files (each file's times start at 0) —, so its ask carries `b<item>` as its line id and the text as its
+# line (`make_card`'s `line`); Swap's look finds it again by both (`book_line`), and Connect's job on the part makes its
+# card with the narrator's clip as every lined-up book's card (`lineup.split`).
+BOOK_UNLINED, BOOK_UNSAID = "book unlined", "book unsaid"
+
+
+def book_line_id(item_id):
+    return f"b{int(item_id)}"
+
+
+def _parse_book_id(text):
+    m = re.fullmatch(r"b(\d+)", str(text or ""))
+    return int(m.group(1)) if m else None
+
+
+def book_line(steps, language, item_id, text):
+    """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, text) when the item
+    is a part of a book (or a text: `library.waits_for` "books") whose paired audiobook's line-up is usable now and says
+    the line (`lineup.reach` / `said`, Kyou-PB's own gate: the line-up's cues read once a process, by their files'
+    stamps); BOOK_UNLINED when no audiobook is paired with its book or its line-up isn't usable now; BOOK_UNSAID when
+    the line-up doesn't say that line; None when the item isn't a book's (a subtitle's line: its time finds it) or is
+    gone. One store read (the item, then the audiobook records: `library.paired_parts`); a busy store raises
+    `runner.Wait`, as the line's every store read does."""
+    from app.connect import library, lineup
+    with steps._open(language) as store:
+        item = store.item(item_id)
+        if item is None or library.waits_for(item) != "books":
+            return None
+        part = library.paired_parts(store).get(item_id)
+    if part is None:
+        return BOOK_UNLINED
+    found = lineup.reach(part[2])
+    if not isinstance(found, lineup.Reach):
+        return BOOK_UNLINED
+    return (item_id, text) if lineup.said(found, text) else BOOK_UNSAID
+
+
 # --------------------------------------------------------------------------- #
 # Known · Ignored
 # --------------------------------------------------------------------------- #
@@ -236,13 +274,14 @@ def word_state(language, word, reading=None):
 # The one maker
 # --------------------------------------------------------------------------- #
 def make_card(language, word, reading=None, old_note=None, old_card=None, line_id=None, by=BY_SWAP, ref=None,
-              ledger=None, wake=True, state_of=None):
+              ledger=None, wake=True, state_of=None, line=None):
     """**A new card for this word from another line** — the one function the swap queue (`look`) and Kyou-DW's *Bad
     card* call. `old_note` / `old_card`: the card it replaces (its line is never used; a deleted one's line too, from
     Connect's record); `line_id`: the line the learner picked (`line_id()`'s form), else Swap picks; `ref`: the swap
     queue's entry id (one ask an entry). Records the ask and wakes Connect (`wake`) -> {"id", "state", "why"}:
     `asked` (Connect makes it at its next look), `dropped` with why "known" / "ignored" (nothing asked; a queue entry
-    dropped with that why), or the ask already recorded for `ref` (`new` False). `state_of`: `states`' tester."""
+    dropped with that why), or the ask already recorded for `ref` (`new` False). `state_of`: `states`' tester.
+    `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both)."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -262,9 +301,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
         with ledger.transaction():
             cur = ledger.conn.execute(
                 "INSERT INTO swaps (language, word, reading, old_note, old_card, line_id, ref, by, state, why, at, "
-                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "updated_at, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (language, str(word), str(reading or ""), _int(old_note), _int(old_card), line_id,
-                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now))
+                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line))
             swap_id = cur.lastrowid
     finally:
         if own:
@@ -348,9 +387,20 @@ def _chosen(language, keys, avoid, files, bad, reachable):
     return None
 
 
-def _resolve_line_id(steps, language, text, word=None):
+def _resolve_line_id(steps, language, text, word=None, line=None):
     """The learner's picked line -> (item id, its text), or None when it no longer exists (the item gone, its subtitle
-    gone or re-timed past it). `word`: the word it was picked for (`line_cue`)."""
+    gone or re-timed past it; a book's line its audiobook's line-up no longer says). `word`: the word it was picked
+    for (`line_cue`); `line`: a book's line's text (its id `b<item>`: `book_line`)."""
+    book = _parse_book_id(text)
+    if book is not None:
+        if not line:
+            return None
+        try:
+            got = book_line(steps, language, book, line)
+        except Exception:
+            log.info("Swap: a picked book line couldn't be read", exc_info=True)
+            return None
+        return got if isinstance(got, tuple) else None
     got = line_cue(steps, language, text, word)
     return (got[0], got[1].text) if got else None
 
@@ -615,7 +665,7 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     if avoid is None:
         return                              # an old card's sentence can't be read now: the next look
     tried = json.loads(row["tried"]) if row.get("tried") else []
-    picked = _resolve_line_id(steps, language, row["line_id"], row["word"]) if row.get("line_id") else None
+    picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line"))         if row.get("line_id") else None
     if picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
         picked = None                       # never the old card's line, even picked
     if picked is None:

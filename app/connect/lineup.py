@@ -524,7 +524,9 @@ Reach = namedtuple("Reach", "lines said heads")
 _REACH = {}             # key -> (its state's files and their stamps, its Reach): a book's cues read once while unchanged
 
 
-def _stamps(paths):
+def stamps(paths):
+    """Each path's (path, size, mtime ns) — (path, None, None) for one not there —: a line-up's files as they stand, the
+    one stamp `reach`'s memo and the journey's book lines (`play.book_lines`) compare."""
     out = []
     for p in paths:
         try:
@@ -548,7 +550,7 @@ def reach(audiobook):
         return got
     key, state = got
     held = [f for f in state.get("files") or () if isinstance(f, dict)]
-    stamp = (repr(held), _stamps([str(f.get(k) or "") for f in held for k in ("audio_file", "subtitle_file")]))
+    stamp = (repr(held), stamps([str(f.get(k) or "") for f in held for k in ("audio_file", "subtitle_file")]))
     kept = _REACH.get(key)
     if kept is None or kept[0] != stamp:
         texts = [c.text for c in cues(state) if c.text]

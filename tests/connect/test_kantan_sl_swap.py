@@ -923,7 +923,8 @@ def test_a_picked_line_that_is_the_old_cards_own_is_never_the_line(ledger, monke
     anki = _sentence_card(Anki(), 900, word, old)
     _queued(lang, word, line_id="3:1000")
     asked = []                              # the word the line is found by (two lines at one start: E-JOURNEY)
-    monkeypatch.setattr(swap, "_resolve_line_id", lambda steps, l, text, word=None: asked.append(word) or (3, old))
+    monkeypatch.setattr(swap, "_resolve_line_id", lambda steps, l, text, word=None, line=None:
+                        asked.append(word) or (3, old))
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, other))
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     row = swap._rows(ledger, "1 = 1")[0]

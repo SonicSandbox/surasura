@@ -1342,8 +1342,9 @@ const player = $("player");
 let playEnd = null;
 player.addEventListener("timeupdate", () => { if (playEnd != null && player.currentTime >= playEnd) { player.pause(); playEnd = null; } });
 function mediaUrl(p) {                                  // "<dir index>/<path in it>" → its file: URL, or null
-  const [dir, ...rest] = p.split("/"), file = rest.join("/");
-  return PLAYABLE.test(file) && HEAD.dirs[Number(dir)] ? HEAD.dirs[Number(dir)] + file.split("/").map(encodeURIComponent).join("/") : null;
+  const [dir, ...rest] = p.split("/"), file = rest.join("/"), base = HEAD.dirs[Number(dir)];
+  // the render writes each folder's URI with no "/" at its end (`_line_media`, as the old page reads it): one goes between
+  return PLAYABLE.test(file) && base ? base.replace(/\/+$/, "") + "/" + file.split("/").map(encodeURIComponent).join("/") : null;
 }
 /* A line the browser can't play (an .mkv) is cut by Surasura on the press (clip/cut, J-CLIP: ~2 s the first time,
    at once once kept): the press shows it is working on its own button at once — nothing else is redrawn — and the

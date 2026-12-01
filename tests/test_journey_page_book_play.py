@@ -1,0 +1,156 @@
+"""The whole flow of ▶ and ⇄ on a book's line, the way a learner walks it (BOOK-PLAY, 3.0.22; #806).
+
+The journey page rendered as the window renders it (`journey_render.render` + `write_page` with the app's own template)
+for a book whose audiobook (three chapter MP3s) is paired and lined up, opened in headless Edge with the window's real
+door in its address (`#door=<port>.<token>`, as Surasura opens it): the learner goes to a word, presses the line's ▶,
+then its ⇄ (*Add now*: no card yet). Each step is the page's own code — `playLine`, `pickLine`, `doorCall` — over real
+HTTP to the real door, store, ledger and line-up; nothing called directly.
+
+What it holds still:
+  - ▶ on a line the second chapter says loads that chapter's own file and starts at the line's cue (#806: a split
+    audiobook plays each line from its own file);
+  - ⇄ on it asks Connect for that very line (the ledger's ask: `b<item>` + the line's text) and the toast says so;
+  - ⇄ on a line the audiobook never says shows the plain refusal, and no ▶ is offered on it.
+What a wrong answer costs: a ▶ that plays another chapter's words, a ⇄ that says *no time in its file* on a book the
+learner has the audiobook of, or a card asked from a line they didn't press. Page-level tests each passed while a
+whole flow broke before (the 3.0.20 cut's C14), so this one drives it end to end. Skips where Edge isn't installed.
+"""
+import json
+import os
+import sys
+
+import pytest
+
+from app import door
+from app import journey_render as jr
+from app import static_html_generator as gen
+from app.connect import door_routes, lineup, swap
+from app.services import journey_door
+from tests import cli_helpers as h
+from tests.connect.test_kantan_sl_swap import _lists, ledger  # noqa: F401  (`ledger`: the fixture)
+from tests.test_journey_render_book_play import _book, _cue, _render
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from journey_page_edge import find_edge  # noqa: E402
+
+needs_edge = pytest.mark.skipif(not find_edge(), reason="Edge isn't installed")
+
+# Go to the word whose line is `target` -> {id, k (its line), p (its place among the lines shown)}, or null
+_GO = r"""(async (target) => {
+  const J = window.__J, pg = J.page;
+  for (let i = 0; i < pg.count(); i++) {
+    await J.loadEp(i);
+    const s = J.seq(i) || [];
+    for (let wi = 0; wi < s.length; wi++) {
+      const id = s[wi], w = J.wordNow(id);
+      if (!w) continue;
+      const k = w[9].findIndex((ln) => ln[0] === target);
+      if (k < 0) continue;
+      J.go(i, wi);
+      const p = J.shownLines(id, w).ks.indexOf(k);
+      J.selLine(p);
+      return { id, k, p, word: w[0] };
+    }
+  }
+  return null;
+})(%s)"""
+
+# The line's ▶ as drawn: true shown, false hidden (.none), null none — then pressed when `press`
+_PLAY = r"""((p, press) => {
+  const b = document.querySelector(`#stage .ln[data-li="${p}"] button.pl[data-play]`);
+  if (!b) return null;
+  const shown = !b.classList.contains("none");
+  if (press && shown) b.click();
+  return shown;
+})(%d, %s)"""
+
+_PLAYER = r"""(() => { const a = document.getElementById("player"); return { src: a.src, at: a.currentTime }; })()"""
+
+# ⇄ pressed (the actions' button, as a click) -> the toast it ends with
+_PICK = r"""(async () => {
+  const t = document.getElementById("toast");
+  t.classList.add("hide"); t.textContent = "";
+  const b = document.querySelector('[data-act="pick"]');
+  if (!b) return null;
+  b.click();
+  for (let n = 0; n < 300; n++) {
+    if (!t.classList.contains("hide") && t.textContent) return t.textContent;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return "(no toast)";
+})()"""
+
+
+def _learners_edge():
+    """The harness's headless Edge, started as a learner's browser is: without `--allow-file-access-from-files`
+    (with it a file page's fetch carries an Origin other than `null`, which the door refuses, as it must)."""
+    import subprocess
+    import journey_page_edge as jpe
+
+    class Edge(jpe.Edge):
+        def _launch(self, width, height, scale):
+            self.proc = subprocess.Popen(
+                [self.path, "--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + self.profile,
+                 f"--window-size={width},{height}", "--no-first-run", "--disable-extensions",
+                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                 "--autoplay-policy=no-user-gesture-required", "about:blank"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return Edge()
+
+
+@pytest.fixture
+def opened(tmp_path):
+    """The window's door with the registry's routes, as `start_door` opens it."""
+    d = door.start(journey_door.routes(journey_door.App()), str(tmp_path / "door"))
+    try:
+        yield d
+    finally:
+        d.stop()
+
+
+@needs_edge
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it(tmp_path, ledger, language, opened):
+    # why: #806's whole flow — the page as the window writes it, the presses a learner makes, the door's answers
+    book = _book(language, tmp_path)
+    h.write_settings(target_language=language, connect_enabled=True)
+    _lists(language)
+    said, unsaid = book["lines"][5], book["lines"][7]          # chapter 2's line · a line no chapter says
+    out = _render(tmp_path, language, book, [said, unsaid], store_facts=True)
+    page = str(tmp_path / "journey.html")
+    jr.write_page(out, gen.journey_template(), page)
+    url = "file:///" + page.replace("\\", "/") + f"#door={opened.port}.{opened.token}"
+    with _learners_edge() as e:
+        assert e.open(url), e.errors()
+        assert e.open_wait("window.__J.D.state === 'on' && (window.__J.D.routes || []).includes('card/make')"), \
+            e.evaluate("JSON.stringify(window.__J.D)")
+        at = e.evaluate(_GO % json.dumps(said, ensure_ascii=False))
+        assert at, "the page shows the book's line"
+        assert e.evaluate(_PLAY % (at["p"], "true")) is True, "a ▶ on the lined-up line"
+        assert e.open_wait("document.getElementById('player').src !== ''"), "▶ loaded a file"
+        played = e.evaluate(_PLAYER)
+        toast = e.evaluate(_PICK)
+        gone = e.evaluate(_GO % json.dumps(unsaid, ensure_ascii=False))
+        no_play = e.evaluate(_PLAY % (gone["p"], "false"))
+        refused = e.evaluate(_PICK)
+        errs = e.errors()
+    assert not errs, errs
+    chapter = gen.pathlib.Path(book["files"][1]).as_uri()
+    assert played["src"] == chapter, (played, chapter)
+    start, _end = _cue(book["srts"][1], said)
+    assert abs(played["at"] - start) < 0.01, (played, start)
+    assert toast.startswith("Asked: Connect makes ") and at["word"] in toast, toast
+    [row] = swap._rows(ledger, "1 = 1")
+    assert (row["word"], row["line_id"], row["line"], row["state"]) == (at["word"], swap.book_line_id(
+        jr_item(language, book)), said, swap.ASKED)
+    assert no_play is False, "no ▶ on a line the audiobook never says"
+    assert refused == door_routes.NOT_SAID, refused
+    assert len(swap._rows(ledger, "1 = 1")) == 1, "the refused press asked nothing"
+    assert lineup.read(book["key"])["status"] == lineup.DONE, "nothing in the line-up changed"
+
+
+def jr_item(language, book):
+    """The book part's item id in the store (the line's `b<item>`)."""
+    from tests import connect_helpers as c
+    with c.store(language) as s:
+        return next(i for i in s.ids("now") if s.item(i)["rel_path"] == book["rel"])

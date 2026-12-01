@@ -61,8 +61,9 @@ def _book(language, tmp_path, lined=True):
     return {"rel": rel, "lines": lines, "files": files, "srts": srts, "key": key, "rec": rec}
 
 
-def _render(tmp_path, language, book, shown, settings=None):
-    """The journey's render of one word a line of `shown` (each said in the book's first part)."""
+def _render(tmp_path, language, book, shown, settings=None, store_facts=False):
+    """The journey's render of one word a line of `shown` (each said in the book's first part). `store_facts`: the
+    store's own facts, read as the window's render reads them (the part's item on its source row), else a stand-in's."""
     results = tmp_path / "results"
     results.mkdir(parents=True, exist_ok=True)
     rel = book["rel"]
@@ -75,7 +76,8 @@ def _render(tmp_path, language, book, shown, settings=None):
              "Context 1": line, "Src 1": rel} for n, (word, line) in enumerate(zip(words, shown), 1)]
     stats = [{"File": rel.rsplit("/", 1)[-1]}]
     with patch.object(gen, "RESULTS_DIR", str(results)), patch.object(gen, "_load_source_map", lambda: source_map):
-        return jr.render(language, rows, stats=stats, settings=settings or {}, facts=_facts({}), stamp="s")
+        return jr.render(language, rows, stats=stats, settings=settings or {}, facts=None if store_facts else _facts({}),
+                         stamp="s")
 
 
 def _lines_of(out):

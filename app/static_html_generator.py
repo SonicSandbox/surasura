@@ -666,6 +666,8 @@ from app.services.play import PLAYABLE  # noqa: E402
 LINE_MEDIA_MEMO = "line_media.json"     # results/: `play.files`' answers kept between renders (the anchor memo's twin)
 LINE_TIMES_MEMO = "line_times.json"     # results/: a playable line's times with the badge off (`AnchorFinder.times`)
 TIMED_TYPES = ("subtitle", "audio")     # a source with timed lines: a subtitle; an audiobook's transcript (its item's)
+BOOK_TYPES = ("epub", "text")           # BOOK-PLAY: a book's part, timed only by its audiobook's line-up (`_book_media`)
+BOOK_LINES_MEMO = "book_lines.json"     # results/: `play.book_lines`' answers kept between renders
 
 
 def _line_media(language, rel_paths, memo_path=None, explain=False, cut_kinds=(), library=None):
@@ -740,6 +742,59 @@ def _line_media(language, rel_paths, memo_path=None, explain=False, cut_kinds=()
             except Exception as e:
                 print(f"Warning: could not save the lines' audio memo: {e}")
     return out, dirs
+
+
+def _book_media(language, asks, dirs, memo_path=None, library=None):
+    """BOOK-PLAY: {(rel path, line): [where, start s, end s]} for the journey's ▶ on the lines of a book whose
+    audiobook is lined up (`play.book_lines`; `asks` {rel path: [its lines shown]}): `where` as `_line_media` writes it,
+    in the same `dirs` (a folder `_line_media` named keeps its place; a new one is added). `memo_path`: `play.book_lines`'
+    memo kept between renders, written only when it changed. Never raises: a lookup that fails is no ▶."""
+    if not asks:
+        return {}
+    memo = {}
+    if memo_path:
+        try:
+            with open(memo_path, encoding="utf-8") as f:
+                loaded = json.load(f)
+            memo = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            memo = {}
+    before = json.dumps(memo, sort_keys=True, ensure_ascii=False)
+    try:
+        from app.services import play
+        found = play.book_lines(language, asks, memo=memo, library=library)
+    except Exception as e:
+        print(f"Warning: could not look for a book's lines in its audiobook: {e}")
+        return {}
+    uris = {}                                   # {a folder's URI: its place in `dirs`} (`_line_media`'s too)
+    for n, uri in enumerate(dirs):
+        uris.setdefault(uri, n)
+    out, places = {}, {}                        # places: {folder: its place}, each folder's URI made once
+    for (rel, line), (audio, start, end) in found.items():
+        cut = max(audio.rfind("\\"), audio.rfind("/"))
+        folder, name = (audio[:cut], audio[cut + 1:]) if cut > 2 else os.path.split(audio)
+        try:
+            n = places.get(folder)
+            if n is None:
+                uri = pathlib.Path(folder).as_uri().rstrip("/")
+                n = uris.get(uri)
+                if n is None:
+                    dirs.append(uri)
+                    n = uris[uri] = len(dirs) - 1
+                places[folder] = n
+        except ValueError:                      # a path no URI can name: no ▶, never a failed report
+            continue
+        out[(rel, line)] = [f"{n}/{name}", start, end]
+    if memo_path:
+        if json.dumps(memo, sort_keys=True, ensure_ascii=False) != before:
+            try:
+                tmp = memo_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(memo, ensure_ascii=False))
+                os.replace(tmp, memo_path)
+            except Exception as e:
+                print(f"Warning: could not save the book lines' memo: {e}")
+    return out
 
 
 def anki_backlog_keys(language, settings, list_path=None):

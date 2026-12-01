@@ -897,29 +897,37 @@ def growth_row(snaps):
 
 # --- the sources a chunk names ----------------------------------------------------------------------------------- #
 
+BOOK_PLAY = "\0"            # a book line's source key: "<rel>\0<where>" (no path holds it): a row each audio file
+
+
 class Sources:
     """Each sentence's source as a chunk-local row [label, kind, ep, play, link] (never a path), and its ▶ times when
     the browser can play it — the old journey's helpers reused (`static_html_generator`: the source map, `_line_media`'s
     memo, the times-only `AnchorFinder`, `shown_name`, `_video_link`), so their memos stay one."""
 
-    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None):
+    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None, books=None):
         self.language = language
         self.map = source_map or {}
         self.ep_of = ep_of or {}               # {an episode's key: its index} (`build`'s: its path, or an older
         self.by_path = False                    # run's lists, its name alone — `by_path` False)
         self.media = media or {}
         self.timer = timer
+        self.books = books                      # BOOK-PLAY: (the book sources' rel paths, {rel: [lines]} -> {(rel,
+                                                # line): [where, start, end]}: `static_html_generator._book_media`)
         self.titles = {}                        # {file name: its shown name}: the head's, so each is made once
         self.items = {}                         # {rel path: the store's item id}: a line id's first half
         self._rows = {}
         self.saved = False                      # the timer's memo written with every answer (`prepare`); a line
                                                 # asked of the timer after it sets this back
 
-    def row(self, rel):
-        found = self._rows.get(rel)
+    def row(self, key):
+        """`key`: a source's rel path — or a book line's (`prepare`: "<rel>\\0<where>"), its own row with its audio
+        file's `play` (a book's part whose lines its audiobook says in several files: a row each file)."""
+        found = self._rows.get(key)
         if found is None:
             from app.path_utils import report_name
             from app.static_html_generator import _video_link, shown_name
+            rel, _cut, where = key.partition(BOOK_PLAY)
             meta = self.map.get(rel) or {}
             kind = meta.get("type") or "text"
             link = ""
@@ -929,13 +937,33 @@ class Sources:
                 except Exception:
                     link = ""
             name = report_name(rel)
-            play = (self.media.get(rel) or ("", ""))[0]
+            play = where or (self.media.get(rel) or ("", ""))[0]
             title = self.titles.get(name)
             if title is None:
                 title = self.titles[name] = shown_name(name)
             ep = self.ep_of.get(rel.replace("\\", "/") if self.by_path else name, -1)
-            found = self._rows[rel] = [title, kind, ep, play, link, self.items.get(rel.replace("\\", "/"))]
+            found = self._rows[key] = [title, kind, ep, play, link, self.items.get(rel.replace("\\", "/"))]
         return found
+
+    def book_lines(self, texts, rels):
+        """BOOK-PLAY: each book line its lined-up audiobook says, where a browser plays it -> {i: (start, end)}, its
+        `rels[i]` made "<rel>\\0<where>" (its own source row: `row`). One ask for the page's every book line."""
+        book_rels, ask = self.books or ((), None)
+        if not book_rels:
+            return {}
+        asks = {}
+        for i, rel in enumerate(rels):
+            if rel in book_rels:
+                asks.setdefault(rel, []).append(texts[i])
+        found = ask(asks) if asks else {}
+        out = {}
+        if found:
+            for i, rel in enumerate(rels):
+                hit = found.get((rel, texts[i])) if rel in book_rels else None
+                if hit is not None:
+                    rels[i] = rel + BOOK_PLAY + hit[0]
+                    out[i] = (hit[1], hit[2])
+        return out
 
     def prepare(self, texts, rels):
         """Each ▶ line's answer, the page's lines in its order (`texts[i]` said in `rels[i]`; "" no source): [the timer's
@@ -946,6 +974,11 @@ class Sources:
         folder listings the freshness check reads go once every file is checked (31 MB of entries). The same calls
         `times` makes, so the same answers and the same memo."""
         hits = [None] * len(texts)
+        try:
+            for i, at in self.book_lines(texts, rels).items():
+                hits[i] = at                    # a book's line: its audiobook's cue (BOOK-PLAY), its own row
+        except Exception as e:
+            print(f"Warning: the journey couldn't look for a book's lines in its audiobook: {e}")
         timer = self.timer
         # AnchorFinder's own (static_html_generator): each file's memo answers, its lines let go, the folder listings
         answers_in = getattr(timer, "answers", None)
@@ -1261,7 +1294,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
                     if src is None:
                         src = added[rel] = len(cur_rows) + len(added)
             line = [text, src, at, end]
-            if silent and (rel, text) in silent:
+            if silent and (rel.partition(BOOK_PLAY)[0], text) in silent:
                 line.append(1)                  # marked silent (SPEC § 4.5): its ▶ time, if any, stays where it is
             while line[-1] is None:
                 line.pop()
@@ -1469,6 +1502,13 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         if any(where for where, _why in media.values()):
             timer = gen.AnchorFinder(cache_path=os.path.join(gen.RESULTS_DIR, gen.LINE_TIMES_MEMO),
                                      script=script, language=language)
+    books = None                                # BOOK-PLAY: a book's lines, from its lined-up audiobook
+    if settings.get("line_player", True):
+        book_rels = {rel for rel in rels if rel not in timed and isinstance(source_map.get(rel), dict)
+                     and source_map[rel].get("type") in gen.BOOK_TYPES}
+        if book_rels:
+            memo_path = os.path.join(gen.RESULTS_DIR, gen.BOOK_LINES_MEMO)
+            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library))
     ranks = {}
     if language == "ja":
         try:
@@ -1481,7 +1521,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         from app import own_dicts
         return own_dicts.lookup(keys)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
-    sources = Sources(language, source_map, None, media, timer)
+    sources = Sources(language, source_map, None, media, timer, books)
     out = build(language, rows, stats, priority, facts, settings, backlog=backlog,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger), sources=sources,

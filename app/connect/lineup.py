@@ -455,6 +455,19 @@ def place(line_text, spelling, found, unit=None):
         if k is not None and (not hold or hold in book.found[k].text):
             return book.found[k]
     want = clean(line_text)
+    k = _first(book, want)
+    if k is None:
+        return None
+    cue = book.found[k]
+    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+        return cue if not hold or hold in cue.text else None
+    holding = [c for c in _run(book, k, want) if not hold or hold in c.text]
+    return holding[0] if len(holding) == 1 else None
+
+
+def _first(book, want):
+    """`place`'s look: the index of the book's first cue that is the clean line `want`, holds it (MIN_CHARS or longer)
+    or sits inside it (MIN_CHARS or longer), or None."""
     if not want:
         return None
     firsts = []                                 # the first cue that is it or holds it, the first inside it
@@ -467,21 +480,41 @@ def place(line_text, spelling, found, unit=None):
     inside = book.inside(want)
     if inside:
         firsts.append(min(inside))
-    if not firsts:
-        return None
-    k = min(firsts)
-    cue = book.found[k]
-    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
-        return cue if not hold or hold in cue.text else None
-    run, j = [cue], k + 1                       # the sentence's cues, in a row
+    return min(firsts) if firsts else None
+
+
+def _run(book, k, want):
+    """The line's cues in a row from cue `k` (one inside it): each next one inside `want` too, MIN_CHARS or longer."""
+    run, j = [book.found[k]], k + 1
     while j < len(book.found):
         nxt = book.found[j]
         if not nxt.text or nxt.text not in want or len(nxt.text) < MIN_CHARS:
             break
         run.append(nxt)
         j += 1
-    holding = [c for c in run if not hold or hold in c.text]
-    return holding[0] if len(holding) == 1 else None
+    return run
+
+
+def span(line_text, found):
+    """BOOK-PLAY (the journey's ▶ on a book's line): where the narrator says the book's line `line_text` -> (audio file,
+    start, end) or None — `place`'s look with no word to hold: the cue that is the line or holds it, else the line's
+    own cues in a row (each inside it, MIN_CHARS or longer) from the first's start to the last's end, in the first's
+    audio file (a row never runs on into the next file). A line the line-up doesn't say (`said` False) has none.
+    `found`: the book's `Book` (built once for every line asked), or its cues."""
+    book = found if isinstance(found, Book) else Book(found)
+    want = clean(line_text)
+    k = _first(book, want)
+    if k is None:
+        return None
+    cue = book.found[k]
+    if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
+        return cue.audio, cue.start, cue.end
+    last = cue
+    for nxt in _run(book, k, want)[1:]:
+        if nxt.audio != cue.audio:
+            break
+        last = nxt
+    return cue.audio, cue.start, last.end
 
 
 # Kyou-PB: what a paired book's usable line-up says, by `place`'s own rule for a line — its cues' clean texts (`lines`:
@@ -510,6 +543,26 @@ def reach(audiobook):
     line-up says it, `said`), or True (not lined up yet — the part's job lines it up first —, or its own timed subtitle
     that Hon found the book's, not lined up yet). The line-up's own exits that the record and the disk answer
     (`runner.Steps.lineable`'s; Anki Miner is never asked). Read only."""
+    got = _gate(audiobook)
+    if not isinstance(got, tuple):
+        return got
+    key, state = got
+    held = [f for f in state.get("files") or () if isinstance(f, dict)]
+    stamp = (repr(held), _stamps([str(f.get(k) or "") for f in held for k in ("audio_file", "subtitle_file")]))
+    kept = _REACH.get(key)
+    if kept is None or kept[0] != stamp:
+        texts = [c.text for c in cues(state) if c.text]
+        heads = {}
+        for t in texts:
+            if len(t) >= MIN_CHARS:
+                heads.setdefault(t[:MIN_CHARS], set()).add(t)
+        kept = _REACH[key] = (stamp, Reach(frozenset(texts), "\n".join(texts), heads) if texts else None)
+    return kept[1]
+
+
+def _gate(audiobook):
+    """`reach`'s answer from the record and the disk alone, no cue read: None or True (as `reach` gives them), or
+    (the pair's key, its usable line-up's state) where `reach` reads its cues."""
     from app import audiobooks
     files = [f for f in audiobook.get("files") or () if isinstance(f, str) and f]
     book = audiobook.get("book") if isinstance(audiobook.get("book"), dict) else {}
@@ -525,24 +578,26 @@ def reach(audiobook):
     state = read(key) if key is not None else {}
     status = state.get("status")
     if status == DONE and (usable(state) or not timing):
-        if not usable(state):
-            return None
-        held = [f for f in state.get("files") or () if isinstance(f, dict)]
-        stamp = (repr(held), _stamps([str(f.get(k) or "") for f in held for k in ("audio_file", "subtitle_file")]))
-        kept = _REACH.get(key)
-        if kept is None or kept[0] != stamp:
-            texts = [c.text for c in cues(state) if c.text]
-            heads = {}
-            for t in texts:
-                if len(t) >= MIN_CHARS:
-                    heads.setdefault(t[:MIN_CHARS], set()).add(t)
-            kept = _REACH[key] = (stamp, Reach(frozenset(texts), "\n".join(texts), heads) if texts else None)
-        return kept[1]
+        return (key, state) if usable(state) else None
     if timing:
         return True
     if status == NONE or (status in (FAILED, NO_MODEL) and (state.get("tries") or 0) >= TRIES):
         return None
     return None if answer() == "no" else True
+
+
+def lined(audiobook):
+    """BOOK-PLAY: a paired book's usable line-up, where `reach` gives a `Reach` -> (its key, its state with the
+    record's audio files over the state's, by place, as `runner.Steps.lined_up` hands them), else None — the record's
+    and the disk's answer alone, never a cue read (the journey's render reads cues only for a line its memo lacks)."""
+    got = _gate(audiobook)
+    if not isinstance(got, tuple):
+        return None
+    key, state = got
+    record = [f for f in audiobook.get("files") or () if isinstance(f, str) and f]
+    files = [dict(f, audio_file=record[k] if k < len(record) else f.get("audio_file"))
+             for k, f in enumerate(state.get("files") or ()) if isinstance(f, dict)]
+    return key, dict(state, files=files)
 
 
 def said(found, line_text):

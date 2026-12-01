@@ -342,6 +342,103 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
     return out
 
 
+def book_lines(language, asks, memo=None, library=None):
+    """BOOK-PLAY: {(rel path, line): (audio file, start s, end s)} for the journey page's ▶ on a book's lines — `asks`
+    {rel path: [its lines the page shows]}, the render's book sources. A part of a book an audiobook is paired with
+    (`connect.library.paired_parts`, one read of the audiobook records) whose line-up is usable now (`lineup.lined`:
+    the record and the disk, never a cue read) plays a line from where the line-up places it (`lineup.span`): its own
+    audio file, so a book whose audiobook is split in files plays each line from its own part. Only a file the
+    browser plays (`PLAYABLE`), never an mp3 whose bit rate varies (seeking in one is off by a second or two: the
+    words around the line). Anything else — no store, no audiobook, not lined up, a line the line-up doesn't say — is
+    no answer: the line shows as it did, with no ▶. Never writes, never raises.
+
+    `memo` (the render's, kept between renders, results/`BOOK_LINES_MEMO`): {the pair's line-up key: {"stamp": its
+    files and their sizes and times, "lines": {line: [audio, start, end] or 0}, "vbr": {mp3: bool}}} — a book's cues
+    are read only for a line its entry lacks (one `lineup.Book` a book, built once), never while its files are as
+    they were; it keeps the books placed this render alone, each with this render's lines. `library`: as `files`'."""
+    from app import audiobooks, library_store, path_utils
+    from app.connect import library as paired, lineup
+    asks = {rel: lines for rel, lines in asks.items() if rel and lines}
+    if not asks or library is False:
+        return {}
+    try:
+        if library is not None:
+            store = library
+        else:
+            data_dir = path_utils.get_data_path(language)
+            if library_store.check_mode(language, data_dir, busy_wait=0.0)[0] != "store":
+                return {}
+            store = library_store.open_store(language, data_dir, path_utils.get_user_files_path(language),
+                                             role="reader")
+            if store is None:
+                return {}
+        with (contextlib.nullcontext() if library is not None else store):
+            parts = paired.paired_parts(store)
+            if not parts:
+                return {}
+            rels = list(asks)
+            ids = dict(zip(rels, store.item_ids(rels)))
+    except Exception as e:
+        print(f"Play: a book's lines couldn't be looked up ({e!r})")
+        return {}
+    books = {}                                  # {the book's path: (its audiobook's record, {rel: lines})}
+    for rel, lines in asks.items():
+        part = parts.get(ids.get(rel))
+        if part is not None:
+            books.setdefault(part[0], (part[2], {}))[1][rel] = lines
+    out, placed = {}, set()                     # placed: the line-up keys answered this render (the memo keeps those)
+    for record, asked in books.values():
+        try:
+            got = lineup.lined(record)
+            if got is None:
+                continue
+            key, state = got
+            placed.add(key)
+            files = [[f.get("audio_file"), f.get("subtitle_file")] for f in state["files"]]
+            stamp = json.dumps([files, lineup._stamps([p for pair in files for p in pair if p])], ensure_ascii=False)
+            kept = memo.get(key) if memo is not None else None
+            fresh = isinstance(kept, dict) and kept.get("stamp") == stamp
+            lines = dict(kept.get("lines") or {}) if fresh else {}
+            vbr = dict(kept.get("vbr") or {}) if fresh else {}
+            want = list(dict.fromkeys(line for shown in asked.values() for line in shown))
+            missing = [line for line in want if line not in lines]
+            if missing:
+                found = lineup.Book(lineup.cues(state))     # (read once: every line the memo lacks placed in it)
+                for line in missing:
+                    where = lineup.span(line, found)
+                    lines[line] = list(where) if where else 0
+            plays = {}                          # {line: (audio, start, end)} of the lines a browser plays
+            for line in want:
+                where = lines[line]
+                if not where:
+                    continue
+                audio = where[0]
+                ext = os.path.splitext(audio)[1].lower()
+                if ext not in PLAYABLE:
+                    continue
+                if ext == ".mp3":
+                    variable = vbr.get(audio)
+                    if variable is None:
+                        variable = audiobooks.mp3_variable(audio)
+                        if variable is not None:        # (one that couldn't be read plays, and is asked again)
+                            vbr[audio] = variable
+                    if variable:
+                        continue
+                plays[line] = (audio, where[1], where[2])
+            for rel, shown in asked.items():
+                for line in shown:
+                    if line in plays:
+                        out[(rel, line)] = plays[line]
+            if memo is not None:
+                memo[key] = {"stamp": stamp, "lines": {line: lines[line] for line in want}, "vbr": vbr}
+        except Exception as e:                  # one book's fault never stops the others
+            print(f"Play: a book's lines couldn't be placed ({e!r})")
+    if memo is not None:
+        for key in [key for key in memo if key not in placed]:
+            del memo[key]                       # a book not asked, or no longer lined up: its lines go
+    return out
+
+
 _UNKNOWN = (None, None, (), ())         # `_rows`' answer for a source the store doesn't hold (or no store)
 
 

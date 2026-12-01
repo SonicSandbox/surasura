@@ -953,7 +953,7 @@ function hl(text, w) {
   for (const f of forms) { const i = text.indexOf(f); if (i >= 0) return esc(text.slice(0, i)) + "<b>" + esc(f) + "</b>" + esc(text.slice(i + f.length)); }
   return esc(text);
 }
-const PLAYABLE = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;
+const PLAYABLE = /\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;   // play.PLAYABLE's list
 function lineHtml(id, w, k, p, sel, meet) {         // line k of the word's, shown p-th; `meet`: the first-meeting one
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";

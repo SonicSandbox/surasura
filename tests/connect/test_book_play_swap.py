@@ -126,3 +126,37 @@ def test_a_book_line_pressed_while_the_store_is_busy_says_press_again(tmp_path, 
                                                  "line": line, "at": 1})
     assert (got.get("kind"), got.get("error")) == ("busy", door_routes.BUSY), got
     assert not _asked(ledger)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_book_ask_looked_at_while_the_store_is_busy_waits_for_the_next_look(tmp_path, ledger, language, opened,
+                                                                            monkeypatch):
+    # why: review (failures 4) — a store busy at Swap's look is no line gone: the ask stays asked for the line the
+    # learner pressed, never handed to the picker for another line; the next look queues it from that line
+    book, item = _ready(language, tmp_path)
+    line = book["lines"][5]
+    assert _post(opened, "swap/queue", language, {"word": _word(line), "line_id": "p1a2b3c4d", "item": item,
+                                                  "line": line, "at": 1}).get("queued") is True
+    real = swap.book_line
+
+    def busy(steps, lang, item_id, text):
+        raise runner.Wait(runner.LIBRARY_BUSY)
+    monkeypatch.setattr(swap, "book_line", busy)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: pytest.fail("the picker was asked"))
+    swap.look(runner.Steps(_settings()), ledger, language, anki=Anki(), files=5)
+    [row] = _asked(ledger)
+    assert (row["state"], row["item_id"]) == (swap.ASKED, None), row
+    monkeypatch.setattr(swap, "book_line", real)
+    swap.look(runner.Steps(_settings()), ledger, language, anki=Anki(), files=5)
+    [row] = _asked(ledger)
+    assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, item, line), row
+
+
+def test_send_report_shows_a_book_asks_line_as_its_new_sentence_only_once_picked():
+    # why: review (state 1) — a book line's ask holds its text from the ask on; Send report's *new* sentence is the
+    # picked line's, as for every swap (a waiting ask shows none), never a card not made
+    line = "星屑の剣士は夜明け前に旅立った。"
+    assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "b7"}, {}) == (None, None)
+    for state in (swap.QUEUED, swap.MADE, swap.WAITS):
+        assert swap._report_sentences({"line": line, "state": state, "line_id": "b7"}, {})[1] == swap._report_text(line)
+    assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "3:1000"}, {})[1] ==         swap._report_text(line)                 # (a subtitle line's: as before)

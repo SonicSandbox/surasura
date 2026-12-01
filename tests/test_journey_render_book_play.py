@@ -168,3 +168,34 @@ def test_span_plays_a_line_said_over_two_cues_from_the_first_to_the_last(tmp_pat
     other_file = cues[:2] + [lineup.Cue("b.mp3", "b.srt", 0.0, 1.5, lineup.clean(lines[5]))]
     assert lineup.span(long, other_file) == ("a.mp3", 2.0, 3.0)
     assert lineup.span(lines[0], cues) == ("a.mp3", 1.0, 2.0) and lineup.span("", cues) is None
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_chapter_file_gone_since_its_line_up_gives_its_lines_no_play(tmp_path, language):
+    """Review (failures 1): a chapter file deleted or moved after the line-up — no ▶ that plays nothing, the memo
+    never trusted over the disk: the line-up's own gate (`lineup.lined`, as Connect's cut) reads a line-up with a file
+    away as not usable now, so none of the book's lines plays until it is back (or lined up again)."""
+    book = _book(language, tmp_path)
+    first, second = book["lines"][3], book["lines"][5]
+    _render(tmp_path, language, book, [first, second])          # (the memo holds both lines)
+    os.remove(book["files"][1])
+    got = _lines_of(_render(tmp_path, language, book, [first, second]))
+    assert got[second][:3] == ("", None, None) and got[first][:3] == ("", None, None)
+    assert lineup.lined(book["rec"]) is None
+
+
+def test_a_memo_of_another_shape_is_placed_again_never_trusted(tmp_path):
+    """Review (failures 3): a memo entry whose lines aren't the shape `book_lines` writes (a hand edit, an older
+    build) — its stamp still matching — is placed again from the line-up and written back whole."""
+    book = _book("ja", tmp_path)
+    line = book["lines"][5]
+    _render(tmp_path, "ja", book, [line])
+    path = tmp_path / "results" / gen.BOOK_LINES_MEMO
+    memo = json.loads(path.read_text(encoding="utf-8"))
+    [key] = memo
+    for bad in (["not", "a", "dict"], {line: ["02.mp3", "x", None]}, {line: True}):
+        memo[key]["lines"] = bad
+        path.write_text(json.dumps(memo, ensure_ascii=False), encoding="utf-8")
+        got = _lines_of(_render(tmp_path, "ja", book, [line]))[line]
+        assert got[0] == "0/02.mp3" and got[1:3] == _cue(book["srts"][1], line), bad
+        assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]

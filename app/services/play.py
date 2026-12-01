@@ -394,12 +394,14 @@ def book_lines(language, asks, memo=None, library=None):
                 continue
             key, state = got
             placed.add(key)
-            files = [[f.get("audio_file"), f.get("subtitle_file")] for f in state["files"]]
-            stamp = json.dumps([files, lineup.stamps([p for pair in files for p in pair if p])], ensure_ascii=False)
+            files = [[f.get("audio_file"), f.get("subtitle_file"), f.get("status")] for f in state["files"]]
+            stats = lineup.stamps([p for f in files for p in f[:2] if p])
+            stamp = json.dumps([files, stats], ensure_ascii=False)
+            here = {p for p, size, _t in stats if size is not None}     # (a file gone since: none of its lines plays)
             kept = memo.get(key) if memo is not None else None
             fresh = isinstance(kept, dict) and kept.get("stamp") == stamp
-            lines = dict(kept.get("lines") or {}) if fresh else {}
-            vbr = dict(kept.get("vbr") or {}) if fresh else {}
+            lines = {line: where for line, where in (kept.get("lines") or {}).items() if _placed(where)}                 if fresh and isinstance(kept.get("lines"), dict) else {}   # (an entry of another shape: placed again)
+            vbr = {a: v for a, v in (kept.get("vbr") or {}).items() if isinstance(v, bool)}                 if fresh and isinstance(kept.get("vbr"), dict) else {}
             want = list(dict.fromkeys(line for shown in asked.values() for line in shown))
             missing = [line for line in want if line not in lines]
             if missing:
@@ -407,20 +409,22 @@ def book_lines(language, asks, memo=None, library=None):
                 for line in missing:
                     where = lineup.span(line, found)
                     lines[line] = list(where) if where else 0
-            plays = {}                          # {line: (audio, start, end)} of the lines a browser plays
-            for line in want:
+            plays, unread = {}, set()           # plays: {line: (audio, start, end)} a browser plays; unread: mp3s
+            for line in want:                   # whose bit rate couldn't be read this render (they play, asked again)
                 where = lines[line]
-                if not where:
+                if not where or where[0] not in here:
                     continue
                 audio = where[0]
                 ext = os.path.splitext(audio)[1].lower()
                 if ext not in PLAYABLE:
                     continue
-                if ext == ".mp3":
+                if ext == ".mp3" and audio not in unread:
                     variable = vbr.get(audio)
                     if variable is None:
                         variable = audiobooks.mp3_variable(audio)
-                        if variable is not None:        # (one that couldn't be read plays, and is asked again)
+                        if variable is None:
+                            unread.add(audio)
+                        else:
                             vbr[audio] = variable
                     if variable:
                         continue
@@ -437,6 +441,13 @@ def book_lines(language, asks, memo=None, library=None):
         for key in [key for key in memo if key not in placed]:
             del memo[key]                       # a book not asked, or no longer lined up: its lines go
     return out
+
+
+def _placed(where):
+    """A `book_lines` memo answer as it writes one: 0 (the line-up doesn't say it) or [audio, start s, end s]."""
+    if type(where) is int:
+        return where == 0
+    return isinstance(where, list) and len(where) == 3 and isinstance(where[0], str) and         all(type(t) in (int, float) for t in where[1:])
 
 
 _UNKNOWN = (None, None, (), ())         # `_rows`' answer for a source the store doesn't hold (or no store)

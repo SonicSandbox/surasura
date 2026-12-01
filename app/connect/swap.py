@@ -395,8 +395,11 @@ def _resolve_line_id(steps, language, text, word=None, line=None):
     if book is not None:
         if not line:
             return None
+        from app.connect import runner
         try:
             got = book_line(steps, language, book, line)
+        except runner.Wait:
+            raise                       # a store busy now: the ask waits for the next look, never another line
         except Exception:
             log.info("Swap: a picked book line couldn't be read", exc_info=True)
             return None
@@ -1425,7 +1428,9 @@ def _report_sentences(row, olds):
             old = avoided[0] if isinstance(avoided, list) and avoided else None
         except (TypeError, ValueError):
             old = None
-    return _report_text(old), _report_text(row.get("line"))
+    # (a book line's ask holds its text from the ask on: the new card's sentence only once picked, as every line's)
+    asked_only = row.get("state") == ASKED and _parse_book_id(row.get("line_id")) is not None
+    return _report_text(old), _report_text(None if asked_only else row.get("line"))
 
 
 def for_report(language, sent=None, newest=200):

@@ -77,7 +77,9 @@ def test_a_card_none_of_whose_lines_is_shown_and_a_word_with_no_card_have_no_car
     (word, reading), (other, oreading) = WORD[language], OTHER[language]
     rows = [_row(language, word, reading, lines[:3]), _row(language, other, oreading, lines[:3])]
     elsewhere = "これはどのエピソードにもない文です。" if language == "ja" else "这句话不在任何一集里。"
-    saved = {"notes": {"1": {"word": word, "keys": [word], "line": elsewhere}}}
+    # the other word's spelling keys a card whose sentence is its first line, but the report labels no card to it
+    saved = {"notes": {"1": {"word": word, "keys": [word], "line": elsewhere},
+                       "2": {"word": other, "keys": [other], "line": lines[0]}}}
     words = _build(language, rows, saved, [word])
     assert words[word][6] & 8 and len(words[word]) == 10
     assert not words[other][6] & 8 and len(words[other]) == 10
@@ -152,3 +154,32 @@ def test_the_render_hands_the_backlog_it_read_to_the_keys_never_a_second_read(mo
     monkeypatch.setattr(anki_sync, "load_backlog", no_read)
     assert anki_sync.backlog_keys("ja", saved) == {"授業"}
     assert gen.anki_backlog_keys("zh", {}, None, saved={"notes": {"1": {"word": "夜市", "keys": ["夜市"]}}}) == ["夜市"]
+
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_card_whose_sentence_holds_its_lines_neighbour_finds_the_line_inside_it(language):
+    # Swap's rule: one inside the other — a card cut with the line before it still holds the word's line
+    lines = _lines(language)
+    word, reading = WORD[language]
+    saved = {"notes": {"1": {"word": word, "keys": [word], "line": lines[0] + lines[1]}}}
+    cards = jr.card_sentences(saved, language)
+    assert jr.card_line({"Word": word, "Reading": reading}, [(lines[2],), (lines[1],)], cards, language) == 1
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_render_gives_a_carded_word_the_line_its_card_holds(tmp_path, language):
+    # the whole render: the backlog read once, its cards' sentences matched — the word's second line is its card's
+    from unittest.mock import patch
+    from tests.test_journey_render_shape import _rows, _stats
+    rows = _rows(language, 3)
+    row = next(r for r in rows if r.get("Context 2"))
+    word = row["Word"]
+    saved = {"notes": {"1": {"word": word, "keys": [word], "line": row["Context 2"]}}}
+    with patch.object(gen, "RESULTS_DIR", str(tmp_path)), \
+            patch.object(gen, "PRIORITY_CSV", os.path.join(str(tmp_path), "priority_learning_list.csv")), \
+            patch.object(gen, "anki_backlog_keys", return_value=[word]), \
+            patch.object(anki_sync, "load_backlog", return_value=saved):
+        out = jr.render(language, rows=rows, priority=rows, stats=_stats(3), settings={})
+    w = _words(out)[word]
+    assert w[6] & 8 and len(w) == 11 and w[9][w[10]][0] == row["Context 2"], w

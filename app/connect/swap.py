@@ -883,7 +883,8 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     first-episode tag (`first_met_tag`), put on with the write at its first in-place swap only (a card made before
     TAGS-118), and taken off by that swap's Undo (the writer's record holds it). `sentence` (TAGS-118): the sentence
     tag of the episode the new line is cut from (`runfile.card_tags`), put on with the write, every other sentence tag
-    taken off with it; that swap's Undo puts them back. The learner's own tags are never touched."""
+    taken off with it — None (the store couldn't say): the old one off all the same, no tag rather than a wrong one;
+    that swap's Undo puts them back. The learner's own tags are never touched."""
     from app.connect import runfile
     from app.connect import sentence_audio
     note = int(row["old_note"])
@@ -910,7 +911,7 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     try:
         got = sentence_audio.replace(writer, ledger, note, new, {f: have[f] for f in new}, media=media,
                                      keep_dir=keep_dir, tag=SWAP_TAG, by=BY_SWAP, verb=VERB, extra=first,
-                                     drop=(runfile.SENTENCE_PREFIX,) if sentence else (),
+                                     drop=(runfile.SENTENCE_PREFIX,),     # the old one off, even with no new
                                      on_record=lambda rid: _set(ledger, row["id"], wrote=rid),   # before Anki
                                      loose=(mapping.fields.get("sentence_furigana") or FURIGANA,))  # Backfill's after
     except BaseException as e:

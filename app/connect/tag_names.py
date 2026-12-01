@@ -20,7 +20,7 @@ on before the old come off, so a kill midway leaves both and the next run finish
 idempotent `addTags` / `removeTags`). `undo` puts every tag back as it was (the record's adds off, its removes on).
 
 Cost: one `findNotes`, `notesInfo` in chunks, two ledger queries, one store read per distinct item (k ≪ N notes), then
-one `addTags` / `removeTags` per distinct tag in chunks — never a request per note.
+one `addTags` / `removeTags` per distinct set of notes in chunks — never a request per note.
 """
 import json
 import logging
@@ -34,6 +34,7 @@ from app.connect import runfile, sentence_audio
 log = logging.getLogger("surasura-cli")
 
 RECORD_KEY = "tag_names"
+STATE_KEY = "tag_names_state"              # the record's state alone: `done` reads it, never the plan
 WRITING, DONE, UNDONE = "writing", "done", "undone"
 VERB = "Surasura's tag names"
 CHUNK = 500
@@ -53,8 +54,7 @@ def _fold(tag):
     return unicodedata.normalize("NFC", str(tag)).casefold()
 
 
-def _under(tag, prefix):
-    return _fold(tag).startswith(_fold(prefix))
+_FOLDED = {p: _fold(p) for p in OLD + (runfile.FIRST_MET_PREFIX, runfile.SENTENCE_PREFIX)}   # folded once
 
 
 def _rest(tag, prefix):
@@ -67,13 +67,14 @@ def plan(notes, firsts, sentences):
     Only a tag the note hasn't is added; only an old tag it has is removed."""
     add, remove = {}, {}
     for note, tags in sorted(notes.items()):
-        tags = [str(t) for t in tags or ()]
-        held = {_fold(t) for t in tags}
-        old = {p: [t for t in tags if _under(t, p)] for p in OLD}
+        pairs = [(str(t), _fold(t)) for t in tags or ()]            # each tag folded once
+        held = {f for _t, f in pairs}
+        old = {p: [t for t, f in pairs if f.startswith(_FOLDED[p])] for p in OLD}
         if not any(old.values()):
             continue
+        met = next((t for t, f in pairs if f.startswith(_FOLDED[runfile.FIRST_MET_PREFIX])), None)
         first = None
-        if not any(_under(t, runfile.FIRST_MET_PREFIX) for t in tags):
+        if met is None:
             if firsts.get(note):
                 first = runfile.source_tag(runfile.FIRST_MET_PREFIX, *firsts[note]) or None
             if first is None and old[runfile.LEARNED_PREFIX]:
@@ -81,13 +82,12 @@ def plan(notes, firsts, sentences):
             if first is None and old[runfile.FROM_PREFIX]:
                 first = runfile.FIRST_MET_PREFIX + _rest(old[runfile.FROM_PREFIX][0], runfile.FROM_PREFIX)
         wanted = [first] if first else []
-        if not any(_under(t, runfile.SENTENCE_PREFIX) for t in tags):
+        if not any(f.startswith(_FOLDED[runfile.SENTENCE_PREFIX]) for _t, f in pairs):
             if sentences.get(note):
                 wanted.append(runfile.source_tag(runfile.SENTENCE_PREFIX, *sentences[note]))
             elif not old[runfile.LEARNED_PREFIX]:           # never swapped in place: its sentence is its first's
-                met = first or next((t for t in tags if _under(t, runfile.FIRST_MET_PREFIX)), None)
-                if met:
-                    wanted.append(runfile.SENTENCE_PREFIX + _rest(met, runfile.FIRST_MET_PREFIX))
+                if first or met:
+                    wanted.append(runfile.SENTENCE_PREFIX + _rest(first or met, runfile.FIRST_MET_PREFIX))
         wanted += [runfile.UP_NEXT_PREFIX + _rest(t, runfile.FOR_PREFIX) for t in old[runfile.FOR_PREFIX]]
         for tag in wanted:
             if tag and _fold(tag) not in held:
@@ -101,7 +101,8 @@ def plan(notes, firsts, sentences):
 def sources(ledger, note_ids, open_store):
     """({note id: (show, place)} first made from, {note id: (show, place)} last in-place swap's) for `note_ids`, read
     from the ledger (two queries) and each language's store (one read per distinct item); a note the ledger or the
-    store can't place is left out (its old tags speak for it)."""
+    store can't place is left out (its old tags speak for it). A store that is busy or can't be read raises (`run`
+    records nothing then: the next run plans again), so a passing busy store never costs a card its episode."""
     wanted = set(note_ids)
     first_item, last_item = {}, {}
     for note, item, lang in ledger.conn.execute(
@@ -123,15 +124,12 @@ def sources(ledger, note_ids, open_store):
         by_lang.setdefault(lang, set()).add(item)
     from app.connect import library
     for lang, items in sorted(by_lang.items()):
-        try:
-            store = open_store(lang)
-            if store is None:
-                continue
-            with store:
-                for item in sorted(items):
-                    found[(lang, item)] = library.source(store, item)
-        except Exception:
-            log.info("Tag names: the %s library couldn't be read: old tags speak for its cards", lang, exc_info=True)
+        store = open_store(lang)            # busy or unreadable: raises, nothing recorded, the next run plans again
+        if store is None:                   # no library for that language: its cards' old tags speak for them
+            continue
+        with store:
+            for item in sorted(items):
+                found[(lang, item)] = library.source(store, item)
     firsts = {n: found[k] for n, k in first_item.items() if found.get(k)}
     lasts = {n: found[k] for n, k in last_item.items() if found.get(k)}
     return firsts, lasts
@@ -146,20 +144,28 @@ def record(ledger):
 
 
 def done(ledger):
-    """Has the rename run to its end (or been undone)? One ledger read: a run asks it before touching Anki."""
-    rec = record(ledger)
-    return rec is not None and rec.get("state") in (DONE, UNDONE)
+    """Has the rename run to its end (or been undone)? One read of a small row (`STATE_KEY`; the record itself holds
+    every note id): a run asks it before touching Anki."""
+    row = ledger.conn.execute("SELECT value FROM meta WHERE key = ?", (STATE_KEY,)).fetchone()
+    state = row[0] if row else (record(ledger) or {}).get("state")
+    return state in (DONE, UNDONE)
 
 
 def _write(ledger, rec):
     ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                         (RECORD_KEY, json.dumps(rec, ensure_ascii=False)))
+    ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (STATE_KEY, rec.get("state")))
 
 
 def _apply(anki, changes, on):
+    """One `addTags` / `removeTags` per set of notes, in chunks: the tags that go on (or off) the same notes — a card's
+    first-met and sentence tags of one episode — share a request (Anki's tags are space-separated)."""
+    together = {}
     for tag, notes in sorted(changes.items()):
+        together.setdefault(tuple(notes), []).append(tag)
+    for notes, tags in sorted(together.items(), key=lambda g: g[1]):
         for i in range(0, len(notes), CHUNK):
-            anki.tag(notes[i:i + CHUNK], tag, on=on)
+            anki.tag(list(notes[i:i + CHUNK]), " ".join(tags), on=on)
 
 
 def run(anki, ledger, open_store):

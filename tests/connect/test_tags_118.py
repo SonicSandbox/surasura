@@ -146,12 +146,13 @@ class FakeAnki:
         if self.fail_after is not None and len([c for c in self.calls if c[0] == "tag"]) >= self.fail_after:
             raise ConnectionError("Anki closed")
         self.calls.append(("tag", tuple(ids), tag, on))
-        for n in ids:
-            have = self.tags[n]
-            if on and tag.casefold() not in {t.casefold() for t in have}:
-                have.append(tag)
-            if not on:
-                self.tags[n] = [t for t in have if t.casefold() != tag.casefold()]
+        for one in tag.split():                         # AnkiConnect's tags: space-separated
+            for n in ids:
+                have = self.tags[n]
+                if on and one.casefold() not in {t.casefold() for t in have}:
+                    have.append(one)
+                if not on:
+                    self.tags[n] = [t for t in have if t.casefold() != one.casefold()]
 
 
 @pytest.fixture
@@ -225,12 +226,24 @@ def test_the_sources_come_from_the_ledger_and_one_store_read_per_language(ledger
     assert sorted(stores.opened) == ["ja", "zh"], "one open a language, never one a note"
 
 
-def test_a_store_that_cant_be_read_leaves_its_cards_to_their_old_tags(ledger):
+def test_a_busy_store_records_nothing_and_the_next_run_plans_with_it(ledger, stores):
+    """TAGS-118 review: a store busy at the rename's one moment must not cost its cards their episode for good — the
+    run raises before anything is recorded or written, and the next run (the store free) plans the episodes."""
     _made(ledger, "ja", 3, 100)
+    anki = FakeAnki({100: [f"Surasura::from::{runfile.show_slug(BOCCHI)}"]})
 
     def busy(lang):
         raise runner.Wait(runner.LIBRARY_BUSY)
-    assert tag_names.sources(ledger, {100}, busy) == ({}, {})
+    with pytest.raises(runner.Wait):
+        tag_names.run(anki, ledger, busy)
+    assert tag_names.record(ledger) is None and not [c for c in anki.calls if c[0] == "tag"]
+    tag_names.run(anki, ledger, stores)
+    assert f"Surasura::first-met::{runfile.show_slug(BOCCHI)}::s01e01" in anki.tags[100]
+
+
+def test_a_language_with_no_library_leaves_its_cards_to_their_old_tags(ledger):
+    _made(ledger, "ja", 3, 100)
+    assert tag_names.sources(ledger, {100}, lambda lang: None) == ({}, {})
 
 
 @pytest.mark.parametrize("lang, item, note, show", [("ja", 3, 100, BOCCHI), ("zh", 11, 200, ZHEN)])
@@ -252,9 +265,14 @@ def test_the_rename_runs_once_and_its_undo_puts_every_tag_back(ledger, stores, l
     anki.calls.clear()
     assert tag_names.run(anki, ledger, stores) is None and anki.calls == [], "once: done, Anki isn't asked again"
     assert tag_names.done(ledger)
+    anki.calls.clear()
     assert tag_names.undo(anki, ledger) is True
     assert sorted(anki.tags[note]) == sorted(before[note]) and anki.tags[900] == ["my_own"]
+    back = [i for i, c in enumerate(anki.calls) if c[0] == "tag" and c[3]]
+    off = [i for i, c in enumerate(anki.calls) if c[0] == "tag" and not c[3]]
+    assert max(back) < min(off), "the Undo puts the old names back before the new come off: never a card with none"
     assert tag_names.undo(anki, ledger) is False, "twice: nothing more"
+    assert tag_names.done(ledger), "undone counts as done: Connect's run never asks Anki about it again"
     assert tag_names.run(anki, ledger, stores) is None, "undone: never renamed again by itself"
 
 
@@ -282,6 +300,17 @@ def test_while_you_review_nothing_is_read_or_written(ledger, stores):
     assert anki.tags[100] == ["Surasura::from::Bocchi"]
 
 
+def test_a_new_name_the_card_already_held_is_neither_added_nor_taken_off_by_the_undo(ledger, stores):
+    """A card Junban already labelled `up-next` that still carries its old `for` (an older re-order's): the rename
+    takes `for` off but never records `up-next` as its own add — so its Undo leaves the label the card had."""
+    label = "Surasura::up-next::Frieren"
+    anki = FakeAnki({40: ["Surasura::for::Frieren", label, "Surasura::first-met::Frieren::s01e01"]})
+    tag_names.run(anki, ledger, stores)
+    assert tag_names.record(ledger)["add"] == {"Surasura::sentence::Frieren::s01e01": [40]}
+    assert tag_names.undo(anki, ledger) is True
+    assert label in anki.tags[40] and "Surasura::for::Frieren" in anki.tags[40]
+
+
 def test_with_no_old_tag_anywhere_the_rename_is_recorded_done_and_writes_nothing(ledger, stores):
     anki = FakeAnki({1: ["my_own"]})
     assert tag_names.run(anki, ledger, stores) == {"notes": 0, "added": 0, "removed": 0}
@@ -293,7 +322,8 @@ def test_a_big_collection_is_written_one_request_per_tag_in_chunks(ledger, store
     anki = FakeAnki({n: ["Surasura::from::Bocchi"] for n in range(1, 6)})
     tag_names.run(anki, ledger, stores)
     tags = [c for c in anki.calls if c[0] == "tag"]
-    assert [len(c[1]) for c in tags] == [2, 2, 1, 2, 2, 1, 2, 2, 1], "first-met, sentence on; from off: 3 tags, 3 chunks each"
+    assert [(len(c[1]), len(c[2].split()), c[3]) for c in tags] == [(2, 2, True), (2, 2, True), (1, 2, True),
+                                                                     (2, 1, False), (2, 1, False), (1, 1, False)],         "first-met and sentence go on the same notes: one request a chunk for both; from off: one a chunk"
 
 
 # --------------------------------------------------------------------------- #

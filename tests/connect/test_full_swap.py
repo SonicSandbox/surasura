@@ -333,6 +333,25 @@ def test_each_in_place_swap_rewrites_the_sentence_tag_and_its_undo_puts_the_old_
     assert set(anki.notes_[900]["tags"]) == {FIRST_TAG, first, was, "my_own", "Surasura::sentences_i_like"}
 
 
+def test_a_swap_whose_episode_the_store_cant_name_takes_the_old_sentence_tag_off_and_its_undo_puts_it_back(
+        ledger, tmp_path, monkeypatch):
+    """TAGS-118 review: the store couldn't say which episode the new line is from (`sentence=None`): the old sentence
+    tag still comes off with the write — it no longer names the card's sentence: no tag rather than a wrong one —
+    and the swap's Undo puts it back."""
+    was = "Surasura::sentence::Toshokan::s01e02"
+    anki = _card(Anki(), "ja")
+    anki.notes_[900]["tags"] = [FIRST_TAG, was, "my_own"]
+    _made_by_connect(ledger, "ja")
+    _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
+    assert swap.write_in_place(anki, ledger, row, _rendered(tmp_path, "ja"), MAPPING, str(tmp_path / "kept"),
+                               sentence=None) == (swap.IN_PLACE, 900)
+    assert set(anki.notes_[900]["tags"]) == {FIRST_TAG, "my_own", swap.SWAP_TAG}
+    _job_made(ledger, swap.in_place_row(ledger, row["job_id"]), 900)
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    swap.undo(anki, ledger, "ja", row["id"])
+    assert set(anki.notes_[900]["tags"]) == {FIRST_TAG, was, "my_own"}
+
+
 def test_a_swap_onto_a_line_of_the_same_episode_leaves_the_sentence_tag_as_it_is(ledger, tmp_path, monkeypatch):
     """The same episode's tag (in another case: Anki's tags ignore it) is neither taken off nor added, so the swap's
     Undo, too, leaves it where it was."""

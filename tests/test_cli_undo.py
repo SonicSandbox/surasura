@@ -162,11 +162,12 @@ class FakeTagAnki:
 
     def tag(self, ids, tag, on=True):
         self.writes += 1
-        for n in ids:
-            if on and tag not in self.tags[n]:
-                self.tags[n].append(tag)
-            elif not on and tag in self.tags[n]:
-                self.tags[n].remove(tag)
+        for one in tag.split():                         # AnkiConnect's tags: space-separated
+            for n in ids:
+                if on and one not in self.tags[n]:
+                    self.tags[n].append(one)
+                elif not on and one in self.tags[n]:
+                    self.tags[n].remove(one)
 
 
 BOCCHI = "ぼっち・ざ・ろっく！"

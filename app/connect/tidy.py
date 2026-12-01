@@ -276,7 +276,7 @@ def _carries(info, card, terms):
 
 
 def why_kept(info, cards, made, reviewed, filtered, done_at, shelf, asked=frozenset(), yours=frozenset(), home=None,
-             ours=frozenset(), tidying=frozenset(), mode=None, before=frozenset(), known=()):
+             ours=frozenset(), tidying=frozenset(), mode=None, before=frozenset(), known=(), wide=False):
     """**Tidy's guarantee** (Kyou-SH3), every clause in one place: why one note is not Tidy's to take, or None when it
     is. A card is Tidy's only if
     - **Connect made it**: the library's made-words record holds the note (`made`) and Connect's ledger made it
@@ -302,13 +302,17 @@ def why_kept(info, cards, made, reviewed, filtered, done_at, shelf, asked=frozen
     the backup); one carrying a daily-loop move stays (any flag: Ignore's, Swap's or yours; Known's signal, `known`:
     `KNOWN_MOVE`); a note Surasura didn't make goes only when its note type is one of `before` (the tick *from
     before*: Connect's own note type; off, none), tag or no tag; and a card in its home or in one of `ours`
-    (Surasura's deck itself) is in place. Studied, asked for, in a filtered deck or a deck of yours: kept, as always."""
+    (Surasura's deck itself) is in place. Studied, asked for, in a filtered deck or a deck of yours: kept, as always.
+    **`wide`** (REMAKE only; REMAKE-KEEP, 3.0.22, the sheet's second tick: Sonic keeps only his Known and studied
+    cards): a card with a flag (any colour: the loop's Ignore and Swap, Junban's *later*, yours) and one you asked for
+    go too — never a studied one, one carrying Known's move (read before the flags), nor one in a filtered deck or a
+    deck of yours."""
     note_id = int(info["noteId"])
     remake = mode == REMAKE
     if note_id not in made or not done_at:
         if not (remake and info.get("modelName") in before):
             return NOT_MADE
-    elif note_id in asked:
+    elif note_id in asked and not (remake and wide):
         return ASKED
     tag = _connect_tag(info)
     if tag is None and not remake:
@@ -317,7 +321,7 @@ def why_kept(info, cards, made, reviewed, filtered, done_at, shelf, asked=frozen
     if reviewed is None or any(c in reviewed for c in card_ids):
         return undo.STUDIED
     if remake:
-        why = _remake_kept(info, cards, card_ids, known)
+        why = _remake_kept(info, cards, card_ids, known, wide)
     elif any(c in yours for c in card_ids):
         return undo.CHANGED
     else:
@@ -335,19 +339,19 @@ def why_kept(info, cards, made, reviewed, filtered, done_at, shelf, asked=frozen
     return None
 
 
-def _remake_kept(info, cards, card_ids, known):
-    """REMAKE's card clauses (`why_kept`): studied (reps, type; the review log is read first), a flag (the loop's
-    Ignore or Swap, or one of yours), Known's signal -> why, or None. Suspended, buried, edited: they go."""
-    for c in card_ids:
-        card = cards.get(c)
-        if card is None:
-            return undo.STUDIED             # a card Anki didn't describe: never deleted unread
-        if int(card.get("reps") or 0) > 0 or int(card.get("type") or 0) != 0:
-            return undo.STUDIED
-        if int(card.get("flags") or 0) != 0:
-            return undo.FLAGGED
-        if _carries(info, card, known):
-            return KNOWN_MOVE
+def _remake_kept(info, cards, card_ids, known, wide=False):
+    """REMAKE's card clauses (`why_kept`): studied (reps, type; the review log is read first), Known's signal, a flag
+    (the loop's Ignore or Swap, Junban's *later*, or one of yours; `wide`: it goes) -> why, or None, each read over
+    every card of the note before the next (a Known card that also carries a flag is Known's: never taken).
+    Suspended, buried, edited: they go."""
+    got = [cards.get(c) for c in card_ids]
+    if any(card is None                     # a card Anki didn't describe: never deleted unread
+           or int(card.get("reps") or 0) > 0 or int(card.get("type") or 0) != 0 for card in got):
+        return undo.STUDIED
+    if any(_carries(info, card, known) for card in got):
+        return KNOWN_MOVE
+    if not wide and any(int(card.get("flags") or 0) != 0 for card in got):
+        return undo.FLAGGED
     return None
 
 
@@ -380,10 +384,10 @@ def asked_for(ledger, language, note_ids, why=None):
 
 
 def check(anki, ledger, note_ids, made, asked=frozenset(), ours=frozenset(), tidying=frozenset(), mode=None,
-          before=frozenset(), known=(), read=None):
+          before=frozenset(), known=(), read=None, wide=False):
     """Read under the lock: which of `note_ids` may go now (`why_kept`; `made`: the notes the library's made-words
     record holds; `ours`: the decks that are Surasura's whatever a card's home — `run`'s; `mode`, `before`, `known`:
-    REMAKE's; `read`: the ledger's shelf rows as `_shelf_read` gave them, read once for every chunk) -> (go [note
+    REMAKE's, and `wide`; `read`: the ledger's shelf rows as `_shelf_read` gave them, read once for every chunk) -> (go [note
     ids], kept [[note id, why]], infos {id: note}, cards {id: card}). A note Anki no longer has is neither."""
     infos = {int(n["noteId"]): n for n in anki.notes(sorted({int(n) for n in note_ids}))
              if isinstance(n, dict) and n.get("noteId")}
@@ -400,7 +404,7 @@ def check(anki, ledger, note_ids, made, asked=frozenset(), ours=frozenset(), tid
     go, kept = [], []
     for note_id in [int(n) for n in dict.fromkeys(note_ids) if int(n) in infos]:     # in the order asked: lowest first
         why = why_kept(infos[note_id], cards, made, reviewed, filtered, done_at.get(note_id), shelf, asked, yours,
-                       homes.get(note_id), ours, tidying, mode, before, known)
+                       homes.get(note_id), ours, tidying, mode, before, known, wide)
         if why:
             kept.append([note_id, why])
         else:
@@ -460,15 +464,18 @@ def _folder(ledger):
 # Tidy
 # --------------------------------------------------------------------------- #
 def run(anki, ledger, language, note_ids, why=AUTO, open_store=None, limit=None, ours=None, before=frozenset(),
-        known=(), sync=False):
+        known=(), sync=False, wide=False, moves=None):
     """Tidy `note_ids` (`candidates`, lowest first): under Anki's write lock, read again (`check`, a chunk at a time
     until `limit` may go), recorded in the ledger (with the library's made-words rows of those notes) before Anki is
     written, backed up (`_backup`: refused → nothing deleted), deleted, then finished (`finish`: the words freed) ->
     {"id", "deleted", "kept", "freed", "pending"}. `ours`: the deck Surasura shows for the language's new cards
     (`fields.surasura_deck`; REMAKE: Surasura's decks, a set), or None. `why` REMAKE reads `why_kept` in its mode
     (`before`, `known`: its own); `sync`: Anki's own sync asked under the lock before anything is read (`synced`:
-    REMAKE's, so a review made on another device is in Anki first). Raises Reviewing, Refused (none may go:
-    `ALL_KEPT`; `NOT_SAVED`; the sync's words), the lock's Busy, AnkiConnect's errors."""
+    REMAKE's, so a review made on another device is in Anki first); `wide`: REMAKE's second tick (`why_kept`);
+    `moves`: the review loop's read (`read_moves`), asked after the last sync and before the last read — a flag the
+    delete takes has done its job first (Ignore on the list, Swap queued); one that can't read deletes nothing
+    (`MOVES_UNREAD`). Raises Reviewing, Refused (none may go: `ALL_KEPT`; `NOT_SAVED`; the sync's words;
+    `MOVES_UNREAD`), the lock's Busy, AnkiConnect's errors."""
     ensure(ledger)
     ids = [int(n) for n in dict.fromkeys(note_ids)]
     limit = len(ids) if limit is None else int(limit)
@@ -489,7 +496,7 @@ def run(anki, ledger, language, note_ids, why=AUTO, open_store=None, limit=None,
             if len(go) >= limit:
                 break
             g, k, i, c = check(anki, ledger, ids[at:at + CHUNK], made_ids, asked, ours, mode=mode, before=before,
-                               known=known, read=read)
+                               known=known, read=read, wide=wide)
             go += g
             kept += k
             infos.update(i)
@@ -540,8 +547,19 @@ def run(anki, ledger, language, note_ids, why=AUTO, open_store=None, limit=None,
                 _fail(anki, ledger, tidy_id, notes)
                 raise
             tidying = frozenset()
+        if moves is not None:
+            # REMAKE-KEEP: the review loop reads the flags now, the cards in their own decks again (the sync's
+            # decks are where it looks): an Ignore lands on the list and a Swap in its queue before its card goes
+            try:
+                read_ok = moves()
+            except Exception:
+                log.exception("Connect's remake: the review loop's read failed")
+                read_ok = False
+            if not read_ok:
+                _fail(anki, ledger, tidy_id, notes)
+                raise Refused(MOVES_UNREAD)
         still, late, now_infos, _c = check(anki, ledger, go, made_ids, asked, ours, tidying,
-                                           mode=mode, before=before, known=known, read=_shelf_read(ledger))
+                                           mode=mode, before=before, known=known, read=_shelf_read(ledger), wide=wide)
         grew = [n for n in still if {str(c) for c in now_infos[n].get("cards") or ()} != set(notes[str(n)]["cards"])]
         if grew:                        # a card Anki made for the note since the backup isn't in the copy: kept
             grown = set(grew)
@@ -1118,6 +1136,13 @@ REMAKE_MINING = "Surasura is making cards right now: make your cards again once 
 MINING_WAIT = 2.0                           # s: as *Sort again* (`library_store.RESET_WAIT`): a look's short hold ends
 REMAKE_ALL_KEPT = "Every unstudied card there is yours to keep (moved, flagged or marked by you): nothing was deleted."
 REMAKE_ANKI_CLOSED = "Anki isn't open (or isn't answering): open it, then try again. Nothing was deleted."
+# REMAKE-KEEP (3.0.22; PROVISIONAL words): the loop's read before flagged cards go
+MOVES_UNREAD = ("Surasura couldn't read your Ignore and Swap flags just now, so nothing was deleted. "
+                "Try again in a moment.")
+# what a flag on a card means (`remake_plan`'s rows): the loop's moves, Junban's *Set aside*, or the learner's own
+FLAG_IGNORE, FLAG_SWAP, FLAG_LATER, FLAG_YOURS = "ignore", "swap", "later", "yours"
+LATER_LEAF = "::later"                       # Junban's set-aside tag (`Surasura::later`, under its own parent)
+LATER_FLAG = 7                               # Junban's set-aside flag: purple (`junban.unlisted.FLAG_PURPLE`)
 
 
 def package_timeout(notes):
@@ -1179,8 +1204,12 @@ def connect_models(anki, made):
 def remake_plan(anki, ledger, language, settings, open_store):
     """What *Make my new cards again…* finds now, read-only (the caller holds the write lock: Anki's review log is
     read under it) -> {"decks", "made": [note ids made by Surasura that go],
-    "before": [note ids from before Surasura, of Connect's note type, that go with the tick], "kept": {why: n},
-    "models"}."""
+    "before": [note ids from before Surasura, of Connect's note type, that go with the tick *from before*],
+    "flagged": [{"flag": 1 … 7, "kind": FLAG_*, "made": n, "before": n}] and "asked": {"made": n, "before": n} (never
+    studied, carrying a flag or asked for: they go with the second tick — and, from before, with both),
+    "kept": {why: n} (kept whatever is ticked), "models"}.
+    ONE `check` a chunk, in the second tick's mode (`wide`): a note it lets go is one the plain mode lets go too
+    unless it is asked for or flagged (`why_kept`'s only two clauses that differ), so both counts come from one read."""
     ensure(ledger)
     made_all = _all_made(open_store)
     decks = remake_decks(ledger, settings, language, made_all)
@@ -1188,16 +1217,49 @@ def remake_plan(anki, ledger, language, settings, open_store):
     models = connect_models(anki, made_all)
     made_ids = _made_notes(open_store, ids)
     asked = asked_for(ledger, language, ids, REMAKE)
-    read, known = _shelf_read(ledger), _known_terms(settings)
-    go, kept = [], {}
+    read, known, moves = _shelf_read(ledger), _known_terms(settings), _move_kinds(settings)
+    go_made, go_before, flagged, asked_n, kept = [], [], {}, {"made": 0, "before": 0}, {}
     for at in range(0, len(ids), CHUNK):
-        g, k, _i, _c = check(anki, ledger, ids[at:at + CHUNK], made_ids, asked, frozenset(decks), mode=REMAKE,
-                             before=models, known=known, read=read)
-        go += g
+        g, k, infos, cards = check(anki, ledger, ids[at:at + CHUNK], made_ids, asked, frozenset(decks), mode=REMAKE,
+                                   before=models, known=known, read=read, wide=True)
+        for n in g:
+            side = "made" if n in made_ids else "before"
+            flag = None if n in asked else flag_of(infos[n], cards, moves)
+            if n in asked:
+                asked_n[side] += 1
+            elif flag:
+                flagged.setdefault(flag, {"made": 0, "before": 0})[side] += 1
+            else:
+                (go_made if side == "made" else go_before).append(n)
         for _n, why in k:
             kept[why] = kept.get(why, 0) + 1
-    return {"decks": decks, "made": [n for n in go if n in made_ids], "before": [n for n in go if n not in made_ids],
-            "kept": kept, "models": sorted(models)}
+    return {"decks": decks, "made": go_made, "before": go_before,
+            "flagged": [{"flag": f, "kind": kind, **n} for (f, kind), n in sorted(flagged.items())],
+            "asked": asked_n, "kept": kept, "models": sorted(models)}
+
+
+def _move_kinds(settings):
+    """{flag: FLAG_IGNORE / FLAG_SWAP}: the review loop's two moves' flags, the learner's pick (`move_flags`)."""
+    from app.connect import review_loop
+    flags = review_loop.move_flags(settings)
+    return {flags[review_loop.IGNORE]: FLAG_IGNORE, flags[review_loop.SWAP]: FLAG_SWAP}
+
+
+def flag_of(info, cards, moves):
+    """The flag a note's cards carry (its lowest card with one) and what it means -> (flag, FLAG_*), or None: a
+    suspended card with a move's flag is that move (`moves`, `_move_kinds`: the loop reads only suspended ones);
+    purple with Junban's set-aside tag is *later*; any other is the learner's own."""
+    for c in sorted(int(x) for x in info.get("cards") or ()):
+        card = cards.get(c) or {}
+        flag = int(card.get("flags") or 0)
+        if not flag:
+            continue
+        if int(card.get("queue") or 0) == -1 and flag in moves:
+            return flag, moves[flag]
+        if flag == LATER_FLAG and any(str(t).lower().endswith(LATER_LEAF) for t in info.get("tags") or ()):
+            return flag, FLAG_LATER
+        return flag, FLAG_YOURS
+    return None
 
 
 def _known_terms(settings):
@@ -1205,23 +1267,55 @@ def _known_terms(settings):
     return tuple(known_signal.terms(settings))
 
 
-def remake(anki, ledger, language, settings, open_store, before=False):
+def remake(anki, ledger, language, settings, open_store, before=False, wide=False):
     """*Make my new cards again…*: the plan read again, then `run` in REMAKE mode (no cap; Anki synced under the lock
-    first; `before`: the cards from before Surasura too) -> `run`'s answer. Raises as `run` does (Refused
-    `NOTHING_NEW` when there's nothing to remove)."""
+    first; `before`: the cards from before Surasura too; `wide`: flagged and asked-for cards too, the review loop's
+    read asked before the delete, `read_moves`) -> `run`'s answer, plus "swaps": the waiting swaps whose old card
+    went, dropped (`_drop_swaps`). Raises as `run` does (Refused `NOTHING_NEW` when there's nothing to remove)."""
     made_all = _all_made(open_store)
     decks = remake_decks(ledger, settings, language, made_all)
     ids = remake_notes(anki, decks) if decks else []
     if not ids:
         raise Refused(NOTHING_NEW)
     try:
-        return run(anki, ledger, language, ids, why=REMAKE, open_store=open_store, limit=None, ours=decks,
+        done = run(anki, ledger, language, ids, why=REMAKE, open_store=open_store, limit=None, ours=decks,
                    before=connect_models(anki, made_all) if before else frozenset(), known=_known_terms(settings),
-                   sync=True)
+                   sync=True, wide=wide, moves=(lambda: read_moves(anki, language, settings)) if wide else None)
     except Refused as e:
         if e.say == ALL_KEPT:
             raise Refused(REMAKE_ALL_KEPT) from None
         raise
+    done["swaps"] = _drop_swaps(ledger, language, done)
+    return done
+
+
+def read_moves(anki, language, settings):
+    """The review loop's read now (`anki_sync.read_known_signal`: Known, Ignore -> the Ignore list, Swap -> its
+    queue), in the known-words sync's own decks and fields, as every sync reads them -> True when it read, or when
+    nothing reads the loop's moves (no deck chosen, Connect off); False when it couldn't read (nothing is deleted)."""
+    from app import anki_sync, settings_manager
+    decks = list(((settings or {}).get("anki_sync_decks") or {}).get(language) or [])
+    if not decks or not settings_manager.connect_on(settings):
+        return True
+    fields = list(((settings or {}).get("anki_sync_fields") or {}).get(language) or [])
+    got = anki_sync.read_known_signal(language, anki.url, decks, fields, settings)
+    return got is not None and not got.get("loop_error")
+
+
+def _drop_swaps(ledger, language, done):
+    """The waiting swaps whose old card the remake deleted, dropped (`swap_queue.drop_cards`): Swap would make each
+    word a new card while the remake makes it again too — never two cards for one word -> how many were dropped.
+    A queue that can't be written now is logged (its swaps are made as usual)."""
+    notes = json.loads(tidy_row(ledger, done["id"])["notes"] or "{}")
+    gone = {int(c) for n in done.get("deleted") or () for c in (notes.get(str(n)) or {}).get("cards") or ()}
+    if not gone:
+        return 0
+    from app.connect import swap_queue
+    try:
+        return len(swap_queue.drop_cards(language, gone, REMAKE))
+    except Exception:
+        log.exception("Connect's remake: the waiting swaps of the deleted cards couldn't be dropped")
+        return 0
 
 
 def requeue(steps, ledger, language, done, settings=None, open_store=None):
@@ -1343,7 +1437,7 @@ def act_remake_plan(settings, language, anki=None):
         return _remake_guarded(settings, plan, Ledger)
 
 
-def act_remake(settings, language, before=False, steps=None, anki=None):
+def act_remake(settings, language, before=False, steps=None, anki=None, wide=False):
     """*Make my new cards again…*'s yes (on a worker): `remake`, then its freed words queued again (`requeue`) and
     Connect woken -> {"cards", "id", "kept", "queued", "ahead", "studied" (the words of the cards studied while the
     copy was made: dropped from the delete at the last read, `run`'s `meanwhile`)}, or {"cards": 0, "say": why nothing}. Raises CliError
@@ -1359,7 +1453,8 @@ def act_remake(settings, language, before=False, steps=None, anki=None):
     steps = steps or runner.Steps(settings, live=True)
 
     def go(ledger):
-        done = remake(anki, ledger, language, settings, lambda: library.open_store(language), before=before)
+        done = remake(anki, ledger, language, settings, lambda: library.open_store(language), before=before,
+                      wide=wide)
         if done.get("pending"):         # the library couldn't be written now: Connect's next look frees the words and
             again = {"queued": 0, "ahead": 0, "pending": True}      # queues them (`finish_pending`'s `then`)
         else:

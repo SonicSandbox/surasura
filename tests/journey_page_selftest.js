@@ -1057,10 +1057,11 @@
         if (routeOn("line/flag") && card().querySelector(".fl")) {
           card().querySelector(".fl").click(); await settle();
           $('.flagp [data-reason="parsing"]').click();
-          const n0 = CALLS.length;
+          st.scrollTop = 0; J.listScrolled(); await settle();      // the List scrolled while the sheet is open: the word moves
+          const n0 = CALLS.length, moved = J.S.wi === 0;
           $(".flagp [data-flagit]").click(); await settle();
           const fc = CALLS.slice(n0).find(([, rt]) => rt === "line/flag");
-          ok("List: ⚑ on a card flags that card's line", fc && fc[2].word === w[0] && fc[2].on === true, fc && fc[2].word);
+          ok("List: ⚑ on a card flags that card's line, even when the List scrolled while its sheet was open", moved && fc && fc[2].word === w[0] && fc[2].on === true, JSON.stringify([moved, fc && fc[2].word]));
           card().querySelector(".fl").click(); await settle();
           const un = $(".flagp [data-unflag]"); if (un) { un.click(); await settle(); }
         }

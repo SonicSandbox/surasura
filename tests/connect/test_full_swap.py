@@ -14,9 +14,10 @@ What each test holds still:
 - **Undo:** every old value and the old media back, the card left in reviews; refused after a hand edit; twice:
   nothing more; the ledger's line of the card back to the old one (decision 15: *sentence from now*);
 - **decision 15:** the card keeps its first job's tag and show tag (*first learned from*), and the ledger's newest
-  made outcome of the note is its line now; its first in-place swap adds the episode it was first made from
-  (`surasura::learned::<show>::s01e02`), never changed after, taken off by that swap's Undo — the learner's tags
-  untouched.
+  made outcome of the note is its line now; its first in-place swap adds the episode it was first made from to a card
+  made before TAGS-118 (`Surasura::first-met::<show>::s01e02`; `surasura::learned::` before), never changed after,
+  taken off by that swap's Undo; each in-place swap rewrites the sentence tag (`Surasura::sentence::…`, TAGS-118) and
+  its Undo puts the old one back — the learner's tags untouched.
 What a wrong answer costs: a card that loses its reviews (the reason to swap), a learner's edit overwritten, a word's
 side rewritten, an old clip lost for good, or an Undo that writes over the learner's own work.
 Real Japanese and Chinese lines from tests/Test Resources (the simple Swap's CASES); the ledger is real; Anki is the
@@ -30,8 +31,8 @@ import time
 import pytest
 
 from app import path_utils
-from app.connect import (anki_miner, deleted, fields, library, media_names, runner, sentence_audio, shelf, swap,
-                         swap_queue, tidy, undo)
+from app.connect import (anki_miner, deleted, fields, library, media_names, runfile, runner, sentence_audio, shelf,
+                         swap, swap_queue, tidy, undo)
 from app.connect.ledger import SWAP
 from tests.connect.test_kantan_sl_swap import CASES, Anki as SwapAnki, Steps, _lists, _queued, _row, ledger  # noqa: F401
 
@@ -206,7 +207,7 @@ def test_a_flagged_connect_card_gets_its_new_sentence_in_place_keeps_its_reviews
 
 
 class _Store:
-    """The library store as `learned_tag` reads it: an item's file, its show's title and its record."""
+    """The library store as `first_met_tag` reads it (`library.source`): an item's file, its show's title, its record."""
 
     def __init__(self, rel_path, title=None, record=None):
         self.rel_path, self.title, self.record = rel_path, title, record or {}
@@ -230,20 +231,20 @@ def _titles(monkeypatch):
 
 
 @pytest.mark.parametrize("store, tag", [
-    (_Store("Toshokan/Toshokan - 02.mkv", "Toshokan"), "surasura::learned::toshokan::s01e02"),
+    (_Store("Toshokan/Toshokan - 02.mkv", "Toshokan"), "Surasura::first-met::Toshokan::s01e02"),
     (_Store("ゆるキャン△/Season 02/ゆるキャン△ S02E03.mkv", "ゆるキャン△ SEASON２"),
-     "surasura::learned::ゆるキャン△_season２::s02e03"),
+     "Surasura::first-met::ゆるキャン△_SEASON２::s02e03"),
     (_Store("hato/abc.mkv", "Hibike! Euphonium 3", {"show": {"season": 3, "episode": 4}}),
-     "surasura::learned::hibike!_euphonium_3::s03e04"),      # hato's record names the place: it wins
-    (_Store("甄嬛传/甄嬛传 第05集.mp4", "甄嬛传"), "surasura::learned::甄嬛传::s01e05"),
-    (_Store("三体.epub"), "surasura::learned::三体"),           # a book: no place in a show, no show — its name
+     "Surasura::first-met::Hibike!_Euphonium_3::s03e04"),      # hato's record names the place: it wins
+    (_Store("甄嬛传/甄嬛传 第05集.mp4", "甄嬛传"), "Surasura::first-met::甄嬛传::s01e05"),
+    (_Store("三体.epub"), "Surasura::first-met::三体"),           # a book: no place in a show, no show — its name
     (_Store("Toshokan/Toshokan - 12.5.mkv", "Toshokan", {"show": {"episode": 12.5}}),
-     "surasura::learned::toshokan::s01e12.5"),
+     "Surasura::first-met::Toshokan::s01e12.5"),
 ])
 def test_the_first_episode_tag_names_the_show_and_episode_as_connect_names_them(ledger, _titles, store, tag):
-    """Decision 15's tag (PROVISIONAL): the show in its `Surasura::from::` form, lowercase, the episode as Connect
-    places it in its show — from the item the card was FIRST made from (the note's first made outcome), never the
-    swap's."""
+    """Decision 15's tag, named first-met since TAGS-118 (PROVISIONAL): the show as mining's tags write it
+    (`runfile.source_tag`), the episode as Connect places it in its show — from the item the card was FIRST made from
+    (the note's first made outcome), never the swap's."""
     _made_by_connect(ledger, "ja")
     swap_job = ledger.queue("ja", 8, "user", None, store_id="s1")
     ledger.end_batch(swap_job, 1, "done", [{"word": "w", "reading": "", "outcome": "made", "note_id": 900,
@@ -253,25 +254,25 @@ def test_the_first_episode_tag_names_the_show_and_episode_as_connect_names_them(
     def open_store():
         seen.append(1)
         return store
-    assert swap.learned_tag(ledger, 900, open_store) == tag
+    assert swap.first_met_tag(ledger, 900, open_store) == tag
     assert seen == [1]
 
 
 def test_the_first_episode_tag_is_none_when_nothing_can_say_it(ledger, _titles):
-    assert swap.learned_tag(ledger, 900, lambda: _Store("a.mkv", "A")) is None      # no card made of that note
+    assert swap.first_met_tag(ledger, 900, lambda: _Store("a.mkv", "A")) is None      # no card made of that note
     _made_by_connect(ledger, "ja")
-    assert swap.learned_tag(ledger, 900, None) is None
+    assert swap.first_met_tag(ledger, 900, None) is None
 
     def busy():
         raise runner.Wait(runner.LIBRARY_BUSY)
-    assert swap.learned_tag(ledger, 900, busy) is None                  # the store busy: no tag, never a wrong one
-    assert swap.learned_tag(ledger, 900, lambda: _Store("", None)) is None
+    assert swap.first_met_tag(ledger, 900, busy) is None                # the store busy: no tag, never a wrong one
+    assert swap.first_met_tag(ledger, 900, lambda: _Store("", None)) is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_the_first_in_place_swap_adds_the_first_episode_tag_once_and_its_undo_takes_it_off(
         ledger, lang, tmp_path, monkeypatch):
-    learned = "surasura::learned::toshokan::s01e02"
+    learned = "Surasura::first-met::Toshokan::s01e02"
     anki = _card(Anki(), lang)
     anki.notes_[900]["tags"].append("my_own")
     _made_by_connect(ledger, lang)
@@ -296,17 +297,57 @@ def test_a_card_already_holding_a_first_episode_tag_keeps_it_and_its_undo_leaves
     """The tag is written once: a card that has one (its first swap's, kept by the learner after a hand fix, or one
     the learner wrote) gets no second, and this swap's Undo never takes off what it didn't put on."""
     anki = _card(Anki(), "ja")
-    anki.notes_[900]["tags"].append("surasura::learned::toshokan::s01e01")
+    anki.notes_[900]["tags"].append("surasura::learned::toshokan::s01e01")     # before TAGS-118's rename
     _made_by_connect(ledger, "ja")
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
     swap.write_in_place(anki, ledger, row, _rendered(tmp_path, "ja"), MAPPING, str(tmp_path / "kept"),
-                        learned="surasura::learned::toshokan::s01e02")
-    tags = [t for t in anki.notes_[900]["tags"] if t.startswith(swap.LEARNED_PREFIX)]
+                        learned="Surasura::first-met::Toshokan::s01e02")
+    tags = [t for t in anki.notes_[900]["tags"] if t.startswith(("surasura::learned::", runfile.FIRST_MET_PREFIX))]
     assert tags == ["surasura::learned::toshokan::s01e01"]
     _job_made(ledger, swap.in_place_row(ledger, row["job_id"]), 900)
     swap.look(Steps(), ledger, "ja", anki=anki, files=5)
     swap.undo(anki, ledger, "ja", row["id"])
     assert "surasura::learned::toshokan::s01e01" in anki.notes_[900]["tags"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_each_in_place_swap_rewrites_the_sentence_tag_and_its_undo_puts_the_old_one_back(
+        ledger, lang, tmp_path, monkeypatch):
+    """TAGS-118 (Sonic: the episode the sentence was taken from, in a tag): the card mined from episode 2 carries
+    `sentence::…::s01e02`; its in-place swap onto episode 5's line takes that off and puts `…::s01e05` on, with the
+    write; the swap's Undo puts episode 2's back and takes 5's off. first-met (written at mining) never moves, and
+    the learner's own tags — one that merely looks alike included — are never touched."""
+    first = "Surasura::first-met::Toshokan::s01e02"
+    was, now = "Surasura::sentence::Toshokan::s01e02", "Surasura::sentence::Toshokan::s01e05"
+    anki = _card(Anki(), lang)
+    anki.notes_[900]["tags"] = [FIRST_TAG, first, was, "my_own", "Surasura::sentences_i_like"]
+    _made_by_connect(ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    assert swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, str(tmp_path / "kept"),
+                               learned=first, sentence=now) == (swap.IN_PLACE, 900)
+    assert set(anki.notes_[900]["tags"]) == {FIRST_TAG, first, now, "my_own", "Surasura::sentences_i_like",
+                                             swap.SWAP_TAG}
+    _job_made(ledger, swap.in_place_row(ledger, row["job_id"]), 900)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    swap.undo(anki, ledger, lang, row["id"])
+    assert set(anki.notes_[900]["tags"]) == {FIRST_TAG, first, was, "my_own", "Surasura::sentences_i_like"}
+
+
+def test_a_swap_onto_a_line_of_the_same_episode_leaves_the_sentence_tag_as_it_is(ledger, tmp_path, monkeypatch):
+    """The same episode's tag (in another case: Anki's tags ignore it) is neither taken off nor added, so the swap's
+    Undo, too, leaves it where it was."""
+    tag = "Surasura::sentence::Toshokan::s01e02"
+    anki = _card(Anki(), "ja")
+    anki.notes_[900]["tags"] = [FIRST_TAG, tag]
+    _made_by_connect(ledger, "ja")
+    _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
+    swap.write_in_place(anki, ledger, row, _rendered(tmp_path, "ja"), MAPPING, str(tmp_path / "kept"),
+                        sentence=tag.lower())
+    assert [t for t in anki.notes_[900]["tags"] if t.lower().startswith("surasura::sentence::")] == [tag]
+    _job_made(ledger, swap.in_place_row(ledger, row["job_id"]), 900)
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    swap.undo(anki, ledger, "ja", row["id"])
+    assert [t for t in anki.notes_[900]["tags"] if t.lower().startswith("surasura::sentence::")] == [tag]
 
 
 def test_a_journey_swap_in_place_never_takes_the_card_out_of_reviews(ledger, tmp_path, monkeypatch):
@@ -736,7 +777,7 @@ def test_the_swapped_cards_media_are_named_by_the_line_before_the_write_so_its_u
     monkeypatch.setattr(steps, "run_dir", lambda job: str(tmp_path / "run"))
     monkeypatch.setattr(steps, "_anki_miner_held", lambda l: {})
     monkeypatch.setattr(steps, "_settings", lambda l: {})
-    monkeypatch.setattr(steps, "show", lambda l, j: None)
+    monkeypatch.setattr(steps, "source", lambda l, j: None)
     monkeypatch.setattr(steps, "_media_key", lambda l, j: "toshokan-05")
     picked = {"video": "Toshokan - 05.mkv", "subtitle": "Toshokan - 05.ass"}
     words = [{"word": word, "reading": "", "line_start": 190.0, "line_end": 193.5, "line_text": other}]

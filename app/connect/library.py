@@ -398,6 +398,19 @@ def show_title(store, item_id):
     return row[0] if row and row[0] else None
 
 
+def source(store, item_id):
+    """TAGS-118: (the show's name, its place) a card cut from item `item_id` names in its source tags
+    (`runfile.card_tags`): its work's title (`show_title`), else its file's name; the place as `part_of` gives it
+    (None: a book, a channel's video, a special) — or None when the store has no such item (no tag, never a wrong one).
+    Decision 15's rule (Swap's first-episode tag, FS-1), now one for mining, Swap and the rename."""
+    item = store.item(int(item_id))
+    if item is None:
+        return None
+    rel = item.get("rel_path")
+    name = show_title(store, int(item_id)) or os.path.splitext(os.path.basename(str(rel or "")))[0]
+    return name, part_of(store, int(item_id), rel)
+
+
 def part_of(store, item_id, rel_path):
     """Michi-EO: an item's place in its show, (season, episode), or None (it names none: a channel's single video, a
     special). Its record's (hato's, the browser's `show`; none named is the first season), else its file's name as

@@ -259,7 +259,7 @@ def test_the_runners_mine_hands_anki_miner_the_books_reading_and_no_voice_mark(t
         return {"outcomes": []}
     monkeypatch.setattr(anki_miner, "mine_batch", mine_batch)
     steps = SimpleNamespace(loaded={}, url="http://127.0.0.1:9", run_dir=lambda job: str(tmp_path / "runs"),
-                            _anki_miner_held=lambda lang: {}, _settings=lambda lang: {}, show=lambda lang, job: None,
+                            _anki_miner_held=lambda lang: {}, _settings=lambda lang: {}, source=lambda lang, job: None,
                             _reviewing=lambda: False, _place=lambda *a: None)
     picked = {"reading": TEXT["ja"], "video": None, "subtitle": None, "words": []}
     picked["voiced"] = True                                     # (an older pick's)

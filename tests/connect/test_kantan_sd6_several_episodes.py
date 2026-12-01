@@ -55,7 +55,7 @@ def call(tmp_path, fake_miner, monkeypatch):
         here, there = FILES[lang]
         words, theirs = _words(here, lang, own), _words(there, lang, other)
         more = [{"video": str(videos["第04話.mkv"]), "subtitle": there, "words": theirs, "subtitle_offset": 0.5,
-                 "show": "ぼっち・ざ・ろっく！"}]
+                 "show": "ぼっち・ざ・ろっく！", "place": (1, 4)}]
         done = anki_miner.mine_batch(fake_miner.path, lang, "job-1", str(videos["第01話.mkv"]), here, words,
                                      fields.from_export(LAPIS_EXPORT), "Surasura", str(tmp_path / "runs" / "job-1"),
                                      "http://127.0.0.1:9", more=more, **kw)
@@ -83,7 +83,9 @@ def test_one_call_sends_every_episode_under_the_jobs_tag_and_reads_each_result_b
     assert [os.path.basename(e["video_file"]) for e in sent["episodes"]] == ["第01話.mkv", "第04話.mkv"]
     own, other = sent["episodes"]
     assert runfile.job_tag("job-1") in own["tags"].split() and runfile.job_tag("job-1") in other["tags"].split()
-    assert runfile.from_tag("ぼっち・ざ・ろっく！") in other["tags"].split(), "the line's own show on its card"
+    assert set(runfile.card_tags("ぼっち・ざ・ろっく！", (1, 4))) <= set(other["tags"].split()), \
+        "the line's own show and episode on its card (TAGS-118: first-met + sentence)"
+    assert not any(t.startswith(runfile.FIRST_MET_PREFIX) for t in own["tags"].split()), "no show known: none"
     assert other.get("subtitle_offset") == 0.5, "the other episode cut at its own shift"
     assert [o["word"] for o in done["outcomes"]] == [w["word"] for w in words + theirs], "the words' order"
     assert _outcomes(done) == ["made"] * (len(words) + len(theirs))
@@ -181,12 +183,13 @@ def spread(monkeypatch):
     monkeypatch.setattr(anki_miner, "find", lambda loaded: "am.exe")
     monkeypatch.setattr(verbs, "_anki_miner_setup",
                         lambda loaded, lang, run_dir, held=None: (None, None, SimpleNamespace(word="Word")))
-    monkeypatch.setattr(runner.Steps, "show", lambda self, lang, job: f"show-{job['item_id']}")
+    monkeypatch.setattr(runner.Steps, "source", lambda self, lang, job: (f"show-{job['item_id']}", (1, job["item_id"])))
     calls = []
 
     def capture(path, lang, job, video, subtitle, words, *args, more=None, on_progress=None, **kwargs):
         calls.append({"video": video, "subtitle": subtitle, "words": [w["word"] for w in words], "more": more,
-                      "show": kwargs.get("show"), "offset": kwargs.get("subtitle_offset")})
+                      "show": kwargs.get("show"), "place": kwargs.get("place"),
+                      "offset": kwargs.get("subtitle_offset")})
         if on_progress is not None:
             on_progress({"stage": 3, "stages": 5, "done": 1, "total": 2, "run": 1, "runs": 2})
         sent = list(words) + [w for m in more or () for w in m["words"]]
@@ -212,9 +215,10 @@ def test_one_batch_goes_as_one_call_and_the_outcomes_come_back_in_the_words_orde
     got = runner.Steps({}).mine("ja", {"id": 9, "item_id": 1, "tag": "9"}, picked, words, 1)
     (one,) = spread
     assert one["video"] == "第01話.mkv" and one["words"] == ["迷宮"] and one["show"] == "show-1"
+    assert one["place"] == (1, 1), "TAGS-118: each episode's own place beside its show"
     (more,) = one["more"]
     assert more["video"] == "第04話.mkv" and [w["word"] for w in more["words"]] == ["冒険", "大衆"]
-    assert more["subtitle_offset"] == 1.24 and more["show"] == "show-4"
+    assert more["subtitle_offset"] == 1.24 and more["show"] == "show-4" and more["place"] == (1, 4)
     assert [o["word"] for o in got["outcomes"]] == ["冒険", "迷宮", "大衆"]
     assert all(o["outcome"] == "made" for o in got["outcomes"])
 
@@ -296,7 +300,7 @@ def test_a_call_that_ended_in_doubt_leaves_every_episodes_words_to_be_read_back_
     monkeypatch.setattr(anki_miner, "find", lambda loaded: "am.exe")
     monkeypatch.setattr(verbs, "_anki_miner_setup",
                         lambda loaded, lang, run_dir, held=None: (None, None, SimpleNamespace(word="Word")))
-    monkeypatch.setattr(runner.Steps, "show", lambda self, lang, job: None)
+    monkeypatch.setattr(runner.Steps, "source", lambda self, lang, job: None)
 
     def ended(*args, **kwargs):
         e = anki_miner.AnkiMinerError(kind, "Anki Miner stopped")

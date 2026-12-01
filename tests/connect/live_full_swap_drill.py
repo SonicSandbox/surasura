@@ -341,7 +341,7 @@ def main():
                                                     f"drill-{run}-{key}", 190.0, 192.5, other, "SentenceAudio",
                                                     "Picture")
                 stored |= set(named)
-                learned = swap.learned_tag(ledger, notes[key], lambda: library.open_store("ja"))
+                learned = swap.first_met_tag(ledger, notes[key], lambda: library.open_store("ja"))
                 t0 = time.perf_counter()
                 for tries in range(1, 41):  # Anki's media sync after the profile loads refuses media: the app's
                     try:                    # job waits and its next look tries again — so does the drill

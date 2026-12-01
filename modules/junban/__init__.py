@@ -114,7 +114,7 @@ SETTINGS_DEFAULTS = {
     "junban_later_tag": False,
     "junban_later_flag": False,
     "junban_later_suspend": False,
-    # The show each card the list places is for, as a label (`Surasura::for::<show>`, `show_tags.py`; laptop round 8
+    # The show each card the list places is for, as a label (`Surasura::up-next::<show>`, `show_tags.py`; laptop round 8
     # #50, LF4-3): on, written where it changed by every re-order that writes more than positions. Not in Settings:
     # positions only (`auto._POSITIONS_ONLY`) turns it off for that run.
     "junban_show_tags": True,

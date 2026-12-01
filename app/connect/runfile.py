@@ -42,8 +42,17 @@ NAME_TAG = "surasura::name"     # on every card of a name (G1.3), added after mi
 # Laptop round 8 #50 (LF4-3 = A, Sonic: "the show title it came from, and … the show that it's targeted for"): the show a
 # card was mined from (fixed: Connect's run file, with the job's tag) and the show it is ordered for (Junban's, moving
 # with the order: `modules/junban/show_tags.py`). Anki's tags are whitespace-separated: `show_slug` makes one tag.
-FROM_PREFIX = "Surasura::from::"
-FOR_PREFIX = "Surasura::for::"
+# TAGS-118 (OPEN-FOR-SONIC 118, Sonic 2026-11-28; the names PROVISIONAL): clearer names, and the sentence's own
+# episode as a tag — `first-met` the episode the card was first made from (written at mining, never changed; it
+# replaces `from` and Swap's `surasura::learned::`), `sentence` the episode its sentence is from now (written at mining,
+# rewritten by each in-place Swap, put back by its Undo), `up-next` Junban's label (it replaces `for`). The old names
+# are read only by the one-time rename (`tag_names`) and by readers of cards it hasn't reached yet.
+FIRST_MET_PREFIX = "Surasura::first-met::"
+SENTENCE_PREFIX = "Surasura::sentence::"
+UP_NEXT_PREFIX = "Surasura::up-next::"
+FROM_PREFIX = "Surasura::from::"            # before TAGS-118
+FOR_PREFIX = "Surasura::for::"              # before TAGS-118
+LEARNED_PREFIX = "surasura::learned::"      # before TAGS-118 (Swap's, decision 15)
 
 # The keys `config` may hold (Anki Miner 3.5.0 `cli/api/settings.py` ALLOWED_OVERLAY_KEYS; 3.7.0 adds the bold, and
 # takes the two sentence keys only as false)
@@ -161,10 +170,37 @@ def show_slug(title):
     return text
 
 
-def from_tag(title):
-    """The tag naming the show a card was mined from, or "" for no title."""
+def source_tag(prefix, title, place=None):
+    """TAGS-118: `<prefix><show>::s<season>e<episode>` — the show as `show_slug` writes it, the episode as Connect
+    places it in its show (`library.part_of`: `s01e02`, `s01e12.5`); `<prefix><show>` alone for no place (a book, a
+    channel's video, a special); "" for no title (no tag, never a wrong one)."""
     slug = show_slug(title)
-    return FROM_PREFIX + slug if slug else ""
+    if not slug:
+        return ""
+    if not place:
+        return prefix + slug
+    season, number = place
+    number = f"{int(number):02d}" if float(number).is_integer() else str(number)
+    return f"{prefix}{slug}::s{int(season):02d}e{number}"
+
+
+def card_tags(title, place=None):
+    """TAGS-118: a card's two source tags as it is made — (first-met, sentence), both naming the episode its sentence
+    is cut from (`source_tag`); () for no title."""
+    first = source_tag(FIRST_MET_PREFIX, title, place)
+    return (first, SENTENCE_PREFIX + first[len(FIRST_MET_PREFIX):]) if first else ()
+
+
+def show_of_tags(tags):
+    """TAGS-118: the show (its slug, case folded) a card's sentence is from by its tags: its `sentence` tag's, else its
+    `first-met` tag's, else the old `from` tag's (a card the rename hasn't reached); None for none."""
+    folded = [unicodedata.normalize("NFC", str(t)).casefold() for t in tags or ()]
+    for prefix in (SENTENCE_PREFIX, FIRST_MET_PREFIX, FROM_PREFIX):
+        p = prefix.casefold()
+        got = next((t[len(p):] for t in folded if t.startswith(p) and len(t) > len(p)), None)
+        if got is not None:
+            return got.split("::", 1)[0]
+    return None
 
 
 def job_tag(job):

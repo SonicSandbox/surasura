@@ -298,12 +298,14 @@ def _keep(anki, names, keep_dir):
 
 
 def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None, by="swap", verb=VERB, extra=(),
-            on_record=None, loose=()):
+            on_record=None, loose=(), drop=()):
     """The replace mode (the docstring above) -> {"id" (None when nothing was written), "filled": [note id] or [],
     "skipped": {note id: why}}. `new` {field: value}; `was` {field: the value it must still hold}, one per field of
     `new`; `media` {name: a file on disk} stored under that name (Anki's own answer is the name written); `keep_dir`:
     where the replaced media are copied first; `extra`: more tags put on with `tag` (FS-1: the first-episode tag),
-    each only when the note hasn't it — those, recorded, are the ones its Undo takes off; `on_record(id)`: called with
+    each only when the note hasn't it — those, recorded, are the ones its Undo takes off; `drop` (TAGS-118: the old
+    sentence tag): tag prefixes — the note's tags under one, other than `extra`'s, are taken off with the write and
+    recorded, and its Undo puts them back; `on_record(id)`: called with
     the record's id once it is written, before Anki is touched (the caller keeps it: a kill or an error anywhere after
     leaves a record it can settle); `loose`: fields of `new` another fill writes after this one (FS-1: the sentence
     furigana it empties, Backfill's ふりがな refills) — Undo puts them back too, but never reads them as changed since.
@@ -333,8 +335,11 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
         kept = _keep(anki, gone, os.path.join(keep_dir, rid)) if keep_dir and gone else {}
         had = any(str(t).lower() == str(tag or "").lower() for t in note.get("tags") or ())
         on = {str(t).lower() for t in note.get("tags") or ()}
+        keep = {str(t).lower() for t in extra or () if t}
         rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "mode": REPLACE, "field": None,
                "tag": tag, "had_tag": had, "extra": [t for t in extra or () if t and t.lower() not in on],
+               "dropped": [str(t) for t in note.get("tags") or () if str(t).lower() not in keep
+                           and str(t).lower().startswith(tuple(str(p).lower() for p in drop or ()))],
                "loose": sorted(f for f in loose or () if f in new),
                "by": by, "notes": {str(n): dict(new)},
                "was": {str(n): {f: str(was[f] or "") for f in new}}, "media": sorted(stored_new), "kept": kept,
@@ -365,6 +370,8 @@ def replace(anki, ledger, note_id, new, was, media=None, keep_dir=None, tag=None
                 anki.tag([n], tag)
             for t in rec["extra"]:
                 anki.tag([n], t)
+            for t in rec["dropped"]:
+                anki.tag([n], t, on=False)
             for name in kept:
                 if not anki.users(name):                      # an old file no other note names goes (a copy kept)
                     anki.delete_media(name)
@@ -432,11 +439,14 @@ def _undo_replace(anki, rec):
 
 
 def _tags_off(anki, n, rec):
-    """A `replace` record's tags off its note on Undo: `tag` unless the note had it, and each `extra` it put on."""
+    """A `replace` record's tags off its note on Undo: `tag` unless the note had it, and each `extra` it put on; each
+    tag it took off (`dropped`, TAGS-118) back on."""
     if rec.get("tag") and not rec.get("had_tag"):
         anki.tag([n], rec["tag"], on=False)
     for t in rec.get("extra") or ():
         anki.tag([n], t, on=False)
+    for t in rec.get("dropped") or ():
+        anki.tag([n], t)
 
 
 def undo(anki, ledger, rid, verb=VERB):

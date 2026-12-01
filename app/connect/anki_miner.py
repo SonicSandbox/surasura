@@ -1323,7 +1323,7 @@ def tag_names(url, words, outcomes):
 def mine_batch(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, url, attempt=1,
                subtitle_offset=0.0, timeout=MINE_TIMEOUT, wait=0.0, expect_profile=None, on_progress=None,
                known=None, should_stop=None, show=None, reading=None, from_audio=False, names=None,
-               word_audio=True, workers=None, more=None, should_pause=None):
+               word_audio=True, workers=None, more=None, should_pause=None, place=None):
     """One batch of one episode, end to end (§ above), holding `anki-writer` (waiting up to `wait` s for another
     writer; still held -> AnkiMinerError `busy`). `words`: pick's; `mapping`: fields.Mapping (from this profile's
     export); `profile_name`: `connect_anki_miner_profile`; `url`: AnkiConnect's address, for the names' tag. Returns
@@ -1340,8 +1340,9 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
     `should_pause()` (OPEN 40: is a review on in Anki?): asked at a poll at most every PAUSE_LOOK_S; True -> the same
     cancel file, Anki Miner ends at its next card, and the answer carries `paused` instead (`cancelled`'s `paused`):
     the batch waits for the review's end, never a Stop — a Stop pressed too wins (`stopped`). `show`
-    (laptop round 8 #50, LF4-3): the title of the show the episode belongs to: every card it makes also carries
-    `runfile.from_tag(show)`. `reading` (Z-9): the book's or
+    (laptop round 8 #50, LF4-3): the title of the show the episode belongs to, `place` its (season, episode) in it
+    (`library.source`; None: none): every card it makes also carries `runfile.card_tags(show, place)` (TAGS-118:
+    first-met + sentence). `reading` (Z-9): the book's or
     the text's file Anki Miner reads (an Anki Miner naming `reading` only): `video` and `subtitle` unused, each word
     named by its sentence. `video` an audio file (`is_audio`, Z-16: an audiobook's, a podcast's): mined as Anki Miner's
     audio episode, the clips cut from it (an Anki Miner naming `audio-episodes` only). `from_audio` (Michi-NS, Q5): the
@@ -1351,7 +1352,7 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
     *Word audio from Google* off, `runfile.word_audio_on`): the run's word-audio field is sent unmapped
     (`runfile.config`), so no word goes to Google. `workers` (Michi-LP, `power.clip_cuts`): the clips Anki Miner cuts
     at once in this run (None: the profile's own). `more` (Kantan-SD 6): the other episodes this batch's words are cut
-    from — [{"video", "subtitle", "words", "subtitle_offset", "show"}], a Best sentence's — each an episode of the
+    from — [{"video", "subtitle", "words", "subtitle_offset", "show", "place"}], a Best sentence's — each an episode of the
     same call (Anki Miner starts once and loads its dictionaries once: API.md, `episodes`), its run `<run id>-s<n>`,
     its cards under the same job tag; `outcomes` then holds `words`' and each of `more`'s in turn, `on_progress` is
     told which run works (`run`, of `runs`), a Stop cancels every run, and one whose file can't be read leaves its
@@ -1374,7 +1375,7 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
         try:
             done = _mine_held(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, attempt,
                               subtitle_offset, timeout, expect_profile, on_progress, known, should_stop, show,
-                              reading, from_audio, names, word_audio, workers, more, should_pause)
+                              reading, from_audio, names, word_audio, workers, more, should_pause, place)
         except runfile.RunFileError as e:
             raise AnkiMinerError("refused", f"The run file for Anki Miner couldn't be written: {e}") from None
         done["tagged"], done["tag_pending"] = [], []
@@ -1424,7 +1425,7 @@ ZH_UPDATE = ("Chinese cards need Anki Miner 3.12 or newer. Update Anki Miner fro
 def _mine_held(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, attempt,
                subtitle_offset, timeout, expect_profile=None, on_progress=None, known=None, should_stop=None,
                show=None, reading=None, from_audio=False, names=None, word_audio=True, workers=None, more=None,
-               should_pause=None):
+               should_pause=None, place=None):
     info, profile = preflight(path, language, profile_name, known)
     if expect_profile is not None and profile != expect_profile:
         raise AnkiMinerError("profile-changed", "Anki Miner's profile changed since the words were picked.")
@@ -1443,7 +1444,7 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
         # Z-16: the same for an audio file (an audiobook's, a podcast's) with an Anki Miner that doesn't mine audio
         raise AnkiMinerError("no-audio", "This Anki Miner can't mine audio.", verdict=info)
     run_id = f"{job}-{attempt}"
-    tags = " ".join(t for t in (runfile.job_tag(job), runfile.from_tag(show),
+    tags = " ".join(t for t in (runfile.job_tag(job), *runfile.card_tags(show, place),
                                 runfile.FROM_AUDIO_TAG if from_audio else "") if t)
     if reading is not None:
         episode = runfile.reading_episode(run_id, reading, runfile.word_requests(words, named, book=True), tags)
@@ -1454,12 +1455,13 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
     episodes, others = [episode], []
     for n, extra in enumerate(more or (), 1):
         # Kantan-SD 6: a Best sentence's episode, cut in the same call (one start, one dictionary load) — its own run
-        # folder and result, the job's tag, its own show's
+        # folder and result, the job's tag, its own show's and episode's (TAGS-118)
         other = f"{run_id}-s{n}"
         episodes.append(runfile.episode(
             other, extra["video"], extra["subtitle"],
             runfile.word_requests(extra["words"], named, app=info.get("app")),
-            tags=" ".join(t for t in (runfile.job_tag(job), runfile.from_tag(extra.get("show"))) if t),
+            tags=" ".join(t for t in (runfile.job_tag(job), *runfile.card_tags(extra.get("show"), extra.get("place")))
+                          if t),
             subtitle_offset=float(extra.get("subtitle_offset") or 0.0), features=named, language=language))
         others.append((other, extra["words"]))
     # BOOK-CARD: a book's or a text's run cuts no sound — under the audio card it makes the sentence card (Card sound

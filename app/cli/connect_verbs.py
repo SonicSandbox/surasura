@@ -636,17 +636,24 @@ def undo_args(parser):
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--job", type=int, metavar="N", help="the batch (Connect's job, as `status` lists it) to undo")
     which.add_argument("--shelf", metavar="RUN", help="a shelf restore point to put back (as `status` lists it)")
+    which.add_argument("--tag-names", action="store_true",
+                       help="put your cards' older Surasura tag names back (the one-time rename, TAGS-118)")
     parser.add_argument("--confirm", action="store_true",
                         help="do it (it can't be undone); without it, only what it would do")
 
 
 def undo(args):
     """*Undo this batch* (`--job`): the batch's cards nobody studied or changed, deleted from Anki; the rest listed
-    with why (`app/connect/undo.py`). `--shelf`: a shelf restore point put back. Without `--confirm`, the plan only
-    (nothing written). The window's in 2.x; only with Connect's preview on. Never while you review."""
+    with why (`app/connect/undo.py`). `--shelf`: a shelf restore point put back. `--tag-names`: the one-time rename
+    of the cards' source tags taken back (`app/connect/tag_names.py`; every language's cards: no window button).
+    Without `--confirm`, the plan only (nothing written). The window's in 2.x; only with Connect's preview on. Never
+    while you review."""
     loaded = settings()
     if not loaded.get("connect_enabled"):       # yours to ask with the automation off too (P4.1 row 4.1.1: set-up)
         return {"skipped": PREVIEW_OFF}
+    if args.tag_names:
+        from app.connect import tag_names
+        return tag_names.act(loaded, confirm=args.confirm, sync=_owe_sync)
     from app.connect import undo as undoing
     # the window's sequence too (P3.1 row 3.1.5): the checks, the plain words and the owed sync live in one place
     return undoing.act(loaded, language(args, loaded), job=args.job, shelf_run=args.shelf, confirm=args.confirm,

@@ -24,6 +24,8 @@ one `addTags` / `removeTags` per distinct tag in chunks — never a request per 
 """
 import json
 import logging
+import os
+import sqlite3
 import time
 import unicodedata
 
@@ -204,3 +206,56 @@ def undo(anki, ledger):
         _apply(anki, rec.get("add") or {}, False)
         _write(ledger, dict(rec, state=UNDONE))
     return True
+
+
+NOTHING = "Surasura hasn't renamed your cards' tags: there's nothing to undo."
+UNDONE_ALREADY = "The tag rename was undone already: your cards keep their older tag names."
+
+
+def _changed(rec):
+    return len({n for side in ("add", "remove") for ids in (rec.get(side) or {}).values() for n in ids})
+
+
+def act(settings, confirm=False, sync=None):
+    """`surasura-cli undo --tag-names` (the lead, 2026-12-01: Connect's own door, as `undo.act`) -> the answer: the
+    preview off → {"skipped"}; without `confirm` the plan from the ledger's record alone (Anki not asked) —
+    {"tag_names": True, "state", "cards", "say", "confirm": False}; with it `undo` and Anki's sync owed after
+    (`sync(settings)`, default `undo.owe_sync`) — the same + {"undone": bool}. Raises `CliError` as `undo.act`."""
+    from app.cli.contract import CliError
+    from app.connect import undo as undoing
+    if not (settings or {}).get("connect_enabled"):
+        return {"skipped": undoing.PREVIEW_OFF}
+    from app.connect.ledger import Ledger, TooNew, path
+    if not os.path.exists(path()):                      # Ledger() would make one
+        raise CliError("bad-data", undoing.NO_LEDGER)
+    try:
+        with Ledger() as ledger:
+            rec = record(ledger) or {}
+            state = rec.get("state")
+            n = _changed(rec)
+            say = (NOTHING if state not in (WRITING, DONE, UNDONE) else UNDONE_ALREADY if state == UNDONE else
+                   f"Undo puts the older tag names back on {undoing.cards(n)} and takes the new ones off.")
+            out = {"tag_names": True, "state": state, "cards": n, "say": say, "confirm": bool(confirm)}
+            if not confirm or state not in (WRITING, DONE):
+                return dict(out, undone=False) if confirm else out
+            if os.environ.get("SURASURA_NO_ANKI_SYNC"):     # the test suites, a developer's run: Anki is never reached
+                return {"skipped": undoing.NO_ANKI}
+            from app import anki_connect, locks
+            from app.cli import contract
+            anki = AnkiTags(anki_connect.address(settings))
+            try:
+                if anki.reviewing():
+                    raise CliError("anki-busy", undoing.REVIEWING)
+                undone = undo(anki, ledger)
+            except locks.Busy as e:
+                raise contract.busy_error("anki-writer", e.holder, undoing.WRITER_BUSY) from None
+            except anki_connect.AnkiError as e:
+                raise CliError("anki-closed", f"Anki isn't open (or stopped answering): {e}") from None
+            if undone:
+                (sync or undoing.owe_sync)(settings)
+                say = f"The older tag names are back on {undoing.cards(n)}."
+            return dict(out, undone=undone, say=say if undone else UNDONE_ALREADY)
+    except TooNew as e:
+        raise CliError("needs-you", str(e), ask="Update Surasura") from None
+    except (sqlite3.Error, OSError) as e:               # the ledger locked, a disk refusing a write
+        raise CliError("failed", undoing.RECORDS + (str(e).splitlines() or [type(e).__name__])[0][:160]) from None

@@ -133,3 +133,116 @@ def test_undo_of_a_batch_number_that_is_not_there_is_an_error(connected):
     code, answer = h.call("undo", "--job", "999")
     assert code != 0, "an unknown batch is an error exit"
     assert answer["type"] == "error" and answer["ok"] is False
+
+
+# --------------------------------------------------------------------------- #
+# `undo --tag-names` (TAGS-118): the one-time rename of the cards' source tags taken back, the same door's shape
+# --------------------------------------------------------------------------- #
+class FakeTagAnki:
+    """The rename's Anki (`tag_names.AnkiTags`): notes {id: [tags]}; `find` is Anki's search for the old prefixes."""
+
+    def __init__(self, tags):
+        self.tags = {n: list(t) for n, t in tags.items()}
+        self.busy = False
+        self.writes = 0
+
+    def reviewing(self):
+        return self.busy
+
+    def writer(self, verb):
+        return contextlib.nullcontext()
+
+    def find(self, query):
+        from app.connect import tag_names
+        return [n for n, tags in self.tags.items()
+                if any(t.casefold().startswith(p.casefold()) for t in tags for p in tag_names.OLD)]
+
+    def notes(self, ids):
+        return [{"noteId": n, "tags": list(self.tags[n])} for n in ids]
+
+    def tag(self, ids, tag, on=True):
+        self.writes += 1
+        for n in ids:
+            if on and tag not in self.tags[n]:
+                self.tags[n].append(tag)
+            elif not on and tag in self.tags[n]:
+                self.tags[n].remove(tag)
+
+
+BOCCHI = "ぼっち・ざ・ろっく！"
+OLD_TAGS = {201: [f"Surasura::from::{BOCCHI}", f"Surasura::for::{BOCCHI}", "自分のタグ"],
+            202: [f"surasura::learned::{BOCCHI}::s01e03", "Surasura::from::甄嬛传"], 203: ["自分のタグ"]}
+
+
+@pytest.fixture
+def renamed(monkeypatch):
+    """Preview on; Connect's run renamed the old tags of 201 and 202 (203 has none); the command line's Anki is the
+    fake, and every owed sync is counted. Returns (the fake, the synced list)."""
+    from app.connect import tag_names
+    h.write_settings(connect_enabled=True)
+    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
+    synced = []
+    monkeypatch.setattr(connect_verbs, "_owe_sync", lambda loaded: synced.append(1))
+    anki = FakeTagAnki(OLD_TAGS)
+    with Ledger(path()) as ledger:
+        assert tag_names.run(anki, ledger, lambda lang: None)["notes"] == 2
+    monkeypatch.setattr(tag_names, "AnkiTags", lambda url: anki)
+    return anki, synced
+
+
+def test_tag_names_undo_without_confirm_only_says_how_many_cards_and_writes_nothing(renamed):
+    # The plan is read from the ledger's record alone: Anki is never asked, nothing changes
+    anki, synced = renamed
+    after = {n: list(t) for n, t in anki.tags.items()}
+    writes = anki.writes
+    code, answer = h.call("undo", "--tag-names")
+    assert code == 0 and answer["confirm"] is False and answer["state"] == "done"
+    assert answer["cards"] == 2, "the two renamed notes; 203 (no old tag) was never touched"
+    assert anki.tags == after and anki.writes == writes and synced == []
+
+
+def test_tag_names_undo_with_confirm_puts_every_old_name_back_once(renamed):
+    # --confirm: the old names back, the new off, Anki's sync owed; a second --confirm has nothing left to do
+    from app.connect import tag_names
+    anki, synced = renamed
+    code, answer = h.call("undo", "--tag-names", "--confirm")
+    assert code == 0 and answer["undone"] is True and answer["cards"] == 2
+    assert {n: sorted(t) for n, t in anki.tags.items()} == {n: sorted(t) for n, t in OLD_TAGS.items()}
+    assert synced == [1]
+    with Ledger(path()) as ledger:
+        assert tag_names.record(ledger)["state"] == tag_names.UNDONE
+    writes = anki.writes
+    code, answer = h.call("undo", "--tag-names", "--confirm")
+    assert code == 0 and answer["undone"] is False and anki.writes == writes and synced == [1]
+
+
+def test_tag_names_undo_while_you_review_is_refused_and_the_rename_stands(renamed):
+    from app.connect import tag_names
+    anki, synced = renamed
+    anki.busy = True
+    code, answer = h.call("undo", "--tag-names", "--confirm")
+    assert code != 0 and answer["type"] == "error"
+    assert any(t.startswith("Surasura::first-met::") for t in anki.tags[201]) and synced == []
+    with Ledger(path()) as ledger:
+        assert tag_names.record(ledger)["state"] == tag_names.DONE
+
+
+def test_tag_names_undo_with_no_rename_recorded_says_so_and_builds_no_anki_client(connected, monkeypatch):
+    # A ledger whose cards were never renamed: nothing to undo, no Anki client, no error
+    from app.connect import tag_names
+    touched = []
+    monkeypatch.setattr(tag_names, "AnkiTags", lambda url: touched.append(url))
+    _finished_batch(connected)
+    code, answer = h.call("undo", "--tag-names", "--confirm")
+    assert code == 0 and answer["undone"] is False and answer["say"] == tag_names.NOTHING and touched == []
+
+
+def test_tag_names_undo_under_the_test_switch_never_reaches_anki(renamed, monkeypatch):
+    from app.connect import tag_names
+    anki, synced = renamed
+    monkeypatch.setenv("SURASURA_NO_ANKI_SYNC", "1")
+    writes = anki.writes
+    code, answer = h.call("undo", "--tag-names", "--confirm")
+    assert code == 0 and "SURASURA_NO_ANKI_SYNC" in answer["skipped"] and anki.writes == writes
+    with Ledger(path()) as ledger:
+        assert tag_names.record(ledger)["state"] == tag_names.DONE

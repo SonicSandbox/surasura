@@ -166,22 +166,34 @@ def _nothing_new():
 PUT_BACK_KEY = "settings:connect_tidy:put-back"       # its own press: *Tidy now* working doesn't silence it
 
 
-def read_sound(language):
-    """(A worker.) AUDIO-FILL: *Add sound*'s count as Connect last kept it (`card_sound.counted`: one ledger row), or
-    None (none kept yet, Connect absent, a read that failed)."""
+def read_sound(language, settings=None):
+    """(A worker.) AUDIO-FILL: *Add sound*'s count as Connect last kept it (`card_sound.counted`: one ledger row), with
+    whether the AI voice is on (`voice`) and how far ahead it voices (`days`) — SETTINGS-PASS — or None (none kept
+    yet, Connect absent, a read that failed)."""
     try:
         from app.connect import card_sound
-        return card_sound.counted(language)
+        got = card_sound.counted(language)
+        if got is not None:
+            got = dict(got, voice=card_sound._voice_on(settings, language), days=card_sound.days_of(settings))
+        return got
     except Exception:
         return None
 
 
 def sound_count_line(got):
-    """*Add sound*'s count beside its button, or "" (none kept yet: nothing shown)."""
+    """*Add sound*'s count beside its button, or "" (none kept yet: nothing shown). With no real sound to add and cards
+    waiting for the AI voice (on), it says so and when they get it (SETTINGS-PASS: "every card has it" read as if
+    the silent cards were done)."""
     if not got:
         return ""
     n = int(got.get("real") or 0)
-    return S.SOUND_COUNT_ONE if n == 1 else S.SOUND_COUNT.format(n=n) if n else S.SOUND_COUNT_NONE
+    if n:
+        return S.SOUND_COUNT_ONE if n == 1 else S.SOUND_COUNT.format(n=n)
+    ai = int(got.get("ai") or 0)
+    if ai and got.get("voice"):
+        ahead = S.SOUND_AHEAD.get(got.get("days"), S.SOUND_AHEAD_DAYS.format(n=got.get("days")))
+        return S.SOUND_WAIT_AI_ONE.format(ahead=ahead) if ai == 1 else S.SOUND_WAIT_AI.format(n=ai, ahead=ahead)
+    return S.SOUND_COUNT_NONE
 
 
 def sound_words(got):
@@ -838,7 +850,9 @@ class Live(QObject):
             import html
             from app.practice import STARTER
             view = self.page.row(row_id)
-            words = view.layout().itemAt(0).layout()                      # the row's words column
+            box = view.layout()                  # the row's words column: its first layout (Piyo's logo, a label,
+            words = next(box.itemAt(i).layout() for i in range(box.count())   # may stand before it: SETTINGS-PASS)
+                         if box.itemAt(i).layout() is not None)
             starter = sc.Door(S.PRACTICE_STARTER, tooltip=S.PRACTICE_STARTER_TIP, name=S.PRACTICE_STARTER)
             starter.clicked.connect(lambda _c=False: self.copy_practice("starter"))
             from app.qt import help_card           # help cards (§6.4): the ? is a press now — Piyo's card
@@ -920,6 +934,8 @@ class Live(QObject):
         self._paint_setup()
         if "enable_junban" in keys:
             self._paint_needs()                # S1: Card order's needs line follows 順's switch
+        if keys & {"enable_irodori", "card_sound_days"}:
+            self._read_sound()                 # SETTINGS-PASS: *Add sound*'s line follows the AI voice and its days
 
     def _language(self, _language):
         self.facts.update(known=None, band=None, auto=False, previews=None)
@@ -1642,7 +1658,8 @@ class Live(QObject):
         if "count" not in self.parts.get("card_sound_add", {}):
             return                                        # (its row not built yet: read when it is)
         language = self.page.language
-        self._run(read_sound, language, then=lambda got, lang=language: self._sound(lang, got))
+        self._run(read_sound, language, self._settings(),
+                  then=lambda got, lang=language: self._sound(lang, got))
 
     def _sound(self, language, got):
         from PyQt6 import sip

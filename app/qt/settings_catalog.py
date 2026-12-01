@@ -264,29 +264,29 @@ ROWS = (
     _row("known_import", "known", "door", sub=True, when=_road("import"), door=("migaku", "jiten", "apkg_known")),
     _row("words_to_leave_out", "known", "door", door=("word-lists",)),
 
-    # Anki & mining
-    _row("anki_connection", "anki", "status"),
-    _row("new_cards_a_day", "anki", "custom", ("words_per_day",), bounds=(0, None)),       # P9: Anki's own value
-    _row("new_cards_from", "anki", "custom"),          # Kyou-A: the library's option, a switch the store draws
+    # Anki & mining (SETTINGS-PASS, 3.0.22; the sub-groups' names PROVISIONAL): *Your cards* (what you get), *While you
+    # review* (your moves in Anki), *How mining runs* (when and how much), *Cards already in Anki*, then More options
+    _row("anki_connection", "anki", "status", group="your_cards"),
     _row("connect_enabled", "anki", "custom", ("connect_enabled",), when=_connect_switch),  # P5: Connect's switch
     _row("connect_needs_miner", "anki", "status", when=_needs_miner),                        # row 13: until it's found
-    _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
-    _row("connect_send_grammar", "anki", "toggle", ("connect_send_grammar",), when=_CONNECT),
+    _row("new_cards_a_day", "anki", "custom", ("words_per_day",), bounds=(0, None)),       # P9: Anki's own value
     # Kantan-SD (the mining model's sentence dial; PROVISIONAL words): which sentence each card is cut from
     _row("connect_sentence_dial", "anki", "choice", ("connect_sentence_dial",), options=("best", "nearest"),
          when=_CONNECT),
-    # Zh-C (CLAUDE.md §1): Chinese cards' word audio — the word sent to Google — only while this is on
-    _row("connect_zh_word_audio", "anki", "toggle", ("connect_zh_word_audio",), when=_all(_CONNECT, _zh)),
-    _row("connect_open_anki", "anki", "choice", ("connect_open_anki",), options=(False, True), when=_CONNECT),
-    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
-    # (above *Keep up to*: Tidy and REMAKE stay that row's sub-rows)
-    _row("connect_prestudied_only", "anki", "toggle", ("connect_prestudied_only",), when=_CONNECT),
-    _row("connect_backlog_cap", "anki", "number", ("connect_backlog_cap",), when=_CONNECT, bounds=(0, 5000)),
-    _row("connect_tidy", "anki", "action", sub=True, when=_CONNECT),        # Kyou-SH2: *Tidy now* (PROVISIONAL)
-    _row("connect_remake", "anki", "action", sub=True, when=_CONNECT),      # REMAKE: *Make my new cards again…*
-    _row("connect_trust_timing", "anki", "toggle", ("connect_trust_timing",), when=_CONNECT),
-    # Mado-LT (3.0.18; WL mock 04, PROVISIONAL words): *Your daily loop* — the three moves, one formula each: the move =
-    # what you do to its card in Anki. Known is *Count as known in Anki* (Kotoba-WS2: *Count suspended cards as known*
+    # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row moved here from App › Beta,
+    # still BETA: its switch, the setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove*
+    # (`modules.irodori.qt_settings`); a Japanese library only (the voice reads Japanese). Its slot is made whatever the
+    # module, so its header stands over the two rows under it too: one *Card sound* (SETTINGS-PASS: a header on each
+    # of the three drew it three times)
+    _row("ai_audio", "anki", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"), group="card_sound",
+         when=_all(_module("modules.irodori"), _ja)),
+    # AUDIO-FILL (3.0.21, Sonic § 106 decisions 9 + 10; PROVISIONAL words): *Add sound* — real sound on every card
+    # that can get it now, its count beside it (`card_sound.counted`) — and *Remove all AI audio…* (count first, then
+    # the sheet; a copy kept, Undo in the toast). Real sound needs no AI voice: both languages; the AI's row, Japanese
+    _row("card_sound_add", "anki", "custom", when=_CONNECT),
+    _row("card_sound_remove_ai", "anki", "custom", when=_all(_CONNECT, _ja)),
+    # Mado-LT (3.0.18; WL mock 04, PROVISIONAL words): *While you review* — the three moves, one formula each: the move
+    # = what you do to its card in Anki. Known is *Count as known in Anki* (Kotoba-WS2: *Count suspended cards as known*
     # folded in; one key, always shown — with Make cards for me and Automation on, Connect's signal reads every card in
     # the picked states, off the known-words sync reads the studied ones, `anki_sync.counted_suspended`), moved here
     # from Known words' More options (one home). Swap and Ignore: a suspended card's flag, read only while Connect is
@@ -294,46 +294,51 @@ ROWS = (
     # decides what a clash means (`review_loop.move_flags`)
     _row("known_from_anki", "anki", "tablets", ("known_from_anki",), group="loop",
          options=tuple(term for term, _label in settings_values.KNOWN)),
+    # Mado-LT 4: a list, not three side by side — its longest words, and a held fourth (順's *5 minutes after*), set
+    # side by side at Large text were wider than a small window's page: opening the fold widened the page past its
+    # view (its right edge cut off) and laid and painted it all again
     _row("loop_swap_flag", "anki", "select", ("loop_swap_flag",), options=MOVE_FLAGS, when=_CONNECT),
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md),
     # under its flag: *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "anki", "choice", ("swap_in_place",), options=(True, False), sub=True, when=_CONNECT),
     _row("loop_ignore_flag", "anki", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
+    _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
+    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
+    # (above *Keep up to*: Tidy and REMAKE stay that row's sub-rows)
+    _row("connect_prestudied_only", "anki", "toggle", ("connect_prestudied_only",), when=_CONNECT),
+    _row("connect_backlog_cap", "anki", "number", ("connect_backlog_cap",), when=_CONNECT, bounds=(0, 5000)),
+    _row("connect_tidy", "anki", "action", sub=True, when=_CONNECT),        # Kyou-SH2: *Tidy now* (PROVISIONAL)
+    _row("connect_remake", "anki", "action", sub=True, when=_CONNECT),      # REMAKE: *Make my new cards again…*
+    _row("connect_open_anki", "anki", "choice", ("connect_open_anki",), options=(False, True), when=_CONNECT),
+    _row("new_cards_from", "anki", "custom"),          # Kyou-A: the library's option, a switch the store draws
+    _row("connect_send_grammar", "anki", "toggle", ("connect_send_grammar",), when=_CONNECT),
+    # Zh-C (CLAUDE.md §1): Chinese cards' word audio — the word sent to Google — only while this is on
+    _row("connect_zh_word_audio", "anki", "toggle", ("connect_zh_word_audio",), when=_all(_CONNECT, _zh)),
     # Kantan-B2 (PROVISIONAL): the words whose cards you deleted in Anki, never made again — each with *Allow again*
     _row("unmined_words", "anki", "door", when=_CONNECT, door=("unmined-words",)),
+    # Q29: *Your own cards* — first, or in the list's order — and, under it, the tag that marks them (it keeps them
+    # from being suspended under either choice, so it is never greyed)
+    _row("junban_order_all", "anki", "choice", ("junban_order_all",), options=(False, True), group="in_anki",
+         when=_all(_CONNECT, _JUNBAN)),
+    _row("junban_own_tag", "anki", "text", ("junban_own_tag",), sub=True, when=_all(_CONNECT, _JUNBAN)),
+    _row("connect_trust_timing", "anki", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL words): every episode's audio heard before its cards, under More options
     _row("connect_spot_every_episode", "anki", "toggle", ("connect_spot_every_episode",), adv=True, when=_CONNECT),
     # Kantan-MO (the mining model, PROVISIONAL words): your level decides which words get cards; this makes cards for
     # every new word of an episode, past your level too (they count toward *Keep up to*) — *Words to make cards from*
     # retired
     _row("connect_every_word", "anki", "toggle", ("connect_every_word",), adv=True, when=_CONNECT),
-    # Michi-LP (PROVISIONAL words): how many clips Anki Miner cuts at once — Automatic (this PC's number), or yours
-    _row("connect_clip_cuts", "anki", "select", ("connect_clip_cuts",), options=("auto", 1, 2, 3, 4, 5, 6), adv=True,
+    # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
+    # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
+    _row("connect_card_pace", "anki", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
          when=_CONNECT),
-    # Q29: *Your own cards* — first, or in the list's order — and, under it, the tag that marks them (it keeps them
-    # from being suspended under either choice, so it is never greyed)
-    _row("junban_order_all", "anki", "choice", ("junban_order_all",), options=(False, True), group="in_anki",
-         when=_all(_CONNECT, _JUNBAN)),
-    _row("junban_own_tag", "anki", "text", ("junban_own_tag",), sub=True, when=_all(_CONNECT, _JUNBAN)),
-    # Mado-LT 4: a list, not three side by side — its longest words, and a held fourth (順's *5 minutes after*), set
-    # side by side at Large text were wider than a small window's page: opening the fold widened the page past its
-    # view (its right edge cut off) and laid and painted it all again
-    # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row moved here from App › Beta,
-    # still BETA: its switch, the setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove*
-    # (`modules.irodori.qt_settings`); a Japanese library only (the voice reads Japanese)
-    _row("ai_audio", "anki", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"), group="card_sound",
-         when=_all(_module("modules.irodori"), _ja)),
-    # AUDIO-FILL (3.0.21, Sonic § 106 decisions 9 + 10; PROVISIONAL words): *Add sound* — real sound on every card
-    # that can get it now, its count beside it (`card_sound.counted`) — and *Remove all AI audio…* (count first, then
-    # the sheet; a copy kept, Undo in the toast). Real sound needs no AI voice: both languages; the AI's row, Japanese
-    _row("card_sound_add", "anki", "custom", group="card_sound", when=_CONNECT),
-    _row("card_sound_remove_ai", "anki", "custom", group="card_sound", when=_all(_CONNECT, _ja)),
     _row("anki_sync_delay_min", "anki", "select", ("anki_sync_delay_min",), adv=True, group="anki"),
     _row("automation", "anki", "toggle", ("logic.automation",), adv=True),
     _row("journey_settle_s", "anki", "number", ("journey_settle_s",), adv=True, bounds=(0, None)),
     _row("journey_settle_battery_s", "anki", "number", ("journey_settle_battery_s",), adv=True, bounds=(0, None)),
     _row("connect_anki_miner_profile", "anki", "text", ("connect_anki_miner_profile",), adv=True, when=_CONNECT),
-    # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra
+    # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
+    # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
     _row("connect_video_folders", "anki", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
     _row("anki_connect_url", "anki", "text", ("anki_connect_url",), adv=True),
 
@@ -466,7 +471,6 @@ ROWS = (
          bounds=(0, None)),
     _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
     _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
-    _row("only_i_plus_one", "sentences", "toggle", ("only_i_plus_one",)),
     _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
 
     # Export (P11 wires the three actions)
@@ -488,8 +492,6 @@ ROWS = (
     _row("data_credits", "app", "custom"),
     _row("settings_file", "app", "custom"),                      # a6: export / import, `settings_io`
     _row("set_up_again", "app", "custom"),                       # S10: the wizard (W3.5 part 3), `settings_store`
-    # The Beta list (Michi-LP, PROVISIONAL): one list under one name, each item a switch and one ? line, off as shipped
-    _row("connect_low_priority", "app", "toggle", ("connect_low_priority",), group="beta", when=_CONNECT),  # Michi-LP
     # a9.1 (Sonic: "a button for each that launches"): a block of its own, three buttons evenly across — the server's
     # invite, surasura.dev, the star ask's GitHub (never prompted), each in the browser (*Start over completely* went:
     # Content's *Sort again or start over…* offers it). Never a row of the group above it (`settings_page`)
@@ -521,6 +523,9 @@ NOT_SHOWN = {
     "youtube_risk_acknowledged": "the downloader's own one-time ask",
     "add_graduated_words": "retired with Graduate (D23)",
     "connect_mine_words": "retired by the mining model (Kantan-MO): Level + *Cards for every new word*; read once",
+    "only_i_plus_one": "retired (SETTINGS-PASS, 3.0.22): the sentence score puts an i+1 line first already; read as off",
+    "connect_clip_cuts": "retired (SETTINGS-PASS): folded into *While cards are made*; read once, while it is unset",
+    "connect_low_priority": "retired (SETTINGS-PASS): folded into *While cards are made* (Quiet); read once, the same",
     "junban_order": "retired by the mining model (Kantan-MO): the list's *Study order*; read when it isn't saved",
     "index_pool_workers": "speed only: every file's tokens are the same either way",
     "koe_port": "settings.json only: the speech helper's port",
@@ -672,6 +677,9 @@ def _one(settings, key, language):
     found = plain(value_of(settings, key))
     if key == "known_from_anki" and isinstance(found, str):
         found = [found]
+    if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
+        from app import settings_manager            # (a local name in this function: below)
+        return settings_manager.card_pace(settings)
     if key == "junban_off_list":                # Kyou-MO: as Junban reads it, 3.0.17's keys while it's unset
         return _off_list(settings)
     if key == "junban_only_markers":            # IK-5: read as Junban reads it, one reader (a hand-edited "Star" is ✦)
@@ -745,9 +753,6 @@ def options(row, settings, language):
     if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick
         taken = taken_flags(row, settings)
         return tuple((v, labels.get(v, str(v)), lines.get(v, "")) for v in (row.options or ()) if v not in taken)
-    if row.id == "connect_clip_cuts":           # Michi-LP: Automatic names what it picks on this PC now
-        from app.connect import power
-        labels = dict(labels, auto=S.CLIP_CUTS_AUTO.format(n=power.clip_cuts()))
     if row.id in PROGRAM_ROWS:
         labels = dict(labels, program=program_label(row, settings)[0])
     return tuple((v, labels.get(v, str(v)), lines.get(v, "")) for v in (row.options or ()))

@@ -21,7 +21,8 @@ PLACED = {
     "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
-    "only_i_plus_one": "analysis", "ensure_audio_example": "analysis",
+    "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)
+    "ensure_audio_example": "analysis",
     "add_graduated_words": "neither", "auto_update_enabled": "neither", "update_check_enabled": "neither", "skipped_version": "neither",
 "source_display": "neither", "word_search_enabled": "report", "line_player": "report",
     "word_search_category": "report", "sentence_dictionary_source": "neither", "index_pool_workers": "neither",
@@ -41,8 +42,9 @@ PLACED = {
     "connect_trust_timing": "neither",       # Trust my subtitles' timing (P-LF-9): what Connect mines, never a run
     "connect_spot_every_episode": "neither",     # Michi-T1: when Connect hears a video's audio, never a run
     "connect_zh_word_audio": "neither",      # Word audio from Google (Zh-C): a Chinese card's word audio, never a run
-    "connect_clip_cuts": "neither",          # Clips cut at once (Michi-LP): how hard Anki Miner works, never a run
-    "connect_low_priority": "neither",       # Beta, Run Anki Miner at low priority (Michi-LP): never a run
+    "connect_card_pace": "neither",          # While cards are made (SETTINGS-PASS): how hard Anki Miner works
+    "connect_clip_cuts": "neither",          # retired Clips cut at once (Michi-LP), read while the pace is unset
+    "connect_low_priority": "neither",       # retired Beta, Run Anki Miner at low priority (Michi-LP): the same
     "connect_open_anki": "neither",          # Open Anki for me (P2.3): when Anki is started, never a run
     "covers_download": "neither",            # Show covers (the setup wizard, G1.2-19): a cover's fetch, never a run
     "subs_with_hato": "neither",             # Michi-NS: hato finds the waiting videos' subtitles, never a run

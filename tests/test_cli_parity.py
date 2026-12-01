@@ -51,7 +51,7 @@ def test_a_setting_that_changes_the_analysis_changes_the_hash_for_both():
     found = analyzer.resolve_found_files("ja", verbose=False)
     sign = lambda argv: analyzer.compute_run_signature("ja", found, analyzer.parse_analysis_args(argv[1:]))
     before = sign(run_args.analyzer_args(settings_manager.load_settings(), "ja", headless=True))
-    h.write_settings(only_i_plus_one=True)
+    h.write_settings(ensure_audio_example=True)        # (SETTINGS-PASS: *Only i+1* is retired, no change)
     after_cli = sign(run_args.analyzer_args(settings_manager.load_settings(), "ja", headless=True))
     assert before != after_cli == sign(window_argv("ja"))
 

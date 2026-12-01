@@ -8,6 +8,9 @@
   never changes. Per PC: an imported settings file never brings another PC's pick.
 - **Run Anki Miner at low priority** (`connect_low_priority`, Beta, off): every Anki Miner call Connect's run starts
   goes at idle priority (`power.popen_idle`), and its ffmpeg children inherit it.
+- **While cards are made** (SETTINGS-PASS, 3.0.22; `connect_card_pace`, `power.pace_cuts`): the two above as one
+  choice — Quiet (one clip at a time, idle priority) · Automatic (the number above) · Fast (the most this PC holds) —
+  the old keys read only while it is unset; carried by export and import (a preference, not the machine's).
 
 What a wrong answer would cost: a laptop with 8 threads still cutting 6 clips at once (the fans, a stuttering window
 while it mines); a desktop slowed to 1; the learner's own Anki Miner setting changed behind their back; a desktop's
@@ -144,33 +147,107 @@ def _mine_step(monkeypatch, settings, held_export=None, lang="ja"):
     return seen
 
 
+# --- *While cards are made* (SETTINGS-PASS, 3.0.22): one choice for the two settings above ---------------------------- #
+@pytest.mark.parametrize("cpus, battery, cuts", [(24, False, 1), (2, True, 1), (64, False, 1)])
+def test_quiet_cuts_one_clip_at_a_time_on_any_pc(cpus, battery, cuts):
+    assert power.pace_cuts("quiet", own=6, cpus=cpus, free_mb=64_000, battery=battery) == cuts
+
+
+@pytest.mark.parametrize("cpus, battery, cuts", [(24, False, 6), (24, True, 3), (8, False, 2), (8, True, 1)])
+def test_automatic_is_the_automatic_number_halved_on_battery(cpus, battery, cuts):
+    """Automatic is today's number (`clip_cuts`), the battery rule with it — said in the row's ?, never on a choice."""
+    assert power.pace_cuts("auto", cpus=cpus, free_mb=64_000, battery=battery) == cuts
+
+
+@pytest.mark.parametrize("cpus, free_mb, own, cuts", [
+    (24, 64_000, None, 6),            # Anki Miner's own most on a desktop
+    (24, 64_000, 10, 10),             # a profile set higher: Fast takes it (Automatic would stay at the PC's 6)
+    (24, 64_000, 2, 6),               # a profile set lower: Fast is still the most this PC holds
+    (8, 64_000, None, 6),             # a laptop's 8 threads: 6 (Automatic: 2)
+    (4, 64_000, None, 4),             # never more than one per logical CPU
+    (24, power.CUT_MB * 2 * 3, None, 3),     # never more than half the free memory holds
+    (24, power.CUT_MB, None, 1),      # little free: one, never none
+    (24, None, None, 6),              # memory not told: the CPUs and the most decide
+])
+def test_fast_is_the_most_this_pc_holds(cpus, free_mb, own, cuts):
+    assert power.pace_cuts("fast", own=own, cpus=cpus, free_mb=free_mb, battery=False) == cuts
+
+
+def test_fast_is_never_halved_on_battery():
+    # why: Fast is the learner's ask for speed; on battery Connect mines only a job they asked for anyway (`runner`)
+    assert power.pace_cuts("fast", cpus=24, free_mb=64_000, battery=True) == 6
+
+
+@pytest.mark.parametrize("pace", [None, "", "turbo", 3, True])
+def test_anything_else_is_automatic(pace):
+    assert power.pace_cuts(pace, cpus=8, free_mb=64_000, battery=False) == 2
+
+
+@pytest.mark.parametrize("settings, pace", [
+    ({}, "auto"),
+    ({"connect_card_pace": "quiet"}, "quiet"), ({"connect_card_pace": "fast"}, "fast"),
+    ({"connect_card_pace": "auto"}, "auto"),
+    ({"connect_card_pace": "Fast"}, "auto"), ({"connect_card_pace": 6}, "auto"),      # hand-edited: Automatic
+    # a file from before 3.0.22 (no pace): the two old settings, read once
+    ({"connect_low_priority": True}, "quiet"),
+    ({"connect_clip_cuts": 1}, "quiet"),
+    ({"connect_clip_cuts": 6}, "fast"),
+    ({"connect_clip_cuts": 3}, "auto"), ({"connect_clip_cuts": "auto"}, "auto"),
+    ({"connect_clip_cuts": True}, "auto"),              # a hand-edited true is no number (True == 1 in Python)
+    ({"connect_low_priority": "yes"}, "auto"),           # only a real true was ever on
+    ({"connect_clip_cuts": 6, "connect_low_priority": True}, "quiet"),
+    # the new choice, once made, wins over whatever the old keys still say
+    ({"connect_card_pace": "fast", "connect_low_priority": True, "connect_clip_cuts": 1}, "fast"),
+    ({"connect_card_pace": "auto", "connect_clip_cuts": 6}, "auto"),
+])
+def test_the_pace_is_the_new_choice_else_the_two_old_settings(settings, pace):
+    from app import settings_manager
+    assert settings_manager.card_pace(settings) == pace
+
+
+def test_the_pace_reads_from_none_and_a_frozen_copy():
+    from types import MappingProxyType
+    from app import settings_manager
+    assert settings_manager.card_pace(None) == "auto"
+    assert settings_manager.card_pace(MappingProxyType({"connect_card_pace": "quiet"})) == "quiet"
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("settings, export, cuts", [
     ({}, None, 6),                                                      # automatic, this desktop's 24 CPUs
-    ({"connect_clip_cuts": "auto"}, {"settings": {"max_parallel_workers": 2}}, 2),   # the profile's own 2 kept
-    ({"connect_clip_cuts": 4}, {"settings": {"max_parallel_workers": 2}}, 4),        # your pick in Surasura
+    ({"connect_card_pace": "auto"}, {"settings": {"max_parallel_workers": 2}}, 2),   # the profile's own 2 kept
+    ({"connect_card_pace": "quiet"}, None, 1),
+    ({"connect_card_pace": "fast"}, {"settings": {"max_parallel_workers": 2}}, 6),  # Fast: the most this PC holds
+    ({"connect_card_pace": "fast"}, {"settings": {"max_parallel_workers": 12}}, 12),
+    ({"connect_clip_cuts": 1}, None, 1),                                # an old pick of 1: Quiet
     ({"connect_clip_cuts": 9}, None, 6),                                # hand-edited: automatic
 ])
 def test_connects_mine_step_asks_for_the_cuts_settings_json_says_now(monkeypatch, settings, export, cuts, lang):
     assert _mine_step(monkeypatch, settings, export, lang)["workers"] == cuts
 
 
-@pytest.mark.parametrize("settings, low", [({}, False), ({"connect_low_priority": False}, False),
-                                           ({"connect_low_priority": "yes"}, False), ({"connect_low_priority": True}, True)])
-def test_connects_mine_step_runs_anki_miner_at_low_priority_only_while_the_beta_switch_is_on(monkeypatch, settings, low):
+@pytest.mark.parametrize("settings, low", [({}, False), ({"connect_card_pace": "auto"}, False),
+                                           ({"connect_card_pace": "fast"}, False),
+                                           ({"connect_card_pace": "quiet"}, True),
+                                           ({"connect_low_priority": True}, True),          # an old Beta switch: Quiet
+                                           ({"connect_low_priority": True, "connect_card_pace": "auto"}, False),
+                                           ({"connect_low_priority": "yes"}, False)])
+def test_connects_mine_step_runs_anki_miner_at_low_priority_only_when_quiet(monkeypatch, settings, low):
     assert _mine_step(monkeypatch, settings)["low"] is low
 
 
-def test_connects_run_takes_the_beta_switch_as_it_starts(monkeypatch):
-    """Anki Miner calls before the first mine (a spot-check's `media` / `transcribe`, a book's `sync`) follow the
-    switch too: the run sets it as it lowers its own priority."""
+def test_connects_run_takes_the_pace_as_it_starts(monkeypatch):
+    """Anki Miner calls before the first mine (a spot-check's `media` / `transcribe`, a book's `sync`) follow Quiet
+    too: the run sets it as it lowers its own priority."""
     from app.connect import runner
     monkeypatch.setattr(anki_miner, "LOW_PRIORITY", False)
     monkeypatch.setattr(power, "lower_priority", lambda: True)
-    runner.Steps({"connect_low_priority": True}).lower_priority()
+    runner.Steps({"connect_card_pace": "quiet"}).lower_priority()
     assert anki_miner.LOW_PRIORITY is True
     runner.Steps({}).lower_priority()
     assert anki_miner.LOW_PRIORITY is False
+    runner.Steps({"connect_low_priority": True}).lower_priority()       # a file from before 3.0.22
+    assert anki_miner.LOW_PRIORITY is True
 
 
 # --- Connect's own below normal (found measuring: it never took) ---------------------------------------------------- #
@@ -272,52 +349,75 @@ def test_a_real_mine_call_sends_the_cuts_and_anki_miner_and_its_child_run_at_the
 
 
 # --- Settings --------------------------------------------------------------------------------------------------------- #
-def test_the_cuts_row_is_under_more_options_with_connect_on_and_automatic_says_this_pcs_number(monkeypatch):
+def test_the_pace_row_is_one_choice_under_more_options_with_connect_on():
+    """SETTINGS-PASS: *Clips cut at once* (1–6 and "Automatic · 1 here") and Beta's *Run Anki Miner at low priority*
+    became one row, *While cards are made*: Quiet · Automatic · Fast, the battery rule in its ?, no number on a choice."""
     from app import settings_manager
     from app.qt import settings_catalog as catalog
     from app.qt import settings_strings
-    row = catalog.ROW["connect_clip_cuts"]
-    assert row.keys == ("connect_clip_cuts",) and row.section == "anki" and row.adv
+    row = catalog.ROW["connect_card_pace"]
+    assert row.kind == "choice" and row.keys == ("connect_card_pace",) and row.section == "anki" and row.adv
     assert row.when({"connect_enabled": True}, "ja", set()) and row.when({"connect_enabled": True}, "zh", set())
     assert not row.when({"connect_enabled": False}, "ja", set())
-    assert settings_manager.DEFAULT_SETTINGS["connect_clip_cuts"] == "auto"
-    monkeypatch.setattr(power, "clip_cuts", lambda setting="auto", **k: 3)
+    assert settings_manager.DEFAULT_SETTINGS["connect_card_pace"] == "auto"
     choices = catalog.options(row, {}, "ja")
-    assert [v for v, _l, _line in choices] == ["auto", 1, 2, 3, 4, 5, 6]
-    assert "3" in choices[0][1], "Automatic names what it picks on this PC"
-    assert settings_strings.ROWS["connect_clip_cuts"][1]
+    assert [(v, label) for v, label, _line in choices] == [("quiet", "Quiet"), ("auto", "Automatic"), ("fast", "Fast")]
+    label, help_, tip, words = settings_strings.ROWS["connect_card_pace"]
+    assert label == "While cards are made" and "battery" in help_ and tip and len(tip.split()) <= 12
+    assert not any(ch.isdigit() for _v, label, _l in choices for ch in label), "no PC's number on a choice"
+    assert {"clips", "priority"} <= set(words.split()), "search finds it by the old rows' words"
 
 
-def test_the_low_priority_switch_is_the_beta_lists_and_off_as_shipped():
-    """One Beta list at the end of Settings (the AI voice's group): a switch, one ? line, off."""
-    from app import settings_manager
+def test_the_two_old_rows_are_gone_and_their_keys_are_retired():
     from app.qt import settings_catalog as catalog
     from app.qt import settings_strings
-    row = catalog.ROW["connect_low_priority"]
-    assert row.kind == "toggle" and row.keys == ("connect_low_priority",) and row.section == "app"
-    assert settings_manager.DEFAULT_SETTINGS["connect_low_priority"] is False
-    rows = catalog.rows("app")
-    at = rows.index(row)
-    group = next(r.group for r in reversed(rows[:at + 1]) if r.group)
-    assert group == "beta", "under the Beta group's name"
-    assert "beta" in settings_strings.ROWS["connect_low_priority"][2].lower(), "its tooltip says Beta"
-    assert row.when({"connect_enabled": True}, "ja", set()) and not row.when({"connect_enabled": False}, "ja", set())
-
-
-def test_neither_setting_is_in_a_runs_signature():
-    from app import analyzer, settings_placement
     for key in ("connect_clip_cuts", "connect_low_priority"):
+        assert key not in catalog.ROW and key not in settings_strings.ROWS
+        assert catalog.NOT_SHOWN[key].startswith("retired")
+    assert not [r for r in catalog.ROWS if r.group == "beta"], "the Beta list had only the low-priority switch"
+
+
+@pytest.mark.parametrize("pick", ["quiet", "fast", "auto"])
+def test_the_pace_row_writes_its_one_key_and_never_the_old_ones(pick):
+    """Settings criteria 11: one key, one write — a pick writes `connect_card_pace` alone, the old keys left as they
+    are (read only while it is unset); the value already shown writes nothing."""
+    from app.qt import settings_catalog as catalog
+    row = catalog.ROW["connect_card_pace"]
+    old = {"connect_clip_cuts": 6, "connect_low_priority": False}        # an old pick of 6 reads as Fast
+    changes, update = catalog.change(row, old, "ja", pick)
+    assert update is None
+    assert changes == ({} if pick == "fast" else {"connect_card_pace": pick})
+    assert catalog.value(row, old, "ja") == "fast", "the old pick shows as its choice before any press"
+
+
+def test_none_of_the_three_is_in_a_runs_signature():
+    from app import analyzer, settings_placement
+    for key in ("connect_card_pace", "connect_clip_cuts", "connect_low_priority"):
         assert settings_placement.PLACED[key] == "neither"
     plain = analyzer.settings_signature({"target_language": "ja"}, "ja")
-    assert analyzer.settings_signature({"target_language": "ja", "connect_clip_cuts": 2,
-                                        "connect_low_priority": True}, "ja") == plain
+    assert analyzer.settings_signature({"target_language": "ja", "connect_card_pace": "fast",
+                                        "connect_clip_cuts": 2, "connect_low_priority": True}, "ja") == plain
+
+
+def test_a_file_from_before_reads_its_old_pick_as_the_pace_and_nothing_is_written():
+    """The carry-over is read on load, never written (settings criteria 11): settings.json stays byte for byte."""
+    from app import settings_manager
+    from tests.test_settings_io import _bytes, _install
+    path = _install({"target_language": "ja", "connect_low_priority": True, "connect_clip_cuts": "auto"})
+    before = _bytes(path)
+    assert settings_manager.load_settings()["connect_card_pace"] == "quiet"
+    assert _bytes(path) == before
+    _install({"target_language": "ja", "connect_low_priority": True, "connect_card_pace": "fast"})
+    assert settings_manager.load_settings()["connect_card_pace"] == "fast", "a pick made wins"
+    _install({"target_language": "ja"})
+    assert settings_manager.load_settings()["connect_card_pace"] == "auto"
 
 
 @pytest.mark.parametrize("here, kept", [({"connect_clip_cuts": 2}, 2), ({}, None)])
 def test_an_imported_settings_file_never_brings_another_pcs_cuts_and_keeps_this_pcs(tmp_path, here, kept):
-    """Per PC: a desktop's 6 imported on a laptop would be the load this was made to stop, and an import replaces
-    settings.json whole — so the file's pick is left out and this PC's own (or none: automatic) is kept. The file's other
-    settings come in as they are, the low-priority switch (a preference, not the machine's) among them."""
+    """Per PC (the old *Clips cut at once*): a desktop's 6 imported on a laptop would be the load it was made to stop,
+    and an import replaces settings.json whole — so the file's pick is left out and this PC's own (or none: automatic)
+    is kept. The file's other settings come in as they are, the old low-priority switch among them."""
     from app.services import settings_io
     from tests.test_settings_io import _file, _install
     _install(dict({"target_language": "ja", "connect_low_priority": False}, **here))
@@ -332,3 +432,21 @@ def test_an_imported_settings_file_never_brings_another_pcs_cuts_and_keeps_this_
     assert settings_io.apply(plan).ok
     after = _file()
     assert after.get("connect_clip_cuts") == kept and after["connect_low_priority"] is True
+
+
+@pytest.mark.parametrize("pace", ["quiet", "fast"])
+def test_export_and_import_carry_the_pace(tmp_path, pace):
+    """Settings criteria 13: the choice is a preference, never the machine's (Automatic is worked out on each PC), so
+    an export carries it and an import brings it in."""
+    from app.services import settings_io
+    from tests.test_settings_io import _file, _install
+    _install({"target_language": "ja", "connect_card_pace": pace})
+    path = str(tmp_path / "Surasura settings.json")
+    assert settings_io.export(path).ok
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)["settings"]["connect_card_pace"] == pace
+    _install({"target_language": "ja", "connect_card_pace": "auto"})
+    plan = settings_io.read(path)
+    assert plan.refused is None and plan.settings["connect_card_pace"] == pace
+    assert settings_io.apply(plan).ok
+    assert _file()["connect_card_pace"] == pace

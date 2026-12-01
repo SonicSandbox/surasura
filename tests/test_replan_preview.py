@@ -183,7 +183,8 @@ def test_the_switch_is_on_only_with_junban_on_and_it_names_why_it_cant_run():
     assert "one deck" in replan_preview.unavailable(dict(deck, junban_scope="all"))
     assert "one deck" in replan_preview.unavailable(dict(deck, junban_deck=" "))
     assert "Coverage" in replan_preview.unavailable(dict(deck, strategy="coverage"))
-    assert "i+1" in replan_preview.unavailable(dict(deck, only_i_plus_one=True))
+    # *Only i+1 sentences* retired (SETTINGS-PASS, 3.0.22): a saved one reads as off, so the fast re-plan runs
+    assert replan_preview.unavailable(dict(deck, only_i_plus_one=True)) is None
 
 
 def test_without_junban_the_preview_is_off_whatever_settings_json_says(monkeypatch):
@@ -242,21 +243,22 @@ def test_junban_off_or_absent_stands_the_host_aside(monkeypatch):
 
 
 def test_what_d7_rules_out_is_said_in_its_own_words():
-    """All decks, Coverage, Only i+1: `unavailable`'s reasons, returned as they are."""
-    for change, words in (({"junban_scope": "all"}, "one deck"), ({"strategy": "coverage"}, "Coverage"),
-                          ({"only_i_plus_one": True}, "i+1")):
+    """All decks, Coverage: `unavailable`'s reasons, returned as they are (*Only i+1* retired: SETTINGS-PASS)."""
+    for change, words in (({"junban_scope": "all"}, "one deck"), ({"strategy": "coverage"}, "Coverage")):
         settings = dict(ON_3_0, **change)
         assert replan_preview.stands_aside(settings, "ja") == replan_preview.unavailable(settings)
         assert words in replan_preview.stands_aside(settings, "ja")
         assert not replan_preview.automation_on(settings, "ja")
+    # SETTINGS-PASS: a learner who had *Only i+1* on gets the fast re-plan back — it stands aside no more
+    assert replan_preview.stands_aside(dict(ON_3_0, only_i_plus_one=True), "ja") ==         replan_preview.stands_aside(ON_3_0, "ja")
 
 
 # --- a7 (Sonic 2026-10-29: "If yellow i would expect it to let me go somewhere to make a decision that is highlighted.
 # If no decision it shouldn't be yellow but something else."): the aside line as the bar and the strip say it -------- #
-@pytest.mark.parametrize("mode, name", [({"only_i_plus_one": True}, "Only i+1 sentences"),
-                                        ({"strategy": "coverage"}, "Coverage %")])
-def test_a7_sonics_case_only_i_plus_one_with_generate_reordering_is_a_fact_never_a_decision(mode, name):
-    """Sonic's alpha 6: Only i+1 on, 順's automatic re-order on, the deck recorded — the host stands aside and
+@pytest.mark.parametrize("mode, name", [({"strategy": "coverage"}, "Coverage %")])
+def test_a7_sonics_case_a_mode_with_generate_reordering_is_a_fact_never_a_decision(mode, name):
+    """Sonic's alpha 6: Only i+1 on (retired since: SETTINGS-PASS; Coverage now), 順's automatic re-order on, the deck
+    recorded — the host stands aside and
     Generate's own 順 run re-orders Anki (`automation.reorders`): a plain line that gives up, never `InJunban` (the
     strip's amber), saying who re-orders Anki now."""
     from app.services import automation
@@ -269,19 +271,19 @@ def test_a7_sonics_case_only_i_plus_one_with_generate_reordering_is_a_fact_never
     assert replan_host._aside_line(settings, "ja") == line             # the host's bar line is the same
 
 
-def test_a7_only_i_plus_one_with_no_automatic_reorder_says_junban_does_it_when_run_never_amber():
+def test_a7_coverage_with_no_automatic_reorder_says_junban_does_it_when_run_never_amber():
     """順's automatic re-order off: nothing re-orders Anki by itself — a fact (its line says 順 does it when run). Whether
     that hides a decision is asked of Sonic (the report's top), never guessed as amber."""
-    settings = dict(ON_3_0, only_i_plus_one=True)
+    settings = dict(ON_3_0, strategy="coverage")
     line = replan_preview.aside_line(settings, "ja")
-    assert line == replan_preview.NOT_BY_ITSELF.format(mode="Only i+1 sentences")
+    assert line == replan_preview.NOT_BY_ITSELF.format(mode="Coverage %")
     assert isinstance(line, replan_preview.GivesUp) and not isinstance(line, replan_preview.InJunban)
 
 
-def test_a7_only_i_plus_one_with_automatic_reorder_but_no_deck_recorded_asks_for_the_deck_in_junban():
+def test_a7_coverage_with_automatic_reorder_but_no_deck_recorded_asks_for_the_deck_in_junban():
     """Generate's 順 run re-orders only the recorded deck: with none recorded, picking it in 順's window is the decision
     (InJunban: amber, the press opens the deck list)."""
-    settings = dict(ON_3_0, only_i_plus_one=True, junban_auto_reorder=True)
+    settings = dict(ON_3_0, strategy="coverage", junban_auto_reorder=True)
     del settings["junban_replan_deck"]
     line = replan_preview.aside_line(settings, "ja")
     assert isinstance(line, replan_preview.InJunban) and "isn't recorded for Japanese" in line

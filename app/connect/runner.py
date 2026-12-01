@@ -3319,9 +3319,10 @@ class Steps:
 
     # --- the run ------------------------------------------------------------------------------------------- #
     def lower_priority(self):
+        from app import settings_manager
         from app.connect import anki_miner, power
         power.lower_priority()
-        anki_miner.LOW_PRIORITY = self.loaded.get("connect_low_priority") is True     # Michi-LP: Beta, off
+        anki_miner.LOW_PRIORITY = settings_manager.card_pace(self.loaded) == power.QUIET   # *While cards are made*
 
     def update_staged(self):
         from app import library_store
@@ -5449,6 +5450,7 @@ class Steps:
         keeps its own: FS-R), its media named by the line -> (word, rendered, why): `rendered` None when there's none (no
         `render`: why `swap.NO_RENDER`; Anki Miner's refusal of the line, the word not found on it: why None). `ready`:
         `_swap_setup`'s. Raises the waits mining raises."""
+        from app import settings_manager
         from app.connect import anki_miner, media_names, power, swap
         miner, run_dir, held, setup = ready
         mapping = setup[2]
@@ -5459,7 +5461,7 @@ class Steps:
                                          self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,
                                          attempt=attempt, subtitle_offset=float(picked.get("offset") or 0.0),
                                          known=setup[:2], show=self.show(lang, job), word_audio=False,
-                                         workers=power.clip_cuts(now.get("connect_clip_cuts", power.AUTO),
+                                         workers=power.pace_cuts(settings_manager.card_pace(now),
                                                                  own=power.profile_cuts(export)))
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
@@ -5576,13 +5578,15 @@ class Steps:
             raise Skip("Anki Miner isn't installed")
         mapping = self._mapping = setup[2]
         self._mapping_job = job.get("id")
-        # Michi-LP: how hard Anki Miner works on this batch, as settings.json says now — the clips it cuts at once
-        # (this PC's number, or yours) and, Beta, idle priority
+        # Michi-LP: how hard Anki Miner works on this batch, as settings.json says now — *While cards are made*
+        # (SETTINGS-PASS): the clips it cuts at once and, Quiet, idle priority
+        from app import settings_manager
         from app.connect import power
         now = self._settings(lang)
-        anki_miner.LOW_PRIORITY = now.get("connect_low_priority") is True
+        pace = settings_manager.card_pace(now)
+        anki_miner.LOW_PRIORITY = pace == power.QUIET
         export = (held.get("set") or (None,) * 4)[3]
-        workers = power.clip_cuts(now.get("connect_clip_cuts", power.AUTO), own=power.profile_cuts(export))
+        workers = power.pace_cuts(pace, own=power.profile_cuts(export))
         told = getattr(self, "on_progress", None)
         if more and told is not None:
             def told(progress, tell=told):          # Kantan-SD 6: the run that works names its episode (the line)

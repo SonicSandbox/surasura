@@ -1110,17 +1110,22 @@ def test_cards_for_every_new_word_is_one_switch_under_more_options_and_the_study
     assert "study_order" in _shown({}, "ja") and "connect_mine_words" not in catalog.ROW
 
 
-def test_more_video_folders_is_an_extra_under_more_options_that_says_the_library_is_always_searched():
+def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_is_for():
     """DIAGNOSIS 5: *Where videos are looked for* asked for folders the library's own already are; it is an extra now,
-    for videos kept elsewhere — under Anki & mining's *More options*, with Connect on."""
+    for videos kept elsewhere — under Anki & mining's *More options*, with Connect on. SETTINGS-PASS: *More video
+    folders* read as the journey's search; named for what it holds, its ? says only card clips and pictures read it."""
     row = catalog.ROW["connect_video_folders"]
-    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "More video folders")
-    assert "searched already" in row.help and "Add others only if needed" in row.help    # (EZ-12's shorter line)
+    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "Videos kept elsewhere")
+    assert "sound and pictures" in row.help and "searched already" in row.help
+    assert len(row.tip.split()) <= 12
     assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" not in _shown({}, "ja")
 
 
 @pytest.mark.parametrize("query, row_id", [("where videos", "connect_video_folders"),
                                            ("more video", "connect_video_folders"),
+                                           ("video folders", "connect_video_folders"),     # SETTINGS-PASS's rename
+                                           ("clips", "connect_card_pace"),                 # SETTINGS-PASS's fold
+                                           ("low priority", "connect_card_pace"),
                                            ("suspended", "known_from_anki"),
                                            ("count as known", "known_from_anki"),
                                            ("i+1", "connect_every_word"),

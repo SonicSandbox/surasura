@@ -86,13 +86,16 @@ def _seed(world, language):
         assert cs.recount(anki, ledger, language, MAPPING, None)["real"] == 2
 
 
-def test_both_rows_sit_in_the_card_sound_group_filled_by_the_live_page():
+def test_both_rows_sit_under_the_one_card_sound_header_filled_by_the_live_page():
+    # why: a header on each row drew *Card sound* three times (SETTINGS-PASS): the AI voice's row carries it, its slot
+    # is made whatever the module, and the header stands over every row up to the next one
     rows = [r.id for r in catalog.ROWS]
     assert rows.index("card_sound_add") == rows.index("ai_audio") + 1
     assert rows.index("card_sound_remove_ai") == rows.index("card_sound_add") + 1
+    assert catalog.ROW["ai_audio"].group == "card_sound"
     for row_id in ("card_sound_add", "card_sound_remove_ai"):
         row = catalog.ROW[row_id]
-        assert row.group == "card_sound" and row.kind == "custom" and row.keys == ()
+        assert row.group is None and row.kind == "custom" and row.keys == ()
         assert catalog.FILLED_BY[row_id] == "app.qt.settings_live" and row.label and row.tip and row.help
 
 

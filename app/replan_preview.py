@@ -107,9 +107,8 @@ STAND_ASIDE_ELSE = "Generate re-orders Anki this time"
 # D7 (`unavailable`): why the preview can't run with these settings
 ONE_DECK = "It needs one deck: choose it in 順's deck list (never All decks)."
 NOT_COVERAGE = "Not with Coverage selection: there the list's words depend on the order, so only Generate can tell."
-NOT_I_PLUS_ONE = "Not with 'Only i+1': there the list's words depend on the order, so only Generate can tell."
-# a7 (Sonic 2026-10-29: yellow only with a decision): Only i+1 or Coverage standing the host aside is a fact, said as one
-MODE_NAMES = {NOT_COVERAGE: "Coverage %", NOT_I_PLUS_ONE: "Only i+1 sentences"}
+# a7 (Sonic 2026-10-29: yellow only with a decision): Coverage standing the host aside is a fact, said as one
+MODE_NAMES = {NOT_COVERAGE: "Coverage %"}       # (*Only i+1 sentences* retired: SETTINGS-PASS, 3.0.22)
 AFTER_GENERATE = ("Anki is re-ordered after each Generate, not as you move: with {mode} on, your list's words depend on "
                   "its order")
 NOT_BY_ITSELF = ("Anki isn't re-ordered as you move: with {mode} on, your list's words depend on its order — 順 "
@@ -139,7 +138,7 @@ class InJunban(GivesUp):
     the unfinished reorder's Undo, a deck to pick. The phase strip's 順 press opens that window for it, the control
     highlighted (else Junban's settings). Said as that kind (`Host._tell(line, in_junban=True)`) and carried over the
     pipe the same way. a7: the one kind of line that makes 順 amber — every other line that gives up (Anki closed, a
-    Generate to press, Only i+1 or Coverage) is said in the hover with nothing to decide, and a `Fails` is red."""
+    Generate to press, Coverage) is said in the hover with nothing to decide, and a `Fails` is red."""
     __slots__ = ()
 
 
@@ -182,15 +181,13 @@ def is_on(settings, language=None):
 
 def unavailable(settings):
     """Why the preview can't run with these settings (D7; 01 §7), or None: one deck (never All decks), not
-    Coverage selection, not "Only i+1" — there the list's words themselves depend on the order."""
+    Coverage selection — there the list's words themselves depend on the order."""
     settings = settings or {}
     scope = str(settings.get("junban_scope") or "deck").strip().lower()
     if scope != "deck" or not str(settings.get("junban_deck") or "").strip():
         return ONE_DECK
     if settings.get("strategy") == "coverage":
         return NOT_COVERAGE
-    if settings.get("only_i_plus_one"):
-        return NOT_I_PLUS_ONE
     deck = deck_set_aside(settings)
     if deck:
         now = str(settings.get("junban_deck") or "").strip()
@@ -266,7 +263,7 @@ def aside_line(settings, language):
     """a7 (Sonic 2026-10-29: "If yellow i would expect it to let me go somewhere to make a decision that is
     highlighted. If no decision it shouldn't be yellow but something else."): `stands_aside`'s reason as the bar and
     the phase strip say it, or None (the host may run). `OFF` for the user's own choices (D29 off, 順 off or absent);
-    `InJunban` where the fix is a deck to pick in 順's window (D7's one deck, the deck not recorded); Only i+1 or
+    `InJunban` where the fix is a deck to pick in 順's window (D7's one deck, the deck not recorded);
     Coverage a fact (a plain `GivesUp`): Generate's own 順 run re-orders Anki when it is switched on with a recorded
     deck (`automation.reorders`' rule) — else 順 does when the user runs it; with that switch on and no deck recorded,
     the deck to pick in 順 is the decision (Generate can't re-order without it). Asked on the host's worker."""

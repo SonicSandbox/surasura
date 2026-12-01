@@ -16,11 +16,15 @@ below-normal priority, so a laptop on battery or in use never pays for it.
   number from this PC for every Connect run file (`runfile.config`: applied on top of the profile for that run alone,
   nothing saved, so Anki Miner's own setting for manual mining never changes): one cut per CORES_PER_CUT logical CPUs,
   at most what half the free memory holds (CUT_MB each), halved on battery, 1 to CLIP_CUTS_MAX and never more than the
-  profile's own value (`profile_cuts`) — or the learner's own pick (`connect_clip_cuts` 1–6, Settings › Anki & mining,
-  per PC: an import never brings another PC's, `settings_io.read`). Beta (`connect_low_priority`, off): Connect's
-  Anki Miner calls start at idle priority instead (`popen_idle`, `anki_miner.LOW_PRIORITY`), and the ffmpeg it starts
-  inherits it. Where this sits beside *Run things by themselves* and the bar's pause (Mado-PZ): those say whether
-  Surasura works by itself; these, how hard it works while it does.
+  profile's own value (`profile_cuts`). Since SETTINGS-PASS (3.0.22; words PROVISIONAL) one choice says it, Settings ›
+  Anki & mining › More options › *While cards are made* (`connect_card_pace`, `settings_manager.card_pace`;
+  `pace_cuts`): **Quiet** — one clip at a time, and Connect's Anki Miner calls at idle priority (`popen_idle`,
+  `anki_miner.LOW_PRIORITY`; the ffmpeg it starts inherits it); **Automatic** — `clip_cuts`' number, below normal as
+  every Connect child; **Fast** — the most this PC holds (one per logical CPU, what half the free memory holds, up to
+  Anki Miner's own most or the profile's, never halved on battery). It replaced *Clips cut at once* (1–6, per PC) and
+  Beta's *Run Anki Miner at low priority*, read only while it is unset. Where this sits beside *Run things by
+  themselves* and the bar's pause (Mado-PZ): those say whether Surasura works by itself; this, how hard it works while
+  it does.
  - **Which machines need it more gently** (Haya-LD, 3.0.18, 2026-11-20 — automatic, no setting at first): `gentle()`
   reads the PC — its logical CPUs, its total memory, on battery or not. Fewer than STRONG_CPUS logical CPUs, less than
   STRONG_RAM_MB of memory, or on battery → gentle: the window's background work goes one heavy job at a time, in an
@@ -171,6 +175,25 @@ def clip_cuts(setting=AUTO, own=None, cpus=None, free_mb=None, battery=None):
     if battery if battery is not None else on_battery():
         cuts //= 2
     return max(1, min(cuts, CLIP_CUTS_MAX, _own(own) or CLIP_CUTS_MAX))
+
+
+QUIET, FAST = "quiet", "fast"    # *While cards are made*'s two ends (`settings_manager.CARD_PACES`; AUTO between)
+
+
+def pace_cuts(pace, own=None, cpus=None, free_mb=None, battery=None):
+    """How many clips Anki Miner cuts at once for *While cards are made* (`settings_manager.card_pace`): QUIET 1; FAST
+    the most this PC holds — one per logical CPU, at most half the free memory // CUT_MB, up to CLIP_CUTS_MAX or the
+    profile's own value (`own`) when it is higher, never halved on battery; anything else `clip_cuts`' automatic
+    number. At least 1. `cpus` / `free_mb` / `battery`: stand-ins for this machine's (tests)."""
+    if pace == QUIET:
+        return 1
+    if pace != FAST:
+        return clip_cuts(AUTO, own=own, cpus=cpus, free_mb=free_mb, battery=battery)
+    cuts = min(cpus if cpus is not None else (os.cpu_count() or 1), max(CLIP_CUTS_MAX, _own(own) or 0))
+    free_mb = free_mb if free_mb is not None else _free_mb()
+    if free_mb is not None:
+        cuts = min(cuts, int(free_mb * 0.5) // CUT_MB)
+    return max(1, cuts)
 
 
 def total_memory_mb():

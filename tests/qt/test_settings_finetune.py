@@ -157,15 +157,15 @@ def test_a_per_language_rows_dot_reads_this_languages_entry_and_back_to_it_keeps
 # --- saved at once, with Undo ------------------------------------------------------------------------------------ #
 def test_a_rows_change_saves_at_once_and_its_toast_undo_puts_the_old_value_back(qapp):
     page, store = make_page(ALL_ON, "ja")
-    view = page.rows["only_i_plus_one"]
+    view = page.rows["ensure_audio_example"]   # (SETTINGS-PASS: Only i+1 retired)
     change(view.controls[0], True)
-    assert store.calls == [({"only_i_plus_one": True}, None)]
+    assert store.calls == [({"ensure_audio_example": True}, None)]
     message, undo = page.last_toast
     assert message == S.SAVED and undo is not None
     store.land()
     store.calls.clear()
     undo()
-    assert store.calls == [({"only_i_plus_one": False}, None)]
+    assert store.calls == [({"ensure_audio_example": False}, None)]
     store.land()
     assert view.controls[0].value() is False
 
@@ -185,7 +185,7 @@ def test_undo_of_a_per_language_change_puts_back_this_languages_entry_only(qapp)
 
 def test_nothing_unchanged_makes_a_toast(qapp):
     page, store = make_page(ALL_ON, "ja")
-    view = page.rows["only_i_plus_one"]
+    view = page.rows["ensure_audio_example"]
     change(view.controls[0], False)                             # the value it already holds
     assert store.calls == [] and page.last_toast is None
 

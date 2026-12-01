@@ -8,10 +8,16 @@ answer would cost: a learner who sees the same show twice and can't make it one;
 offered for a show of another name (a wrong merge). The store's own heal (`test_library_store_hato_series.py`) makes
 these rare; this is the learner's own way for the rest.
 """
+import pytest
+from PyQt6.QtTest import QTest
+
+from app import library_store as ls
 from app.qt import drag, item_menu, strings
 from tests.qt.conftest import wait_until
-from tests.qt.test_item_menu import (_same_show, _state, calls, real, rows_of, settle, two_shows,  # noqa: F401
-                                     world)
+from tests.qt.test_item_menu import (_rest_and_drop, _same_show, _state, calls, real, rows_of, settle,  # noqa: F401
+                                     theme_swallow, two_shows, world)
+from tests.test_library_store_hato_series import _record
+from tests.test_library_store_support import names, touch
 
 
 def _join_show(win, row):
@@ -114,3 +120,82 @@ def test_real_store_join_show_makes_one_title_and_one_undo_makes_two(real):
                                                                                            a=show.title), 5)
     win.toasts.card.buttons[0].click()
     assert wait_until(lambda: _state(store) == before, 5)
+
+
+# --- HATO-JOIN (3.0.22; a Send report of 2026-11-30): a show hato drops in its series folder is a show like any other -- #
+def _hato_drop(store, folder, show, episodes):
+    """hato's copies as hato makes them (`folder`: its series folder below its drop folder, or "" for a file loose in
+    the drop folder itself) and its hand-off for each -> the items' ids."""
+    out = []
+    for e in episodes:
+        rel = "/".join(p for p in (ls.HATO_FOLDER, folder, f"[SubsPlease] {show} - {e:02d} (1080p).srt") if p)
+        path = touch(store.data_dir, rel, f"{show} {e}\n")
+        store.register(path, _record(store.language, show, e))
+        out.append(store.conn.execute("SELECT id FROM items WHERE rel_key = ?", (ls.path_key(rel),)).fetchone()[0])
+    store.set_tier(out, "now")                       # past New arrivals (on in this library): in Current, as his were
+    return out
+
+
+def _row_holding(win, ids):
+    return next((r for r in rows_of(win) if set(ids) <= set(drag.ids_of(r))), None)
+
+
+def _shows_offered(win, row):
+    entry = _same_show(win, row)
+    return set() if entry is None else {c.payload.work_id for c in entry.children}
+
+
+@pytest.mark.parametrize("language", ("ja", "zh"))
+def test_real_store_a_show_hato_drops_in_its_series_folder_joins_groups_and_is_offered_like_any_other(real, language):
+    """The report's case: every row with a file under hato's drop folder counted as hato's mix (a mix never finishes,
+    joins or groups), so a show hato brought into `Hato/<series>/` beside the learner's own got no *Same show as…*,
+    no group pick and no drop to group, and was missing from the other rows' *Same show as…*. Only a file loose in
+    the drop folder itself is the mix. Walked as a learner does: the other row's ⋯ lists it, its own ⋯ offers the
+    shows, Ctrl+click picks it, a show rested on it and let go groups them (Undo makes two), and *Same show as…*
+    makes one title (Undo makes two)."""
+    store, win, _writer = real(language)
+    series = names(language)[96]
+    ids = _hato_drop(store, series, series, (5, 6, 7))
+    assert wait_until(lambda: _row_holding(win, ids) is not None, 10), "hato's episodes stand as a row"
+    row = _row_holding(win, ids)
+    assert row.source != "hato" and not drag.is_mix(row) and drag.finishes(row)
+    assert item_menu.joinable(row) and win.items.lst.pickable(row)
+    rs = rows_of(win)
+    b = rs.index(row)
+    a = next(i for i, r in enumerate(rs) if i > b + 1 and item_menu.joinable(r) and not r.group and
+             r.work_id != row.work_id and len(r.episodes) >= 2 and sum(o.work_id == r.work_id for o in rs) == 1)
+    other = rs[a]
+    assert row.work_id in _shows_offered(win, other), "listed in the other show's Same show as…"
+    assert other.work_id in _shows_offered(win, row), "its own ⋯ offers the shows"
+    before = _state(store)
+    _rest_and_drop(win, a, b)                                        # another show rested on it and let go
+    assert wait_until(lambda: {store.item(i)["piece_id"] for i in ids + list(drag.ids_of(other))} == {row.piece_id},
+                      5), "a drop on it groups them"
+    assert wait_until(lambda: not win.moves.tickets, 5)
+    win.toasts.card.buttons[0].click()                               # the toast's Undo
+    assert wait_until(lambda: _state(store) == before, 5)
+    QTest.qWait(theme_swallow())
+    assert wait_until(lambda: _row_holding(win, ids) is not None, 5)
+    row = _row_holding(win, ids)
+    show = next(c.payload for c in _same_show(win, row).children if c.payload.work_id == other.work_id)
+    win.items.menu_pick(row, "same-show", show)
+    win.items.question.yes.click()
+    assert wait_until(lambda: {store.item(i)["work_id"] for i in ids} == {other.work_id}, 5), "one show"
+    assert wait_until(lambda: win.toasts.card is not None and win.toasts.card.buttons, 5)
+    win.toasts.card.buttons[0].click()
+    assert wait_until(lambda: _state(store) == before, 5)
+
+
+@pytest.mark.parametrize("language", ("ja", "zh"))
+def test_real_store_files_loose_in_hatos_drop_folder_are_still_hatos_mix(real, language):
+    """What stays the mix: hato's files directly in its drop folder (no series folder) — never finished, joined,
+    picked or offered as a show (RS-4)."""
+    store, win, _writer = real(language)
+    show = names(language)[97]
+    ids = _hato_drop(store, "", show, (1, 2))
+    assert wait_until(lambda: _row_holding(win, ids) is not None, 10)
+    row = _row_holding(win, ids)
+    assert row.source == "hato" and drag.is_mix(row) and not drag.finishes(row)
+    assert not item_menu.joinable(row) and not win.items.lst.pickable(row)
+    other = next(r for r in rows_of(win) if item_menu.joinable(r) and not r.group)
+    assert row.work_id not in _shows_offered(win, other)

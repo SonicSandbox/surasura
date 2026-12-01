@@ -5019,7 +5019,11 @@ class Store:
 
     def _work_by_record(self, record):
         """A record's work (05 §5.3 (1)–(2), `register`'s only): the work holding its AniList / TMDB id (or YouTube
-        channel), else one whose folded title or other title is its show's title; None."""
+        channel); else the ONE work holding no AniList id whose AniList cover — the fetch's own sure answer by its name
+        (`covers_online.gate`), never one the learner picked — is that id (HATO-JOIN, a Send report of
+        2026-11-30: a title only a record gives an id, so the learner's own show — its cover found by its name, the id
+        kept as the cover's ref — was never found by hato's id, and its long-titled episodes stood apart); else one
+        whose folded title or other title is its show's title; None."""
         ids = _work_ids_of(record)
         for col in ("anilist_id", "tmdb_id", "youtube_channel"):
             if ids[col] is not None:
@@ -5027,6 +5031,11 @@ class Store:
                                         (ids[col],)).fetchone()
                 if row:
                     return row[0]
+        if ids["anilist_id"] is not None:
+            rows = self.conn.execute("SELECT id FROM works WHERE cover_source = 'anilist' AND cover_ref = ? AND "
+                                     "cover_locked = 0 AND anilist_id IS NULL LIMIT 2", (str(ids["anilist_id"]),)).fetchall()
+            if len(rows) == 1:
+                return rows[0][0]
         title = _show_title(record)
         if title:
             key = search_fold(title, self.language)

@@ -821,8 +821,12 @@ def media_type_guess(counts, anilist_id=None, tmdb_id=None):
 
 def source_of(item, work):
     """hato · youtube · netflix · disneyplus · anilist · None: where an item came from (its chip's word and colour). A
-    Netflix or Disney+ episode (鵜 Ukai's) is its site's, never the disk's (Netflix-X's bug: its chip said *disk*)."""
-    if (item.get("rel_path") or "").startswith(HATO_FOLDER):
+    Netflix or Disney+ episode (鵜 Ukai's) is its site's, never the disk's (Netflix-X's bug: its chip said *disk*).
+    "hato" is hato's mix (`drag.is_mix`: it never finishes, joins or groups): a file loose in hato's drop folder itself.
+    A show hato drops in its series folder (`Hato/<series>/`, since hato 1.1) is a show like any other — it finishes,
+    joins and groups, its chip its show's (HATO-JOIN, a Send report of 2026-11-30: such rows refused every join)."""
+    rel = item.get("rel_path") or ""
+    if rel.startswith(HATO_FOLDER) and "/" not in rel[len(HATO_FOLDER):]:
         return "hato"
     if item.get("source_type") in ("netflix", "disneyplus"):
         return item["source_type"]
@@ -2231,7 +2235,9 @@ def _arrival(piece, works, cards, estimates, guessed):
     work = works.get(first.get("work_id")) or {}
     media, eps = row.media, row.episodes
     n = len(eps)
-    source = row.source or "disk"
+    # the chip says hato for every file hato brought — its mix or a show in its series folder (HATO-JOIN: only the mix
+    # is `source_of`'s "hato" in Current)
+    source = "hato" if (first.get("rel_path") or "").startswith(HATO_FOLDER) else row.source or "disk"
     channel = (work.get("title") or work.get("youtube_channel")) if media == "youtube" else None
     if media == "youtube" and n == 1:
         line = channel or ""

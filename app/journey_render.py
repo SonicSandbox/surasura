@@ -267,17 +267,21 @@ def card_sentences(saved, language, script=None):
     return out
 
 
-def card_line(row, lines, cards, language):
+def card_line(row, lines, cards, language, owners=None):
     """#808: the number of the row's line its waiting card holds (`cards`: `card_sentences`), the first of `lines`
     ((text, …) in the page's order) that is the card's sentence by Swap's own rule (`connect.sentences.same_line`:
     the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
-    is the row's by its own spellings (word, orth, forms; Japanese their kana fold), as `in_anki` reads them. Each
-    spelling looked up once, each sentence held once, each line normalised once (`same_normed`)."""
+    is the row's by its own spellings (word, orth, forms; Japanese their kana fold) that the row owns (`owners`:
+    `anki_owners`; a Form another row owns is that row's card), as `in_anki` reads them. Each spelling looked up once,
+    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row only by
+    its own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) has no sentence here: None."""
+    owner = (_text(row.get("Word")), _text(row.get("Reading")))
     spellings = set()
     for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
         key = _text(raw).strip()
         if key:
-            spellings.update((key, _fold(key)) if language == "ja" else (key,))
+            spellings.update(s for s in ((key, _fold(key)) if language == "ja" else (key,))
+                             if owners is None or owners.get(s) == owner)
     held = set()
     for spelling in spellings:
         held |= cards.get(spelling, set())
@@ -1349,7 +1353,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         record = [word, "" if orth == word else orth, reading, _text(row.get("Kana")), forms, e, marks, count,
                   pitched, None]
         if marks & 8 and cards:
-            on_card = card_line(row, found_lines, cards, language)
+            on_card = card_line(row, found_lines, cards, language, owners)
             if on_card is not None:
                 record.append(on_card)          # #808: "On your card" is the card's own line
         def sized():

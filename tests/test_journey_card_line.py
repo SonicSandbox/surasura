@@ -116,6 +116,18 @@ def test_card_sentences_take_the_line_then_the_kana_sentence_and_skip_empty_or_b
     assert jr.card_line({"Word": "授業"}, [("授業",)], {}, "ja") is None
 
 
+def test_a_form_another_row_owns_never_gives_this_row_that_rows_card_line():
+    # 生きる's card (its own key 生き, a Form of 生きる that the row 生き owns) is 生き's, as `in_anki` reads it: its
+    # sentence is never 生きる's "On your card", even when that sentence is one of 生きる's lines
+    rows = [{"Word": "生きる", "Reading": "イキル", "Forms": "生き|生きて"}, {"Word": "生き", "Reading": "イキ"}]
+    owners = jr.anki_owners(rows, "ja")
+    cards = {"生き": {"生きのいい魚だ"}, "生きる": {"毎日を大切に生きていく"}}
+    lines = [("生きのいい魚だ",), ("毎日を大切に生きていく。",)]
+    assert jr.card_line(rows[0], lines, cards, "ja", owners) == 1      # its own card's line, never 生き's
+    assert jr.card_line(rows[1], lines, cards, "ja", owners) == 0
+    assert jr.card_line(rows[0], lines, {"生き": {"生きのいい魚だ"}}, "ja", owners) is None
+
+
 def test_the_backlog_keeps_every_cards_sentence_once_and_its_version_reads_every_note_again():
     # a kanji card keeps its sentence as text (`line`); a kana card keeps only its raw one (`sentence`): one copy each
     def note(word, sentence):

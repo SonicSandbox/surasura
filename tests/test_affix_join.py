@@ -348,6 +348,14 @@ def test_a_known_compound_marks_only_the_pieces_its_reading_says(tmp_path, sanit
     assert "修業" in lemmas
 
 
+def test_a_known_compound_leaves_out_only_a_piece_none_of_its_places_says(tmp_path, sanitized):
+    # Only an unsaid piece is left out: 上層部's 上層 is bound (the lists rank it no higher alone) but said, so a known
+    # 上層部 makes 上層 known; 一一月 (じゅういちがつ) doesn't say its first 一 but says its second (いち): 一 is known.
+    tuples, lemmas = _known(tmp_path, "上層部", "一一月")
+    assert ("上層", "ジョウソウ") in tuples and "上層" in lemmas
+    assert ("一", "イチ") in tuples and "一" in lemmas
+
+
 def test_knowing_the_base_does_not_make_the_joined_word_known(tmp_path, sanitized):
     # Not the reverse: knowing 利用 does not make 利用者 known — it stays a word to learn, for its card and
     # its reading (the user, U9: "halfway + lower" — see the tests below).

@@ -1224,7 +1224,10 @@ def compound_parts(table, words_of, lists):
 # it known. A part is said when the reading says it from the compound's start or from its end, in a row with the parts
 # said before or after it: its own reading or another its JMdict entry gives (修業 しゅぎょう / しゅうぎょう), voiced
 # at a later part's start (rendaku), a small っ or a turned vowel (雨 あめ → あま, 木 き → こ) at an earlier part's
-# end. Only a compound spelled as its parts' lemmas in a row is judged (a verb's stem, 言い出す, says its verb).
+# end (a small っ only after two kana or more: 一 いち → いっ, never 木 き → っ). A middle part neither run reaches — a
+# neighbour said in a way the rule can't follow, 一晩中 ひとばんじゅう — is said where one of its ways stands inside the
+# reading. Only a compound spelled as its parts' lemmas in a row, with a reading, is judged (a verb's stem, 言い出す,
+# says its verb).
 UNSAID = 2                      # the part's free flag in COMPOUND_PARTS: 0 bound, 1 free, 2 not said
 _VOICED = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ"))
 _HALF = dict(zip("はひふへほ", "ぱぴぷぺぽ"))
@@ -1244,7 +1247,7 @@ def _said_ways(lemma, reading, first, last, index):
             forms.update(table[way[0]] + way[1:] for table in (_VOICED, _HALF) if way[0] in table)
         if not last:
             forms.update([form[:-1] + _TURNED[form[-1]] for form in forms if form[-1] in _TURNED]
-                         + [form[:-1] + "っ" for form in forms if form[-1] in "つちくき"])
+                         + [form[:-1] + "っ" for form in forms if len(form) > 1 and form[-1] in "つちくき"])
         out |= forms
     return out
 
@@ -1252,7 +1255,7 @@ def _said_ways(lemma, reading, first, last, index):
 def unsaid_parts(spelling, reading, parts, index):
     """The positions in `parts` ([lemma, reading, free], …) of the parts `reading` doesn't say (above)."""
     import jmdict_flags
-    if len(parts) < 2 or "".join(part[0] for part in parts) != spelling:
+    if len(parts) < 2 or not reading or "".join(part[0] for part in parts) != spelling:
         return []
     reading, n = jmdict_flags.hiragana(reading), len(parts)
     ways = [_said_ways(part[0], part[1], i == 0, i == n - 1, index) for i, part in enumerate(parts)]
@@ -1262,7 +1265,9 @@ def unsaid_parts(spelling, reading, parts, index):
     right = [set()] * n + [{len(reading)}]      # right[i]: where parts i … n-1, said to its end, may start
     for i in range(n - 1, -1, -1):
         right[i] = {at - len(way) for at in right[i + 1] for way in ways[i] if reading.endswith(way, 0, at)}
-    return [i for i in range(n) if not left[i + 1] and not right[i]]
+    inside = reading[1:-1]
+    return [i for i in range(n) if not left[i + 1] and not right[i]
+            and not (0 < i < n - 1 and any(way in inside for way in ways[i]))]
 
 
 def said_parts(table):

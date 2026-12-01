@@ -257,6 +257,15 @@ def test_a_part_the_compounds_reading_doesnt_say_is_marked_unsaid(brd, tmp_path,
     assert unsaid("雨傘", "アマガサ", ("雨", "アメ", 1), ("傘", "カサ", 1)) == []
     assert unsaid("一杯", "イッパイ", ("一", "イチ", 0), ("杯", "ハイ", 1)) == []
     assert unsaid("言い出す", "イイダス", ("言う", "イウ", 1), ("出す", "ダス", 1)) == []
+    # a middle part neither run reaches is said where the reading holds it: 一晩中 ひとばんじゅう says 晩 (ばん), though
+    # not 一 (いち) nor 中 (ちゅう); a voiced sound only after the start (不調法 ぶちょうほう is 不 + 調法, never 不調
+    # ふちょう), a changed tail only before the end (三下奴 さんしたやっこ: no 奴 やつ), a small っ never for a sound of
+    # one kana (木工芸 もっこうげい: no 木 き); a compound with no reading is not judged
+    assert unsaid("一晩中", "ヒトバンジュウ", ("一", "イチ", 0), ("晩", "バン", 1), ("中", "チュウ", 1)) == [0, 2]
+    assert unsaid("不調法", "ブチョウホウ", ("不調", "フチョウ", 1), ("法", "ホウ", 1)) == [0]
+    assert unsaid("三下奴", "サンシタヤッコ", ("三下", "サンシタ", 1), ("奴", "ヤツ", 1)) == [1]
+    assert unsaid("木工芸", "モッコウゲイ", ("木", "キ", 1), ("工芸", "コウゲイ", 1)) == [0]
+    assert unsaid("毒棘", "", ("毒", "ドク", 1), ("棘", "トゲ", 1)) == []
     # the table's step: each unsaid part's flag is UNSAID, the rest kept; -> the compounds holding one
     table = {"毒棘": ["毒棘", "ドクキョク", "N", 0, [["毒", "ドク", 1], ["棘", "トゲ", 1]]],
              "花嫁修業": ["花嫁修業", "ハナヨメシュウギョウ", "N", 0, [["花嫁", "ハナヨメ", 1], ["修業", "シュギョウ", 0]]]}

@@ -3653,9 +3653,15 @@ def load_known_words(json_path, tokenizer, terms=None):
                         for lemma, reading, _, _ in tokens:
                             known_tuples.add((lemma, reading))
                             known_lemmas.add(lemma)
-                        # (only the pieces its reading says: a known 毒棘 どくきょく makes 毒 known, never 棘 とげ)
-                        unsaid = {(lemma, reading) for token in tokens if pieces
-                                  for lemma, reading, free in compound_parts().get(token[:2], ()) if free is None}
+                        # (only the pieces its reading says: a known 毒棘 どくきょく makes 毒 known, never 棘 とげ; a
+                        # piece another of its compounds, or the same one elsewhere, says is known all the same)
+                        unsaid = set()
+                        if pieces:
+                            said, table = set(), compound_parts()
+                            for token in tokens:
+                                for lemma, reading, free in table.get(token[:2], ()):
+                                    (unsaid if free is None else said).add((lemma, reading))
+                            unsaid -= said
                         for lemma, reading in pieces or ():
                             if (lemma, reading) in unsaid:
                                 continue

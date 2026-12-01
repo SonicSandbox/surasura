@@ -154,7 +154,9 @@ from operator import itemgetter
 #    むね for 研究棟 — users rebuild once.
 # v33 kana つかれ with no stem before it is 疲れる where nothing before it can be what a つく verb takes
 #    (analyzer._tsukare, ENGINE_REVISION 53): a v32 row holds 突く for もうつかれた — users rebuild once.
-SCHEMA_VERSION = 33
+# v34 the reference data's compound parts mark a part the compound's reading doesn't say (ENGINE_REVISION 57): the
+#    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
+SCHEMA_VERSION = 34
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

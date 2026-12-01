@@ -255,7 +255,12 @@ ENSURE_AUDIO_EXAMPLE = False
 #     the 適う its letters read alone — the sync keeps those cards' sentences beside KnownWord.json
 #     (token_index.KANA_SENTENCES_FILE; anki_sync READING_VERSION 3 reads the cards studied before once), and
 #     load_known_words reads them. No tokenizing changed: SCHEMA_VERSION stays 33. 3.0.22.
-ENGINE_REVISION = 56
+# 57: a part a compound's reading doesn't say as that word gives that part nothing (KOTOBA-R5; the reference data's
+#     parts table marks it, app/reference_data.py, built by scripts/build_reference_data.py said_parts): a rare 毒棘
+#     (どくきょく) is one unknown, never given back to 毒 + 棘 (とげ), and counts for 毒 alone; a compound is never read
+#     through such a part; a known 毒棘 makes 毒 known, never 棘. 1,916 of the table's 45,662 compounds hold one
+#     (雀牌's 雀 すずめ, 外骨格's 外 そと). SCHEMA_VERSION 34. 3.0.22.
+ENGINE_REVISION = 57
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -829,15 +834,20 @@ def _mark(table, flags):
     _MARKED = (table, flags, was)
 
 
+_UNSAID = 2                     # reference_data's flag for a part the compound's reading doesn't say (KOTOBA-R5)
+
+
 def compound_parts():
     """{(lemma, reading): ((part lemma, part reading, free), …)} — what each compound word of `compound_joins`
     is made of (every kind, a phrase or a title too), keyed as a Japanese run keys the joined word — its lemma
     and reading, which the table holds as the tokenizer keys them (lemmas sanitized at build time, as every
     Japanese run sanitizes) — and each part as a run keys that part. `free`: the lists rank the part no
-    rarer than the compound (a word of its own a learner meets anyway); a bound part (理 in 理不尽) is not.
-    Where spellings share a word, the one spelled as its lemma speaks for it, else the first. No tagger call;
-    reference_data's parts table is decoded here, the first time it is asked for. {} when either table can't
-    be read."""
+    rarer than the compound (a word of its own a learner meets anyway); a bound part (理 in 理不尽) is not; and
+    None for a part the compound's reading doesn't say as that word (毒棘 どくきょく holds no 棘 とげ, 雀牌 じゃんぱい no
+    雀 すずめ): no use of that word — never given back to, credited or read through (LearningView), never a known
+    compound's piece (load_known_words). Where spellings share a word, the one spelled as its lemma speaks for it,
+    else the first. No tagger call; reference_data's parts table is decoded here, the first time it is asked for.
+    {} when either table can't be read."""
     table = compound_joins()
     try:
         from app import reference_data
@@ -853,7 +863,8 @@ def compound_parts():
             lemma, reading = entry[0], entry[1]
             key = (lemma, reading)
             if key not in out or spelling == lemma:
-                out[key] = tuple((part[0], part[1], bool(part[2])) for part in parts_of.get(spelling, ()))
+                out[key] = tuple((part[0], part[1], None if part[2] == _UNSAID else bool(part[2]))
+                                 for part in parts_of.get(spelling, ()))
         return out
     return _merged("compound_parts", (table, parts_of), build)
 
@@ -2164,8 +2175,8 @@ class LearningView:
 
     def units(self, key, keep=None):
         """The words one use of `key` is in a sentence: a rare compound whose parts are all free is its parts (a rare
-        part taken apart in turn); any other word is itself. `keep` is never taken apart: the word a sentence is
-        ranked for is never counted as its own parts against it."""
+        part taken apart in turn); any other word is itself (one with a part its reading doesn't say too: 毒棘).
+        `keep` is never taken apart: the word a sentence is ranked for is never counted as its own parts against it."""
         if keep is not None:
             if (key == keep or not self.rare(key) or not all(free for _l, _r, free in self.parts[key])
                     or self._on_cycle(key)):
@@ -2182,7 +2193,8 @@ class LearningView:
 
     def credits(self, key):
         """The words one use of `key` also counts for on the list: a rare compound's free parts (a rare part's own
-        free parts in turn); nothing for any other word."""
+        free parts in turn; never one its reading doesn't say: 毒棘 counts for 毒, not 棘 とげ); nothing for any other
+        word."""
         found = self._credits.get(key)
         if found is None:
             found = ()
@@ -2195,8 +2207,9 @@ class LearningView:
 
     def readable(self, key, known=None):
         """Is `key` no unknown though the learner doesn't know it — a word read through its known word (利用者 with
-        利用 known: see_through_base), or a compound none of whose parts is an unknown? `known` defaults to the
-        view's own; the report passes the words learned so far down the list."""
+        利用 known: see_through_base), or a compound none of whose parts is an unknown (and each of which its reading
+        says: 毒棘 どくきょく is never read through 棘 とげ)? `known` defaults to the view's own; the report passes the
+        words learned so far down the list."""
         if key[0] not in self.joins and key not in self.parts:
             return False                # neither kind of word: most of them, decided here
         known = known or self._known
@@ -2205,7 +2218,8 @@ class LearningView:
             return True
         parts = self.parts.get(key)
         return bool(parts) and not self._on_cycle(key) and all(
-            known((lemma, reading)) or self.readable((lemma, reading), known) for lemma, reading, _free in parts)
+            free is not None and (known((lemma, reading)) or self.readable((lemma, reading), known))
+            for lemma, reading, free in parts)
 
     def base(self, key):
         """The word `key` is read through once it is known (利用者's 利用: see_through_base), or None."""
@@ -2231,7 +2245,7 @@ class LearningView:
             base = self.base(key)
             found = atom(base) if base is not None else plan_rules.FALSE
             parts = self.parts.get(key)
-            if parts and not self._on_cycle(key):
+            if parts and not self._on_cycle(key) and all(free is not None for _l, _r, free in parts):
                 found = plan_rules.clauses_or(found, plan_rules.clauses_and(*[
                     plan_rules.clauses_or(atom((lemma, reading)), self.known_when((lemma, reading), atom))
                     for lemma, reading, _free in parts]))
@@ -3639,7 +3653,12 @@ def load_known_words(json_path, tokenizer, terms=None):
                         for lemma, reading, _, _ in tokens:
                             known_tuples.add((lemma, reading))
                             known_lemmas.add(lemma)
+                        # (only the pieces its reading says: a known 毒棘 どくきょく makes 毒 known, never 棘 とげ)
+                        unsaid = {(lemma, reading) for token in tokens if pieces
+                                  for lemma, reading, free in compound_parts().get(token[:2], ()) if free is None}
                         for lemma, reading in pieces or ():
+                            if (lemma, reading) in unsaid:
+                                continue
                             known_tuples.add((lemma, reading))
                             known_lemmas.add(lemma)
 

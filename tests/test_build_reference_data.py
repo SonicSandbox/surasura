@@ -235,6 +235,47 @@ def test_a_word_the_lists_read_as_no_count_goes_apart_where_jmdict_reads_it_as_a
     assert brd.jmdict_counts(test, clauses, headwords) == {}
 
 
+# --- Said parts (KOTOBA-R5) ------------------------------------------------------------------------------------------ #
+
+def test_a_part_the_compounds_reading_doesnt_say_is_marked_unsaid(brd, tmp_path, monkeypatch):
+    # 毒棘 どくきょく says 毒 (どく), never 棘 (とげ); 外骨格 がいこっかく says 骨格 from its end, never 外 (そと); 雀牌
+    # じゃんぱい says 牌 (ぱい), never 雀 (すずめ). 花嫁修業 says 修業 in the reading its
+    # own JMdict entry gives too (しゅぎょう / しゅうぎょう); a rendaku, a turned vowel and a small っ are the part said
+    # (雨傘 あまがさ, 一杯 いっぱい); a verb's stem (言い出す) is never judged. (The entries are abridged from JMdict,
+    # by the EDRDG, CC BY-SA 4.0.)
+    entries = [_entry([("修業", ())], [("しゅぎょう", (), ()), ("しゅうぎょう", (), ())], [((), "training")])]
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)
+    import jmdict_flags
+    index = jmdict_flags.index(entries)
+    unsaid = lambda word, reading, *parts: brd.unsaid_parts(word, reading, [list(p) for p in parts], index)
+    assert unsaid("毒棘", "ドクキョク", ("毒", "ドク", 1), ("棘", "トゲ", 1)) == [1]
+    assert unsaid("外骨格", "ガイコッカク", ("外", "ソト", 1), ("骨格", "コッカク", 1)) == [0]
+    assert unsaid("雀牌", "ジャンパイ", ("雀", "スズメ", 1), ("牌", "パイ", 0)) == [0]
+    assert unsaid("花嫁修業", "ハナヨメシュウギョウ", ("花嫁", "ハナヨメ", 1), ("修業", "シュギョウ", 1)) == []
+    assert brd.unsaid_parts("花嫁修業", "ハナヨメシュウギョウ", [["花嫁", "ハナヨメ", 1], ["修業", "シュギョウ", 1]],
+                            jmdict_flags.index([])) == [1]          # without the entry, しゅうぎょう isn't 修業's
+    assert unsaid("雨傘", "アマガサ", ("雨", "アメ", 1), ("傘", "カサ", 1)) == []
+    assert unsaid("一杯", "イッパイ", ("一", "イチ", 0), ("杯", "ハイ", 1)) == []
+    assert unsaid("言い出す", "イイダス", ("言う", "イウ", 1), ("出す", "ダス", 1)) == []
+    # the table's step: each unsaid part's flag is UNSAID, the rest kept; -> the compounds holding one
+    table = {"毒棘": ["毒棘", "ドクキョク", "N", 0, [["毒", "ドク", 1], ["棘", "トゲ", 1]]],
+             "花嫁修業": ["花嫁修業", "ハナヨメシュウギョウ", "N", 0, [["花嫁", "ハナヨメ", 1], ["修業", "シュギョウ", 0]]]}
+    assert brd.said_parts(table) == 1
+    assert [p[2] for p in table["毒棘"][4]] == [1, brd.UNSAID] and [p[2] for p in table["花嫁修業"][4]] == [1, 0]
+    # without JMdict's file nothing is marked
+    monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "missing.gz"))
+    assert brd.said_parts(table) == 0
+
+
+def test_the_shipped_parts_mark_the_parts_a_compounds_reading_doesnt_say():
+    # The shipped table (KOTOBA-R5): 毒棘's 棘 (とげ) and 外骨格's 外 (そと) are marked 2; 花嫁修業 and 上層部 say theirs.
+    parts = reference_data.compound_parts()
+    assert [p[2] for p in parts["毒棘"]] == [1, 2] and [p[2] for p in parts["外骨格"]][0] == 2
+    assert 2 not in [p[2] for p in parts["花嫁修業"]] and 2 not in [p[2] for p in parts["上層部"]]
+    held = sum(1 for ps in parts.values() if any(p[2] == 2 for p in ps))
+    assert 1500 < held < 2500, held         # about 4 % of the table: the rule is narrow
+
+
 # --- Verb + verb --------------------------------------------------------------------------------------------------- #
 
 def test_a_second_verb_is_grammar_where_it_follows_a_verbal_noun_as_often_as_the_aspect_verbs_do(brd):

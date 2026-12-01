@@ -1218,6 +1218,70 @@ def compound_parts(table, words_of, lists):
     return table
 
 
+# A part the compound's reading doesn't say as that word (KOTOBA-R5): 毒棘 どくきょく holds no とげ, 雀牌 じゃんぱい no
+# すずめ, 外骨格 がいこっかく no そと. Such a use is no use of the word: the learning rule (analyzer.LearningView) never
+# gives the compound back to it, credits it or reads the compound through it, and a known compound makes no piece of
+# it known. A part is said when the reading says it from the compound's start or from its end, in a row with the parts
+# said before or after it: its own reading or another its JMdict entry gives (修業 しゅぎょう / しゅうぎょう), voiced
+# at a later part's start (rendaku), a small っ or a turned vowel (雨 あめ → あま, 木 き → こ) at an earlier part's
+# end. Only a compound spelled as its parts' lemmas in a row is judged (a verb's stem, 言い出す, says its verb).
+UNSAID = 2                      # the part's free flag in COMPOUND_PARTS: 0 bound, 1 free, 2 not said
+_VOICED = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ"))
+_HALF = dict(zip("はひふへほ", "ぱぴぷぺぽ"))
+_TURNED = dict(zip("けねめえせてれべげきひろ", "かなまあさたらばがこほら"))
+
+
+def _said_ways(lemma, reading, first, last, index):
+    """How a part may sound inside a compound (hiragana): see above."""
+    import jmdict_flags
+    said = {jmdict_flags.hiragana(reading)}
+    for entry in jmdict_flags.lookup(index, lemma, reading):
+        said.update(jmdict_flags.hiragana(reb) for reb, *_ in entry["kana"])
+    out = set()
+    for way in filter(None, said):
+        forms = {way}
+        if not first:
+            forms.update(table[way[0]] + way[1:] for table in (_VOICED, _HALF) if way[0] in table)
+        if not last:
+            forms.update([form[:-1] + _TURNED[form[-1]] for form in forms if form[-1] in _TURNED]
+                         + [form[:-1] + "っ" for form in forms if form[-1] in "つちくき"])
+        out |= forms
+    return out
+
+
+def unsaid_parts(spelling, reading, parts, index):
+    """The positions in `parts` ([lemma, reading, free], …) of the parts `reading` doesn't say (above)."""
+    import jmdict_flags
+    if len(parts) < 2 or "".join(part[0] for part in parts) != spelling:
+        return []
+    reading, n = jmdict_flags.hiragana(reading), len(parts)
+    ways = [_said_ways(part[0], part[1], i == 0, i == n - 1, index) for i, part in enumerate(parts)]
+    left = [{0}]                # left[i]: where the reading may stand once parts 0 … i-1 are said from its start
+    for i in range(n):
+        left.append({at + len(way) for at in left[i] for way in ways[i] if reading.startswith(way, at)})
+    right = [set()] * n + [{len(reading)}]      # right[i]: where parts i … n-1, said to its end, may start
+    for i in range(n - 1, -1, -1):
+        right[i] = {at - len(way) for at in right[i + 1] for way in ways[i] if reading.endswith(way, 0, at)}
+    return [i for i in range(n) if not left[i + 1] and not right[i]]
+
+
+def said_parts(table):
+    """Mark each part of `table`'s compounds that the compound's reading doesn't say (above) UNSAID; -> how many
+    compounds hold one."""
+    import jmdict_flags
+    if not os.path.isfile(JMDICT):
+        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: every part counted as said)")
+        return 0
+    index = jmdict_flags.index(jmdict_flags.load(JMDICT))
+    held = 0
+    for word, entry in table.items():
+        unsaid = unsaid_parts(word, entry[1], entry[4], index)
+        for i in unsaid:
+            entry[4][i][2] = UNSAID
+        held += bool(unsaid)
+    return held
+
+
 def affix_pass_two(tagger, headwords, affix, compounds):
     """written form -> [lemma, reading]: each headword not yet a word that a compound makes with its affixes
     (同性愛 + 者 = 同性愛者, 新 + 自由主義): read with the affix joins, then the compounds, then the affix join
@@ -1936,6 +2000,10 @@ def main():
     built = compound_tables(tagger, headwords, affix, ogo_split, lists, in_text)
     table, joins, compounds = built["table"], built["joins"], built["compounds"]
 
+    print("\nThe parts a compound's reading doesn't say...")
+    built["unsaid"] = said_parts(table)
+    print(f"  {built['unsaid']:,} compounds hold one")
+
     print("\nWords JMdict lists that the tagger cuts at their grammar...")
     cut = cut_word_tables(tagger, joins, compounds, built["named"], lists)
     built.update(cut_words=cut)
@@ -2223,8 +2291,10 @@ def write_report(built, path):
         out += ["", "Verbs + auxiliaries refused: " + " · ".join(
             f"{k} ({cut['aux_candidates'][k]['why']})" for k in refused)]
     free = Counter(p[2] for e in table.values() for p in e[4])
-    bound = sum(1 for e in table.values() if not all(p[2] for p in e[4]))
-    out += ["", "## Parts", "", f"Parts free {free[1]:,}, bound {free[0]:,}; compounds with a bound part {bound:,}."]
+    bound = sum(1 for e in table.values() if any(p[2] == 0 for p in e[4]))
+    out += ["", "## Parts", "", f"Parts free {free[1]:,}, bound {free[0]:,}, not said {free[UNSAID]:,}; compounds "
+            f"with a bound part {bound:,}, with an unsaid one {built.get('unsaid', 0):,}: "
+            + show(sample([w for w, e in table.items() if any(p[2] == UNSAID for p in e[4])]))]
     out += ["", "## A compound + its affixes (the affix joins' second pass)", "",
             f"{len(built['second']):,} words; kept {len(built['decided']):,}: " + show(sorted(built["decided"])[:120])]
     flags = built["flags"]
@@ -2277,8 +2347,9 @@ Revision: {revision}
                Every lemma, here and in COMPOUND_PARTS, is as the tokenizer keys it — already through
                analyzer._sanitize_term (アイリス-iris is アイリス) — and every reading is its lForm.
   COMPOUND_PARTS  the same written forms -> [[lemma, reading, free], ...]: what each is made of, free (1)
-               when a list ranks the part on its own at least as well as the compound. Apart from the
-               joins, so a process that only tokenizes never decodes it.
+               when a list ranks the part on its own at least as well as the compound, 2 when the
+               compound's reading doesn't say the part as that word (毒棘 どくきょく holds no 棘 とげ).
+               Apart from the joins, so a process that only tokenizes never decodes it.
   COUNTERS     {n_counters:,} words the lists count with (after two or more different numbers) that
                UniDic does not always file as counters (人, 冊).
 

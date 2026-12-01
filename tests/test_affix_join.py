@@ -337,6 +337,17 @@ def test_a_known_joined_word_still_marks_its_pieces_known(tmp_path, sanitized):
     assert ("時間", "ジカン") in tuples and "時間" in lemmas
 
 
+def test_a_known_compound_marks_only_the_pieces_its_reading_says(tmp_path, sanitized):
+    # 毒棘 is read どくきょく: knowing it is knowing 毒 (どく), never 棘 (とげ), a word it doesn't say. 外骨格
+    # (がいこっかく) gives 骨格, never 外 (そと); 花嫁修業 (はなよめしゅぎょう) says both its words — 修業 しゅぎょう /
+    # しゅうぎょう is one dictionary entry — and gives both (the shipped parts table, KOTOBA-R5).
+    tuples, lemmas = _known(tmp_path, "毒棘", "外骨格", "花嫁修業")
+    assert {("毒棘", "ドクキョク"), ("毒", "ドク"), ("骨格", "コッカク"), ("花嫁", "ハナヨメ")} <= tuples
+    assert ("棘", "トゲ") not in tuples and "棘" not in lemmas
+    assert ("外", "ソト") not in tuples and "外" not in lemmas
+    assert "修業" in lemmas
+
+
 def test_knowing_the_base_does_not_make_the_joined_word_known(tmp_path, sanitized):
     # Not the reverse: knowing 利用 does not make 利用者 known — it stays a word to learn, for its card and
     # its reading (the user, U9: "halfway + lower" — see the tests below).

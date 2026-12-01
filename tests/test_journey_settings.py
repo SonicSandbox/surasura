@@ -315,13 +315,31 @@ def test_reset_journey_puts_every_row_back_to_its_default(old_ja):
     _install(old_ja)
     settings = settings_manager.load_settings()
     out = catalog.reset_changes(catalog.rows("reading"), settings, "ja")
-    assert out == {"journey_pitch": "shown", "journey_meanings": "en", "journey_word_size": "m",
+    assert out == {"journey_pitch": "shown", "journey_meanings": None, "journey_word_size": "m",
                    "journey_sentence_size": "m", "journey_keys": "qwerty", "journey_first_meeting": True,
                    "theme": "Dark Flow", "source_display": "icon",
                    "word_search_enabled": True, "word_search_category": "all"}
     # Sentences per word lives in Cards › Sentences: its own section's reset
     assert "logic.context.max_contexts" not in out
     assert catalog.reset_changes(catalog.rows("sentences"), settings, "ja")["logic.context.max_contexts"] == 3
+
+
+@pytest.mark.parametrize("saved", ["en", "yours", "yours_en"])
+def test_reset_journey_leaves_meanings_unchosen_so_it_follows_anki_miners_dictionaries(tmp_path, monkeypatch, saved):
+    """The lead, 2026-12-01 (rule 12: Reset = back to the default, and Meanings' default is "not chosen"): Reset clears
+    the learner's choice to None — never saves what the unchosen value reads today ("yours_en" with the dictionaries
+    found, "en" without), which would then stay English after Anki Miner's dictionaries arrive. A saved "yours_en"
+    that reads the same as unchosen today is cleared too; a Meanings never chosen writes nothing."""
+    root = str(tmp_path / "anki_miner")
+    monkeypatch.setenv("ANKI_MINER_HOME", root)
+    _anki_miner_with_a_dictionary(root)
+    out = catalog.reset_changes(catalog.rows("reading"), {"journey_meanings": saved}, "ja")
+    assert out["journey_meanings"] is None
+    assert J.page_value({"journey_meanings": out["journey_meanings"]}, "journey_meanings") == "yours_en"
+    _anki_miner_with_a_dictionary(root, enabled=False)         # the dictionary switched off: unchosen follows it
+    assert J.page_value({"journey_meanings": out["journey_meanings"]}, "journey_meanings") == "en"
+    assert "journey_meanings" not in catalog.reset_changes(catalog.rows("reading"), {"journey_meanings": None}, "ja")
+    assert catalog.unchoose(catalog.ROW["journey_pitch"], {"journey_pitch": "hidden"}) is None   # a value default
 
 
 # --- export / import carry them (rule 13) ------------------------------------------------------------------------ #

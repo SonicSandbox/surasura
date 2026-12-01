@@ -39,6 +39,7 @@
 .rs-sheet .ph b { font:700 15px var(--f-ui); } .rs-sheet .ph span { color:var(--ink-faint); font:700 10.5px var(--f-ui); letter-spacing:.08em; text-transform:uppercase; }
 .rs-sheet .ph .x { margin-left:auto; width:32px; height:32px; border:0; background:none; color:var(--ink-dim); font-size:18px; cursor:pointer; }
 .rs-scroll { flex:1; overflow:auto; position:relative; padding:0 10px; }
+.rs-words, .rs-scroll { scrollbar-width:thin; scrollbar-color:var(--line-hi) transparent; }   /* the page's thin bar (JOURNEY-FIX) */
 .rs-space { position:relative; width:100%; }
 .pr { position:absolute; left:0; right:0; height:32px; display:flex; align-items:center; gap:8px; padding:0 10px; border-radius:7px; font:600 13px var(--f-ja); cursor:pointer; }
 .pr:hover { background:var(--overlay-hover); }
@@ -48,6 +49,8 @@
 .pr.e { padding-left:38px; font-weight:500; color:var(--ink-meta); }
 .pr.e.one { padding-left:10px; }
 .pr.e.cur { background:var(--accent-wash); color:var(--ink); }
+/* the current episode: a mark hover never has, the accent bar (as the word rows' .rw.cur; JOURNEY-FIX) */
+.pr.e.cur::before { content:""; position:absolute; left:0; top:7px; bottom:7px; width:2px; border-radius:2px; background:var(--accent); }
 .pr .car { width:10px; color:var(--ink-faint); font-size:10px; flex:none; }
 .pr .tt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .pr .r { margin-left:auto; display:flex; align-items:center; gap:8px; color:var(--ink-dim); font:500 11.5px var(--f-ui); white-space:nowrap; }

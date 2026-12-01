@@ -568,7 +568,7 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 # page's own rows are gone — their keys stay in settings.json, read by the YouTube preview's old page (`_V3_NOT_SHOWN`).
 _V3_GONE = ("source_display", "enable_koe", "koe_door")     # Speech's two: the shelved Koe module's (D15)
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
-            "journey_sentence_size", "journey_theme", "journey_keys")           # in the page's ⚙ order (SPEC §1.4)
+            "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the YouTube preview's old page still reads it"
 _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,
@@ -596,6 +596,8 @@ def _v3_rows(before):
         "journey_theme": _row("journey_theme", "reading", "choice", ("theme",),
                               options=tuple(J.stored("theme", v) for v in J.CHOICES["theme"])),
         "journey_keys": _row("journey_keys", "reading", "choice", ("journey_keys",), options=J.CHOICES["journey_keys"]),
+        "journey_focus_desk": _row("journey_focus_desk", "reading", "choice", ("journey_focus_desk",),
+                                   options=J.CHOICES["journey_focus_desk"]),
     }
     out = []
     for row in before:
@@ -661,7 +663,7 @@ def _decks(settings, language):
 def _one(settings, key, language):
     """A key's value as its control shows it: a per-language key this language's entry; a key the journey's page
     shares as the page reads it (an old *Midnight* or *Zen Mode* is Night: `journey_settings.stored_now`)."""
-    if key in ("theme", "source_display", "logic.context.max_contexts"):
+    if key in ("theme", "source_display", "logic.context.max_contexts", "journey_meanings"):   # Meanings: unchosen reads
         from app.services import journey_settings
         return journey_settings.stored_now(settings, key)
     if key == "connect_backlog_cap":

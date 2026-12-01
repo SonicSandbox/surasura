@@ -254,7 +254,12 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
             pitch = (_JA_PITCH.get(word) if lang == "ja" else next((t for z, _p, t, _g in _ZH if z == word), None))
             if lang == "ja" and pitch is None and wid % 3:
                 pitch = str(len(reading) and wid % max(1, len(reading)))
-            cur["w"].append([word, orth, reading, kana, forms, idx, marks, 1 + (wid % 9), pitch, out_lines])
+            record = [word, orth, reading, kana, forms, idx, marks, 1 + (wid % 9), pitch, out_lines]
+            # #808: the line the word's card holds (the render's match of the card's sentence), as the word's own number:
+            # every third carded word its first line, every third its second, the rest none (Surasura's pick)
+            if marks & 8 and wid % 12 in (1, 5) and len(out_lines) > (wid % 12 == 5):
+                record.append(0 if wid % 12 == 1 else 1)
+            cur["w"].append(record)
             cur["size"] += 120 + sum(len(t[0]) * 3 for t in out_lines)
             gloss = _JA_GLOSS.get(word) if lang == "ja" else \
                 next(([["", [g]]] for z, _p, _t, g in _ZH if z == word), None)

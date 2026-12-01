@@ -32,6 +32,7 @@ PLACED = {
     # signature's `_journey_fingerprint`), so it re-renders and never re-analyses
     "journey_pitch": "neither", "journey_word_size": "neither", "journey_sentence_size": "neither",
     "journey_keys": "neither", "journey_first_meeting": "neither", "journey_meanings": "report",
+    "journey_focus_desk": "neither",
     "anki_connect_url": "neither",
     "connect_enabled": "neither", "placing_rules": "neither", "connect_mine_words": "neither",
     "connect_every_word": "neither",         # Cards for every new word (Kantan-MO): what Connect mines, never a run

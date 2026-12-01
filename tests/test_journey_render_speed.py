@@ -39,7 +39,7 @@ def test_the_head_carries_all_nine_setting_rows_with_their_defaults_when_unset(l
     assert out.head["v"] == 1 and out.head["minor"] == 1        # additive: a v1 reader reads it as before
     assert out.head["settings"] == {"sentences": 3, "meanings": "en", "pitch": "shown", "source": "icon",
                                     "word_size": "m", "sentence_size": "m", "theme": "night", "keys": "qwerty",
-                                    "first_meeting": True, "lookup": True, "lookup_category": "all"}
+                                    "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all"}
 
 
 def test_the_heads_settings_are_journey_settings_page_values_the_one_reader():

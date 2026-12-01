@@ -1248,6 +1248,8 @@ ROWS.update({
                       "theme look night light dark journey page"),
     "journey_keys": ("Keys", "One key of your own: the page's ⚙ › Keys", "The keys your journey answers to",
                      "keys keyboard shortcuts qwerty dvorak hotkeys"),
+    "journey_focus_desk": ("In Focus", "", "What Focus (X) keeps beside the word",
+                           "focus meaning column desk hide keep x distraction"),
     "sentences_per_word": ("Sentences per word",
                            "All: every sentence kept for a word, up to about 85 — Generate and your lists grow with it",
                            "Most example sentences per word, on your journey and in your lists",
@@ -1262,5 +1264,6 @@ OPTIONS.update({
     "journey_sentence_size": _SIZES,
     "journey_theme": {"Dark Flow": "Night", "Modern Light": "Light"},
     "journey_keys": {"qwerty": "QWERTY", "dvorak": "Dvorak"},
+    "journey_focus_desk": {"keep": "Keep the meaning column", "hide": "Hide it"},
     "sentences_per_word": {**{n: str(n) for n in range(1, 11)}, 0: "All"},
 })

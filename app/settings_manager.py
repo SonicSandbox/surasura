@@ -103,13 +103,17 @@ DEFAULT_SETTINGS = {
     # *Word size* / *Sentence size* "s" · "m" · "l"; *Keys* "qwerty" · "dvorak" · the learner's own {action: key};
     # *Where you'll first meet it* (the sentence you first meet the word in, its own marked line) shown or not. A data
     # setting, the render's (never a run's): *Meanings* "en" (JMdict / CC-CEDICT) · "yours_en" (yours, then English) · "yours"
-    # (J-CUT puts it in the render signature with the render that reads it).
+    # (J-CUT puts it in the render signature with the render that reads it); no default here (None: not chosen), so
+    # `journey_settings.meanings_unchosen` reads Yours, then English once Anki Miner's dictionaries are found and a
+    # learner's own choice is never changed (JOURNEY-FIX, Sonic 2026-12-01). *In Focus* (`journey_focus_desk`, a look):
+    # Focus keeps the meaning column ("keep") or hides it too ("hide"; JOURNEY-FIX, PROVISIONAL).
     "journey_pitch": "shown",
-    "journey_meanings": "en",
+    "journey_meanings": None,
     "journey_word_size": "m",
     "journey_sentence_size": "m",
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
+    "journey_focus_desk": "keep",
     # Surasura Connect's preview switch (P2.1; docs/agent instructions/3.0/P1.5-connect/): off until the user turns it
     # on (2.x: an opt-in preview); with it off, `register` writes nothing. `placing_rules` = {source: target}: where a
     # program's drop goes instead of waiting in New arrivals (3.0 only, the store's `arrivals_on`; ✅ Q2-3, RD-S16:

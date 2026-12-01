@@ -5902,7 +5902,7 @@ def settings_signature(settings, language):
         "journey_settle_s", "journey_settle_battery_s",   # when the background Generate starts (E3.2)
         # journey v3's page settings (J-SET): looks applied in the page, and *Meanings*, the render's (never a run's)
         "journey_pitch", "journey_word_size", "journey_sentence_size", "journey_keys", "journey_first_meeting",
-        "journey_meanings",
+        "journey_meanings", "journey_focus_desk",
         # Connect's switch and the New arrivals placing rules: where an item lands, never what a run counts
         "connect_enabled", "placing_rules",
         # Anki sync config: what it WRITES (KnownWord.json) is already in known_sig; the deck

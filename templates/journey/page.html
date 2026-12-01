@@ -70,6 +70,9 @@ svg.i { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.
 .stage { flex:1; min-width:0; overflow:auto; padding:22px 34px 60px; transition:transform var(--glide) var(--ease); }
 .desk.idle { opacity:.35; }
 .desk { width:330px; flex:none; padding:20px 24px 40px 0; overflow:auto; transition:opacity var(--slow) var(--ease); }
+/* every box that scrolls: a thin bar in the theme's colours, never the browser's wide grey one (JOURNEY-FIX: in List
+   it stood as a bar between the cards and the meaning column); how it scrolls is the browser's, unchanged */
+.stage, .desk, .sheet, .res { scrollbar-width:thin; scrollbar-color:var(--line-hi) transparent; }
 /* below 1100 px the meaning and More go under the word, never away (the word flow: see → understand → hear → decide) */
 @media (max-width:1100px) {
   .body { display:grid; grid-template-columns:296px minmax(0, 1fr); grid-template-rows:minmax(0, 1fr) auto; }
@@ -83,7 +86,8 @@ svg.i { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.
   .stage { padding:14px 14px 40px; } .end { padding:22px 16px; margin-top:16px; } .end h2 { font-size:20px; flex-wrap:wrap; }
   body.focus .stage { transform:none; } .chip { padding:0 8px; }
 }
-body.focus .rail, body.focus .desk { opacity:0; pointer-events:none; }
+/* Focus fades the rail (SPEC §1.1); the meaning column stays unless *In Focus* says Hide it (JOURNEY-FIX, PROVISIONAL) */
+body.focus .rail, body.focus.focus-hide .desk { opacity:0; pointer-events:none; }
 body.focus .stage { transform:translateX(-148px); }
 body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .sk { color:var(--ink-faint); font-size:12px; letter-spacing:.08em; text-transform:uppercase; padding:8px 0; overflow-wrap:anywhere; }
@@ -204,7 +208,9 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 .menu .mg { font:700 10.5px var(--f-ui); letter-spacing:.08em; color:var(--ink-faint); text-transform:uppercase; padding:6px 8px 2px; }
 .menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
 .res { position:absolute; left:0; top:38px; width:420px; max-height:60vh; overflow:auto; background:var(--overlay); border:1px solid var(--line-hi); border-radius:10px; box-shadow:var(--sh-pop); z-index:40; padding:4px; }
-.res .ri { display:flex; gap:10px; align-items:baseline; padding:6px 8px; border-radius:6px; cursor:pointer; } .res .ri.on, .res .ri:hover { background:var(--overlay-hover); }
+.res .ri { display:flex; gap:10px; align-items:baseline; padding:6px 8px; border-radius:6px; cursor:pointer; } .res .ri:hover { background:var(--overlay-hover); }
+/* the result ↑ ↓ chose: a mark hover never has, the accent bar (JOURNEY-FIX) */
+.res .ri.on { background:var(--accent-wash); box-shadow:inset 2px 0 0 var(--accent); }
 .res .ri b { font:600 15px var(--f-ja); } .res .ri span { color:var(--ink-dim); font:12px var(--f-ja); } .res .ri .e { margin-left:auto; }
 .res .none { padding:10px; color:var(--ink-dim); }
 .flagp { position:fixed; z-index:45; width:330px; background:var(--overlay); border:1px solid var(--line-hi); border-radius:12px; box-shadow:var(--sh-pop); padding:12px 14px; }
@@ -295,6 +301,8 @@ const SETTINGS = [
     help: ["Dvorak puts every key in the same places.", "Move any key in the keys sheet (?): a moved key trades places."] },
   { k: "first_meeting", key: "journey_first_meeting", name: "Where you'll first meet it", def: true, opts: [[true, "Shown"], [false, "Hidden"]],
     help: ["The sentence you first meet the word in, marked.", "Hidden: the word's next sentences show in its place, in the list's order.", "A word's only sentence, or the one on its card, always shows."] },
+  { k: "focus_desk", key: "journey_focus_desk", name: "In Focus", def: "keep", opts: [["keep", "Keep the meaning column"], ["hide", "Hide it"]],
+    help: ["Focus (X) fades the episodes on the left.", "Keep: the meaning column stays beside the word.", "Hide it: only the word and its sentences."] },
 ];
 const SET = {};
 const HS = Object.assign({}, HEAD.settings);           // SHAPE 1.1's names → the page's (key names PROVISIONAL until J-SET)
@@ -877,13 +885,13 @@ function flagLine(id, k, reasons, note, on) {
 /* a look or data setting (§1.4): look ones applied here at once; every one written to Surasura on the press only */
 /* each setting redraws only the part it owns (the redraw rule): a look one is CSS, a data one its own part */
 const SET_DRAW = {
-  theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), where_from: () => applyLook(),
+  theme: () => applyLook(), word_size: () => applyLook(), sentence_size: () => applyLook(), where_from: () => applyLook(), focus_desk: () => applyLook(),
   pitch: () => drawPart("reading"), sentences: () => linesAgain(), first_meeting: () => linesAgain(), meanings: () => drawDesk(),
   keys: () => { drawPart("acts"); drawDesk(); },
 };
 function linesAgain() {                                // fewer lines shown: the chosen one stays among them
   const id = curWordId(), w = id != null && wordNow(id);
-  if (w) S.line = Math.max(0, Math.min(S.line, shownLines(id, w).ks.length - 1));
+  if (w) { S.line = Math.max(0, Math.min(S.line, shownLines(id, w).ks.length - 1)); if (CHOSEN.has(id)) CHOSEN.set(id, S.line); }
   drawPart("lines");
 }
 function setSetting(k, value) {
@@ -909,6 +917,7 @@ function applyLook() {
   const st = $("stage");
   setCls(st, "wf-icon", SET.where_from === "icon");
   setCls(st, "wf-hover", SET.where_from === "hover");
+  setCls(document.body, "focus-hide", SET.focus_desk === "hide");
 }
 
 /* ---- drawing: the word (see → understand → hear → decide) ---- */
@@ -960,13 +969,19 @@ function lineHtml(id, w, k, p, sel, meet) {         // line k of the word's, sho
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
-  const tags = [k === 0 && (w[6] & 8) ? "On your card" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
+  const ck = cardLine(w), pick = ck < 0 && k === 0 && (w[6] & 8);
+  const tags = [k === ck ? "On your card" : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
   const oc = tags.length ? `<div class="oc">${tags.join(" · ")}</div>` : "";
   return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
 }
+/* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
+   number), so "On your card" is the card's sentence, never just the first line; -1 when the word has no card or none of
+   its lines is the card's (then its first line is marked *Surasura's pick*, PROVISIONAL: the one Surasura would put on
+   it, and ⇄'s line until you choose another). */
+const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
 function linesShown(w) { const n = Number(SET.sentences) || 0; return n > 0 ? Math.min(n, w[9].length) : w[9].length; }
 /* The first-meeting line (SPEC § Sentences are the list's; Sonic: its own marked line, shown by default, hideable):
    of the lines shown, the first whose source is the episode the word is first met in (its own, w[5]; outside Only i+1
@@ -978,7 +993,8 @@ function shownLines(id, w) {
   const all = w[9].length, n = linesShown(w);
   let m = -1;
   for (let k = 0; k < n && m < 0; k++) { const s = srcOf(id, w[9][k][1]); if (s && s[2] === w[5]) m = k; }
-  const off = SET.first_meeting === false, hid = off && m >= 0 && all > 1 && !(m === 0 && (w[6] & 8));
+  const kept = (w[6] & 8) ? Math.max(0, cardLine(w)) : -1;   // the card's line, else Surasura's pick for a word with a card
+  const off = SET.first_meeting === false, hid = off && m >= 0 && all > 1 && m !== kept;
   const ks = [];
   for (let k = 0; k < all && ks.length < n; k++) if (!(hid && k === m)) ks.push(k);
   return { ks, meet: off ? -1 : m, hid };
@@ -986,6 +1002,15 @@ function shownLines(id, w) {
 function lineK() {                                      // the chosen line (S.line: its place among those shown), as the word's own number
   const id = curWordId(), w = id != null && wordNow(id), ks = w ? shownLines(id, w).ks : [];
   return ks[S.line] ?? ks[0] ?? 0;
+}
+/* A chosen line is its word's own (JOURNEY-FIX, PROVISIONAL): CHOSEN keeps each word's (its place among the lines
+   shown, this page only, never saved), so a word left and come back to keeps the line you chose, and in List each card
+   keeps its own — a card shows one only once you chose it there. S.line is the shown word's, read from CHOSEN whenever
+   the word changes (before: S.line went back to 0 at every word, the same place on every List card). */
+const CHOSEN = new Map();
+function syncLine() {
+  const id = curWordId(), w = id != null && CHOSEN.has(id) && wordNow(id);
+  S.line = w ? Math.max(0, Math.min(CHOSEN.get(id), shownLines(id, w).ks.length - 1)) : 0;
 }
 /* the word's parts, each its own region, so a setting or a press redraws only its own */
 function readingPart(w) {
@@ -1005,7 +1030,8 @@ function actsPart(w) {
 function linesPart(id, w, list) {
   const { ks, meet, hid } = shownLines(id, w), left = w[9].length - ks.length - (hid ? 1 : 0);
   let h = "";
-  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, !list && p === S.line, k === meet); });
+  const sel = !list ? S.line : CHOSEN.has(id) ? Math.min(CHOSEN.get(id), ks.length - 1) : -1;   // List: only a line chosen on its card
+  ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet); });
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
   return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}</div>`;
 }
@@ -1073,6 +1099,7 @@ function kanjiTip(c) {
 }
 const RC = {};                                          // render counts (the redraw rule's self-checks read them)
 function drawWord() {
+  syncLine();
   if (S.list) { drawList(); return; }
   RC.drawWord = (RC.drawWord || 0) + 1;
   const st = $("stage"), i = S.ep;
@@ -1198,13 +1225,19 @@ function watchListEnd() {                              // D14: its end on screen
   }, { root: $("stage"), threshold: 0.6 });
   for (const el of document.querySelectorAll("#stage .lend")) listObs.observe(el);
 }
+function listAt(k) {                                  // List: card k is the word (its keys, ⇄, ▶, ⚑ act on it)
+  if (k === S.wi) return;
+  const st = $("stage"), old = st.querySelector(".lc.cur"), el = st.querySelector(`.lc[data-k="${k}"]`);
+  if (old) old.classList.remove("cur");
+  if (el) el.classList.add("cur");
+  S.wi = k; syncLine(); rail.update("where"); saveSoon();
+}
 function listScrolled() {
   if (!S.list) return;
   const st = $("stage"), top = st.getBoundingClientRect().top + 8;
   for (const el of st.querySelectorAll(".lc")) {
     if (el.getBoundingClientRect().bottom > top + 40) {
-      const k = Number(el.dataset.k);
-      if (k !== S.wi) { const old = st.querySelector(".lc.cur"); if (old) old.classList.remove("cur"); el.classList.add("cur"); S.wi = k; rail.update("where"); saveSoon(); }
+      listAt(Number(el.dataset.k));
       return;
     }
   }
@@ -1215,7 +1248,7 @@ function go(i, wi) {
   if (i == null || i < 0 || i >= EPS.length) return;
   const changed = i !== S.ep;
   if (changed) S.back = { ep: S.ep, wi: S.wi };
-  S.ep = i; S.wi = wi == null ? 0 : wi; S.line = 0; S.pitchShown = false;
+  S.ep = i; S.wi = wi == null ? 0 : wi; S.pitchShown = false;
   if (S.wi < 0) { const s = seq(i); S.wi = s ? s.length : 0; }
   drawWord();
   rail.update("where");
@@ -1234,7 +1267,7 @@ function step(d) {
   const wi = S.wi + d;
   if (wi < 0) { const p = nextEp(S.ep, -1, false); if (p >= 0) go(p, -1); return; }
   if (wi > s.length) { const n = nextEp(S.ep, 1, false); if (n >= 0) go(n, 0); return; }
-  S.wi = wi; S.line = 0; S.pitchShown = false;
+  S.wi = wi; S.pitchShown = false;
   drawWord(); rail.update("where"); saveSoon();
 }
 function epStep(d) { const j = nextEp(S.ep, d, true); if (j >= 0) go(j, 0); }
@@ -1286,7 +1319,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["The first is the one on your card, or the one Surasura would put on it.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["On your card: the sentence your Anki card holds, when it is one of these.", "Surasura's pick: the one Surasura would put on its card, when none of these is your card's.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
@@ -1328,8 +1361,10 @@ function openMenu(name, anchor) {
 }
 function setFilter(k) { S.filter = k; resetSeq(); const s = seq(S.ep); if (s && S.wi > s.length) S.wi = s.length; drawWord(); rail.update("filter"); saveSoon(); }
 function setOrder(o) { S.order = o; resetSeq(); S.wi = 0; drawWord(); rail.update("filter"); saveSoon(); }
+let flagFor = null;                                    // the word whose ⚑ sheet is open (a List scroll meanwhile moves the word)
 function openFlag(k, anchor) {
   const id = curWordId(), w = id != null && wordNow(id); if (!w) return;
+  flagFor = id;
   const ln = w[9][k], src = srcOf(id, ln[1]), lid = lineId(ln, src);
   const lit = FLAGGED.has(lid), r = anchor.getBoundingClientRect();
   const html = lit ? `<b>Flagged for Send report</b><div class="why">It goes with your next report; you see it there first.</div><div class="next"><button class="btn" data-unflag="${k}">Take the flag off</button></div>`
@@ -1357,7 +1392,7 @@ async function playLine(k) {
   let url = mediaUrl(src[3]), from = ln[2] || 0, end = ln[3];
   if (!url) {
     if (!live()) { toast("Surasura is closed: this line plays when the journey is open from Surasura."); return; }
-    const b = $("stage").querySelector(`[data-play="${k}"]`);
+    const box = wordBox(), b = box && box.querySelector(`[data-play="${k}"]`);
     if (b) b.classList.add("wait");
     const a = await doorCall("clip/cut", { line_id: lineId(ln, src) }, CLIP_MS);
     if (b) b.classList.remove("wait");
@@ -1461,9 +1496,10 @@ document.addEventListener("click", (e) => {
   const c = (sel) => t.closest && t.closest(sel);
   let el;
   if ((el = c("[data-close]")) && t === el) { closeLayer(); return; }
+  if (S.list && (el = c("#stage .lc"))) listAt(Number(el.dataset.k));   // a press inside a List card is that card's (JOURNEY-FIX)
   if ((el = c("[data-act]"))) {
     const a = el.dataset.act;
-    if (a === "known" || a === "ignore") { if (S.list) { const k = el.closest(".lc"); if (k) S.wi = Number(k.dataset.k); } markWord(a); }
+    if (a === "known" || a === "ignore") markWord(a);
     else if (a === "next") step(1);
     else if (a === "prev") step(-1);
     else if (a === "picker") { if (rail.picker) rail.picker(); }
@@ -1480,10 +1516,10 @@ document.addEventListener("click", (e) => {
   if ((el = c("[data-flagit]"))) {
     const reasons = [...document.querySelectorAll("[data-reason].on")].map((b) => b.dataset.reason);
     if (!reasons.length) { toast("Pick what's wrong first."); return; }
-    const note = $("fnote") ? $("fnote").value : ""; closeLayer(); flagLine(curWordId(), Number(el.dataset.flagit), reasons, note, true); return;
+    const note = $("fnote") ? $("fnote").value : ""; closeLayer(); flagLine(flagFor ?? curWordId(), Number(el.dataset.flagit), reasons, note, true); return;
   }
-  if ((el = c("[data-unflag]"))) { closeLayer(); flagLine(curWordId(), Number(el.dataset.unflag), [], "", false); return; }
-  if ((el = c("[data-li]")) && !S.list) { selLine(Number(el.dataset.li)); return; }
+  if ((el = c("[data-unflag]"))) { closeLayer(); flagLine(flagFor ?? curWordId(), Number(el.dataset.unflag), [], "", false); return; }
+  if ((el = c("[data-li]"))) { selLine(Number(el.dataset.li)); return; }
   if ((el = c("[data-mtab]"))) { S.open.mtab = el.dataset.mtab; drawDesk(); return; }
   if ((el = c("[data-open]"))) { S.open[el.dataset.open] = !S.open[el.dataset.open]; drawDesk(); saveSoon(); return; }
   if ((el = c("[data-help]"))) { openHelp(el.dataset.help); return; }
@@ -1540,7 +1576,7 @@ document.addEventListener("keydown", (e) => {
 function listMove(d) {
   const s = seq(S.ep) || [], k = S.wi + d;
   if (k < 0 || k > s.length) { epStep(d); return; }
-  S.wi = k;
+  S.wi = k; syncLine();
   const el = k === s.length ? $("stage").querySelector(".lend") : $("stage").querySelector(`.lc[data-k="${k}"]`);
   if (el) el.scrollIntoView({ block: "start" });
 }
@@ -1562,11 +1598,15 @@ function redrawMarks() {                               // marks read back: each 
   if (!S.list && s && S.wi >= s.length) drawWord(); else drawPart("acts");
   rail.update("marks");
 }
+function wordBox() {                                   // the shown word's part of the stage: in List, its card
+  return S.list ? $("stage").querySelector(`.lc[data-k="${S.wi}"]`) : $("stage");
+}
 function selLine(k) {                                   // the chosen line: two lines' class, nothing else
-  const id = curWordId(), w = id != null && wordNow(id);
-  if (!w) return;
+  const id = curWordId(), w = id != null && wordNow(id), box = wordBox();
+  if (!w || !box) return;
   S.line = Math.max(0, Math.min(shownLines(id, w).ks.length - 1, k));
-  for (const el of $("stage").querySelectorAll(".lines > .ln")) setCls(el, "sel", Number(el.dataset.li) === S.line);
+  CHOSEN.set(id, S.line);
+  for (const el of box.querySelectorAll(".lines > .ln")) setCls(el, "sel", Number(el.dataset.li) === S.line);
   $("stage").__h = null;
 }
 async function pickLine(k) {                            // ⇄ for a carded word (Swap) · Add now for one without (Connect)

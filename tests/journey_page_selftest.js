@@ -164,8 +164,8 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "picker", "door", "queue", "player", "flag", "settings", "meet", "carry", "list", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "flag", "door", "queue", "settings", "meet", "carry", "contract"] : ["offline", "contract"]);
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "picker", "door", "queue", "player", "flag", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "flag", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) SKIP.add("pre");
     if (NOTYET.has("line/flag")) SKIP.add("flag");
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
@@ -720,7 +720,7 @@
     if (group("settings")) {
       await goWord(E, 0);
       J.openSettings(); await settle();
-      ok("the page's settings: one row per setting (word size and sentence size are two: SPEC §1.4 as corrected)", $$("#set-sheet .srow").length === J.SETTINGS.length && J.SETTINGS.length === 9, $$("#set-sheet .srow").length);
+      ok("the page's settings: one row per setting (word size and sentence size are two: SPEC §1.4 as corrected)", $$("#set-sheet .srow").length === J.SETTINGS.length && J.SETTINGS.length === 10, $$("#set-sheet .srow").length);
       ok("each row's ? shows bullets", (() => { $("#set-sheet [data-shelp]").click(); return $$("#shelp li").length > 0; })());
       let r = await press(() => $('#set-sheet .srow[data-set="theme"] [data-val="\\"light\\""]').click());
       ok("Theme › Light: the page turns light", document.documentElement.dataset.theme === "light");
@@ -751,6 +751,10 @@
       r = await press(() => J.setSetting("sentence_size", "l"));
       budget(ok, "a setting: sentence size", r, ["root", "layer"]);
       J.setSetting("word_size", "m"); J.setSetting("sentence_size", "m"); await settle();
+      r = await press(() => J.setSetting("focus_desk", "hide"));
+      ok("In Focus › Hide it: a class on the page, nothing redrawn", document.body.classList.contains("focus-hide"));
+      budget(ok, "a setting: in Focus", r, ["doc", "layer"]);
+      J.setSetting("focus_desk", "keep"); await settle();
       await J.blob("kanji");
       const kc = H.lang === "ja" ? Object.keys(J.blobNow("kanji") || {})[0] : null;
       if (kc) {
@@ -780,7 +784,7 @@
         await J.loadEp(i);
         (J.seq(i) || []).forEach((id, wi) => {
           const w = J.wordNow(id), m = meetOf(id, w), one = w[9].length === 1;
-          const kind = m < 0 ? "none" : one ? (carded(w) ? null : "only") : carded(w) ? (m === 0 ? "card" : null) : m === 0 ? "first" : "later";
+          const kind = m < 0 ? "none" : one ? (carded(w) ? null : "only") : carded(w) ? (m === 0 && w[10] === 0 ? "card" : null) : m === 0 ? "first" : "later";
           if (kind && !found[kind]) found[kind] = { i, wi, id, m };
         });
       }
@@ -991,6 +995,123 @@
       const third = $$("#stage .lc")[2]; const t1 = performance.now(); st.scrollTop = third ? third.offsetTop - st.offsetTop : 400; J.listScrolled(); const sd = performance.now() - t1;
       ok("List: the card at the top becomes the word, ≤ 4 ms a scroll frame", J.S.wi > 0 || J.seq(E).length < 4 ? sd <= 4 : false, sd.toFixed(2) + " ms · wi " + J.S.wi);
       J.toggleList(); await settle();
+    }
+    /* ---- JOURNEY-FIX: a chosen line is its word's own, List's presses act on their own card, the chosen item is
+       marked apart from hover, and "On your card" is the card's own sentence (#808) ---- */
+    if (group("choose")) {
+      const ACCENT = (() => { const d = document.createElement("i"); d.style.color = "var(--accent)"; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; })();
+      const routeOn = (rt) => !NOTYET.has(rt);
+      // word view: the line you chose stays the word's when you come back to it (it went back to the first at every word)
+      let f = null;
+      for (const i of big) { await J.loadEp(i); const s = J.seq(i) || []; const wi = s.findIndex((id) => J.shownLines(id, J.wordNow(id)).ks.length >= 2); if (wi >= 0 && wi + 1 < s.length) { f = { i, wi }; break; } }
+      if (f) {
+        await goWord(f.i, f.wi);
+        J.selLine(1); await settle();
+        J.step(1); await settle();
+        ok("word view: the next word starts on its own first line", J.S.line === 0 && !!$("#stage .lines > .ln.sel") && $("#stage .lines > .ln.sel").dataset.li === "0", J.S.line);
+        J.step(-1); await settle();
+        ok("word view: back on a word, the line you chose there is still chosen", J.S.line === 1 && $$("#stage .lines > .ln.sel").length === 1 && $("#stage .lines > .ln.sel").dataset.li === "1", J.S.line);
+      }
+      // List: a press on a card is that card's (the line, ⇄, ⚑), never the word at the top
+      let L = null;
+      for (const i of big) {
+        if (f && i === f.i) continue;                  // (an episode with no line chosen yet)
+        await J.loadEp(i);
+        const s = J.seq(i) || [];
+        const ks = s.map((id, k) => k).filter((k) => k >= 2 && J.shownLines(s[k], J.wordNow(s[k])).ks.length >= 2);
+        if (ks.length) { L = { i, k: ks[0] }; break; }
+      }
+      ok("List: an episode with a third card of two lines or more", !!L);
+      if (L) {
+        await goWord(L.i, 0); J.toggleList(); await settle();
+        const st = $("#stage"); st.scrollTop = 0; J.listScrolled(); await settle();
+        const ids = J.seq(L.i), id = ids[L.k], w = J.wordNow(id), card = () => $(`#stage .lc[data-k="${L.k}"]`);
+        ok("List: the top card is the word before any press", J.S.wi === 0, J.S.wi);
+        card().querySelectorAll(".lines > .ln")[1].querySelector(".tx").click(); await settle();
+        const sels = $$("#stage .lc .ln.sel");
+        ok("List: a click on a card's second line chooses that line, on that card only", J.S.wi === L.k && sels.length === 1 && sels[0].closest(".lc") === card() && sels[0].dataset.li === "1", JSON.stringify([J.S.wi, sels.length, sels[0] && sels[0].closest(".lc").dataset.k]));
+        ok("List: the card pressed is the current card", card().classList.contains("cur") && $$("#stage .lc.cur").length === 1);
+        key("ArrowRight"); await settle();
+        const sels2 = $$("#stage .lc .ln.sel"), n = J.shownLines(id, w).ks.length;
+        ok("List: → moves the chosen line on that card only, never the same place on every card", sels2.length === 1 && sels2[0].closest(".lc") === card() && sels2[0].dataset.li === String(Math.min(2, n - 1)), sels2.length);
+        key("ArrowLeft"); await settle();
+        const pickB = card().querySelector('[data-act="pick"]');
+        if (pickB) {
+          const n0 = CALLS.length;
+          pickB.click(); await settle();
+          const pc = CALLS.slice(n0).find(([, rt]) => rt === "swap/queue" || rt === "card/make");
+          const k1 = J.shownLines(id, w).ks[1], ln = w[9][k1];
+          ok("List: ⇄ on a card lower down asks for that card's word and the line chosen on it (was: the top card's word, its first line)",
+            pc && pc[2].word === w[0] && pc[2].line_id === J.lineId(ln, J.srcOf(id, ln[1])), pc && JSON.stringify([pc[2].word, pc[2].line_id, w[0]]));
+          // ⇄ on another card, its line never chosen: that card's word and its first line
+          const k2 = L.k + 1 < ids.length ? L.k + 1 : L.k - 1, id2 = ids[k2], w2 = J.wordNow(id2), b2 = $(`#stage .lc[data-k="${k2}"] [data-act="pick"]`);
+          if (b2) {
+            const n1 = CALLS.length; b2.click(); await settle();
+            const pc2 = CALLS.slice(n1).find(([, rt]) => rt === "swap/queue" || rt === "card/make"), l2 = w2[9][J.shownLines(id2, w2).ks[0]];
+            ok("List: ⇄ on another card: its own word, its first line", pc2 && pc2[2].word === w2[0] && pc2[2].line_id === J.lineId(l2, J.srcOf(id2, l2[1])), pc2 && pc2[2].word);
+          }
+        }
+        if (routeOn("line/flag") && card().querySelector(".fl")) {
+          card().querySelector(".fl").click(); await settle();
+          $('.flagp [data-reason="parsing"]').click();
+          const n0 = CALLS.length;
+          $(".flagp [data-flagit]").click(); await settle();
+          const fc = CALLS.slice(n0).find(([, rt]) => rt === "line/flag");
+          ok("List: ⚑ on a card flags that card's line", fc && fc[2].word === w[0] && fc[2].on === true, fc && fc[2].word);
+          card().querySelector(".fl").click(); await settle();
+          const un = $(".flagp [data-unflag]"); if (un) { un.click(); await settle(); }
+        }
+        st.scrollTop = 0; J.listScrolled(); await settle();
+        ok("List: scrolled back, the top card is the word again, the chosen line stays on its own card", J.S.wi === 0 && !!card().querySelector(".ln.sel") && $$("#stage .lc .ln.sel").length === 1);
+        J.toggleList(); await settle();
+      }
+      // the chosen item, marked apart from hover: the accent bar, which no hover draws (the hover rules are read below)
+      await goWord(E, 0);
+      const sel = $("#stage .lines > .ln.sel");
+      ok("the chosen line: the accent bar", sel && getComputedStyle(sel).borderLeftColor === ACCENT, sel && getComputedStyle(sel).borderLeftColor);
+      if (J.rail().picker) {
+        J.rail().picker(); await settle(8);
+        const cur = $(".pr.e.cur");
+        ok("the picker's current episode: the accent bar", cur && getComputedStyle(cur, "::before").backgroundColor === ACCENT, cur ? getComputedStyle(cur, "::before").backgroundColor : "no current row");
+        J.rail().close(); await settle();
+      }
+      const w0 = J.wordNow(J.seq(E)[1]), qtxt = w0[0];
+      $("#q").focus(); $("#q").value = qtxt; await J.search(qtxt); await settle();
+      const on = $(".res .ri.on");
+      ok("search: the result ↑ ↓ chose has the accent bar", on && getComputedStyle(on).boxShadow.includes(ACCENT), on ? getComputedStyle(on).boxShadow : "no result");
+      $("#q").value = ""; $("#res").classList.add("hide"); $("#q").blur(); await settle();
+      const hovers = [];
+      for (const sh of document.styleSheets) {
+        let rules = [];
+        try { rules = [...sh.cssRules]; } catch (e) {}
+        for (const r of rules) if (r.selectorText && /:hover/.test(r.selectorText) && /\.(ln|pr|ri|rw)\b/.test(r.selectorText)) hovers.push(r);
+      }
+      ok("no hover draws the accent bar (the chosen item's mark is its own)", hovers.length >= 4 && hovers.every((r) => !/border-left|box-shadow|accent/.test(r.style.cssText)), hovers.map((r) => r.selectorText + " {" + r.style.cssText + "}").join(" | "));
+      // #808: "On your card" is the line the card holds; a card none of whose lines is here: Surasura's pick
+      const kinds = {};
+      for (const i of big.slice(0, 60)) {
+        await J.loadEp(i);
+        (J.seq(i) || []).forEach((id, wi) => {
+          const w = J.wordNow(id), ks = J.shownLines(id, w).ks, carded = (w[6] & 8) === 8;
+          const kind = !carded ? "none" : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
+          if (kind && !kinds[kind] && ks[0] === 0 && (kind !== "second" || ks[1] === 1)) kinds[kind] = { i, wi };
+        });
+      }
+      const tagOf = (li) => { const el = $(`#stage .lines > .ln[data-li="${li}"] .oc`); return el ? el.textContent : ""; };
+      const tags = () => $$("#stage .lines > .ln .oc").map((el) => el.textContent).join(" | ");
+      if (kinds.second) { await goWord(kinds.second.i, kinds.second.wi); ok("#808: the card holds the second line: it says On your card, the first says nothing of the card", /On your card/.test(tagOf(1)) && !/On your card|Surasura's pick/.test(tagOf(0)), tags()); }
+      if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("#808: the card holds the first line: On your card there, once", /On your card/.test(tagOf(0)) && (tags().match(/On your card/g) || []).length === 1, tags()); }
+      if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("#808: a card none of whose lines is here: the first line says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags()); }
+      if (kinds.none) { await goWord(kinds.none.i, kinds.none.wi); ok("#808: a word with no card: neither", !/On your card|Surasura's pick/.test(tags()), tags()); }
+      ok("#808: the kinds of word checked: " + Object.keys(kinds).sort().join(" "), ["first", "none", "pick", "second"].every((k) => kinds[k]));
+      // Focus: the meaning column stays by default (In Focus › Keep), goes with Hide it
+      await goWord(E, 0);
+      J.toggleFocus(true); await settle();
+      ok("Focus, In Focus › Keep (the default): the meaning column stays, the rail goes", J.SET.focus_desk === "keep" && getComputedStyle($("#desk")).pointerEvents !== "none" && getComputedStyle($("#rail")).pointerEvents === "none");
+      J.setSetting("focus_desk", "hide"); await settle();
+      ok("Focus, In Focus › Hide it: the meaning column goes too", getComputedStyle($("#desk")).pointerEvents === "none");
+      J.setSetting("focus_desk", "keep"); await settle();
+      J.toggleFocus(false); await settle();
     }
     if (group("focus")) {
       await goWord(E, 0);

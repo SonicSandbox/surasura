@@ -25,7 +25,7 @@ from app.services import settings_io
 
 RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Test Resources", "settings")
 NEW_KEYS = ("journey_pitch", "journey_meanings", "journey_word_size", "journey_sentence_size", "journey_keys",
-            "journey_first_meeting")
+            "journey_first_meeting", "journey_focus_desk")
 SHARED_KEYS = ("theme", "source_display", "logic.context.max_contexts")
 
 
@@ -56,15 +56,15 @@ def old_zh():
     return _fixture("settings_zh_before_journey_v3.json")
 
 
-# --- the keys: six new, three the app already has ---------------------------------------------------------------- #
-def test_the_page_has_nine_settings_six_new_keys_and_three_it_shares():
+# --- the keys: seven new, three the app already has -------------------------------------------------------------- #
+def test_the_page_has_ten_settings_seven_new_keys_and_three_it_shares():
     """The table's count: no new key where one means the same — the theme is `theme`, where-from `source_display`,
     sentences `logic.context.max_contexts` — and every new key a default, a place and no run signature."""
     assert set(J.KEYS) == set(NEW_KEYS) | set(SHARED_KEYS)
     defaults = settings_manager.DEFAULT_SETTINGS
     assert {key: defaults[key] for key in NEW_KEYS} == {
-        "journey_pitch": "shown", "journey_meanings": "en", "journey_word_size": "m", "journey_sentence_size": "m",
-        "journey_keys": "qwerty", "journey_first_meeting": True}
+        "journey_pitch": "shown", "journey_meanings": None, "journey_word_size": "m", "journey_sentence_size": "m",
+        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep"}
     for key in NEW_KEYS:
         # the page applies these itself; Meanings the v3 render draws with (the cut-over's rule: placed `report`)
         assert settings_placement.PLACED[key] == ("report" if key == "journey_meanings" else "neither"), key
@@ -78,7 +78,46 @@ def test_a_fresh_profile_reads_the_pages_defaults():
     assert J.page_values(settings_manager.DEFAULT_SETTINGS) == {
         "logic.context.max_contexts": 3, "journey_pitch": "shown", "journey_meanings": "en",
         "source_display": "icon", "journey_word_size": "m", "journey_sentence_size": "m", "theme": "night",
-        "journey_keys": "qwerty", "journey_first_meeting": True}
+        "journey_keys": "qwerty", "journey_first_meeting": True, "journey_focus_desk": "keep"}
+
+
+def _anki_miner_with_a_dictionary(root, enabled=True):
+    """Anki Miner's folder as `own_dicts.chain` reads it: gui_config.json's chain and one indexed dictionary."""
+    os.makedirs(os.path.join(root, "dicts", "jitendex"), exist_ok=True)
+    with open(os.path.join(root, "dicts", "jitendex", "index.sqlite"), "wb") as f:
+        f.write(b"SQLite format 3\x00")
+    with open(os.path.join(root, "gui_config.json"), "w", encoding="utf-8") as f:
+        json.dump({"dictionary_chain": [{"dict_id": "jitendex", "enabled": enabled}]}, f)
+
+
+def test_meanings_unchosen_read_yours_then_english_once_anki_miners_dictionaries_are_found(tmp_path, monkeypatch):
+    """Sonic, 2026-12-01 (JOURNEY-FIX): *Meanings* defaults to Yours, then English once Anki Miner's dictionaries are
+    found — the page then says what the card will say; without them, English. Nothing saved is ever changed."""
+    root = str(tmp_path / "anki_miner")
+    monkeypatch.setenv("ANKI_MINER_HOME", root)
+    assert J.page_value({}, "journey_meanings") == "en"                  # no Anki Miner
+    _anki_miner_with_a_dictionary(root, enabled=False)
+    assert J.page_value({}, "journey_meanings") == "en"                  # its one dictionary switched off
+    _anki_miner_with_a_dictionary(root)
+    assert J.page_value({}, "journey_meanings") == "yours_en"
+    assert J.page_value(settings_manager.DEFAULT_SETTINGS, "journey_meanings") == "yours_en"
+    assert J.page_value({"journey_meanings": "bogus"}, "journey_meanings") == "yours_en"   # a value it doesn't offer
+    for saved in ("en", "yours", "yours_en"):                            # a learner's choice is theirs
+        assert J.page_value({"journey_meanings": saved}, "journey_meanings") == saved
+    # Settings shows the choice the page reads, lit
+    assert catalog._one(settings_manager.DEFAULT_SETTINGS, "journey_meanings", "ja") == "yours_en"
+    assert catalog._one({"journey_meanings": "en"}, "journey_meanings", "ja") == "en"
+
+
+def test_in_focus_keeps_the_meaning_column_unless_hide_it_is_chosen():
+    """JOURNEY-FIX (Sonic: Focus keeps the meaning column): a look, applied in the page; a hand-edited value reads Keep."""
+    assert J.page_value({}, "journey_focus_desk") == "keep"
+    assert J.page_value({"journey_focus_desk": "hide"}, "journey_focus_desk") == "hide"
+    assert J.page_value({"journey_focus_desk": True}, "journey_focus_desk") == "keep"
+    assert J.stored("journey_focus_desk", "hide") == "hide"
+    with pytest.raises(ValueError):
+        J.stored("journey_focus_desk", "fade")
+    assert "journey_focus_desk" in J.LOOKS and settings_placement.PLACED["journey_focus_desk"] == "neither"
 
 
 # --- a value saved before the page reads as its new meaning ------------------------------------------------------ #
@@ -193,7 +232,7 @@ def test_under_v3_journey_sits_under_app_before_apps_own_section_and_the_old_row
     assert "reading" not in dict(catalog.HEADS)["library"]
     assert catalog.HEAD_OF["reading"] == "app"
     ids = [row.id for row in catalog.rows("reading")]
-    assert ids[:8] == list(catalog._V3_ROWS)
+    assert ids[:9] == list(catalog._V3_ROWS)
     for gone in ("theme", "source_display", "inline_completed_files", "hide_audio_button", "zen_limit",
                  "enable_koe", "koe_door", "show_words_per_day", "max_contexts"):
         assert gone not in catalog.ROW, gone
@@ -289,7 +328,7 @@ def test_reset_journey_puts_every_row_back_to_its_default(old_ja):
 def test_export_and_import_carry_the_pages_settings(tmp_path, old_ja):
     old_ja.update(journey_pitch="hidden", journey_meanings="yours_en", journey_word_size="s",
                   journey_sentence_size="l", journey_keys={"known": "j", "ignore": "k"}, journey_first_meeting=False,
-                  theme="Modern Light", source_display="hover")
+                  theme="Modern Light", source_display="hover", journey_focus_desk="hide")
     old_ja["logic"]["context"]["max_contexts"] = 0
     _install(old_ja)
     out = tmp_path / "設定.json"

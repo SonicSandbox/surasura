@@ -188,7 +188,8 @@ def test_the_sync_keeps_a_kana_cards_sentence_and_nothing_for_any_other(tmp_path
     assert kana["sentence"] == HELP_SAID and "sentence" not in kanji
     assert "sentence" not in anki_sync._backlog_entry(note(HELP, "  "), ["Expression"], "ja")
     assert anki_sync._note_sentence(note("学习", "我们一起学习。"), "学习", "zh") == ""
-    assert anki_sync.BACKLOG_VERSION == 4, "a backlog saved before is read again once, its kana cards' sentences in"
+    assert kanji["line"] == "準備を手伝う。", "every other card keeps its sentence as text, once (#808)"
+    assert anki_sync.BACKLOG_VERSION == 5, "a backlog saved before is read again once, every card's sentence in"
 
 
 def test_with_no_tagger_a_kana_card_counts_by_its_letters_and_the_chip_still_counts(lib):

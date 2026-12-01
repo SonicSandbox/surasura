@@ -648,13 +648,16 @@ def test_the_learners_own_dictionaries_re_render_only_while_yours_is_asked(tmp_p
     home = str(tmp_path / "anki_miner")
     monkeypatch.setenv("ANKI_MINER_HOME", home)
     path = _anki_miner(home)
-    english, yours, yours_en = _sig(), _sig(journey_meanings="yours"), _sig(journey_meanings="yours_en")
+    english, yours, yours_en = _sig(journey_meanings="en"), _sig(journey_meanings="yours"), _sig(journey_meanings="yours_en")
+    # JOURNEY-FIX (Sonic 2026-12-01): Meanings never chosen read Yours, then English once the dictionaries are found
+    assert _sig() == yours_en
     with open(path, "ab") as f:
         f.write("更新".encode("utf-8"))              # a dictionary updated in Anki Miner
     os.utime(path, ns=(os.stat(path).st_atime_ns, os.stat(path).st_mtime_ns + 10_000_000))
     assert _sig(journey_meanings="yours") != yours
     assert _sig(journey_meanings="yours_en") != yours_en, "Yours, then English: your dictionaries are read first"
-    assert _sig() == english, "with English, the learner's dictionaries are never read"
+    assert _sig(journey_meanings="en") == english, "with English, the learner's dictionaries are never read"
+    assert _sig() == _sig(journey_meanings="yours_en"), "never chosen, with dictionaries: Yours, then English"
 
 
 def test_the_kanjium_copy_re_renders_japanese_only(tmp_path, monkeypatch):

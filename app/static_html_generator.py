@@ -742,7 +742,7 @@ def _line_media(language, rel_paths, memo_path=None, explain=False, cut_kinds=()
     return out, dirs
 
 
-def anki_backlog_keys(language, settings, list_path=None):
+def anki_backlog_keys(language, settings, list_path=None, saved=None):
     """The words of the new cards already waiting in Anki, for the report's label — "Label backlogged
     Anki words" (`anki_backlog_on_generate`; Junban_Backlog_Spec WP-B8). Keys only, never card
     content: each card's word and its hiragana fold, as the Anki sync wrote them
@@ -762,12 +762,13 @@ def anki_backlog_keys(language, settings, list_path=None):
     or a loanword's row it is not (ひかり 'light' and the name ヒカリ, だいぶ and ダイブ 'dive': `_name_cards`)
     is labelled on its own word's row, or on none; nor is a card the dictionary keeps apart from the row its
     spelling reaches or the word it is read as (`anki_match.another_word`, `word_of_its_own`: 生き is not 生きる's
-    row, 心する not 心's). Without a list, every card's keys are given."""
+    row, 心する not 心's). Without a list, every card's keys are given. `saved`: the backlog the caller already read
+    (`anki_sync.load_backlog`; the journey's render reads it once for these keys and its cards' lines)."""
     if not (settings or {}).get("anki_backlog_on_generate", True):
         return []
     try:
         from app import anki_sync
-        keys = anki_sync.backlog_keys(language)
+        keys = anki_sync.backlog_keys(language, saved)
         if keys and language == "zh":
             from app.zh_script import convert, effective
             script = effective(language, (settings or {}).get("zh_script"))
@@ -777,7 +778,7 @@ def anki_backlog_keys(language, settings, list_path=None):
                 keys |= _chinese_keys(keys, script, list_path, _pair_answers(language))
         if keys and language == "ja":
             from app import anki_match
-            backlog = anki_sync.load_backlog(language)
+            backlog = saved if isinstance(saved, dict) else anki_sync.load_backlog(language)
             answers = _pair_answers(language)
             index = anki_match.build_index(list_path, language="ja") if list_path else None
             listed = index.rank_of if index else {}

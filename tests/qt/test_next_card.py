@@ -734,3 +734,19 @@ def test_the_journey_really_opening_ticks_step_one(lib_world, monkeypatch):
     monkeypatch.setattr(win.services, "open_journey", lambda *file: True)        # the browser asked: it opened
     win._open_journey()
     assert wait_until(lambda: "journey" in (guide.read_state().get("moments") or {}))
+
+
+def test_step_four_ticks_once_level_is_opened_from_it_and_never_for_a_row_not_shown(lib_world, monkeypatch):
+    # why (NEEDS-FIX, Sonic's yes on A; PROVISIONAL): ④ ticked only on a save of Level, so a learner who kept
+    # *Automatic* landed on Level and nothing ever finished ④ — opening Level from ④ is the pick
+    win = lib_world
+    shown, moments = [], []
+    monkeypatch.setattr(win, "guide_show_me", lambda where: shown.append(where))
+    monkeypatch.setattr(win, "path_moment", lambda name: moments.append(name))
+    settings = win.mount_settings()
+    monkeypatch.setattr(settings, "shows", lambda name: True)
+    win.pick_your_cards()
+    assert shown == ["settings:level"] and moments == ["yours"]
+    monkeypatch.setattr(settings, "shows", lambda name: False)             # a row this Settings doesn't show
+    win.pick_your_cards()
+    assert moments == ["yours"], "nothing opened: nothing ticked"

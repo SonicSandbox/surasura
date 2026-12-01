@@ -237,3 +237,57 @@ def test_with_no_count_handed_in_the_card_reads_card_sounds_own_ai_count(world, 
     assert (e is not None) is (shown is not None)
     if shown:
         assert e.data["n"] == shown
+
+
+# --- NEEDS-FIX (3.0.22): mid-install, from the card, on a short screen ------------------------------------------------ #
+def test_mid_install_the_card_says_the_step_and_show_it_opens_the_guide_there_on_a_short_screen(world, monkeypatch,
+                                                                                                voice_module):
+    # why: while the download ran the card still said *set it up* and its press opened the guide at step 1 with
+    # *Install* (the report); at 250 % the guide's Voice rows were crushed; *Try it here* was an empty band. The whole
+    # flow a learner walks: the card follows the run's steps, *Show it* opens the guide where the run is, the guide fits
+    # the screen, and *Try it here* says what runs with its seconds counting
+    import threading
+    import time
+    from PyQt6.QtCore import QRect
+    qt_setup, setup, job = voice_module
+    release = threading.Event()
+    install = job._install
+
+    def slow(say, cancel):                              # the download held at its 4th step until the test lets it go
+        def said(step, of, what):
+            say(step, of, what)
+            if step == 4:
+                release.wait(10)
+        install(said, cancel)
+    job._install = slow
+    room = (768, 413)                                   # 1920 × 1080 at 250 %, less the taskbar
+    monkeypatch.setattr(windows, "screen_area", lambda w: QRect(0, 0, room[0], room[1]))
+    win, ny, said = opened(world, "ja", monkeypatch)
+    assert card_of(ny).title == "Some cards need the AI voice: set it up"
+    job.start({})                                       # (Install pressed: here, or in Settings' Card sound)
+    assert wait_until(lambda: card_of(ny).title == "Setting up the AI voice · step 4 of 6", 10)
+    assert [b.text() for b in ny.cards.buttons(service.VOICE_SETUP)] == ["Show it"], "no second Install, no Not now"
+    button(ny, "voice_setup").click()
+    assert wait_until(lambda: windows.opened(win, qt_setup.NAME) is not None, 5)
+    guide = windows.opened(win, qt_setup.NAME)
+    assert wait_until(lambda: guide.facts is not None, 10)
+    assert guide.i == 1, "opened where Install goes on to: the voices, the download running behind"
+    assert guide.say_line.text().startswith("Downloading · step 4 of 6")
+    guide.resize(*room)                                 # (Windows caps a window taller than the screen)
+    QApplication.processEvents()
+    assert guide.height() <= room[1] and guide.width() <= room[0]
+    _enter(guide)                                       # the voices → the choices
+    for choice in guide.voice.choices:
+        assert choice.height() >= choice.sizeHint().height(), "the Voice rows scroll, never squeezed"
+    _enter(guide)                                       # → Try it here, while it still downloads
+    assert guide.i == 3
+    assert guide.try_big.text().startswith("Downloading · ") and guide.ticks.isActive()
+    job.since = time.monotonic() - 65
+    guide._tick()
+    assert guide.try_big.text() == "Downloading · 1:05"
+    assert not guide.listen.isVisible(), "no listen-back line under a trial that has no clip yet"
+    release.set()
+    assert wait_until(lambda: job.state.get("phase") == setup.DONE, 10)
+    assert wait_until(lambda: guide.try_big.text() == "24 s a sentence on your processor", 10)
+    assert not guide.ticks.isActive()
+    assert wait_until(lambda: card_of(ny) is None, 10), "installed: the run's end gathers, and the card goes"

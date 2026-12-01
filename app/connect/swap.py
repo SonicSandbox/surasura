@@ -64,11 +64,13 @@ JOURNEY_TAKES_OLD = True        # a journey ⇄ is one out, one in: its old card
                                 # lead's ruling, PROVISIONAL — OPEN-FOR-SONIC 72 a); False: two cards, the old one tagged only
 ASKED, QUEUED, MADE, WAITS, DROPPED, UNDONE = "asked", "queued", "made", "waits", "dropped", "undone"
 TRIES = 3                       # episodes tried before an ask waits (each cut no card: its lines were the old card's)
-RETRY_S = 6 * 3600              # a waiting ask is looked at again this long after, or when the library has more files
+RETRY_S = 6 * 3600              # a waiting ask is looked at again this long after, when the library has more files,
+                                # or after a Generate (NEEDS-FIX: the picker reads Generate's list)
 GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by default: the learner's pick is
                                 # `review_loop.move_flags`), 0 none
 VERB = "Swap"
-NO_LINE = "no other line"
+NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
+TRIED = "tried"                 # NEEDS-FIX: TRIES episodes tried, none made a card
 GONE = "That swap can't be undone now."
 ALREADY = "That swap is undone already."
 NOT_MADE = "That swap's card isn't made yet."
@@ -496,11 +498,14 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
         except Exception:
             log.warning("Swap: a swap queue entry wasn't read (%s)", entry.get("id"), exc_info=True)
     count = files                           # the library's file count, read once a look (when a wait needs it)
+    generated = False                       # ... and the last Generate's time (one stat a look, NEEDS-FIX)
     for row in _rows(ledger, "language = ? AND state IN (?, ?)", (language, ASKED, WAITS)):
         if row["state"] == WAITS:
             if count is None:
                 count = _file_count(language) if files is None else files
-            if not _due(row, count):
+            if generated is False:
+                generated = _generated_at()
+            if not _due(row, count, generated):
                 continue
         try:
             state_of = state_of or states(language)
@@ -591,11 +596,26 @@ def _file_count(language):
         return None
 
 
-def _due(row, count):
-    """A waiting ask is looked at again once RETRY_S has passed or the library holds another number of files."""
+def _generated_at():
+    """When the last Generate wrote the list the picker reads (`results/sentences.bin`, `sentence_score._table`'s
+    file) -> its time (seconds since the epoch), or None (none written, unreadable): one stat."""
+    try:
+        from app.path_utils import get_user_file
+        from app.sentence_table import TABLE_FILE
+        return os.path.getmtime(os.path.join(get_user_file("results"), TABLE_FILE))
+    except Exception:
+        return None
+
+
+def _due(row, count, generated=None):
+    """A waiting ask is looked at again once RETRY_S has passed, the library holds another number of files, or a
+    Generate wrote the list since it was last tried (`generated`: `_generated_at`'s time; NEEDS-FIX — a word the list
+    now has lines for never waits 6 h for them)."""
     if row.get("tried_at") is None:
         return True
     if count is not None and row.get("tried_files") is not None and count != row["tried_files"]:
+        return True
+    if generated is not None and generated > float(row["tried_at"]):
         return True
     return time.time() - float(row["tried_at"]) >= RETRY_S
 
@@ -626,8 +646,9 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
             except Exception:
                 return False
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
-    if picked is None:
-        _set(ledger, row["id"], state=WAITS, why=NO_LINE, avoid=json.dumps(avoid, ensure_ascii=False),
+    if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
+        why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid)
+        _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
              tried_at=time.time(), tried_files=count if count is not None else _file_count(language))
         out["waits"] += 1
         return
@@ -972,7 +993,7 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=NO_LINE if state == WAITS else None, tried=json.dumps(tried),
+    _set(ledger, row["id"], state=state, why=TRIED if state == WAITS else None, tried=json.dumps(tried),
          job_id=None, tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
 
@@ -1289,7 +1310,8 @@ def spec_of(job_id, language):
 def status_of(conn, language, newest=5):
     """The window's record (Connect's status, *Needs you*): {"made": [{"id", "word", "at", "kind", "kind_why", "by"}]
     (the newest made swaps not undone, newest first; `by` who asked: the flag, the journey, *Bad card* — FS-2's words),
-    "waits": [{"id", "word"}] (the asks with no other line)} — read-only on `conn`."""
+    "waits": [{"id", "word", "why"}] (the asks with no other line, each with why: `sentences.why_none`'s, TRIED, or
+    NO_LINE from before NEEDS-FIX)} — read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
             return {"made": [], "waits": []}
@@ -1299,8 +1321,8 @@ def status_of(conn, language, newest=5):
                 for r in conn.execute(
             f"SELECT id, word, updated_at, {kinds}, by FROM swaps WHERE language "
             "= ? AND state = ? ORDER BY id DESC LIMIT ?", (language, MADE, int(newest)))]
-        waits = [{"id": r[0], "word": r[1]} for r in conn.execute(
-            "SELECT id, word FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
+        waits = [{"id": r[0], "word": r[1], "why": r[2]} for r in conn.execute(
+            "SELECT id, word, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
     except Exception:
         return {"made": [], "waits": []}
     return {"made": made, "waits": waits}

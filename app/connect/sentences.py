@@ -975,6 +975,38 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     return out
 
 
+# NEEDS-FIX: why a word got no sentence (`why_none`) — Swap's wait keeps it, *Needs you* says it per word
+ONE_LINE, IN_BOOKS, NO_VIDEO = "one line", "books", "no video"
+NOT_LISTED, NONE_NOW = "not listed", "none now"
+
+
+def why_none(language, key, never=()):
+    """Why `choose` gave `key` no sentence a card can be made from, other than the `never` lines (Swap's old card)
+    -> ONE_LINE (the library says it only in those lines) · IN_BOOKS (its other lines are all in books or texts) ·
+    NO_VIDEO (some are in videos whose media can't be cut: the file or its video not found) · NOT_LISTED (no line
+    anywhere, and the list has no row for it as written: a phrase, another spelling) · NONE_NOW (its row's lines can't
+    be read now: changed since the Generate, or the picker failed). The one picker asked once more for every line it
+    can read (no `reach`, no `never`) — only after an ask gave nothing, never on a word's way to its card."""
+    key = (key[0], key[1] or "")
+    try:
+        lines = choose(language, [key], top=TOP).get(key) or []
+    except Exception:
+        log.info("Connect: why a word has no sentence wasn't read (%s)", language, exc_info=True)
+        return NONE_NOW
+    others = [c for c in lines if not same_line(c.text, never)]
+    if lines and not others:
+        return ONE_LINE
+    if not others:
+        try:
+            kept, rows = _listed(language)
+            listed = _row_of(language, kept, rows, key, never) is not None
+        except Exception:
+            listed = True
+        return NONE_NOW if listed else NOT_LISTED
+    from app.connect import library
+    return IN_BOOKS if all(library.text_only({"rel_path": c.file}) for c in others) else NO_VIDEO
+
+
 def _rank(choice, dial):
     """A choice's sort key by the dial (lower first): Nearest — the episode's own first, then as Best; Best — the
     fewest other unknown words, how it is heard (its own clip, the AI voice's, none), the weight, the episode being

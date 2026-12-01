@@ -73,3 +73,30 @@ def test_the_answer_is_one_languages_and_seen_marks_it_old():
 def test_it_is_a_kind_of_its_own_and_its_key_never_collides():
     assert needs.VOICE_SETUP in needs.KINDS and needs.KINDS.count(needs.VOICE_SETUP) == 1
     assert needs.VOICE_SETUP not in needs.WIRED_LATER
+
+
+# --- NEEDS-FIX (3.0.22, PROVISIONAL words): the same card while the voice's setup runs ------------------------------- #
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_while_the_setup_runs_the_card_says_its_step_and_its_one_press_shows_it(language):
+    # why: mid-download the card still said *set it up* and opened the guide at Install (the report): it says where the
+    # run is, and its press is *Show it* — no second Install, no *Not now* for a setup the learner started
+    got = [e for e in needs.entries(view(language), ai_waiting=18,
+                                    voice_running={"phase": "installing", "step": 4, "of": 6, "what": "PyTorch"})
+           if e.kind == needs.VOICE_SETUP]
+    assert len(got) == 1
+    e = got[0]
+    assert e.key == needs.VOICE_SETUP and e.title == "Setting up the AI voice · step 4 of 6"
+    assert e.actions == ("voice_setup",) and e.data["labels"] == {"voice_setup": "Show it"} and e.data["n"] == 18
+    testing = needs.voice_running(e, {"phase": "testing"})
+    assert testing.title == "Setting up the AI voice · trying it here" and testing.unseen == e.unseen
+    assert needs.voice_running(e._replace(unseen=False), {"phase": "installing", "step": 5, "of": 6}).unseen is False
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_running_setup_never_shows_the_card_with_nothing_waiting_or_answered(language):
+    running = {"phase": "installing", "step": 1, "of": 6}
+    assert [e for e in needs.entries(view(language), ai_waiting=None, voice_running=running)
+            if e.kind == needs.VOICE_SETUP] == []
+    assert [e for e in needs.entries(view(language), ai_waiting=5, voice_running=running,
+                                     answered=frozenset({needs.VOICE_SETUP}))
+            if e.kind == needs.VOICE_SETUP] == []

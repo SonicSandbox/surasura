@@ -1067,10 +1067,12 @@ def test_a_listed_word_whose_kept_lines_all_changed_since_generate_waits_for_ano
     assert got["state"] == swap.ASKED
     swap.look(Steps(), ledger, "ja", anki=anki, files=2)
     row = swap._rows(ledger, "1 = 1")[0]
-    assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, swap.NO_LINE, None), "waits: no job, no card"
+    # (NEEDS-FIX: its true reason kept — the list holds its row, its lines changed since — never "one sentence only")
+    assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, sentences.NONE_NOW, None), "waits: no job, no card"
     entries = needs._swap_entries({"swaps": swap.status_of(ledger.conn, "ja")}, frozenset())
     assert [e.kind for e in entries] == [needs.SWAP_WAITS]
     assert entries[0].title == "No other sentence for 「冒険」 yet."
+    assert [ln.text for ln in entries[0].lines] == ["「冒険」: its other sentences changed since your last Generate"]
 
 
 # --------------------------------------------------------------------------- #

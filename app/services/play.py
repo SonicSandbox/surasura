@@ -400,8 +400,10 @@ def book_lines(language, asks, memo=None, library=None):
             here = {p for p, size, _t in stats if size is not None}     # (a file gone since: none of its lines plays)
             kept = memo.get(key) if memo is not None else None
             fresh = isinstance(kept, dict) and kept.get("stamp") == stamp
-            lines = {line: where for line, where in (kept.get("lines") or {}).items() if _placed(where)}                 if fresh and isinstance(kept.get("lines"), dict) else {}   # (an entry of another shape: placed again)
-            vbr = {a: v for a, v in (kept.get("vbr") or {}).items() if isinstance(v, bool)}                 if fresh and isinstance(kept.get("vbr"), dict) else {}
+            lines = {line: where for line, where in (kept.get("lines") or {}).items() if _placed(where)} \
+                if fresh and isinstance(kept.get("lines"), dict) else {}   # (an entry of another shape: placed again)
+            vbr = {a: v for a, v in (kept.get("vbr") or {}).items() if isinstance(v, bool)} \
+                if fresh and isinstance(kept.get("vbr"), dict) else {}
             want = list(dict.fromkeys(line for shown in asked.values() for line in shown))
             missing = [line for line in want if line not in lines]
             if missing:
@@ -447,7 +449,8 @@ def _placed(where):
     """A `book_lines` memo answer as it writes one: 0 (the line-up doesn't say it) or [audio, start s, end s]."""
     if type(where) is int:
         return where == 0
-    return isinstance(where, list) and len(where) == 3 and isinstance(where[0], str) and         all(type(t) in (int, float) for t in where[1:])
+    return isinstance(where, list) and len(where) == 3 and isinstance(where[0], str) and \
+        all(type(t) in (int, float) for t in where[1:])
 
 
 _UNKNOWN = (None, None, (), ())         # `_rows`' answer for a source the store doesn't hold (or no store)

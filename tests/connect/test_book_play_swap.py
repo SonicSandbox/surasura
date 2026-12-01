@@ -159,4 +159,5 @@ def test_send_report_shows_a_book_asks_line_as_its_new_sentence_only_once_picked
     assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "b7"}, {}) == (None, None)
     for state in (swap.QUEUED, swap.MADE, swap.WAITS):
         assert swap._report_sentences({"line": line, "state": state, "line_id": "b7"}, {})[1] == swap._report_text(line)
-    assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "3:1000"}, {})[1] ==         swap._report_text(line)                 # (a subtitle line's: as before)
+    assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "3:1000"}, {})[1] == \
+        swap._report_text(line)                 # (a subtitle line's: as before)

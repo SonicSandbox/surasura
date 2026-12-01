@@ -668,7 +668,8 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     if avoid is None:
         return                              # an old card's sentence can't be read now: the next look
     tried = json.loads(row["tried"]) if row.get("tried") else []
-    picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line"))         if row.get("line_id") else None
+    picked = _resolve_line_id(steps, language, row["line_id"], row["word"], row.get("line")) \
+        if row.get("line_id") else None
     if picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
         picked = None                       # never the old card's line, even picked
     if picked is None:

@@ -321,9 +321,13 @@ def _int(value):
     return n if n is not None and -2 ** 63 <= n < 2 ** 63 else None
 
 
-def _newer_cards(conn, language, words):
+def _newer_cards(conn, language, words, current=None):
     """{word: the note ids Connect made for it that may still be in Anki}: none the look saw gone (`deleted`), none
-    Surasura's own Tidy deleted (`tidies`, done — a Bad card's or a swap's new card its Undo took back among them)."""
+    Surasura's own Tidy deleted (`tidies`, done — a Bad card's or a swap's new card its Undo took back among them).
+    `current` ({note id: its card's word now}, `anki_sync.note_words`: the sync's own read, no Anki call): a card the
+    learner edited to another word (棘 → 毒棘) is that word's, never the word Connect made it for — unless it is still
+    that word in another spelling (`_same_word`: the card's 投げつける for the list's 投げ付ける). Without it (none read,
+    or a reader that doesn't ask): the word each was made for."""
     gone = {int(n) for (n,) in conn.execute("SELECT note_id FROM deleted WHERE language = ?", (language,))} \
         if _has(conn, "deleted") else set()     # (the journey's ⇄ asks before any deleted-card look ran)
     if _has(conn, "tidies"):
@@ -333,17 +337,45 @@ def _newer_cards(conn, language, words):
                 gone.update(int(n) for n in json.loads(deleted_notes) or ())
             except (TypeError, ValueError):
                 continue
-    words = sorted(words)
+    current = current or {}
+    words = set(words)
+    made = "SELECT o.word, o.note_id, o.orth FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND " \
+           "o.outcome = 'made' AND o.note_id IS NOT NULL AND "
+    found = set()
+    for column, keys in (("o.word", sorted(words)),     # the cards made for the words, and those whose word is one now
+                         ("o.note_id", sorted(n for n, w in current.items() if w in words and n not in gone))):
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            found.update(conn.execute(made + f"{column} IN ({','.join('?' * len(part))})", [language] + part))
     out = {}
-    for i in range(0, len(words), 500):
-        part = words[i:i + 500]
-        for word, note in conn.execute(
-                "SELECT o.word, o.note_id FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
-                f"o.outcome = 'made' AND o.note_id IS NOT NULL AND o.word IN ({','.join('?' * len(part))})",
-                [language] + part):
-            if int(note) not in gone:
-                out.setdefault(word, set()).add(int(note))
+    for word, note, orth in found:
+        note = int(note)
+        now = current.get(note)
+        if now is not None and now != word and not _same_word(now, word, orth, language):
+            word = now                                  # edited to another word: that word's card
+        if word in words and note not in gone:
+            out.setdefault(word, set()).add(note)
     return out
+
+
+def _same_word(card, made, orth, language):
+    """Is `card` (a card's word now) still `made`, the word Connect made it for — the same letters, the spelling its
+    line wrote (`orth`), a kana fold, else where the one card-matching rule places it (`anki_match.card_key`, the
+    card read alone by the analyzer: 投げつける is 投げ付ける, 认真地 认真) on a list of that word alone? A card that
+    can't be read is the made word's, as before."""
+    from app import anki_match
+    from app.connect import sentences
+    spellings = {made, orth} - {None, ""}
+    if card in spellings or (language == "ja" and anki_match.fold_kana(card) in
+                             {anki_match.fold_kana(s) for s in spellings}):
+        return True
+    try:
+        from app import analyzer
+        tokenize = sentences.card_tokenize(language)
+        return tokenize is None or bool(anki_match.card_key(card, {s: 0 for s in spellings}, language, tokenize=tokenize,
+                                        verb=analyzer.chinese_verb if language == "zh" else None)[0])
+    except Exception:
+        return True
 
 
 # --------------------------------------------------------------------------- #

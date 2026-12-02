@@ -927,6 +927,20 @@ def backlog_keys(language):
     return keys
 
 
+def note_words(language):
+    """{note id: its card's word as the last sync read it} — the new cards' (the backlog) and the young cards' (Piyo's
+    record), each read again by the sync once edited in Anki (`edited:n`), so a card the learner corrected (棘 → 毒棘)
+    is its new word here. Connect's record names a card by the word it was made for; this is what it is now
+    (`connect.deleted._newer_cards`). Read-only, no Anki call: {} for anyone who never synced, or a file unreadable."""
+    out = {}
+    for notes in (load_young(language).get("notes"), load_backlog(language).get("notes")):    # (a new card's last)
+        for note_id, entry in (notes.items() if isinstance(notes, dict) else ()):
+            word = entry.get("word") if isinstance(entry, dict) else None
+            if isinstance(word, str) and word and str(note_id).isdigit():
+                out[int(note_id)] = word
+    return out
+
+
 def _note_word(note, fields, language):
     """A notesInfo note's word, or None when it holds none: the known sync's WORD field (`word_field`: Auto = the
     first; never the "Also read" field, even on a note type that lacks the word field), read the way Junban reads it

@@ -312,8 +312,11 @@ def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading
     """The word's other line -> (item id, line text), or None: **only the one picker's** (Kantan-SD's
     `sentences.choose`, over Generate's list, the one source of a word's sentences) — never one `sentences.same_line` finds in
     `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut. Swap has no ranking or
-    search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line)."""
-    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable)
+    search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line).
+    Asked by the list's word (`sentences.list_word`): a swap from Anki's ⇄ carries the card's spelling (投げつける),
+    the list's row and the token store the list's (投げ付ける)."""
+    return _chosen(language, {(sentences.list_word(language, word), reading or "")}, avoid, None,
+                   set(skip_items or ()), reachable)
 
 
 def _picker():
@@ -1066,12 +1069,13 @@ class AnkiSwap(tidy.AnkiConnectTidy):
         anki_connect.invoke("unsuspend", self.url, cards=list(card_ids))
 
     def set_flag(self, card_ids, flag):
+        """Every card's flag through the app's one flag writer (Junban's `ankiconnect.set_flags`: one `multi` per 150
+        cards, each card's answer judged); a card Anki didn't take raises, so the Undo is tried again."""
         from app import anki_connect
-        for card in card_ids:
-            got = anki_connect.invoke("setSpecificValueOfCard", self.url, card=int(card), keys=["flags"],
-                                      newValues=[int(flag)])
-            if got != [True]:
-                raise anki_connect.AnkiError(f"Anki didn't change the card's flag ({got!r})")
+        from modules.junban import ankiconnect
+        failures = ankiconnect.set_flags(self.url, [(card, flag) for card in card_ids])[1]
+        if failures:
+            raise anki_connect.AnkiError(f"Anki didn't change the card's flag for {len(failures)}: {failures[0][1]}")
 
 
 # --------------------------------------------------------------------------- #

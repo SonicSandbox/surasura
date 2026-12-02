@@ -1443,7 +1443,11 @@ def test_on_3_0_a_host_run_with_nothing_to_act_on_sends_todays_positions_only_re
                     positions_only["params"]["actions"], asked
                 continue
             assert _warm_read(sent) == _warm_read(positions_only), f"job {job}, request {index} differs"
-    assert fake.suspend_calls == [] and fake.flag_writes == [] and fake.tag_calls == []
+    # MARKERS-ON (3.0.22): the journey's ✦ ⚖ 📖 marks ride both worlds alike (labels, never an action): no other tag
+    from modules.junban import touchup
+    marks = {touchup.marker_tag(touchup.MARKER_PARENT, marker) for marker in touchup.MARKERS}
+    assert fake.suspend_calls == [] and fake.flag_writes == []
+    assert [tag for _action, _notes, tag in fake.tag_calls if tag not in marks] == []
     assert undo.load("ja") is None and undo.load("ja", "baseline"), "today's baseline alone"
 
 
@@ -1453,7 +1457,9 @@ def test_on_3_0_a_move_after_the_actions_landed_sends_no_action_request_and_no_r
     today's positions-only host sends for them — no action, no re-check read. (The tag and the flag alone here, so
     both worlds keep the same cards in the queue.)"""
     root, store = lib
-    over = dict(junban_auto_actions=True, junban_later_tag=True, junban_later_flag=True)
+    # The marks off here (MARKERS-ON): a move that changes a word's ✦ ⚖ 📖 re-labels those notes, diff only — their own
+    # budget is `modules/junban/tests/test_markers_on.py`'s (one request a mark per chunk, none in the steady state)
+    over = dict(junban_auto_actions=True, junban_later_tag=True, junban_later_flag=True, junban_tag_markers=False)
     # Soon's files moved: each move must re-order the deck's 40 listed words (6+ Months' last two, context_test.txt
     # among them, move none of them for the fixture learner since 2026-11-11, Hon-TR)
     today, _fake, moved = _three_jobs(root, store, _acting_deck, mover=_move_soon_to_top, **_positions_only(over))

@@ -658,6 +658,22 @@ def _voice_offered(language):
         return False
 
 
+def _voice_run():
+    """NEEDS-FIX: the AI voice's setup run as it is now ({"phase", "step", "of", …}) while it installs or tests, else
+    None (none running, the module absent or failing) — a dict's copy, no file read."""
+    try:
+        from modules.irodori import setup
+        state = dict(setup.JOB.state)
+        return state if state.get("phase") in (setup.INSTALLING, setup.TESTING) else None
+    except Exception:
+        return None
+
+
+def _with_voice(entries, running):
+    """`entries` with VOICE-SETUP's card as the voice's setup run is now (`running`: `_voice_run`'s) -> a tuple."""
+    return tuple(service.voice_running(e, running) if e.kind == service.VOICE_SETUP else e for e in entries)
+
+
 def _find_miner(settings):
     """(A worker.) Row 13: whether setup's *Make cards* can be offered — Anki Miner as the one look finds it
     (`services.tools_found`, B2-7)."""
@@ -991,6 +1007,33 @@ class NeedsYou(QObject):
         self._day.setSingleShot(True)
         self._day.timeout.connect(self._new_day)
         self._arm_day()
+        self._watch_voice()
+
+    def _watch_voice(self):
+        """NEEDS-FIX: the AI voice's setup run heard (the private module's one run, `setup.JOB`, when it is here) — each
+        step repaints *Some cards need the AI voice* alone (one card, no gather); its end gathers again (installed: the
+        card goes; failed or stopped: *Set it up* again)."""
+        try:
+            from modules.irodori import setup
+        except Exception:
+            return
+        relay = bridge.Relay(self)
+        relay.said.connect(self._voice_heard)
+        setup.JOB.watch(relay.call)
+        self.destroyed.connect(lambda *_a, job=setup.JOB, call=relay.call: job.unwatch(call))
+
+    def _voice_heard(self, _state):
+        if not self._alive():
+            return
+        running = _voice_run()                      # (the run as it is now: a relayed step may be behind it)
+        if running is None:                         # the run's end — installed, failed, stopped — gathers again
+            if any(e.kind == service.VOICE_SETUP for e in self.entries):
+                self.refresh()
+            return
+        entries = _with_voice(self.entries, running)
+        if entries != self.entries:
+            self.entries = entries
+            self._paint()
 
     def _arm_day(self):
         now = time.localtime()
@@ -1213,7 +1256,8 @@ class NeedsYou(QObject):
                                   asking=asking,                              # Kyou-DW 3: Parsing mistake's ask
                                   waiting=waiting,                            # ONB-4: Ready for more?
                                   ai_waiting=_ai_waiting(ai_waiting, sound, lang),
-                                  sound=sound)
+                                  sound=sound,
+                                  voice_running=_voice_run())                 # NEEDS-FIX: its step meanwhile
             return asked, tuple(out)
         bridge.run_in_worker(gather, then=self._got, failed=self._gather_failed)
 
@@ -1244,6 +1288,9 @@ class NeedsYou(QObject):
             self.refresh()
         if asked != self._asked:
             return
+        running = _voice_run()
+        if running is not None:                     # a step heard since this gather read the run: the run as it is
+            entries = _with_voice(entries, running)  # now (the trial says no more steps: an older one would stay)
         before = self.shown_entries() if self._landed else None
         moved = self._let_go(asked) and self.shown_entries() != before    # A4A-11: a card only the window still hid
         if entries == self.entries and not moved:
@@ -2545,7 +2592,8 @@ class NeedsYou(QObject):
     # VOICE-SETUP (PROVISIONAL): *Some cards need the AI voice: set it up*
     def _do_voice_setup(self, entry, _line):
         """*Set it up*: the AI voice's own guide (the private module's `qt_setup.open_guide`), its *Not now* this
-        card's. The card stays until the voice is installed (then the gather leaves it out) or *Not now*."""
+        card's. The card stays until the voice is installed (then the gather leaves it out) or *Not now*. While the
+        setup runs the same press is *Show it* (NEEDS-FIX): the guide opens at the run's step by itself."""
         try:
             from modules.irodori import qt_setup
         except ImportError:

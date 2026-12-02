@@ -975,6 +975,42 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     return out
 
 
+# NEEDS-FIX: why a word got no sentence (`why_none`) — Swap's wait keeps it, *Needs you* says it per word
+ONE_LINE, IN_BOOKS, NO_VIDEO = "one line", "books", "no video"
+NOT_LISTED, NONE_NOW, TRIED = "not listed", "none now", "tried"
+
+
+def why_none(language, key, never=(), tried=()):
+    """Why `choose` gave `key` no sentence a card can be made from, other than the `never` lines (Swap's old card)
+    and the items of `tried` (episodes Swap cut already, none made a card) -> ONE_LINE (the library says it only in
+    those lines) · TRIED (its other lines are all in `tried`) · IN_BOOKS (its other lines are all in books or texts) ·
+    NO_VIDEO (some are in videos whose media can't be cut: the file or its video not found) · NOT_LISTED (no line
+    anywhere, and the list has no row for it as written: a phrase, another spelling) · NONE_NOW (its lines can't be
+    read now: no list or one that can't be read, changed since the Generate, or the picker failed). The one picker
+    asked once more for every line it can read (no `reach`, no `never`) — only after an ask gave nothing, never on a
+    word's way to its card."""
+    key = (key[0], key[1] or "")
+    try:
+        lines = choose(language, [key], top=TOP).get(key) or []
+        others = [c for c in lines if not same_line(c.text, never)]
+        if lines and not others:
+            return ONE_LINE
+        if not others:
+            kept, rows = _listed(language)
+            if kept is None:
+                return NONE_NOW             # (no list, or one not read now: never "not in your list")
+            return NONE_NOW if _row_of(language, kept, rows, key, never) is not None else NOT_LISTED
+        tried = set(tried or ())
+        others = [c for c in others if c.item_id is None or c.item_id not in tried]
+        if not others:
+            return TRIED
+        from app.connect import library
+        return IN_BOOKS if all(library.text_only({"rel_path": c.file}) for c in others) else NO_VIDEO
+    except Exception:
+        log.info("Connect: why a word has no sentence wasn't read (%s)", language, exc_info=True)
+        return NONE_NOW
+
+
 def _rank(choice, dial):
     """A choice's sort key by the dial (lower first): Nearest — the episode's own first, then as Best; Best — the
     fewest other unknown words, how it is heard (its own clip, the AI voice's, none), the weight, the episode being

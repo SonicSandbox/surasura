@@ -136,6 +136,7 @@ def _mine_step(monkeypatch, settings, held_export=None, lang="ja"):
     monkeypatch.setattr(power, "_free_mb", lambda: 64_000)
     monkeypatch.setattr(power, "on_battery", lambda: False)
     monkeypatch.setattr(power.os, "cpu_count", lambda: 24)
+    monkeypatch.setattr(power, "usable_cpus", lambda: 24)          # (Fast counts these: a CI runner has 4)
     seen = {}
 
     def mine_batch(*a, **k):
@@ -178,6 +179,15 @@ def test_fast_counts_only_the_cpus_this_process_may_run_on(monkeypatch):
     monkeypatch.setattr(power, "usable_cpus", lambda: 4)
     monkeypatch.setattr(power.os, "cpu_count", lambda: 24)
     assert power.pace_cuts("fast", free_mb=64_000, battery=False) == 4
+
+
+def test_the_paces_names_never_take_the_cpus_quiet_line():
+    # why (GitHub, SETTINGS-PASS's first push): `power.QUIET` is the CPU's quiet line, a share the scheduler compares
+    # (`gentle.busy_line`); a pace named QUIET overwrote it with "quiet" and every busy check raised TypeError
+    from app.services import gentle
+    assert isinstance(power.QUIET, float) and isinstance(power.BUSY, float)
+    assert (power.PACE_QUIET, power.PACE_FAST) == ("quiet", "fast")
+    assert gentle.busy_line(0.6, True) is True and gentle.busy_line(0.5, True) is False
 
 
 def test_fast_is_never_halved_on_battery():

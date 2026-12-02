@@ -3322,7 +3322,7 @@ class Steps:
         from app import settings_manager
         from app.connect import anki_miner, power
         power.lower_priority()
-        anki_miner.LOW_PRIORITY = settings_manager.card_pace(self.loaded) == power.QUIET   # *While cards are made*
+        anki_miner.LOW_PRIORITY = settings_manager.card_pace(self.loaded) == power.PACE_QUIET   # *While cards are made*
 
     def update_staged(self):
         from app import library_store
@@ -5584,7 +5584,7 @@ class Steps:
         from app.connect import power
         now = self._settings(lang)
         pace = settings_manager.card_pace(now)
-        anki_miner.LOW_PRIORITY = pace == power.QUIET
+        anki_miner.LOW_PRIORITY = pace == power.PACE_QUIET
         export = (held.get("set") or (None,) * 4)[3]
         workers = power.pace_cuts(pace, own=power.profile_cuts(export))
         told = getattr(self, "on_progress", None)

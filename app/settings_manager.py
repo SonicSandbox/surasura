@@ -231,7 +231,7 @@ DEFAULT_SETTINGS = {
     "connect_zh_word_audio": False,
     # *While cards are made* (SETTINGS-PASS, 3.0.22; words PROVISIONAL): how hard Anki Miner works while Connect mines
     # (`connect/power.py`) — "quiet" (one clip at a time, its calls at idle priority), "auto" (this PC's number,
-    # `power.clip_cuts`) or "fast" (the most this PC holds, `power.FAST`). Read through `card_pace()`. Never in a
+    # `power.clip_cuts`) or "fast" (the most this PC holds, `power.PACE_FAST`). Read through `card_pace()`. Never in a
     # signature.
     "connect_card_pace": "auto",
     # Retired by it (Michi-LP's two, 2026-11-18): *Clips cut at once* ("auto" or 1–6; per PC, never imported) and Beta's

@@ -178,18 +178,20 @@ def clip_cuts(setting=AUTO, own=None, cpus=None, free_mb=None, battery=None):
     return max(1, min(cuts, CLIP_CUTS_MAX, _own(own) or CLIP_CUTS_MAX))
 
 
-QUIET, FAST = "quiet", "fast"    # *While cards are made*'s two ends (`settings_manager.CARD_PACES`; AUTO between)
+# *While cards are made*'s two ends (`settings_manager.CARD_PACES`; AUTO between) — never QUIET: the CPU's
+# quiet line above, read by `gentle.busy_line`
+PACE_QUIET, PACE_FAST = "quiet", "fast"
 
 
 def pace_cuts(pace, own=None, cpus=None, free_mb=None, battery=None):
-    """How many clips Anki Miner cuts at once for *While cards are made* (`settings_manager.card_pace`): QUIET 1; FAST
-    the most this PC holds — one per logical CPU it may run on (`usable_cpus`: a VM's share, an affinity mask), at most
-    half the free memory // CUT_MB, up to CLIP_CUTS_MAX or the
-    profile's own value (`own`) when it is higher, never halved on battery; anything else `clip_cuts`' automatic
-    number. At least 1. `cpus` / `free_mb` / `battery`: stand-ins for this machine's (tests)."""
-    if pace == QUIET:
+    """How many clips Anki Miner cuts at once for *While cards are made* (`settings_manager.card_pace`): PACE_QUIET 1;
+    PACE_FAST the most this PC holds — one per logical CPU it may run on (`usable_cpus`: a VM's share, an affinity
+    mask), at most half the free memory // CUT_MB, up to CLIP_CUTS_MAX or the profile's own value (`own`) when it is
+    higher, never halved on battery; anything else `clip_cuts`' automatic number. At least 1. `cpus` / `free_mb` /
+    `battery`: stand-ins for this machine's (tests)."""
+    if pace == PACE_QUIET:
         return 1
-    if pace != FAST:
+    if pace != PACE_FAST:
         return clip_cuts(AUTO, own=own, cpus=cpus, free_mb=free_mb, battery=battery)
     cuts = min(cpus if cpus is not None else usable_cpus(), max(CLIP_CUTS_MAX, _own(own) or 0))
     free_mb = free_mb if free_mb is not None else _free_mb()

@@ -46,6 +46,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QDialog, QHBoxLayout, Q
 
 from app import path_utils, scrub, theme
 from app.qt import applog, bridge, frame, hud, motion, strings, style, titlebar, toast, tooltip
+from app.services import held as held_module             # FREEZE-MEASURE: the window held, logged
 from app.services import jobs as jobs_module
 from app.services import press as press_service
 from app.services import settings as settings_service
@@ -1740,6 +1741,10 @@ class ShellWindow(QMainWindow):
         self._asks = 0                                         # ... how many switches were asked (the last one ends one)
         # --- end W2.2 ------------------------------------------------------------------------------------------------ #
         self.closing.connect(self.search.close_searcher)                             # --- W3.2 Q3
+        # FREEZE-MEASURE: the window's thread held 1 s or more leaves a line in the log (the poll below is its beat; its
+        # watcher starts after the first frame, `start_duties`). A measurement only
+        self.held = held_module.Held(POLL_MS / 1000.0, page=self._held_page, machine=self._held_machine,
+                                     jobs=self._held_jobs)
         self._poll = QTimer(self)
         self._poll.timeout.connect(self._poll_status)
         self._poll.start(POLL_MS)
@@ -2541,8 +2546,35 @@ class ShellWindow(QMainWindow):
                 return name
         return "current"
 
+    # --- FREEZE-MEASURE: what a held line says (`app/services/held.py`) ------------------------------------------- #
+    def _held_page(self):
+        """The page showing (Settings with its lit section), and a modal window over it by its class."""
+        tab = self.current_tab()
+        page = self.settings_page if tab == "settings" else None
+        if page is not None:
+            lit = [section for section, b in page.nav.items() if b.isChecked()]
+            if lit:
+                tab = f"settings › {lit[0]}"
+        modal = QApplication.activeModalWidget()
+        return tab if modal is None else f"{tab} (under {type(modal).__name__})"
+
+    def _held_machine(self):
+        """gentle's state: one job at a time (and why) or side by side, and the CPU's busy share."""
+        g = self.services.gentle
+        if g is None:
+            return None
+        share = g.busy_share
+        return (f"gentle: {f'one job at a time ({g.why})' if g.gentle else 'side by side'}"
+                + (f", CPU {share:.0%}" if share is not None else ""))
+
+    def _held_jobs(self):
+        """The kinds of the registry's running jobs (the watcher's thread too: the registry's own lock)."""
+        return tuple(v.kind for v in self.services.registry.live()
+                     if v.state in (jobs_module.RUNNING, jobs_module.CANCELLING))
+
     # --- the bottom bar --------------------------------------------------------------------------------------- #
     def _poll_status(self):
+        self.held.beat()                                   # FREEZE-MEASURE: a beat this late ends a hold (its line)
         try:
             self.services.status.poll()                    # a stat; a refresh, when due, runs on a worker
         except Exception as e:
@@ -3001,6 +3033,8 @@ class ShellWindow(QMainWindow):
         if self._duties_asked:
             return
         self._duties_asked = True
+        if not os.environ.get("SURASURA_NO_UI_TIMERS"):
+            self.held.start()                              # FREEZE-MEASURE: holds counted from the first frame on
         self._words_anki()                                 # Hover-W: Anki's standing read once, after the first paint
         if self.current_tab() == "settings":
             self.mount_settings()                             # W3.3 P7: the window came back on its Settings tab
@@ -4889,6 +4923,7 @@ class ShellWindow(QMainWindow):
         from app.qt import windows
         windows.close_all(self)                           # W3.4 AD4-4: the ported windows' own closes run (their clean-up)
         self._poll.stop()
+        self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined), its last line out
         self._look_tick.stop()                            # --- SRC W1b: a look under way stops between files
         if self.looks is not None:
             self.looks.close()

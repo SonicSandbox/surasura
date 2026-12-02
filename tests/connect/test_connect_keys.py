@@ -115,6 +115,33 @@ def test_note_words_reads_the_backlog_and_the_young_cards_and_nothing_when_neith
     assert anki_sync.note_words("ja") == {911: "冒険"}
 
 
+
+def test_with_no_tokenizer_or_a_card_it_cant_read_the_letters_alone_decide(ledger, monkeypatch):
+    # why: the safe side — a card not shown to be the made word is its own; a missing tokenizer or one that fails on
+    # the card must never read an edited card as the made word (a press would then swap the learner's card)
+    from app import anki_match
+    with monkeypatch.context() as patched:
+        patched.setattr(sentences, "card_tokenize", lambda language: None)
+        assert deleted._same_word("投げつける", "投げ付ける", None, "", "ja") is False
+        assert deleted._same_word("投げつける", "投げ付ける", "投げつける", "", "ja") is True     # its line's spelling
+    assert deleted._same_word("投げつける", "投げ付ける", None, "", "ja") is True, "the tokenizer reads it as one word"
+
+    def broken(*a, **k):
+        raise ValueError("a card the analyzer can't read")
+    with monkeypatch.context() as patched:
+        patched.setattr(anki_match, "card_key", broken)
+        assert deleted._same_word("投げつける", "投げ付ける", None, "", "ja") is False
+
+
+def test_a_card_the_sync_read_no_word_from_keeps_the_word_connect_made_it_for(ledger):
+    # why: the sync keeps a note with no usable word as "" (so it isn't read again); "" is no word to move a card to
+    _made(ledger, "ja", "棘", 900, 1)
+    _backlog("ja", {900: "", 901: "毒棘"})
+    current = anki_sync.note_words("ja")
+    assert current == {901: "毒棘"}
+    assert deleted._newer_cards(ledger.conn, "ja", {"棘"}, current) == {"棘": {900}}
+
+
 @pytest.mark.parametrize("lang, edited", [("ja", "本"), ("zh", "夜市")])
 def test_add_now_on_the_old_word_makes_a_new_card_and_swap_on_the_new_word_swaps_the_edited_card(ledger, lang,
                                                                                                  edited):
@@ -387,6 +414,17 @@ def test_a_card_still_its_word_is_swapped_in_place_as_before(ledger, lang, word_
     _entry, row = _full_to_job(ledger, lang, anki, monkeypatch)
     assert (row["kind"], row["kind_why"], row["old_note"]) == (swap.IN_PLACE, None, 900)
 
+
+
+def test_with_no_tokenizer_the_spelling_connects_line_wrote_is_still_the_word(ledger, monkeypatch):
+    # why: the swap asks by the list's 投げ付ける, the card says 投げつける, the spelling its line wrote (the made
+    # outcome's orth) — with no tokenizer to read it, Connect's own record still shows it is the same word
+    monkeypatch.setattr(sentences, "card_tokenize", lambda language: None)
+    _made(ledger, "ja", "投げ付ける", 900, 1, orth="投げつける")
+    info = {"noteId": 900, "fields": {"Word": {"value": "投げつける", "order": 0}}}
+    assert swap._another_word(ledger, {"language": "ja", "word": "投げ付ける"}, info) is False
+    info["fields"]["Word"]["value"] = "毒棘"
+    assert swap._another_word(ledger, {"language": "ja", "word": "投げ付ける"}, info) is True
 
 def test_a_card_whose_word_cant_be_read_is_judged_by_its_sentence_as_before(ledger, monkeypatch):
     # why: an empty Word (or a note type without the sync's word field) shows no other word: nothing changes

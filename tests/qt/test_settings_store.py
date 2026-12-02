@@ -525,13 +525,16 @@ def _turn_on(rows):
     QTest.keyClick(rows.side, Qt.Key.Key_Space)
 
 
-def test_side_the_row_sits_under_new_cards_a_day_and_shows_the_librarys_choice(qapp):
-    """Under *New cards a day* in Anki & mining (Sonic: reuse what exists, sorted where it belongs); one switch named
-    *Learn two shows at once* (on: Current's first two titles side by side; off: Current in order) — its explainer is
-    the row's ?, never a visible line under it; a library without the option reads off."""
+def test_side_the_row_sits_in_how_mining_runs_and_shows_the_librarys_choice(qapp):
+    """In Anki & mining (Sonic: reuse what exists, sorted where it belongs) — since SETTINGS-PASS (3.0.22, PROVISIONAL)
+    in *How mining runs*, after *When Anki is closed* (which shows are mined from is how mining runs; it stood under
+    *New cards a day*); one switch named *Learn two shows at once* (on: Current's first two titles side by side; off:
+    Current in order) — its explainer is the row's ?, never a visible line under it; a library without the option
+    reads off."""
     from app.qt import settings_catalog as catalog
     anki = [row.id for row in catalog.ROWS if row.section == "anki"]
-    assert anki.index("new_cards_from") == anki.index("new_cards_a_day") + 1
+    assert anki.index("new_cards_from") == anki.index("connect_open_anki") + 1
+    assert anki.index("mine_line") < anki.index("new_cards_from") < anki.index("unmined_words")
     assert catalog.ROW["new_cards_from"].label == "Learn two shows at once"
     for options, value in ((dict(LINES, side_by_side=1), True), (dict(LINES), False),
                            (dict(LINES, side_by_side=0), False)):

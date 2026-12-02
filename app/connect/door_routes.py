@@ -6,7 +6,8 @@ learner pressed (SPEC row 11: no second card maker), and Connect's next look mak
   Swap: a new card; one out, one in — once the new one is made, Swap suspends and tags the old one, and its Undo puts
   it back as it was: `swap.JOURNEY_TAKES_OLD`, the one place that turns, PROVISIONAL).
   The old card is the newest one Connect made for the word that may still be in Anki (`deleted._newer_cards`); a card
-  of your own Connect didn't make is none (its line isn't known to Swap, so it isn't avoided or tagged).
+  of your own Connect didn't make is none (its line isn't known to Swap, so it isn't avoided or tagged), and a card you
+  edited to another word in Anki is that word's (`anki_sync.note_words`: the sync's own read of it).
 - `card/make` {lang, word, line_id, item, line} — *Add now* on a word with no card: its card from this line. Pinned as every
   swap's card is (`tidy.asked_for` reads Swap's record), and it counts in the cap as any Connect card (D3).
 
@@ -16,8 +17,13 @@ SWAP-TIME): Swap is never refused for want of a time the subtitle holds, whateve
 only). Each answer says whether the line's episode has its video on this computer (`video`): without it the ask is
 kept all the same, Connect's job for it waits on *No video*, and Needs you's *Find video* asks where it is.
 
+A book's line (BOOK-PLAY ⇄, 3.0.22) is found by its item and text, never a time (an audiobook split in files starts
+each file at 0): a lined-up book's line its audiobook says is asked as `b<item>` with its text (`swap.book_line`), and
+Connect's job on the part makes its card with the narrator's clip; a book with no usable line-up, or a line its
+audiobook doesn't say, is refused in its own words (NO_BOOK_LINEUP, NOT_SAID).
+
 Both refuse in plain words, nothing recorded, when: Connect is off (no one would make it), the line has no time in
-any file (a book's or a text's line, or the page's key with no item), the line isn't in its file now, it is the old card's own line, the word is Known or Ignored now (Swap's own rule). *Add now* on a word Connect has a
+any file (the page's key with no item, a file that is neither a subtitle nor a book), the line isn't in its file now, it is the old card's own line, the word is Known or Ignored now (Swap's own rule). *Add now* on a word Connect has a
 card for already is ⇄ (`card_route`: the page's in-Anki mark missed the card). The library store busy with another save just now is told apart from a line gone (`busy`:
 press again; `_line`). A second press for a word whose ask is still open answers that ask (`already`), never a
 second card. Not queued on the page (SPEC §3.5: an action that needs the app), so `at` is not read.
@@ -48,6 +54,9 @@ KNOWN = "「{}」 is known now: no card is made."
 IGNORED = "「{}」 is on your Ignore list: no card is made."
 NOT_READ = "Surasura couldn't read that."
 NOT_SAVED = "Surasura couldn't keep that ask ({}). Nothing was made."
+# BOOK-PLAY ⇄ (PROVISIONAL words): a book's line makes a card with the narrator's clip, so only from a lined-up audiobook
+NO_BOOK_LINEUP = "Surasura makes a card from a book's line once the book's audiobook is lined up with it."
+NOT_SAID = "The book's audiobook doesn't say that line, so its card would have no voice: pick another line."
 
 
 def swap_route(body, app):
@@ -94,22 +103,28 @@ def _ask(body, journey):
         raise door.RouteError(NO_LINE, "refused")
     timed = swap._parse_line_id(line_id) is not None
     item, text = body.get("item"), body.get("line")
-    if not timed and (type(item) is not int or item < 0 or not isinstance(text, str) or not text.strip()
-                      or len(text) > TEXT_MAX):
+    pressed = type(item) is int and item >= 0 and isinstance(text, str) and bool(text.strip()) and len(text) <= TEXT_MAX
+    if not timed and not pressed:
         raise door.RouteError(NO_LINE, "refused")     # the page's own key with no item: a line no file times
     settings = settings_manager.load_settings()
     if not settings_manager.connect_on(settings):
         raise door.RouteError(OFF, "off")
     steps = runner.Steps(settings)
-    if not timed:
-        line_id = _line_id(steps, lang, item, text, settings)
-    picked = _line(steps, lang, line_id, word)
+    picked = _book_line(steps, lang, item, text) if pressed else None
+    if picked is not None:
+        line_id = swap.book_line_id(item)               # a book's line: its item and text (BOOK-PLAY ⇄)
+    else:
+        if not timed:
+            line_id = _line_id(steps, lang, item, text, settings)
+        picked = _line(steps, lang, line_id, word)
     if picked is None:
         raise door.RouteError(GONE, "gone")
     got = _asked(lang, word, line_id, picked, journey)
     if got["state"] == swap.DROPPED:
         raise door.RouteError((IGNORED if got["why"] == "ignored" else KNOWN).format(word), got["why"] or "refused")
-    got["video"] = _video_here(steps, lang, picked[0])     # (the ledger closed: the video look may list folders)
+    book = swap._parse_book_id(line_id) is not None
+    # (the ledger closed: the video look may list folders; a book's card has no video: nothing said of one)
+    got["video"] = None if book else _video_here(steps, lang, picked[0])
     if got.get("new"):
         _start_connect(settings)
     return got
@@ -128,7 +143,7 @@ def _start_connect(settings):
 
 def _asked(lang, word, line_id, picked, journey):
     """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False)."""
-    from app import door
+    from app import anki_sync, door
     from app.connect import deleted, ledger as ledger_mod, sentences, swap
     try:
         with ledger_mod.Ledger() as ledger:
@@ -137,7 +152,9 @@ def _asked(lang, word, line_id, picked, journey):
                                (lang, word, swap.ASKED, swap.QUEUED, swap.WAITS))
             if open_:
                 return {"id": open_[-1]["id"], "state": open_[-1]["state"], "new": False}
-            notes = deleted._newer_cards(ledger.conn, lang, {word}).get(word) or set()
+            # the card's word now, as the last sync read it: a card the learner edited to another word is that
+            # word's (CONNECT-KEYS: *Add now* on 棘 never swaps their 毒棘 card; ⇄ on 毒棘 swaps it)
+            notes = deleted._newer_cards(ledger.conn, lang, {word}, anki_sync.note_words(lang)).get(word) or set()
             old_note = max(notes) if notes else None
             swapped = not journey and old_note is not None
             if swapped:
@@ -147,12 +164,36 @@ def _asked(lang, word, line_id, picked, journey):
                 if lines and sentences.same_line(picked[1], lines):
                     raise door.RouteError(SAME, "refused")
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
-                                 by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW)
+                                 by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW,
+                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None)
             return dict(got, swapped=True) if swapped else got
     except door.RouteError:
         raise
     except (ledger_mod.TooNew, OSError, sqlite3.Error) as e:
         raise door.RouteError(NOT_SAVED.format(e), "refused")
+
+
+def _book_line(steps, lang, item, text):
+    """BOOK-PLAY ⇄: the line pressed as a book's line, found by its item and text (`swap.book_line`: never by a time,
+    which names no line in an audiobook split in files) -> (item id, text) for a lined-up book's line its audiobook
+    says, None when the item isn't a book's (a subtitle's line: the time path finds it). Refused in plain words: a book
+    with no usable line-up (NO_BOOK_LINEUP), a line its audiobook doesn't say (NOT_SAID); the store busy just now is
+    BUSY, as every line's read."""
+    from app import door
+    from app.connect import runner, swap
+    try:
+        got = swap.book_line(steps, lang, item, text)
+    except Exception as e:
+        if (isinstance(e, runner.Wait) and e.reason == runner.LIBRARY_BUSY) or (
+                isinstance(e, sqlite3.OperationalError) and ("locked" in str(e).lower() or "busy" in str(e).lower())):
+            raise door.RouteError(BUSY, "busy") from None
+        log.info("Door: a book's line pressed couldn't be looked up", exc_info=True)
+        return None                                     # (the time path then answers, as for any line)
+    if got == swap.BOOK_UNLINED:
+        raise door.RouteError(NO_BOOK_LINEUP, "refused")
+    if got == swap.BOOK_UNSAID:
+        raise door.RouteError(NOT_SAID, "refused")
+    return got
 
 
 def _line_id(steps, lang, item, text, settings):

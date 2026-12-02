@@ -188,6 +188,23 @@ def main():
             store.reconcile(files, token_index.make_tokenizer(language, reinforce=reinforce, script=script),
                             build_signature=token_index.build_signature(language, reinforce, script),
                             data_dir=data_dir, progress=_progress_printer(), **more)
+            # HOURS-REAL: the lengths a store from before lacks, a batch a transaction (each short: a Generate waiting
+            # on the store's write lock waits for one batch at most); the level's hours count those at Minutes per
+            # file meanwhile, so the readout moves to the real number as they fill.
+            # A file it couldn't read before (a drive unplugged then) is read again first, once a run.
+            try:
+                if store.retry_unread(language):
+                    print("Indexer: some lengths still can't be read; next time.")
+                filled, rows = 0, store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                for _ in range(rows // token_index.BACKFILL_BATCH + 1):         # (never more passes than rows)
+                    looked = store.backfill_lengths(language)
+                    filled += looked
+                    if looked < token_index.BACKFILL_BATCH:
+                        break
+                if filled:
+                    print(f"Indexer: lengths read for {filled} files.")
+            except Exception as e:
+                print(f"Indexer: lengths not read now ({e}); next time.")
             if language == "ja":
                 # The library's name tables the reconcile just computed: the known words read with them.
                 from app import names

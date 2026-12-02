@@ -73,7 +73,7 @@ def _steps(tmp_path, monkeypatch, anki, rendered, renders=None):
     monkeypatch.setattr(steps, "run_dir", lambda job: str(tmp_path / "run"))
     monkeypatch.setattr(steps, "_anki_miner_held", lambda lang: {})
     monkeypatch.setattr(steps, "_settings", lambda lang: {})
-    monkeypatch.setattr(steps, "show", lambda lang, job: "Toshokan")
+    monkeypatch.setattr(steps, "source", lambda lang, job: ("Toshokan", (1, 5)))
     monkeypatch.setattr(steps, "_media_key", lambda lang, job: "toshokan-05")
     return steps
 
@@ -126,7 +126,8 @@ def test_a_simple_swaps_new_card_beside_an_old_card_of_connects_note_type_is_add
         assert _value(anki, field, new) == before[field]["value"]          # the old card's word side
     assert _value(anki, "Hint", new) == "" and _value(anki, "SentenceFurigana", new) == ""  # Backfill's after
     assert _value(anki, "MiscInfo", new) == "Toshokan - 05 @ 00:03:10"   # the new line's episode
-    assert anki.notes_[new]["tags"] == [f"surasura::connect::{runner._tag(job)}", "Surasura::from::Toshokan"]
+    assert anki.notes_[new]["tags"] == [f"surasura::connect::{runner._tag(job)}", "Surasura::first-met::Toshokan::s01e05",
+                                        "Surasura::sentence::Toshokan::s01e05"]      # TAGS-118: the new line's episode
     assert anki.notes_[900]["fields"] == before                           # the old card: nothing written
     assert [k.get("word_audio") for k in renders] == [False]
 

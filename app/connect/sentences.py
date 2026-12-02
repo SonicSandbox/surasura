@@ -280,7 +280,9 @@ def context_of(language, path, store=None):
 
 
 _KEPT = {}                  # language -> (the plan file's path, time and size, its candidates, {key: its row}): `_listed`
-_LEMMAS = {}                # language -> (the rows `_listed` read, {lemma: their row numbers}): `_row_of`
+_LEMMAS = {}                # language -> (the rows `_listed` read, {lemma: their row numbers}, {lemma: its first row
+#                             number}): `_row_of`, `list_word`
+_TOKENIZE = {}              # (language, script) -> the analyzer's tokenize a card's word is read with (`card_tokenize`)
 
 
 def _listed(language):
@@ -313,13 +315,7 @@ def _row_of(language, kept, rows, key, old=None):
     k = rows.get((key[0], key[1] or ""))
     if k is not None or key[1]:
         return k
-    hit = _LEMMAS.get(language)
-    if hit is None or hit[0] is not rows:
-        index = {}
-        for (lemma, _reading), n in rows.items():
-            index.setdefault(lemma, []).append(n)
-        hit = _LEMMAS[language] = (rows, index)
-    same = hit[1].get(key[0]) or []
+    same = _lemmas(language, rows)[0].get(key[0]) or []
     if len(same) == 1:
         return same[0]
     from app import plan_rules
@@ -327,6 +323,68 @@ def _row_of(language, kept, rows, key, old=None):
         0 <= s < len(kept.sentences) and same_line(kept.sentences[s][plan_rules.TEXT], old)
         for s in list(kept.pools[n][1]) + [kept.pools[n][0]])]
     return held[0] if len(held) == 1 else None
+
+
+def _lemmas(language, rows):
+    """({lemma: its row numbers}, {lemma: its first row number}) of the list's `rows` (`_listed`), built once per
+    version of the plan file."""
+    hit = _LEMMAS.get(language)
+    if hit is None or hit[0] is not rows:
+        index = {}
+        for (lemma, _reading), n in rows.items():
+            index.setdefault(lemma, []).append(n)
+        hit = _LEMMAS[language] = (rows, index, {lemma: min(ns) for lemma, ns in index.items()})
+    return hit[1], hit[2]
+
+
+def list_word(language, word):
+    """The list's word a card's spelling is -> its lemma, where the one card-matching rule places it among the list's
+    words (`anki_match.card_key`, the card read alone by the analyzer: 投げつける, a card's, is the list's 投げ付ける;
+    认真地 认真); else `word` as it is — the list holds it, places it nowhere, or there is no readable list. Swap asks the
+    picker by it (`swap.choose_line`): a swap from Anki's ⇄ carries the card's spelling, and an ask spelled so found
+    no row and no line (the token store keys the list's spelling too)."""
+    _kept, rows = _listed(language)
+    if not rows or not isinstance(word, str) or not word:
+        return word
+    index, rank_of = _lemmas(language, rows)
+    if word in index:
+        return word
+    try:
+        from app import analyzer, anki_match
+        tokenize = card_tokenize(language)
+        key = anki_match.card_key(word, rank_of, language, tokenize=tokenize,
+                                  verb=analyzer.chinese_verb if language == "zh" else None)[0]
+    except Exception:
+        log.info("Swap: a card's word couldn't be placed on the list; asked as it is", exc_info=True)
+        return word
+    return key or word
+
+
+def card_tokenize(language):
+    """The analyzer's tokenizer a card's word is read with alone (`anki_match.card_key`'s `tokenize`: Japanese as
+    every run reads, Chinese in the learner's script — the list's words are in it) -> its `tokenize`, built once a
+    process; None when it can't be built (the card is then placed by its letters alone; a build that failed is not
+    tried again in this process). `anki_match` holds no tokenizer by rule (its docstring): the one who asks builds it."""
+    script = None
+    try:
+        if language == "zh":
+            from app import settings_manager, zh_script
+            script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    except Exception:
+        script = None
+    if (language, script) not in _TOKENIZE:
+        got = None
+        try:
+            from app import analyzer
+            if language == "zh":
+                got = analyzer.ChineseTokenizer(script=script).tokenize
+            else:
+                analyzer.SANITIZE_JA = True             # as every Japanese run sets it (static_html_generator)
+                got = analyzer.JapaneseTokenizer().tokenize
+        except Exception:
+            log.info("Connect: no tokenizer for a card's word (%s)", language, exc_info=True)
+        _TOKENIZE[(language, script)] = got
+    return _TOKENIZE[(language, script)]
 
 
 def files_saying(language, words):
@@ -975,6 +1033,42 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     return out
 
 
+# NEEDS-FIX: why a word got no sentence (`why_none`) — Swap's wait keeps it, *Needs you* says it per word
+ONE_LINE, IN_BOOKS, NO_VIDEO = "one line", "books", "no video"
+NOT_LISTED, NONE_NOW, TRIED = "not listed", "none now", "tried"
+
+
+def why_none(language, key, never=(), tried=()):
+    """Why `choose` gave `key` no sentence a card can be made from, other than the `never` lines (Swap's old card)
+    and the items of `tried` (episodes Swap cut already, none made a card) -> ONE_LINE (the library says it only in
+    those lines) · TRIED (its other lines are all in `tried`) · IN_BOOKS (its other lines are all in books or texts) ·
+    NO_VIDEO (some are in videos whose media can't be cut: the file or its video not found) · NOT_LISTED (no line
+    anywhere, and the list has no row for it as written: a phrase, another spelling) · NONE_NOW (its lines can't be
+    read now: no list or one that can't be read, changed since the Generate, or the picker failed). The one picker
+    asked once more for every line it can read (no `reach`, no `never`) — only after an ask gave nothing, never on a
+    word's way to its card."""
+    key = (key[0], key[1] or "")
+    try:
+        lines = choose(language, [key], top=TOP).get(key) or []
+        others = [c for c in lines if not same_line(c.text, never)]
+        if lines and not others:
+            return ONE_LINE
+        if not others:
+            kept, rows = _listed(language)
+            if kept is None:
+                return NONE_NOW             # (no list, or one not read now: never "not in your list")
+            return NONE_NOW if _row_of(language, kept, rows, key, never) is not None else NOT_LISTED
+        tried = set(tried or ())
+        others = [c for c in others if c.item_id is None or c.item_id not in tried]
+        if not others:
+            return TRIED
+        from app.connect import library
+        return IN_BOOKS if all(library.text_only({"rel_path": c.file}) for c in others) else NO_VIDEO
+    except Exception:
+        log.info("Connect: why a word has no sentence wasn't read (%s)", language, exc_info=True)
+        return NONE_NOW
+
+
 def _rank(choice, dial):
     """A choice's sort key by the dial (lower first): Nearest — the episode's own first, then as Best; Best — the
     fewest other unknown words, how it is heard (its own clip, the AI voice's, none), the weight, the episode being
@@ -1012,7 +1106,12 @@ def same_line(text, old):
     """Is `text` one of the lines `old` ({line text}, Swap's old card's sentence) holds — the same line
     (`norm_line`), or one inside the other (an old card's sentence may hold its line's neighbours too)? Two
     characters at least: an empty line is no line. Never with nothing in `old`."""
-    line = norm_line(text)
-    if len(line) < 2 or not old:
+    return bool(old) and same_normed(norm_line(text), map(norm_line, old))
+
+
+def same_normed(line, olds):
+    """`same_line` for lines already `norm_line`d: a caller comparing many lines with many sentences normalises each
+    once (the journey's card line, #808), never once a comparison."""
+    if len(line) < 2:
         return False
-    return any(len(was) >= 2 and (line == was or line in was or was in line) for was in map(norm_line, old))
+    return any(len(was) >= 2 and (line == was or line in was or was in line) for was in olds)

@@ -643,12 +643,12 @@ def test_the_real_host_switched_off_while_it_waits_ends_it_quietly(real_host):
     assert p.state != press_service.FAILED and not win.bar_arc.isVisible()
 
 
-def test_a7_a_press_ended_by_only_i_plus_one_says_the_strips_words(window, monkeypatch):
+def test_a7_a_press_ended_by_coverage_says_the_strips_words(window, monkeypatch):
     """a7: the gate's stand-aside ends a waiting press with the same words the strip says (`aside_line`), never
-    the old "Not with 'Only i+1'" line beside the new one."""
+    the old "Not with …" line beside the new one (Coverage, the one mode left: *Only i+1* retired, SETTINGS-PASS)."""
     from app import replan_preview as rp
     store, win, writer = window()
-    line = rp.GivesUp(rp.AFTER_GENERATE.format(mode="Only i+1 sentences"))
+    line = rp.GivesUp(rp.AFTER_GENERATE.format(mode=rp.MODE_NAMES[rp.NOT_COVERAGE]))
     monkeypatch.setattr(drag, "_aside", lambda settings, language: line)
     row = win.page_widgets["current"].view_model.rows[2]
     win.moves.to_finished(row)

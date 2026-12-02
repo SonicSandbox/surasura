@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The show a card is ordered for: `Surasura::for::<show>` (laptop round 8 #50, LF4-3 = A).
+"""The show a card is ordered for: `Surasura::up-next::<show>` (laptop round 8 #50, LF4-3 = A; named `Surasura::for::`
+before TAGS-118 — OPEN-FOR-SONIC 118, the name PROVISIONAL — an old one is read as this label: a re-order takes it off).
 
 Sonic (2026-10-22): "I'd add the show title it came from, and probably the show that it's targeted for in case the 2
 are different right? One wouldn't change, the other would if it's shuffled." The show a card came from is fixed when
-Connect mines it (`Surasura::from::<show>`, `app/connect/runfile.from_tag`). The show it's for moves with the order.
+Connect mines it (`Surasura::first-met::<show>::sXXeYY`, `app/connect/runfile.card_tags`). The show it's for moves
+with the order.
 Each re-order that may act on your cards (one you start, or an automatic one with its actions on; never a
 positions-only move) labels every card it places with the list by the show of the episode the journey meets its word
 in. Only the notes whose label changed are written ("update only what changed"): one `removeTags` and one `addTags`
@@ -28,7 +30,7 @@ the same files' store items, for side by side's titles). Light: the standard lib
 import os
 import unicodedata
 
-from app.connect.runfile import FOR_PREFIX, show_slug
+from app.connect.runfile import FOR_PREFIX, UP_NEXT_PREFIX, show_slug
 
 
 _MEMO = {}
@@ -101,7 +103,8 @@ def _norm(path):
 
 
 def is_for_tag(tag):
-    return _fold(tag).startswith(_fold(FOR_PREFIX))
+    """This label — `up-next`, or its name before TAGS-118 (`for`), so a re-order takes an old one off."""
+    return _fold(tag).startswith((_fold(UP_NEXT_PREFIX), _fold(FOR_PREFIX)))
 
 
 def _fold(tag):
@@ -129,7 +132,7 @@ def plan(cards, shows, notes):
     add, remove, labelled = {}, {}, 0
     for note, number in sorted(first.items()):
         slug = show_slug(shows[number - 1]) if number is not None and shows[number - 1] else ""
-        wanted = FOR_PREFIX + slug if slug else None
+        wanted = UP_NEXT_PREFIX + slug if slug else None
         has = [t for t in (((notes or {}).get(note) or {}).get("tags") or ()) if is_for_tag(t)]
         if wanted:
             labelled += 1

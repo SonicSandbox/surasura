@@ -2198,14 +2198,16 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
     # actually happen rather than a second calculation's opinion of it (invariant I5).
     stats["note_by_card"] = detail["note_by_card"]
     moved = _moved_notes(writes, stats.get("order") or [], detail["note_by_card"])
-    stats["touchups"] = touchup.plan(moved, detail["notes"], opts, marks_of=marks_of)
+    stats["touchups"] = touchup.plan(moved, detail["notes"], opts)
+    # MARKERS-ON (3.0.22): every card in scope wears its word's ✦ ⚖ 📖 marks, kept true — planned in the same pass (I5)
+    # from the tags `_gather` already read; only the notes whose marks differ are written (`touchup.plan_markers`)
+    stats["marker_labels"] = touchup.plan_markers(cards, detail["notes"], opts, marks_of)
     # §16: "Same word as one on your list?", best rank first — and, when there is anything to
     # tick, the touch-ups of every card that could end up on the list once it is: the panel narrows
     # this to the cards actually moving after a tick (`touchup.restrict`), as the run would plan them.
     stats["suggestions"] = sorted(suggestions.values(), key=lambda entry: (entry["rank"], entry["word"]))
     if suggestions:
         could = {row.card_id: row for row in stats.get("order") or []}
-        wider_marks = dict(marks_of)
         candidates = []
         for card in cards:
             row = could.get(card["card_id"])
@@ -2217,9 +2219,7 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
             elif card.get("suggestion"):
                 key, rank = card["suggestion"][:2]
                 candidates.append((row.card_id, note_id, row.word, rank))
-                if key in marks_of:
-                    wider_marks.setdefault(row.word, marks_of[key])
-        stats["touchups_all"] = touchup.plan(candidates, detail["notes"], opts, marks_of=wider_marks)
+        stats["touchups_all"] = touchup.plan(candidates, detail["notes"], opts)
         stats["suggested_marks"] = {card["word"]: marks_of[card["suggestion"][0]] for card in cards
                                     if card.get("suggestion") and card["suggestion"][0] in marks_of}
     # §13: what happens to the cards NOT on the list — planned in the same pass for the same reason,
@@ -2721,6 +2721,7 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
     back = stats.get("returning") or []
     out = (stats.get("cards_out") or {}) if recording else {}       # P4.1 L2: positions-only runs place them last
     labels = stats.get("show_tags")         # #50: none planned for a positions-only move (`_show_tags`)
+    marks = stats.get("marker_labels")      # MARKERS-ON: every listed card's marks, positions-only runs too
     if (not writes and not unlisted.has_work(later) and not back and not unlisted.has_work(out)
             and not unlisted.has_work(clear)):
         _note_swept(settings, url, decks, stats)        # Kyou-PF ruling 3: nothing was owed — the first clean-up done
@@ -2728,14 +2729,17 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
             placed = [row.card_id for row in stats.get("order") or []]
             if placed:                                   # every card where the plan puts it: none new any more
                 undo.record_ladder(_language(settings), decks, seen=max(placed))
-        if (show_tags.has_work(labels) and not (job is not None and job.stopped_for_review)
+        if ((show_tags.has_work(labels) or show_tags.has_work(marks)) and not (job is not None and job.stopped_for_review)
                 and not ((automatic or unattended) and anki_connect.reviewing(url))):    # round 2 B3: never in a review
             # #50: the order stands, but a card's show label is behind it (a list moved, a show renamed): only those
-            # labels, never a snapshot (one of nothing would replace your route back from the last run)
+            # labels, never a snapshot (one of nothing would replace your route back from the last run). MARKERS-ON:
+            # the ✦ ⚖ 📖 marks the same way — a card already in place gets its marks, one no longer true comes off
             labelled, label_failures = show_tags.apply(url, labels, _chunk_size(settings))
+            marked, mark_failures = show_tags.apply(url, marks, _chunk_size(settings))
             _finish_cut(settings, cut, automatic, decks, stats, connect_cuts, previous, window_snapshot, went_on)
             return _report(True, "Every card is already in the right place — nothing to change." +
-                           _labels_clause(labelled), warnings=checks["warnings"] + _labels_warning(label_failures),
+                           _labels_clause(labelled) + _marks_clause(marked),
+                           warnings=checks["warnings"] + _labels_warning(label_failures + mark_failures),
                            decks=decks, stats=stats)
         # Idempotence, and the common answer on a second press. No snapshot: overwriting the saved
         # order with an empty one would throw away the user's only route back from the *previous*
@@ -2911,17 +2915,19 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
         url, touchup.edits_for_wire(applied.get("fields")), chunk=_chunk_size(settings))
     tagged, tag_failures = ankiconnect.add_tags(url, applied.get("tags"), applied.get("tag"),
                                                 chunk=_chunk_size(settings))
-    # WP-N. One call per marker tag, because `addTags` applies one tag to a batch of notes and each
-    # marker went on a different subset. Three calls at most, sorted so a run is reproducible.
-    marker_tagged, marker_failures = _apply_marker_tags(
-        ankiconnect.add_tags, url, applied.get("marker_tags"), _chunk_size(settings))
-    note_failures = note_failures + tag_failures + marker_failures
+    note_failures = note_failures + tag_failures
     # #50 (LF4-3): the show each placed card is for, where it changed — not when a review stopped this job's actions.
     # A label that didn't go on is a warning, never an unfinished run (round 2 B4): it's in no snapshot, and the next
-    # re-order writes it again.
-    labelled, label_failures = 0, []
-    if show_tags.has_work(labels) and not held_back and not (job is not None and (job.stopped_for_review or left)):
-        labelled, label_failures = show_tags.apply(url, labels, _chunk_size(settings))
+    # re-order writes it again. MARKERS-ON: the ✦ ⚖ 📖 marks alike (one removeTags / addTags per mark, in chunks).
+    labelled, label_failures, marked = 0, [], 0
+    if not held_back and not (job is not None and (job.stopped_for_review or left)):
+        if show_tags.has_work(labels):
+            labelled, label_failures = show_tags.apply(url, labels, _chunk_size(settings))
+        # never into a review an automatic run didn't re-check (`acting` re-checks; positions only doesn't)
+        if show_tags.has_work(marks) and not ((automatic or unattended) and not acting
+                                              and anki_connect.reviewing(url)):
+            marked, mark_failures = show_tags.apply(url, marks, _chunk_size(settings))
+            label_failures = label_failures + mark_failures
 
     # §13, last: the cards not on the list. Suspending last of all, once their positions are written.
     # P4.1 L2: a taken-out item's cards with them — their own tag first, their suspend in the same last request
@@ -2991,8 +2997,9 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
     else:
         message = (f"Reordered {len(written)} of {len(writes)} cards — {len(failures)} could not be "
                    "changed")
-    message += _touchup_clause(notes_updated, tagged, applied.get("tag"), marker_tagged) + "."
+    message += _touchup_clause(notes_updated, tagged, applied.get("tag")) + "."
     message += _labels_clause(labelled)
+    message += _marks_clause(marked)
     message += _later_clause(later_done)
     message += _clear_clause(clear_done, clear.get("tag"))
     if out_done["suspend"]:                     # P4.1 L2
@@ -3020,7 +3027,7 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
     return _report(ok, message, warnings=checks["warnings"] + _labels_warning(label_failures), decks=decks, stats=stats,
                    snapshot=snapshot, written=written, failures=failures,
                    notes_updated=notes_updated, tagged=tagged, note_failures=note_failures,
-                   marker_tagged=marker_tagged, later=later_done,
+                   later=later_done,
                    **({"cleared": clear_done} if clear_done["flag"] or clear_done["tag"] else {}),
                    **({"cards_out": _out_records(out, out_sent, profile)} if out else {}),    # P4.1 L2: `pins.record`
                    **({"cards_taken_out": len(out_done["suspend"])} if out_done["suspend"] else {}),   # (TF fix 10)
@@ -3163,6 +3170,13 @@ def _show_tags(settings):
     lays `junban_show_tags: False` over the settings: `surasura-cli junban --auto`, an automatic re-order whose
     actions are off)."""
     return settings.get("junban_show_tags", True) is not False
+
+
+def _marks_clause(marked):
+    """MARKERS-ON: what the ✦ ⚖ 📖 marks did, in a few words ("" for none)."""
+    if not marked:
+        return ""
+    return f" Brought the ✦ ⚖ 📖 marks up to date on {marked} note{'' if marked == 1 else 's'}."
 
 
 def _labels_warning(failures):
@@ -3713,7 +3727,7 @@ def _later_clause(done):
     return " Not on your list: " + ", ".join(parts[:-1] + [("and " if len(parts) > 1 else "") + parts[-1]]) + "."
 
 
-def _touchup_clause(notes_updated, tagged, tag, marker_tagged=None):
+def _touchup_clause(notes_updated, tagged, tag):
     """" and tagged 47 notes" — the half of the sentence WP-L adds, or "" when nothing was touched.
 
     Written as a clause of the SAME sentence as the move on purpose: the preview is the only
@@ -3725,10 +3739,6 @@ def _touchup_clause(notes_updated, tagged, tag, marker_tagged=None):
         parts.append(f"updated {len(notes_updated)} note{'' if len(notes_updated) == 1 else 's'}")
     if tagged:
         parts.append(f"tagged {len(tagged)} note{'' if len(tagged) == 1 else 's'} '{tag}'")
-    if marker_tagged:
-        # Named separately from the plain tag, because they answer different questions: one says
-        # "Surasura moved this", the marker says which of ✦ / ⚖ / 📖 the word carries.
-        parts.append(f"marked {len(marker_tagged)} note{'' if len(marker_tagged) == 1 else 's'}")
     if not parts:
         return ""
     return " and " + " and ".join(parts)

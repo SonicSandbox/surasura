@@ -619,12 +619,13 @@ def test_extract_text_reports_the_caption_kind_and_changes_nothing(tmp_path):
     path.write_text(_transcript("native auto", "焔魄陣が見えた\n"), encoding="utf-8")
     facts = {}
     assert analyzer.extract_text(str(path), "ja", facts) == analyzer.extract_text(str(path), "ja") == "焔魄陣が見えた\n"
-    assert facts == {"captions": "native auto"}
+    # (and its length, HOURS-REAL: a transcript is spoken, its length its header's duration)
+    assert facts == {"captions": "native auto", "spoken": True, "seconds": 600.0}
     book = tmp_path / "book.txt"
     book.write_text("焔魄陣が見えた。\n", encoding="utf-8")
     facts = {}
     analyzer.extract_text(str(book), "ja", facts)
-    assert facts == {"captions": None}
+    assert facts == {"captions": None, "spoken": False, "seconds": None}     # (a book: read, never timed)
 
 
 def test_dropped_pieces_join_in_place(tmp_path, tokenizer):

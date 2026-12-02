@@ -12,7 +12,7 @@ Connect gives the episodes it already mined their new words, and ⇄ works on ev
 </div>
 
 > ⚠️ **Your library is read again once after the update.** The first Generate takes longer, once: about
-> 1 min 26 s instead of 11 s on a 2,000-file library (about 14 min instead of 1 min on 20,000 files). After
+> 1 min 25 s instead of 11 s on a 2,000-file library (about 14 min instead of 1 min on 20,000 files). After
 > that, the usual short ones. The first sync with Anki also reads all your cards once.
 
 ## What's better
@@ -51,8 +51,8 @@ Connect gives the episodes it already mined their new words, and ⇄ works on ev
   - Settings' level numbers update by themselves after a sync, a Known / Ignore mark, a Generate or a new file.
   - A Chinese library with no manifest gets its library store at its next Generate.
   - Anki Miner starts once, not three times, when Settings › Anki & mining opens and before *Add sound*.
-- **Speed:** Generate takes a little longer than in 3.0.20 (20,000 files: 64.8 s instead of 62.5 s;
-  2,000 files: 11.4 s instead of 11.0 s): it offers more sentence lines, from the new set phrases.
+- **Speed:** Generate takes a little longer than in 3.0.20 (20,000 files: 63.0 s instead of 60.7 s;
+  2,000 files: 11.1 s instead of 11.0 s): it offers more sentence lines, from the new set phrases.
 
 ## Before | Now
 
@@ -68,7 +68,7 @@ Connect gives the episodes it already mined their new words, and ⇄ works on ev
 
 **On 3.0.0 to 3.0.20?** Surasura offers 3.0.21 by itself: press **Update now**. It updates in place; your library,
 words and settings stay as they are. Your library is read again once: the first Generate takes longer, once
-(about 1 min 26 s instead of 11 s on 2,000 files).
+(about 1 min 25 s instead of 11 s on 2,000 files).
 
 **Piyo's helper running from 3.0.7 or earlier** still holds this one update: the update window asks you to **Stop it**
 once. From 3.0.8 on, it steps aside by itself.
@@ -172,8 +172,8 @@ Stop using 2.5 once 3.0 runs (the two could write the same files). Everything ne
   re-read on a move.
 - Settings › Anki & mining builds sooner when you go straight to it.
 
-**Timed side by side with 3.0.20:** a warm Generate on 2,000 files 11.0 → 11.4 s, on 20,000 files 62.5 → 64.8 s
-(10 runs each in two bookings; 3.0.19 read 11.7 s and 64.2 s beside them); the window after an update 4.0 → 1.2 s.
+**Timed side by side with 3.0.20:** a warm Generate on 2,000 files 11.0 → 11.1 s, on 20,000 files 60.7 → 63.0 s
+(5 runs each in one booking; 3.0.19 read 11.3 s and 61.1 s beside them); the window after an update 4.0 → 1.2 s.
 
 </details>
 

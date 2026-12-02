@@ -661,3 +661,99 @@ def test_the_helpers_run_heals_them(language, monkeypatch):
     assert [_work(store, i) for i in items] == [title]
     assert store.meta().get(ls.HATO_VIDEO_JOINED)
     store.close()
+
+
+# --- HATO-JOIN (3.0.22; a Send report of 2026-11-30): hato names its series folder by the long title or another
+# spelling of the season, the learner's folder by the short one — two rows of one show that never joined by themselves
+SEASON_SPELLINGS = {"ja": ("{} S2", "{} Season 2"), "zh": ("{} S2", "{} 第二季")}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_series_folder_saying_season_2_joins_the_learners_show_saying_s2(language, order):
+    """The learner's `Library/<show> S2` and hato's `Hato/<show> Season 2/` (a Chinese title's `第二季`), its record
+    naming `<show> Season 2` with an id no title holds yet: one show, one season — hato's episodes join his title in
+    either order, and the id lands on it. Why: the same-show key read `S2` and `Season 2` as two names, so the
+    season's later episodes stood as a row of their own beside his."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    base = names(language)[94]
+    mine, hatos = (s.format(base) for s in SEASON_SPELLINGS[language])
+    title = _show(store, data_dir, mine)
+    items = [_hand_over(store, data_dir, order, hatos, hatos, e, language) for e in (5, 6)]
+    assert [_work(store, i) for i in items] == [title, title]
+    assert _titles(store)[title][0] == mine, "his name stays"
+    assert store.conn.execute("SELECT anilist_id FROM works WHERE id = ?", (title,)).fetchone()[0] == ANILIST
+    assert _no_hato_titles(store) == []
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_another_season_said_at_the_end_never_joins(language):
+    """`<show> Season 3` from hato beside the learner's `<show> S2`: another season, another title (the season's
+    number stays in the key)."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    base = names(language)[94]
+    title = _show(store, data_dir, f"{base} S2")
+    item = _hand_over(store, data_dir, "handoff_first", f"{base} Season 3", f"{base} Season 3", 1, language)
+    assert _work(store, item) != title
+    store.close()
+
+
+def _covered(store, title, anilist=ANILIST):
+    """The title's cover as the covers' fetch lands one found by its name (`covers_online._search`): AniList's, its id
+    as the cover's ref — the title itself holds no id (only a record gives one)."""
+    assert store.set_cover(title, "anilist", ref=str(anilist), path=f"cache:anilist-{anilist}.jpg") is not None
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_drop_whose_id_is_the_anilist_cover_of_the_learners_show_joins_it(language, order):
+    """The learner's `Library/<short name>` got its AniList cover by its name (the id kept only as the cover's ref);
+    hato's series folder and record use the long title and carry that id. No title holds the id and no name matches,
+    so the episodes stood apart: the one title whose AniList cover is the record's id is its show — in either order —
+    and the id lands on it (the next episode follows the id)."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    w = names(language)
+    short, long_ = w[95], w[96]
+    title = _show(store, data_dir, short)
+    _covered(store, title)
+    items = [_hand_over(store, data_dir, order, long_, long_, e, language) for e in (5, 6)]
+    assert [_work(store, i) for i in items] == [title, title]
+    assert store.conn.execute("SELECT anilist_id FROM works WHERE id = ?", (title,)).fetchone()[0] == ANILIST
+    assert _no_hato_titles(store) == []
+    assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_anilist_cover_decides_only_when_one_id_less_title_has_it(language):
+    """Two titles with that AniList cover (two of his folders found the same show), one holding another id, or a
+    cover the learner picked himself (a picture, not the fetch's sure answer by name): the cover says nothing sure —
+    hato's episode is a title of its own, as before."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    w = names(language)
+    a, b, c, long_ = w[95], w[97], w[98], w[96]
+    first, second = _show(store, data_dir, a), _show(store, data_dir, b)
+    _covered(store, first)
+    _covered(store, second)
+    item = _hand_over(store, data_dir, "handoff_first", long_, long_, 1, language)
+    assert _work(store, item) not in (first, second), "two: none"
+    other = _show(store, data_dir, c)
+    with store._writing():
+        store.conn.execute("UPDATE works SET anilist_id = 999001 WHERE id = ?", (other,))
+    _covered(store, other, anilist=ANILIST + 1)
+    item = _hand_over(store, data_dir, "handoff_first", f"{long_} 2", f"{long_} 2", 1, language,
+                      anilist=ANILIST + 1)
+    assert _work(store, item) != other, "a title holding another id: never by its cover"
+    picked = _show(store, data_dir, w[99])
+    assert store.set_cover(picked, "anilist", ref=str(ANILIST + 2), path=f"cache:anilist-{ANILIST + 2}.jpg",
+                           locked=True) is not None
+    item = _hand_over(store, data_dir, "handoff_first", f"{long_} 3", f"{long_} 3", 1, language,
+                      anilist=ANILIST + 2)
+    assert _work(store, item) != picked, "his own pick: never by its cover"
+    store.close()

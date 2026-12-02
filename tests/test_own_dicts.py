@@ -124,3 +124,201 @@ def test_the_learner_s_kanjium_copy_is_read_as_it_is(home):
     table = own_dicts.kanjium(home)
     assert table["一生懸命"] == {"いっしょうけんめい": "5"} and table["遠く"]["とおく"] == "(副)0,(名)3"
     assert own_dicts.kanjium(os.path.join(home, "none")) == {}
+
+
+# --- the page's memo on disk (JOURNEY-SPEED, 3.0.22) ------------------------------------------------------------- #
+# A render is a process of its own, so `_MEMO` never answers it: at 20,000 files the journey asked every dictionary for
+# every word at every redraw (1,775 queries, 0.14 s) and scanned the whole Kanjium copy (0.04 s). `Memo` keeps the
+# page's answers in the local data folder; a warm render must be the cold one, byte for byte.
+
+PAGE = [("冒険", "ボウケン"), ("峠", "トウゲ"), ("未知語", "ミチゴ")]    # the first's, the second's only, nobody's
+
+
+def _never(*_a, **_k):
+    raise AssertionError("a warm render asked a dictionary again")
+
+
+def test_a_saved_memo_answers_the_next_render_without_asking_a_dictionary(home, tmp_path, monkeypatch):
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "local" / "journey" / "own-ja.json")
+    plain = own_dicts.lookup(PAGE, root=home)
+    own_dicts._MEMO.clear()
+    cold_memo = own_dicts.Memo(path)
+    cold = own_dicts.lookup(PAGE, root=home, memo=cold_memo)
+    cold_memo.save()
+    assert cold == plain and cold[("峠", "トウゲ")] == ("JMdict", "mountain pass") and len(cold) == 2
+    own_dicts._MEMO.clear()                                   # the next render: a new process
+    monkeypatch.setattr(own_dicts, "_entry", _never)
+    monkeypatch.setattr(own_dicts, "_open", _never)
+    warm = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
+    assert warm == plain and list(warm) == list(plain)        # the same answers, in the same order
+
+
+def test_a_changed_dictionary_or_chain_order_is_never_answered_from_the_memo(home, tmp_path):
+    path = str(tmp_path / "own-ja.json")
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    memo = own_dicts.Memo(path)
+    own_dicts.lookup(PAGE, root=home, memo=memo)
+    memo.save()
+    own_dicts._MEMO.clear()
+    _chain(home, ("jmdict-english", True), ("daijirin", True))          # the learner put English first
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("冒険", "ボウケン")] == ("JMdict", "adventure")
+    memo.save()
+    own_dicts._MEMO.clear()
+    db = os.path.join(home, "dicts", "jmdict-english", "index.sqlite")
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE entries SET content = '<li>(mountain) pass; ridge</li>' WHERE term = '峠'")
+    conn.commit()
+    conn.close()
+    os.utime(db, ns=(1, 1))                                             # re-indexed by Anki Miner
+    found = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
+    assert found[("峠", "トウゲ")] == ("JMdict", "(mountain) pass; ridge")
+
+
+def test_a_word_met_with_a_failed_read_is_never_kept_for_the_next_render(home, tmp_path, monkeypatch):
+    # A dictionary locked mid-index is no hit for this page, quietly; never "no hit" for every page after it
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    real = own_dicts._entry
+
+    def locked(conn, word, reading):
+        if word == "冒険" and own_dicts._title(conn, "") == "大辞林":      # the first dictionary only
+            raise sqlite3.OperationalError("database is locked")
+        return real(conn, word, reading)
+    monkeypatch.setattr(own_dicts, "_entry", locked)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("冒険", "ボウケン")] == ("JMdict", "adventure")
+    memo.save()
+    monkeypatch.setattr(own_dicts, "_entry", real)
+    own_dicts._MEMO.clear()
+    found = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
+    assert found[("冒険", "ボウケン")][0] == "大辞林" and found[("峠", "トウゲ")] == ("JMdict", "mountain pass")
+
+
+@pytest.mark.parametrize("held", ['{"v": 1, "d_key": ', '{"v": 1, "d_key": "x", "d": []}', "[]", "",
+                                  '{"v": 99, "d_key": "x", "d": {}}'])
+def test_a_damaged_memo_or_another_format_is_no_memo(home, tmp_path, held):
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(held)
+    plain = own_dicts.lookup(PAGE, root=home)
+    own_dicts._MEMO.clear()
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo) == plain
+    memo.save()
+    assert json.load(open(path, encoding="utf-8"))["v"] == own_dicts.FORMAT
+
+
+def test_a_damaged_answer_is_looked_up_again(home, tmp_path):
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    memo = own_dicts.Memo(path)
+    plain = own_dicts.lookup(PAGE, root=home, memo=memo)
+    memo.save()
+    data = json.load(open(path, encoding="utf-8"))
+    data["d"]["冒険\tボウケン"] = ["only a title"]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    own_dicts._MEMO.clear()
+    again = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=again) == plain
+    again.save()                                              # and mended, so the next render needn't ask again
+    assert json.load(open(path, encoding="utf-8"))["d"]["冒険	ボウケン"] == list(plain[("冒険", "ボウケン")])
+
+
+def test_the_memo_is_pruned_to_the_page_and_keeps_a_half_the_page_never_asked(home, tmp_path):
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    folder = os.path.join(home, "pitch", "kanjium-pitch")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "source.txt"), "w", encoding="utf-8") as f:
+        f.write("冒険\tぼうけん\t0\n")
+    path = str(tmp_path / "own-ja.json")
+    memo = own_dicts.Memo(path)
+    own_dicts.lookup(PAGE, root=home, memo=memo)
+    own_dicts.kanjium(home, words={"冒険", "峠"}, memo=memo)
+    memo.save()
+    held = json.load(open(path, encoding="utf-8"))
+    assert len(held["d"]) == 3 and held["d"]["未知語\tミチゴ"] is None          # a miss is kept: most words are
+    assert held["k"] == {"冒険": {"ぼうけん": "0"}, "峠": None}
+    fewer = own_dicts.Memo(path)                              # a page of one word, with Meanings at English
+    own_dicts.kanjium(home, words={"峠"}, memo=fewer)
+    fewer.save()
+    held = json.load(open(path, encoding="utf-8"))
+    assert held["k"] == {"峠": None} and len(held["d"]) == 3   # the dictionaries' half, never asked, kept whole
+
+
+def test_a_saved_memo_answers_the_kanjium_copy_without_opening_it_and_a_new_copy_is_read(home, tmp_path, monkeypatch):
+    folder = os.path.join(home, "pitch", "kanjium-pitch")
+    os.makedirs(folder)
+    copy = os.path.join(folder, "source.txt")
+    with open(copy, "w", encoding="utf-8", newline="\r\n") as f:
+        f.write("一生懸命\tいっしょうけんめい\t5\n遠く\tとおく\t(副)0,(名)3\n遠く\tえんく\t1\n")
+    path = str(tmp_path / "own-ja.json")
+    words = {"遠く", "一生懸命", "未知語"}
+    plain = own_dicts.kanjium(home, words=words)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.kanjium(home, words=words, memo=memo) == plain
+    memo.save()
+
+    def never(path, *a, **k):
+        assert not str(path).endswith("source.txt"), "a warm render scanned the copy again"
+        return open(path, *a, **k)
+    monkeypatch.setattr(own_dicts, "open", never, raising=False)
+    warm = own_dicts.kanjium(home, words=words, memo=own_dicts.Memo(path))
+    assert warm == plain and list(warm["遠く"]) == ["とおく", "えんく"]         # the copy's order: the card's first
+    monkeypatch.delattr(own_dicts, "open")
+    with open(copy, "a", encoding="utf-8") as f:
+        f.write("未知語\tみちご\t2\n")                           # Anki Miner downloaded a newer copy
+    assert own_dicts.kanjium(home, words=words, memo=own_dicts.Memo(path))["未知語"] == {"みちご": "2"}
+
+
+def test_the_memo_lives_in_the_local_data_folder_never_in_results():
+    path = own_dicts.memo_path("zh")
+    local = os.path.join(os.environ["SURASURA_TEST_ROOT"], "local")
+    assert path == os.path.join(local, "journey", "own-zh.json")
+
+
+def test_an_unwritable_memo_never_fails_the_page(home, tmp_path):
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    blocker = tmp_path / "journey"
+    blocker.write_text("a file where the folder goes", encoding="utf-8")
+    memo = own_dicts.Memo(str(blocker / "own-ja.json"))
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("峠", "トウゲ")] == ("JMdict", "mountain pass")
+    memo.save()                                               # quietly nothing
+    assert blocker.read_text(encoding="utf-8") == "a file where the folder goes"
+    assert not [n for n in os.listdir(tmp_path) if n.endswith(".tmp")]
+
+
+def test_a_title_that_could_not_be_read_is_shown_but_never_kept(home, tmp_path, monkeypatch):
+    # The definition read, then the dictionary's name failed (a lock between the two queries): the page shows the
+    # dictionary's id this once; the next render reads the name again, never the id from the memo
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    real = own_dicts._title
+
+    def locked(conn, dict_id, strict=False):
+        if strict:
+            raise sqlite3.OperationalError("database is locked")
+        return real(conn, dict_id, strict)
+    monkeypatch.setattr(own_dicts, "_title", locked)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("峠", "トウゲ")] == ("jmdict-english", "mountain pass")
+    memo.save()
+    monkeypatch.setattr(own_dicts, "_title", real)
+    own_dicts._MEMO.clear()
+    assert own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))[("峠", "トウゲ")] == ("JMdict", "mountain pass")
+
+
+def test_a_release_that_keeps_more_of_a_definition_never_serves_the_shorter_one(home, tmp_path, monkeypatch):
+    _chain(home, ("daijirin", True))
+    path = str(tmp_path / "own-ja.json")
+    monkeypatch.setattr(own_dicts, "TEXT_MAX", 5)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("冒険", "ボウケン")][1] == "危険を冒し…"
+    memo.save()
+    monkeypatch.setattr(own_dicts, "TEXT_MAX", 1200)
+    own_dicts._MEMO.clear()
+    found = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
+    assert found[("冒険", "ボウケン")][1] == "危険を冒して行うこと。\n成功の確かでないことをあえてすること。"

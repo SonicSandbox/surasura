@@ -84,8 +84,9 @@ SETTINGS_DEFAULTS = {
     # --- WP-N: the report's own markers ✦ star / ⚖ lopsided / 📖 reading ------------------------ #
     # Also add `Surasura::☆` / `::⚖` / `::文` beside the plain tag, hierarchical under the
     # `junban_tag` parent so everything junban did is one collapsible branch in Anki's browser.
-    # Glyphs, by the user's choice (see touchup.MARKER_TAG_LEAF).
-    "junban_tag_markers": False,
+    # Glyphs, by the user's choice (see touchup.MARKER_TAG_LEAF). ON by default since 3.0.22 (MARKERS-ON, Sonic
+    # 2026-12-01): every re-order keeps each listed card's marks true, under `Surasura` when `junban_tag` is "".
+    "junban_tag_markers": True,
     # Empty means everything; otherwise a subset of ["star", "lopsided", "reading"], and only words
     # carrying one of them are matched at all. A word that fails it is simply UNMATCHED, which
     # already means "keeps its existing relative order, at the back" — no new ordering concept, and
@@ -114,7 +115,7 @@ SETTINGS_DEFAULTS = {
     "junban_later_tag": False,
     "junban_later_flag": False,
     "junban_later_suspend": False,
-    # The show each card the list places is for, as a label (`Surasura::for::<show>`, `show_tags.py`; laptop round 8
+    # The show each card the list places is for, as a label (`Surasura::up-next::<show>`, `show_tags.py`; laptop round 8
     # #50, LF4-3): on, written where it changed by every re-order that writes more than positions. Not in Settings:
     # positions only (`auto._POSITIONS_ONLY`) turns it off for that run.
     "junban_show_tags": True,

@@ -260,7 +260,7 @@ def test_steps_tell_a_card_anki_refused_from_a_crash(monkeypatch, tmp_path, run,
     steps = runner.Steps({"connect_enabled": True})
     monkeypatch.setattr(steps, "_anki_miner_held", lambda lang: {})
     monkeypatch.setattr(steps, "run_dir", lambda job: str(tmp_path))
-    monkeypatch.setattr(steps, "show", lambda lang, job: None)
+    monkeypatch.setattr(steps, "source", lambda lang, job: None)
     got = steps._mine_one("ja", {"id": 1, "item_id": 1, "tag": "t-1"}, {"video": "v", "subtitle": "s"}, words, 1)
     assert got["anki_said"] == said
     assert got["doubt"] is (not run["ok"] or bool(error))

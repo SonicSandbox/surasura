@@ -81,6 +81,7 @@ MARK = "（前の文）"               # before a kept translation of the old li
 CHANGED = "This card changed since the swap: nothing was undone."
 HAND_EDITED = "its sentence was changed by hand: a new card instead"     # decision 5 (the row's why, said once)
 NOT_CONNECTS = "Surasura didn't make that card: a new card instead"     # decision 6
+WORD_EDITED = "its word was changed by hand: a new card for the word, that card left as it is"   # CONNECT-KEYS
 NO_RENDER = "Update Anki Miner to keep the same card: a new card instead"      # decision 12
 # AM-FIX 2 (the lead's ruling 2, 2026-11-23): an old card of Connect's note type with an Anki Miner without `render`
 # (3.5-3.10): its `mine` refuses the card as the old card's duplicate, so the swap waits on this, said once (`runner`)
@@ -674,6 +675,10 @@ def _due(row, count, generated=None):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    word = sentences.list_word(language, row["word"])
+    if word != row["word"]:                 # the card's spelling (Anki's ⇄ carries it: 投げつける) is the list's word
+        _set(ledger, row["id"], word=word)  # (投げ付ける): the line, the job, its pick and `_finish` all ask by it
+        row = dict(row, word=word)
     why = (state_of or states(language))(row["word"], row.get("reading") or "")
     if why:
         _set(ledger, row["id"], state=DROPPED, why=why)
@@ -710,12 +715,13 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     kind, kind_why = _kind_of(ledger, row, anki)
     if kind is None:
         return                              # the old card can't be read now: the next look decides
+    turned = _as_add_now(row) if kind_why == WORD_EDITED else {}
     with ledger.transaction():              # the job and its swap together: a job of kind swap never without its record
         job_id = ledger.queue_swap(language, item_id, row["word"], row.get("reading") or "", row["at"],
                                    store_id=store_id)
         if job_id is not None:
             _update(ledger.conn, row["id"], state=QUEUED, why=None, item_id=item_id, line=text, job_id=job_id,
-                    avoid=json.dumps(avoid, ensure_ascii=False), kind=kind, kind_why=kind_why)
+                    avoid=json.dumps(avoid, ensure_ascii=False), kind=kind, kind_why=kind_why, **turned)
     if job_id is None:
         return                              # the episode has an open job: tried again after it
     out["queued"] += 1
@@ -766,12 +772,48 @@ def _kind_of(ledger, row, anki, settings=None):
         return None, None
     if info is None:
         return NEW_CARD, None               # deleted since the flag: nothing to rewrite
+    if _another_word(ledger, row, info, settings):
+        return NEW_CARD, WORD_EDITED        # edited to another word in Anki: never written over (nor taken: `_start`)
     now = _sentence_of(info)
     if now is None:
         return NEW_CARD, None               # a note type with no sentence field: not one Swap rewrites
     if not sentences.same_line(now, made):
         return NEW_CARD, HAND_EDITED
     return IN_PLACE, None
+
+
+def _another_word(ledger, row, info, settings=None):
+    """Is the swap's old card (`info`, notesInfo's note: the caller's own read, no Anki call here) now another word —
+    its Word edited by the learner in Anki since the card was made (棘 → 毒棘)? Its word now as the known sync reads
+    it (`tidy.card_word_of`) against the swap's word and every word Connect made the note for, through the one same-word
+    rule (`deleted._same_word`: the spelling its line wrote, a kana fold, the made word's reading, `anki_match.card_key`
+    — 投げつける is still 投げ付ける). A word that can't be read, or a card that can't be judged, is no other word: as
+    before (never raises: a look that can't judge goes on as it did)."""
+    language, word = row.get("language"), row.get("word")
+    if not language or not word:
+        return False
+    try:
+        from app import settings_manager
+        from app.connect import deleted
+        if settings is None:
+            settings = settings_manager.load_settings()
+        now = tidy.card_word_of(settings, language)(info)
+        if not now:
+            return False
+        made = ledger.conn.execute("SELECT word, orth, reading FROM outcomes WHERE note_id = ? AND outcome = 'made' "
+                                   "AND word IS NOT NULL", (int(info["noteId"]),)).fetchall()
+        return not any(now == w or deleted._same_word(now, w, orth, reading, language)
+                       for w, orth, reading in [(word, None, row.get("reading"))] + made if w)
+    except Exception:
+        log.info("Swap: the old card's word couldn't be judged", exc_info=True)
+        return False
+
+
+def _as_add_now(row):
+    """A swap whose old card is another word now (`_another_word`) -> the record's values that make it what the learner
+    would have pressed had the door known: a journey ⇄ is *Add now* for the word (no old card: never suspended or
+    tagged, and Junban puts its card first, `asked_first`); the loop's flag stays that card's (the learner flagged it)."""
+    return {"by": BY_ADD_NOW, "old_note": None, "old_card": None} if row.get("by") == BY_JOURNEY else {}
 
 
 def in_place_row(ledger, job_id):
@@ -970,6 +1012,8 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     info = next((n for n in writer.notes([note]) or () if isinstance(n, dict) and n.get("noteId")), None)
     if info is None:
         return NEW_CARD, None
+    if _another_word(ledger, row, info):
+        return NEW_CARD, WORD_EDITED
     made = [r[0] for r in ledger.conn.execute("SELECT sentence FROM outcomes WHERE note_id = ? AND outcome = 'made' "
                                               "AND sentence IS NOT NULL", (note,)) if r[0]]
     if not sentences.same_line(_sentence_of(info) or "", made):
@@ -1063,9 +1107,17 @@ def _tag_waiting(ledger, language, anki, flag=None):
             rows = _rows(ledger, *where)    # again under the lock: an Undo that held it may have undone one
             notes = sorted({int(r["old_note"]) for r in rows if r.get("old_note")})
             infos = [n for n in anki.notes(notes) if isinstance(n, dict) and n.get("noteId")] if notes else []
-            have = {int(n["noteId"]) for n in infos}
-            back_flag = None
+            info_of = {int(n["noteId"]): n for n in infos}
+            have = set(info_of)
+            back_flag, turned = None, set()
             for r in rows:
+                if r.get("by") == BY_JOURNEY and r.get("kind") != IN_PLACE and r.get("took") is None and r.get(
+                        "old_note") and int(r["old_note"]) in have and _another_word(ledger, r,
+                                                                                    info_of[int(r["old_note"])]):
+                    turned.add(int(r["old_note"]))      # edited to another word since its start: never taken
+                    # (one an earlier look took — `took` — stands: its Undo puts it back)
+                    _set(ledger, r["id"], kind_why=WORD_EDITED, **_as_add_now(r))
+                    continue
                 if r.get("kind") == IN_PLACE:
                     if r.get("by") == BY_SWAP and r.get("old_note") and int(r["old_note"]) in have:
                         if back_flag is None:
@@ -1074,7 +1126,7 @@ def _tag_waiting(ledger, language, anki, flag=None):
                     continue
                 if r.get("by") == BY_JOURNEY and JOURNEY_TAKES_OLD:
                     _take_old(anki, ledger, r, infos)
-            have -= {int(r["old_note"]) for r in rows if r.get("kind") == IN_PLACE and r.get("old_note")}
+            have -= {int(r["old_note"]) for r in rows if r.get("kind") == IN_PLACE and r.get("old_note")} | turned
             if have:
                 anki.add_tags(sorted(have), SWAP_TAG)
     except Exception:
@@ -1137,12 +1189,13 @@ class AnkiSwap(tidy.AnkiConnectTidy):
         anki_connect.invoke("unsuspend", self.url, cards=list(card_ids))
 
     def set_flag(self, card_ids, flag):
+        """Every card's flag through the app's one flag writer (Junban's `ankiconnect.set_flags`: one `multi` per 150
+        cards, each card's answer judged); a card Anki didn't take raises, so the Undo is tried again."""
         from app import anki_connect
-        for card in card_ids:
-            got = anki_connect.invoke("setSpecificValueOfCard", self.url, card=int(card), keys=["flags"],
-                                      newValues=[int(flag)])
-            if got != [True]:
-                raise anki_connect.AnkiError(f"Anki didn't change the card's flag ({got!r})")
+        from modules.junban import ankiconnect
+        failures = ankiconnect.set_flags(self.url, [(card, flag) for card in card_ids])[1]
+        if failures:
+            raise anki_connect.AnkiError(f"Anki didn't change the card's flag for {len(failures)}: {failures[0][1]}")
 
 
 # --------------------------------------------------------------------------- #

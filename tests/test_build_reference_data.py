@@ -271,8 +271,9 @@ def test_a_part_the_compounds_reading_doesnt_say_is_marked_unsaid(brd, tmp_path,
              "花嫁修業": ["花嫁修業", "ハナヨメシュウギョウ", "N", 0, [["花嫁", "ハナヨメ", 1], ["修業", "シュギョウ", 0]]]}
     assert brd.said_parts(table) == 1
     assert [p[2] for p in table["毒棘"][4]] == [1, brd.UNSAID] and [p[2] for p in table["花嫁修業"][4]] == [1, 0]
-    # without JMdict's file nothing is marked
-    monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "missing.gz"))
+    # without JMdict's file nothing is marked (a path inside the repo: the step names it from there, and a temp folder
+    # can sit on another drive)
+    monkeypatch.setattr(brd, "JMDICT", os.path.join(brd.ROOT, "missing-jmdict.gz"))
     assert brd.said_parts(table) == 0
 
 

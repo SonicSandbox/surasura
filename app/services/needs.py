@@ -383,8 +383,8 @@ STRINGS = {
     "swapped_why_hand": "You'd changed its sentence by hand, so it got a new card.",                 # decision 5
     "swapped_why_not_ours": "Surasura didn't make its card, so it got a new card.",                  # decision 6
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
-    # CONNECT-KEYS (PROVISIONAL): the card you pressed on had been changed to another word in Anki — left as it was
-    "swapped_why_word": "You'd changed its old card to another word in Anki, so that card stays as it is.",
+    # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
+    "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
     "swap_waits_title": "No other sentence for 「{word}」 yet.",
     "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
     "swap_waits_say": ("Your library says these words in one sentence only, the one on their card. Their new card is "

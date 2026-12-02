@@ -713,12 +713,12 @@ def _another_word(ledger, row, info, settings=None):
     rule (`deleted._same_word`: the spelling its line wrote, a kana fold, the made word's reading, `anki_match.card_key`
     — 投げつける is still 投げ付ける). A word that can't be read, or a card that can't be judged, is no other word: as
     before (never raises: a look that can't judge goes on as it did)."""
-    from app import settings_manager
-    from app.connect import deleted
     language, word = row.get("language"), row.get("word")
     if not language or not word:
         return False
     try:
+        from app import settings_manager
+        from app.connect import deleted
         if settings is None:
             settings = settings_manager.load_settings()
         now = tidy.card_word_of(settings, language)(info)
@@ -1031,13 +1031,15 @@ def _tag_waiting(ledger, language, anki, flag=None):
             rows = _rows(ledger, *where)    # again under the lock: an Undo that held it may have undone one
             notes = sorted({int(r["old_note"]) for r in rows if r.get("old_note")})
             infos = [n for n in anki.notes(notes) if isinstance(n, dict) and n.get("noteId")] if notes else []
-            have = {int(n["noteId"]) for n in infos}
+            info_of = {int(n["noteId"]): n for n in infos}
+            have = set(info_of)
             back_flag, turned = None, set()
             for r in rows:
-                if r.get("by") == BY_JOURNEY and r.get("kind") != IN_PLACE and r.get("old_note") and int(
-                        r["old_note"]) in have and _another_word(ledger, r, next(
-                            n for n in infos if int(n["noteId"]) == int(r["old_note"]))):
+                if r.get("by") == BY_JOURNEY and r.get("kind") != IN_PLACE and r.get("took") is None and r.get(
+                        "old_note") and int(r["old_note"]) in have and _another_word(ledger, r,
+                                                                                    info_of[int(r["old_note"])]):
                     turned.add(int(r["old_note"]))      # edited to another word since its start: never taken
+                    # (one an earlier look took — `took` — stands: its Undo puts it back)
                     _set(ledger, r["id"], kind_why=WORD_EDITED, **_as_add_now(r))
                     continue
                 if r.get("kind") == IN_PLACE:

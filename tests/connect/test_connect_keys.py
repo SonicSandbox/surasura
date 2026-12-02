@@ -343,6 +343,38 @@ def test_a_word_edit_between_the_start_and_the_write_is_never_written_over(ledge
     assert not [e for e in anki.log if e[0] == "update"]
 
 
+
+def test_a_journey_swap_whose_card_a_look_already_took_stands_though_the_card_is_edited_after(ledger, monkeypatch):
+    # why: a look took the old card out of reviews (`took` recorded) but its tag write failed; the learner edits the
+    # card before the next look — turned into Add now, the record would lose what was taken and the card would stay
+    # suspended for good. The swap stands as it was, so its Undo still puts the card back
+    _in_place(monkeypatch, False)
+    word, _old, other = CASES["ja"]
+    anki = _full_card(EditAnki(), "ja")
+    anki.cards_[9000].update(queue=2, type=2, flags=0)
+    _made_by_connect(ledger, "ja")
+    got = swap.make_card("ja", word, old_note=900, old_card=9000, by=swap.BY_JOURNEY, ledger=ledger, wake=False,
+                         state_of=lambda w, r: None)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (7, other))
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    _job_made(ledger, _row(ledger, got["id"]), 950)
+    busy, add_tags = [True], anki.add_tags
+
+    def tag(ids, name):
+        if busy[0]:
+            raise OSError("Anki is busy")
+        return add_tags(ids, name)
+    anki.add_tags = tag
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    row = _row(ledger, got["id"])
+    assert (row["tagged"], json.loads(row["took"]), anki.cards_[9000]["queue"]) == (0, [9000], -1)
+    anki.notes_[900]["fields"]["Word"]["value"] = EDITED["ja"]
+    busy[0] = False
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    row = _row(ledger, got["id"])
+    assert (row["by"], row["old_note"], row["tagged"], row["kind_why"]) == (swap.BY_JOURNEY, 900, 1, None)
+
+
 @pytest.mark.parametrize("lang, word_now", [("ja", "借りる<br>かりる"), ("ja", "<b>借りる</b>"), ("zh", "我们")],
                          ids=["ja-reading", "ja-markup", "zh-same"])
 def test_a_card_still_its_word_is_swapped_in_place_as_before(ledger, lang, word_now, monkeypatch):

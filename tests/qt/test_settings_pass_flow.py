@@ -40,8 +40,13 @@ def open_more(page):
 
 
 def saved():
-    with open(settings_manager.get_settings_path(), encoding="utf-8") as f:
-        return json.load(f)
+    """settings.json as written, or None while it can't be read: on Windows a file `os.replace` just named can still
+    refuse an open (PermissionError) while the rename's own handle closes (FLAKES 2026-11-05 #7), so callers wait on it."""
+    try:
+        with open(settings_manager.get_settings_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def test_a_learner_finds_the_moved_rows_by_their_words_picks_fast_by_keyboard_and_a_new_window_shows_it(world):
@@ -69,8 +74,10 @@ def test_a_learner_finds_the_moved_rows_by_their_words_picks_fast_by_keyboard_an
     QTest.keyClick(choice, Qt.Key.Key_Right)
     QTest.keyClick(choice, Qt.Key.Key_Space)
     assert choice.value() == "fast"
-    assert wait_until(lambda: saved().get("connect_card_pace") == "fast", 10), "the pick reaches settings.json"
-    assert saved().get("connect_clip_cuts") == 3, "the old key is left as it was: only the new one written"
+    assert wait_until(lambda: (saved() or {}).get("connect_card_pace") == "fast", 10), "the pick reaches settings.json"
+    on_disk = []
+    assert wait_until(lambda: on_disk.append(saved()) or on_disk[-1] is not None, 5)
+    assert on_disk[-1].get("connect_clip_cuts") == 3, "the old key is left as it was: only the new one written"
 
     _seed2, win2, _w2 = world()
     page2 = open_settings(win2)

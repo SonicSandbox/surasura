@@ -929,6 +929,7 @@ REMAKE_WIDE_TIP = "Never-studied flagged or asked-for cards go too. Known and st
 REMAKE_ASK_NONE = "Nothing goes yet: tick what to delete and make again"
 REMAKE_GOES = "Goes"
 REMAKE_STAYS = "Stays"
+REMAKE_ROW_COUNT = "{n:,}"                    # a row's count (1,234)
 REMAKE_ROW_MADE = "Made by Surasura, never studied"
 REMAKE_ROW_BEFORE = "From before Surasura"
 REMAKE_ROW_FLAG = "{colour} flag · {means}"

@@ -172,7 +172,7 @@ class RemakeSheet(QObject):
         """Every row's count and Goes / Stays, the title and Yes, for the ticks as they are."""
         for r in rows(self.plan, self.before, self.wide):
             _label, count, state = self.cells[r["key"]]
-            count.setText(f"{r['n']:,}")
+            count.setText(S.REMAKE_ROW_COUNT.format(n=r["n"]))
             state.setText(S.REMAKE_GOES if r["goes"] else S.REMAKE_STAYS)
             name = "confirmhead" if r["goes"] else "confirmline"   # what goes reads first (ink, heavier)
             if state.objectName() != name:

@@ -1110,17 +1110,22 @@ def test_cards_for_every_new_word_is_one_switch_under_more_options_and_the_study
     assert "study_order" in _shown({}, "ja") and "connect_mine_words" not in catalog.ROW
 
 
-def test_more_video_folders_is_an_extra_under_more_options_that_says_the_library_is_always_searched():
+def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_is_for():
     """DIAGNOSIS 5: *Where videos are looked for* asked for folders the library's own already are; it is an extra now,
-    for videos kept elsewhere — under Anki & mining's *More options*, with Connect on."""
+    for videos kept elsewhere — under Anki & mining's *More options*, with Connect on. SETTINGS-PASS: *More video
+    folders* read as the journey's search; named for what it holds, its ? says only card clips and pictures read it."""
     row = catalog.ROW["connect_video_folders"]
-    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "More video folders")
-    assert "searched already" in row.help and "Add others only if needed" in row.help    # (EZ-12's shorter line)
+    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "Videos kept elsewhere")
+    assert "sound and pictures" in row.help and "searched already" in row.help
+    assert len(row.tip.split()) <= 12
     assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" not in _shown({}, "ja")
 
 
 @pytest.mark.parametrize("query, row_id", [("where videos", "connect_video_folders"),
                                            ("more video", "connect_video_folders"),
+                                           ("video folders", "connect_video_folders"),     # SETTINGS-PASS's rename
+                                           ("clips", "connect_card_pace"),                 # SETTINGS-PASS's fold
+                                           ("low priority", "connect_card_pace"),
                                            ("suspended", "known_from_anki"),
                                            ("count as known", "known_from_anki"),
                                            ("i+1", "connect_every_word"),
@@ -1128,6 +1133,34 @@ def test_more_video_folders_is_an_extra_under_more_options_that_says_the_library
                                            ("leverage", "study_order"), ("junban order", "study_order")])
 def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query, row_id):
     assert row_id in catalog.find(query, CONNECT_ON, "ja", EVERYTHING)
+
+
+# SETTINGS-PASS (3.0.22; the parts' names PROVISIONAL): Anki & mining in four parts, each row once
+ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
+                              "connect_sentence_dial")),
+              ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
+              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag")),
+              ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
+                                "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
+                                "connect_zh_word_audio", "unmined_words")),
+              ("in_anki", ("junban_order_all", "junban_own_tag")))
+
+
+def test_anki_and_minings_rows_stand_in_four_parts_each_under_one_header_then_more_options():
+    """SETTINGS-PASS: what you get (*Your cards*, then *Card sound*), your moves in Anki (*While you review*), when and
+    how much is mined (*How mining runs*), *Cards already in Anki*; the rest under More options, *While cards are made*
+    and *Trust my subtitles' timing* among them. Each part's header is drawn by its first row alone (the page draws a
+    row's group above it): a header on a second row of a part draws the name twice (Card sound's did three times)."""
+    rows = catalog.rows("anki")
+    main = [r for r in rows if not r.adv]
+    assert [r.id for r in main] == [row_id for _group, ids in ANKI_PARTS for row_id in ids]
+    for group, ids in ANKI_PARTS:
+        assert [catalog.ROW[row_id].group for row_id in ids] == [group] + [None] * (len(ids) - 1), group
+        assert S.GROUPS[group]
+    assert [S.GROUPS[g] for g, _ids in ANKI_PARTS[:4]] == ["Your cards", "Card sound", "While you review",
+                                                           "How mining runs"]
+    assert all(r.adv for r in rows[len(main):]), "every main row first, then More options"
+    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= {r.id for r in rows if r.adv}
 
 
 # Junban's switch as its module's default sets it: `enable_junban`'s default lives only in modules/junban

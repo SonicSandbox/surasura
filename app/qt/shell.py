@@ -3552,10 +3552,16 @@ class ShellWindow(QMainWindow):
         """Step ④'s press, *Pick your cards* — **the one entry point** the Essentials picker over Current fills
         (Mado-EZC, SPEC-r2 lane 3: §0.3's picker; its Done writes the `yours` moment through `path_moment`). Until
         it lands: Settings' *Level* — which words get cards since the mining model (Kantan-MO: *Words to make cards
-        from* retired) — revealed (the learner's save there ticks ④). The place is `path.YOURS_PRESS` (its row's press
-        in ✦ follows it: `path.has_press`)."""
+        from* retired) — revealed, and ④ ticks once it is shown (NEEDS-FIX, PROVISIONAL: keeping *Automatic* is a
+        pick too — a save there ticks it as well). The place is `path.YOURS_PRESS` (its row's press in ✦ follows it:
+        `path.has_press`)."""
         from app.services import path as path_service
-        return self.guide_show_me(path_service.YOURS_PRESS)
+        where = path_service.YOURS_PRESS
+        got = self.guide_show_me(where)
+        kind, _sep, name = where.partition("@")[0].partition(":")
+        if kind != "settings" or self.mount_settings().shows(name):
+            self.path_moment("yours")                   # (never for a row this learner's Settings doesn't show)
+        return got
 
     def path_show_me(self, where):
         """The Next card's *Show me*: only a look at where the same press lives, for next time — Up Next's part or a

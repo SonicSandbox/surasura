@@ -74,3 +74,32 @@ def test_reset_journey_puts_the_pages_rows_back_in_one_write_and_its_undo_puts_t
     assert store.calls == [({"theme": "Modern Light", "source_display": "filename", "journey_pitch": "hidden",
                              "journey_word_size": "l", "journey_keys": "dvorak", "journey_first_meeting": False},
                             None)]
+
+
+@pytest.mark.parametrize("press", ["dot", "reset"])
+def test_meanings_back_to_its_default_is_not_chosen_by_its_dot_and_by_reset_journey(qapp, tmp_path, monkeypatch, press):
+    """The lead, 2026-12-01 (rule 12): Meanings' default is "not chosen" (Yours, then English once Anki Miner's
+    dictionaries are found, else English). Its dot and Reset (Journey) clear the choice (None) — before, both saved
+    the value unchosen read that moment, so a learner's Meanings stayed put when the dictionaries came or went. The
+    Undo puts the learner's own choice back."""
+    from tests.test_journey_settings import _anki_miner_with_a_dictionary
+    root = str(tmp_path / "anki_miner")
+    monkeypatch.setenv("ANKI_MINER_HOME", root)
+    _anki_miner_with_a_dictionary(root)
+    page, store = make_page(dict(OLD, theme="Dark Flow", source_display="icon", journey_meanings="yours"), "ja")
+    view = page.rows["journey_meanings"]
+    assert view.dot.isVisibleTo(page)
+    if press == "dot":
+        view.dot.click()
+    else:
+        page.slabs["reading"].reset.click()
+    (changes, update), = store.calls
+    assert update is None and changes["journey_meanings"] is None
+    if press == "dot":
+        assert changes == {"journey_meanings": None}            # its own key, nothing else
+    store.land()
+    assert not view.dot.isVisibleTo(page)                     # unchosen reads Yours, then English: the default
+    if press == "reset":
+        store.calls.clear()
+        page.last_toast[1]()
+        assert store.calls[0][0]["journey_meanings"] == "yours"

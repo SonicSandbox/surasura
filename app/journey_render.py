@@ -72,6 +72,7 @@ HEAD_SETTINGS = {
     "theme": "theme",
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
+    "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")
@@ -236,6 +237,61 @@ def in_anki(row, keys, owners, language):
             if spelling in keys and owners.get(spelling) == owner:
                 return True
     return False
+
+
+def card_sentences(saved, language, script=None):
+    """{a waiting card's key: {its sentence, as Swap compares lines}} (#808): each new card's line as the known-words
+    sync kept it in the backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), normalised once
+    (`connect.sentences.norm_line`: markup, sound tags, punctuation out), under the card's own keys (its word and its
+    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys. One pass
+    over the cards; a sentence two cards share is kept once. `saved`: the backlog the render read once. {} with none."""
+    notes = saved.get("notes") if isinstance(saved, dict) else None
+    out = {}
+    if not isinstance(notes, dict):
+        return out
+    from app.connect.sentences import norm_line
+    to_script = None
+    if language == "zh" and script and script != "asis":
+        from app.zh_script import convert
+        to_script = lambda text: convert(text, script)  # noqa: E731
+    for entry in notes.values():
+        line = (entry.get("line") or entry.get("sentence")) if isinstance(entry, dict) else None
+        if not isinstance(line, str) or not line.strip():
+            continue
+        line = norm_line(to_script(line) if to_script else line)
+        if len(line) < 2:                       # no line Swap would match
+            continue
+        for key in entry.get("keys") or ():
+            if key:
+                out.setdefault(to_script(str(key)) if to_script else str(key), set()).add(line)
+    return out
+
+
+def card_line(row, lines, cards, language, owners=None):
+    """#808: the number of the row's line its waiting card holds (`cards`: `card_sentences`), the first of `lines`
+    ((text, …) in the page's order) that is the card's sentence by Swap's own rule (`connect.sentences.same_line`:
+    the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
+    is the row's by its own spellings (word, orth, forms; Japanese their kana fold) that the row owns (`owners`:
+    `anki_owners`; a Form another row owns is that row's card), as `in_anki` reads them. Each spelling looked up once,
+    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row only by
+    its own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) has no sentence here: None."""
+    owner = (_text(row.get("Word")), _text(row.get("Reading")))
+    spellings = set()
+    for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
+        key = _text(raw).strip()
+        if key:
+            spellings.update(s for s in ((key, _fold(key)) if language == "ja" else (key,))
+                             if owners is None or owners.get(s) == owner)
+    held = set()
+    for spelling in spellings:
+        held |= cards.get(spelling, set())
+    if not held:
+        return None
+    from app.connect.sentences import norm_line, same_normed
+    for k, line in enumerate(lines):
+        if same_normed(norm_line(line[0]), held):
+            return k
+    return None
 
 
 # --- meanings, kanji, pitch ----------------------------------------------------------------------------------------- #
@@ -897,29 +953,37 @@ def growth_row(snaps):
 
 # --- the sources a chunk names ----------------------------------------------------------------------------------- #
 
+BOOK_PLAY = "\0"            # a book line's source key: "<rel>\0<where>" (no path holds it): a row each audio file
+
+
 class Sources:
     """Each sentence's source as a chunk-local row [label, kind, ep, play, link] (never a path), and its ▶ times when
     the browser can play it — the old journey's helpers reused (`static_html_generator`: the source map, `_line_media`'s
     memo, the times-only `AnchorFinder`, `shown_name`, `_video_link`), so their memos stay one."""
 
-    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None):
+    def __init__(self, language, source_map=None, ep_of=None, media=None, timer=None, books=None):
         self.language = language
         self.map = source_map or {}
         self.ep_of = ep_of or {}               # {an episode's key: its index} (`build`'s: its path, or an older
         self.by_path = False                    # run's lists, its name alone — `by_path` False)
         self.media = media or {}
         self.timer = timer
+        self.books = books                      # BOOK-PLAY: (the book sources' rel paths, {rel: [lines]} -> {(rel,
+                                                # line): [where, start, end]}: `static_html_generator._book_media`)
         self.titles = {}                        # {file name: its shown name}: the head's, so each is made once
         self.items = {}                         # {rel path: the store's item id}: a line id's first half
         self._rows = {}
         self.saved = False                      # the timer's memo written with every answer (`prepare`); a line
                                                 # asked of the timer after it sets this back
 
-    def row(self, rel):
-        found = self._rows.get(rel)
+    def row(self, key):
+        """`key`: a source's rel path — or a book line's (`prepare`: "<rel>\\0<where>"), its own row with its audio
+        file's `play` (a book's part whose lines its audiobook says in several files: a row each file)."""
+        found = self._rows.get(key)
         if found is None:
             from app.path_utils import report_name
             from app.static_html_generator import _video_link, shown_name
+            rel, _cut, where = key.partition(BOOK_PLAY)
             meta = self.map.get(rel) or {}
             kind = meta.get("type") or "text"
             link = ""
@@ -929,13 +993,33 @@ class Sources:
                 except Exception:
                     link = ""
             name = report_name(rel)
-            play = (self.media.get(rel) or ("", ""))[0]
+            play = where or (self.media.get(rel) or ("", ""))[0]
             title = self.titles.get(name)
             if title is None:
                 title = self.titles[name] = shown_name(name)
             ep = self.ep_of.get(rel.replace("\\", "/") if self.by_path else name, -1)
-            found = self._rows[rel] = [title, kind, ep, play, link, self.items.get(rel.replace("\\", "/"))]
+            found = self._rows[key] = [title, kind, ep, play, link, self.items.get(rel.replace("\\", "/"))]
         return found
+
+    def book_lines(self, texts, rels):
+        """BOOK-PLAY: each book line its lined-up audiobook says, where a browser plays it -> {i: (start, end)}, its
+        `rels[i]` made "<rel>\\0<where>" (its own source row: `row`). One ask for the page's every book line."""
+        book_rels, ask = self.books or ((), None)
+        if not book_rels:
+            return {}
+        asks = {}
+        for i, rel in enumerate(rels):
+            if rel in book_rels:
+                asks.setdefault(rel, []).append(texts[i])
+        found = ask(asks) if asks else {}
+        out = {}
+        if found:
+            for i, rel in enumerate(rels):
+                hit = found.get((rel, texts[i])) if rel in book_rels else None
+                if hit is not None:
+                    rels[i] = rel + BOOK_PLAY + hit[0]
+                    out[i] = (hit[1], hit[2])
+        return out
 
     def prepare(self, texts, rels):
         """Each ▶ line's answer, the page's lines in its order (`texts[i]` said in `rels[i]`; "" no source): [the timer's
@@ -946,6 +1030,11 @@ class Sources:
         folder listings the freshness check reads go once every file is checked (31 MB of entries). The same calls
         `times` makes, so the same answers and the same memo."""
         hits = [None] * len(texts)
+        try:
+            for i, at in self.book_lines(texts, rels).items():
+                hits[i] = at                    # a book's line: its audiobook's cue (BOOK-PLAY), its own row
+        except Exception as e:
+            print(f"Warning: the journey couldn't look for a book's lines in its audiobook: {e}")
         timer = self.timer
         # AnchorFinder's own (static_html_generator): each file's memo answers, its lines let go, the folder listings
         answers_in = getattr(timer, "answers", None)
@@ -1082,12 +1171,13 @@ def _ahead(plan, names, word_eps, word_id, by_name=None):
         return None
 
 
-def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), known=(), ranks=None,
+def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
           pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
     priority list's records (*Most frequent first*; None: no such order), `facts` `store_facts`' (None: no store),
-    `backlog` the Anki backlog's keys, `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
+    `backlog` the Anki backlog's keys, `cards` their sentences (`card_sentences`: a carded word's 11th field, the
+    number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
     items Connect mined with nothing new to make (`nothing_new`: their stones), `silent` the shown lines no audio is
@@ -1261,7 +1351,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
                     if src is None:
                         src = added[rel] = len(cur_rows) + len(added)
             line = [text, src, at, end]
-            if silent and (rel, text) in silent:
+            if silent and (rel.partition(BOOK_PLAY)[0], text) in silent:
                 line.append(1)                  # marked silent (SPEC § 4.5): its ▶ time, if any, stays where it is
             while line[-1] is None:
                 line.pop()
@@ -1295,6 +1385,10 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         forms = [f for f in _text(row.get("Forms")).split("|") if f]
         record = [word, "" if orth == word else orth, reading, _text(row.get("Kana")), forms, e, marks, count,
                   pitched, None]
+        if marks & 8 and cards:
+            on_card = card_line(row, found_lines, cards, language, owners)
+            if on_card is not None:
+                record.append(on_card)          # #808: "On your card" is the card's own line
         def sized():
             """The word's JSON and that of the source rows it adds, as UTF-8, and their bytes together (the chunk's
             table counts)."""
@@ -1450,7 +1544,9 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         facts = store_facts(language, library=library)
     elif facts is False:                        # the caller's read found no store: never a second read (J-FIX 3)
         facts = None
-    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV)
+    from app import anki_sync
+    saved = anki_sync.load_backlog(language) if settings.get("anki_backlog_on_generate", True) else {}   # read once
+    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved)
     source_map = gen._load_source_map()
     rels = set()
     for row in rows:
@@ -1461,6 +1557,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
              and source_map[rel].get("type") in gen.TIMED_TYPES}
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
+    cards = card_sentences(saved, language, script) if backlog else {}
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
@@ -1469,6 +1566,13 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         if any(where for where, _why in media.values()):
             timer = gen.AnchorFinder(cache_path=os.path.join(gen.RESULTS_DIR, gen.LINE_TIMES_MEMO),
                                      script=script, language=language)
+    books = None                                # BOOK-PLAY: a book's lines, from its lined-up audiobook
+    if settings.get("line_player", True):
+        book_rels = {rel for rel in rels if rel not in timed and isinstance(source_map.get(rel), dict)
+                     and source_map[rel].get("type") in gen.BOOK_TYPES}
+        if book_rels:
+            memo_path = os.path.join(gen.RESULTS_DIR, gen.BOOK_LINES_MEMO)
+            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library))
     ranks = {}
     if language == "ja":
         try:
@@ -1481,8 +1585,8 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         from app import own_dicts
         return own_dicts.lookup(keys)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
-    sources = Sources(language, source_map, None, media, timer)
-    out = build(language, rows, stats, priority, facts, settings, backlog=backlog,
+    sources = Sources(language, source_map, None, media, timer, books)
+    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger), sources=sources,
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),

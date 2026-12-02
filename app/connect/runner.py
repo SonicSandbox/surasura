@@ -1120,6 +1120,17 @@ def _finish_undos(steps, ledger, lang):
             tidies(lang, ledger)
         except Exception:
             log.exception("Connect couldn't finish a tidy left half-way; it tries again next run")
+    rename = getattr(steps, "rename_tags", None)        # TAGS-118: the cards' older tag names, once (`tag_names`)
+    if rename is not None:
+        from app.connect import tag_names
+        try:
+            # gated as every touch of Anki in a run (`_gone_look`); done, it is one ledger read
+            if not tag_names.done(ledger) and _blocked(steps, lang, None, asked=True) is None:
+                rename(ledger)
+        except (Wait, Needs):
+            pass
+        except Exception as e:
+            log.warning("Connect couldn't rename the cards' older tags; it tries again next run: %s", e)
 
 
 def _gone_look(steps, lang):
@@ -3495,9 +3506,10 @@ class Steps:
         from app.connect import anki_miner
         return anki_miner.mines_now(kind)
 
-    def show(self, lang, job):
-        """The title of the show the job's episode belongs to (its work's), for the cards' `Surasura::from::` tag; None
-        when the store can't say (busy, no work): the cards then carry no show tag, never a wrong one."""
+    def source(self, lang, job):
+        """TAGS-118: (the show's name, its place) the job's episode gives the cards' source tags
+        (`library.source`, `runfile.card_tags`: first-met + sentence); None when the store can't say (busy, no such
+        item): the cards then carry no source tag, never a wrong one."""
         from app.connect import library
         try:
             store = self._open(lang)
@@ -3505,7 +3517,7 @@ class Steps:
             return None
         try:
             with store:
-                return library.show_title(store, job["item_id"])
+                return library.source(store, job["item_id"])
         except Exception:               # round 2 B8: a store that can't be read here never fails the mining
             return None
 
@@ -4351,6 +4363,15 @@ class Steps:
                             f"{done['id']}).")
             self.after_write(lang)
         return {"cards": len(done["deleted"]), "id": done["id"]}
+
+    def rename_tags(self, ledger):
+        """TAGS-118: the cards' older source tags renamed, once (`tag_names.run`) -> its counts, or None."""
+        from app.connect import library, tag_names
+        got = tag_names.run(tag_names.AnkiTags(self.url), ledger, library.open_store)
+        if got:
+            log.info("Connect renamed the source tags of %s cards (%s added, %s taken off)", got["notes"],
+                     got["added"], got["removed"])
+        return got
 
     def finish_tidies(self, lang, ledger):
         """Kyou-SH2: a tidy (or its Undo) a kill left half-way, finished now: its cards home or its words freed."""
@@ -5405,7 +5426,7 @@ class Steps:
         own = [w for w in words if not (w.get("from") is not None and str(w["from"]) in sources)]
         more = [{"video": sources[item]["video"], "subtitle": sources[item]["subtitle"], "words": ws,
                  "subtitle_offset": float(sources[item].get("offset") or 0.0), "title": sources[item].get("title"),
-                 "show": self.show(lang, dict(job, item_id=int(item)))} for item, ws in groups.items()]
+                 **_shown(self.source(lang, dict(job, item_id=int(item))))} for item, ws in groups.items()]
         first, at, title = picked, job, None
         if not own:
             # every word left is cut elsewhere: the first of those episodes is the call's own (a call names no
@@ -5458,7 +5479,7 @@ class Steps:
             got = anki_miner.render_line(miner, lang, _tag(job), picked["video"], picked["subtitle"], words, mapping,
                                          self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,
                                          attempt=attempt, subtitle_offset=float(picked.get("offset") or 0.0),
-                                         known=setup[:2], show=self.show(lang, job), word_audio=False,
+                                         known=setup[:2], show=(self.source(lang, job) or (None,))[0], word_audio=False,
                                          workers=power.clip_cuts(now.get("connect_clip_cuts", power.AUTO),
                                                                  own=power.profile_cuts(export)))
         except anki_miner.AnkiMinerError as e:
@@ -5496,11 +5517,12 @@ class Steps:
             swap.fall_back(ledger, row, why)    # a new card instead
             return None
         from app import anki_connect, locks
-        from app.connect import sentence_audio
-        learned =swap.learned_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15
+        from app.connect import runfile, sentence_audio
+        first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
+        now = runfile.card_tags(*(self.source(lang, job) or (None,)))       # the episode its new line is cut from
         try:
             kind, said = swap.write_in_place(swap.AnkiSwap(self.url), ledger, row, rendered, mapping,
-                                             swap.kept_folder(), learned=learned)
+                                             swap.kept_folder(), learned=first, sentence=now[1] if now else None)
         except sentence_audio.Reviewing:
             raise Wait(REVIEWING, True, "mining") from None
         except locks.Busy as e:
@@ -5544,7 +5566,7 @@ class Steps:
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
             return None
-        tags = (runfile.job_tag(_tag(job)), runfile.from_tag(self.show(lang, job)),
+        tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
                 runfile.FROM_AUDIO_TAG if picked.get("from_audio") else "")
         try:
             note = swap.add_new_card(anki, info, rendered, mapping, tags)
@@ -5596,7 +5618,7 @@ class Steps:
                                          expect_profile=picked.get("profile"),
                                          on_progress=told, known=setup[:2],
                                          should_stop=getattr(self, "should_stop", None),
-                                         show=self.show(lang, job), reading=picked.get("reading"),
+                                         **_shown(self.source(lang, job)), reading=picked.get("reading"),
                                          from_audio=bool(picked.get("from_audio")), names=picked.get("names"),
                                          word_audio=runfile.word_audio_on(now, lang), workers=workers, more=more,
                                          should_pause=self._reviewing)
@@ -5766,6 +5788,12 @@ class Steps:
 def _tag(job):
     """The job's name in its tag and run folder (the ledger's `tag`: unique past a lost ledger)."""
     return job.get("tag") or str(job["id"])
+
+
+def _shown(source):
+    """`Steps.source`'s answer as Anki Miner's `show` and `place` (TAGS-118: the cards' source tags)."""
+    title, place = source or (None, None)
+    return {"show": title, "place": place}
 
 
 def _unsure(word):

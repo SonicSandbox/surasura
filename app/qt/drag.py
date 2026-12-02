@@ -166,7 +166,8 @@ def _last_number(row):
 
 
 def is_mix(row):
-    """hato's mix (it never finishes: it keeps bringing new videos)."""
+    """hato's mix (it never finishes: it keeps bringing new videos) — files loose in hato's drop folder; a show hato
+    drops in its series folder is a show like any other (`view_rows.source_of`)."""
     return row.source == "hato"
 
 

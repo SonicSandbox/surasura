@@ -448,3 +448,49 @@ def test_needs_you_says_a_press_made_add_now_kept_the_edited_card_never_that_it_
     assert "suspended" not in entry.say and "flagged" not in entry.say and "left your reviews" not in entry.say
     (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=swap.BY_SWAP)], "waits": []}}, frozenset())
     assert entry.say == needs.STRINGS["swapped_why_word"] + " " + needs.STRINGS["swapped_say"]
+
+
+# --------------------------------------------------------------------------- #
+# 5. The picker's carded words read the backlog once (item 4, after train 109's `backlog_keys(language, saved)`)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang, words", [("ja", {5: "用紙", 6: "延長"}), ("zh", {5: "夜市", 6: "认真"})])
+def test_the_pickers_carded_words_parse_the_saved_backlog_once_a_pick(monkeypatch, lang, words):
+    # why: `carded` read the backlog file for its notes and `backlog_keys` parsed it again — two parses of a file that
+    # grows with every new card, on every pick; the keys must come from the dict already read
+    from app.connect import pick
+    _backlog(lang, words)
+    reads = []
+    real = anki_sync.load_backlog
+    monkeypatch.setattr(anki_sync, "load_backlog", lambda language: reads.append(language) or real(language))
+    monkeypatch.setenv("SURASURA_NO_ANKI_SYNC", "1")                           # Anki away: the backlog answers
+    settings = {"anki_sync_decks": {lang: ["日本語::Mining"]}, "anki_sync_fields": {lang: []}}
+    assert pick.carded(lang, settings) == (set(words.values()), "backlog")
+    assert reads == [lang]
+    # never synced: no file, still one read, no keys
+    os.remove(anki_sync._backlog_path(lang))
+    reads.clear()
+    assert pick.carded(lang, settings) == (set(), "backlog") and reads == [lang]
+
+
+# --------------------------------------------------------------------------- #
+# 6. A made *Add now* says its own line on *Needs you* (the lead's word, session 3: the older bug)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_needs_you_says_a_made_add_now_was_asked_for_never_swaps_words_about_an_old_card(lang):
+    # why: every made Add now (journey v3 D3) said Swap's words — "You flagged its old card green: the old card stays
+    # suspended" — of a word that had no card and a flag the learner never set; its line is the ask, and Undo's truth
+    # (no old card to put back). Swap's own line stays a swap's, and a ⇄ the door turned into Add now keeps its why
+    from app.services import needs
+    word = CASES[lang][0]
+    made = {"id": 7, "word": word, "at": "2026-12-01T19:00:00Z", "kind": swap.NEW_CARD, "kind_why": None}
+    (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=swap.BY_ADD_NOW)], "waits": []}}, frozenset())
+    assert entry.say == needs.STRINGS["swapped_say_add_now"] and word in entry.title
+    assert entry.actions == ("undo_swap", "leave_swap")                       # Undo deletes it (a copy is kept)
+    for swap_words in ("flagged", "suspended", "old card", "left your reviews"):
+        assert swap_words not in entry.say
+    for by, key in ((swap.BY_SWAP, "swapped_say"), (swap.BY_JOURNEY, "swapped_say_journey")):
+        (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=by)], "waits": []}}, frozenset())
+        assert entry.say == needs.STRINGS[key]
+    turned = dict(made, by=swap.BY_ADD_NOW, kind_why=swap.WORD_EDITED)
+    (entry,) = needs._swap_entries({"swaps": {"made": [turned], "waits": []}}, frozenset())
+    assert entry.say == needs.STRINGS["swapped_why_word"]

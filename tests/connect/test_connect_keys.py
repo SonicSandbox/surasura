@@ -24,15 +24,15 @@ import pytest
 from app import anki_connect, anki_sync
 from app.connect import deleted, sentences, swap
 from tests.connect.test_j_swap_door import _library, _line, _press, _row
-from tests.connect.test_kantan_sl_swap import CASES, ledger  # noqa: F401  (`ledger`: the fixture)
+from tests.connect.test_kantan_sl_swap import CASES, Anki, Steps, _lists, ledger  # noqa: F401  (`ledger`: the fixture)
 from tests.connect.test_kantan_sd_list import _no_library_search, placed  # noqa: F401  (`placed`: the fixture)
 from tests.connect.test_kantan_sd_list import _place, _plan, _write
 
 
-def _made(ledger, lang, word, note, item, orth=None, sentence=None):
+def _made(ledger, lang, word, note, item, orth=None, sentence=None, reading=""):
     """Connect's card for `word` (its batch's made outcome; `orth` the spelling its line wrote)."""
     job = ledger.queue(lang, item, "user", None, store_id="s1")
-    ledger.end_batch(job, 1, "done", [{"word": word, "reading": "", "orth": orth, "outcome": "made",
+    ledger.end_batch(job, 1, "done", [{"word": word, "reading": reading, "orth": orth, "outcome": "made",
                                        "note_id": note, "sentence": sentence}], deck="日本語::Mining")
     ledger.set_state(job, "done")
 
@@ -77,6 +77,13 @@ def test_a_card_still_spelling_the_made_word_stays_that_words_card(ledger, lang,
     _backlog(lang, {901: card})
     current = anki_sync.note_words(lang)
     assert deleted._newer_cards(ledger.conn, lang, {made}, current) == {made: {901}}
+
+
+def test_a_kanji_card_retyped_in_kana_is_still_its_word_by_the_reading_connect_made_it_with(ledger):
+    # why: 棘 retyped とげ on the card is the same word (its reading), never another word's card
+    _made(ledger, "ja", "棘", 904, 5, reading="トゲ")
+    _backlog("ja", {904: "とげ"})
+    assert deleted._newer_cards(ledger.conn, "ja", {"棘"}, anki_sync.note_words("ja")) == {"棘": {904}}
 
 
 def test_a_note_the_backlog_doesnt_hold_keeps_the_word_it_was_made_for_and_a_gone_note_stays_gone(ledger):
@@ -149,7 +156,8 @@ NINZHEN_OLD = "老师说我们要认真听课。"
 
 @pytest.mark.usefixtures("level_0")
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_a_swap_asked_by_the_cards_spelling_reaches_the_lists_row_and_gets_its_line(placed, lang, monkeypatch):
+def test_a_swap_asked_by_the_cards_spelling_reaches_the_lists_row_and_gets_its_line(ledger, placed, lang,
+                                                                                      monkeypatch):
     # why: the learner's ⇄ in Anki carries the card's Word, 投げつける; the list (and the token store) key 投げ付ける, so
     # the ask found no row, no library line, and the swap waited with no sentence though the library holds several
     key, lines, old, card = ((NAGETSUKERU, NAGE_LINES, NAGE_OLD, "投げつける") if lang == "ja"
@@ -159,10 +167,15 @@ def test_a_swap_asked_by_the_cards_spelling_reaches_the_lists_row_and_gets_its_l
     _place(placed, there, 2)
     _plan(lang, [here, there], {key: [(0, 0, lines[0], 0), (1, 1, lines[1], 1)]})
     _no_library_search(monkeypatch)
+    _lists(lang)
     assert sentences.list_word(lang, card) == key[0]
     assert sentences.list_word(lang, key[0]) == key[0], "the list's own word, as it is"
-    assert swap.choose_line(lang, card, [old]) == (1, lines[0])
-    assert swap.choose_line(lang, card, [lines[0]]) == (2, lines[1]), "never the old card's line"
+    # the whole ask: Swap's look keys the row by the list's word, so the line, the job and its pick all ask by it
+    got = swap.make_card(lang, card, ledger=ledger, wake=False)
+    swap.look(Steps(), ledger, lang, anki=Anki(), files=2)
+    row = _row(ledger, got["id"])
+    assert (row["word"], row["state"], row["item_id"], row["line"]) == (key[0], swap.QUEUED, 1, lines[0])
+    assert swap.spec_of(row["job_id"], lang)["word"] == key[0], "the job's pick finds the word on the line"
 
 
 @pytest.mark.usefixtures("level_0")

@@ -312,11 +312,8 @@ def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading
     """The word's other line -> (item id, line text), or None: **only the one picker's** (Kantan-SD's
     `sentences.choose`, over Generate's list, the one source of a word's sentences) — never one `sentences.same_line` finds in
     `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut. Swap has no ranking or
-    search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line).
-    Asked by the list's word (`sentences.list_word`): a swap from Anki's ⇄ carries the card's spelling (投げつける),
-    the list's row and the token store the list's (投げ付ける)."""
-    return _chosen(language, {(sentences.list_word(language, word), reading or "")}, avoid, None,
-                   set(skip_items or ()), reachable)
+    search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line)."""
+    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable)
 
 
 def _picker():
@@ -605,6 +602,10 @@ def _due(row, count):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
+    word = sentences.list_word(language, row["word"])
+    if word != row["word"]:                 # the card's spelling (Anki's ⇄ carries it: 投げつける) is the list's word
+        _set(ledger, row["id"], word=word)  # (投げ付ける): the line, the job, its pick and `_finish` all ask by it
+        row = dict(row, word=word)
     why = (state_of or states(language))(row["word"], row.get("reading") or "")
     if why:
         _set(ledger, row["id"], state=DROPPED, why=why)

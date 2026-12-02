@@ -339,7 +339,7 @@ def _newer_cards(conn, language, words, current=None):
                 continue
     current = current or {}
     words = set(words)
-    made = "SELECT o.word, o.note_id, o.orth FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND " \
+    made = "SELECT o.word, o.note_id, o.orth, o.reading FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND " \
            "o.outcome = 'made' AND o.note_id IS NOT NULL AND "
     found = set()
     for column, keys in (("o.word", sorted(words)),     # the cards made for the words, and those whose word is one now
@@ -348,34 +348,38 @@ def _newer_cards(conn, language, words, current=None):
             part = keys[i:i + 500]
             found.update(conn.execute(made + f"{column} IN ({','.join('?' * len(part))})", [language] + part))
     out = {}
-    for word, note, orth in found:
+    for word, note, orth, reading in found:
         note = int(note)
+        if note in gone:
+            continue
         now = current.get(note)
-        if now is not None and now != word and not _same_word(now, word, orth, language):
+        if now is not None and now != word and not _same_word(now, word, orth, reading, language):
             word = now                                  # edited to another word: that word's card
-        if word in words and note not in gone:
+        if word in words:
             out.setdefault(word, set()).add(note)
     return out
 
 
-def _same_word(card, made, orth, language):
+def _same_word(card, made, orth, reading, language):
     """Is `card` (a card's word now) still `made`, the word Connect made it for — the same letters, the spelling its
-    line wrote (`orth`), a kana fold, else where the one card-matching rule places it (`anki_match.card_key`, the
-    card read alone by the analyzer: 投げつける is 投げ付ける, 认真地 认真) on a list of that word alone? A card that
-    can't be read is the made word's, as before."""
+    line wrote (`orth`), a kana fold, the made word written in kana (its `reading`: 棘 retyped とげ), else where the one card-matching rule places it (`anki_match.card_key`, the
+    card read alone by the analyzer: 投げつける is 投げ付ける, 认真地 认真) on a list of that word alone? With no
+    tokenizer, or a card that can't be read, the letters alone decide: a card not shown to be the made word is its own
+    (the safe side — a press on the made word then makes a new card, never swaps one the learner changed)."""
     from app import anki_match
     from app.connect import sentences
     spellings = {made, orth} - {None, ""}
     if card in spellings or (language == "ja" and anki_match.fold_kana(card) in
-                             {anki_match.fold_kana(s) for s in spellings}):
+                             {anki_match.fold_kana(s) for s in spellings | ({reading} - {None, ""})}):
         return True
     try:
         from app import analyzer
         tokenize = sentences.card_tokenize(language)
-        return tokenize is None or bool(anki_match.card_key(card, {s: 0 for s in spellings}, language, tokenize=tokenize,
-                                        verb=analyzer.chinese_verb if language == "zh" else None)[0])
+        return tokenize is not None and bool(anki_match.card_key(
+            card, {s: 0 for s in spellings}, language, tokenize=tokenize,
+            verb=analyzer.chinese_verb if language == "zh" else None)[0])
     except Exception:
-        return True
+        return False
 
 
 # --------------------------------------------------------------------------- #

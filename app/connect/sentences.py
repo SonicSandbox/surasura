@@ -363,26 +363,28 @@ def list_word(language, word):
 def card_tokenize(language):
     """The analyzer's tokenizer a card's word is read with alone (`anki_match.card_key`'s `tokenize`: Japanese as
     every run reads, Chinese in the learner's script — the list's words are in it) -> its `tokenize`, built once a
-    process; None when it can't be built (the card is then placed by its letters alone). `anki_match` holds no
-    tokenizer by rule (its docstring): the one who asks builds it."""
+    process; None when it can't be built (the card is then placed by its letters alone; a build that failed is not
+    tried again in this process). `anki_match` holds no tokenizer by rule (its docstring): the one who asks builds it."""
     script = None
     try:
-        from app import analyzer
         if language == "zh":
             from app import settings_manager, zh_script
             script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
-        got = _TOKENIZE.get((language, script))
-        if got is None:
+    except Exception:
+        script = None
+    if (language, script) not in _TOKENIZE:
+        got = None
+        try:
+            from app import analyzer
             if language == "zh":
                 got = analyzer.ChineseTokenizer(script=script).tokenize
             else:
                 analyzer.SANITIZE_JA = True             # as every Japanese run sets it (static_html_generator)
                 got = analyzer.JapaneseTokenizer().tokenize
-            got = _TOKENIZE[(language, script)] = got
-        return got
-    except Exception:
-        log.info("Connect: no tokenizer for a card's word (%s)", language, exc_info=True)
-        return None
+        except Exception:
+            log.info("Connect: no tokenizer for a card's word (%s)", language, exc_info=True)
+        _TOKENIZE[(language, script)] = got
+    return _TOKENIZE[(language, script)]
 
 
 def files_saying(language, words):

@@ -936,8 +936,11 @@ def note_words(language):
     for notes in (load_young(language).get("notes"), load_backlog(language).get("notes")):    # (a new card's last)
         for note_id, entry in (notes.items() if isinstance(notes, dict) else ()):
             word = entry.get("word") if isinstance(entry, dict) else None
-            if isinstance(word, str) and word and str(note_id).isdigit():
-                out[int(note_id)] = word
+            if isinstance(word, str) and word:
+                try:
+                    out[int(note_id)] = word
+                except (TypeError, ValueError):
+                    continue
     return out
 
 

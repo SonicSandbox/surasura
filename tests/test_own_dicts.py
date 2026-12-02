@@ -222,7 +222,10 @@ def test_a_damaged_answer_is_looked_up_again(home, tmp_path):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     own_dicts._MEMO.clear()
-    assert own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path)) == plain
+    again = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=again) == plain
+    again.save()                                              # and mended, so the next render needn't ask again
+    assert json.load(open(path, encoding="utf-8"))["d"]["冒険	ボウケン"] == list(plain[("冒険", "ボウケン")])
 
 
 def test_the_memo_is_pruned_to_the_page_and_keeps_a_half_the_page_never_asked(home, tmp_path):

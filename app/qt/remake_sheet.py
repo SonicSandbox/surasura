@@ -58,7 +58,8 @@ def rows(plan, before, wide):
     add(ASKED, S.REMAKE_ROW_ASKED, m + (ab if before else 0), m + ab, bool(wide))
     kept = dict(plan.get("kept") or {})
     first = [w for w in (tidy.KNOWN_MOVE, undo.STUDIED) if w in kept]
-    rest = sorted((w for w in kept if w not in first), key=lambda w: (-int(kept[w]), str(w)))
+    rest = sorted((w for w in kept if w not in first),   # vet: ok — `first` holds at most 2 reasons
+                  key=lambda w: (-int(kept[w]), str(w)))
     for why in first + rest:
         add(f"{KEPT}:{why}", _kept_label(why), int(kept[why]), int(kept[why]), False)
     return out

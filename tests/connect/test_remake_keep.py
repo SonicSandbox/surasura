@@ -264,8 +264,8 @@ def test_the_sheets_number_is_what_the_remake_then_deletes(ledger, monkeypatch, 
     item, tag, done_at = _mined(ledger, lang)
     anki = _keep_anki(lang, tag, done_at)
     _flags(anki, lang)
-    _asked(monkeypatch, 104)
-    _legacy(anki, lang, 201)
+    _asked(monkeypatch, 104, 201)
+    _legacy(anki, lang, 201)                                    # from before, asked for: both ticks
     _legacy(anki, lang, 202, word_at=1)
     anki.cards_[2020].update(flags=4)                           # from before, flagged: both ticks
     plan = tidy.remake_plan(anki, ledger, lang, {}, _opener(lang))

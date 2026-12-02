@@ -312,7 +312,7 @@ def why_kept(info, cards, made, reviewed, filtered, done_at, shelf, asked=frozen
     if note_id not in made or not done_at:
         if not (remake and info.get("modelName") in before):
             return NOT_MADE
-    elif note_id in asked and not (remake and wide):
+    if note_id in asked and not (remake and wide):  # (one from before too: it goes only with both ticks)
         return ASKED
     tag = _connect_tag(info)
     if tag is None and not remake:

@@ -670,12 +670,14 @@ class Pitch:
     """A word's pitch as the card holds it (SPEC §5.1; one rule with the card's, 2026-11-22): the learner's own
     Kanjium copy (`own_dicts.kanjium`, what Anki Miner fills PitchPosition from) first, then UniDic's `aType` by the
     card's own fill (`modules/junban/readings.pitch`), else None, *No pitch data*, never 平板. Nothing new is shipped.
-    Chinese: the tones of its pinyin. `tagger`: the run's fugashi tagger (None: made on first ask)."""
+    Chinese: the tones of its pinyin. `tagger`: the run's fugashi tagger (None: made on first ask). `own`: an
+    `own_dicts.Memo`, the copy's answers the last page read (None: the copy is scanned at each render)."""
 
-    def __init__(self, language, tagger=None, kanjium=None):
+    def __init__(self, language, tagger=None, kanjium=None, own=None):
         self.language = language
         self.tagger = tagger
         self.kanjium = kanjium
+        self.own = own
         self._read_for = None if kanjium is not None else set()   # the words read from the copy (None: all of it)
         self.memo = {}
 
@@ -717,7 +719,7 @@ class Pitch:
         if self.kanjium is None:
             self.kanjium = {}
         if own_dicts.kanjium_path() is not None:
-            self.kanjium.update(own_dicts.kanjium(words=words))
+            self.kanjium.update(own_dicts.kanjium(words=words, memo=self.own))
         self._read_for |= words
 
     def _unidic(self, word, reading):
@@ -1581,20 +1583,27 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         except Exception:
             ranks = {}
 
+    from app import own_dicts
+    try:                                        # the learner's own answers, kept off results/ (Send report's)
+        own_memo = own_dicts.Memo(own_dicts.memo_path(language))
+    except Exception:
+        own_memo = None
+
     def own(keys):                              # Yours: `build` asks only when *Meanings* is not English
-        from app import own_dicts
-        return own_dicts.lookup(keys)
+        return own_dicts.lookup(keys, memo=own_memo)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
     out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
-                ranks=ranks, pitch=Pitch(language, tagger), sources=sources,
+                ranks=ranks, pitch=Pitch(language, tagger, own=own_memo), sources=sources,
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
     if timer is not None and not sources.saved:
         timer.save_memo()
     memo.save()
+    if own_memo is not None:
+        own_memo.save()
     if not out.head.get("library"):
         from app import library_store           # the store's own key (the scrub knows it as the install's)
         from app.path_utils import get_data_path

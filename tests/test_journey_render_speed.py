@@ -382,3 +382,75 @@ def test_the_streamed_table_is_the_whole_table_and_a_cut_one_ends_without_hangin
     packed = lzma.compress("\n".join(f"{c}\t{i}" for i, c in enumerate("冒険文化祭準備授業")).encode("utf-8"))
     cut = types.SimpleNamespace(DATA=base64.b64encode(packed[:len(packed) // 2]).decode())
     assert isinstance(list(jr._table_lines(cut, piece=8)), list)
+
+
+# --- Yours and the Kanjium copy from the learner's memo (JOURNEY-SPEED, 3.0.22) ----------------------------------- #
+# *Yours, then English* (JOURNEY-FIX's default) asked every dictionary for every word at every render, and the Kanjium
+# copy was scanned whole at each: +0.12 s at 20,000 files (0.80 → 0.92 s), each render a process of its own. The page's
+# answers are now kept in the local data folder (`own_dicts.Memo`): a warm page must be the page without it, byte for
+# byte — two dictionaries in the chain, a word only the second holds — and the text never lands in results/.
+OWN = {"ja": ({"冒険": "私の国語辞典：冒険の意味"}, {"冒険": "my English: adventure", "準備": "my English: getting ready"}),
+       "zh": ({"夜市": "我的词典：夜市的意思"}, {"夜市": "my English: night market", "频道": "my English: a TV channel"})}
+
+
+def _own_home(tmp_path, language):
+    from tests.test_own_dicts import _chain, _dict
+    home = str(tmp_path / "anki_miner")
+    first, second = OWN[language]
+    reading = {"冒険": "ぼうけん", "準備": "じゅんび"}
+    _dict(home, "mono", "国語辞典", [(w, reading.get(w), f"<li>{t}</li>", 5, n) for n, (w, t) in enumerate(first.items())])
+    _dict(home, "english", "JMdict", [(w, reading.get(w), f"<li>{t}</li>", 1, n) for n, (w, t) in enumerate(second.items())])
+    _chain(home, ("mono", True), ("english", True))
+    copy = os.path.join(home, "pitch", "kanjium-pitch", "source.txt")
+    os.makedirs(os.path.dirname(copy))
+    with open(copy, "w", encoding="utf-8") as f:
+        f.write("準備\tじゅんび\t(名)3\n冒険\tぼうけん\t0\n")
+    return home
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_yours_and_the_pitch_from_the_learners_memo_are_the_page_without_it_byte_for_byte(language, tmp_path,
+                                                                                          monkeypatch):
+    from unittest.mock import patch
+    from app import static_html_generator as gen
+    from tests.test_journey_render_times import _facts
+    monkeypatch.setenv("ANKI_MINER_HOME", _own_home(tmp_path, language))
+    results = tmp_path / "results"
+    results.mkdir()
+    rows, stats = _rows(language, 4), _stats(4)
+
+    def page():
+        own_dicts._MEMO.clear()                             # each render is a process of its own
+        with patch.object(gen, "RESULTS_DIR", str(results)), patch.object(gen, "_load_source_map", lambda: {}):
+            out = jr.render(language, rows, stats=stats, settings={"journey_meanings": "yours_en"}, facts=_facts({}),
+                            stamp="s")
+        return "".join(jr.elements(out)), out
+    real_memo = own_dicts.Memo
+
+    def no_memo(path):
+        raise OSError("no local data folder")
+    monkeypatch.setattr(own_dicts, "Memo", no_memo)
+    without, plain = page()                                 # the page as it was: no memo of the learner's answers
+    monkeypatch.setattr(own_dicts, "Memo", real_memo)
+    first, second = OWN[language]
+    only_second = next(w for w in second if w not in first)
+    assert sorted(_decode(plain.blobs["yours"]).values()) == sorted(
+        [["国語辞典", t] for t in first.values()] + [["JMdict", second[only_second]]])
+    cold, _out = page()
+    assert cold == without and os.path.isfile(own_dicts.memo_path(language))
+
+    def never(*_a, **_k):
+        raise AssertionError("a warm render read the learner's dictionaries or copy again")
+    monkeypatch.setattr(own_dicts, "_entry", never)
+    monkeypatch.setattr(own_dicts, "_open", never)
+    monkeypatch.setattr(own_dicts, "open", lambda path, *a, **k: never() if str(path).endswith("source.txt")
+                        else open(path, *a, **k), raising=False)
+    warm, _out = page()
+    assert warm == without
+    texts = [t.encode("utf-8") for t in list(first.values()) + list(second.values())]
+    for folder, _dirs, files in os.walk(results):           # Send report takes results/' memos: never the learner's text
+        for name in files:
+            if not name.endswith(".html"):
+                with open(os.path.join(folder, name), "rb") as f:
+                    held = f.read()
+                assert not [t for t in texts if t in held], name

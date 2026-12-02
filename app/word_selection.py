@@ -26,6 +26,7 @@ _SELECTION_DEFAULTS = DEFAULT_SETTINGS["logic"]["selection"]
 DEFAULT_BANDS_PPM = dict(_SELECTION_DEFAULTS["bands_ppm"])
 DEFAULT_MIN_COUNT = _SELECTION_DEFAULTS["min_count"]
 MINUTES_PER_FILE = _SELECTION_DEFAULTS["minutes_per_file"]
+DEFAULT_CHARS_PER_MINUTE = _SELECTION_DEFAULTS["chars_per_minute"]
 DEFAULT_AUTO_MAX_WORDS = _SELECTION_DEFAULTS["auto_max_words"]
 # Q4-3's second threshold: a band Automatic chose is kept until the commoner band that would replace it holds more than
 # this (never below the first line), so a list near 850 doesn't flip back and forth with every episode added or word
@@ -82,16 +83,37 @@ def select_band(unknown, total_tokens, band, bands_ppm=None, min_count=DEFAULT_M
 
 
 def band_previews(freqs, bands_ppm=None, min_count=DEFAULT_MIN_COUNT,
-                  avg_file_tokens=None, minutes_per_file=MINUTES_PER_FILE):
+                  avg_file_tokens=None, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=DEFAULT_CHARS_PER_MINUTE):
     """Preview numbers for EVERY band at once — what the GUI slider needs. Computed once from the
-    (cached) distribution; sliding just indexes into the result. Returns {band: preview_dict}."""
+    (cached) distribution; sliding just indexes into the result. Returns {band: preview_dict}. With the files'
+    lengths in `freqs` ("lengths", `token_index.Store.lengths`), the hours are the library's real ones
+    (`library_hours`, worked out once): books at `chars_per_minute`, a spoken file with no times at `minutes_per_file`."""
     floors = {b: band_floor_count(b, freqs.get("total_tokens", 0), bands_ppm, min_count) for b in BANDS_ORDER}
     given = _given_back(freqs.get("compounds"), floors.values())      # every band's at once
     ranked = _ranked(freqs.get("unknown", []))                       # and the words' counts, sorted once
+    hours = library_hours(freqs.get("lengths"), minutes_per_file, chars_per_minute)
     return {
-        b: preview(freqs, b, bands_ppm, min_count, avg_file_tokens, minutes_per_file, given.get(floors[b]), ranked)
+        b: preview(freqs, b, bands_ppm, min_count, avg_file_tokens, minutes_per_file, given.get(floors[b]), ranked,
+                   library_hours=hours)
         for b in BANDS_ORDER
     }
+
+
+def library_hours(lengths, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=DEFAULT_CHARS_PER_MINUTE):
+    """The counted library's real hours (HOURS-REAL) from its files' lengths (`token_index.Store.lengths`): the timed
+    files' own seconds, a spoken file with no times — and a file with no length yet (a store from before, until its
+    back-fill) — at `minutes_per_file`, and the read files' characters at `chars_per_minute`. None without lengths
+    (an old caller: the readout's hours as before)."""
+    if not lengths:
+        return None
+    untimed = (lengths.get("untimed_spoken") or 0) + (lengths.get("missing") or 0)
+    try:
+        per_minute = float(chars_per_minute)
+    except (TypeError, ValueError):
+        per_minute = 0.0
+    per_minute = per_minute if per_minute > 0 else DEFAULT_CHARS_PER_MINUTE      # (a hand-edited 0 or word: the default)
+    return ((lengths.get("timed_seconds") or 0) / 3600.0 + untimed * (minutes_per_file or 0) / 60.0
+            + (lengths.get("chars") or 0) / per_minute / 60.0)
 
 
 def _ranked(unknown):
@@ -170,7 +192,7 @@ def _given_back(compounds, floors):
 
 
 def preview(freqs, band, bands_ppm=None, min_count=DEFAULT_MIN_COUNT,
-            avg_file_tokens=None, minutes_per_file=MINUTES_PER_FILE, given=None, ranked=None):
+            avg_file_tokens=None, minutes_per_file=MINUTES_PER_FILE, given=None, ranked=None, library_hours=None):
     """Live-preview numbers for a band selection.
 
     `freqs` is the dict from token_index.unknown_frequencies (total_tokens, known_tokens, unknown).
@@ -181,6 +203,10 @@ def preview(freqs, band, bands_ppm=None, min_count=DEFAULT_MIN_COUNT,
 
     A compound too rare for the band counts toward its parts, as in Generate's list (`_given_back`; `given` is
     this band's, when band_previews has worked every band out at once; `ranked`, the counts `_ranked` sorts).
+
+    `library_hours` (HOURS-REAL, `library_hours`): the library's real hours — the hours between are then those hours
+    over the floor word's uses. None: every file at `minutes_per_file`, as before (the same arithmetic: the library's
+    hours were files × minutes_per_file).
     """
     total = freqs.get("total_tokens", 0)
     known = freqs.get("known_tokens", 0)
@@ -217,7 +243,10 @@ def preview(freqs, band, bands_ppm=None, min_count=DEFAULT_MIN_COUNT,
     # Immersion hours between encounters of the floor (rarest included) word: how long you'd
     # immerse, on average, before meeting it once. occ_per_file = floor density x tokens/file.
     hours_between = None
-    if avg_file_tokens and floor_ppm > 0:
+    if library_hours is not None:
+        if library_hours > 0 and floor_count > 0 and total:
+            hours_between = library_hours / floor_count
+    elif avg_file_tokens and floor_ppm > 0:
         occ_per_file = floor_ppm / 1_000_000 * avg_file_tokens
         if occ_per_file > 0:
             hours_between = (minutes_per_file / 60.0) / occ_per_file

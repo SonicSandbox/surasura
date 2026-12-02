@@ -4048,6 +4048,8 @@ def parse_ass(file_path, language='ja', facts=None):
     except Exception as e:
         print(f"Error reading ASS/SSA {file_path}: {e}")
         return ""
+    if facts is not None:
+        facts["seconds"] = subtitle_seconds(content, ".ass")    # its length (HOURS-REAL): every Dialogue event
     # TV captions read as card-making reads them (ENGINE_REVISION 31): their reading rows dropped, a caption's rows
     # one event — the same lines Connect's pick and Anki Miner read. Arrows stay: close_cue reads them as "runs on"
     from app import caption_clean
@@ -4235,6 +4237,120 @@ def caption_kind(text):
     return kind.group(1) if kind else None
 
 
+# --- a file's own length (HOURS-REAL): what the level's "about every N hours" adds up ------------------------------ #
+# One rule, read by the reader as it reads a file (`extract_text`'s facts "seconds" / "spoken", for the token store's
+# `lengths`) and by the store's one-time back-fill from the raw file (`file_length`), so the two can't drift. A
+# subtitle's length is the latest moment any line is on screen, each line held at most LINE_HELD_MS (a sign timed to
+# 9:59:59 can't make a 10-hour episode); one past NO_TIMES_MS reads as no times. Every cue counts, sung and English
+# lines too: the video plays through them. An .ass / .ssa reads its Dialogue events only, never a Comment. Each number
+# is at most 9 digits (a run past int's digit limit would raise in the reader); a fraction's first 3 are its ms.
+LINE_HELD_MS = 60_000
+NO_TIMES_MS = 5 * 3600 * 1000
+_SRT_TIMES_RE = re.compile(r'(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})[ \t]*-->[ \t]*(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})')
+_ASS_LINE_RE = re.compile(r'^[ \t]*(\[[^\]\r\n]*\]|Format:|Dialogue:)(.*)$', re.M)
+_DURATION_RE = re.compile(r'^(\d{1,9})(?::(\d{1,2}))?(?::(\d{1,2}))?$')
+_HEAD_CHARS = 4096          # the downloader's six header lines fit in it (a title is one line)
+
+
+def _ms(hours, minutes, seconds, fraction):
+    return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(fraction.ljust(3, "0")[:3])
+
+
+def last_moment(times):
+    """A timed file's length in seconds from its lines' (start ms, end ms): the latest moment a line is on screen,
+    each held at most LINE_HELD_MS — or None (no lines, or past NO_TIMES_MS: read as no times)."""
+    last = max((min(end, start + LINE_HELD_MS) for start, end in times), default=None)
+    return last / 1000 if last is not None and 0 < last <= NO_TIMES_MS else None
+
+
+def subtitle_seconds(content, ext):
+    """`last_moment` of a subtitle file's text (`ext`: ".srt", ".ass", ".ssa"): an .srt's every cue; an .ass's
+    Dialogue events in [Events], their Start and End where its Format line puts them."""
+    if ext == ".srt":
+        return last_moment((_ms(*m.groups()[:4]), _ms(*m.groups()[4:])) for m in _SRT_TIMES_RE.finditer(content))
+    times, events, at = [], False, (1, 2)
+    for m in _ASS_LINE_RE.finditer(content):
+        kind = m.group(1)
+        if kind.startswith("["):
+            events = kind.lower() == "[events]"
+        elif not events:
+            continue
+        elif kind == "Format:":
+            fields = [f.strip() for f in m.group(2).split(",")]
+            if "Start" in fields and "End" in fields:
+                at = (fields.index("Start"), fields.index("End"))
+        else:
+            parts = m.group(2).split(",", max(at) + 1)
+            if len(parts) > max(at):
+                start, end = ass_ms(parts[at[0]]), ass_ms(parts[at[1]])
+                if start is not None and end is not None:
+                    times.append((start, end))
+    return last_moment(times)
+
+
+def _transcript_head(text):
+    """The six header lines of a transcript the downloader wrote (`transcript_body`'s rule, read from its head only),
+    or None."""
+    lines = text[:_HEAD_CHARS].split("\n", 6)[:6]
+    if (len(lines) == 6 and lines[2].startswith("Captions: ") and not lines[4].strip()
+            and lines[5].strip() == _TRANSCRIPT_RULE):
+        return lines
+    return None
+
+
+def transcript_seconds(head):
+    """The length a transcript's header names ('channel | date | duration': h:mm:ss, m:ss or s), in seconds, or None —
+    none named. `head`: `_transcript_head`'s lines."""
+    found = _DURATION_RE.match(head[1].rsplit("|", 1)[-1].strip())
+    if not found:
+        return None
+    seconds = 0
+    for n in found.groups():
+        if n is not None:
+            seconds = seconds * 60 + int(n)
+    return float(seconds) if 0 < seconds * 1000 <= NO_TIMES_MS else None
+
+
+def _sidecar_seconds(file_path):
+    """A transcript's length from its sidecar (<stem>.surasura.json's cues, [[text, whole seconds]]: the downloader's):
+    its last cue's second + 5, or None — no sidecar, no cue, or one that won't read."""
+    from app.path_utils import SIDECAR_SUFFIX
+    try:
+        with open(os.path.splitext(file_path)[0] + SIDECAR_SUFFIX, encoding="utf-8") as f:
+            cues = json.load(f).get("cues") or []
+        last = max((int(cue[1]) for cue in cues if isinstance(cue, (list, tuple)) and len(cue) > 1), default=None)
+    except Exception:
+        return None
+    return float(last + 5) if last is not None and 0 <= last and (last + 5) * 1000 <= NO_TIMES_MS else None
+
+
+def _transcript_length(file_path, text):
+    """(spoken, seconds) of a text file: a transcript the downloader wrote is spoken, its length its header's, else
+    its sidecar's; any other text is read (None: no times)."""
+    head = _transcript_head(text)
+    if head is None:
+        return False, None
+    seconds = transcript_seconds(head)
+    return True, seconds if seconds is not None else _sidecar_seconds(file_path)
+
+
+def file_length(file_path, language="ja"):
+    """(spoken, seconds) of the file at `file_path`, read from the raw file by the rule the reader uses (§ above) — the
+    token store's back-fill of rows from before `lengths`. A subtitle reads its times; a text file only its head (and
+    a transcript's sidecar when its header names no length). (spoken, None) when it holds no times; OSError when it
+    can't be opened now (a drive unplugged, a file held: the back-fill marks it to read again, `token_index._UNREAD`)."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in SUBTITLE_EXTENSIONS:
+        content = read_text(file_path, language)
+        try:
+            return True, subtitle_seconds(content, ext)
+        except Exception:
+            return True, None
+    with open(file_path, "rb") as f:
+        head = f.read(_HEAD_CHARS * 4).decode("utf-8-sig", "replace")
+    return _transcript_length(file_path, head.replace("\r\n", "\n"))
+
+
 def _strip_verse_numbers(text):
     """A verse-numbered book's text without its verse numbers. The numbers count up line after line (1, 2, 3 …);
     glued to the verse they change its parse — 7わが子よ reads 7わ as a count (把 'bundles'), so わが is no 我が.
@@ -4300,13 +4416,18 @@ def extract_text(file_path, language='ja', facts=None):
     # And "clues" (Japanese): the names the file says it holds — its speaker labels, the readings it gives — read from
     # its text as written, before any of it is taken out (names.file_clues: § A show's own name clues); absent when
     # it gives none. The tokenizer applies them to this file alone (tokenize_sentences(clues=)).
+    # And its length (HOURS-REAL, `last_moment` § above): "spoken" — a subtitle or a downloaded transcript — and
+    # "seconds", its own length, or None (no times; a text is read, never timed).
     ext = os.path.splitext(file_path)[1].lower()
     text = raw = ""
+    srt_seconds = None
     if ext == '.srt':
         try:
             import pysrt   # lazy: only reading a .srt subtitle file pays this import
             raw = read_text(file_path, language)
             subs = pysrt.from_string(raw)
+            # its length from the cues pysrt just read (`last_moment`; the back-fill's regex reads the same times)
+            srt_seconds = last_moment((sub.start.ordinal, sub.end.ordinal) for sub in subs)
             said = []
             for sub in subs:
                 # Filter out lines without Target characters
@@ -4327,6 +4448,7 @@ def extract_text(file_path, language='ja', facts=None):
             text = "".join(part for part in parts if part)
         except Exception as e:
             print(f"Error reading SRT {file_path}: {e}")
+            srt_seconds = subtitle_seconds(raw, ext)      # (what pysrt couldn't read: the back-fill's regex)
     elif ext in ['.ass', '.ssa']:
         text = parse_ass(file_path, language, facts)
     else:
@@ -4335,7 +4457,14 @@ def extract_text(file_path, language='ja', facts=None):
     if ext not in SUBTITLE_EXTENSIONS:
         if facts is not None:
             facts["captions"] = caption_kind(text)
+            facts["spoken"], facts["seconds"] = _transcript_length(file_path, text)
         text = strip_text_conventions(text, language, ext)
+    elif facts is not None:
+        facts["spoken"] = True
+        if ext == '.srt':
+            facts["seconds"] = srt_seconds
+        else:
+            facts.setdefault("seconds", None)       # (parse_ass's, when it could read the file)
     if facts is not None and language == 'ja' and raw:
         from app import names
         clues = names.file_clues(raw, _sidecar_readings(file_path) if ext not in SUBTITLE_EXTENSIONS else None)
@@ -5996,6 +6125,7 @@ def settings_signature(settings, language):
                            "inline_completed_files", "hide_audio_button", "chunk_size", "priority_markers",
                            "automation"}     # D29's switch (3.0): what runs by itself, never what a run reads
     _UNREAD_CONTEXT = {"search_range", "max_extra", "min_words"}   # no code reads them
+    _UNREAD_SELECTION = {"chars_per_minute"}   # the level's readout alone (HOURS-REAL): no run reads it
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).
     _JAPANESE_ONLY_LOGIC = {"paren_readings", "names_katakana", "names_recurring", "names_kanji",
@@ -6009,6 +6139,8 @@ def settings_signature(settings, language):
     _logic = {k: v for k, v in _sj.get("logic", {}).items() if k not in _NON_ANALYSIS_LOGIC}
     if isinstance(_logic.get("context"), dict):
         _logic["context"] = {k: v for k, v in _logic["context"].items() if k not in _UNREAD_CONTEXT}
+    if isinstance(_logic.get("selection"), dict):
+        _logic["selection"] = {k: v for k, v in _logic["selection"].items() if k not in _UNREAD_SELECTION}
     # Each language's own: its sentence ends, never the other's; the Chinese script only for
     # Chinese (a Japanese run's args carry no script), the Japanese-only switches only for Japanese.
     if isinstance(_logic.get("sentence_boundaries"), dict):
@@ -7185,7 +7317,7 @@ def main():
             freqs = None
             if _store is not None:
                 try:
-                    freqs = _token_index.preview_frequencies(_store, language, user_files_dir, script)
+                    freqs = _token_index.preview_frequencies(_store, language, user_files_dir, script, lengths=False)
                 except Exception as e:
                     # Open, but unreadable now (locked, an I/O error, a damaged table): the same as no
                     # store. Keeping the hand-picked band instead stamped this run current on a band

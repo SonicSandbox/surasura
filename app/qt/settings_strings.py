@@ -492,8 +492,16 @@ ROWS = {
                         "coverage percent target"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
-    "minutes_per_file": ("Minutes per file", "For the “every N hours” estimate",
-                         "How long a file takes you, for the “every N hours” estimate", "minutes per file"),
+    # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
+    "chars_per_minute": ("Reading speed",
+                         "How fast you read books, in characters a minute. To measure it: read for 5 minutes at "
+                         "your pace, then lines × characters in a line ÷ 5 (about 300 is comfortable).",
+                         "Characters a minute, for books in the “every N hours” estimate",
+                         "reading speed characters per minute chars books hours estimate"),
+    "minutes_per_file": ("Episode length when a file has no times",
+                         "Shows and videos count their own length; this is for one without times",
+                         "A show's file with no times counts this many minutes",
+                         "minutes per file episode length hours estimate"),
     "auto_max_words": ("Automatic keeps at least", "Words ahead of you",
                        "Automatic: the commonest level that holds at least this many words.",
                        "automatic max words ahead"),

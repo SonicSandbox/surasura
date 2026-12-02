@@ -385,6 +385,50 @@ BANDS_PPM = {"core": 60000, "common": 45000, "occasional": 30000, "uncommon": 20
              "very_rare": 6000, "native": 1}
 
 
+# A part the compound's reading doesn't say as that word (KOTOBA-R5): the parts table marks it None. 毒棘 is read どくきょく
+# — 毒 (どく) is said, 棘 (とげ) is not; 外骨格 がいこっかく says 骨格, never 外 (そと); 雀牌 じゃんぱい says neither the
+# sparrow すずめ nor, as that word, anything a learner meets.
+UNSAID = {
+    ("毒棘", "ドクキョク"): (("毒", "ドク", True), ("棘", "トゲ", None)),
+    ("外骨格", "ガイコッカク"): (("外", "ソト", None), ("骨格", "コッカク", True)),
+    ("雀牌", "ジャンパイ"): (("雀", "スズメ", None), ("牌", "パイ", None)),
+}
+THORN, SHELL, TILE = ("毒棘", "ドクキョク"), ("外骨格", "ガイコッカク"), ("雀牌", "ジャンパイ")
+
+
+def test_a_part_the_reading_doesnt_say_is_never_given_back_credited_or_read_through():
+    """A rare 毒棘 stays one unknown in a sentence (never 毒 + 棘 とげ) and counts for 毒 alone on the list; 外骨格 for
+    骨格 alone; 雀牌 for nothing. Knowing every part never makes such a compound read already — the learner who knows
+    とげ and どく still meets どくきょく as a new word — and its formula (`known_when`) is its own atom's, never its
+    parts'. A compound whose parts are all said (秘密結社, beside them in one table) is taken apart as it always is."""
+    table = {**PARTS, **UNSAID}
+    view = analyzer.LearningView({key: 1 for key in table}, 3, lambda key: False, parts=table, joins={})
+    for key in (THORN, SHELL, TILE):
+        assert view.units(key) == (key,)
+        assert view.units(key, keep=("毒", "ドク")) == (key,)
+    assert view.credits(THORN) == (("毒", "ドク"),)
+    assert view.credits(SHELL) == (("骨格", "コッカク"),)
+    assert view.credits(TILE) == ()
+    every_part = lambda key: key[0] in {"毒", "棘", "外", "骨格", "雀", "牌", "秘密", "結社"}
+    assert not any(view.readable(key, every_part) for key in (THORN, SHELL, TILE))
+    assert view.readable(("秘密結社", "ヒミツケッシャ"), every_part)
+    atom = lambda key: ((key[0],),)         # a word known: one clause, its own atom
+    assert view.known_when(THORN, atom) == ()
+    assert view.known_when(("秘密結社", "ヒミツケッシャ"), atom) == (("秘密", "結社"),)
+    assert view.units(("秘密結社", "ヒミツケッシャ")) == (("秘密", "ヒミツ"), ("結社", "ケッシャ"))
+
+
+def test_the_slider_never_gives_a_use_back_to_a_part_the_reading_doesnt_say(monkeypatch):
+    """token_index.unknown_distribution, the slider's input, reads the same table: a rare 毒棘 keeps 毒 for its band's
+    give-back, never 棘 (とげ); 雀牌 keeps nothing."""
+    from app import token_index
+    monkeypatch.setattr(analyzer, "compound_parts", lambda: {**PARTS, **UNSAID})
+    freqs = token_index.unknown_distribution({THORN: 1, TILE: 1, ("毒", "ドク"): 1}, 3, language="ja")
+    _uses, parts, _bases = freqs["compounds"]
+    assert parts[THORN] == (("毒", "ドク", True),)
+    assert parts[TILE] == ()
+
+
 def test_the_slider_keeps_only_the_parts_a_use_can_reach_the_list_through(compounds):
     """token_index.unknown_distribution, the slider's input: a bound part (前言) and a known one (トランス) are
     dropped; a one-kanji dictionary word (期) is kept, as the list keeps it (a one-character part the list can never

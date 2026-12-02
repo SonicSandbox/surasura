@@ -299,9 +299,19 @@ def test_a_key_written_at_its_default_leaves_the_run_signature(library):
     assert _run_sig("zh") == old_ends, "2.3's Chinese sentence ends read as today's default, by the run and its signature"
 
 
+def test_only_i_plus_one_retired_reads_as_off_in_the_run_and_its_signature(library):
+    """SETTINGS-PASS (3.0.22): *Only i+1 sentences* is retired — a learner's saved `true` reads as off: the window's
+    argv has no `--only-i-plus-one` (no word leaves the list for want of an i+1 line) and the run signs as the
+    defaults' (a key no run reads is placed *neither*)."""
+    _write({"target_language": "ja"})
+    defaults = _run_sig("ja")
+    _write({"target_language": "ja", "only_i_plus_one": True})
+    assert "--only-i-plus-one" not in _argv("ja")
+    assert _run_sig("ja") == defaults
+
+
 @pytest.mark.parametrize("path, saved, again", [
     ("exclude_single", False, None),
-    ("only_i_plus_one", True, None),
     ("logic.weights.high", 12, 15),
     ("logic.tiers.thresholds", [2000, 4000, 6000, 9000], [2500, 5000, 7500, 12000]),
     ("logic.context.max_chars", 120, 90),

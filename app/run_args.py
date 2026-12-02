@@ -41,8 +41,9 @@ def analyzer_args(settings, language=None, headless=False, opens=True):
     if settings.get("ensure_audio_example", False):
         args.append('--ensure-audio-example')
 
-    if settings.get("only_i_plus_one", False):
-        args.append('--only-i-plus-one')
+    # *Only i+1 sentences* is retired (SETTINGS-PASS, 3.0.22): a saved `only_i_plus_one` reads as off — the sentence
+    # score puts an i+1 line first wherever there is one, and no word leaves the list for want of one. The analyzer's
+    # `--only-i-plus-one` stays a command-line flag only
 
     from app.settings_manager import sentence_length_default     # *Length*'s one default (E-LENGTH)
     low, high = sentence_length_default()

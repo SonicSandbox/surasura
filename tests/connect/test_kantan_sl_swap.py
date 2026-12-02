@@ -923,7 +923,8 @@ def test_a_picked_line_that_is_the_old_cards_own_is_never_the_line(ledger, monke
     anki = _sentence_card(Anki(), 900, word, old)
     _queued(lang, word, line_id="3:1000")
     asked = []                              # the word the line is found by (two lines at one start: E-JOURNEY)
-    monkeypatch.setattr(swap, "_resolve_line_id", lambda steps, l, text, word=None: asked.append(word) or (3, old))
+    monkeypatch.setattr(swap, "_resolve_line_id", lambda steps, l, text, word=None, line=None:
+                        asked.append(word) or (3, old))
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (8, other))
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     row = swap._rows(ledger, "1 = 1")[0]
@@ -1067,10 +1068,12 @@ def test_a_listed_word_whose_kept_lines_all_changed_since_generate_waits_for_ano
     assert got["state"] == swap.ASKED
     swap.look(Steps(), ledger, "ja", anki=anki, files=2)
     row = swap._rows(ledger, "1 = 1")[0]
-    assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, swap.NO_LINE, None), "waits: no job, no card"
+    # (NEEDS-FIX: its true reason kept — the list holds its row, its lines changed since — never "one sentence only")
+    assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, sentences.NONE_NOW, None), "waits: no job, no card"
     entries = needs._swap_entries({"swaps": swap.status_of(ledger.conn, "ja")}, frozenset())
     assert [e.kind for e in entries] == [needs.SWAP_WAITS]
     assert entries[0].title == "No other sentence for 「冒険」 yet."
+    assert [ln.text for ln in entries[0].lines] == ["「冒険」: its other sentences can't be read now: your next Generate reads them again"]
 
 
 # --------------------------------------------------------------------------- #

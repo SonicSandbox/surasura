@@ -334,7 +334,7 @@ def test_the_lengths_read_walks_the_covering_index_and_the_primary_key(tmp_path)
         plan = " ".join(r[-1] for r in store.conn.execute(
             "EXPLAIN QUERY PLAN SELECT TOTAL(l.seconds) FROM files f LEFT JOIN lengths l ON l.path = f.path AND "
             "l.mtime = f.mtime AND l.size = f.size WHERE f.counted = 1"))
-        assert "COVERING INDEX files_head" in plan and "sqlite_autoindex_lengths_1" in plan, plan
+        assert "COVERING INDEX files_head" in plan and "SEARCH l USING PRIMARY KEY" in plan, plan
     finally:
         store.close()
 

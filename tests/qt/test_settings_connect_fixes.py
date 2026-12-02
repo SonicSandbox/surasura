@@ -356,13 +356,14 @@ def first_focusable(view):
 
 
 def test_tab_reaches_connects_switch_and_the_anki_miner_card_where_they_stand(world):
-    """After `attach` fills the slots, the chain runs New cards a day → Connect's switch → Mine words…, and the card's
-    buttons come before the rows below it, never after the last App row."""
+    """After `attach` fills the slots, the chain runs Connect's switch → New cards a day → … Send grammar words (the
+    rows' order since SETTINGS-PASS: *Your cards* first), and the card's buttons come before the rows below it, never
+    after the last App row."""
     page, store, rows, _fake = make(world)
     chain = focus_chain(page)
     at = {w: i for i, w in enumerate(chain)}
     switch = first_focusable(page.rows["connect_enabled"])
-    assert at[rows.new_cards.field.edit] < at[switch] < at[first_focusable(page.rows["connect_send_grammar"])]
+    assert at[switch] < at[rows.new_cards.field.edit] < at[first_focusable(page.rows["connect_send_grammar"])]
     miner = first_focusable(page.rows["anki_miner"])
     assert at[first_focusable(page.rows["enable_youtube_transcripts"])] < at[miner]
     # (Fine-tune's order, EZ-4: Connections under App; since the journey v3 cut-over, J-CUT, the Journey section

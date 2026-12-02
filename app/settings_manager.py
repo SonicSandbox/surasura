@@ -932,7 +932,8 @@ def card_pace(settings) -> str:
     if value is not None:
         return "auto"
     cuts = get("connect_clip_cuts")
-    cuts = None if isinstance(cuts, bool) else cuts             # (a hand-edited true is no number: Automatic, as before)
+    if isinstance(cuts, bool) or not isinstance(cuts, int):     # (a hand-edited true, 6.0 or "6" is no number:
+        cuts = None                                             # Automatic, as `power.clip_cuts` read it)
     if get("connect_low_priority") is True or cuts == 1:
         return "quiet"
     return "fast" if cuts == 6 else "auto"

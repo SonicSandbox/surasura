@@ -162,7 +162,8 @@ def profile_cuts(export):
 
 def clip_cuts(setting=AUTO, own=None, cpus=None, free_mb=None, battery=None):
     """How many clips Anki Miner cuts at once in a Connect run (the run file's `max_parallel_workers`). `setting`:
-    `connect_clip_cuts` — a number 1–CLIP_CUTS_MAX is sent as it is; anything else (AUTO, a hand-edited 0, 9, "3",
+    a number 1–CLIP_CUTS_MAX is sent as it is (the retired `connect_clip_cuts`; since SETTINGS-PASS `pace_cuts` asks
+    for AUTO only); anything else (AUTO, a hand-edited 0, 9, "3",
     true) is automatic: cpus // CORES_PER_CUT, at most half the free memory // CUT_MB, halved on battery, 1 to
     CLIP_CUTS_MAX and never above `own` (`profile_cuts`, when it reads). `cpus` / `free_mb` / `battery`: stand-ins for
     this machine's (tests; None: read here, a memory that can't be read leaves the CPUs to decide)."""
@@ -182,14 +183,15 @@ QUIET, FAST = "quiet", "fast"    # *While cards are made*'s two ends (`settings_
 
 def pace_cuts(pace, own=None, cpus=None, free_mb=None, battery=None):
     """How many clips Anki Miner cuts at once for *While cards are made* (`settings_manager.card_pace`): QUIET 1; FAST
-    the most this PC holds — one per logical CPU, at most half the free memory // CUT_MB, up to CLIP_CUTS_MAX or the
+    the most this PC holds — one per logical CPU it may run on (`usable_cpus`: a VM's share, an affinity mask), at most
+    half the free memory // CUT_MB, up to CLIP_CUTS_MAX or the
     profile's own value (`own`) when it is higher, never halved on battery; anything else `clip_cuts`' automatic
     number. At least 1. `cpus` / `free_mb` / `battery`: stand-ins for this machine's (tests)."""
     if pace == QUIET:
         return 1
     if pace != FAST:
         return clip_cuts(AUTO, own=own, cpus=cpus, free_mb=free_mb, battery=battery)
-    cuts = min(cpus if cpus is not None else (os.cpu_count() or 1), max(CLIP_CUTS_MAX, _own(own) or 0))
+    cuts = min(cpus if cpus is not None else usable_cpus(), max(CLIP_CUTS_MAX, _own(own) or 0))
     free_mb = free_mb if free_mb is not None else _free_mb()
     if free_mb is not None:
         cuts = min(cuts, int(free_mb * 0.5) // CUT_MB)

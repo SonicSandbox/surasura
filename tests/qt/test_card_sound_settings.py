@@ -197,6 +197,22 @@ def test_the_page_says_cards_wait_for_the_ai_voice_and_follows_its_switch_and_da
     assert wait_until(lambda: count.text() == S.SOUND_COUNT_NONE, 5)
 
 
+def test_two_reads_landing_out_of_order_leave_the_latest_line(world, monkeypatch):
+    # why (review, state): the pool may hand two reads back in either order — the voice turned on then off at once
+    # must never leave "cards wait for the AI voice" showing from the first read
+    from tests.qt.test_settings_live import make
+    page, _store, _shell = make(world["fakes"], data={"connect_enabled": True}, language="ja")
+    live = page.live
+    asked = []
+    monkeypatch.setattr(live, "_run", lambda fn, *args, then=None, failed=None: asked.append(then))
+    live._read_sound()                                  # the voice on
+    live._read_sound()                                  # then off
+    first, second = asked
+    second({"real": 0, "ai": 2, "voice": False, "days": 3})
+    first({"real": 0, "ai": 2, "voice": True, "days": 3})          # the older answer lands last
+    assert page.live.parts["card_sound_add"]["count"].text() == S.SOUND_COUNT_NONE
+
+
 def test_no_count_kept_yet_shows_no_count_line(world):
     # why: before Connect's first pass there is no count: the row never shows a 0 it didn't count
     page, _store, _shell = _page(world, "ja")

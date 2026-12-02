@@ -674,12 +674,12 @@ def _one(settings, key, language):
     if key == "connect_video_folders":
         from app.connect import videos
         return videos.configured({key: plain(value_of(settings, key))}, language)
-    found = plain(value_of(settings, key))
-    if key == "known_from_anki" and isinstance(found, str):
-        found = [found]
     if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
         from app import settings_manager            # (a local name in this function: below)
         return settings_manager.card_pace(settings)
+    found = plain(value_of(settings, key))
+    if key == "known_from_anki" and isinstance(found, str):
+        found = [found]
     if key == "junban_off_list":                # Kyou-MO: as Junban reads it, 3.0.17's keys while it's unset
         return _off_list(settings)
     if key == "junban_only_markers":            # IK-5: read as Junban reads it, one reader (a hand-edited "Star" is ✦)

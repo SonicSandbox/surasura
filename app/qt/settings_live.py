@@ -1658,8 +1658,9 @@ class Live(QObject):
         if "count" not in self.parts.get("card_sound_add", {}):
             return                                        # (its row not built yet: read when it is)
         language = self.page.language
-        self._run(read_sound, language, self._settings(),
-                  then=lambda got, lang=language: self._sound(lang, got))
+        asked = self._sound_asked = getattr(self, "_sound_asked", 0) + 1    # the latest read wins: two reads on the
+        self._run(read_sound, language, self._settings(),                 # pool may land in either order
+                  then=lambda got, lang=language: asked == self._sound_asked and self._sound(lang, got))
 
     def _sound(self, language, got):
         from PyQt6 import sip

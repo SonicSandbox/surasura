@@ -173,6 +173,13 @@ def test_fast_is_the_most_this_pc_holds(cpus, free_mb, own, cuts):
     assert power.pace_cuts("fast", own=own, cpus=cpus, free_mb=free_mb, battery=False) == cuts
 
 
+def test_fast_counts_only_the_cpus_this_process_may_run_on(monkeypatch):
+    # why (review, bounds): a VM's share or an affinity mask of 4 of 24 threads — six clips at once would crowd four
+    monkeypatch.setattr(power, "usable_cpus", lambda: 4)
+    monkeypatch.setattr(power.os, "cpu_count", lambda: 24)
+    assert power.pace_cuts("fast", free_mb=64_000, battery=False) == 4
+
+
 def test_fast_is_never_halved_on_battery():
     # why: Fast is the learner's ask for speed; on battery Connect mines only a job they asked for anyway (`runner`)
     assert power.pace_cuts("fast", cpus=24, free_mb=64_000, battery=True) == 6
@@ -194,6 +201,8 @@ def test_anything_else_is_automatic(pace):
     ({"connect_clip_cuts": 6}, "fast"),
     ({"connect_clip_cuts": 3}, "auto"), ({"connect_clip_cuts": "auto"}, "auto"),
     ({"connect_clip_cuts": True}, "auto"),              # a hand-edited true is no number (True == 1 in Python)
+    ({"connect_clip_cuts": 6.0}, "auto"), ({"connect_clip_cuts": "1"}, "auto"),   # nor 6.0 or "1": `clip_cuts` sent
+    ({"connect_clip_cuts": 1.0}, "auto"),                                         # the automatic number for those
     ({"connect_low_priority": "yes"}, "auto"),           # only a real true was ever on
     ({"connect_clip_cuts": 6, "connect_low_priority": True}, "quiet"),
     # the new choice, once made, wins over whatever the old keys still say

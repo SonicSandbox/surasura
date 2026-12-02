@@ -420,6 +420,21 @@ CREATE TABLE IF NOT EXISTS songs (      -- one counted file's share of the songs
     phrases BLOB               -- zlib(json [{phrase index: uses}, {"lemma|reading": uses given to a phrase}])
 );
 """
+# Each file's own length as read (HOURS-REAL: the level's "about every N hours", `Store.lengths`), stamped like `songs`
+# and read only through a join on (path, mtime, size): a changed, moved or re-keyed file's old row simply stops
+# matching (read as missing), so no other write path touches it. A store made before it gets the table at its next
+# open (`_add_counted`) and its rows from the indexer's back-fill (`backfill_lengths`): nothing rebuilt, no version.
+_LENGTHS_TABLE = """
+CREATE TABLE IF NOT EXISTS lengths (    -- one file's length, as of its stamp
+    path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
+    seconds REAL,              -- a timed file's length (analyzer.last_moment); NULL: no times
+    chars INTEGER,             -- its sentences' characters, whitespace out
+    spoken INTEGER             -- 1: a subtitle or a transcript (no times: minutes_per_file, never reading speed)
+);
+"""
+# The rows the indexer's back-fill fills a pass (`backfill_lengths`): one write transaction each, the texts it decodes
+# let go between them.
+BACKFILL_BATCH = 500
 # IF NOT EXISTS on every object, kept as a second guard. Two processes can both read a stale `user_version` (the
 # background indexer and a Generate run race routinely) and both decide the schema is missing; what keeps them apart is
 # the write lock: _ensure_schema builds inside BEGIN IMMEDIATE and looks at the version again inside it, so the second
@@ -456,7 +471,7 @@ CREATE TABLE IF NOT EXISTS bound (      -- maintained rollup of the files' `boun
     PRIMARY KEY (lemma, reading)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-""" + _SONGS_TABLE
+""" + _SONGS_TABLE + _LENGTHS_TABLE
 
 
 def _statements(script):
@@ -473,7 +488,8 @@ def _statements(script):
 
 
 _HEAD_INDEX = "CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside)"
-_REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs")]
+_REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs",
+                                                     "lengths")]
             + _statements(_SCHEMA))
 
 
@@ -546,7 +562,10 @@ def _add_counted(conn):
 
     def no_songs():                 # (the songs' shares, RARITY-SONGS: a store made before them)
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='songs'").fetchone() is None
-    if not missing() and not no_head() and not no_songs():
+
+    def no_lengths():               # (the files' lengths, HOURS-REAL: a store made before them)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lengths'").fetchone() is None
+    if not missing() and not no_head() and not no_songs() and not no_lengths():
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -556,6 +575,8 @@ def _add_counted(conn):
             conn.execute(_HEAD_INDEX)
         if no_songs():
             conn.execute(_SONGS_TABLE.strip())
+        if no_lengths():
+            conn.execute(_LENGTHS_TABLE.strip())
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -1226,6 +1247,52 @@ class Store:
     def file_count(self):
         """How many counted files the store holds (the library's size, as the Rarity slider's average file reads it)."""
         return int(self.conn.execute("SELECT COUNT(*) FROM files WHERE counted = 1").fetchone()[0])
+
+    def lengths(self):
+        """The counted files' lengths (HOURS-REAL; `word_selection.library_hours` turns them into hours): {"timed_seconds":
+        the timed files' seconds, "untimed_spoken": spoken files with no times, "chars": the read files' characters,
+        "missing": counted files with no length row for their stamp (a store from before, until its back-fill)}. One
+        statement: the counted files through `files_head`, each joined to its row by the primary key."""
+        row = self.conn.execute(
+            "SELECT TOTAL(l.seconds), "
+            "SUM(l.path IS NOT NULL AND l.seconds IS NULL AND l.spoken = 1), "
+            "TOTAL(CASE WHEN l.seconds IS NULL AND l.spoken = 0 THEN l.chars END), "
+            "SUM(l.path IS NULL) "
+            "FROM files f LEFT JOIN lengths l "
+            "ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size WHERE f.counted = 1").fetchone()
+        return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
+                "missing": int(row[3] or 0)}
+
+    def lengths_missing(self):
+        """Does any row (counted, kept or set aside) lack a length for its stamp — the indexer's back-fill has work."""
+        return self.conn.execute(_MISSING_LENGTHS + " LIMIT 1").fetchone() is not None
+
+    def backfill_lengths(self, language=None, limit=BACKFILL_BATCH):
+        """Fill `limit` rows at most that have no length for their stamp (a store from before `lengths`), from what the
+        store keeps — the characters from the row's cached texts (no tokenizer) — and the raw file's times
+        (`analyzer.file_length`: a subtitle's, a transcript's header or sidecar). The indexer's, never a Generate's. The
+        rows are read first and written in one short transaction, each only while its file row still has that stamp;
+        rows whose file left the store go. Returns how many rows it looked at (`limit`: there may be more)."""
+        from app import analyzer
+        language = language or self.language
+        rows = self.conn.execute(_MISSING_SELECT + " LIMIT ?", (limit,)).fetchall()
+        found = []
+        for path, mtime, size, blob in rows:
+            texts = _read_texts(blob) if blob else None
+            spoken, seconds = analyzer.file_length(path, language)
+            found.append((path, mtime, size, seconds, _chars(texts or ()), 1 if spoken else 0, path, mtime, size))
+        cur = self.conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        try:
+            cur.executemany("INSERT OR REPLACE INTO lengths(path, mtime, size, seconds, chars, spoken) "
+                            "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS "
+                            "(SELECT 1 FROM files WHERE path = ? AND mtime = ? AND size = ?)", found)
+            cur.execute("DELETE FROM lengths WHERE path NOT IN (SELECT path FROM files)")
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return len(rows)
 
     def counted_files(self):
         """The counted files' keys (normcase absolute paths), in the table's order."""
@@ -2446,6 +2513,7 @@ class Store:
                      _encode_tokens(lines) if lines else None, zlib.compress(words, _BLOB_LEVEL) if words else None,
                      _encode_texts(sentences), _encode_ids(sentences, interner)),
                 )
+                _write_length(cur, key, mtime, size, result.get("length"), sentences)
 
             # Adds / changes — reuse unchanged (fast path), tokenize only the delta; a flag that moved moves the counts.
             todo, by_hand = [], []
@@ -3468,7 +3536,7 @@ def kana_sentences(known_path):
 # --------------------------------------------------------------------------- #
 # The Rarity slider's distribution — one recipe for the dashboard and the analyzer
 # --------------------------------------------------------------------------- #
-def preview_frequencies(store, language, user_files_dir, script="asis", settings=None):
+def preview_frequencies(store, language, user_files_dir, script="asis", settings=None, lengths=True):
     """The unknown-word distribution behind the Rarity slider's numbers. ONE recipe, shared: the
     dashboard's preview reads it, and the analyzer's automatic rarity decides from it, so the band the
     dashboard shows is the band Generate uses. Neither side keeps its own copy.
@@ -3480,11 +3548,15 @@ def preview_frequencies(store, language, user_files_dir, script="asis", settings
     only the band); Japanese one-character words count as the list counts them, by Settings' "List one-kanji
     words only when they're dictionary words" (`singles_rule`). None for an empty store. `settings`: the caller's read
     (`settings_manager.loaded`: the Settings page's level read hands its own), read for every switch here instead of
-    settings.json (SETTINGS-OPEN 2: four reads of the file a preview, each one parsed)."""
+    settings.json (SETTINGS-OPEN 2: four reads of the file a preview, each one parsed). `lengths` (HOURS-REAL): the
+    counted files' lengths too, as "lengths" (`Store.lengths`: the level's hours) — a Generate's automatic rarity asks
+    none (it picks by word counts)."""
     if not store.has_tokens():
         return None
     out = store.unknown_frequencies(**preview_lists(store, language, user_files_dir, script, settings),
                                     settings=settings)
+    if lengths:
+        out["lengths"] = store.lengths()
     _PREPARED.add(language)                     # (its tables decoded: `preview_prepared`)
     return out
 
@@ -3833,6 +3905,36 @@ def _pool_tokenize(path):
 KEPT_TEXT_BATCH = 200       # texts read for the kept-text file, held before they are written: bounded at any library size
 
 
+# The rows with no length for their stamp (`Store.lengths_missing`, `backfill_lengths`): every row, kept and set aside
+# too, so a file that comes back counted has its length.
+_MISSING_LENGTHS = ("SELECT f.path FROM files f WHERE NOT EXISTS (SELECT 1 FROM lengths l "
+                    "WHERE l.path = f.path AND l.mtime = f.mtime AND l.size = f.size)")
+_MISSING_SELECT = ("SELECT f.path, f.mtime, f.size, f.texts FROM files f WHERE NOT EXISTS (SELECT 1 FROM lengths l "
+                   "WHERE l.path = f.path AND l.mtime = f.mtime AND l.size = f.size)")
+
+
+def _chars(texts):
+    """The characters of a file's sentences (`texts`: their strings), whitespace out — what a read file's reading
+    speed is counted in (HOURS-REAL)."""
+    return sum(map(len, "".join(texts).split()))
+
+
+def _write_length(cur, key, mtime, size, length, sentences):
+    """`reconcile`'s write of a file's length row (HOURS-REAL): `length` — the tokenizer's {"seconds", "spoken"}, from
+    the reader's facts — with its sentences' characters. None (a file read back from its kept text, whose facts may hold
+    no times, or a tokenizer that says none): a row only where none matches its stamp, untimed, spoken by its kind."""
+    chars = _chars(s_text for s_text, _tokens in sentences)
+    if length is not None:
+        cur.execute("INSERT OR REPLACE INTO lengths(path, mtime, size, seconds, chars, spoken) VALUES(?,?,?,?,?,?)",
+                    (key, mtime, size, length.get("seconds"), chars, 1 if length.get("spoken") else 0))
+        return
+    from app.path_utils import SUBTITLE_EXTENSIONS
+    spoken = 1 if os.path.splitext(key)[1].lower() in SUBTITLE_EXTENSIONS else 0
+    cur.execute("INSERT OR REPLACE INTO lengths(path, mtime, size, seconds, chars, spoken) SELECT ?, ?, ?, NULL, ?, ? "
+                "WHERE NOT EXISTS (SELECT 1 FROM lengths WHERE path = ? AND mtime = ? AND size = ?)",
+                (key, mtime, size, chars, spoken, key, mtime, size))
+
+
 def _keep_batched(texts, held, key, value):
     """Hold one file's text to keep (`reconcile`); the held ones are written (`texts.put`) once there are
     KEPT_TEXT_BATCH, so a first index of thousands of set-aside files never holds all their text at once. The caller
@@ -3929,6 +4031,8 @@ def make_tokenizer(language, reinforce=False, script="asis"):
                     bound[make_key(s_tokens[i][0], s_tokens[i][1])] += 1
         result = {"sentences": sentences, "counts": counts,
                   "lines": song_lines.file_lines(sentences, facts.get("song_marks") or ())}
+        if "spoken" in facts:   # the reader's own read (HOURS-REAL); a text kept from before, or rebuilt, says none
+            result["length"] = {"seconds": facts.get("seconds"), "spoken": bool(facts["spoken"])}
         if plan_rules.SENTENCE_TABLE >= 1:
             # The sentence table's two numbers, counted once a file here (in the pool's workers), not at every Generate
             # (E-INDEX: sentence_table.file_words). Off, nothing is counted and the row keeps none

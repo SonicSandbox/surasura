@@ -2311,6 +2311,8 @@ HELP_ALSO = {
     "backfill": "Only empty fields: never one you wrote",
     "piyo": "What your AI is told goes to its company. Nothing else leaves.",
     "generate": "Known words, level or a new file: it catches up straight away.",
+    # HOURS-REAL (PROVISIONAL words): the readout's "about every N hours"
+    "level": "Every N hours: your shows and videos at their own length, books at your reading speed",
 }
 # Kantan-B2 (AUDIT A3, finding 3; PROVISIONAL): with cards off, the two card cards say so and never promise cards; their
 # *Open its settings* goes to the switch (`help_cards.live`)

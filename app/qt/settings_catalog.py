@@ -388,6 +388,8 @@ ROWS = (
     _row("strategy", "level", "choice", ("strategy",), options=("freq", "coverage")),
     _row("target_coverage", "level", "number", ("target_coverage",), sub=True, when=_coverage, bounds=(1, 100)),
     _row("min_count", "level", "number", ("logic.selection.min_count",), adv=True, bounds=(1, None)),
+    # HOURS-REAL (PROVISIONAL words): books count at the learner's reading speed in the readout's hours
+    _row("chars_per_minute", "level", "number", ("logic.selection.chars_per_minute",), adv=True, bounds=(30, 3000)),
     _row("minutes_per_file", "level", "number", ("logic.selection.minutes_per_file",), adv=True, bounds=(1, None)),
     _row("auto_max_words", "level", "number", ("logic.selection.auto_max_words",), adv=True, bounds=(1, None)),
 

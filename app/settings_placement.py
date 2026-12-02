@@ -87,6 +87,7 @@ PLACED = {
     "logic.priority_markers.lopsided_threshold": "report",
     "logic.selection.band": "analysis", "logic.selection.auto": "analysis", "logic.selection.auto_max_words": "analysis",
     "logic.selection.min_count": "analysis", "logic.selection.minutes_per_file": "analysis",
+    "logic.selection.chars_per_minute": "neither",      # HOURS-REAL: the level's readout and setup read it, no run
     "logic.selection.bands_ppm": "analysis",
     "logic.modality.target_hours": "analysis", "logic.modality.min_series": "analysis",
     "logic.modality.min_lib_count": "analysis", "logic.modality.min_library_series": "analysis",

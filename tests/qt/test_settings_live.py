@@ -310,6 +310,23 @@ def test_automatic_shows_the_levels_band_and_writes_nothing(qapp, fakes):
     assert slider.value() == "rare" and store.calls == []
 
 
+def test_reading_speed_waits_under_levels_more_options_its_how_to_behind_its_question_mark(qapp, fakes):
+    """HOURS-REAL (PROVISIONAL words): *Reading speed* is Level's, under More options, beside *Episode length when a
+    file has no times*; its ? holds how to measure your own; a change reads the level's numbers again."""
+    page, store, shell = make(fakes)
+    assert page.reveal("logic.selection.chars_per_minute") is True
+    view, row = page.rows["chars_per_minute"], sp.catalog.ROW["chars_per_minute"]
+    assert row.section == "level" and row.adv and row.bounds == (30, 3000) and view.isVisibleTo(page)
+    assert row.label == "Reading speed" and len(row.tip.split()) <= 12
+    assert not view.help.isVisibleTo(page) and view.mark.toolTip() == row.help
+    assert "5 minutes" in row.help and "lines × characters ÷ 5" in row.help
+    assert sp.catalog.ROW["minutes_per_file"].label == "Episode length when a file has no times"
+    reads = fakes.names().count("read_level")
+    store.outside({"logic.selection.chars_per_minute": 180})
+    assert wait_until(lambda: fakes.names().count("read_level") > reads)
+    assert "reading speed" in strings.HELP_ALSO["level"]          # the level's help card says what the hours are
+
+
 def test_a_hand_pick_writes_the_band_and_automatic_off_in_one_set(qapp, fakes):
     fakes.level = ("rare", True, PREVIEWS)
     page, store, shell = make(fakes, {"logic": {"selection": {"auto": True, "band": "common"}}})

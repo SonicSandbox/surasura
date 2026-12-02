@@ -3,7 +3,7 @@
 
 Sonic (2026-10-22): "I'd add the show title it came from, and probably the show that it's targeted for in case the 2
 are different right? One wouldn't change, the other would if it's shuffled." The `from` tag is Connect's, fixed at
-mining. The `for` label (`Surasura::for::<show>`) follows the order: the show of the file the journey first meets the
+mining. The `up-next` label (`Surasura::up-next::<show>`; `Surasura::for::` before TAGS-118) follows the order: the show of the file the journey first meets the
 card's word in. Only notes whose label changed are written ("update only what changed"): one `removeTags` and one
 `addTags` per show whose notes changed, none in the steady state.
 
@@ -18,7 +18,7 @@ from modules.junban.tests.connect_scene import CONNECT_TAG, SCENE, runs_on_disk,
 from modules.junban.tests.connect_scene import settings as connect_settings
 from modules.junban.tests.test_reposition import _patched
 
-FOR = "Surasura::for::"
+FOR = "Surasura::up-next::"
 # 散歩 and 冒険 are met first in file 1, 老婆 in file 3 (the scene's journey; here a card Connect made, in the queue);
 # 走る is yours (no label)
 ON_THE_LIST = ([row for row in SCENE if row[0] in ("散歩", "冒険", "走る")]
@@ -49,31 +49,31 @@ def _reorder(fake, monkeypatch, shows, actions=True):
 # --- the plan: pure ----------------------------------------------------------------------------------------------- #
 def test_the_plan_writes_only_the_notes_whose_label_changes():
     cards = [{"note": 1, "file": 1}, {"note": 2, "file": 1}, {"note": 3, "file": 2}]
-    notes = {1: {"tags": ["Surasura::for::ReZero"]}, 2: {"tags": ["auto-mined"]}, 3: {"tags": ["Surasura::for::ReZero"]}}
+    notes = {1: {"tags": ["Surasura::up-next::ReZero"]}, 2: {"tags": ["auto-mined"]}, 3: {"tags": ["Surasura::up-next::ReZero"]}}
     planned = show_tags.plan(cards, ["ReZero", "Yomi no Tsugai"], notes)
-    assert planned["add"] == {"Surasura::for::ReZero": [2], "Surasura::for::Yomi_no_Tsugai": [3]}
-    assert planned["remove"] == {"Surasura::for::ReZero": [3]}, "note 1 already says ReZero: untouched"
+    assert planned["add"] == {"Surasura::up-next::ReZero": [2], "Surasura::up-next::Yomi_no_Tsugai": [3]}
+    assert planned["remove"] == {"Surasura::up-next::ReZero": [3]}, "note 1 already says ReZero: untouched"
     assert planned["counts"] == {"labelled": 3, "changed": 2}
 
 
 def test_a_note_with_two_cards_takes_its_earliest_cards_show():
     cards = [{"note": 7, "file": 3}, {"note": 7, "file": None}, {"note": 7, "file": 2}]
     planned = show_tags.plan(cards, ["A", "Hibike Euphonium", "C"], {7: {"tags": []}})
-    assert planned["add"] == {"Surasura::for::Hibike_Euphonium": [7]}
+    assert planned["add"] == {"Surasura::up-next::Hibike_Euphonium": [7]}
 
 
 def test_a_card_no_longer_placed_with_the_list_loses_its_label_and_one_with_no_show_gets_none():
     cards = [{"note": 1, "file": None}, {"note": 2, "file": 2}, {"note": 3, "file": 9}]
-    notes = {1: {"tags": ["surasura::FOR::ReZero"]}, 2: {"tags": ["Surasura::for::ReZero"]}, 3: {"tags": []}}
+    notes = {1: {"tags": ["surasura::UP-NEXT::ReZero"]}, 2: {"tags": ["Surasura::up-next::ReZero"]}, 3: {"tags": []}}
     planned = show_tags.plan(cards, ["ReZero", None], notes)
-    assert planned["remove"] == {"surasura::FOR::ReZero": [1], "Surasura::for::ReZero": [2]}, \
+    assert planned["remove"] == {"surasura::UP-NEXT::ReZero": [1], "Surasura::up-next::ReZero": [2]}, \
         "unplaced (1), and a file whose item names no show (2): their old label comes off, in its own spelling"
     assert planned["add"] == {}, "a file number past the library's files names no show (3)"
 
 
 def test_a_library_that_cannot_be_read_plans_nothing_and_strips_no_label():
     cards = [{"note": 1, "file": 1}]
-    planned = show_tags.plan(cards, None, {1: {"tags": ["Surasura::for::ReZero"]}})
+    planned = show_tags.plan(cards, None, {1: {"tags": ["Surasura::up-next::ReZero"]}})
     assert not show_tags.has_work(planned)
 
 
@@ -82,12 +82,12 @@ def test_a_label_anki_keeps_composed_is_the_same_label_as_a_decomposed_title():
     import unicodedata
     nfc = unicodedata.normalize("NFC", "ざつ旅")
     planned = show_tags.plan([{"note": 1, "file": 1}], [unicodedata.normalize("NFD", "ざつ旅")],
-                             {1: {"tags": ["Surasura::for::" + nfc]}})
+                             {1: {"tags": ["Surasura::up-next::" + nfc]}})
     assert not show_tags.has_work(planned)
 
 
 def test_the_label_is_kept_whatever_its_case():
-    planned = show_tags.plan([{"note": 1, "file": 1}], ["ReZero"], {1: {"tags": ["surasura::for::rezero"]}})
+    planned = show_tags.plan([{"note": 1, "file": 1}], ["ReZero"], {1: {"tags": ["surasura::up-next::rezero"]}})
     assert not show_tags.has_work(planned), "Anki's tags ignore case: no remove-then-add of the same label"
 
 
@@ -95,8 +95,8 @@ def test_the_label_is_kept_whatever_its_case():
 def test_a_reorder_labels_each_placed_card_once_then_writes_nothing_while_nothing_moved(tmp_path, monkeypatch):
     fake = scene(tmp_path, ON_THE_LIST)
     _reorder(fake, monkeypatch, SHOWS)
-    assert _labels(fake, "散歩") == _labels(fake, "冒険") == ["Surasura::for::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"]
-    assert _labels(fake, "老婆") == ["Surasura::for::Yomi_no_Tsugai"]
+    assert _labels(fake, "散歩") == _labels(fake, "冒険") == ["Surasura::up-next::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"]
+    assert _labels(fake, "老婆") == ["Surasura::up-next::Yomi_no_Tsugai"]
     assert _labels(fake, "走る") == [], "yours: not placed by the journey, no show"
     assert [action for action, _n, _t in _label_calls(fake)] == ["addTags", "addTags"], "one request a show"
 
@@ -113,8 +113,8 @@ def test_after_a_shuffle_only_the_cards_whose_show_changed_are_retagged(tmp_path
     _reorder(fake, monkeypatch, shuffled)
     moved = sorted([fake.card_of("散歩")["note"], fake.card_of("冒険")["note"]])
     assert _label_calls(fake) == [
-        ("removeTags", moved, "Surasura::for::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"),
-        ("addTags", moved, "Surasura::for::Hibike!_Euphonium_3")], "two requests: the old label off, the new on"
+        ("removeTags", moved, "Surasura::up-next::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"),
+        ("addTags", moved, "Surasura::up-next::Hibike!_Euphonium_3")], "two requests: the old label off, the new on"
     assert fake.notes[fake.card_of("老婆")["note"]]["tags"] == roba, "老婆's show didn't change: untouched"
 
 
@@ -126,7 +126,7 @@ def test_labels_alone_are_written_without_a_new_snapshot(tmp_path, monkeypatch):
     _reorder(fake, monkeypatch, SHOWS)
     snapshots = runs_on_disk()
     _reorder(fake, monkeypatch, ["Hibike! Euphonium 3", None, "Yomi no Tsugai"])
-    assert _labels(fake, "散歩") == ["Surasura::for::Hibike!_Euphonium_3"]
+    assert _labels(fake, "散歩") == ["Surasura::up-next::Hibike!_Euphonium_3"]
     assert runs_on_disk() == snapshots
 
 
@@ -144,7 +144,7 @@ def test_a_library_read_failure_during_a_reorder_leaves_every_label(tmp_path, mo
     _reorder(fake, monkeypatch, SHOWS)
     _reorder(fake, monkeypatch, None)
     assert _label_calls(fake) == []
-    assert _labels(fake, "老婆") == ["Surasura::for::Yomi_no_Tsugai"]
+    assert _labels(fake, "老婆") == ["Surasura::up-next::Yomi_no_Tsugai"]
 
 
 # --- the shows, from the library store ------------------------------------------------------------------------------ #
@@ -208,7 +208,7 @@ def test_labels_alone_wait_while_you_review(tmp_path, monkeypatch):
     _ReviewStarts(fake, _review_checks(fake) - before)  # …all quiet; the review begins right before the labels
     _reorder(fake, monkeypatch, ["Hibike! Euphonium 3", None, "Yomi no Tsugai"])
     assert _label_calls(fake) == [], "a review began: no label written"
-    assert _labels(fake, "散歩") == ["Surasura::for::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"]
+    assert _labels(fake, "散歩") == ["Surasura::up-next::Re:Zero_kara_Hajimeru_Isekai_Seikatsu"]
 
 
 def test_a_review_found_before_the_actions_writes_no_label(tmp_path, monkeypatch):
@@ -242,7 +242,7 @@ def test_a_label_anki_refused_is_a_warning_and_never_holds_up_the_next_reorder(t
     assert any("show label" in w for w in done["report"]["warnings"]), done["report"]["warnings"]
     monkeypatch.setattr(ankiconnect, "add_tags", real)
     _reorder(fake, monkeypatch, SHOWS)
-    assert _labels(fake, "老婆") == ["Surasura::for::Yomi_no_Tsugai"], "the next re-order runs and writes it"
+    assert _labels(fake, "老婆") == ["Surasura::up-next::Yomi_no_Tsugai"], "the next re-order runs and writes it"
 
 
 # why: the warning counts cards, not failures; two show labels Anki refused on the same note are one card, so the line says 1.
@@ -258,3 +258,12 @@ def test_two_label_refusals_on_one_note_count_as_one_card_in_the_warning():
     lines = reposition._labels_warning(other)
     assert len(lines) == 1, lines
     assert lines[0].startswith("2 cards kept an old show label"), lines[0]
+
+def test_an_old_for_label_is_taken_off_and_its_new_name_put_on():
+    """TAGS-118: the label's name before (`Surasura::for::`) is read as this label — a re-order takes it off and puts
+    `up-next` on (here the same show: a rename, never two labels on one note), and drops one whose show moved."""
+    cards = [{"note": 1, "file": 1}, {"note": 2, "file": 2}]
+    notes = {1: {"tags": ["Surasura::for::ReZero"]}, 2: {"tags": ["Surasura::for::ReZero"]}}
+    planned = show_tags.plan(cards, ["ReZero", "Yomi no Tsugai"], notes)
+    assert planned["remove"] == {"Surasura::for::ReZero": [1, 2]}
+    assert planned["add"] == {"Surasura::up-next::ReZero": [1], "Surasura::up-next::Yomi_no_Tsugai": [2]}

@@ -93,6 +93,7 @@ class TestSettingsManager(unittest.TestCase):
         self.assertEqual(sel["bands_ppm"]["very_rare"], 2.5)
         self.assertEqual(sel["min_count"], 2)  # universal one-off floor (Native lands just under 100%)
         self.assertEqual(sel["minutes_per_file"], 18)  # feeds the "meet each word every N hours" estimate
+        self.assertEqual(sel["chars_per_minute"], 300)  # HOURS-REAL: a book counts at this reading speed in it
 
     def test_selection_partial_override_deep_merges(self):
         # A user overriding just the band keeps the shipped ppm floors (deep merge for logic.*).
@@ -116,6 +117,16 @@ class TestSettingsManager(unittest.TestCase):
         self.assertEqual(sel["bands_ppm"]["core"], 2000)     # untouched band -> default
         self.assertIn("very_rare", sel["bands_ppm"])         # missing band filled
         self.assertEqual(sel["min_count"], 2)                # missing scalar filled
+        self.assertEqual(sel["minutes_per_file"], 18)
+        self.assertEqual(sel["chars_per_minute"], 300)       # HOURS-REAL: a settings.json from before gets the default
+
+    def test_a_saved_reading_speed_wins(self):
+        # HOURS-REAL: the learner's own reading speed is kept as saved, the rest of the block filled in.
+        partial = {"logic": {"selection": {"chars_per_minute": 180}}}
+        with open(self.test_settings_path, 'w', encoding='utf-8') as f:
+            json.dump(partial, f)
+        sel = settings_manager.load_settings()["logic"]["selection"]
+        self.assertEqual(sel["chars_per_minute"], 180)
         self.assertEqual(sel["minutes_per_file"], 18)
 
     def test_automatic_rarity_ships_off_with_an_850_word_line(self):

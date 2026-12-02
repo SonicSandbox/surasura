@@ -280,7 +280,9 @@ def context_of(language, path, store=None):
 
 
 _KEPT = {}                  # language -> (the plan file's path, time and size, its candidates, {key: its row}): `_listed`
-_LEMMAS = {}                # language -> (the rows `_listed` read, {lemma: their row numbers}): `_row_of`
+_LEMMAS = {}                # language -> (the rows `_listed` read, {lemma: their row numbers}, {lemma: its first row
+#                             number}): `_row_of`, `list_word`
+_TOKENIZE = {}              # (language, script) -> the analyzer's tokenize a card's word is read with (`card_tokenize`)
 
 
 def _listed(language):
@@ -313,13 +315,7 @@ def _row_of(language, kept, rows, key, old=None):
     k = rows.get((key[0], key[1] or ""))
     if k is not None or key[1]:
         return k
-    hit = _LEMMAS.get(language)
-    if hit is None or hit[0] is not rows:
-        index = {}
-        for (lemma, _reading), n in rows.items():
-            index.setdefault(lemma, []).append(n)
-        hit = _LEMMAS[language] = (rows, index)
-    same = hit[1].get(key[0]) or []
+    same = _lemmas(language, rows)[0].get(key[0]) or []
     if len(same) == 1:
         return same[0]
     from app import plan_rules
@@ -327,6 +323,68 @@ def _row_of(language, kept, rows, key, old=None):
         0 <= s < len(kept.sentences) and same_line(kept.sentences[s][plan_rules.TEXT], old)
         for s in list(kept.pools[n][1]) + [kept.pools[n][0]])]
     return held[0] if len(held) == 1 else None
+
+
+def _lemmas(language, rows):
+    """({lemma: its row numbers}, {lemma: its first row number}) of the list's `rows` (`_listed`), built once per
+    version of the plan file."""
+    hit = _LEMMAS.get(language)
+    if hit is None or hit[0] is not rows:
+        index = {}
+        for (lemma, _reading), n in rows.items():
+            index.setdefault(lemma, []).append(n)
+        hit = _LEMMAS[language] = (rows, index, {lemma: min(ns) for lemma, ns in index.items()})
+    return hit[1], hit[2]
+
+
+def list_word(language, word):
+    """The list's word a card's spelling is -> its lemma, where the one card-matching rule places it among the list's
+    words (`anki_match.card_key`, the card read alone by the analyzer: 投げつける, a card's, is the list's 投げ付ける;
+    认真地 认真); else `word` as it is — the list holds it, places it nowhere, or there is no readable list. Swap asks the
+    picker by it (`swap.choose_line`): a swap from Anki's ⇄ carries the card's spelling, and an ask spelled so found
+    no row and no line (the token store keys the list's spelling too)."""
+    _kept, rows = _listed(language)
+    if not rows or not isinstance(word, str) or not word:
+        return word
+    index, rank_of = _lemmas(language, rows)
+    if word in index:
+        return word
+    try:
+        from app import analyzer, anki_match
+        tokenize = card_tokenize(language)
+        key = anki_match.card_key(word, rank_of, language, tokenize=tokenize,
+                                  verb=analyzer.chinese_verb if language == "zh" else None)[0]
+    except Exception:
+        log.info("Swap: a card's word couldn't be placed on the list; asked as it is", exc_info=True)
+        return word
+    return key or word
+
+
+def card_tokenize(language):
+    """The analyzer's tokenizer a card's word is read with alone (`anki_match.card_key`'s `tokenize`: Japanese as
+    every run reads, Chinese in the learner's script — the list's words are in it) -> its `tokenize`, built once a
+    process; None when it can't be built (the card is then placed by its letters alone; a build that failed is not
+    tried again in this process). `anki_match` holds no tokenizer by rule (its docstring): the one who asks builds it."""
+    script = None
+    try:
+        if language == "zh":
+            from app import settings_manager, zh_script
+            script = zh_script.effective(language, settings_manager.load_settings().get("zh_script"))
+    except Exception:
+        script = None
+    if (language, script) not in _TOKENIZE:
+        got = None
+        try:
+            from app import analyzer
+            if language == "zh":
+                got = analyzer.ChineseTokenizer(script=script).tokenize
+            else:
+                analyzer.SANITIZE_JA = True             # as every Japanese run sets it (static_html_generator)
+                got = analyzer.JapaneseTokenizer().tokenize
+        except Exception:
+            log.info("Connect: no tokenizer for a card's word (%s)", language, exc_info=True)
+        _TOKENIZE[(language, script)] = got
+    return _TOKENIZE[(language, script)]
 
 
 def files_saying(language, words):

@@ -444,9 +444,12 @@ ROWS = {
     "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
                               "Overwrites Anki's sort number. Restore puts it back. Off by default.",
                               "freqsort sort number overwrite"),
-    "junban_tag_markers": ("Tag ✦ ⚖ 📖 markers", "As sub-tags of the tag below",
-                           "Adds marker sub-tags (::star, ::reading) for filtered decks.",
-                           "markers star lopsided reading tag"),
+    # MARKERS-ON (3.0.22, PROVISIONAL): on by default, every listed card's marks kept true by each re-order
+    "junban_tag_markers": ("✦ ⚖ 📖 marks on your cards", "On: each re-order keeps them true on your listed cards",
+                           "✦ high leverage · ⚖ lopsided: almost all from one part of your library · 📖 a word "
+                           "you'll read more than hear. Tags under Surasura (::☆ ::⚖ ::文); a mark that no longer "
+                           "applies comes off.",
+                           "markers marks star lopsided reading tag card"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",
@@ -492,8 +495,16 @@ ROWS = {
                         "coverage percent target"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
-    "minutes_per_file": ("Minutes per file", "For the “every N hours” estimate",
-                         "How long a file takes you, for the “every N hours” estimate", "minutes per file"),
+    # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
+    "chars_per_minute": ("Reading speed",
+                         "How fast you read books, in characters a minute. To measure it: read for 5 minutes at "
+                         "your pace, then lines × characters in a line ÷ 5 (about 300 is comfortable).",
+                         "Characters a minute, for books in the “every N hours” estimate",
+                         "reading speed characters per minute chars books hours estimate"),
+    "minutes_per_file": ("Episode length when a file has no times",
+                         "Shows and videos count their own length; this is for one without times",
+                         "A show's file with no times counts this many minutes",
+                         "minutes per file episode length hours estimate"),
     "auto_max_words": ("Automatic keeps at least", "Words ahead of you",
                        "Automatic: the commonest level that holds at least this many words.",
                        "automatic max words ahead"),

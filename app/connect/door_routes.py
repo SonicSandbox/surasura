@@ -6,7 +6,8 @@ learner pressed (SPEC row 11: no second card maker), and Connect's next look mak
   Swap: a new card; one out, one in — once the new one is made, Swap suspends and tags the old one, and its Undo puts
   it back as it was: `swap.JOURNEY_TAKES_OLD`, the one place that turns, PROVISIONAL).
   The old card is the newest one Connect made for the word that may still be in Anki (`deleted._newer_cards`); a card
-  of your own Connect didn't make is none (its line isn't known to Swap, so it isn't avoided or tagged).
+  of your own Connect didn't make is none (its line isn't known to Swap, so it isn't avoided or tagged), and a card you
+  edited to another word in Anki is that word's (`anki_sync.note_words`: the sync's own read of it).
 - `card/make` {lang, word, line_id, item, line} — *Add now* on a word with no card: its card from this line. Pinned as every
   swap's card is (`tidy.asked_for` reads Swap's record), and it counts in the cap as any Connect card (D3).
 
@@ -142,7 +143,7 @@ def _start_connect(settings):
 
 def _asked(lang, word, line_id, picked, journey):
     """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False)."""
-    from app import door
+    from app import anki_sync, door
     from app.connect import deleted, ledger as ledger_mod, sentences, swap
     try:
         with ledger_mod.Ledger() as ledger:
@@ -151,7 +152,9 @@ def _asked(lang, word, line_id, picked, journey):
                                (lang, word, swap.ASKED, swap.QUEUED, swap.WAITS))
             if open_:
                 return {"id": open_[-1]["id"], "state": open_[-1]["state"], "new": False}
-            notes = deleted._newer_cards(ledger.conn, lang, {word}).get(word) or set()
+            # the card's word now, as the last sync read it: a card the learner edited to another word is that
+            # word's (CONNECT-KEYS: *Add now* on 棘 never swaps their 毒棘 card; ⇄ on 毒棘 swaps it)
+            notes = deleted._newer_cards(ledger.conn, lang, {word}, anki_sync.note_words(lang)).get(word) or set()
             old_note = max(notes) if notes else None
             swapped = not journey and old_note is not None
             if swapped:

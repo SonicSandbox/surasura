@@ -39,10 +39,13 @@ Restore undoes it without touching the reorder's.
 import os
 
 from app import anki_connect
-from modules.junban import ankiconnect, connect, reposition, spaced, unlisted
+from modules.junban import ankiconnect, connect, reposition, spaced, touchup, unlisted
 
-# What "reorder only" leaves out: every note or card write beyond the positions themselves.
-_POSITIONS_ONLY = {"junban_tag": "", "junban_tag_markers": False, "junban_write_frequency": False,
+# What "reorder only" leaves out: every note or card write beyond the positions themselves — but the ✦ ⚖ 📖 marks
+# (MARKERS-ON, Sonic 2026-12-01: every listed card's marks kept true by each re-order, the automatic one too), which
+# keep their own switch and the parent they had (`decide_actions`); only `positions_only` (the command line's
+# `junban --auto`) leaves them out as well.
+_POSITIONS_ONLY = {"junban_tag": "", "junban_write_frequency": False,
                    "junban_write_freqsort": False,
                    "junban_later_tag": False, "junban_later_flag": False, "junban_later_suspend": False,
                    "junban_show_tags": False}
@@ -183,14 +186,21 @@ def decide_actions(settings, positions_only=False):
     2.x: while Connect's preview is on, the run is unattended: positions only, whatever `junban_auto_actions` says
     (G1.3-8: "just reorder for this version"). 3.0 (HY-6, `connect.UNATTENDED_ACTIONS`): Connect on strips nothing —
     `junban_auto_actions` and the actions' own settings decide. Positions only (with, from 3.0, the suspend setting's
-    say while Connect is on) with the switch off, and with `positions_only`."""
+    say while Connect is on) with the switch off, and with `positions_only`. MARKERS-ON (3.0.22): the ✦ ⚖ 📖 marks
+    ride every automatic run by their own switch, under the parent read here before `junban_tag` is blanked
+    (`junban_marker_parent`); only `positions_only` turns them off."""
     unattended = connect.preview_on(settings) and not connect.UNATTENDED_ACTIONS
     if positions_only or settings.get("junban_auto_actions") is not True or unattended:
         keep = {"junban_later_suspend"} if connect.suspends_unattended(settings) else set()
         # Kyou-MO: *Set aside* places your cards off the list at the back as well as marking them — positions only
         # keeps the place (*At the back*) and drops the marks, unless the suspend is kept (then still set aside)
         placed = unlisted.choice(settings)
+        parent = touchup.options(settings)["marker_parent"]     # MARKERS-ON: read before `junban_tag` is blanked
         settings.update({key: value for key, value in _POSITIONS_ONLY.items() if key not in keep})
+        if positions_only:
+            settings["junban_tag_markers"] = False
+        else:
+            settings["junban_marker_parent"] = parent
         settings["junban_off_list"] = "back" if placed == "aside" and not keep else placed
     return settings
 

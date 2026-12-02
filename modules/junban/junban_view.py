@@ -236,7 +236,9 @@ def touch_summary(controls):
     (the Tk `_sync_touchups`). -> (parts, no_action)."""
     parts = []
     if controls.get("tag_on") and str(controls.get("tag_name") or "").strip():
-        parts.append("tag" + (" + markers" if controls.get("markers_on") else ""))
+        parts.append("tag")
+    if controls.get("markers_on"):                  # MARKERS-ON: the marks need no plain tag (`Surasura` then)
+        parts.append("✦ ⚖ 📖 marks")
     if controls.get("freq_on") and str(controls.get("freq_field") or "").strip():
         parts.append("frequency")
     if controls.get("freqsort_on"):
@@ -250,8 +252,8 @@ def touch_summary(controls):
 
 def marker_tag_names(tag):
     """The marker sub-tags the run writes (`touchup.marker_tag`): the tooltip names them as they are written (the Tk
-    tooltip's "Surasura::star…" was stale: D6)."""
-    return [touchup.marker_tag(tag or "Surasura", name) for name in match.MARKERS]
+    tooltip's "Surasura::star…" was stale: D6). `tag`: the plain tag while its box is ticked, else "" (`Surasura`)."""
+    return [touchup.marker_tag(tag or touchup.MARKER_PARENT, name) for name in match.MARKERS]
 
 
 # --- the buttons --------------------------------------------------------------------------------------------------- #
@@ -705,9 +707,10 @@ def touchup_clause(stats):
     tagged = counts.get("tag") or 0
     if tagged:
         parts.append(f"tag {tagged} note{'' if tagged == 1 else 's'}")
-    marked = counts.get("markers") or 0
+    # MARKERS-ON: every listed card's marks kept true — the notes whose marks change (`touchup.plan_markers`)
+    marked = ((((stats or {}).get("marker_labels") or {}).get("counts") or {}).get("changed")) or 0
     if marked:
-        parts.append(f"add marker tags to {marked} note{'' if marked == 1 else 's'}")
+        parts.append(f"bring the ✦ ⚖ 📖 marks up to date on {marked} note{'' if marked == 1 else 's'}")
     frequency = counts.get("frequency") or 0
     if frequency:
         parts.append(f"add the frequency number to {frequency} "

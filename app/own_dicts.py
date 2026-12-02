@@ -12,7 +12,8 @@ doesn't know.
 - **The text never leaves the PC.** It goes into the learner's own page only, as plain text (never HTML: the page sets
   it as text, so a dictionary's markup never runs beside the door's token); Send report never carries it (SPEC §4).
 - **Memoised** for the process by the chain and each dictionary's file stamp (`stamp`): a second render in one process
-  looks up only words it hasn't seen.
+  looks up only words it hasn't seen. A render is a process of its own, so the page's answers are also kept on disk
+  (`Memo`, JOURNEY-SPEED): in the local data folder, never in results/ (Send report takes results/).
 """
 import html.parser
 import json
@@ -22,6 +23,8 @@ import sqlite3
 
 TEXT_MAX = 1200                 # characters a definition keeps on the page
 ROWS_MAX = 6                    # an entry's rows (its senses) read at most
+FORMAT = 1                      # in `Memo`'s keys: bump when a definition's text or a Kanjium entry is read another way
+MEMO_DIR = "journey"            # `Memo`'s folder in the local data folder: own-<language>.json
 REDIRECT = "⟶"                  # Anki Miner's redirect row: a negative sequence whose content holds the arrow
 _BREAKS = frozenset(("br", "div", "li", "p", "tr", "ol", "ul", "dd", "dt"))
 
@@ -110,11 +113,15 @@ def _hira(text):
     return (text or "").translate(_TO_HIRA)
 
 
-def _title(conn, dict_id):
+def _title(conn, dict_id, strict=False):
+    """The dictionary's shown name (its `source_name`, else its id); `strict`: a failed read raises (`lookup` keeps no
+    answer made from it)."""
     try:
         row = conn.execute("SELECT value FROM meta WHERE key = 'source_name'").fetchone()
         return row[0] if row and row[0] else dict_id
     except sqlite3.Error:
+        if strict:
+            raise
         return dict_id
 
 
@@ -147,18 +154,114 @@ def _entry(conn, word, reading):
 _MEMO = {}                      # {(root, stamp): {(word, reading): (title, text) | None}}
 
 
-def lookup(words, root=None):
+def memo_path(language):
+    """`Memo`'s file for a language's page: `<local data>/journey/own-<language>.json` (raises where there's none)."""
+    from app.path_utils import get_local_data_path
+    return os.path.join(get_local_data_path(), MEMO_DIR, f"own-{language}.json")
+
+
+class Memo:
+    """What the last page asked of the learner's own Anki Miner data — each word's first hit in the chain (or none: most
+    words, each a query per dictionary) and its Kanjium entry (or none) — so a render, a process of its own, asks the
+    dictionaries and scans the copy only for the words it hasn't seen (JOURNEY-SPEED: 0.14 s + 0.04 s a render at
+    20,000 files, every render). Kept on this PC only: the local data folder, which Send report and *Make a zip* never
+    take (results/, where `journey_render.WordMemo` lives, they do — so that memo never holds this). Each half is kept
+    only while its key holds — the chain's `stamp` (+ `FORMAT`); the copy's path, size and time — and pruned at `save`
+    to the words this page asked (a half the page didn't ask is kept whole). A missing or unreadable memo is an empty
+    one: the page is the same, only slower."""
+
+    def __init__(self, path):
+        self.path, self.dirty = path, False
+        self.keys, self.halves = {"d": None, "k": None}, {"d": {}, "k": {}}
+        self._asked = {"d": None, "k": None}             # None: the half wasn't asked (kept whole at `save`)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            for half in ("d", "k"):
+                if data.get("v") == FORMAT and isinstance(data.get(half), dict) and isinstance(data.get(half + "_key"), str):
+                    self.keys[half], self.halves[half] = data[half + "_key"], data[half]
+        except Exception:
+            pass
+        self._held = {half: len(held) for half, held in self.halves.items()}
+
+    def held(self, half, key, names):
+        """{name: its answer} for the names the memo holds under `key` (marked asked, so `save` keeps them)."""
+        asked = self._asked[half] = self._asked[half] if self._asked[half] is not None else set()
+        asked.update(names)
+        if key is None or key != self.keys[half]:
+            return {}
+        held = self.halves[half]
+        return {name: held[name] for name in names if name in held}
+
+    def add(self, half, key, found):
+        """Keep `found` ({name: answer}) under `key`; another key than the memo's drops the half's old answers first."""
+        if key is None:
+            return
+        if key != self.keys[half]:
+            self.keys[half], self.halves[half], self.dirty = key, {}, True
+        held = self.halves[half]
+        for name, answer in found.items():
+            if name not in held or held[name] != answer:
+                held[name] = answer
+                self.dirty = True
+
+    def save(self):
+        """Write the memo, pruned to this page's words, when anything was added or dropped. Best-effort, never raises."""
+        kept = {half: held if self._asked[half] is None else {k: v for k, v in held.items() if k in self._asked[half]}
+                for half, held in self.halves.items()}
+        if not self.dirty and all(len(kept[half]) == self._held[half] for half in kept):
+            return
+        tmp = f"{self.path}.{os.getpid()}.tmp"
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"v": FORMAT, "d_key": self.keys["d"], "d": kept["d"],
+                                    "k_key": self.keys["k"], "k": kept["k"]}, ensure_ascii=False, separators=(",", ":")))
+            os.replace(tmp, self.path)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _answer(value):
+    """A memo's answer for a word: (title, text), or None for no hit; anything else (a damaged memo) is not held."""
+    if value is None:
+        return None
+    if isinstance(value, list) and len(value) == 2 and all(isinstance(v, str) for v in value):
+        return tuple(value)
+    raise ValueError
+
+
+def lookup(words, root=None, memo=None):
     """{(word, reading): (dictionary title, text)} for each (word, reading) a dictionary of the chain holds — the first
-    in chain order (MainDefinition's first hit). Words no dictionary holds are left out; without Anki Miner, {}."""
+    in chain order (MainDefinition's first hit). Words no dictionary holds are left out; without Anki Miner, {}.
+    `memo`: a `Memo` — the words it holds under this chain's stamp are not looked up again, and the rest are kept in it
+    (a word whose look met a failed read is never kept: the next render asks again)."""
     links = chain(root)
     if not links:
         return {}
-    memo = _MEMO.setdefault((root or home(), stamp(links)), {})
-    wanted = [w for w in dict.fromkeys(words) if w not in memo]
+    root = root or home()
+    stamped = stamp(links)
+    found_ = _MEMO.setdefault((root, stamped), {})
+    key = None
+    if memo is not None and all(size is not None for _id, _time, size in stamped):    # an unreadable file: no key
+        key = json.dumps([FORMAT, TEXT_MAX, ROWS_MAX, root, stamped], ensure_ascii=False)
+    if memo is not None:
+        names = {"\t".join(w): w for w in dict.fromkeys(words)}
+        for name, value in memo.held("d", key, list(names)).items():
+            if names[name] not in found_:
+                try:
+                    found_[names[name]] = _answer(value)
+                except ValueError:
+                    pass                                # a damaged answer: looked up again
+    wanted = [w for w in dict.fromkeys(words) if w not in found_]
+    sure = {}
     open_ = {}
     try:
         for word, reading in wanted:
-            found = None
+            found, clean = None, True
             for dict_id, path in links:
                 conn = open_.get(dict_id)
                 if conn is None:
@@ -166,22 +269,32 @@ def lookup(words, root=None):
                         conn = open_[dict_id] = _open(path)
                     except (sqlite3.Error, ValueError, OSError):  # a relative or odd path too: no hit
                         open_[dict_id] = False
+                        clean = False
                         continue
                 if conn is False:
+                    clean = False
                     continue
                 try:
                     text = _entry(conn, word, _hira(reading))
                 except sqlite3.Error:
+                    clean = False
                     continue
                 if text:
-                    found = (_title(conn, dict_id), text)
+                    try:
+                        found = (_title(conn, dict_id, strict=True), text)
+                    except sqlite3.Error:
+                        found, clean = (dict_id, text), False     # the page shows it; the memo never keeps it
                     break
-            memo[(word, reading)] = found
+            found_[(word, reading)] = found
+            if clean:
+                sure["\t".join((word, reading))] = list(found) if found else None
     finally:
         for conn in open_.values():
             if conn:
                 conn.close()
-    return {key: memo[key] for key in dict.fromkeys(words) if memo.get(key)}
+    if memo is not None:
+        memo.add("d", key, sure)
+    return {key: found_[key] for key in dict.fromkeys(words) if found_.get(key)}
 
 
 def kanjium_path(root=None):
@@ -190,14 +303,42 @@ def kanjium_path(root=None):
     return path if os.path.isfile(path) else None
 
 
-def kanjium(root=None, words=None):
+def _entry_of(value):
+    """A memo's Kanjium answer: {reading: positions}, or None for a word the copy hasn't; anything else is not held."""
+    if value is None or (isinstance(value, dict) and value
+                         and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())):
+        return value
+    raise ValueError
+
+
+def kanjium(root=None, words=None, memo=None):
     """The learner's own Kanjium copy -> {word: {hiragana reading: "0,2"}} ({} without one), only for `words` when
     given (a page asks for the words unidic doesn't know). Read as it is (`word \\t reading \\t positions`), never
-    written."""
+    written. `memo`: a `Memo` (with `words`) — the words it holds for this copy (its path, size and time) are not read
+    again, and the copy is scanned only when a word is left (each word's answer, or none, then kept in it)."""
     path = kanjium_path(root)
     if path is None:
         return {}
-    out = {}
+    out, key = {}, None
+    if memo is not None and words is not None:
+        try:
+            st = os.stat(path)
+            key = json.dumps([FORMAT, path, st.st_mtime_ns, st.st_size], ensure_ascii=False)
+        except OSError:
+            pass
+        left = set(words)
+        for word, value in memo.held("k", key, list(left)).items():
+            try:
+                entry = _entry_of(value)
+            except ValueError:
+                continue                        # a damaged answer: read again
+            left.discard(word)
+            if entry:
+                out[word] = entry
+        if not left:
+            return out
+        words = left
+    found = {}
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as handle:
             for line in handle:
@@ -206,7 +347,10 @@ def kanjium(root=None, words=None):
                     continue
                 parts = rest.rstrip("\r\n").split("\t")
                 if len(parts) >= 2 and parts[1]:
-                    out.setdefault(word, {}).setdefault(_hira(parts[0] or word), parts[1].strip())
+                    found.setdefault(word, {}).setdefault(_hira(parts[0] or word), parts[1].strip())
     except OSError:
-        return {}
+        return out                              # the memo's answers only (none kept from a failed read)
+    if memo is not None and words is not None:
+        memo.add("k", key, {word: found.get(word) for word in words})
+    out.update(found)
     return out

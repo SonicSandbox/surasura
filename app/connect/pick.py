@@ -937,9 +937,10 @@ def carded(language, settings, decks=()):
     from the backlog the last sync saved ("backlog"). Read-only on Anki. Only the notes no sync has read yet are
     fetched: the known words' (KnownWord.json names their notes) and the backlog's are keyed already."""
     from app import anki_connect, anki_sync
-    saved = anki_sync.load_backlog(language).get("notes")
+    backlog = anki_sync.load_backlog(language)                  # one parse: its notes and its keys
+    saved = backlog.get("notes")
     saved = saved if isinstance(saved, dict) else {}
-    keys = set(anki_sync.backlog_keys(language))
+    keys = anki_sync.backlog_keys(language, backlog)
     scope = [d for d in list((settings.get("anki_sync_decks") or {}).get(language) or []) + list(decks) if d]
     fields = list((settings.get("anki_sync_fields") or {}).get(language) or [])
     url = anki_connect.address(settings)

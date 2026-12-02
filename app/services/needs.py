@@ -389,6 +389,10 @@ STRINGS = {
     "swapped_why_hand": "You'd changed its sentence by hand, so it got a new card.",                 # decision 5
     "swapped_why_not_ours": "Surasura didn't make its card, so it got a new card.",                  # decision 6
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
+    # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
+    "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
+    # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
+    "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
     "swap_waits_title": "No other sentence for 「{word}」 yet.",
     "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
@@ -1596,7 +1600,7 @@ def _swap_why(why):
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours",
-            s.NO_RENDER: "swapped_why_render"}.get(why)
+            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):
@@ -1619,8 +1623,11 @@ def _swap_entries(connect, seen, answered=frozenset()):
         else:                                          # a new card; why, once, when the setting asked for the same
             title, actions = STRINGS["swapped_title"].format(word=word), ("undo_swap", "leave_swap")
             why = _swap_why(made.get("kind_why"))
-            say = (STRINGS[why] + " " if why else "") + STRINGS[
-                "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
+            if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
+                say = STRINGS[why or "swapped_say_add_now"]
+            else:
+                say = (STRINGS[why] + " " if why else "") + STRINGS[
+                    "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
                          say=say, data={"id": int(made["id"]), "word": made.get("word")}))
     waits = list(swaps.get("waits") or ())

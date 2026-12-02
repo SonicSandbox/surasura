@@ -1,9 +1,9 @@
 {
  "signatures": {
-  "ja-ordered": "fb7b2bbd1e3c3551741f0cd5540fc8e9ed490e0b3564ab64a3e679618ff91d7c",
-  "ja-moved": "24720cf2d6620cbfadf615920f62d037a723236629858a3c93d851b241ccbf5b",
-  "zh-ordered": "cbf452c7206b9eaef19885ab8cb75317708cf6a2ab843ba3588bedb125383db3",
-  "ja-empty": "ebd25dbd3d4b55dd131665935d0fce63a6719696e57ce7b47ab5ad6bff1f6f0c"
+  "ja-ordered": "8c06bf304e6b22a8c95418cf2629885895ffd3997cdd6b4dc1ed979ef591bae0",
+  "ja-moved": "93de09e5f9bc4220e3d90eb72a6a2582de7dcf7c794d18f4bd8468ed38a94497",
+  "zh-ordered": "b85a64fd776e57239c5ae07fa5ef59d2f984d83d37950f5fe8c1dc92c725cfea",
+  "ja-empty": "1b07ec4b50588d681c1d597f22933fe139293b380153e53dcc7766afcbd70d3c"
  },
  "samples-ja": {
   "analyzed_files.json": "075086d96ec200fdfa1ed573c52e6a6b15febf66dfbf3a4b55baad4d25390275",
@@ -77,5 +77,5 @@
   "sources.json": "f0355e8ec8bf48a6f1890f26a71d5d706e65e5a843be1bc6432419ef49a838b2",
   "word_stats.json": "acbeceea8c9f8c9209d5b4213ec5141c232959e53b6e80f03539427ad06fc8ba"
  },
- "_base": "b3a75995a68d33498c609acaf79d772b9b2b0f81"
+ "_base": "6a66bf1d5f6a55e8ad1805daedd8f0e1813dc4e2"
 }

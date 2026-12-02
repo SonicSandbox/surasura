@@ -1072,7 +1072,7 @@ def test_a_listed_word_whose_kept_lines_all_changed_since_generate_waits_for_ano
     entries = needs._swap_entries({"swaps": swap.status_of(ledger.conn, "ja")}, frozenset())
     assert [e.kind for e in entries] == [needs.SWAP_WAITS]
     assert entries[0].title == "No other sentence for 「冒険」 yet."
-    assert [ln.text for ln in entries[0].lines] == ["「冒険」: its other sentences changed since your last Generate"]
+    assert [ln.text for ln in entries[0].lines] == ["「冒険」: its other sentences can't be read now: your next Generate reads them again"]
 
 
 # --------------------------------------------------------------------------- #

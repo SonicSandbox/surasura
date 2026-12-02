@@ -291,3 +291,21 @@ def test_mid_install_the_card_says_the_step_and_show_it_opens_the_guide_there_on
     assert wait_until(lambda: guide.try_big.text() == "24 s a sentence on your processor", 10)
     assert not guide.ticks.isActive()
     assert wait_until(lambda: card_of(ny) is None, 10), "installed: the run's end gathers, and the card goes"
+
+
+def test_a_gather_that_read_an_older_step_never_paints_over_the_run_as_it_is(world, monkeypatch, voice_module):
+    # why (the review): a gather reads the run on its worker; a step heard meanwhile was painted, then the gather's
+    # answer landed with the older step (or the card from before the run) and stayed — the trial sends no step
+    _qt_setup, setup, job = voice_module
+    win, ny, _said = opened(world, "ja", monkeypatch)
+    before = ny.entries                                  # a gather that ran before the install began
+    assert card_of(ny).title == "Some cards need the AI voice: set it up"
+    job.state = {"phase": setup.INSTALLING, "step": 5, "of": 6, "what": "PyTorch"}
+    ny._got((ny._asked, before))
+    assert card_of(ny).title == "Setting up the AI voice · step 5 of 6"
+    old = tuple(service.voice_running(e, {"phase": setup.INSTALLING, "step": 2, "of": 6})
+                if e.kind == service.VOICE_SETUP else e for e in before)
+    job.state = {"phase": setup.TESTING}
+    ny._got((ny._asked, old))
+    assert card_of(ny).title == "Setting up the AI voice · trying it here"
+    assert [b.text() for b in ny.cards.buttons(service.VOICE_SETUP)] == ["Show it"]

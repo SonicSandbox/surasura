@@ -669,6 +669,11 @@ def _voice_run():
         return None
 
 
+def _with_voice(entries, running):
+    """`entries` with VOICE-SETUP's card as the voice's setup run is now (`running`: `_voice_run`'s) -> a tuple."""
+    return tuple(service.voice_running(e, running) if e.kind == service.VOICE_SETUP else e for e in entries)
+
+
 def _find_miner(settings):
     """(A worker.) Row 13: whether setup's *Make cards* can be offered — Anki Miner as the one look finds it
     (`services.tools_found`, B2-7)."""
@@ -1017,14 +1022,15 @@ class NeedsYou(QObject):
         setup.JOB.watch(relay.call)
         self.destroyed.connect(lambda *_a, job=setup.JOB, call=relay.call: job.unwatch(call))
 
-    def _voice_heard(self, state):
+    def _voice_heard(self, _state):
         if not self._alive():
             return
-        if state.get("phase") not in ("installing", "testing"):
+        running = _voice_run()                      # (the run as it is now: a relayed step may be behind it)
+        if running is None:                         # the run's end — installed, failed, stopped — gathers again
             if any(e.kind == service.VOICE_SETUP for e in self.entries):
                 self.refresh()
             return
-        entries = tuple(service.voice_running(e, state) if e.kind == service.VOICE_SETUP else e for e in self.entries)
+        entries = _with_voice(self.entries, running)
         if entries != self.entries:
             self.entries = entries
             self._paint()
@@ -1282,6 +1288,9 @@ class NeedsYou(QObject):
             self.refresh()
         if asked != self._asked:
             return
+        running = _voice_run()
+        if running is not None:                     # a step heard since this gather read the run: the run as it is
+            entries = _with_voice(entries, running)  # now (the trial says no more steps: an older one would stay)
         before = self.shown_entries() if self._landed else None
         moved = self._let_go(asked) and self.shown_entries() != before    # A4A-11: a card only the window still hid
         if entries == self.entries and not moved:

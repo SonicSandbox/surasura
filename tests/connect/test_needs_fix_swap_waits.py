@@ -145,3 +145,101 @@ def test_due_counts_a_generate_only_after_the_last_try_and_an_unreadable_list_ch
         raise OSError("held open")
     monkeypatch.setattr(swap.os.path, "getmtime", held)
     assert swap._generated_at() is None
+
+
+# --- the review's fixes (session 2) ------------------------------------------------------------------------------- #
+def test_a_word_whose_other_lines_are_in_episodes_already_tried_says_tried_not_video_not_found(placed):
+    # why: a retry (or a wait before TRIES) of a word whose other lines sit in episodes Swap already cut and that made no
+    # card said "whose video wasn't found" — those videos were found; Swap's picker skipped them as tried
+    here, there = _write("ja", "第01話.srt", [HARD]), _write("ja", "第02話.srt", ["……", EASY])
+    _place(placed, here, 1)
+    _place(placed, there, 2)
+    _plan("ja", [here, there], {BOUKEN: [(0, 0, HARD, 3), (1, 1, EASY, 0)]})
+    assert sentences.why_none("ja", BOUKEN, [HARD], tried=[2]) == sentences.TRIED == swap.TRIED
+    assert sentences.why_none("ja", BOUKEN, [HARD], tried=[7]) == sentences.NO_VIDEO, "another episode tried: as before"
+
+
+def test_no_list_or_a_list_that_cant_be_read_says_none_now_never_not_listed(placed, monkeypatch):
+    # why: with no plan file (no Generate yet) or one held open, every waiting word said "it isn't in your word list as
+    # written" — a reason it may not be
+    here = _write("ja", "第01話.srt", [HARD])
+    _place(placed, here, 1)
+    assert sentences.why_none("ja", BOUKEN, [HARD]) == sentences.NONE_NOW, "no plan file"
+    _plan("ja", [here], {BOUKEN: [(0, 0, HARD, 3)]})
+    sentences._KEPT.clear()
+    from app import plan_engine
+    monkeypatch.setattr(plan_engine, "candidates", lambda path, language: None)     # (held open: the read failed)
+    assert sentences.why_none("ja", ("好きになる", ""), ["誰が好きになるの？"]) == sentences.NONE_NOW
+
+
+def test_a_failing_type_look_says_none_now_and_the_ask_still_waits(placed, monkeypatch):
+    here, there = _write("ja", "第01話.srt", [HARD]), _write("ja", "第02話.srt", ["……", EASY])
+    _place(placed, here, 1)
+    _place(placed, there, 2)
+    _plan("ja", [here, there], {BOUKEN: [(0, 0, HARD, 3), (1, 1, EASY, 0)]})
+    from app.connect import library
+
+    def broken(item):
+        raise OSError("the store is busy")
+    monkeypatch.setattr(library, "text_only", broken)
+    assert sentences.why_none("ja", BOUKEN, [HARD]) == sentences.NONE_NOW
+
+
+def test_a_generate_written_while_the_picker_ran_still_makes_the_wait_due(ledger, monkeypatch):
+    # why: the try's time was stamped after the picker read the list, so a Generate that replaced the list meanwhile
+    # looked older than the try and the word waited 6 h on a list it never read
+    _lists("ja")
+    _queued("ja", BOUKEN[0])
+    results = get_user_file("results")
+    os.makedirs(results, exist_ok=True)
+    table = os.path.join(results, sentence_table.TABLE_FILE)
+    calls = []
+
+    def picker(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:                     # a Generate lands while the first pick runs (past a file time's
+            time.sleep(0.05)                    # ... coarse clock on Windows, ~16 ms: a real Generate takes seconds)
+            with open(table, "wb") as f:
+                f.write(b"\0")
+            time.sleep(0.02)
+    monkeypatch.setattr(swap, "choose_line", picker)
+    monkeypatch.setattr(sentences, "why_none", lambda *a, **k: sentences.ONE_LINE)
+    monkeypatch.setattr(swap, "_avoid", lambda ledger, row, anki: [HARD])
+    swap.look(Steps(), ledger, "ja", anki=Anki(), files=5)
+    swap.look(Steps(), ledger, "ja", anki=Anki(), files=5)
+    assert len(calls) == 2, "the Generate came after the try began: tried again"
+    swap.look(Steps(), ledger, "ja", anki=Anki(), files=5)
+    assert len(calls) == 2, "and once only"
+
+
+def test_a_word_with_lines_in_books_and_in_an_episode_says_video_not_found_not_books(placed):
+    # why: a mixed word — a book line can't be cut now, but an episode's could be once its video is found: the reason
+    # the learner can act on is the video's
+    book = _write("ja", "冒険の本 第01巻.txt", [EASY])
+    here, there = _write("ja", "第01話.srt", [HARD]), _write("ja", "第02話.srt", ["……", THIRD])
+    _place(placed, book, 3, text="text")
+    _place(placed, here, 1)
+    _place(placed, there, 2)
+    _plan("ja", [here, book, there], {BOUKEN: [(0, 0, HARD, 3), (1, 0, EASY, 0), (2, 1, THIRD, 1)]})
+    assert sentences.why_none("ja", BOUKEN, [HARD]) == sentences.NO_VIDEO
+
+
+def test_swap_hands_its_tried_episodes_to_the_reason(ledger, placed, monkeypatch):
+    # the whole path: an ask whose one other episode was tried already (it made no card) waits as TRIED, never as
+    # "video not found" — the episode's video was there
+    here, there = _write("ja", "第01話.srt", [HARD]), _write("ja", "第02話.srt", ["……", EASY])
+    _place(placed, here, 1)
+    _place(placed, there, 2)
+    _plan("ja", [here, there], {BOUKEN: [(0, 0, HARD, 3), (1, 1, EASY, 0)]})
+    _lists("ja")
+    _queued("ja", BOUKEN[0])
+    monkeypatch.setattr(swap, "_avoid", lambda ledger, row, anki: [HARD])
+
+    class NoVideo(Steps):
+        def video(self, lang, job):
+            return None
+    swap.look(NoVideo(), ledger, "ja", anki=Anki(), files=2)         # (the ask's record: it waits, the video lost)
+    swap._set(ledger, swap._rows(ledger, "1 = 1")[0]["id"], tried="[2]", tried_at=None)    # episode 2 cut since
+    swap.look(Steps(), ledger, "ja", anki=Anki(), files=2)
+    row = swap._rows(ledger, "1 = 1")[0]
+    assert (row["state"], row["why"]) == (swap.WAITS, swap.TRIED)

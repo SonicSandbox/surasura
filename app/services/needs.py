@@ -399,7 +399,7 @@ STRINGS = {
                  "books": "its other sentences are all in books, and no card can be made from them now",
                  "no video": "its other sentences are in episodes whose video wasn't found",
                  "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
-                 "none now": "its other sentences changed since your last Generate",
+                 "none now": "its other sentences can't be read now: your next Generate reads them again",
                  "tried": "the episodes tried made no card from it"},
     "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "

@@ -70,7 +70,7 @@ GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by d
                                 # `review_loop.move_flags`), 0 none
 VERB = "Swap"
 NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
-TRIED = "tried"                 # NEEDS-FIX: TRIES episodes tried, none made a card
+TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a card (TRIES of them, or every one left)
 GONE = "That swap can't be undone now."
 ALREADY = "That swap is undone already."
 NOT_MADE = "That swap's card isn't made yet."
@@ -635,6 +635,7 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     if avoid is None:
         return                              # an old card's sentence can't be read now: the next look
     tried = json.loads(row["tried"]) if row.get("tried") else []
+    asked_at = time.time()                  # (before the picker reads the list: a Generate meanwhile is newer, `_due`)
     picked = _resolve_line_id(steps, language, row["line_id"], row["word"]) if row.get("line_id") else None
     if picked is not None and (sentences.same_line(picked[1], avoid) or picked[0] in tried):
         picked = None                       # never the old card's line, even picked
@@ -647,9 +648,9 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
                 return False
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
     if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
-        why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid)
+        why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
         _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
-             tried_at=time.time(), tried_files=count if count is not None else _file_count(language))
+             tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
         out["waits"] += 1
         return
     item_id, text = picked

@@ -99,6 +99,24 @@ def test_both_rows_sit_under_the_one_card_sound_header_filled_by_the_live_page()
         assert catalog.FILLED_BY[row_id] == "app.qt.settings_live" and row.label and row.tip and row.help
 
 
+@pytest.mark.parametrize("lang, found", [("ja", "all"), ("ja", "no voice"), ("zh", "all")])
+def test_the_page_draws_one_card_sound_header_and_anki_and_minings_parts_top_to_bottom(qapp, lang, found):
+    # why (SETTINGS-PASS): the page drew *Card sound* over each of its three rows; one header now, shown while any row
+    # under it shows — the AI voice's row only with its module in Japanese, *Add sound* in both languages
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QLabel
+    from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
+    page, _store = make_page(ALL_ON, lang, found=EVERYTHING if found == "all" else EVERYTHING - {"modules.irodori"})
+    slab = page.slabs["anki"]
+    names = sorted(((w.mapTo(page, QPoint(0, 0)).y(), w.accessibleName()) for w in slab.findChildren(QLabel)
+                    if w.objectName() == "settingsgroup" and w.isVisibleTo(page)))
+    shown = [name for _y, name in names]
+    assert shown.count("Card sound") == 1
+    assert shown[:5] == ["Your cards", "Card sound", "While you review", "How mining runs", "Cards already in Anki"]
+    assert page.rows["card_sound_add"].isVisibleTo(page)
+    assert page.rows["ai_audio"].isVisibleTo(page) is (lang == "ja" and found == "all")
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_add_sound_shows_its_count_writes_on_a_worker_and_the_toasts_undo_takes_it_off(world, lang):
     # why: the row's count is Connect's (one ledger row, read off the window's thread); the press cuts and writes off
@@ -123,6 +141,60 @@ def test_add_sound_shows_its_count_writes_on_a_worker_and_the_toasts_undo_takes_
     assert wait_until(lambda: all(anki.value(n) == "" for n in LINES[lang]), 10)
     assert wait_until(lambda: shell.bar_line.lines[-1:] == [strings.NEEDS_SOUND_UNDONE.format(n=2)], 5)
     assert anki.value(OWN) == "[sound:mine.mp3]" and store.calls == [], "the press writes no setting"
+
+
+@pytest.mark.parametrize("got, line", [
+    ({"real": 12, "ai": 30, "voice": True, "days": 3}, "12 cards can get sound now"),     # real sound first, always
+    ({"real": 1, "ai": 0, "voice": False, "days": 3}, "1 card can get sound now"),
+    ({"real": 0, "ai": 12, "voice": True, "days": 1}, "12 cards wait for the AI voice (a day before they're due)"),
+    ({"real": 0, "ai": 1_204, "voice": True, "days": 3},
+     "1,204 cards wait for the AI voice (3 days before they're due)"),
+    ({"real": 0, "ai": 1, "voice": True, "days": 7}, "1 card waits for the AI voice (a week before it's due)"),
+    ({"real": 0, "ai": 12, "voice": False, "days": 3}, S.SOUND_COUNT_NONE),   # voice off: nothing waits for it
+    ({"real": 0, "ai": 0, "silent": 9, "voice": False, "days": 3}, S.SOUND_COUNT_NONE),   # zh: no AI voice
+    ({"real": 0, "ai": 0, "voice": True, "days": 3}, S.SOUND_COUNT_NONE),
+    (None, ""), ({}, ""),
+])
+def test_add_sounds_line_says_cards_wait_for_the_ai_voice_only_while_it_is_on(got, line):
+    # why (SETTINGS-PASS; words PROVISIONAL): "Every card that can get sound has it" read as done while a dozen
+    # soundless cards waited for the AI voice; with it on the line says how many and when (its *Made ahead for*)
+    from app.qt.settings_live import sound_count_line
+    assert sound_count_line(got) == line
+
+
+def test_read_sound_adds_the_voice_and_its_days_to_connects_count(world, monkeypatch):
+    # why: the line's two new facts are read beside the count, on the same worker — never from a stale page
+    from app.qt import settings_live as live
+    monkeypatch.setattr(cs, "counted", lambda language: {"real": 0, "ai": 2, "silent": 0})
+    world["voice"][0] = True
+    assert live.read_sound("ja", {"card_sound_days": 7}) == {"real": 0, "ai": 2, "silent": 0, "voice": True, "days": 7}
+    assert live.read_sound("ja", {"card_sound_days": "x"})["days"] == cs.DAYS_DEFAULT
+    monkeypatch.setattr(cs, "counted", lambda language: None)
+    assert live.read_sound("ja", {}) is None, "none kept yet: still nothing"
+
+
+def test_the_page_says_cards_wait_for_the_ai_voice_and_follows_its_switch_and_days(world, monkeypatch):
+    # why: the whole road — Connect's pass counts two cards with no real sound in Japanese (the AI voice's turn), the
+    # page reads that count with the voice on; turning the voice off, or its days, reads the line again
+    from tests.qt.test_settings_live import make
+    monkeypatch.setattr(sound_source, "plan", lambda language, notes, mapping, steps, ledger_path=None: {
+        int(n["noteId"]): sound_source.Source(sound_source.NONE, why=sound_source.AI) for n in notes})
+    anki = world["anki"]
+    for n, (sentence, word) in LINES["ja"].items():
+        anki.add(n, sentence, word)
+    with Ledger() as ledger:
+        got = cs.recount(anki, ledger, "ja", MAPPING, None)
+        assert (got["real"], got["ai"]) == (0, 2)
+    world["voice"][0] = True
+    page, store, _shell = make(world["fakes"], data={"connect_enabled": True, "card_sound_days": 1}, language="ja")
+    count = page.live.parts["card_sound_add"]["count"]
+    assert wait_until(lambda: count.isVisible() and count.text() == S.SOUND_WAIT_AI.format(n=2, ahead="a day"), 5)
+    store.file["card_sound_days"] = 7
+    page.live._written({"card_sound_days"})
+    assert wait_until(lambda: count.text() == S.SOUND_WAIT_AI.format(n=2, ahead="a week"), 5)
+    world["voice"][0] = False
+    page.live._written({"enable_irodori"})
+    assert wait_until(lambda: count.text() == S.SOUND_COUNT_NONE, 5)
 
 
 def test_no_count_kept_yet_shows_no_count_line(world):

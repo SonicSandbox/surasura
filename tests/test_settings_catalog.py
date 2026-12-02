@@ -1135,6 +1135,34 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
     assert row_id in catalog.find(query, CONNECT_ON, "ja", EVERYTHING)
 
 
+# SETTINGS-PASS (3.0.22; the parts' names PROVISIONAL): Anki & mining in four parts, each row once
+ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
+                              "connect_sentence_dial")),
+              ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
+              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag")),
+              ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
+                                "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
+                                "connect_zh_word_audio", "unmined_words")),
+              ("in_anki", ("junban_order_all", "junban_own_tag")))
+
+
+def test_anki_and_minings_rows_stand_in_four_parts_each_under_one_header_then_more_options():
+    """SETTINGS-PASS: what you get (*Your cards*, then *Card sound*), your moves in Anki (*While you review*), when and
+    how much is mined (*How mining runs*), *Cards already in Anki*; the rest under More options, *While cards are made*
+    and *Trust my subtitles' timing* among them. Each part's header is drawn by its first row alone (the page draws a
+    row's group above it): a header on a second row of a part draws the name twice (Card sound's did three times)."""
+    rows = catalog.rows("anki")
+    main = [r for r in rows if not r.adv]
+    assert [r.id for r in main] == [row_id for _group, ids in ANKI_PARTS for row_id in ids]
+    for group, ids in ANKI_PARTS:
+        assert [catalog.ROW[row_id].group for row_id in ids] == [group] + [None] * (len(ids) - 1), group
+        assert S.GROUPS[group]
+    assert [S.GROUPS[g] for g, _ids in ANKI_PARTS[:4]] == ["Your cards", "Card sound", "While you review",
+                                                           "How mining runs"]
+    assert all(r.adv for r in rows[len(main):]), "every main row first, then More options"
+    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= {r.id for r in rows if r.adv}
+
+
 # Junban's switch as its module's default sets it: `enable_junban`'s default lives only in modules/junban
 # (SETTINGS_DEFAULTS), so with `{}` a checkout without the module (GitHub's public tree) reads the switch off and hides
 # the rows EVERYTHING says are installed — written out, the case reads the same with the modules and without

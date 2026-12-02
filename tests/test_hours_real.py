@@ -387,6 +387,15 @@ def test_a_generates_automatic_rarity_reads_no_lengths(tmp_path, monkeypatch):
         store.close()
 
 
+def test_the_analyzers_own_preview_read_asks_no_lengths():
+    """Automatic rarity's read in a Generate (main's nested `_floor_count`) passes lengths=False: the run does no extra
+    work for the readout's hours. Read from the source: the call sits inside main."""
+    import inspect
+    import re
+    calls = re.findall(r"preview_frequencies\(([^)]*)\)", inspect.getsource(analyzer))
+    assert calls and all("lengths=False" in call for call in calls), calls
+
+
 def test_the_back_fill_is_the_indexers_and_a_store_missing_lengths_asks_for_it(tmp_path, monkeypatch):
     """`chores.index_needed` says yes for a store with rows missing a length (once), so the indexer runs its
     back-fill; with every row filled it says no again."""

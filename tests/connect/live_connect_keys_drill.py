@@ -183,7 +183,7 @@ def main():
         out["C_a_add_now_undo"] = swap.act_undo(settings, "ja", a_add_now)
         _backlog("ja", {})
         s = settings_manager.load_settings()
-        s[swap.SETTING] = False
+        s[swap.SETTING], s["swap_in_place_chosen"] = False, True     # the learner's pick (a bare false reads as the default)
         settings_manager.save_settings(s)
         out["C_in_place_on"] = swap.in_place_on()
         got = door_routes.card_route({"lang": "ja", "word": word, "line_id": line}, None)

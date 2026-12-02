@@ -175,6 +175,41 @@ def test_the_automatic_reorder_keeps_the_marks_true_with_its_actions_off(tmp_pat
     assert added == {"流::☆", "流::⚖", "流::文"}, "the marks, under his parent — and no plain `流` tag"
 
 
+def test_a_review_begun_during_an_automatic_positions_only_run_gets_no_mark_until_the_next_run(tmp_path):
+    """Never into a review (round 2 B3): a positions-only automatic run asked once at its start; a review the learner
+    began while it wrote the positions is asked again before the marks, and they wait for the next run."""
+    _write_list(tmp_path, REAL_ROWS)
+    fake = _deck(WORDS)
+    fake.on_write = lambda: setattr(fake, "reviewing", True)        # the review begins at the first position write
+    settings = _settings(enable_junban=True, junban_auto_reorder=True, junban_auto_actions=False)
+    with _patched(fake):
+        done = auto.reorder(dict(settings), list_current=True)
+    assert done["outcome"] == "ran" and fake.writes, done
+    assert _mark_calls(fake) == [], "no mark written into the review"
+    fake.reviewing = False
+    with _patched(fake):
+        later = auto.reorder(dict(settings), list_current=True)
+    assert later["outcome"] == "ran", later
+    assert _marks(fake, "本書") == ["Surasura::☆", "Surasura::文"], "the next run, the review over, writes them"
+
+
+def test_an_automatic_run_with_actions_asks_anki_no_extra_review_question_for_the_marks(tmp_path):
+    """An acting automatic run already re-checks for a review before its touch-ups; the marks ride that answer, so
+    keeping them true costs no `guiReviewActive` of its own (one request per run counts on a deck of thousands)."""
+    def asked(markers):
+        _write_list(tmp_path, REAL_ROWS)
+        fake = _deck(WORDS)
+        settings = _settings(enable_junban=True, junban_auto_reorder=True, junban_auto_actions=True,
+                             junban_tag="Surasura", junban_tag_markers=markers)
+        with _patched(fake):
+            done = auto.reorder(settings, list_current=True)
+        assert done["outcome"] == "ran", done
+        assert bool(_mark_calls(fake)) is markers
+        return sum(1 for payload in fake.requests if payload.get("action") == "guiReviewActive")
+
+    assert asked(True) == asked(False)
+
+
 def test_the_command_lines_positions_only_run_writes_no_mark(tmp_path):
     """`surasura-cli junban --auto` (positions_only): due positions and nothing else, as it always promised."""
     _write_list(tmp_path, REAL_ROWS)

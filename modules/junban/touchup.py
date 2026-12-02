@@ -309,9 +309,9 @@ def plan_markers(cards, notes, opts, marks_of):
         marked += bool(want)
         carried = {}
         for name in ((notes or {}).get(note) or {}).get("tags") or ():
-            folded = _fold(name)
-            if folded in ours:
-                carried.setdefault(folded, str(name))
+            key = _fold(name)
+            if key in ours:
+                carried.setdefault(key, str(name))
         for name, written in carried.items():
             if name not in want:
                 remove.setdefault(written, []).append(note)

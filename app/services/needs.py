@@ -383,6 +383,8 @@ STRINGS = {
     "swapped_why_hand": "You'd changed its sentence by hand, so it got a new card.",                 # decision 5
     "swapped_why_not_ours": "Surasura didn't make its card, so it got a new card.",                  # decision 6
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
+    # CONNECT-KEYS (PROVISIONAL): the card you pressed on had been changed to another word in Anki — left as it was
+    "swapped_why_word": "You'd changed its old card to another word in Anki, so that card stays as it is.",
     "swap_waits_title": "No other sentence for 「{word}」 yet.",
     "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
     "swap_waits_say": ("Your library says these words in one sentence only, the one on their card. Their new card is "
@@ -1562,7 +1564,7 @@ def _swap_why(why):
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours",
-            s.NO_RENDER: "swapped_why_render"}.get(why)
+            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):
@@ -1587,6 +1589,8 @@ def _swap_entries(connect, seen, answered=frozenset()):
             why = _swap_why(made.get("kind_why"))
             say = (STRINGS[why] + " " if why else "") + STRINGS[
                 "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
+            if made.get("by") == _swap().BY_ADD_NOW and why:    # a ⇄ made *Add now* (CONNECT-KEYS): no old card taken
+                say = STRINGS[why]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
                          say=say, data={"id": int(made["id"]), "word": made.get("word")}))
     waits = list(swaps.get("waits") or ())

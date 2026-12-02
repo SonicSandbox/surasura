@@ -23,8 +23,11 @@ import pytest
 
 from app import anki_connect, anki_sync
 from app.connect import deleted, sentences, swap
-from tests.connect.test_j_swap_door import _library, _line, _press, _row
-from tests.connect.test_kantan_sl_swap import CASES, Anki, Steps, _lists, ledger  # noqa: F401  (`ledger`: the fixture)
+from tests.connect.test_full_swap import Anki as FullAnki, MAPPING, _card as _full_card, _job_made, _made_by_connect
+from tests.connect.test_full_swap import _rendered, _to_job as _full_to_job
+from tests.connect.test_j_swap_door import JourneyAnki, _library, _line, _press, _row
+from tests.connect.test_kantan_sl_swap import (CASES, JA, ZH, Anki, Steps, _lists, _make_the_job,
+                                               ledger)  # noqa: F401  (`ledger`: the fixture)
 from tests.connect.test_kantan_sd_list import _no_library_search, placed  # noqa: F401  (`placed`: the fixture)
 from tests.connect.test_kantan_sd_list import _place, _plan, _write
 
@@ -218,3 +221,160 @@ def test_a_flag_anki_refuses_raises_so_the_undo_is_tried_again(monkeypatch):
     monkeypatch.setattr(anki_connect, "invoke", invoke)
     with pytest.raises(anki_connect.AnkiError):
         swap.AnkiSwap("http://127.0.0.1:8765").set_flag([1_700_000_000_001, 1_700_000_000_002], 0)
+
+
+# --------------------------------------------------------------------------- #
+# 4. The second guard: Swap's own read of the old card (the lead's yes, 2026-12-01)
+# --------------------------------------------------------------------------- #
+# The door knows a card's word only from the last sync's read (1. above). A card edited after that sync, or one
+# edited, studied and matured out of both records (the backlog: new cards; Piyo's: young ones), still reads as the word
+# Connect made it for, so a press on that word asks a ⇄ of it. Swap reads the old card from Anki when it starts (and
+# again at its write and its tag): a card that is now another word is never suspended, tagged or rewritten — the press
+# becomes *Add now* for the word, and the edited card stays the learner's.
+EDITED = {"ja": "本", "zh": "夜市"}       # another word of the old card's own sentence (CASES), as a learner retypes it
+
+
+class EditAnki(FullAnki, JourneyAnki):
+    """The full Swap's fake (the field writer's calls) with the journey's suspend."""
+
+
+def _edited_card(lang, queue=2, reps=3, ivl=1):
+    """Connect's card for the case's word (FS-1's Lapis note), in reviews, its Word edited by the learner in Anki."""
+    anki = _full_card(EditAnki(), lang)
+    anki.cards_[9000].update(queue=queue, type=2, flags=0, reps=reps, ivl=ivl)
+    anki.notes_[900]["fields"]["Word"]["value"] = EDITED[lang]
+    return anki
+
+
+def _in_place(monkeypatch, on):
+    monkeypatch.setattr(swap, "in_place_on", lambda settings=None: on)
+
+
+def _left_alone(anki, lang, queue=2):
+    """The edited card as the learner left it: its word, its sentence, in reviews, unflagged, untagged by Swap."""
+    word, old, _other = CASES[lang]
+    assert anki.notes_[900]["fields"]["Word"]["value"] == EDITED[lang]
+    assert anki.notes_[900]["fields"]["Sentence"]["value"] == old.replace(word, f"<b>{word}</b>")
+    assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (queue, 0)
+    assert swap.SWAP_TAG not in anki.notes_[900]["tags"]
+    assert not [e for e in anki.log if e[0] in ("suspend", "update", "set_flag")
+                or (e[0] == "add_tags" and 900 in e[1])]
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["in-place", "new-card"])
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_journey_swap_pressed_before_the_next_sync_never_takes_a_card_edited_to_another_word(ledger, lang, on,
+                                                                                               monkeypatch):
+    # why: the learner edits the card's Word (借りる → 本) and presses Add now on 借りる before Anki syncs again: the
+    # door still reads the card as 借りる's and asks a ⇄ of it. Swap's own read of the card at its start (in place
+    # on) or at its tag (a new card) shows another word: a new card for 借りる, the edited card left as it is
+    word, _old, other = CASES[lang]
+    _in_place(monkeypatch, on)
+    anki = _edited_card(lang)
+    _made_by_connect(ledger, lang)
+    got = swap.make_card(lang, word, old_note=900, old_card=9000, by=swap.BY_JOURNEY, ledger=ledger, wake=False,
+                         state_of=lambda w, r: None)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (7, other))
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    row = _row(ledger, got["id"])
+    assert row["state"] == swap.QUEUED and row["kind"] == swap.NEW_CARD
+    if on:          # read at the start: the ask is Add now before its job is made
+        assert (row["by"], row["old_note"], row["kind_why"]) == (swap.BY_ADD_NOW, None, swap.WORD_EDITED)
+    _job_made(ledger, row, 950)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    row = _row(ledger, got["id"])
+    assert (row["state"], row["new_note"], row["by"], row["old_note"]) == (swap.MADE, 950, swap.BY_ADD_NOW, None)
+    assert row["kind_why"] == swap.WORD_EDITED
+    _left_alone(anki, lang)
+    assert swap.asked_first(lang) == [950], "an Add now's card: Junban puts it first, as every Add now's"
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    _left_alone(anki, lang)                                         # and at every look after
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_matured_edited_card_in_neither_record_is_never_taken_by_add_now_on_its_old_word(ledger, lang):
+    # why: an edited card the learner studied to maturity is in neither the backlog nor the young cards' record, so
+    # the door reads it as the word Connect made it for and answers Add now with a ⇄ — Swap's read at its start
+    # makes it Add now again: a new card, the matured card never suspended
+    word, old, other = CASES[lang]
+    item = _library(lang)
+    _made(ledger, lang, word, 900, item, sentence=old)
+    _backlog(lang, {})                                              # synced: not a new card any more
+    line_id, _text = _line(lang, item, other)
+    got = _press("card/make", lang, word, line_id)
+    assert got["swapped"], "the door can't know: no record holds the card"
+    anki = _edited_card(lang, reps=40, ivl=90)                      # matured
+    swap.look(Steps(subtitle=JA if lang == "ja" else ZH), ledger, lang, anki=anki, files=5)
+    row = _row(ledger, got["id"])
+    assert (row["state"], row["by"], row["old_note"], row["kind"], row["kind_why"]) == (
+        swap.QUEUED, swap.BY_ADD_NOW, None, swap.NEW_CARD, swap.WORD_EDITED)
+    _make_the_job(ledger, row)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert _row(ledger, got["id"])["state"] == swap.MADE
+    _left_alone(anki, lang)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_flagged_card_edited_to_another_word_is_never_rewritten_in_place(ledger, lang, monkeypatch):
+    # why: in place, Swap writes a line of the word onto the card; on a card that is now another word (本) it would
+    # put 借りる's line under the learner's 本 — the flag's swap makes a new card, said once, the card's side untouched
+    _in_place(monkeypatch, True)
+    anki = _edited_card(lang, queue=-1)
+    anki.cards_[9000]["flags"] = 3                                  # the loop's green (suspended, as the loop leaves it)
+    _made_by_connect(ledger, lang)
+    _entry, row = _full_to_job(ledger, lang, anki, monkeypatch)
+    assert (row["kind"], row["kind_why"], row["old_note"]) == (swap.NEW_CARD, swap.WORD_EDITED, 900)
+    assert row["by"] == swap.BY_SWAP, "the learner's own flag stays a swap of that card (the loop's move)"
+    assert not [e for e in anki.log if e[0] == "update"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_word_edit_between_the_start_and_the_write_is_never_written_over(ledger, lang, monkeypatch, tmp_path):
+    # why: the card read as the word at the start (in place), then edited before Anki Miner's render came back: the
+    # write reads it again (its own read) and falls back to a new card, writing nothing
+    _in_place(monkeypatch, True)
+    anki = _full_card(EditAnki(), lang)
+    _made_by_connect(ledger, lang)
+    _entry, row = _full_to_job(ledger, lang, anki, monkeypatch)
+    assert row["kind"] == swap.IN_PLACE
+    anki.notes_[900]["fields"]["Word"]["value"] = EDITED[lang]
+    assert swap.write_in_place(anki, ledger, row, _rendered(tmp_path, lang), MAPPING, str(tmp_path / "k")) == (
+        swap.NEW_CARD, swap.WORD_EDITED)
+    assert not [e for e in anki.log if e[0] == "update"]
+
+
+@pytest.mark.parametrize("lang, word_now", [("ja", "借りる<br>かりる"), ("ja", "<b>借りる</b>"), ("zh", "我们")],
+                         ids=["ja-reading", "ja-markup", "zh-same"])
+def test_a_card_still_its_word_is_swapped_in_place_as_before(ledger, lang, word_now, monkeypatch):
+    # why: the guard moves only a card shown to be another word — its word written with its reading or markup (Junban's
+    # read of a card's word, `anki_match.card_word`) is still the word: in place, as before
+    _in_place(monkeypatch, True)
+    anki = _full_card(EditAnki(), lang)
+    anki.notes_[900]["fields"]["Word"]["value"] = word_now
+    _made_by_connect(ledger, lang)
+    _entry, row = _full_to_job(ledger, lang, anki, monkeypatch)
+    assert (row["kind"], row["kind_why"], row["old_note"]) == (swap.IN_PLACE, None, 900)
+
+
+def test_a_card_whose_word_cant_be_read_is_judged_by_its_sentence_as_before(ledger, monkeypatch):
+    # why: an empty Word (or a note type without the sync's word field) shows no other word: nothing changes
+    _in_place(monkeypatch, True)
+    anki = _full_card(EditAnki(), "ja")
+    anki.notes_[900]["fields"]["Word"]["value"] = ""
+    _made_by_connect(ledger, "ja")
+    _entry, row = _full_to_job(ledger, "ja", anki, monkeypatch)
+    assert (row["kind"], row["kind_why"]) == (swap.IN_PLACE, None)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_needs_you_says_a_press_made_add_now_kept_the_edited_card_never_that_it_was_suspended(lang):
+    # why: the ⇄ the door asked became Add now — Needs you's swap words ("the old card stays suspended", "left your
+    # reviews") would be untrue of a card Swap never touched; the loop's own flag still says its flag's words after the why
+    from app.services import needs
+    word = CASES[lang][0]
+    made = {"id": 7, "word": word, "at": "2026-12-01T19:00:00Z", "kind": swap.NEW_CARD, "kind_why": swap.WORD_EDITED}
+    (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=swap.BY_ADD_NOW)], "waits": []}}, frozenset())
+    assert entry.say == needs.STRINGS["swapped_why_word"] and word in entry.title
+    assert "suspended" not in entry.say and "flagged" not in entry.say and "left your reviews" not in entry.say
+    (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=swap.BY_SWAP)], "waits": []}}, frozenset())
+    assert entry.say == needs.STRINGS["swapped_why_word"] + " " + needs.STRINGS["swapped_say"]

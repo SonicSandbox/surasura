@@ -43,6 +43,10 @@ SHIPPED = {
     "ukai-32.png": ("ukai/icon-32.png", "78d1653d92356978cb532b2a76702f03076d6b30a03a40b0b73ea3abf4229f36"),
     "ukai-48.png": ("ukai/icon-48.png", "96dbe6d12a018b2775f52c60dce0447d1f3f1be69783f704cf00c429b7f5c893"),
     "ukai-128.png": ("ukai/icon-128.png", "2ada02362de63ae6f397db3b7aefcba84e3243795c3e6dfb9472a650c7ad3238"),
+    # Piyo ぴよ's own (Houseki's brand masters: B-Open-Cut/spring-jade, the B cut picked 2026-11-17; SETTINGS-PASS)
+    "piyo-32.png": ("piyo/piyo-32.png", "5266eaa60ca747bd9e695283e094216223e12d40802c9dd4965c68d064fff960"),
+    "piyo-64.png": ("piyo/piyo-64.png", "b6085e9497451e995e92184f0b07865c2e5aeffc0de8b8e04dd2197973307142"),
+    "piyo-128.png": ("piyo/piyo-128.png", "8091f2ea42064cf9758f1765d768ae4e4af39d305bd62edeb1be9b698407eaae"),
     "tmdb_blue_short.svg": ("tmdb/tmdb_blue_short.svg",
                             "8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c"),
 }
@@ -325,6 +329,7 @@ def test_the_settings_page_shows_the_logos_on_its_rows_and_nowhere_else():
     shown = [rid for rid, view in page.rows.items() if _shown(view) is not None]
     assert set(shown) <= set(logos.ROWS)
     assert "hato" in shown and "anki_miner" in shown
+    assert "practice_ai" in shown, "Piyo's row shows Piyo's logo (ruled 11-21, built by SETTINGS-PASS)"
 
 
 def test_a_row_whose_file_is_gone_keeps_its_name_alone(tmp_path, monkeypatch):

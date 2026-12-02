@@ -37,11 +37,11 @@ def _tags(fake, card_id):
 
 
 def _state(fake):
-    """Every card's (due, queue) and its note's tags: what Undo must put back. The `Surasura::for::<show>` label is
+    """Every card's (due, queue) and its note's tags: what Undo must put back. The `Surasura::up-next::<show>` label is
     left out: it describes the order as it stands, and the next re-order sets it (`modules/junban/show_tags.py`, "Not
     an undo matter")."""
     return {card_id: (card["due"], card["queue"],
-                      tuple(sorted(t for t in _tags(fake, card_id) if not t.startswith("Surasura::for::"))))
+                      tuple(sorted(t for t in _tags(fake, card_id) if not t.startswith(("Surasura::up-next::", "Surasura::for::")))))
             for card_id, card in fake.cards.items()}
 
 

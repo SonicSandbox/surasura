@@ -236,9 +236,11 @@ def test_the_plan_counts_by_kind_and_why_and_deletes_nothing(ledger, lang):
     _legacy(anki, lang, 201)
     plan = tidy.remake_plan(anki, ledger, lang, {}, _opener(lang))
     assert plan["made"] == [103, 104, 105, 106] and plan["before"] == [201]
-    assert plan["kept"] == {undo.FLAGGED: 1} and plan["decks"] == [DECK], "a studied card isn't new: not read"
+    assert plan["kept"] == {} and plan["decks"] == [DECK], "a studied card isn't new: not read"
+    # REMAKE-KEEP: a flagged card is counted by its flag (it goes only with the second tick), never as kept
+    assert plan["flagged"] == [{"flag": 1, "kind": tidy.FLAG_YOURS, "made": 1, "before": 0}]
     anki.cards_[1010].update(reps=0, type=0, queue=0)          # ... unless it was reset to new: read, and kept
-    assert tidy.remake_plan(anki, ledger, lang, {}, _opener(lang))["kept"] == {undo.STUDIED: 1, undo.FLAGGED: 1}
+    assert tidy.remake_plan(anki, ledger, lang, {}, _opener(lang))["kept"] == {undo.STUDIED: 1}
     assert anki.deleted == [] and not [e for e in anki.log if e[0] == "change_deck"]
 
 

@@ -202,10 +202,10 @@ def build(files=SMALL, language="ja", rng_seed=7, root=None, mode="store", reaso
         return vw
 
     # Current (NOW), from the top: the rows every screen state needs (the top-20 line falls after row 5)
-    t = b.title("anime")                                     # 1 the hero: from hato; 2 watched, 3 mined (Ep 2's video
-    hero = b.work(t, "anime", f"HighPriority/Hato/{t}", anilist=101)   # removed after), Ep 4 being mined
-    b.add(hero, "now", b.episodes(t, 1, 8), f"HighPriority/Hato/{t}", watched=2, mined=3, mined_missing={1},
-          mining={3})
+    t = b.title("anime")                                     # 1 the hero: hato's mix (its files loose in hato's drop
+    hero = b.work(t, "anime", "HighPriority/Hato", anilist=101)   # folder, HATO-JOIN); 2 watched, 3 mined (Ep 2's
+    b.add(hero, "now", b.episodes(t, 1, 8), "HighPriority/Hato", watched=2, mined=3, mined_missing={1},   # video
+          mining={3})                                        # removed after), Ep 4 being mined
     videos("now", 1)                                         # 2 a single video, waiting in the top 20
     t = b.title("anime")                                     # 3 a show split in two parts: this one all in Anki
     split = b.work(t, "anime", f"HighPriority/{t}")

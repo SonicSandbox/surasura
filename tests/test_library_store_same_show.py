@@ -77,6 +77,27 @@ def test_the_same_show_key_ignores_punctuation_and_keeps_letters_and_digits():
     assert show_key("!!") == show_key("") == show_key(None) == ""
 
 
+def test_a_season_said_at_the_end_of_a_title_is_one_key_however_it_is_written():
+    """HATO-JOIN (a Send report of 2026-11-30): hato's folder said `Season 2` where the learner's said `S2`, and the two
+    rows of one season never joined. A season at a title's end — `S2`, `S02`, `Season 2`, `2nd Season`, `第2期`,
+    `第二期`, `2期` (Japanese), `第二季` / `第2季` (Chinese, with or without a space) — is one key, the `S2` form's
+    key as it was. Another season is another key; a title with no season stays apart from its seasons; a number that
+    isn't a season stays in the name."""
+    ja = ("Kusuriya no Hitorigoto S2", "Kusuriya no Hitorigoto S02", "Kusuriya no Hitorigoto Season 2",
+          "Kusuriya no Hitorigoto 2nd Season", "薬屋のひとりごと 第2期", "薬屋のひとりごと 第二期",
+          "薬屋のひとりごと 2期")
+    assert len({show_key(t) for t in ja[:4] + ("Kusuriya no Hitorigoto 2nd Season!",)}) == 1
+    assert show_key(ja[0]) == "kusuriyanohitorigotos2", "the S2 form's key as it was"
+    assert len({show_key(t) for t in ja[4:]}) == 1 and show_key(ja[4]) == show_key("薬屋のひとりごと S2")
+    zh = ("药屋少女的呢喃 第二季", "药屋少女的呢喃第二季", "药屋少女的呢喃 第2季", "药屋少女的呢喃 S2",
+          "药屋少女的呢喃 Season 2")
+    assert len({show_key(t) for t in zh}) == 1
+    assert show_key("Kusuriya no Hitorigoto Season 3") == show_key("Kusuriya no Hitorigoto S3") != show_key(ja[0])
+    assert show_key("Kusuriya no Hitorigoto") not in {show_key(t) for t in ja}
+    assert show_key("Mob Psycho 100") == "mobpsycho100" and show_key("86") == "86"
+    assert show_key("Gintama°") != show_key("Gintama") and show_key("Gintama'") == "gintama'"
+
+
 def test_a_loose_episodes_show_is_the_one_source_folder_of_the_same_show():
     """Where a loose file at a source's top is copied (`sources._show_of`, its folders from `_show_folders`): a loose
     EPISODE of the one top folder of its show by the key goes there; two of that key (`Show!/`, `Show~/`): its own

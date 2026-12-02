@@ -64,7 +64,19 @@ _PLAY = r"""((p, press) => {
   return shown;
 })(%d, %s)"""
 
-_PLAYER = r"""(() => { const a = document.getElementById("player"); return { src: a.src, at: a.currentTime }; })()"""
+_PLAYER = r"""(() => { const a = document.getElementById("player"); return { src: a.src, at: window.__asked }; })()"""
+
+# Each start the page asks of the player (its currentTime set), kept on the page: what ▶ asks, whatever the file's own
+# length (the suite's chapter MP3s are a fraction of a second of real audio: a browser that has read one already holds
+# a seek to the cue at the file's end — a GitHub runner read 0.26 s once — so the player's own clock proves nothing)
+_ASKED = r"""(() => {
+  const a = document.getElementById("player");
+  const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+  window.__asked = [];
+  Object.defineProperty(a, "currentTime", { configurable: true, get() { return d.get.call(this); },
+                                            set(v) { window.__asked.push(v); d.set.call(this, v); } });
+  return true;
+})()"""
 
 # ⇄ pressed (the actions' button, as a click) -> the toast it ends with
 _PICK = r"""(async () => {
@@ -126,6 +138,7 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
             e.evaluate("JSON.stringify(window.__J.D)")
         at = e.evaluate(_GO % json.dumps(said, ensure_ascii=False))
         assert at, "the page shows the book's line"
+        assert e.evaluate(_ASKED) is True
         assert e.evaluate(_PLAY % (at["p"], "true")) is True, "a ▶ on the lined-up line"
         assert e.open_wait("document.getElementById('player').src !== ''"), "▶ loaded a file"
         played = e.evaluate(_PLAYER)
@@ -138,7 +151,7 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
     chapter = gen.pathlib.Path(book["files"][1]).as_uri()
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)
-    assert abs(played["at"] - start) < 0.01, (played, start)
+    assert len(played["at"]) == 1 and abs(played["at"][0] - start) < 0.01, (played, start)
     assert toast.startswith("Asked: Connect makes ") and at["word"] in toast, toast
     [row] = swap._rows(ledger, "1 = 1")
     assert (row["word"], row["line_id"], row["line"], row["state"]) == (at["word"], swap.book_line_id(

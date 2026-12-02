@@ -4242,12 +4242,13 @@ def caption_kind(text):
 # `lengths`) and by the store's one-time back-fill from the raw file (`file_length`), so the two can't drift. A
 # subtitle's length is the latest moment any line is on screen, each line held at most LINE_HELD_MS (a sign timed to
 # 9:59:59 can't make a 10-hour episode); one past NO_TIMES_MS reads as no times. Every cue counts, sung and English
-# lines too: the video plays through them. An .ass / .ssa reads its Dialogue events only, never a Comment.
+# lines too: the video plays through them. An .ass / .ssa reads its Dialogue events only, never a Comment. Each number
+# is at most 9 digits (a run past int's digit limit would raise in the reader); a fraction's first 3 are its ms.
 LINE_HELD_MS = 60_000
 NO_TIMES_MS = 5 * 3600 * 1000
-_SRT_TIMES_RE = re.compile(r'(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})[ \t]*-->[ \t]*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})')
+_SRT_TIMES_RE = re.compile(r'(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})[ \t]*-->[ \t]*(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})')
 _ASS_LINE_RE = re.compile(r'^[ \t]*(\[[^\]\r\n]*\]|Format:|Dialogue:)(.*)$', re.M)
-_DURATION_RE = re.compile(r'^(\d+)(?::(\d{1,2}))?(?::(\d{1,2}))?$')
+_DURATION_RE = re.compile(r'^(\d{1,9})(?::(\d{1,2}))?(?::(\d{1,2}))?$')
 _HEAD_CHARS = 4096          # the downloader's six header lines fit in it (a title is one line)
 
 

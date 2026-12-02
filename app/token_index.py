@@ -1272,14 +1272,20 @@ class Store:
         store keeps — the characters from the row's cached texts (no tokenizer) — and the raw file's times
         (`analyzer.file_length`: a subtitle's, a transcript's header or sidecar). The indexer's, never a Generate's. The
         rows are read first and written in one short transaction, each only while its file row still has that stamp;
-        rows whose file left the store go. Returns how many rows it looked at (`limit`: there may be more)."""
+        rows whose file left the store go. Returns how many rows it looked at (`limit`: there may be more). A row whose
+        read fails still gets its row (no times, spoken by its kind): one fault can't hold the rest back, nor keep
+        `lengths_missing` true — the window would launch the indexer at every look."""
         from app import analyzer
+        from app.path_utils import SUBTITLE_EXTENSIONS
         language = language or self.language
-        rows = self.conn.execute(_MISSING_SELECT + " LIMIT ?", (limit,)).fetchall()
         found = []
-        for path, mtime, size, blob in rows:
-            texts = _read_texts(blob) if blob else None
-            spoken, seconds = analyzer.file_length(path, language)
+        for path, mtime, size, blob in self.conn.execute(_MISSING_SELECT + " LIMIT ?", (limit,)):
+            try:
+                texts = _read_texts(blob) if blob else None
+                spoken, seconds = analyzer.file_length(path, language)
+            except Exception:
+                texts, seconds = None, None
+                spoken = os.path.splitext(path)[1].lower() in SUBTITLE_EXTENSIONS
             found.append((path, mtime, size, seconds, _chars(texts or ()), 1 if spoken else 0, path, mtime, size))
         cur = self.conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
@@ -1292,7 +1298,7 @@ class Store:
         except Exception:
             self.conn.rollback()
             raise
-        return len(rows)
+        return len(found)
 
     def counted_files(self):
         """The counted files' keys (normcase absolute paths), in the table's order."""
@@ -3556,7 +3562,10 @@ def preview_frequencies(store, language, user_files_dir, script="asis", settings
     out = store.unknown_frequencies(**preview_lists(store, language, user_files_dir, script, settings),
                                     settings=settings)
     if lengths:
-        out["lengths"] = store.lengths()
+        try:
+            out["lengths"] = store.lengths()
+        except sqlite3.Error:
+            pass                                # the hours as before (Minutes per file); the counts still read
     _PREPARED.add(language)                     # (its tables decoded: `preview_prepared`)
     return out
 

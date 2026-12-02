@@ -400,3 +400,127 @@ def test_the_back_fill_is_the_indexers_and_a_store_missing_lengths_asks_for_it(t
     monkeypatch.setattr(ti.Store, "get_cached_known", lambda self, *a, **k: ("known", "lemmas"))
     monkeypatch.setattr(ti.Store, "get_meta", lambda self, key: ti.build_signature("ja", script="asis"))
     assert chores.index_needed("ja", "asis") is True and calls
+
+
+# --- the index check can't loop ------------------------------------------------------------------------------------ #
+def _never_timed_library(tmp_path):
+    """A library of files that can never have times, each a kind the back-fill must still close: a subtitle with no
+    times, one whose only line is past 5 hours, an empty subtitle, an empty text, an unreadable book (an .epub that is
+    no zip), and a real book part and episode beside them. The indexer's own folders (test_indexer.py's pattern)."""
+    high = tmp_path / "data" / "ja" / "HighPriority" / "作品"
+    high.mkdir(parents=True)
+    shutil.copy2(SRT, high / "ep.srt")
+    shutil.copy2(os.path.join(BOOK, "蜘蛛の糸_01.txt"), high / "part.txt")
+    (high / "no_times.srt").write_text("おはようございます。\n今日はいい天気ですね。\n", encoding="utf-8")
+    (high / "far.srt").write_text("1\n06:00:00,000 --> 06:00:02,000\nまたね。\n", encoding="utf-8")
+    (high / "empty.srt").write_bytes(b"")
+    (high / "empty.txt").write_bytes(b"")
+    (high / "broken.epub").write_bytes("これは本ではない。".encode("utf-8"))
+    uf = tmp_path / "User Files" / "ja"
+    uf.mkdir(parents=True)
+    (uf / "KnownWord.json").write_text(json.dumps({"words": [{"dictForm": "今日", "knownStatus": "KNOWN"}]},
+                                                  ensure_ascii=False), encoding="utf-8")
+    return high
+
+
+def _as_the_window(tmp_path, call):
+    """`call()` with the indexer's and the window's check's paths on `tmp_path`, argv as the indexer's process has it
+    (the token store is the conftest's isolated one for both)."""
+    import sys
+    from unittest.mock import patch
+
+    def gdp(lang=None):
+        return str(tmp_path / "data" / lang) if lang else str(tmp_path / "data")
+
+    def gufp(lang=None):
+        return str(tmp_path / "User Files" / lang) if lang else str(tmp_path / "User Files")
+    with patch("app.path_utils.get_data_path", side_effect=gdp), \
+            patch("app.path_utils.get_user_files_path", side_effect=gufp), \
+            patch.object(sys, "argv", ["indexer.py", "--language", "ja"]):
+        return call()
+
+
+def test_files_that_can_never_have_a_length_still_close_the_index_check(tmp_path, monkeypatch):
+    """The window launches the indexer while `index_needed` says yes, and it says yes while any row lacks a length:
+    a file that never gets one would launch the indexer at every focus, forever. One indexer run closes it — a fresh
+    library, and a store from before whose back-fill meets a file gone from the disk and one whose read raises."""
+    from app import indexer
+    from app.services import chores
+    high = _never_timed_library(tmp_path)
+    _as_the_window(tmp_path, indexer.main)
+    store = ti.open_store("ja")
+    try:
+        assert not store.lengths_missing()
+        assert store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == \
+            store.conn.execute("SELECT COUNT(*) FROM lengths").fetchone()[0]
+    finally:
+        store.close()
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is False
+
+    # A store from before: no lengths. One file has left the disk, one raises on its read (a fault the back-fill can
+    # never get past: the same each time).
+    store = ti.open_store("ja")
+    store.conn.execute("DROP TABLE lengths")
+    store.conn.commit()
+    store.close()
+    os.remove(high / "far.srt")
+    real = analyzer.file_length
+
+    def raising(path, language="ja"):
+        if path.endswith("no_times.srt"):
+            raise RuntimeError("a fault in the read")
+        return real(path, language)
+    monkeypatch.setattr(analyzer, "file_length", raising)
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is True
+    _as_the_window(tmp_path, indexer.main)
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is False
+    store = ti.open_store("ja")
+    try:
+        assert not store.lengths_missing() and store.backfill_lengths("ja") == 0
+        assert store.lengths()["missing"] == 0
+        assert _row(store, str(high / "no_times.srt")) == (None, 0, 1)     # (the fault's row: no times, spoken)
+        # A counted row whose file is gone (a library store keeps it counting until the learner decides): the
+        # back-fill alone, as it meets it, closes it too.
+        store.conn.execute("DROP TABLE lengths")
+        store.conn.commit()
+        store.close()
+        store = ti.open_store("ja")
+        os.remove(high / "ep.srt")
+        rows = store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        assert store.backfill_lengths("ja") == rows and not store.lengths_missing()
+        assert _row(store, str(high / "ep.srt")) == (None, _row(store, str(high / "ep.srt"))[1], 1)
+    finally:
+        store.close()
+
+
+def test_a_cue_with_a_long_fraction_counts_and_a_huge_number_never_raises(tmp_path):
+    """A 4-digit fraction (some tools write one) is still a cue: its first 3 digits are the ms. A number longer than
+    int's digit limit can't make the reader raise: the file reads, its times as far as they make sense."""
+    path = tmp_path / "frac.srt"
+    path.write_text("1\n00:00:01,0000 --> 00:01:30,5000\nおはよう。\n\n2\n00:00:00,000 --> 00:00:02,000\nまたね。\n",
+                    encoding="utf-8")
+    assert analyzer.file_length(str(path), "ja") == (True, 61.0)        # held a minute: 1 s + 60 s
+    huge = tmp_path / "huge.srt"
+    huge.write_text("1\n" + "9" * 5000 + ":00:01,000 --> 00:00:03,000\n今日は。\n", encoding="utf-8")
+    text, facts = _facts(str(huge), "ja")
+    assert facts["spoken"] is True and facts["seconds"] == 3.0     # (a start past its end: the end counts)
+    head = ["題", "森のパン工房 | 2026-11-01 | " + "9" * 5000, "Captions: manual", "", "", ""]
+    assert analyzer.transcript_seconds(head) is None
+
+
+def test_a_lengths_read_that_fails_leaves_the_counts_and_todays_hours(tmp_path, monkeypatch):
+    """The level's counts don't hang on the hours: a lengths read that fails gives the preview without them, which
+    reads today's hours (Minutes per file)."""
+    import sqlite3
+    files = _library("ja", {"ep.srt": SRT})
+    store = _store(tmp_path, "ja")
+    try:
+        store.reconcile(list(files.values()), ti.make_tokenizer("ja"), workers=1)
+
+        def broken(self):
+            raise sqlite3.OperationalError("database disk image is malformed")
+        monkeypatch.setattr(ti.Store, "lengths", broken)
+        freqs = ti.preview_frequencies(store, "ja", roots("ja")[1])
+        assert freqs is not None and "lengths" not in freqs and freqs["total_tokens"] > 0
+    finally:
+        store.close()

@@ -74,7 +74,7 @@ def controls(**over):
 @pytest.mark.parametrize("change", [
     {"scope": "all"}, {"deck": "The Accelerator"}, {"order": "priority"}, {"phrases": False},
     {"only_markers": ("star",)}, {"tag_on": False}, {"tag_name": "mine"},
-    {"markers_on": True}, {"freq_on": True}, {"freq_field": "Freq"}, {"freqsort_on": True}, {"off_list": "back"},
+    {"markers_on": False}, {"freq_on": True},     # MARKERS-ON: the marks are on by default, so off is the change {"freq_field": "Freq"}, {"freqsort_on": True}, {"off_list": "back"},
     {"off_list": "aside"}, {"later_flag": True}, {"later_suspend": True},
 ])
 def test_every_part_of_the_scope_key_changes_it(change):

@@ -439,9 +439,12 @@ ROWS = {
     "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
                               "Overwrites Anki's sort number. Restore puts it back. Off by default.",
                               "freqsort sort number overwrite"),
-    "junban_tag_markers": ("Tag ✦ ⚖ 📖 markers", "As sub-tags of the tag below",
-                           "Adds marker sub-tags (::star, ::reading) for filtered decks.",
-                           "markers star lopsided reading tag"),
+    # MARKERS-ON (3.0.22, PROVISIONAL): on by default, every listed card's marks kept true by each re-order
+    "junban_tag_markers": ("✦ ⚖ 📖 marks on your cards", "On: each re-order keeps them true on your listed cards",
+                           "✦ high leverage · ⚖ lopsided: almost all from one part of your library · 📖 a word "
+                           "you'll read more than hear. Tags under Surasura (::☆ ::⚖ ::文); a mark that no longer "
+                           "applies comes off.",
+                           "markers marks star lopsided reading tag card"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",

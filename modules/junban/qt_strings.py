@@ -54,8 +54,10 @@ JUNBAN_TAG_ON = "Tag the notes I move:"
 JUNBAN_TAG_ON_TIP = "Tags every note whose card moved, to find them in Anki."
 JUNBAN_TAG_NAME = "The tag to add"
 JUNBAN_TAG_NAME_TIP = "The tag to add. Undo removes exactly this tag."
-JUNBAN_MARKERS_ON = "…and ☆ ⚖︎ 文"
-JUNBAN_MARKERS_ON_TIP = "Adds marker sub-tags ({tags}) for building a filtered deck."
+JUNBAN_MARKERS_ON = "✦ ⚖︎ 📖 marks"
+# MARKERS-ON (3.0.22, PROVISIONAL): on by default; every re-order keeps each listed card's marks true
+JUNBAN_MARKERS_ON_TIP = ("On: each re-order keeps the journey's marks on your listed cards ({tags}). "
+                         "✦ high leverage · ⚖ lopsided · 📖 a word you'll read more than hear")
 JUNBAN_FREQ_ON = "Add the word's frequency number to:"
 JUNBAN_FREQ_ON_TIP = ("Writes the word's place in your list into the note, as one more entry in the frequency list — "
                       "beside JPDB's, not instead of it. Nothing already there is removed, and running again replaces "

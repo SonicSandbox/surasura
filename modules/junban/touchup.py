@@ -28,6 +28,7 @@ writing a number back.
 """
 
 import re
+import unicodedata
 
 from modules.junban.match import MARKERS
 
@@ -36,6 +37,11 @@ from modules.junban.match import MARKERS
 # marker can be browsed on its own. The spec first chose ASCII names (`Surasura::star`, typable in a
 # search box); the user asked for the mark itself, so the leaves are glyphs — see MARKER_TAG_LEAF.
 TAG_SEPARATOR = "::"
+
+# MARKERS-ON (3.0.22): the parent the card layout reads the marks under (`Anki_Card_Layout_Spec.md`, overlay
+# 2026-09-24: `Surasura::☆ / ::⚖ / ::文`) — the markers' parent whenever `junban_tag` names none, so a mark never
+# goes on as a bare `☆`.
+MARKER_PARENT = "Surasura"
 
 # The label junban writes into the frequency list, and the prefix it recognises as its own on a
 # re-run. Deliberately a constant rather than `junban_tag`: renaming the tag must not orphan every
@@ -72,12 +78,17 @@ def options(settings):
     frequency_field = settings.get("junban_frequency_field", "")
     frequency_field = frequency_field.strip() if isinstance(frequency_field, str) else ""
 
+    # MARKERS-ON: the marks hang under the plain tag, or under `Surasura` (the parent the card reads) when there is
+    # none — never at the root. `junban_marker_parent`: the parent an automatic positions-only run carries over from
+    # before it blanked `junban_tag` (`auto.decide_actions`), so its marks are the very tags the window's run keeps.
+    parent = settings.get("junban_marker_parent")
+    parent = parent.strip() if isinstance(parent, str) else ""
+
     return {
         "tag": tag,
-        # `and tag`: the marker tags hang UNDER the plain tag, so with no parent named there is
-        # nowhere for them to go. Tagging `::star` at the root would scatter three loose tags
-        # through the user's sidebar with nothing tying them to Surasura.
-        "tag_markers": bool(settings.get("junban_tag_markers")) and bool(tag),
+        # On by default (Sonic, 2026-12-01): a missing key is on; one the learner turned off stays off.
+        "tag_markers": bool(settings.get("junban_tag_markers", True)),
+        "marker_parent": parent or tag or MARKER_PARENT,
         # `and frequency_field`: the switch alone is not a nomination — the field named is.
         "frequency": bool(settings.get("junban_write_frequency")) and bool(frequency_field),
         "frequency_field": frequency_field,
@@ -160,7 +171,7 @@ def freqsort_value(rank):
 # --------------------------------------------------------------------------- #
 # The plan
 # --------------------------------------------------------------------------- #
-def plan(moved, notes, opts, marks_of=None):
+def plan(moved, notes, opts):
     """Work out every note edit and every tag this run would make. Writes nothing, anywhere.
 
     `moved` is `[(card_id, note_id, word, rank)]` for the cards that are **matched and actually
@@ -170,11 +181,8 @@ def plan(moved, notes, opts, marks_of=None):
     `notes` is `{note_id: {"fields": {name: value}, "tags": [...]}}` straight off `notesInfo`;
     `opts` comes from `options()`.
 
-    `marks_of` maps a normalised word to the ✦ / ⚖ / 📖 it carries (WP-N); it is only consulted when
-    `junban_tag_markers` is on, and a word it says nothing about simply gets no marker tag.
-
     Returns `{"fields": {note_id: {field: {"before": str, "after": str}}}, "tags": [note_id],
-    "tag": str, "marker_tags": {tag: [note_id]}, "counts": {...}}`.
+    "tag": str, "marker_tags": {}, "counts": {...}}` — the ✦ ⚖ 📖 marks are `plan_markers`' (MARKERS-ON).
 
     `before` **and** `after` are both recorded, and that is what makes the undo honest: restoring
     has to tell "junban put this here" apart from "the user has edited it since", and it can only do
@@ -189,7 +197,6 @@ def plan(moved, notes, opts, marks_of=None):
 
     fields_out = {}
     tag_notes = []
-    marker_notes = {}           # marker tag -> [note_id], WP-N
     counts = {"notes": 0, "tag": 0, "frequency": 0, "freqsort": 0, "markers": 0}
 
     if not is_active(opts):
@@ -250,24 +257,68 @@ def plan(moved, notes, opts, marks_of=None):
                 tag_notes.append(note_id)
                 counts["tag"] += 1
 
-        if opts.get("tag_markers"):
-            # A word with no markers gets no marker tag — 38% of the live library carries none, and
-            # a `Surasura::` branch that tagged them anyway would say nothing.
-            marks = (marks_of or {}).get(word) or ()
-            marked = False
-            for marker in MARKERS:              # a stable order, so the snapshot reads the same way
-                if marker not in marks:
-                    continue
-                name = marker_tag(tag, marker)
-                if not name or carries_tag(existing, name):
-                    continue
-                marker_notes.setdefault(name, []).append(note_id)
-                marked = True
-            if marked:
-                counts["markers"] += 1
-
+    # MARKERS-ON (3.0.22): the marks are no longer a moved card's touch-up — `plan_markers` keeps every card's true.
+    # `marker_tags` stays in the shape (empty) for the snapshot and `restrict`, which older snapshots still fill.
     return {"fields": fields_out, "tags": tag_notes, "tag": tag if tag_notes else "",
-            "marker_tags": marker_notes, "counts": counts}
+            "marker_tags": {}, "counts": counts}
+
+
+def _fold(tag):
+    """A tag as Anki compares tags: NFC, case folded (`show_tags._fold`'s rule)."""
+    return unicodedata.normalize("NFC", str(tag)).casefold()
+
+
+def plan_markers(cards, notes, opts, marks_of):
+    """MARKERS-ON (Sonic, 2026-12-01): every card in scope wears its word's ✦ ⚖ 📖 marks, kept true. Writes nothing.
+
+    `cards`: the run's card dicts (`note`, `word` — the word the list's marks are filed under, `marks_of`'s key);
+    `notes`: `{note id: {"tags": [...]}}` as `_gather` read them (no other read); `opts`: `options()`; `marks_of`:
+    the list's word → its markers.
+
+    Returns `{"add": {tag: [note ids]}, "remove": {tag: [note ids]}, "counts": {"marked", "changed"}}` — only where a
+    note's marks differ from the tags it carries: a mark its word has and the note lacks goes on, one of Junban's own
+    marks (`<parent>::☆ / ::⚖ / ::文`, as Anki compares tags) its word no longer has comes off; a word off the list
+    has none. Every other tag — the learner's own, `Surasura::for::…`, `::later` — is never named. A note with several
+    cards wears the union of their words' marks. Nothing with the switch off (the marks stay as they are), and nothing
+    with no list (`marks_of` empty: an unread list never takes every mark off). Not an undo matter, like the show
+    labels: a mark describes the word, not the move. One pass over the cards, a dict lookup each (n = the cards)."""
+    empty = {"add": {}, "remove": {}, "counts": {"marked": 0, "changed": 0}}
+    opts = opts or {}
+    parent = opts.get("marker_parent") or ""
+    if not opts.get("tag_markers") or not parent or not marks_of:
+        return empty
+    ours = {}                                   # folded tag -> the tag as written, for the three marks
+    for marker in MARKERS:
+        name = marker_tag(parent, marker)
+        if name:
+            ours[_fold(name)] = name
+    wanted = {}                                 # note id -> the folded marks its cards' words carry
+    for card in cards or ():
+        note = card.get("note")
+        if not isinstance(note, int) or isinstance(note, bool) or note not in (notes or {}):
+            continue                            # a note not read this run: its tags are unknown, so left alone
+        marks = marks_of.get(card.get("word") or "") or ()
+        have = wanted.setdefault(note, set())
+        for marker in MARKERS:
+            if marker in marks:
+                have.add(_fold(marker_tag(parent, marker)))
+    add, remove, marked = {}, {}, 0
+    for note in sorted(wanted):
+        want = wanted[note]
+        marked += bool(want)
+        carried = {}
+        for name in ((notes or {}).get(note) or {}).get("tags") or ():
+            folded = _fold(name)
+            if folded in ours:
+                carried.setdefault(folded, str(name))
+        for folded, written in carried.items():
+            if folded not in want:
+                remove.setdefault(written, []).append(note)
+        for folded in sorted(want):
+            if folded not in carried:
+                add.setdefault(ours[folded], []).append(note)
+    changed = len({n for ids in list(add.values()) + list(remove.values()) for n in ids})
+    return {"add": add, "remove": remove, "counts": {"marked": marked, "changed": changed}}
 
 
 def edits_for_wire(fields):

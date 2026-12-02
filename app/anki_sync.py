@@ -69,7 +69,8 @@ BACKLOG_FILE = "anki_backlog.json"
 # Bump when a note's entry would now be read differently: a backlog saved under another version is
 # read again in full, once. 2: a field is read as its one word (`anki_match.card_word`: 「撒く」 -> 撒く).
 # 3: in NFKC (ﾊﾞｼｯと -> バシッと). 4: a Japanese card in kana alone keeps its sentence (`_note_sentence`, Kyou-KN).
-BACKLOG_VERSION = 4
+# 5: every other card keeps its sentence too, as text (`line`: the journey's "On your card" is that line, #808).
+BACKLOG_VERSION = 5
 # The note field a card's sentence is read from — Junban's (`modules/junban/connect.sentence_of`): a card written in
 # kana alone is read in it (`anki_match.card_word_in_sentence`: まく in 水をまく is 撒く).
 SENTENCE_FIELD = "Sentence"
@@ -916,10 +917,11 @@ def count_backlog(language):
     return len(notes) if isinstance(notes, dict) else 0
 
 
-def backlog_keys(language):
+def backlog_keys(language, saved=None):
     """Every key a report word can match a backlog card by — its word and, for Japanese kana, the
-    hiragana fold (`anki_match`). An empty set for anyone who never synced."""
-    notes = load_backlog(language).get("notes")
+    hiragana fold (`anki_match`). An empty set for anyone who never synced. `saved`: the backlog the caller already
+    read (`load_backlog`), so one render parses the file once."""
+    notes = (saved if isinstance(saved, dict) else load_backlog(language)).get("notes")
     keys = set()
     for entry in (notes.values() if isinstance(notes, dict) else ()):
         if isinstance(entry, dict):
@@ -988,11 +990,13 @@ def _keep_sentences(language, notes, fields, fresh=False, full=True):
 
 
 def _backlog_entry(note, fields, language):
-    """{word, keys, source, freqsort} for one backlog note, or None when it holds no usable word. The
+    """{word, keys, source, freqsort[, sentence | line]} for one backlog note, or None when it holds no usable word. The
     word comes from the known sync's WORD field (`word_field`: Auto = the first; never the "Also read"
     field, even on a note type that lacks the word field), read the way Junban reads it
     (`anki_match.card_word`: 「撒く」 and 撒く<br>まく are 撒く), so the report and the reorder agree on a
-    card's word."""
+    card's word. Its sentence: a Japanese card in kana alone keeps it raw (`sentence`, the ✓ chip reads its word
+    there); every other card keeps it as text (`line`, #808: the journey tags the line the card holds) — the one copy
+    each, read as `line or sentence`."""
     from app import anki_match
     word = _note_word(note, fields, language)
     if word is None:
@@ -1015,6 +1019,10 @@ def _backlog_entry(note, fields, language):
     sentence = _note_sentence(note, word, language)
     if sentence:
         entry["sentence"] = sentence            # Kyou-KN: a kana card's word is read in it (the ✓ chip)
+    else:
+        line = text(SENTENCE_FIELD)
+        if line:
+            entry["line"] = line                # #808: the line the card holds (the journey's "On your card")
     return entry
 
 

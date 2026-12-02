@@ -568,7 +568,7 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 # page's own rows are gone — their keys stay in settings.json, read by the YouTube preview's old page (`_V3_NOT_SHOWN`).
 _V3_GONE = ("source_display", "enable_koe", "koe_door")     # Speech's two: the shelved Koe module's (D15)
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
-            "journey_sentence_size", "journey_theme", "journey_keys")           # in the page's ⚙ order (SPEC §1.4)
+            "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the YouTube preview's old page still reads it"
 _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,
@@ -596,6 +596,8 @@ def _v3_rows(before):
         "journey_theme": _row("journey_theme", "reading", "choice", ("theme",),
                               options=tuple(J.stored("theme", v) for v in J.CHOICES["theme"])),
         "journey_keys": _row("journey_keys", "reading", "choice", ("journey_keys",), options=J.CHOICES["journey_keys"]),
+        "journey_focus_desk": _row("journey_focus_desk", "reading", "choice", ("journey_focus_desk",),
+                                   options=J.CHOICES["journey_focus_desk"]),
     }
     out = []
     for row in before:
@@ -661,7 +663,7 @@ def _decks(settings, language):
 def _one(settings, key, language):
     """A key's value as its control shows it: a per-language key this language's entry; a key the journey's page
     shares as the page reads it (an old *Midnight* or *Zen Mode* is Night: `journey_settings.stored_now`)."""
-    if key in ("theme", "source_display", "logic.context.max_contexts"):
+    if key in ("theme", "source_display", "logic.context.max_contexts", "journey_meanings"):   # Meanings: unchosen reads
         from app.services import journey_settings
         return journey_settings.stored_now(settings, key)
     if key == "connect_backlog_cap":
@@ -1080,12 +1082,35 @@ def resets(row):
     return holds_value(row) and not set(row.keys) & RESET_KEEPS
 
 
+# A key whose default is "not chosen" (`settings_manager` keeps None for it): *Meanings* reads Yours, then English
+# once Anki Miner's dictionaries are found, else English (`journey_settings.meanings_unchosen`). Putting it back clears
+# the choice — never saves what the unchosen value reads today, which would then stay when the dictionaries change
+# (rule 12: Reset = back to the default; JOURNEY-FIX, the lead 2026-12-01).
+UNCHOSEN = frozenset({"journey_meanings"})
+
+
+def unchoose(row, settings):
+    """What putting back a row whose default is "not chosen" writes: {key: None} while a choice is saved, {} when none
+    is — or None for every other row (its default is a value: `change` writes it)."""
+    if row.id not in UNCHOSEN:
+        return None
+    key = row.keys[0]
+    return {} if _get(settings, key) is None else {key: None}
+
+
 def reset_changes(rows_, settings, language):
     """{key: default} putting back each of `rows_` that `resets` and isn't at its default — one row after another on
-    what the ones before wrote, so two switches of one list make one list."""
+    what the ones before wrote, so two switches of one list make one list; an `UNCHOSEN` row's saved choice cleared
+    (None), even one that reads as the unchosen value does today."""
     from app.services.settings import put, thaw
     work, out = thaw(settings), {}
     for row in rows_:
+        cleared = unchoose(row, work) if resets(row) else None
+        if cleared is not None:
+            for key in cleared:
+                put(work, key, None)
+                out[key] = None
+            continue
         if not resets(row) or is_default(row, work, language):
             continue
         try:

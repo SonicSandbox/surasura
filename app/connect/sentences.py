@@ -1012,7 +1012,12 @@ def same_line(text, old):
     """Is `text` one of the lines `old` ({line text}, Swap's old card's sentence) holds — the same line
     (`norm_line`), or one inside the other (an old card's sentence may hold its line's neighbours too)? Two
     characters at least: an empty line is no line. Never with nothing in `old`."""
-    line = norm_line(text)
-    if len(line) < 2 or not old:
+    return bool(old) and same_normed(norm_line(text), map(norm_line, old))
+
+
+def same_normed(line, olds):
+    """`same_line` for lines already `norm_line`d: a caller comparing many lines with many sentences normalises each
+    once (the journey's card line, #808), never once a comparison."""
+    if len(line) < 2:
         return False
-    return any(len(was) >= 2 and (line == was or line in was or was in line) for was in map(norm_line, old))
+    return any(len(was) >= 2 and (line == was or line in was or was in line) for was in olds)

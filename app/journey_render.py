@@ -72,6 +72,7 @@ HEAD_SETTINGS = {
     "theme": "theme",
     "keys": "journey_keys",                         # or the learner's own map {action: key}
     "first_meeting": "journey_first_meeting",       # the page marks the shown line from the word's own episode (J-PAGE 5)
+    "focus_desk": "journey_focus_desk",             # Focus keeps the meaning column, or hides it (JOURNEY-FIX)
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")
@@ -236,6 +237,61 @@ def in_anki(row, keys, owners, language):
             if spelling in keys and owners.get(spelling) == owner:
                 return True
     return False
+
+
+def card_sentences(saved, language, script=None):
+    """{a waiting card's key: {its sentence, as Swap compares lines}} (#808): each new card's line as the known-words
+    sync kept it in the backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), normalised once
+    (`connect.sentences.norm_line`: markup, sound tags, punctuation out), under the card's own keys (its word and its
+    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys. One pass
+    over the cards; a sentence two cards share is kept once. `saved`: the backlog the render read once. {} with none."""
+    notes = saved.get("notes") if isinstance(saved, dict) else None
+    out = {}
+    if not isinstance(notes, dict):
+        return out
+    from app.connect.sentences import norm_line
+    to_script = None
+    if language == "zh" and script and script != "asis":
+        from app.zh_script import convert
+        to_script = lambda text: convert(text, script)  # noqa: E731
+    for entry in notes.values():
+        line = (entry.get("line") or entry.get("sentence")) if isinstance(entry, dict) else None
+        if not isinstance(line, str) or not line.strip():
+            continue
+        line = norm_line(to_script(line) if to_script else line)
+        if len(line) < 2:                       # no line Swap would match
+            continue
+        for key in entry.get("keys") or ():
+            if key:
+                out.setdefault(to_script(str(key)) if to_script else str(key), set()).add(line)
+    return out
+
+
+def card_line(row, lines, cards, language, owners=None):
+    """#808: the number of the row's line its waiting card holds (`cards`: `card_sentences`), the first of `lines`
+    ((text, …) in the page's order) that is the card's sentence by Swap's own rule (`connect.sentences.same_line`:
+    the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
+    is the row's by its own spellings (word, orth, forms; Japanese their kana fold) that the row owns (`owners`:
+    `anki_owners`; a Form another row owns is that row's card), as `in_anki` reads them. Each spelling looked up once,
+    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row only by
+    its own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) has no sentence here: None."""
+    owner = (_text(row.get("Word")), _text(row.get("Reading")))
+    spellings = set()
+    for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
+        key = _text(raw).strip()
+        if key:
+            spellings.update(s for s in ((key, _fold(key)) if language == "ja" else (key,))
+                             if owners is None or owners.get(s) == owner)
+    held = set()
+    for spelling in spellings:
+        held |= cards.get(spelling, set())
+    if not held:
+        return None
+    from app.connect.sentences import norm_line, same_normed
+    for k, line in enumerate(lines):
+        if same_normed(norm_line(line[0]), held):
+            return k
+    return None
 
 
 # --- meanings, kanji, pitch ----------------------------------------------------------------------------------------- #
@@ -1115,12 +1171,13 @@ def _ahead(plan, names, word_eps, word_id, by_name=None):
         return None
 
 
-def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), known=(), ranks=None,
+def build(language, rows, stats=(), priority=None, facts=None, settings=None, *, backlog=(), cards=None, known=(), ranks=None,
           pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
     priority list's records (*Most frequent first*; None: no such order), `facts` `store_facts`' (None: no store),
-    `backlog` the Anki backlog's keys, `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
+    `backlog` the Anki backlog's keys, `cards` their sentences (`card_sentences`: a carded word's 11th field, the
+    number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
     `memo` a `WordMemo` (the meanings and pitch looked up last time; None: everything looked up), `nothing` the
     items Connect mined with nothing new to make (`nothing_new`: their stones), `silent` the shown lines no audio is
@@ -1328,6 +1385,10 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         forms = [f for f in _text(row.get("Forms")).split("|") if f]
         record = [word, "" if orth == word else orth, reading, _text(row.get("Kana")), forms, e, marks, count,
                   pitched, None]
+        if marks & 8 and cards:
+            on_card = card_line(row, found_lines, cards, language, owners)
+            if on_card is not None:
+                record.append(on_card)          # #808: "On your card" is the card's own line
         def sized():
             """The word's JSON and that of the source rows it adds, as UTF-8, and their bytes together (the chunk's
             table counts)."""
@@ -1483,7 +1544,9 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         facts = store_facts(language, library=library)
     elif facts is False:                        # the caller's read found no store: never a second read (J-FIX 3)
         facts = None
-    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV)
+    from app import anki_sync
+    saved = anki_sync.load_backlog(language) if settings.get("anki_backlog_on_generate", True) else {}   # read once
+    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved)
     source_map = gen._load_source_map()
     rels = set()
     for row in rows:
@@ -1494,6 +1557,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
              and source_map[rel].get("type") in gen.TIMED_TYPES}
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
+    cards = card_sentences(saved, language, script) if backlog else {}
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
@@ -1522,7 +1586,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         return own_dicts.lookup(keys)
     memo = WordMemo(os.path.join(gen.RESULTS_DIR, WORD_MEMO), *memo_keys(language), names_key())
     sources = Sources(language, source_map, None, media, timer, books)
-    out = build(language, rows, stats, priority, facts, settings, backlog=backlog,
+    out = build(language, rows, stats, priority, facts, settings, backlog=backlog, cards=cards,
                 known=sorted(known) if known is not None else _known_terms(language, script, store, settings),
                 ranks=ranks, pitch=Pitch(language, tagger), sources=sources,
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),

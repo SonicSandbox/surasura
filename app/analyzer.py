@@ -4337,18 +4337,17 @@ def _transcript_length(file_path, text):
 def file_length(file_path, language="ja"):
     """(spoken, seconds) of the file at `file_path`, read from the raw file by the rule the reader uses (§ above) — the
     token store's back-fill of rows from before `lengths`. A subtitle reads its times; a text file only its head (and
-    a transcript's sidecar when its header names no length). (spoken, None) when it can't be read."""
+    a transcript's sidecar when its header names no length). (spoken, None) when it holds no times; OSError when it
+    can't be opened now (a drive unplugged, a file held: the back-fill marks it to read again, `token_index._UNREAD`)."""
     ext = os.path.splitext(file_path)[1].lower()
     if ext in SUBTITLE_EXTENSIONS:
+        content = read_text(file_path, language)
         try:
-            return True, subtitle_seconds(read_text(file_path, language), ext)
+            return True, subtitle_seconds(content, ext)
         except Exception:
             return True, None
-    try:
-        with open(file_path, "rb") as f:
-            head = f.read(_HEAD_CHARS * 4).decode("utf-8-sig", "replace")
-    except OSError:
-        return False, None
+    with open(file_path, "rb") as f:
+        head = f.read(_HEAD_CHARS * 4).decode("utf-8-sig", "replace")
     return _transcript_length(file_path, head.replace("\r\n", "\n"))
 
 

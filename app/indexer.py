@@ -191,7 +191,10 @@ def main():
             # HOURS-REAL: the lengths a store from before lacks, a batch a transaction (each short: a Generate waiting
             # on the store's write lock waits for one batch at most); the level's hours count those at Minutes per
             # file meanwhile, so the readout moves to the real number as they fill.
+            # A file it couldn't read before (a drive unplugged then) is read again first, once a run.
             try:
+                if store.retry_unread(language):
+                    print("Indexer: some lengths still can't be read; next time.")
                 filled, rows = 0, store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
                 for _ in range(rows // token_index.BACKFILL_BATCH + 1):         # (never more passes than rows)
                     looked = store.backfill_lengths(language)

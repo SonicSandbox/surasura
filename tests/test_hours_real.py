@@ -509,10 +509,10 @@ def test_files_that_can_never_have_a_length_still_close_the_index_check(tmp_path
     store = ti.open_store("ja")
     try:
         assert not store.lengths_missing() and store.backfill_lengths("ja") == 0
-        assert store.lengths()["missing"] == 0
-        assert _row(store, str(high / "no_times.srt")) == (None, 0, 1)     # (the fault's row: no times, spoken)
+        assert store.lengths()["missing"] == 1                  # (the fault's row: unread, today's minutes)
+        assert _row(store, str(high / "no_times.srt")) == (None, 0, ti._UNREAD)
         # A counted row whose file is gone (a library store keeps it counting until the learner decides): the
-        # back-fill alone, as it meets it, closes it too.
+        # back-fill alone, as it meets it, closes it too (unread: read again next run).
         store.conn.execute("DROP TABLE lengths")
         store.conn.commit()
         store.close()
@@ -520,9 +520,55 @@ def test_files_that_can_never_have_a_length_still_close_the_index_check(tmp_path
         os.remove(high / "ep.srt")
         rows = store.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
         assert store.backfill_lengths("ja") == rows and not store.lengths_missing()
-        assert _row(store, str(high / "ep.srt")) == (None, _row(store, str(high / "ep.srt"))[1], 1)
+        assert _row(store, str(high / "ep.srt")) == (None, _row(store, str(high / "ep.srt"))[1], ti._UNREAD)
     finally:
         store.close()
+
+
+def test_a_file_the_back_fill_couldnt_read_is_read_again_by_the_next_run(tmp_path, monkeypatch):
+    """A file that can't be opened during the back-fill (its drive unplugged, the file held) is marked unread: the
+    level counts it as missing (today's number) and the index check never asks for it (no loop). The next indexer run,
+    started for any other reason, reads it again: its real length once it can be read."""
+    from app import indexer
+    from app.services import chores
+    high = _never_timed_library(tmp_path)
+    for gone in ("gone.srt", "gone.txt"):            # a file that isn't there raises: never "no times"
+        with pytest.raises(OSError):
+            analyzer.file_length(str(high / gone), "ja")
+    _as_the_window(tmp_path, indexer.main)
+    store = ti.open_store("ja")
+    store.conn.execute("DROP TABLE lengths")         # a store from before
+    store.conn.commit()
+    store.close()
+    real = analyzer.file_length
+
+    def held(path, language="ja"):
+        if path.endswith("ep.srt"):
+            raise PermissionError("the drive is unplugged")
+        return real(path, language)
+    monkeypatch.setattr(analyzer, "file_length", held)
+    _as_the_window(tmp_path, indexer.main)
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is False   # (no loop)
+    _as_the_window(tmp_path, indexer.main)          # a run while it is still unplugged: still unread
+    store = ti.open_store("ja")
+    try:
+        assert _row(store, str(high / "ep.srt"))[2] == ti._UNREAD and store.lengths()["missing"] == 1
+        assert not store.lengths_missing() and store.retry_unread("ja") == 1
+    finally:
+        store.close()
+
+    # The drive is back; a new episode starts the indexer.
+    monkeypatch.setattr(analyzer, "file_length", real)
+    shutil.copy2(ASS, high / "ep2.ass")
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is True
+    _as_the_window(tmp_path, indexer.main)
+    store = ti.open_store("ja")
+    try:
+        assert _row(store, str(high / "ep.srt"))[0::2] == (pytest.approx(_srt_expected(SRT)), 1)
+        assert store.lengths()["missing"] == 0 and store.retry_unread("ja") == 0
+    finally:
+        store.close()
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is False
 
 
 def test_a_cue_with_a_long_fraction_counts_and_a_huge_number_never_raises(tmp_path):

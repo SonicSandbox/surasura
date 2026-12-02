@@ -430,9 +430,13 @@ CREATE TABLE IF NOT EXISTS lengths (    -- one file's length, as of its stamp
     path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
     seconds REAL,              -- a timed file's length (analyzer.last_moment); NULL: no times
     chars INTEGER,             -- its sentences' characters, whitespace out
-    spoken INTEGER             -- 1: a subtitle or a transcript (no times: minutes_per_file, never reading speed)
+    spoken INTEGER             -- 1: a subtitle or a transcript (no times: minutes_per_file, never reading speed);
+                               -- 2 (_UNREAD): the back-fill couldn't read it (counted as missing; read again next run)
 ) WITHOUT ROWID;
 """
+# `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
+# (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
+_UNREAD = 2
 # The rows the indexer's back-fill fills a pass (`backfill_lengths`): one write transaction each, the texts it decodes
 # let go between them.
 BACKFILL_BATCH = 500
@@ -1252,13 +1256,14 @@ class Store:
     def lengths(self):
         """The counted files' lengths (HOURS-REAL; `word_selection.library_hours` turns them into hours): {"timed_seconds":
         the timed files' seconds, "untimed_spoken": spoken files with no times, "chars": the read files' characters,
-        "missing": counted files with no length row for their stamp (a store from before, until its back-fill)}. One
+        "missing": counted files with no length row for their stamp (a store from before, until its back-fill) or one
+        it couldn't read (`_UNREAD`)}. One
         statement: the counted files through `files_head`, each joined to its row by the primary key."""
         row = self.conn.execute(
             "SELECT TOTAL(l.seconds), "
             "SUM(l.path IS NOT NULL AND l.seconds IS NULL AND l.spoken = 1), "
             "TOTAL(CASE WHEN l.seconds IS NULL AND l.spoken = 0 THEN l.chars END), "
-            "SUM(l.path IS NULL) "
+            "SUM(l.path IS NULL OR l.spoken = 2) "
             "FROM files f LEFT JOIN lengths l "
             "ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size WHERE f.counted = 1").fetchone()
         return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
@@ -1274,20 +1279,36 @@ class Store:
         (`analyzer.file_length`: a subtitle's, a transcript's header or sidecar). The indexer's, never a Generate's. The
         rows are read first and written in one short transaction, each only while its file row still has that stamp;
         rows whose file left the store go. Returns how many rows it looked at (`limit`: there may be more). A row whose
-        read fails still gets its row (no times, spoken by its kind): one fault can't hold the rest back, nor keep
-        `lengths_missing` true — the window would launch the indexer at every look."""
+        read fails still gets its row, marked `_UNREAD`: one fault can't hold the rest back, nor keep `lengths_missing`
+        true — the window would launch the indexer at every look; `retry_unread` reads it again."""
+        return self._fill_lengths(self.conn.execute(_MISSING_SELECT + " LIMIT ?", (limit,)), language)
+
+    def retry_unread(self, language=None):
+        """The rows the back-fill couldn't read (`_UNREAD`), read again — once an indexer run, BACKFILL_BATCH a
+        transaction: a library on an unplugged drive gets its real lengths once it's back. Returns how many are left
+        unread."""
+        keys = [r[0] for r in self.conn.execute(
+            "SELECT f.path FROM files f JOIN lengths l ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size "
+            "WHERE l.spoken = ?", (_UNREAD,))]
+        for i in range(0, len(keys), BACKFILL_BATCH):
+            part = keys[i:i + BACKFILL_BATCH]
+            self._fill_lengths(self.conn.execute("SELECT path, mtime, size, texts FROM files WHERE path IN (%s)"
+                                                 % ",".join("?" * len(part)), part), language)
+        return self.conn.execute("SELECT COUNT(*) FROM lengths WHERE spoken = ?", (_UNREAD,)).fetchone()[0]
+
+    def _fill_lengths(self, rows, language):
+        """`backfill_lengths`' read (each of `rows`, streamed: (path, mtime, size, texts blob)) and its one write."""
         from app import analyzer
-        from app.path_utils import SUBTITLE_EXTENSIONS
         language = language or self.language
         found = []
-        for path, mtime, size, blob in self.conn.execute(_MISSING_SELECT + " LIMIT ?", (limit,)):
+        for path, mtime, size, blob in rows:
             try:
                 texts = _read_texts(blob) if blob else None
                 spoken, seconds = analyzer.file_length(path, language)
+                spoken = 1 if spoken else 0
             except Exception:
-                texts, seconds = None, None
-                spoken = os.path.splitext(path)[1].lower() in SUBTITLE_EXTENSIONS
-            found.append((path, mtime, size, seconds, _chars(texts or ()), 1 if spoken else 0, path, mtime, size))
+                texts, seconds, spoken = None, None, _UNREAD
+            found.append((path, mtime, size, seconds, _chars(texts or ()), spoken, path, mtime, size))
         cur = self.conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         try:

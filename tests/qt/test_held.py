@@ -226,3 +226,18 @@ def test_a_look_the_hold_ended_under_is_never_counted_into_the_next_hold():
     held.beat()                                                # the next hold: 1.1 s late, nothing looked into it
     held.flush()
     assert len(written) == 1 and "where: no look" in written[0]
+
+
+def test_a_hold_is_a_beat_one_second_late_or_more_never_less():
+    """The edge, by the beat's lateness: 0.875 s late leaves nothing, 1.0 s leaves the line (binary-exact times)."""
+    clock, written = _Clock(), []
+    held = held_module.Held(0.5, log=written.append, clock=clock, frames=lambda: {})
+    held.on = True
+    clock.now += 0.5 + 0.875
+    held.beat()
+    held.flush()
+    assert written == []
+    clock.now += 0.5 + 1.0
+    held.beat()
+    held.flush()
+    assert len(written) == 1 and written[0].startswith("held 1.0 s")

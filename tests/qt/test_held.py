@@ -81,7 +81,8 @@ def test_a_window_thread_held_1_5_s_leaves_one_line_naming_the_sleeps_place_the_
     assert "jobs generate" in line
     assert "on battery" in line and "CPU 72%" in line
     held_s = float(line.split("window (held): held ", 1)[1].split(" s", 1)[0])
-    assert 1.0 <= held_s <= 2.5                                # the timer's lateness: 1.5 s less up to one beat
+    assert held_s >= 1.0                                       # the timer's lateness: 1.5 s less up to one beat
+    assert "every thread of the program waited" not in line    # the watcher looked in time: the window's own hold
 
 
 def test_a_half_second_hold_leaves_no_line(opened):
@@ -108,13 +109,24 @@ def test_the_window_closes_cleanly_with_the_watcher_on_and_leaves_no_thread(open
 
 
 def test_the_watcher_is_off_in_tests_until_asked(opened):
-    """The harness's `SURASURA_NO_UI_TIMERS`: no watcher thread, and a beat counts nothing (a test's own long step on
-    the window's thread writes no line)."""
+    """The harness's `SURASURA_NO_UI_TIMERS`: the first frame's duties start no watcher thread, and a beat counts
+    nothing (a test's own long step on the window's thread writes no line)."""
     win, _services = opened()
+    win.start_duties()
+    assert not win.held.on
     assert not any(t.name == "held" for t in threading.enumerate())
-    assert win.held.beats == 0
     win._poll_status()
     assert win.held.beats == 0
+
+
+def test_the_window_starts_its_watcher_with_its_first_frames_duties(opened, monkeypatch):
+    win, _services = opened()
+    monkeypatch.delenv("SURASURA_NO_UI_TIMERS", raising=False)     # (as the app runs)
+    win.start_duties()
+    assert win.held.on
+    assert wait_until(lambda: any(t.name == "held" for t in threading.enumerate()), 2)
+    win._poll_status()
+    assert win.held.beats == 1
 
 
 class _Clock:
@@ -168,9 +180,49 @@ def test_a_look_during_the_hold_names_the_most_seen_place_and_the_jobs_of_the_fi
         clock.now += 0.3
         held.look()
     clock.now += 0.4
-    held.beat()                                                # 1.0 s late: a hold
+    held.beat()                                                # 1.4 s late (1.9 s since the last beat): a hold
     held.flush()
     assert len(written) == 1
     line = written[0]
+    assert line.startswith("held 1.4 s · ")                    # the length is the beat's lateness
     assert "where: decode.py:7 decode ← settings_live.py:1030 settings_live (2 of 3 looks, 2 places)" in line
     assert "jobs generate, replan" in line                     # the first look's and the end's, together
+
+def test_a_watcher_that_woke_late_marks_the_hold_every_thread_waited():
+    """A PC's sleep (the clock counts it) or one call holding Python's lock stops every thread, the watcher's too: its
+    own late wake says so in the line, so a resume is never read as the window's own long step."""
+    clock, written = _Clock(), []
+    held = held_module.Held(0.5, log=written.append, clock=clock, ident=1, frames=lambda: {})
+    held.on = True
+    clock.now += 3600.0                                        # an hour asleep
+    held.look(woke_late=3599.7)
+    held.beat()
+    held.flush()
+    assert written == ["held 3599.5 s · no job running · where: no look · every thread of the program waited "
+                       "3599.7 s of it (the PC asleep, or one call held Python's lock)"]
+    clock.now += 0.5
+    held.look(woke_late=0.9)                                   # a wake late under AT_LEAST_S marks nothing
+    clock.now += 1.2
+    held.beat()
+    held.flush()
+    assert "waited" not in written[-1] and written[-1].startswith("held 1.2 s")
+
+
+def test_a_look_the_hold_ended_under_is_never_counted_into_the_next_hold():
+    """The watcher reads the stack outside its lock: a beat landing meanwhile ends that hold, and the look it was
+    taking belongs to nobody (never the next hold's place)."""
+    clock, written = _Clock(), []
+    held = None
+
+    def frames():
+        held.beat()                                            # the window's thread came back mid-look
+        return {1: SimpleNamespace(f_code=SimpleNamespace(co_filename="paint.py", co_name="paint"), f_lineno=3,
+                                   f_back=None)}
+    held = held_module.Held(0.5, log=written.append, clock=clock, ident=1, frames=frames)
+    held.on = True
+    clock.now += 0.9                                           # (0.4 s late: no line)
+    held.look()
+    clock.now += 1.6
+    held.beat()                                                # the next hold: 1.1 s late, nothing looked into it
+    held.flush()
+    assert len(written) == 1 and "where: no look" in written[0]

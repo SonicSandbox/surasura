@@ -4923,7 +4923,6 @@ class ShellWindow(QMainWindow):
         from app.qt import windows
         windows.close_all(self)                           # W3.4 AD4-4: the ported windows' own closes run (their clean-up)
         self._poll.stop()
-        self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined), its last line out
         self._look_tick.stop()                            # --- SRC W1b: a look under way stops between files
         if self.looks is not None:
             self.looks.close()
@@ -4931,6 +4930,8 @@ class ShellWindow(QMainWindow):
         bridge.drop_answers()                             # ... nor a worker's answer still on its way (row 55)
         state = self.state_now()
         self.hide()
+        self.held.stop()                                  # FREEZE-MEASURE: its watcher ends (joined: the window is
+        #                                                   hidden), its last line written
         try:
             write_state(self.state_file, state)
         except OSError as e:

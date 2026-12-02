@@ -582,7 +582,7 @@
       ok("a line's id is the simple Swap's <item id>:<start ms> (SHAPE 1.1's item)", sid(["文", 0, 12.345], ["x", "anime", 0, "", "", 4321]) === "4321:12345", sid(["文", 0, 12.345], ["x", "anime", 0, "", "", 4321]));
       ok("…a v1 row (no item): its episode's store id", sid(["文", 0, 1.5], ["x", "anime", E, "", ""]) === `${page.ep(E).id}:1500`);
       ok("…a book's line (no start) or a file the store doesn't hold: the page's own p<hash>", /^p[0-9a-f]{8}$/.test(sid(["文", 0, null], ["x", "book", 0, "", "", 4321])) && /^p[0-9a-f]{8}$/.test(sid(["文", 0, 3], ["x", "anime", E, "", "", null])));
-      ok("P: a file name with # or ? plays as itself (each part of the path encoded)", d != null && !!J.mediaUrl && J.mediaUrl("0/sub dir/ep#1 ?.mp3") === d + "sub%20dir/ep%231%20%3F.mp3", J.mediaUrl && J.mediaUrl("0/sub dir/ep#1 ?.mp3"));
+      ok("P: a file name with # or ? plays as itself (each part of the path encoded)", d != null && !!J.mediaUrl && J.mediaUrl("0/sub dir/ep#1 ?.mp3") === d + "/sub%20dir/ep%231%20%3F.mp3", J.mediaUrl && J.mediaUrl("0/sub dir/ep#1 ?.mp3"));
       /* ▶ on a line only a cut plays (J-CLIP; the fixture's first episode with words, E, is an .mkv): the press shows it is
          working on its own button only, the clip plays from its own start, a word left meanwhile plays nothing, and
          idle on a word asks the open episode's shown lines ahead, each once */

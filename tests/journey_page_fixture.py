@@ -283,7 +283,7 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
                          **({} if first_meeting is None else {"first_meeting": first_meeting})),
         "shows": shows, "eps": eps, "finished": finished, "orders": {"freq": freq},
         "chunks": [[c["w0"], len(c["w"])] for c in chunks],
-        "dirs": ["file:///H:/Surasura-usage/tmp/journey-media/"],
+        "dirs": ["file:///H:/Surasura-usage/tmp/journey-media"],     # (as the render writes it: no "/" at its end)
         "blobs": ["meanings"] + (["kanji"] if lang == "ja" else []) + (["yours"] if yours else []),
         "counts": {"eps": len(eps), "words": total, "shows": len(shows), "with_new": sum(1 for n in plan if n)},
     }

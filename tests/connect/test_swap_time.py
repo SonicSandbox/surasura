@@ -13,7 +13,8 @@ What each test holds still, the learner's flow: the page rendered with the audio
 door's HTTP as the page sends it, Swap's look, Connect's pick, Needs you's cards:
   - a line whose video is here swaps (queued, its job made from that very line), the audio switch off;
   - a line whose video isn't here queues too, its job waits on *No video*, and Needs you shows it with *Find video*;
-  - a book's line (no time in any file) is still refused with *no time in its file*, and only it; a line no longer in
+  - a book's (a text's) line with no lined-up audiobook is refused in a book's own words (BOOK-PLAY ⇄, 3.0.22:
+    `tests/connect/test_book_play_swap.py`), a page key with no item with *no time in its file*; a line no longer in
     its subtitle is *gone*, never the wrong *no time*.
 
 What a wrong answer costs: Swap refused on every line of an anime library (the tester's report), a card cut from a
@@ -177,14 +178,15 @@ def test_a_line_whose_video_isnt_here_queues_and_needs_you_asks_for_its_video(tm
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_only_a_line_with_no_time_in_any_file_is_refused_as_having_none(tmp_path, ledger, lang, opened):
-    # why: the message stays true — a book's (a text's) line, or a page key with no item (a file the store doesn't
-    # hold), has no time; a subtitle line no longer in its file is *gone*; none of them asks Swap for anything
+    # why: the message stays true — a page key with no item (a file the store doesn't hold) has no time; a text's line
+    # with no audiobook lined up says so (BOOK-PLAY ⇄); a subtitle line no longer in its file is *gone*; none of them
+    # asks Swap for anything
     word, _old, other = CASES[lang]
     item, _rel, _abs = _library(lang, video=True, more=["context_test.txt"])
     with c.store(lang) as s:
         book = next(i for i in s.ids("now") if str(s.item(i)["rel_path"]).endswith("context_test.txt"))
     said = next(t for t in open(os.path.join(h.RESOURCES, lang, "context_test.txt"), encoding="utf-8").read().splitlines() if t.strip())
-    refused = [("refused", door_routes.NO_LINE, {"line_id": "p1a2b3c4d", "item": book, "line": said}),
+    refused = [("refused", door_routes.NO_BOOK_LINEUP, {"line_id": "p1a2b3c4d", "item": book, "line": said}),
                ("refused", door_routes.NO_LINE, {"line_id": "p1a2b3c4d", "line": other}),
                ("gone", door_routes.GONE, {"line_id": "p1a2b3c4d", "item": item,
                                            "line": "この台詞はどこにもない" if lang == "ja" else "这句话哪里都没有"})]

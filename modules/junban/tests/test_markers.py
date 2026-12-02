@@ -287,93 +287,146 @@ def _opts(**over):
     return touchup.options(base)
 
 
-def test_marker_tags_are_ascii_and_hierarchical_under_the_configured_parent():
-    """A tag has to be typable in Anki's search box. `tag:Surasura::✦` is miserable; the glyph
-    belongs in the UI, and the tag stays plain letters under whatever parent the user named."""
-    result = touchup.plan([(1, 500, "アルマ", 0), (2, 501, "タニ", 1)],
-                          {500: _note("アルマ"), 501: _note("タニ")},
-                          _opts(), marks_of=_marks_of())
+def _cards(*pairs):
+    """The run's card dicts as `plan_markers` reads them: (note id, word)."""
+    return [{"card_id": 9000 + i, "note": note, "word": word} for i, (note, word) in enumerate(pairs)]
 
-    assert result["marker_tags"] == {"Surasura::☆": [500], "Surasura::⚖": [501]}
-    for name in result["marker_tags"]:
-        # NOT ascii any more — the user asked for the mark itself in the tag tree. What still
-        # has to hold is that no leaf carries an invisible variation selector: verified live,
-        # "Surasura::⚖" and "Surasura::⚖︎" round-trip as TWO SEPARATE TAGS.
+
+def test_marker_tags_are_glyph_leaves_under_the_configured_parent():
+    """MARKERS-ON: the leaves are the marks themselves (the user's choice), and no leaf carries an invisible variation
+    selector — verified live, "Surasura::⚖" and "Surasura::⚖︎" round-trip as TWO SEPARATE TAGS."""
+    result = touchup.plan_markers(_cards((500, "アルマ"), (501, "タニ")),
+                                  {500: _note("アルマ"), 501: _note("タニ")}, _opts(), _marks_of())
+    assert result["add"] == {"Surasura::☆": [500], "Surasura::⚖": [501]}
+    assert result["remove"] == {}
+    for name in result["add"]:
         assert "︎" not in name and "️" not in name, f"{name} carries an invisible selector"
         assert name.startswith("Surasura::")
 
 
 def test_the_parent_tag_is_whatever_the_user_named_it():
-    result = touchup.plan([(1, 500, "アルマ", 0)], {500: _note("アルマ")},
-                          _opts(junban_tag="流"), marks_of=_marks_of())
-    assert result["marker_tags"] == {"流::☆": [500]}
+    result = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ")}, _opts(junban_tag="流"),
+                                  _marks_of())
+    assert result["add"] == {"流::☆": [500]}
 
 
-def test_no_parent_tag_means_no_marker_tags():
-    """They hang UNDER the plain tag. With no parent there is nowhere for them to go, and three
-    loose `::☆` tags at the root of the sidebar would say nothing about who put them there."""
-    result = touchup.plan([(1, 500, "アルマ", 0)], {500: _note("アルマ")},
-                          _opts(junban_tag=""), marks_of=_marks_of())
-    assert result["marker_tags"] == {}
+def test_a_mark_left_under_surasura_moves_to_the_renamed_parent_rather_than_doubling_up():
+    """Review finding (MARKERS-ON): the plain tag renamed (or its box unticked) must not leave two sets of marks."""
+    result = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ", tags=["Surasura::☆"])},
+                                  _opts(junban_tag="流"), _marks_of())
+    assert result["add"] == {"流::☆": [500]} and result["remove"] == {"Surasura::☆": [500]}
+    back = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ", tags=["流::☆"])},
+                                _opts(junban_tag=""), _marks_of())
+    assert back["add"] == {"Surasura::☆": [500]} and back["remove"] == {}, \
+        "a mark under another name than Surasura and this run's parent is never Junban's to take"
+
+
+def test_no_parent_tag_means_the_marks_go_under_surasura_never_bare():
+    """MARKERS-ON rule 1: with no plain tag the marks hang under the parent the card layout reads (`Surasura`) —
+    never a loose `☆` at the root of the sidebar."""
+    result = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ")}, _opts(junban_tag=""),
+                                  _marks_of())
+    assert result["add"] == {"Surasura::☆": [500]}
+    assert touchup.options({"junban_tag": ""})["marker_parent"] == touchup.MARKER_PARENT == "Surasura"
 
 
 def test_a_word_with_no_markers_gets_no_marker_tag():
     """38% of the live library. A `Surasura::` branch that tagged them anyway would say nothing."""
-    result = touchup.plan([(1, 500, "フェルト", 0)], {500: _note("フェルト")},
-                          _opts(), marks_of=_marks_of())
-    assert result["marker_tags"] == {}
-    assert result["counts"]["markers"] == 0
+    result = touchup.plan_markers(_cards((500, "フェルト")), {500: _note("フェルト")}, _opts(), _marks_of())
+    assert result["add"] == {} and result["remove"] == {}
+    assert result["counts"] == {"marked": 0, "changed": 0}
+
+
+def test_a_word_with_two_markers_gets_both_tags_and_counts_once():
+    result = touchup.plan_markers(_cards((500, "本書")), {500: _note("本書")}, _opts(), _marks_of())
+    assert result["add"] == {"Surasura::☆": [500], "Surasura::文": [500]}
+    assert result["counts"] == {"marked": 1, "changed": 1}, "one NOTE was marked, however many tags it took"
+
+
+def test_marker_tags_are_left_alone_when_the_switch_is_off():
+    """One who turned them off keeps them off: nothing added, and the marks a note already carries stay as they are."""
+    result = touchup.plan_markers(_cards((500, "フェルト")),
+                                  {500: _note("フェルト", tags=["Surasura::☆"])},
+                                  _opts(junban_tag_markers=False), _marks_of())
+    assert result["add"] == {} and result["remove"] == {}
+
+
+def test_a_missing_switch_is_on_and_an_explicit_false_is_off():
+    """MARKERS-ON: on by default (Sonic, 2026-12-01) — a settings.json with no key gets them."""
+    assert touchup.options({})["tag_markers"] is True
+    assert touchup.options({"junban_tag_markers": False})["tag_markers"] is False
+    assert touchup.options({"junban_tag_markers": True})["tag_markers"] is True
+
+
+def test_a_mark_the_note_already_carries_is_not_written_again_whatever_its_case():
+    """Diff only: the steady state writes nothing. Anki compares tags case-insensitively."""
+    result = touchup.plan_markers(_cards((500, "本書")),
+                                  {500: _note("本書", tags=["Surasura", "surasura::☆", "Surasura::文"])},
+                                  _opts(), _marks_of())
+    assert result["add"] == {} and result["remove"] == {}
+    assert result["counts"] == {"marked": 1, "changed": 0}
+
+
+def test_a_mark_that_no_longer_applies_comes_off_in_its_own_spelling():
+    """アルマ is ✦ only: a ⚖ it carries from an older list comes off; its ✦ goes on beside it."""
+    result = touchup.plan_markers(_cards((500, "アルマ")),
+                                  {500: _note("アルマ", tags=["SURASURA::⚖"])}, _opts(), _marks_of())
+    assert result["remove"] == {"SURASURA::⚖": [500]}
+    assert result["add"] == {"Surasura::☆": [500]}
+    assert result["counts"]["changed"] == 1
+
+
+def test_a_word_off_the_list_loses_every_mark_and_nothing_else():
+    """須藤 is not on the list: its old marks come off. Every other tag — the learner's own, Connect's, the show label,
+    `::later`, a tag that merely starts like a mark — is never named."""
+    others = ["first-met::Bocchi::s01e02", "my_own", "Surasura", "Surasura::for::Bocchi", "Surasura::later",
+              "Surasura::☆☆", "Other::☆"]
+    result = touchup.plan_markers(_cards((500, "須藤")),
+                                  {500: _note("須藤", tags=others + ["Surasura::☆", "Surasura::文"])},
+                                  _opts(), _marks_of())
+    assert result["remove"] == {"Surasura::☆": [500], "Surasura::文": [500]}
+    assert result["add"] == {}
+    named = set(result["remove"]) | set(result["add"])
+    assert not named & set(others)
+
+
+def test_an_empty_or_missing_list_plans_nothing_and_strips_no_mark():
+    """Empty state: a list that couldn't be read must never take every mark off the deck."""
+    notes = {500: _note("アルマ", tags=["Surasura::☆"])}
+    for marks in ({}, None):
+        result = touchup.plan_markers(_cards((500, "アルマ")), notes, _opts(), marks)
+        assert result["add"] == {} and result["remove"] == {}
+
+
+def test_a_note_with_several_cards_wears_the_union_once_and_an_unread_note_is_left_alone():
+    """Yomitan and Migaku keep several cards a note; a note `_gather` did not read has unknown tags: untouched."""
+    result = touchup.plan_markers(_cards((500, "アルマ"), (500, "アルマ"), (777, "タニ"), (None, "タニ")),
+                                  {500: _note("アルマ")}, _opts(), _marks_of())
+    assert result["add"] == {"Surasura::☆": [500]}
+    assert result["counts"] == {"marked": 1, "changed": 1}
+
+
+def test_a_composed_and_a_decomposed_tag_are_the_same_mark():
+    """Anki keeps tags in NFC; a decomposed spelling must never flap remove-then-add."""
+    import unicodedata
+    tag = unicodedata.normalize("NFD", "Surasura::文")
+    result = touchup.plan_markers(_cards((500, "指差す")), {500: _note("指差す", tags=[tag])}, _opts(),
+                                  _marks_of())
+    assert result["add"] == {} and result["remove"] == {}
+
+
+def test_the_moved_cards_touch_up_no_longer_plans_marker_tags():
+    """The marks left the moved-cards touch-up (WP-N) for `plan_markers`: `touchup.plan` keeps the shape, empty, so an
+    old snapshot's `marker_tags` still restores and nothing is marked twice."""
+    result = touchup.plan([(1, 500, "アルマ", 0)], {500: _note("アルマ")}, _opts())
+    assert result["marker_tags"] == {} and result["counts"]["markers"] == 0
     assert result["tags"] == [500], "the plain tag still goes on — that card did move"
-
-
-def test_a_word_with_two_markers_gets_both_tags():
-    result = touchup.plan([(1, 500, "本書", 0)], {500: _note("本書")},
-                          _opts(), marks_of=_marks_of())
-    assert result["marker_tags"] == {"Surasura::☆": [500], "Surasura::文": [500]}
-    assert result["counts"]["markers"] == 1, "one NOTE was marked, however many tags it took"
-
-
-def test_marker_tags_are_off_unless_asked_for():
-    result = touchup.plan([(1, 500, "アルマ", 0)], {500: _note("アルマ")},
-                          _opts(junban_tag_markers=False), marks_of=_marks_of())
-    assert result["marker_tags"] == {}
-    assert result["tags"] == [500], "the plain tag is unaffected by the marker switch"
-
-
-def test_a_tag_the_note_already_carries_is_not_recorded_again():
-    """Anki ignores a duplicate `addTags`, but the snapshot would then promise to remove a tag the
-    user put there themselves — and Restore would take it away."""
-    result = touchup.plan([(1, 500, "アルマ", 0)],
-                          {500: _note("アルマ", tags=["Surasura", "Surasura::☆"])},
-                          _opts(), marks_of=_marks_of())
-    assert result["marker_tags"] == {}
-    assert result["tags"] == []
-
-
-def test_a_word_the_marker_map_says_nothing_about_gets_no_marker_tag():
-    """Empty state: an unmatched-but-moved word, or a list too old to carry the columns."""
-    result = touchup.plan([(1, 500, "須藤", 0)], {500: _note("須藤")},
-                          _opts(), marks_of={})
-    assert result["marker_tags"] == {}
-    result = touchup.plan([(1, 500, "須藤", 0)], {500: _note("須藤")},
-                          _opts(), marks_of=None)
-    assert result["marker_tags"] == {}
 
 
 def test_marker_tag_refuses_to_build_a_name_it_does_not_recognise():
     assert touchup.marker_tag("Surasura", "star") == "Surasura::☆"
     assert touchup.marker_tag("Surasura", "sparkle") == ""
     assert touchup.marker_tag("", "star") == ""
-
-
-def test_restricting_to_the_notes_that_actually_moved_narrows_the_marker_tags():
-    """If Anki goes away halfway, a `Surasura::☆` on a card that never budged is a small lie the
-    user cannot see. The snapshot still covers the superset, so the undo stays complete."""
-    result = touchup.plan([(1, 500, "アルマ", 0), (2, 501, "タニ", 1)],
-                          {500: _note("アルマ"), 501: _note("タニ")},
-                          _opts(), marks_of=_marks_of())
-    narrowed = touchup.restrict(result, {500})
-    assert narrowed["marker_tags"] == {"Surasura::☆": [500]}
 
 
 # --- the way back ------------------------------------------------------------------------------- #

@@ -637,7 +637,7 @@ class JunbanWindow(windows.SecondaryWindow):
         aside = view.off_list(self.controls) == "aside"         # Kyou-MO: flag / suspend only say how it sets aside
         for b in self.cb_later.values():
             b.setEnabled(aside)
-        tags = ", ".join(view.marker_tag_names(self.controls.get("tag_name")))
+        tags = ", ".join(view.marker_tag_names(self.controls.get("tag_name") if self.controls.get("tag_on") else ""))
         self.cb_tag_markers.setToolTip(qs.JUNBAN_MARKERS_ON_TIP.format(tags=tags))
         self.touch_box.setVisible(self._touch_open)
 

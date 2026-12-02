@@ -1928,7 +1928,8 @@ def test_nothing_is_written_to_a_note_when_every_touch_up_is_off(touchup_backlog
     """The module as it behaved before WP-L: `due` and nothing else. With the tag cleared this is
     the whole feature switched off, and the wire must show it."""
     with _patched(touchup_backlog):
-        report = reposition.run(_settings(junban_tag=""))
+        # MARKERS-ON: the marks are on by default since 3.0.22, so "every touch-up off" switches them off too
+        report = reposition.run(_settings(junban_tag="", junban_tag_markers=False))
 
     assert report["ok"] is True and report["written"]
     assert touchup_backlog.note_writes == [], "a note was edited with every touch-up off"
@@ -2164,30 +2165,38 @@ def test_the_marker_tags_reach_anki_as_ascii_sub_tags_of_the_parent(touchup_back
         assert "︎" not in tag and "️" not in tag, (
             f"{tag} carries an invisible variation selector — Anki would treat it as a "
             f"different tag from the same glyph without one")
-    assert report["marker_tagged"], "the report has to name what it marked"
-    assert "marked" in report["message"]
+    assert "✦ ⚖ 📖 marks up to date on" in report["message"], "the report has to say what it marked"
 
 
-def test_no_marker_tag_is_added_unless_the_switch_is_on(touchup_backlog):
-    """Off by default, like every other thing junban writes into a note."""
+def test_the_marker_tags_are_on_by_default_and_off_only_when_switched_off(touchup_backlog):
+    """MARKERS-ON (Sonic, 2026-12-01): on by default; a learner who turned them off writes none."""
     with _patched(touchup_backlog):
         reposition.run(_settings())
-
     added = {tag for action, _notes, tag in touchup_backlog.tag_calls if action == "addTags"}
-    assert added == {"Surasura"}
+    assert {"Surasura", "Surasura::⚖"} <= added <= {"Surasura", "Surasura::⚖", "Surasura::文"}
+
+    for note in touchup_backlog.notes.values():
+        note["tags"] = []
+    touchup_backlog.tag_calls.clear()
+    with _patched(touchup_backlog):
+        reposition.run(_settings(junban_tag_markers=False))
+    added = {tag for action, _notes, tag in touchup_backlog.tag_calls if action == "addTags"}
+    assert not any("::" in tag for tag in added), added
 
 
-def test_restore_takes_the_marker_tags_back_off_again(touchup_backlog):
-    """The same promise as the plain tag: everything junban added, junban removes — and only from
-    the notes it added it to."""
+def test_restore_leaves_the_marks_which_describe_the_word_not_the_move(touchup_backlog):
+    """MARKERS-ON: a mark is kept true by every re-order (like the show labels), never an undo matter — Restore puts the
+    positions and the plain tag back and asks no marker tag off (a snapshot from before 3.0.22 still takes its own
+    `marker_tags` off: `test_markers.py`)."""
     with _patched(touchup_backlog):
         reposition.run(_settings(junban_tag_markers=True))
         assert "Surasura::⚖" in touchup_backlog.notes[FIRST_NOTE]["tags"]
+        touchup_backlog.tag_calls.clear()
         report = reposition.restore(_settings(junban_tag_markers=True))
 
     assert report["ok"] is True, report["problems"]
-    assert touchup_backlog.notes[FIRST_NOTE]["tags"] == []
-    assert "removed the marker tags" in report["message"]
+    assert "Surasura::⚖" in touchup_backlog.notes[FIRST_NOTE]["tags"]
+    assert not [tag for _action, _notes, tag in touchup_backlog.tag_calls if "::" in str(tag)]
 
 
 def test_a_marker_tag_the_user_already_applied_is_left_alone_by_restore(real_priority_csv,

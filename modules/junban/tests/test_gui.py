@@ -926,7 +926,8 @@ class TestTouchupPanel(JunbanGuiTestCase):
         with mock.patch("app.settings_manager.load_settings", return_value=dict(_DEFAULTS)), \
              mock.patch("app.settings_manager.save_settings"):
             panel = self._panel()
-            self.assertIn("(tag)", panel.touch_var.get())
+            # MARKERS-ON (3.0.22): the ✦ ⚖ 📖 marks are on by default, so the header names them too
+            self.assertIn("(tag + markers)", panel.touch_var.get())
 
             panel.freq_on.set(True)
             panel.freqsort_on.set(True)

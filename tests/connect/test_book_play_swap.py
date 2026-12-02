@@ -161,3 +161,22 @@ def test_send_report_shows_a_book_asks_line_as_its_new_sentence_only_once_picked
         assert swap._report_sentences({"line": line, "state": state, "line_id": "b7"}, {})[1] == swap._report_text(line)
     assert swap._report_sentences({"line": line, "state": swap.ASKED, "line_id": "3:1000"}, {})[1] == \
         swap._report_text(line)                 # (a subtitle line's: as before)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_line_not_a_books_goes_the_time_path_and_a_book_unpaired_is_refused_as_not_lined_up(tmp_path, language,
+                                                                                            monkeypatch):
+    # why: mutants M1 / M2 — the audiobook's own transcript line (its item waits for audio, not a book) must reach the
+    # time path untouched (None: never "not lined up"); a book whose audiobook was unpaired since says why, never the
+    # time path's *no time in its file*
+    from app.connect import library
+    from tests import connect_helpers as c
+    from tests.test_audiobook_items import _audio_items
+    book, item = _ready(language, tmp_path)
+    steps = runner.Steps(_settings())
+    with c.store(language) as s:
+        [audio] = _audio_items(s)
+    assert swap.book_line(steps, language, audio["id"], book["lines"][5]) is None
+    assert swap.book_line(steps, language, item, book["lines"][5]) == (item, book["lines"][5])
+    monkeypatch.setattr(library, "paired_parts", lambda store: {})
+    assert swap.book_line(steps, language, item, book["lines"][5]) == swap.BOOK_UNLINED

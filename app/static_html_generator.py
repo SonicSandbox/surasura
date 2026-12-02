@@ -759,7 +759,7 @@ def _book_media(language, asks, dirs, memo_path=None, library=None):
             memo = loaded if isinstance(loaded, dict) else {}
         except Exception:
             memo = {}
-    before = json.dumps(memo, sort_keys=True, ensure_ascii=False)
+    before = dict(memo)                         # (`book_lines` replaces a book's entry, never changes one in place)
     try:
         from app.services import play
         found = play.book_lines(language, asks, memo=memo, library=library)
@@ -769,24 +769,27 @@ def _book_media(language, asks, dirs, memo_path=None, library=None):
     uris = {}                                   # {a folder's URI: its place in `dirs`} (`_line_media`'s too)
     for n, uri in enumerate(dirs):
         uris.setdefault(uri, n)
-    out, places = {}, {}                        # places: {folder: its place}, each folder's URI made once
+    out, places, named = {}, {}, {}             # places: {folder: its place}; named: {audio file: "<place>/<name>"}
     for (rel, line), (audio, start, end) in found.items():
-        cut = max(audio.rfind("\\"), audio.rfind("/"))
-        folder, name = (audio[:cut], audio[cut + 1:]) if cut > 2 else os.path.split(audio)
-        try:
-            n = places.get(folder)
-            if n is None:
-                uri = pathlib.Path(folder).as_uri().rstrip("/")
-                n = uris.get(uri)
+        if audio not in named:                  # (each audio file's folder and name split once, not once a line)
+            cut = max(audio.rfind("\\"), audio.rfind("/"))
+            folder, name = (audio[:cut], audio[cut + 1:]) if cut > 2 else os.path.split(audio)
+            try:
+                n = places.get(folder)
                 if n is None:
-                    dirs.append(uri)
-                    n = uris[uri] = len(dirs) - 1
-                places[folder] = n
-        except ValueError:                      # a path no URI can name: no ▶, never a failed report
-            continue
-        out[(rel, line)] = [f"{n}/{name}", start, end]
+                    uri = pathlib.Path(folder).as_uri().rstrip("/")
+                    n = uris.get(uri)
+                    if n is None:
+                        dirs.append(uri)
+                        n = uris[uri] = len(dirs) - 1
+                    places[folder] = n
+                named[audio] = f"{n}/{name}"
+            except ValueError:                  # a path no URI can name: no ▶, never a failed report
+                named[audio] = None
+        if named[audio] is not None:
+            out[(rel, line)] = [named[audio], start, end]
     if memo_path:
-        if json.dumps(memo, sort_keys=True, ensure_ascii=False) != before:
+        if memo != before:
             try:
                 tmp = memo_path + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:

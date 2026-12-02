@@ -193,9 +193,39 @@ def test_a_memo_of_another_shape_is_placed_again_never_trusted(tmp_path):
     path = tmp_path / "results" / gen.BOOK_LINES_MEMO
     memo = json.loads(path.read_text(encoding="utf-8"))
     [key] = memo
-    for bad in (["not", "a", "dict"], {line: ["02.mp3", "x", None]}, {line: True}):
+    for bad in (["not", "a", "dict"], {line: ["02.mp3", "x", None]}, {line: True}, {line: 1}):
         memo[key]["lines"] = bad
         path.write_text(json.dumps(memo, ensure_ascii=False), encoding="utf-8")
         got = _lines_of(_render(tmp_path, "ja", book, [line]))[line]
         assert got[0] == "0/02.mp3" and got[1:3] == _cue(book["srts"][1], line), bad
         assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_audiobook_moved_since_its_line_up_plays_from_where_the_store_holds_it_now(tmp_path, language):
+    """Mutant M12: the line-up keeps the chapter files where they were when it synced; the store's record is where
+    they are now (a folder moved, a drive letter changed) — ▶ plays from the record's file, by place, as Connect's cut
+    (`Steps.lined_up`) takes it, never from the line-up's old path (gone: no ▶ at all)."""
+    book = _book(language, tmp_path)
+    old = [str(tmp_path / "moved-from" / os.path.basename(f)) for f in book["files"]]
+    state = lineup.read(book["key"])
+    lineup.write(book["key"], dict(state, files=[dict(f, audio_file=o) for f, o in zip(state["files"], old)]))
+    second = book["lines"][5]
+    got = _lines_of(_render(tmp_path, language, book, [second]))
+    assert got[second] == ("0/02.mp3",) + _cue(book["srts"][1], second) + ("epub",)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_book_line_marked_silent_keeps_its_mark_with_its_own_play_row(tmp_path, language):
+    """Mutant M17: a line the list marked silent (SPEC 4.5) is matched by its source's rel path — a book line that
+    plays now has its own row key ("<rel>\\0<where>"), and the mark must still find it."""
+    book = _book(language, tmp_path)
+    second = book["lines"][5]
+    with patch.object(jr, "silent_lines", lambda results_dir, settings: {(book["rel"], second)}):
+        out = _render(tmp_path, language, book, [second])
+    marks = {}
+    for chunk in out.chunks:
+        for word in json.loads(gzip.decompress(chunk).decode("utf-8"))["w"]:
+            for line in word[9] or ():
+                marks[line[0]] = (line[2], line[4] if len(line) > 4 else None)
+    assert marks[second] == (_cue(book["srts"][1], second)[0], 1)

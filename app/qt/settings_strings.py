@@ -489,10 +489,8 @@ ROWS = {
                   "min count appear at least"),
     # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
     "chars_per_minute": ("Reading speed",
-                         "How fast you read, in characters a minute: books count at it in the “every N hours” "
-                         "estimate.\n• To measure it: read a book at your normal pace for 5 minutes. Count the lines "
-                         "you read and the characters in one full line: lines × characters ÷ 5 is your speed.\n"
-                         "• For a guide: with look-ups ~100–200 · comfortable ~300 · fluent ~500 · native 500–700",
+                         "How fast you read books, in characters a minute. To measure it: read for 5 minutes at "
+                         "your pace, then lines × characters in a line ÷ 5 (about 300 is comfortable).",
                          "Characters a minute, for books in the “every N hours” estimate",
                          "reading speed characters per minute chars books hours estimate"),
     "minutes_per_file": ("Episode length when a file has no times",

@@ -214,6 +214,21 @@ def test_a_queued_swap_whose_old_card_goes_is_dropped_and_one_that_stays_waits(l
     assert dropped and dropped[0]["state"] == swap_queue.DROPPED and dropped[0]["why"] == tidy.REMAKE
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_swap_whose_card_was_studied_while_the_copy_was_made_still_waits(ledger, monkeypatch, lang):
+    # why: a card in the copy but studied on the phone before the last read is kept (`run`'s `meanwhile`); only the
+    # cards the remake really deleted drop their swaps — never the copy's whole list
+    from tests.connect.test_remake import _phone_anki
+    item, tag, done_at = _mined(ledger, lang)
+    anki = _phone_anki(lang, tag, done_at, phone=[103])
+    words = {n: anki.notes_[n]["fields"]["Word"]["value"] for n in (102, 103)}
+    swap_queue.add(lang, words[102], 1020, 102, "s1")           # its card goes
+    swap_queue.add(lang, words[103], 1030, 103, "s1")           # in the copy, studied meanwhile: kept, its swap waits
+    done = _remake(anki, ledger, lang)
+    assert done["meanwhile"] == [[103, undo.STUDIED]] and 102 in done["deleted"]
+    assert done["swaps"] == 1 and [s["card"] for s in swap_queue.waiting(lang)] == [1030]
+
+
 # --------------------------------------------------------------------------- #
 # The plan's counts
 # --------------------------------------------------------------------------- #

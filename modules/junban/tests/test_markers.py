@@ -310,6 +310,17 @@ def test_the_parent_tag_is_whatever_the_user_named_it():
     assert result["add"] == {"流::☆": [500]}
 
 
+def test_a_mark_left_under_surasura_moves_to_the_renamed_parent_rather_than_doubling_up():
+    """Review finding (MARKERS-ON): the plain tag renamed (or its box unticked) must not leave two sets of marks."""
+    result = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ", tags=["Surasura::☆"])},
+                                  _opts(junban_tag="流"), _marks_of())
+    assert result["add"] == {"流::☆": [500]} and result["remove"] == {"Surasura::☆": [500]}
+    back = touchup.plan_markers(_cards((500, "アルマ")), {500: _note("アルマ", tags=["流::☆"])},
+                                _opts(junban_tag=""), _marks_of())
+    assert back["add"] == {"Surasura::☆": [500]} and back["remove"] == {}, \
+        "a mark under another name than Surasura and this run's parent is never Junban's to take"
+
+
 def test_no_parent_tag_means_the_marks_go_under_surasura_never_bare():
     """MARKERS-ON rule 1: with no plain tag the marks hang under the parent the card layout reads (`Surasura`) —
     never a loose `☆` at the root of the sidebar."""

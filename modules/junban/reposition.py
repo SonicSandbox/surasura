@@ -2923,7 +2923,9 @@ def _run(settings, progress=None, refresh=True, unattended=False, run_id=None, j
     if not held_back and not (job is not None and (job.stopped_for_review or left)):
         if show_tags.has_work(labels):
             labelled, label_failures = show_tags.apply(url, labels, _chunk_size(settings))
-        if show_tags.has_work(marks):
+        # never into a review an automatic run didn't re-check (`acting` re-checks; positions only doesn't)
+        if show_tags.has_work(marks) and not ((automatic or unattended) and not acting
+                                              and anki_connect.reviewing(url)):
             marked, mark_failures = show_tags.apply(url, marks, _chunk_size(settings))
             label_failures = label_failures + mark_failures
 

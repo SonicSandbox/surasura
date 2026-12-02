@@ -287,21 +287,22 @@ def plan_markers(cards, notes, opts, marks_of):
     parent = opts.get("marker_parent") or ""
     if not opts.get("tag_markers") or not parent or not marks_of:
         return empty
-    ours = {}                                   # folded tag -> the tag as written, for the three marks
-    for marker in MARKERS:
-        name = marker_tag(parent, marker)
-        if name:
-            ours[_fold(name)] = name
+    folded = {marker: _fold(marker_tag(parent, marker)) for marker in MARKERS}     # once, never per card
+    # Junban's own marks: under this run's parent and under `Surasura` (as `first_touch._older_tags` reads them), so a
+    # mark left under the other one when the plain tag was renamed or unticked comes off rather than doubling up
+    ours = {_fold(marker_tag(name, marker)): marker_tag(name, marker)
+            for name in dict.fromkeys((MARKER_PARENT, parent)) for marker in MARKERS}
+    notes = notes or {}
     wanted = {}                                 # note id -> the folded marks its cards' words carry
     for card in cards or ():
         note = card.get("note")
-        if not isinstance(note, int) or isinstance(note, bool) or note not in (notes or {}):
+        if not isinstance(note, int) or isinstance(note, bool) or note not in notes:
             continue                            # a note not read this run: its tags are unknown, so left alone
         marks = marks_of.get(card.get("word") or "") or ()
         have = wanted.setdefault(note, set())
         for marker in MARKERS:
             if marker in marks:
-                have.add(_fold(marker_tag(parent, marker)))
+                have.add(folded[marker])
     add, remove, marked = {}, {}, 0
     for note in sorted(wanted):
         want = wanted[note]
@@ -311,12 +312,12 @@ def plan_markers(cards, notes, opts, marks_of):
             folded = _fold(name)
             if folded in ours:
                 carried.setdefault(folded, str(name))
-        for folded, written in carried.items():
-            if folded not in want:
+        for name, written in carried.items():
+            if name not in want:
                 remove.setdefault(written, []).append(note)
-        for folded in sorted(want):
-            if folded not in carried:
-                add.setdefault(ours[folded], []).append(note)
+        for name in sorted(want):
+            if name not in carried:
+                add.setdefault(ours[name], []).append(note)
     changed = len({n for ids in list(add.values()) + list(remove.values()) for n in ids})
     return {"add": add, "remove": remove, "counts": {"marked": marked, "changed": changed}}
 

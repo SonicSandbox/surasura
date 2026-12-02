@@ -186,7 +186,9 @@ def decide_actions(settings, positions_only=False):
     2.x: while Connect's preview is on, the run is unattended: positions only, whatever `junban_auto_actions` says
     (G1.3-8: "just reorder for this version"). 3.0 (HY-6, `connect.UNATTENDED_ACTIONS`): Connect on strips nothing —
     `junban_auto_actions` and the actions' own settings decide. Positions only (with, from 3.0, the suspend setting's
-    say while Connect is on) with the switch off, and with `positions_only`."""
+    say while Connect is on) with the switch off, and with `positions_only`. MARKERS-ON (3.0.22): the ✦ ⚖ 📖 marks
+    ride every automatic run by their own switch, under the parent read here before `junban_tag` is blanked
+    (`junban_marker_parent`); only `positions_only` turns them off."""
     unattended = connect.preview_on(settings) and not connect.UNATTENDED_ACTIONS
     if positions_only or settings.get("junban_auto_actions") is not True or unattended:
         keep = {"junban_later_suspend"} if connect.suspends_unattended(settings) else set()

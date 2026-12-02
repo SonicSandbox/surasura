@@ -125,10 +125,10 @@ def test_the_page_colours_a_percent_by_the_windows_own_bands():
 
 
 def test_the_page_writes_only_the_settings_keys_of_spec_1_4():
-    # the app's own keys (J-SET-TABLE § 2, the same names as the data): the page never invents one
+    # the app's own keys (J-SET-TABLE § 2, the same names as the data; *In Focus*, JOURNEY-FIX): the page never invents one
     keys = set(re.findall(r'\{ k: "\w+", key: "([\w.]+)"', _read(PAGE)))
     assert keys == {"logic.context.max_contexts", "journey_pitch", "journey_meanings", "source_display", "journey_word_size",
-                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting"}, keys
+                    "journey_sentence_size", "theme", "journey_keys", "journey_first_meeting", "journey_focus_desk"}, keys
 
 
 def test_the_keys_sheet_says_shift_is_left_free_for_yomitan_in_plain_words():

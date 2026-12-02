@@ -5927,7 +5927,7 @@ def settings_signature(settings, language):
         "journey_settle_s", "journey_settle_battery_s",   # when the background Generate starts (E3.2)
         # journey v3's page settings (J-SET): looks applied in the page, and *Meanings*, the render's (never a run's)
         "journey_pitch", "journey_word_size", "journey_sentence_size", "journey_keys", "journey_first_meeting",
-        "journey_meanings",
+        "journey_meanings", "journey_focus_desk",
         # Connect's switch and the New arrivals placing rules: where an item lands, never what a run counts
         "connect_enabled", "placing_rules",
         # Anki sync config: what it WRITES (KnownWord.json) is already in known_sig; the deck
@@ -5965,6 +5965,8 @@ def settings_signature(settings, language):
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run
         "connect_zh_word_audio",        # Zh-C: Chinese cards' word audio from Google, never what a run counts
         "connect_clip_cuts", "connect_low_priority",    # Michi-LP: how hard Anki Miner works, never a run
+        "connect_card_pace",            # SETTINGS-PASS: *While cards are made*, the two above as one, never a run
+        "only_i_plus_one",              # SETTINGS-PASS: *Only i+1 sentences* retired, read as off (`run_args`)
         # The sync rule's minute (E1.1 04 §3, S4; shared with Connect): when Anki is asked to sync, never a run
         "anki_sync_delay_min",
         # Optional-module switches that change what the app SHOWS, never what a run computes.

@@ -1335,7 +1335,8 @@ def test_the_backlog_is_the_new_cards_of_the_same_decks_and_nothing_is_written_t
 
     assert (count, error) == (1, None)
     entry = _backlog_file()["notes"][str(critic)]
-    assert entry == {"word": "評論家", "keys": ["評論家"], "source": _SOURCE, "freqsort": 30265}
+    assert entry == {"word": "評論家", "keys": ["評論家"], "source": _SOURCE, "freqsort": 30265,
+                     "line": "こいつは最低の評論家だよ。"}           # its sentence: the journey's On your card (#808)
     assert set(fake.actions) <= {"findNotes", "notesInfo"}
     assert anki_sync.backlog_keys("ja") == {"評論家"} and anki_sync.count_backlog("ja") == 1
 

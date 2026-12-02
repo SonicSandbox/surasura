@@ -496,7 +496,8 @@ def _command(path):
 # One call
 # --------------------------------------------------------------------------- #
 _job_handle = None      # Windows: one job object for this process's Anki Miner calls, closed (and they ended) with it
-# Michi-LP (Beta *Run Anki Miner at low priority*, `connect_low_priority`): True -> every call starts at idle priority
+# Michi-LP (*While cards are made*'s Quiet since SETTINGS-PASS, `settings_manager.card_pace`): True -> every call
+# starts at idle priority
 # (`power.popen_idle`; its ffmpeg inherits it). Set only by Connect's run (`runner.Steps`), so the window's look-ups
 # never wait behind other work
 LOW_PRIORITY = False

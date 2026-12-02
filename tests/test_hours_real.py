@@ -74,6 +74,11 @@ def test_an_ass_counts_dialogue_only_and_a_sign_to_9_59_59_is_held_a_minute(tmp_
     assert facts2["seconds"] == pytest.approx(130.0)
     assert analyzer.file_length(str(copy), "ja") == (True, pytest.approx(130.0))
     assert "翻訳メモ" not in text                       # (the Comment is no text either, as before)
+    # A Dialogue-shaped line in a section after [Events] is no event (parse_ass reads [Events] alone too)
+    after = tmp_path / "library_episode_after.ass"
+    after.write_text(content.rstrip("\n") + "\n\n[Fonts]\nDialogue: 0,0:40:00.00,0:41:00.00,Default,,0,0,0,,外\n",
+                     encoding="utf-8")
+    assert analyzer.file_length(str(after), "ja") == (True, pytest.approx(130.0))
 
 
 def test_a_sign_starting_past_five_hours_reads_as_no_times(tmp_path):
@@ -198,6 +203,23 @@ def test_a_reconcile_writes_lengths_and_the_read_sums_counted_files_only(tmp_pat
         assert store.lengths() == {"timed_seconds": pytest.approx(seconds), "untimed_spoken": 0, "chars": chars,
                                    "missing": 0}
         assert not store.lengths_missing()
+    finally:
+        store.close()
+
+
+def test_a_transcript_with_no_length_counts_as_an_episode_never_by_its_characters(tmp_path):
+    """A downloaded transcript whose header names no length and with no sidecar is spoken with no times: it counts at
+    Episode length (untimed_spoken), and its characters never add reading time."""
+    path = _transcript(tmp_path, "", name="no_length")
+    assert analyzer.file_length(path, "ja") == (True, None)
+    files = _library("ja", {"ep.srt": SRT, "talk.txt": path})
+    store = _store(tmp_path, "ja")
+    try:
+        store.reconcile(list(files.values()), ti.make_tokenizer("ja"), workers=1)
+        assert _row(store, files["talk.txt"])[1] > 0           # (it has characters)
+        lengths = store.lengths()
+        assert lengths["untimed_spoken"] == 1 and lengths["chars"] == 0 and lengths["missing"] == 0
+        assert lengths["timed_seconds"] == pytest.approx(_srt_expected(SRT))
     finally:
         store.close()
 
@@ -472,6 +494,7 @@ def test_files_that_can_never_have_a_length_still_close_the_index_check(tmp_path
     store.conn.execute("DROP TABLE lengths")
     store.conn.commit()
     store.close()
+    assert _as_the_window(tmp_path, lambda: chores.index_needed("ja", "asis")) is True   # (the lengths alone)
     os.remove(high / "far.srt")
     real = analyzer.file_length
 

@@ -4421,11 +4421,14 @@ def extract_text(file_path, language='ja', facts=None):
     # "seconds", its own length, or None (no times; a text is read, never timed).
     ext = os.path.splitext(file_path)[1].lower()
     text = raw = ""
+    srt_seconds = None
     if ext == '.srt':
         try:
             import pysrt   # lazy: only reading a .srt subtitle file pays this import
             raw = read_text(file_path, language)
             subs = pysrt.from_string(raw)
+            # its length from the cues pysrt just read (`last_moment`; the back-fill's regex reads the same times)
+            srt_seconds = last_moment((sub.start.ordinal, sub.end.ordinal) for sub in subs)
             said = []
             for sub in subs:
                 # Filter out lines without Target characters
@@ -4446,6 +4449,7 @@ def extract_text(file_path, language='ja', facts=None):
             text = "".join(part for part in parts if part)
         except Exception as e:
             print(f"Error reading SRT {file_path}: {e}")
+            srt_seconds = subtitle_seconds(raw, ext)      # (what pysrt couldn't read: the back-fill's regex)
     elif ext in ['.ass', '.ssa']:
         text = parse_ass(file_path, language, facts)
     else:
@@ -4459,7 +4463,7 @@ def extract_text(file_path, language='ja', facts=None):
     elif facts is not None:
         facts["spoken"] = True
         if ext == '.srt':
-            facts["seconds"] = subtitle_seconds(raw, ext)
+            facts["seconds"] = srt_seconds
         else:
             facts.setdefault("seconds", None)       # (parse_ass's, when it could read the file)
     if facts is not None and language == 'ja' and raw:

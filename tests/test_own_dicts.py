@@ -286,3 +286,36 @@ def test_an_unwritable_memo_never_fails_the_page(home, tmp_path):
     memo.save()                                               # quietly nothing
     assert blocker.read_text(encoding="utf-8") == "a file where the folder goes"
     assert not [n for n in os.listdir(tmp_path) if n.endswith(".tmp")]
+
+
+def test_a_title_that_could_not_be_read_is_shown_but_never_kept(home, tmp_path, monkeypatch):
+    # The definition read, then the dictionary's name failed (a lock between the two queries): the page shows the
+    # dictionary's id this once; the next render reads the name again, never the id from the memo
+    _chain(home, ("daijirin", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    real = own_dicts._title
+
+    def locked(conn, dict_id, strict=False):
+        if strict:
+            raise sqlite3.OperationalError("database is locked")
+        return real(conn, dict_id, strict)
+    monkeypatch.setattr(own_dicts, "_title", locked)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("峠", "トウゲ")] == ("jmdict-english", "mountain pass")
+    memo.save()
+    monkeypatch.setattr(own_dicts, "_title", real)
+    own_dicts._MEMO.clear()
+    assert own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))[("峠", "トウゲ")] == ("JMdict", "mountain pass")
+
+
+def test_a_release_that_keeps_more_of_a_definition_never_serves_the_shorter_one(home, tmp_path, monkeypatch):
+    _chain(home, ("daijirin", True))
+    path = str(tmp_path / "own-ja.json")
+    monkeypatch.setattr(own_dicts, "TEXT_MAX", 5)
+    memo = own_dicts.Memo(path)
+    assert own_dicts.lookup(PAGE, root=home, memo=memo)[("冒険", "ボウケン")][1] == "危険を冒し…"
+    memo.save()
+    monkeypatch.setattr(own_dicts, "TEXT_MAX", 1200)
+    own_dicts._MEMO.clear()
+    found = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
+    assert found[("冒険", "ボウケン")][1] == "危険を冒して行うこと。\n成功の確かでないことをあえてすること。"

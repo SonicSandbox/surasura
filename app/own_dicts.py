@@ -113,11 +113,15 @@ def _hira(text):
     return (text or "").translate(_TO_HIRA)
 
 
-def _title(conn, dict_id):
+def _title(conn, dict_id, strict=False):
+    """The dictionary's shown name (its `source_name`, else its id); `strict`: a failed read raises (`lookup` keeps no
+    answer made from it)."""
     try:
         row = conn.execute("SELECT value FROM meta WHERE key = 'source_name'").fetchone()
         return row[0] if row and row[0] else dict_id
     except sqlite3.Error:
+        if strict:
+            raise
         return dict_id
 
 
@@ -243,7 +247,7 @@ def lookup(words, root=None, memo=None):
     found_ = _MEMO.setdefault((root, stamped), {})
     key = None
     if memo is not None and all(size is not None for _id, _time, size in stamped):    # an unreadable file: no key
-        key = json.dumps([FORMAT, root, stamped], ensure_ascii=False)
+        key = json.dumps([FORMAT, TEXT_MAX, ROWS_MAX, root, stamped], ensure_ascii=False)
     if memo is not None:
         names = {"\t".join(w): w for w in dict.fromkeys(words)}
         for name, value in memo.held("d", key, list(names)).items():
@@ -276,7 +280,10 @@ def lookup(words, root=None, memo=None):
                     clean = False
                     continue
                 if text:
-                    found = (_title(conn, dict_id), text)
+                    try:
+                        found = (_title(conn, dict_id, strict=True), text)
+                    except sqlite3.Error:
+                        found, clean = (dict_id, text), False     # the page shows it; the memo never keeps it
                     break
             found_[(word, reading)] = found
             if clean:

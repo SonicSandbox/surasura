@@ -9,13 +9,12 @@ offered for a show of another name (a wrong merge). The store's own heal (`test_
 these rare; this is the learner's own way for the rest.
 """
 import pytest
-from PyQt6.QtTest import QTest
 
 from app import library_store as ls
 from app.qt import drag, item_menu, strings
 from tests.qt.conftest import wait_until
 from tests.qt.test_item_menu import (_rest_and_drop, _same_show, _state, calls, real, rows_of, settle,  # noqa: F401
-                                     theme_swallow, two_shows, world)
+                                     two_shows, world)
 from tests.test_library_store_hato_series import _record
 from tests.test_library_store_support import names, touch
 
@@ -174,8 +173,8 @@ def test_real_store_a_show_hato_drops_in_its_series_folder_joins_groups_and_is_o
     assert wait_until(lambda: not win.moves.tickets, 5)
     win.toasts.card.buttons[0].click()                               # the toast's Undo
     assert wait_until(lambda: _state(store) == before, 5)
-    QTest.qWait(theme_swallow())
-    assert wait_until(lambda: _row_holding(win, ids) is not None, 5)
+    assert wait_until(lambda: _same_show(win, _row_holding(win, ids) or other) is not None and
+                      not _row_holding(win, ids).group and not win.moves.tickets, 5), "two shows again"
     row = _row_holding(win, ids)
     show = next(c.payload for c in _same_show(win, row).children if c.payload.work_id == other.work_id)
     win.items.menu_pick(row, "same-show", show)

@@ -1587,8 +1587,7 @@ def dictionary_flags(compounds, ogo_split, stems=()):
               "joins by JMdict")
         return flags, ogo, created, skipped
     created = jmdict_flags.created(JMDICT)
-    entries = _jmdict()[0]
-    index = jmdict_flags.index(entries)
+    entries, index = _jmdict()
     for word in list(flags):
         # a title JMdict also lists as a word of its own (威風堂々 'majestic', 赤ずきん) is a word first: never hidden
         if any(not jmdict_flags.NAME_TAGS.intersection(sense["misc"])

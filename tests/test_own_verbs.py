@@ -31,6 +31,7 @@ def _lemmas(tokenizer, text):
     ("お願いだから、それを近づけないで！", "近づけ", ("近付ける", "チカヅケル")),
     ("少しは手を休めないと体がもたないよ。", "休め", ("休める", "ヤスメル")),
     ("耳をもっと近づけてごらん。", "近づけ", ("近付ける", "チカヅケル")),       # an adverb between: を still the nearest
+    ("顔をそっと近づける。", "近づける", ("近付ける", "チカヅケル")),           # the tagger's potential, を two words back
 ])
 def test_a_potential_that_takes_an_object_is_the_transitive_verb(tokenizer, text, surface, word):
     assert _lemmas(tokenizer, text)[surface] == word
@@ -42,6 +43,7 @@ def test_a_potential_that_takes_an_object_is_the_transitive_verb(tokenizer, text
     ("今日はゆっくり休める。", "休める", ("休む", "ヤスム")),                   # no object: 'can rest'
     ("本を読んで、少し休める。", "休める", ("休む", "ヤスム")),                 # を belongs to 読む: a verb between
     ("「顔を」近づける。", "近づける", ("近付く", "チカヅク")),                 # a mark between: another clause
+    ("明日は会社を休むつもりだ。", "休む", ("休む", "ヤスム")),               # the godan verb itself takes を: never 休める
 ])
 def test_a_potential_with_no_object_keeps_the_taggers_reading(tokenizer, text, surface, word):
     assert _lemmas(tokenizer, text)[surface] == word

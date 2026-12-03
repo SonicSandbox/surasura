@@ -39,6 +39,7 @@ def test_kanji_ippai_is_one_word_as_kana_ippai_is(tokenizer, text):
     ("ビールを十一杯も飲んだ。", [("十", "十", "ジュウ"), ("一", "一", "イチ"), ("杯", "杯", "ハイ")]),    # eleven cups
     ("一杯目はビールにしよう。", [("一", "一", "イチ"), ("杯", "杯", "ハイ"), ("目", "目", "メ")]),        # the first cup
     ("二杯目もどうぞ。", [("二", "二", "ニ"), ("杯", "杯", "ハイ"), ("目", "目", "メ")]),                  # no 一 at all
+    ("ビールは二杯、ワインは一", [("一", "一", "イチ")]),          # 一 the line's last word, with no 杯 after it
 ])
 def test_a_count_of_cups_stays_a_number_and_its_counter(tokenizer, text, kept):
     words = _words(tokenizer, text)

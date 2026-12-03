@@ -155,7 +155,10 @@ def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built
     assert asked == [], "not at the page's making"
     if target:
         page.reveal(target)
-        assert wait_until(lambda: page._section_built(target), 20)
+        # the turn after's build of that section (`_build_wanted`) run here, before any slice: a slice queued beside
+        # it may go on into Your setup and ask, rightly, within the same turn (GitHub core 6/8 red twice, 3.0.23)
+        page._build_wanted()
+        assert page._section_built(target)
         assert asked == [], "not while the section the link named is built"
     assert wait_until(lambda: page.built, 20)
     assert len(asked) == 1 and asked[0], asked                  # once, with a row there to show it

@@ -434,6 +434,37 @@ def test_a_files_count_of_one_word_past_65535_is_kept_whole(tmp_path, language, 
         store.close()
 
 
+def test_a_files_sentences_are_built_with_no_python_call_a_token(made):
+    # why: SPEED-BACK — a warm Generate at 20k builds the tokens of ~2.5 M sentences (16 M tokens), and each token went
+    # through `Walk.token`, a Python call a token. A file whose ids are all the store's (nearly every file) now builds a
+    # sentence's tokens with the vocabulary's own lookup, one map in C: the same tokens, in the same order, a new list
+    # each sentence. A file holding the run's own ids (a name join, a file read as tokens) still asks `Walk.token`
+    language, store, paths = made
+    walk = ti.Walk(store, _classes([tuple(t) for p in paths for _s, tokens in store.file_tokens(p) for t in tokens]))
+    asked, real = [0], walk.token
+
+    def counted(i):
+        asked[0] += 1
+        return real(i)
+    walk.token = counted
+    read = 0
+    for p in paths:
+        truth = store.file_tokens(p)
+        got = walk.file(p)
+        if got is None:
+            continue
+        built = [got[n] for n in range(len(got))]
+        assert built == _as_walked(truth), p
+        assert [got[n] for n in range(len(got))] == built, "a sentence read again is the one built"
+        assert len({id(tokens) for _t, tokens in built}) == len(built), "a new list each sentence"
+        read += len(built)
+    assert read > 20 and asked[0] == 0, "no Python call a token for a file of the store's ids"
+    truth = store.file_tokens(max(paths, key=lambda q: len(store.file_tokens(q))))
+    as_read = walk.read(iter(truth))
+    assert [as_read[n] for n in range(len(as_read))] == _as_walked(truth)
+    assert asked[0] == sum(len(tokens) for _s, tokens in truth), "the run's own ids still read through Walk.token"
+
+
 def test_the_walk_decides_each_type_once_and_joins_the_names_as_file_tokens_does(tmp_path):
     # why: the name tables join a library's names at read (メロンベンチ one word in every file): on ids a join is the
     # run's own id (past any the store gives, whatever another process adds meanwhile); the walk's sentences must be

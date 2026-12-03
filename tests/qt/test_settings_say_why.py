@@ -274,3 +274,5 @@ def test_check_every_episodes_audio_says_what_it_does_and_when_to_use_it_behind_
     assert "subtitles" in low and "before" in low and "cards" in low          # what it does
     assert "dub" in low and "language" in low                                  # when to turn it on
     assert "slower" in low                                                     # its cost, said once
+    # (3.0.23) one succinct line, the Qt guide's ? rule: one sentence, no line break
+    assert about.count(".") == 1 and about.endswith(".") and "\n" not in about

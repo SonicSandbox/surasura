@@ -261,10 +261,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     through such a part; a known 毒棘 makes 毒 known, never 棘. 1,916 of the table's 45,662 compounds hold one
 #     (雀牌's 雀 すずめ, 外骨格's 外 そと). SCHEMA_VERSION 34. 3.0.22.
 # 58: a godan verb's potential that JMdict lists as a transitive verb of its own is that verb where を is the nearest
-#     case particle before it or it stands alone (§ A potential that is a verb of its own: 顔を近づける is 近付ける, #807;
-#     app/dictionary_data.py's own_verbs(), from the reference data build, which also brings 歩きつかれる as
-#     歩き疲れる's spelling); kanji 一 + 杯 is one word 一杯, as kana いっぱい is (§ Kanji 一杯: お腹一杯, 一杯飲む).
-#     SCHEMA_VERSION 35. 3.0.23.
+#     case particle before it or it stands alone in the dictionary form (§ A potential that is a verb of its own:
+#     顔を近づける is 近付ける, #807; a command said alone, 休めよ, stays 休む's; app/dictionary_data.py's own_verbs(),
+#     from the reference data build, which also brings 歩きつかれる as 歩き疲れる's spelling); the set phrases whose verb
+#     that reads after を keyed so (手を休める: app/phrase_data.py); kanji 一 + 杯 is one word 一杯, as kana いっぱい is
+#     (§ Kanji 一杯: お腹一杯, 一杯飲む). SCHEMA_VERSION 35. 3.0.23.
 ENGINE_REVISION = 58
 
 # Load Logic Settings from settings.json
@@ -971,8 +972,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     at its grammar is that word (§ Words the tagger cuts: くだらない, 知らせる, いつも, ちなみに; `cut_words` defaults to
     `cut_word_tables()`, ({}, {}) joins none); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
     疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
-    takes an object or stands alone (§ A potential that is a verb of its own: 顔を近づける; `own_verbs` defaults to
-    `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
+    takes an object or stands alone in the dictionary form (§ A potential that is a verb of its own: 顔を近づける;
+    `own_verbs` defaults to `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
     keeps them apart: the reference data build). These depend on the text alone, so the token store caches them.
 
     Then a name the tagger cut into pieces is made one word (app/names.py): a katakana name no dictionary
@@ -2083,8 +2084,9 @@ def _tsukare(words):
 # UniDic reads 近づける as 近付く's potential, "can approach" — in running text and read alone — though JMdict lists
 # 近付ける 'bring near' as a transitive verb of its own, and 近付く as intransitive only. Such a potential is that verb
 # where を is the nearest case particle before it (顔を近づける, 手を休めないで: an intransitive verb takes no object;
-# looked for back to a verb or a mark, at most _OWN_VERB_BACK words) and where it is its line's one word (a card's
-# word, a known entry: 近づける). Anywhere else the tagger's reading stands (近づけるようになった). The table is
+# looked for back to a verb or a mark, at most _OWN_VERB_BACK words) and where it is its line's one word in the
+# dictionary form (a card's word, a known entry: 近づける). Anywhere else the tagger's reading stands
+# (近づけるようになった; a command said alone, 落ちつけよ, くつろげ！ and 休めよ, is the intransitive's). The table is
 # app/dictionary_data.py's own_verbs(): {"lemma|reading" UniDic gives the potential: [the transitive verb's lemma,
 # reading]}, built by scripts/build_reference_data.py from JMdict for every spelling the tagger reads alone as such a
 # potential (近付く / 近付ける, 休む / 休める). A line holding none of its lemmas passes in C. A change here changes
@@ -2130,7 +2132,8 @@ def _own_verbs(words, table):
         entry = table.get(f"{f.lemma}|{f.lForm}")
         if entry is None:
             continue
-        if not _takes_an_object(words, i) and sum(x.feature.pos1 not in ("補助記号", "空白") for x in words) != 1:
+        if not _takes_an_object(words, i) and not (str(f.cForm).startswith("終止形")
+                                                   and sum(x.feature.pos1 not in ("補助記号", "空白") for x in words) == 1):
             continue
         if out is None:
             out = list(words)

@@ -253,6 +253,7 @@ def test_the_credits_carry_each_owners_notice():
         "AGPL-3.0",
         "Anki Miner icon © 0xzerolight (Zero), GPL-3.0",
         "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
+        "hato, tsubasa and Piyo icons — SonicSandbox, GPL-3.0-or-later.",     # Settings shows Piyo's icon too (3.0.23)
     )
     for line in lines:
         assert line in credits.LOGO_CREDITS, line

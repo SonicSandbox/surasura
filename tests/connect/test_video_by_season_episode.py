@@ -81,15 +81,25 @@ def test_the_netflix_subtitle_pairs_with_the_fansub_video_in_the_folder_its_show
     assert _same(path, e14) and n == 1
 
 
-def test_a_video_beside_the_subtitle_or_its_original_pairs_with_no_show_known(tmp_path):
-    # the show's own folder (a source folder holding both): one video with the same SxxEyy, named otherwise
-    source = tmp_path / "Anime" / "Re Zero S4"
-    original = _subtitle(str(source / SUB_E14))
-    e14 = _video(str(source / VID_E14))
-    copy = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / TITLE / "Re Zero - 14.ja.srt"))   # renamed
-    index = _index(tmp_path, sources=[str(tmp_path / "Anime")])
-    assert _same(index.episode(original, None, "", ())[0], e14)
-    assert _same(index.episode(copy, original, "", ())[0], e14), "the original's name is read when the copy's isn't"
+def test_a_video_beside_the_subtitle_pairs_only_when_something_says_it_is_the_shows(tmp_path):
+    # a source folder may hold every show (hato's drop folder does): the subtitle's own folder alone is no evidence.
+    # The same show written alike in both names is; a show written in two scripts with nothing else known is not
+    source = tmp_path / "Anime"
+    bocchi = _subtitle(str(source / "Bocchi the Rock! S01E03.ja.srt"))
+    mine = _video(str(source / "[SubsPlease] Bocchi the Rock! S01E03 (1080p).mkv"))
+    index = _index(tmp_path, sources=[str(source)])
+    assert _same(index.episode(bocchi, None, "", ())[0], mine)
+    copy = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / "ぼっち" / "ぼっち - 03.ja.srt"))    # renamed
+    assert _same(index.episode(copy, bocchi, "", ())[0], mine), "the original's name is read when the copy's isn't"
+    os.remove(mine)
+    _video(str(source / "[Erai-raws] Spy x Family S01E03 [1080p].mkv"))           # another show's lone S01E03
+    index = _index(tmp_path, sources=[str(source)])
+    assert index.episode(bocchi, None, "", ()) == (None, 1), "never across shows"
+    rezero = tmp_path / "Anime2" / "Re Zero S4"
+    sub = _subtitle(str(rezero / SUB_E14))
+    _video(str(rezero / VID_E14))
+    index = _index(tmp_path, sources=[str(tmp_path / "Anime2")])
+    assert index.episode(sub, None, TITLE, ()) == (None, 1), "two scripts, nothing known: Find video asks once"
 
 
 def test_a_folder_named_like_the_show_and_its_season_folder_count_as_the_shows(tmp_path):

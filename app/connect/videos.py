@@ -232,41 +232,38 @@ class Index:
         name (`known`, `connect.library.show_videos`), and the indexed folders named like the show (`title`; a
         season folder's: its parent's name) — each alone, never their subfolders. The one video there with the same
         season, episodes, part and special is the episode's; two or more -> None (Connect never guesses). Never
-        across shows: one found only in a known video's folder is taken only when its name's show is a known
-        video's or the subtitle's (`identity`'s key: a folder of downloads holds every show). The subtitle's name
-        is read first, then its original's (a copy renamed)."""
+        across shows: the one found is taken only when its folder is named like the show, or its name's show is the
+        subtitle's, its original's or a known video's (`identity`'s key) — a folder of downloads, a source folder
+        or hato's drop folder may hold every show, so the subtitle's own folder alone says nothing. The subtitle's
+        name is read first, then its original's (a copy renamed)."""
         from app.episode_names import identity, season_episode
         want = season_episode(subtitle)
         if want is None and isinstance(origin, str) and origin:
             want = season_episode(origin)           # the original writes it (its copy renamed)
         if want is None:
             return None, 0
-        kinds = {}                  # folder key -> (its spelling, own / named / known)
-        for path in (subtitle, origin):
+        named = {os.path.normcase(where): where for where in self._named(title)}
+        places = dict(named)        # folder key -> its spelling: the show's own folders, each looked in once
+        for path in (subtitle, origin, *known):
             if isinstance(path, str) and os.path.isabs(path):
                 where = os.path.dirname(os.path.abspath(path))
-                kinds.setdefault(os.path.normcase(where), (where, "own"))
-        for where in self._named(title):
-            kinds.setdefault(os.path.normcase(where), (where, "named"))
-        for path in known:
-            where = os.path.dirname(os.path.abspath(path))
-            kinds.setdefault(os.path.normcase(where), (where, "known"))
+                places.setdefault(os.path.normcase(where), where)
         found = {}
-        for key, (where, kind) in kinds.items():
+        for key, where in places.items():
             entry = self.data["dirs"].get(key)
             videos = entry.get("videos") if entry else self._listed(where)
             for name, _size_ in (videos or {}).values():
                 if season_episode(name) == want:
                     path = os.path.join((entry or {}).get("path") or where, name)
                     if (on_disk or runner._on_disk)(path):
-                        found.setdefault(os.path.normcase(path), (path, kind))
+                        found.setdefault(os.path.normcase(path), (path, key))
         if len(found) != 1:
             return None, len(found)
-        path, kind = next(iter(found.values()))
-        if kind == "known":
-            shows = {identity(p).key[0] for p in (subtitle, origin, *known) if isinstance(p, str) and p}
+        path, key = next(iter(found.values()))
+        if key not in named:
+            shows = {identity(p).key[0] for p in (subtitle, origin, *known) if isinstance(p, str) and p} - {""}
             if identity(path).key[0] not in shows:
-                return None, 1      # another show's video beside this one's: never taken
+                return None, 1      # nothing says it is this show's (another show's lone episode): never taken
         return path, 1
 
     def _named(self, title):

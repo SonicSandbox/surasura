@@ -128,14 +128,18 @@ def test_a_subtitle_heard_out_of_time_is_never_played_even_trusted(tmp_path, lan
 
 
 def test_a_subtitle_running_past_the_audios_end_is_another_recordings_and_never_plays(tmp_path):
-    """S1: the subtitle's last cue ends past the M4B's length and the slack (a longer cut's timing): no ▶."""
+    """S1: the subtitle's last cue ends past the M4B's length and the slack (a longer cut's timing): no ▶ — also
+    when it changed so after a render that played (neither the render's memo nor the process keeps the old check)."""
     book = _own("ja")
     srt = _used_srt(book, "ja")
+    line = book["said"][2]
+    settings = {"connect_trust_timing": True}
+    assert _lines_of(_render(tmp_path, "ja", book, [line], settings=settings))[line][0], "in time: it plays"
     late = book["rec"]["seconds"] + runner.OWN_SLACK_S + 60
     with open(srt, "a", encoding="utf-8") as f:     # (Connect's own rule reads the same file: its last cue moved on)
         f.write("\n\n" + "\n".join(["999", f"{_clock(late)} --> {_clock(late + 2)}", book["unsaid"]]) + "\n")
-    line = book["said"][2]
-    got = _lines_of(_render(tmp_path, "ja", book, [line], settings={"connect_trust_timing": True}))
+    os.utime(srt, ns=(os.stat(srt).st_atime_ns, os.stat(srt).st_mtime_ns + 5_000_000_000))
+    got = _lines_of(_render(tmp_path, "ja", book, [line], settings=settings))
     assert got[line][:3] == ("", None, None)
 
 
@@ -202,3 +206,23 @@ def test_swap_on_such_a_book_line_finds_it_and_refuses_a_line_never_said(languag
     assert swap.book_line(steps, language, part, unsaid) == swap.BOOK_UNSAID
     h.write_settings(target_language=language, connect_enabled=True, connect_trust_timing=False)
     assert swap.book_line(steps, language, part, said) == swap.BOOK_UNLINED
+
+
+def test_its_own_subtitle_is_played_before_a_finished_sync_as_connect_cuts_from_it_first(tmp_path):
+    """Connect's pick asks the own subtitle first (`Steps.line_up`), so a book with both — its own subtitle trusted
+    and a finished sync of grade A at other times — plays the own subtitle's cue, the one its cards are cut from."""
+    book = _own("ja")
+    key = book["rec"]["book"]["key"]
+    shifted = _srt(str(tmp_path / "sync" / "01.srt"), book["said"])
+    with open(shifted, encoding="utf-8") as f:
+        text = f.read()
+    with open(shifted, "w", encoding="utf-8") as f:   # (the sync's own times: an hour later each)
+        f.write(text.replace("00:00:", "01:00:"))
+    lineup.write(key, {"status": lineup.DONE, "key": key, "grade": "A",
+                       "files": [{"audio_file": book["m4b"], "subtitle_file": shifted, "status": "synced",
+                                  "units": {}}]})
+    line = book["said"][4]
+    got = _lines_of(_render(tmp_path, "ja", book, [line], settings={"connect_trust_timing": True}))
+    assert got[line][1:3] == _cue_of(_used_srt(book, "ja"), line) != _cue_of(shifted, line)
+    got = _lines_of(_render(tmp_path / "b", "ja", book, [line], settings={}))
+    assert got[line][1:3] == _cue_of(shifted, line), "not trusted, never heard: the finished sync, as Connect"

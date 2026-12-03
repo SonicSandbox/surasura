@@ -5918,6 +5918,12 @@ def _miner_wait_or_needs(error, url=None):
     return Needs(f"anki-miner-{error.kind}", error.message, whole=_MINER_CODES.get(error.kind) == "needs-you")
 
 
+def one_file(record):
+    """An audiobook record of one audio file: the only kind whose own subtitle can be its book's line-up
+    (`own_subtitle`) — a reader skips the look (and its folder listing) for the rest."""
+    return len([f for f in (record or {}).get("files") or () if isinstance(f, str) and f]) == 1
+
+
 def own_subtitle(lang, ab):
     """Kura-AB3 / AB5: the paired audiobook `ab`'s (`library.audiobook_of_book`'s) own timed subtitle that could be its
     book's line-up -> (its audio file, the `.srt`): one audio file, an `.srt` — its transcript's copy in the library

@@ -446,11 +446,11 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
         if part is not None:
             books.setdefault(part[0], (part[1], part[2], {}))[2][rel] = lines
     out, placed = {}, set()                     # placed: the line-up keys answered this render (the memo keeps those)
-    trust = [] if trusted is None else [bool(trusted())]
+    trust = []
 
-    def trusting():                             # (settings.json read once a render, only for an own subtitle)
+    def trusting():                             # (read once a render, only for an own subtitle's book)
         if not trust:
-            trust.append(_trusts_timing())
+            trust.append(_trusts_timing() if trusted is None else trusted() is True)
         return trust[0]
 
     def in_time(srt, seconds):                  # S1's check kept by the subtitle's stamp (its cues: ~70 ms a book)
@@ -467,7 +467,8 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
 
     for book, (ab_item, record, asked) in books.items():
         try:
-            own = runner.own_lineup(language, paired.paired_audiobook(ab_item, record, book), trusting, in_time)
+            own = runner.own_lineup(language, paired.paired_audiobook(ab_item, record, book), trusting, in_time) \
+                if runner.one_file(record) else None    # (an audiobook of several files: never its own subtitle)
             got = (lineup.own_key(own), own) if own is not None else lineup.lined(record)
             if got is None:
                 continue

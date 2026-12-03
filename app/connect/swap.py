@@ -250,8 +250,13 @@ def book_line(steps, language, item_id, text):
         part = library.paired_parts(store).get(item_id)
     if part is None:
         return BOOK_UNLINED
-    own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
-                            lambda: steps._settings(language).get("connect_trust_timing") is True)
+    try:
+        own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
+                                lambda: steps._settings(language).get("connect_trust_timing") is True) \
+            if runner.one_file(part[2]) else None
+    except Exception as e:                      # (its own subtitle unreadable now: the line-up as written, as before)
+        log.info("Swap: a book's own subtitle couldn't be looked at (%r)", e)
+        own = None
     found = lineup.reach(part[2], own=own)
     if not isinstance(found, lineup.Reach):
         return BOOK_UNLINED

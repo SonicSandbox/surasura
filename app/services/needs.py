@@ -393,6 +393,8 @@ STRINGS = {
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
     # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
+    # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
+    "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
     "swap_waits_title": "No other sentence for 「{word}」 yet.",
     "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
@@ -1624,6 +1626,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
             title, actions = STRINGS["swapped_title"].format(word=word), ("undo_swap", "leave_swap")
             why = _swap_why(made.get("kind_why"))
             if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
+                title = STRINGS["swapped_title_add_now"].format(word=word)                   # ADDNOW-TITLE
                 say = STRINGS[why or "swapped_say_add_now"]
             else:
                 say = (STRINGS[why] + " " if why else "") + STRINGS[

@@ -144,6 +144,10 @@ def test_each_package_fills_only_the_slots_it_declares(qapp):
 def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built(qapp, monkeypatch, target):
     # every band's numbers over the token store (0.7 s of a worker's Python): asked for Your setup's level line or the
     # Level row, never at the page's making while the section a link named is built
+    # the tables cold, whatever ran before in this process (FLAKES-1202: test_first_run_flow's warm-up leaves Japanese
+    # decoded, and a warm read is asked at once, by design: the [anki-True] row of the waits test below)
+    from app import token_index
+    monkeypatch.setattr(token_index, "_PREPARED", set())
     asked = []
     real = settings_live.Live._read_level
 
@@ -155,10 +159,8 @@ def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built
     assert asked == [], "not at the page's making"
     if target:
         page.reveal(target)
-        # the turn after's build of that section (`_build_wanted`) run here, before any slice: a slice queued beside
-        # it may go on into Your setup and ask, rightly, within the same turn (GitHub core 6/8 red twice, 3.0.23)
-        page._build_wanted()
-        assert page._section_built(target)
+        assert wait_until(lambda: page._section_built(target) and "setup_level" in page.rows, 20)
+        assert not page.built                                   # Your setup's level row is there, the build goes on
         assert asked == [], "not while the section the link named is built"
     assert wait_until(lambda: page.built, 20)
     assert len(asked) == 1 and asked[0], asked                  # once, with a row there to show it

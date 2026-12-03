@@ -145,7 +145,8 @@ window.JourneyRail = function (page, box) {
   }
   function epRight(i) {
     const e = page.ep(i);
-    return `<span class="r">${page.growth(i)}<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>${e.watched ? "· ✓" : `· <b>${e.new}</b> new`}${page.stone(i, i === page.where().ep)}</span>`;
+    const said = e.ready ? `<span class="rw">ready</span>` : `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>${e.watched ? "· ✓" : `· <b>${e.new}</b> new`}`;
+    return `<span class="r">${page.growth(i)}${said}${page.stone(i, i === page.where().ep)}</span>`;
   }
   function buildList() {                                // the rows, as keys: groups, shows, the open shows' episodes
     const out = [], byTier = [[], [], []], cur = page.where().ep;

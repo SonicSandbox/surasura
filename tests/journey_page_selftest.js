@@ -380,6 +380,14 @@
       ok("opening the picker builds only the rows in view (windowed)", rows <= 40 && (total <= 40 || rows < total), `${rows} built of ${total}`);
       budget(ok, "opening the picker", r, ["doc", "picker"]);
       ok("the picker: one row a show, the shown show open on where you are (in the ring)", !!$(".rs-pick .pr.e.cur .st.ring"));
+      { /* ready to watch (READY-WATCH): the ▶ add at the stone's foot, its tip, "ready" where the row's % was; never watched */
+        const PLAY = /M16\.2 14\.7 20 17/;
+        let R = -1, bad = 0;
+        for (let i = 0; i < N; i++) { const e = page.ep(i); if (e.ready && R < 0) R = i; if (e.ready && e.watched) bad++; if (!e.ready && PLAY.test(page.stone(i, false))) bad++; }
+        ok("ready to watch: a ▶ at its stone's foot and its tip says so; no other stone has it, no watched one is ready", R >= 0 && PLAY.test(page.stone(R, false)) && /Ready to watch/.test(page.stoneTip(R)) && !bad, `${R} · ${bad}`);
+        const row = [...rail._p.rows.entries()].find(([k]) => k[0] === "e" && page.ep(Number(k.slice(1))).ready);
+        if (row) ok("…and its picker row says ready where its % sits", row[1].querySelector(".r .rw")?.textContent === "ready" && !row[1].querySelector(".r .pc"));
+      }
       const tgt = big.find((i) => i !== E && page.ep(i).show === page.ep(E).show && !page.ep(i).pre.on && page.canPre(i) && rail._p.rows.has("e" + i));
       if (tgt != null) {
         const st = rail._p.rows.get("e" + tgt).querySelector("[data-pre]");

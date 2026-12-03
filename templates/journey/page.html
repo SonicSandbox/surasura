@@ -1197,7 +1197,7 @@ ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: t
 <div class="counts">✓ ${known} known · ⊘ ${ign} ignored · ${s.length - known - ign} still to learn</div>
 ${n >= 0 ? `<div class="next"><button class="btn go" data-act="next" data-tip="${esc(epTitle(n))}\nNext episode (↓)">Next: <span class="nt">${esc(epTitle(n))}</span> ↓</button></div>` : `<p class="counts">That was the last episode with new words.</p>`}${endNav(i, s.length > 0)}${up}</div>`;
 }
-const stoneSvgWrap = (i) => `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on)}</span>`;
+const stoneSvgWrap = (i) => `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
 function nothingHtml(i) {
   return `<div class="end"><div class="k">Nothing new</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}<p class="counts">Nothing new in this one: every word in it is known, ignored or already on a card.</p>${growthHtml(i, true)}<div class="next"><button class="btn go" data-act="next" data-tip="On to the next words (↓)">Next ↓</button></div>${endNav(i, false)}</div>`;
 }

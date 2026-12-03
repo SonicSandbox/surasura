@@ -367,7 +367,13 @@ const SHAPES = {
   raw: "10,2.5 14.5,7 13,17.5 7,17.5 5.5,7",
   cut: "10,2.5 16,7.5 16,12.5 10,17.5 4,12.5 4,7.5",
 };
-function stoneSvg(state, gem, pre, missing) {
+/* ready to watch (READY-WATCH, the flag's 8): a small ▶ at the stone's foot, an add as pre-studied is, never a state */
+const READY_ADD = `<circle cx="17.5" cy="17" r="5.2" fill="var(--surface)"/><circle cx="17.5" cy="17" r="4.4" fill="none" stroke="var(--ok)" stroke-width="1"/><path d="M16.2 14.7 20 17 16.2 19.3z" fill="var(--ok)"/>`;
+function stoneSvg(state, gem, pre, missing, ready) {
+  const svg = stoneBody(state, gem, pre, missing);
+  return ready ? svg.replace(/<\/svg>\s*$/, READY_ADD + "</svg>") : svg;
+}
+function stoneBody(state, gem, pre, missing) {
   const key = `${state}.${gem}${pre ? ".pre" : ""}`;
   if (STONES[key]) return STONES[key];
   const sh = state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
@@ -386,6 +392,7 @@ const sparkle = () => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 
 const EP = (i) => EPS[i];
 const epId = (i) => EPS[i][0];
 const isWatched = (i) => (EPS[i][10] & 1) === 1;
+const isReady = (i) => (EPS[i][10] & 8) === 8 && !isWatched(i);   // every word in it known, ignored or on a card
 const epTitle = (i) => EPS[i][2];
 function epPart(i) {                                  // the episode's own part of its title (the show is its row)
   const t = EPS[i][2], s = SHOWS[EPS[i][3]];
@@ -1136,7 +1143,7 @@ function growthHtml(i, big) {
 }
 function stoneBtn(i, ring) {
   const e = EPS[i], p = preOf(i), press = canPre(i);
-  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2);
+  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i));
   const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`;
   return press ? `<button class="${cls}" data-pre="${i}" data-stone="${i}" aria-label="${esc(epPart(i))}: pre-studied ${p.on ? "on" : "off"}">${st}</button>` : `<span class="${cls}" data-stone="${i}">${st}</span>`;
 }
@@ -1144,6 +1151,7 @@ function stoneTip(i) {
   const e = EPS[i], p = preOf(i), v = verb(e[5]);
   const what = e[10] & 2 ? "Its file is missing" : e[9] === "cut" ? `You ${v} it` : e[9] === "raw" ? "Cards in Anki" : e[9] === "nothing" ? "Mined: nothing new to make" : "No cards yet";
   const lines = [`${epPart(i)} · ${what}${i === S.ep ? " · where you are" : ""}`];
+  if (isReady(i)) lines.push("Ready to watch: no new words left", "• Watch it whenever you like");
   if (p.on) lines.push(`Pre-studied${p.at ? " on " + p.at : ""}${p.by === "end" ? " (when you reached its end)" : p.by === "press" ? " (by your press)" : ""}`);
   if (p.wait === "queued") lines.push(waitWord());
   if (canPre(i)) lines.push(`• Click to ${p.on ? "un-mark it" : "mark it pre-studied"}${i === S.ep ? kt("pre") : ""}`);
@@ -1470,7 +1478,7 @@ async function jumpTo(id) {
 const page = {
   lang: LANG, head: HEAD,
   count: () => EPS.length,
-  ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: e[6], new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, pre: preOf(i), gem: gemOf(i) }; },
+  ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: e[6], new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
   shows: () => SHOWS, finished: () => HEAD.finished || [], tiers: TIER,
   where: () => { const s = seq(S.ep); return { ep: S.ep, wi: S.wi, end: !!s && S.wi >= s.length }; },
   filter: () => ({ index: S.filter, name: FILTERS[S.filter][0], order: S.order }),

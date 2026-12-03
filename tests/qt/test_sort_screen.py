@@ -376,6 +376,9 @@ def test_choice_1_current_keeps_the_order_titles_were_sent_in_the_first_sent_on_
     screen.undo()                                       # all three back: the next goes to the top
     screen.undo()
     screen.undo()
+    # FLAKES-1202: a landed title comes back once its Undo lands and the view is read again (`set_groups`), never at
+    # once: the next choice waits for them, as a learner sees them come back before pressing
+    assert wait_until(lambda: keys <= set(keys_shown(screen)), 5)
     screen.choose("now")
     assert wait_until(lambda: len(calls(writer, "place")) == 4)
     assert calls(writer, "place")[3][2] == {"where": "top"}

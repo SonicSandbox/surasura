@@ -909,10 +909,16 @@ def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None
     known (`known`) — まく in 水をまく is 撒く, never the 膜 it is alone nor the bare まく a known entry wrote; まみれ in
     泥まみれ is 泥塗れ — or when an ignore line holds the card's word itself (the learner's own line for it). A card
     the dictionary keeps apart from the sentence's word (ことに read 事 + に) is read as itself, as below; so is one
-    no sentence places."""
+    no sentence places.
+
+    A card in kanji (or kanji and kana) is read there too (KNOWN-AGREE, 2026-12-03), where a token of the sentence IS
+    the word by its forms (`match.card_written_in_sentence`): Connect mined a 王 card from 王さん — the surname オウ —
+    that this test filed known through the noun 王 it reads alone; 容子 in 地獄の容子 is 様子, never the name ヨウコ. One
+    inside a longer word (王 in 海賊王) is read alone, as below."""
     if not word:
         return False
-    token = match.card_word_in_sentence(word, sentence, tokenize)
+    token = (match.card_word_in_sentence(word, sentence, tokenize)
+             or match.card_written_in_sentence(word, sentence, tokenize))
     if token is not None:
         return word in ignore or bool(known(token[0], token[1]))
     if word in known_lemmas or word in ignore:
@@ -941,8 +947,9 @@ def _read_once(tokenize):
 
 
 def _known_key(word, sentence):
-    """A card's "known?" answer's key in a job's memo: a kana word's answer is its sentence's (`is_known_word`)."""
-    return (word, sentence or "") if _KANA_ONLY_RE.match(word or "") else word
+    """A card's "known?" answer's key in a job's memo: every card's answer is its sentence's (`is_known_word`: a
+    kana word since Kyou-KN, a kanji one since KNOWN-AGREE — 王 in 王さん is not the 王 of 王が死んだ)."""
+    return (word, sentence or "")
 
 
 def known_test(language, settings, tokenizer=None):

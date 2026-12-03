@@ -684,7 +684,7 @@ def due(ledger, language):
     open job for these alone (`runner.run`): one read of the queue's file, one pass over the language's swaps (a
     swap a row: never many), no write. A queue that can't be read is none (the look reads it at the next job)."""
     try:
-        refs = {str(e.get("id")) for e in swap_queue.waiting(language)}
+        refs = {str(e["id"]) for e in swap_queue.waiting(language) if e.get("id") is not None}
     except swap_queue.Unreadable:
         refs = set()
     if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():

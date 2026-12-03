@@ -320,3 +320,20 @@ def test_a_start_that_fails_never_fails_the_sync(monkeypatch):
         raise OSError("surasura-cli.exe couldn't start")
     monkeypatch.setattr(kick, "kick", broken)
     assert anki_sync.read_known_signal("ja", "http://127.0.0.1:8765", ["日本語"], ["Word"], {}) is got
+
+
+def test_a_swap_asked_while_the_run_looked_gets_one_more_pass(tmp_path, monkeypatch):
+    # Why: an ask made during a pass (a *Bad card* answer, a journey ⇄: `make_card` wakes the running Connect) must not
+    # end the run that has no episode job: the wake buys one more pass, which makes it (the end check counts a waiting
+    # swap as it counts an open job).
+    seen = _looked(monkeypatch)
+    wakes = iter([False, True])         # the look's own read: no wake yet; the end check: the ask's wake
+
+    def gone_look(steps, lang):         # the pass with nothing to mine: the ask comes in meanwhile
+        swap_queue.add(lang, "気配", 9003, 903, "sync-3")
+    monkeypatch.setattr(runner, "_gone_look", gone_look)
+    monkeypatch.setattr(runner, "_woken", lambda *a: next(wakes, False))
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        summary = runner.run({}, ["ja"], steps=SwapSteps(str(tmp_path), {"line": {"ja": [1]}, "queue": {"ja": []}}),
+                             ledger=ledger, sleep=lambda s: None, looks=3)
+    assert seen == ["ja"] and summary["looks"] == 2, summary

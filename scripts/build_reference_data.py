@@ -475,9 +475,10 @@ def subkind(kind, words):
 def read_words(tagger, text, affix, compounds=None, cut=None):
     """`text` as the app reads it from these tables (analyzer.join_affixes: the affix joins, the compounds, a
     compound's own affixes, a sound word + と, the words the tagger cuts at their grammar — `cut`, (aux words, particle
-    words), none unless given —, a katakana name) — without the library's names, and never the installed tables."""
+    words), none unless given —, a katakana name) — without the library's names, never the installed tables, and with
+    kanji 一 + 杯 left apart (`ippai=False`: the tables stay as the tagger and the dictionaries make them)."""
     return join_affixes(tagger(text), affix, library=False, compounds=compounds or {}, cut_words=cut or ({}, {}),
-                        own_verbs={})
+                        own_verbs={}, ippai=False)
 
 
 def read_alone(tagger, word, affix, compounds=None, cut=None):
@@ -932,7 +933,7 @@ def _in_text_file(path):
                             if joined is None:
                                 at = _spans(words)
                                 joined = _spans(join_affixes(raw, affix, library=False, compounds=compounds,
-                                                             cut_words=({}, {}), own_verbs={}))
+                                                             cut_words=({}, {}), own_verbs={}, ippai=False))
                             a, b = at[i][0], at[j][1]
                             if not any(x0 <= a and b <= x1 or x0 < a < x1 or x0 < b < x1 for x0, x1 in joined):
                                 shape = _run_shape(words[i:j + 1])

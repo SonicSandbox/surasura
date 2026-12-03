@@ -263,7 +263,8 @@ ENSURE_AUDIO_EXAMPLE = False
 # 58: a godan verb's potential that JMdict lists as a transitive verb of its own is that verb where を is the nearest
 #     case particle before it or it stands alone (§ A potential that is a verb of its own: 顔を近づける is 近付ける, #807;
 #     app/dictionary_data.py's own_verbs(), from the reference data build, which also brings 歩きつかれる as
-#     歩き疲れる's spelling). SCHEMA_VERSION 35. 3.0.23.
+#     歩き疲れる's spelling); kanji 一 + 杯 is one word 一杯, as kana いっぱい is (§ Kanji 一杯: お腹一杯, 一杯飲む).
+#     SCHEMA_VERSION 35. 3.0.23.
 ENGINE_REVISION = 58
 
 # Load Logic Settings from settings.json
@@ -949,7 +950,7 @@ def _joined(parts, key, pos1, entry):
     return JoinedWord(surface, feature, snaps, getattr(parts[0], "white_space", ""))
 
 
-def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None, own_verbs=None):
+def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None, own_verbs=None, ippai=True):
     """`words` — one tagger call's nodes — with every prefix / suffix run that makes a dictionary word
     joined into one `JoinedWord` (§ above); every other node passes through untouched.
 
@@ -971,7 +972,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     `cut_word_tables()`, ({}, {}) joins none); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
     疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
     takes an object or stands alone (§ A potential that is a verb of its own: 顔を近づける; `own_verbs` defaults to
-    `own_verb_table()`, {} reads none so). These depend on the text alone, so the token store caches them.
+    `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
+    keeps them apart: the reference data build). These depend on the text alone, so the token store caches them.
 
     Then a name the tagger cut into pieces is made one word (app/names.py): a katakana name no dictionary
     list spells (logic.names_katakana), and — with `library`, from the library's own tables — a katakana name
@@ -1023,6 +1025,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
         own_verbs = own_verb_table()
     if own_verbs:
         words = _own_verbs(words, own_verbs)
+    if ippai and _CUP in map(_SURFACE, words):
+        words = _ippai(words)
     if LOGIC.get("names_katakana", True):
         words = names.join_katakana(words)
     if library:
@@ -2131,6 +2135,38 @@ def _own_verbs(words, table):
         if out is None:
             out = list(words)
         out[i] = ReadNode(w.surface, f._replace(lemma=entry[0], lForm=entry[1]), False, getattr(w, "white_space", ""))
+    return words if out is None else out
+
+
+# --- Kanji 一杯: one word, as kana いっぱい is ------------------------------------------------------------------- #
+# The tagger reads kana いっぱい as one word, 一杯 イッパイ ('full; a lot; a cupful'), but kanji 一杯 as the number 一 + the
+# counter 杯 ハイ: お腹一杯, 一杯飲む, 一杯の水 then count 杯 (一 is a number, never counted). So 一 + 杯 is 一杯
+# イッパイ — except after a number (十一杯 is eleven cups) and before 目 (一杯目, the first cup), where 杯 counts.
+# A compound the dictionary lists keeps its word (精一杯, 一杯機嫌: joined before this step). A line without 杯 passes
+# in C. A change here changes cached tokenization: SCHEMA_VERSION + ENGINE_REVISION.
+_CUP = "杯"
+_IPPAI = ("一杯", "イッパイ")
+
+
+def _ippai(words):
+    """join_affixes' kanji 一杯 (§ above): `words` with each 一 + 杯 that says 一杯 one word — the same list when none
+    does."""
+    out, i, n = None, 0, len(words)
+    while i < n:
+        w = words[i]
+        if (w.surface == "一" and i + 1 < n and words[i + 1].surface == _CUP and w.feature.pos2 == "数詞"
+                and words[i + 1].feature.lForm == "ハイ"
+                and not isinstance(w, JoinedWord) and not isinstance(words[i + 1], JoinedWord)
+                and not (i and words[i - 1].feature.pos2 == "数詞")             # 十一杯: eleven cups
+                and not (i + 2 < n and words[i + 2].surface[:1] == "目")):      # 一杯目: the first cup
+            if out is None:
+                out = list(words[:i])
+            out.append(_joined(words[i:i + 2], _IPPAI[0], "名詞", _IPPAI))
+            i += 2
+            continue
+        if out is not None:
+            out.append(w)
+        i += 1
     return words if out is None else out
 
 

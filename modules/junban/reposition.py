@@ -419,8 +419,8 @@ _KNOWN_MEMO = {}
 
 
 def _known_memo(language, settings):
-    """A fast re-plan job's known words (E3.1): `(_known_sets(...), {word: known?})`, read again only when one of
-    the files they come from changes (KnownWord.json — its parse held the window's thread ~200 ms at every move —
+    """A fast re-plan job's known words (E3.1): `(_known_sets(...), {(word, sentence): known?})`, read again only when
+    one of the files they come from changes (KnownWord.json — its parse held the window's thread ~200 ms at every move —
     and the three word lists), the Chinese script does, or what else they read does (review 3 R5): the token store's
     known-words key (the names, phrases and pronouns switches, the library's name tables) and the key it holds, and
     the library's names while Ignore names is on. The token store is opened once a job, for the key and, after a
@@ -572,9 +572,9 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     read with the word found by its forms (`connect.find_unbolded`); two words that could each be it, never guessed.
     `lean` (an automatic job, E3.1): no fallback for a card placed with the list and no §16 suggestion — both are the
     順 window's, for a card the user takes off the list or answers; every card's place is the same. `known_memo`
-    (`_known_memo`, a job's): the known sets as last read, and each word's "known?" answer, kept while their files
-    are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as `needs` (their
-    lemmas), so the weave makes it i+1 once they are picked (`plan`'s `weave`).
+    (`_known_memo`, a job's): the known sets as last read, and each card's "known?" answer (`_known_key`), kept while
+    their files are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as
+    `needs` (their lemmas), so the weave makes it i+1 once they are picked (`plan`'s `weave`).
 
     Returns the sentence reading it built (`_learning`'s), for the unlocking word's pass to read with (KYOU-MO-WASTE).
     """

@@ -1165,6 +1165,16 @@ class WalkFile:
         ends, base = self._ends, self._base
         return self._raw[base + (ends[no - 1] if no else 0):base + ends[no]].decode("utf-8")
 
+    def text_hash(self, no):
+        """`plan_rules.text_hash_of(self.text(no))` — the CRC-32 of the text's UTF-8 — taken from the row's own bytes
+        (the text is their decoding: never encoded again, ~2 M sentences a warm Generate at 20k)."""
+        if self._texts is not None:
+            return zlib.crc32(self._texts[no].encode("utf-8"))
+        if self._raw is None:
+            self._open()
+        ends, base = self._ends, self._base
+        return zlib.crc32(self._raw[base + (ends[no - 1] if no else 0):base + ends[no]])
+
     def counted(self):
         """(the file's total words, known words) as the walk's per-token tests count them — every token counted from
         W_KNOWN up, known W_KNOWN..W_NAMED (a one-kanji word standing as a piece: the walk adds it)."""

@@ -144,6 +144,8 @@ def test_each_package_fills_only_the_slots_it_declares(qapp):
 def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built(qapp, monkeypatch, target):
     # every band's numbers over the token store (0.7 s of a worker's Python): asked for Your setup's level line or the
     # Level row, never at the page's making while the section a link named is built
+    from app import token_index
+    monkeypatch.setattr(token_index, "_PREPARED", {"ja"})       # RED (FLAKES-1202): as test_first_run_flow left it
     asked = []
     real = settings_live.Live._read_level
 
@@ -155,7 +157,8 @@ def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built
     assert asked == [], "not at the page's making"
     if target:
         page.reveal(target)
-        assert wait_until(lambda: page._section_built(target), 20)
+        assert wait_until(lambda: page._section_built(target) and "setup_level" in page.rows, 20)
+        assert not page.built
         assert asked == [], "not while the section the link named is built"
     assert wait_until(lambda: page.built, 20)
     assert len(asked) == 1 and asked[0], asked                  # once, with a row there to show it

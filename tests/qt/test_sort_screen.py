@@ -371,6 +371,8 @@ def test_choice_1_current_keeps_the_order_titles_were_sent_in_the_first_sent_on_
     now = [r["id"] for r in sorted((r for r in writer.library.items() if r["tier"] == "now"), key=lambda r: r["ord"])]
     sent = list(first.item_ids) + list(third.item_ids)                  # (never inside the title before it)
     assert [i for i in now if i in sent] == sent, "the first sent on top, in the order sent"
+    keys = {first.key, second.key, third.key}
+    assert wait_until(lambda: not keys & {a.key for _k, a in sort_screen._rows_of(screen.groups)}, 5)  # all landed
     screen.undo()                                       # all three back: the next goes to the top
     screen.undo()
     screen.undo()

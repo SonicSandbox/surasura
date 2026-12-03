@@ -1048,7 +1048,7 @@ def test_a_listed_word_whose_kept_lines_all_changed_since_generate_waits_for_ano
         ledger, placed, monkeypatch):
     # Why: the picker gives a row of the list only the lines its Generate kept, and none from a file changed since
     # (it may no longer say them) — an empty answer, with no library search. For Swap that is "no other line yet":
-    # the swap waits, said as *No other sentence for 「X」 yet*, and is looked at again later; never a failure, never
+    # the swap waits, said as *No new card for 「X」 yet*, and is looked at again later; never a failure, never
     # a card from a line that may be gone.
     monkeypatch.setattr(sentences, "_KEPT", {})
     word, reading = BOUKEN
@@ -1072,7 +1072,7 @@ def test_a_listed_word_whose_kept_lines_all_changed_since_generate_waits_for_ano
     assert (row["state"], row["why"], row["job_id"]) == (swap.WAITS, sentences.NONE_NOW, None), "waits: no job, no card"
     entries = needs._swap_entries({"swaps": swap.status_of(ledger.conn, "ja")}, frozenset())
     assert [e.kind for e in entries] == [needs.SWAP_WAITS]
-    assert entries[0].title == "No other sentence for 「冒険」 yet."
+    assert entries[0].title == "No new card for 「冒険」 yet."
     assert [ln.text for ln in entries[0].lines] == ["「冒険」: its other sentences can't be read now: your next Generate reads them again"]
 
 

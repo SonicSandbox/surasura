@@ -491,6 +491,30 @@ def pairings(store):
     return out
 
 
+ShowVideos = namedtuple("ShowVideos", "title known items")
+#   #809: a show's title, the videos its episodes' records name, and its episodes' item ids (the ones it answers for)
+
+
+def show_videos(store, item_id):
+    """#809: `ShowVideos(title, known, items)` for item `item_id`'s show (its work) — every pairing record of its
+    episodes with a `video_path` (hato's, a *Link…*, a source folder's video beside): the folders a show's videos are
+    known to be in. Two reads through the store's indexes (`items_work`, `pairings_item`). ("", (), ()) when the store
+    has no such item."""
+    with store._reading():
+        row = store.conn.execute("SELECT w.title, i.work_id FROM items i LEFT JOIN works w ON w.id = i.work_id "
+                                 "WHERE i.id = ?", (item_id,)).fetchone()
+        if row is None or row[1] is None:
+            return ShowVideos("", (), ())
+        items, paths = [], []
+        for i, p in store.conn.execute(
+                "SELECT i.id, CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.video_path') END "
+                "FROM items i LEFT JOIN pairings p ON p.item_id = i.id WHERE i.work_id = ?", (row[1],)):
+            items.append(i)
+            if isinstance(p, str) and p and os.path.isabs(p):
+                paths.append(p)
+    return ShowVideos(row[0] or "", tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(items)))
+
+
 def pairing_of(store, item_id):
     """The item's newest pairing record (hato's, as written), or None. A source folder's origin row (`src:…`, SRC B1)
     only when the item has no other — it never shadows hato's video path, ids and episode numbers — and read without

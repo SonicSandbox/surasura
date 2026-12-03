@@ -1155,22 +1155,28 @@ def _ready(plan, names, eps, carded, kw, by_name):
     if plan is None or kw is None:
         return []
     try:
-        candidates = []
-        for e, ep in enumerate(eps):
-            f = by_name.get(names[e]) if names[e] is not None and not ep[10] & 3 else None    # watched · missing
-            if f is not None and carded.find(0, ep[8], ep[8] + ep[7]) < 0:
-                candidates.append((e, f))
-        if not candidates:
-            return []
-        undone = bytearray(len(plan.keys))
-        for wid, k in enumerate(kw):
-            if k >= 0 and not carded[wid]:
-                undone[k] = 1
+        undone = {k for k, done in zip(kw, carded) if k >= 0 and not done}     # the listed keys not on a card
+        keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
         out = []
-        for e, f in candidates:
-            line = plan.per_file[f]
-            if not any(undone[k] for table in (line["main"], line["ph"]) for k in table[0::2]):
-                out.append(e)
+        for e, ep in enumerate(eps):
+            name = names[e]
+            if name is None or ep[10] & 3:                      # a set-aside namesake · watched · missing
+                continue
+            a, n = ep[8], ep[7]
+            if n and carded.find(0, a, a + n) >= 0:             # one of its own new words not on a card
+                continue
+            f = by_name.get(name)
+            if f is None:
+                continue
+            if undone:                          # a set's isdisjoint walks the line's keys in C
+                if keys_of is not None:
+                    if not undone.isdisjoint(keys_of(f)):
+                        continue
+                else:
+                    line = plan.per_file[f]
+                    if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
+                        continue
+            out.append(e)
         return out
     except Exception:
         return []

@@ -7,14 +7,16 @@ card bit — its flag's 8 (`journey_render._ready`).
 """
 import gzip
 import json
+import os
 
 import pytest
 
 from app import journey_render as jr
-from app.plan_engine import Counts
+from app.plan_engine import COUNTS_FILE, Counts, CountsTable, read_counts
 
 # Real words (the samples' own: placed_episode.srt, night_market.srt) and a line each from those samples
 WORDS = {"ja": ["冒険", "文化祭", "準備", "授業"], "zh": ["夜市", "频道", "排队", "牛肉面"]}
+KNOWN = {"ja": "大砲", "zh": "台北"}                     # a word in the plan but not listed (known): never in the way
 LINE = {"ja": "文化祭の準備で大砲を作った", "zh": "我们去夜市排队吃牛肉面"}
 READING = {"ja": {"冒険": "ボウケン", "文化祭": "ブンカサイ", "準備": "ジュンビ", "授業": "ジュギョウ"}, "zh": {}}
 PATHS = ["Show/ep01.srt", "Show/ep02.srt", "Show/ep03.srt"]
@@ -25,9 +27,15 @@ class _NoPitch:
         return None
 
 
-def _setup(language):
+# [key, uses, …] a file: ep02's 0 is w0, met first in ep01; key 4 is the known word (not listed)
+LINES = [[0, 2, 1, 1], [2, 3, 0, 2, 4, 1], [3, 1, 4, 5]]
+
+
+def _setup(language, table_dir=None, lines=LINES):
     """Three episodes. Each word once, at its first episode: ep01 meets w0 and w1, ep02 meets w2, ep03 meets w3. The
-    plan's per-file counts: ep02 also holds w0 (first met in ep01); ep03 holds only its own w3."""
+    plan's per-file counts (`lines`): ep02 also holds w0 (first met in ep01); ep03 holds only its own w3 (and a known
+    word). `table_dir`: the counts table the Generate writes beside the plan, written there and read back (its keys
+    the listed rows only); else the plan's own tables, every key."""
     w = WORDS[language]
     first = [[w[0], w[1]], [w[2]], [w[3]]]
     rows = []
@@ -37,10 +45,22 @@ def _setup(language):
                          "Forms": word, "Reading": READING[language].get(word, ""), "Kana": "",
                          "Occurrences (Global)": 4.0, "Occurrences (File)": 2.0, "Count (High)": 1.0,
                          "Count (Low)": 0.0, "Modality": "", "Context 1": LINE[language], "Src 1": PATHS[e]})
-    keys = [[word, READING[language].get(word, "")] for word in w]
-    lines = [[0, 2, 1, 1], [2, 3, 0, 2], [3, 1]]          # [key, uses, …]: ep02's 0 is w0, met first in ep01
-    plan = Counts({}, [[p] for p in PATHS], keys, [{"main": m, "ph": (), "prog": (100, 90)} for m in lines])
+    keys = [[word, READING[language].get(word, "")] for word in w] + [[KNOWN[language], ""]]
+    if table_dir is None:
+        return rows, Counts({}, [[p] for p in PATHS], keys, [{"main": m, "ph": (), "prog": (100, 90)} for m in lines]), w
+    table = CountsTable()
+    table.start(keys, [1, 1, 1, 1, None], PATHS)          # the known word: no row, so not in the table
+    for m in lines:
+        table.add(m, [], (100, 90))
+    assert table.write(str(table_dir), "run-1")
+    plan = read_counts(os.path.join(str(table_dir), COUNTS_FILE), "run-1")
+    assert plan is not None and hasattr(plan.per_file, "keys_of")
     return rows, plan, w
+
+
+@pytest.fixture(params=["counts table", "plan's own tables"])
+def setup(request, tmp_path):
+    return lambda language, **kw: _setup(language, tmp_path if request.param == "counts table" else None, **kw)
 
 
 def _facts(watched=(), pre=None, missing=()):
@@ -56,8 +76,8 @@ def _ready(out):
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_an_episode_whose_own_words_are_on_cards_but_holds_an_earlier_episodes_word_not_done_is_not_ready(language):
-    rows, plan, w = _setup(language)
+def test_an_episode_whose_own_words_are_on_cards_but_holds_an_earlier_episodes_word_not_done_is_not_ready(language, setup):
+    rows, plan, w = setup(language)
     # ep02's own word (w2) and ep03's (w3) are on cards; w0 (ep01's, also in ep02) is not
     out = jr.build(language, rows, facts=_facts(), backlog={w[2], w[3]}, plan=plan, pitch=_NoPitch())
     eps = out.head["eps"]
@@ -68,8 +88,8 @@ def test_an_episode_whose_own_words_are_on_cards_but_holds_an_earlier_episodes_w
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_every_word_in_it_on_a_card_wherever_first_met_is_ready(language):
-    rows, plan, w = _setup(language)
+def test_every_word_in_it_on_a_card_wherever_first_met_is_ready(language, setup):
+    rows, plan, w = setup(language)
     out = jr.build(language, rows, facts=_facts(), backlog={w[0], w[2], w[3]}, plan=plan, pitch=_NoPitch())
     # ep02 now holds only words on cards (w2 its own, w0 ep01's); ep01 still has w1 to do
     assert _ready(out) == [False, True, True]
@@ -105,3 +125,14 @@ def test_with_no_plan_or_no_cards_nothing_is_ready_and_the_anki_bit_is_as_before
     out = jr.build(language, rows, facts=_facts(), backlog={w[2]}, plan=plan, pitch=_NoPitch())
     words = [x for blob in out.chunks for x in json.loads(gzip.decompress(blob))["w"]]
     assert [bool(x[6] & 8) for x in words] == [False, False, True, False]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_own_new_word_not_on_a_card_keeps_it_from_ready_even_where_its_plan_line_lacks_it(language, setup):
+    # ep03's line holds no listed word (an older plan's, or a word the plan keys another way), yet its own new word w3
+    # is on the page and not on a card: not ready
+    rows, plan, w = setup(language, lines=[[0, 2, 1, 1], [2, 3, 0, 2], []])
+    assert _ready(jr.build(language, rows, facts=_facts(), backlog={w[2]}, plan=plan, pitch=_NoPitch())) == [False] * 3
+    # …and once w3 is on a card it is
+    out = jr.build(language, rows, facts=_facts(), backlog={w[2], w[3]}, plan=plan, pitch=_NoPitch())
+    assert _ready(out) == [False, False, True]

@@ -676,6 +676,32 @@ def _due(row, count, generated=None):
     return time.time() - float(row["tried_at"]) >= RETRY_S
 
 
+def due(ledger, language):
+    """SWAP-WHEN: would a `look` turn a swap into a job now? -> True for a swap queue entry not asked yet (a green flag
+    a sync read), an ask not started (`ASKED`: the journey's ⇄, *Add now*, *Bad card*) or a waiting one whose time
+    came (`_due`, without the library's file count: a stat of every file — a file the library gained reaches the
+    picker's table only through a Generate, which `_generated_at` sees). Connect's run looks at a language with no
+    open job for these alone (`runner.run`): one read of the queue's file, one pass over the language's swaps (a
+    swap a row: never many), no write. A queue that can't be read is none (the look reads it at the next job)."""
+    try:
+        refs = {str(e["id"]) for e in swap_queue.waiting(language) if e.get("id") is not None}
+    except swap_queue.Unreadable:
+        refs = set()
+    if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+        return bool(refs)                   # nothing asked yet: only the queue's entries
+    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
+                               (language,)).fetchall()
+    if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
+        return True
+    if any(state == ASKED for _r, state, _t, _f in rows):
+        return True
+    waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
+    if not waits:
+        return False
+    generated = _generated_at()
+    return any(_due(row, None, generated) for row in waits)
+
+
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
     word = sentences.list_word(language, row["word"])

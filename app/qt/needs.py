@@ -2751,7 +2751,7 @@ class NeedsYou(QObject):
     # answer turns its own button, *Same for all* the card's
     def _deleted_answer(self, name, entry, line, why):
         from app.connect import deleted
-        lang, read_settings = self.language, self.read_settings
+        lang, read_settings, kick = self.language, self.read_settings, self.connect_calls.get("kick")
         whole = line is None or line.number is None     # Same for all (its follow-up's line has no card of its own)
         notes = list((entry.data or {}).get("notes") or ()) if whole else [line.number]
 
@@ -2759,6 +2759,11 @@ class NeedsYou(QObject):
             got = deleted.answer(lang, notes, why)
             if got["done"]:
                 service.answer(lang, [service.deleted_line_key(n) for n, _w in got["done"]])
+                if why in (deleted.BAD, deleted.LINE) and kick is not None:
+                    try:        # SWAP-WHEN: Swap's ask made now (its maker only wakes a running Connect)
+                        kick(read_settings() or {})
+                    except Exception:           # the answer stands: Connect's next start makes the card
+                        pass
             return got
 
         def done(got):

@@ -61,6 +61,7 @@ FAILED = "failed"
 # ever made of it — `status`'s `nothing`: every word it holds has a card in Anki already; its row says so
 # (`view_rows._connected`), never "cards you deleted". The strip and *Needs you* pass it by (no slot, no entry)
 NOTHING = "nothing"
+TOPPED = "top-up-press"     # a NOTHING item's `source`: a *Mine the new words* press made nothing (`level.TOP_UP_PRESS`)
 KINDS = (MINING, WAITING, ANKI, ANKI_WAIT, NO_VIDEO, NOT_TIMED, HELD, SKIPPED, BATTERY, ASKED, LINING_UP, FAILED,
          NOTHING)
 # A7N-3 (Sonic 2026-10-30): Connect's needs that are faults, nothing to decide — its own Generate failed. Red, never
@@ -172,6 +173,11 @@ def build(record, language):
         if item_id is None or item_id in items:
             continue
         items[item_id] = Item(kind=NOTHING, words=WORDS[NOTHING], tip=WORDS[NOTHING], job=None, made=0, total=0)
+    for item_id in rec.get("topped") or ():    # SWAP-WHEN: a *Mine the new words* press that made nothing — said over
+        if item_id is None or item_id in items:     # its ✓ (`view_rows`) until its next job
+            continue
+        items[item_id] = Item(kind=NOTHING, words=WORDS[NOTHING], tip=WORDS[NOTHING], job=None, made=0, total=0,
+                              source=TOPPED)
     return Feed(on=True, mining=frozenset(mining), items=items, line=rec.get("line"), state=rec.get("state"),
                 unseen=rec.get("unseen") or 0, updating=bool(rec.get("updating")),
                 miner=miner_of((record or {}).get("stamp")))

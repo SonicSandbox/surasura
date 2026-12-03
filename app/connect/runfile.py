@@ -281,7 +281,7 @@ def line_filter(export):
         return None
     try:
         return re.compile(pattern)
-    except re.error:
+    except (re.error, OverflowError, RecursionError):   # a repeat too large or nesting too deep: invalid all the same
         return None
 
 
@@ -338,7 +338,7 @@ def _through(word, pattern):
     return out
 
 
-_CLOZE =re.compile(r"\{\{(c\d+::)", re.IGNORECASE)
+_CLOZE = re.compile(r"\{\{(c\d+::)", re.IGNORECASE)
 
 
 def no_cloze(text):

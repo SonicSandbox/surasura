@@ -85,3 +85,14 @@ def test_the_mine_step_sends_the_cleaned_word_and_reads_its_outcome(tmp_path, fa
     assert entry["word"] == "ぐぐっと"
     [outcome] = done["outcomes"]
     assert (outcome["word"], outcome["outcome"]) == ("ぐぐ", "made")    # the row is read as the entry it stands for
+
+
+@pytest.mark.parametrize("pattern", [
+    "a{99999999999}",                           # a repeat count too large to compile: OverflowError, not re.error
+    "(" * 5000 + "a" + ")" * 5000,              # nesting too deep to parse: RecursionError, not re.error
+], ids=["repeat-too-large", "nesting-too-deep"])
+def test_a_pattern_python_cannot_compile_in_any_way_changes_nothing(pattern):
+    # why: the pattern is the learner's own (their Anki Miner profile); one that can't compile must leave every word as
+    # it was, never stop pick, the mine step or Swap's render with an error that isn't re.error
+    assert runfile.line_filter(_export(pattern=pattern)) is None
+    assert runfile.through_filter([_guguu()], runfile.line_filter(_export(pattern=pattern))) == [_guguu()]

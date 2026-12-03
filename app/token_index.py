@@ -156,7 +156,9 @@ from operator import itemgetter
 #    (analyzer._tsukare, ENGINE_REVISION 53): a v32 row holds 突く for もうつかれた — users rebuild once.
 # v34 the reference data's compound parts mark a part the compound's reading doesn't say (ENGINE_REVISION 57): the
 #    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
-SCHEMA_VERSION = 34
+# v35 a potential that is a verb of its own (analyzer § A potential that is a verb of its own, ENGINE_REVISION 58): a
+#    v34 row holds 近付く for 顔を近づける — users rebuild once.
+SCHEMA_VERSION = 35
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

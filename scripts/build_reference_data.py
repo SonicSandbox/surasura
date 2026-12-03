@@ -476,7 +476,35 @@ def read_words(tagger, text, affix, compounds=None, cut=None):
     """`text` as the app reads it from these tables (analyzer.join_affixes: the affix joins, the compounds, a
     compound's own affixes, a sound word + と, the words the tagger cuts at their grammar — `cut`, (aux words, particle
     words), none unless given —, a katakana name) — without the library's names, and never the installed tables."""
-    return join_affixes(tagger(text), affix, library=False, compounds=compounds or {}, cut_words=cut or ({}, {}))
+    return join_affixes(tagger(text), affix, library=False, compounds=compounds or {}, cut_words=cut or ({}, {}),
+                        own_verbs={})
+
+
+def read_alone(tagger, word, affix, compounds=None, cut=None):
+    """A list's word read alone (`read_words`) — but where the tagger gives it as one word and a later step of the
+    app's gave that word another lemma, the tagger's own word. Such a step reads the words around it (ちゃう with no verb
+    before it is the Kansai 違う), and a word read alone has none: the lists' ちゃう is mostly てしまう's ending
+    (食べちゃう), never a spelling of 違う."""
+    nodes = tagger(word)
+    words = read_words(lambda _text: nodes, word, affix, compounds, cut)
+    if len(nodes) == 1 and len(words) == 1 and words[0].feature.lemma != nodes[0].feature.lemma:
+        return nodes
+    return words
+
+
+_JMDICT = {}
+
+
+def _jmdict():
+    """(JMdict's entries, their index) — parsed once a build (each parse takes seconds; nothing writes into an entry),
+    kept for the path and the loader it was read with."""
+    import jmdict_flags
+    key = (JMDICT, jmdict_flags.load)
+    if key not in _JMDICT:
+        entries = jmdict_flags.load(JMDICT)
+        _JMDICT.clear()
+        _JMDICT[key] = (entries, jmdict_flags.index(entries))
+    return _JMDICT[key]
 
 
 # --- Numbers: which words holding one join --------------------------------------------------------------------- #
@@ -654,7 +682,7 @@ def jmdict_counts(test, clauses, headwords):
     if not os.path.isfile(JMDICT):
         print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no word holding a number checked against JMdict)")
         return {}
-    by_kanji, by_kana = index = jmdict_flags.index(jmdict_flags.load(JMDICT))
+    by_kanji, by_kana = index = _jmdict()[1]
     hiragana, out = jmdict_flags.hiragana, {}
     for word, clause in clauses.items():
         if clause != "not a count":
@@ -904,7 +932,7 @@ def _in_text_file(path):
                             if joined is None:
                                 at = _spans(words)
                                 joined = _spans(join_affixes(raw, affix, library=False, compounds=compounds,
-                                                             cut_words=({}, {})))
+                                                             cut_words=({}, {}), own_verbs={}))
                             a, b = at[i][0], at[j][1]
                             if not any(x0 <= a and b <= x1 or x0 < a < x1 or x0 < b < x1 for x0, x1 in joined):
                                 shape = _run_shape(words[i:j + 1])
@@ -976,7 +1004,7 @@ def in_text_words(tagger, headwords, affix, alone, workers=WORKERS):
     if jmdict_flags is not None and not os.path.isfile(JMDICT):
         print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no verb's stem stands in any word)")
     elif jmdict_flags is not None:
-        index = jmdict_flags.index(jmdict_flags.load(JMDICT))
+        index = _jmdict()[1]
 
     def noun(word, reading):
         return index is not None and jmdict_flags.lists_as_noun(index, word, reading)
@@ -1160,7 +1188,7 @@ def kana_non_verbs(table):
     if not os.path.isfile(JMDICT):
         print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no kana verb checked against JMdict)")
         return []
-    index = jmdict_flags.index(jmdict_flags.load(JMDICT))
+    index = _jmdict()[1]
     out = []
     for word, entry in table.items():
         if entry[2] != "V" or not _KANA_ONLY.match(word):
@@ -1229,7 +1257,7 @@ def compound_parts(table, words_of, lists):
 # reading. Only a compound spelled as its parts' lemmas in a row, with a reading, is judged (a verb's stem, 言い出す,
 # says its verb).
 UNSAID = 2                      # the part's free flag in COMPOUND_PARTS: 0 bound, 1 free, 2 not said
-_VOICED = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ"))
+_RENDAKU = dict(zip("かきくけこさしすせそたちつてとはひふへほ", "がぎぐげござじずぜぞだぢづでどばびぶべぼ"))  # not _VOICED: _unvoiced reads that name
 _HALF = dict(zip("はひふへほ", "ぱぴぷぺぽ"))
 _TURNED = dict(zip("けねめえせてれべげきひろ", "かなまあさたらばがこほら"))
 
@@ -1244,7 +1272,7 @@ def _said_ways(lemma, reading, first, last, index):
     for way in filter(None, said):
         forms = {way}
         if not first:
-            forms.update(table[way[0]] + way[1:] for table in (_VOICED, _HALF) if way[0] in table)
+            forms.update(table[way[0]] + way[1:] for table in (_RENDAKU, _HALF) if way[0] in table)
         if not last:
             forms.update([form[:-1] + _TURNED[form[-1]] for form in forms if form[-1] in _TURNED]
                          + [form[:-1] + "っ" for form in forms if len(form) > 1 and form[-1] in "つちくき"])
@@ -1277,7 +1305,7 @@ def said_parts(table):
     if not os.path.isfile(JMDICT):
         print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: every part counted as said)")
         return 0
-    index = jmdict_flags.index(jmdict_flags.load(JMDICT))
+    index = _jmdict()[1]
     held = 0
     for word, entry in table.items():
         unsaid = unsaid_parts(word, entry[1], entry[4], index)
@@ -1558,7 +1586,7 @@ def dictionary_flags(compounds, ogo_split, stems=()):
               "joins by JMdict")
         return flags, ogo, created, skipped
     created = jmdict_flags.created(JMDICT)
-    entries = jmdict_flags.load(JMDICT)
+    entries = _jmdict()[0]
     index = jmdict_flags.index(entries)
     for word in list(flags):
         # a title JMdict also lists as a word of its own (威風堂々 'majestic', 赤ずきん) is a word first: never hidden
@@ -1605,7 +1633,7 @@ def build_aliases(tagger, vocabularies, joins=None, compounds=None, cut=None):
         for word, rank in ranks.items():
             if stretched(tagger, word):
                 continue               # read as its word said longer: シリ〜ズ would become シリーズ's spelling
-            tokens = read_words(tagger, word, joins or {}, compounds, cut)
+            tokens = read_alone(tagger, word, joins or {}, compounds, cut)
             if len(tokens) != 1:
                 continue               # multi-token entries would key on a misleading lemma
             lemma = tokens[0].feature.lemma or word
@@ -1720,6 +1748,50 @@ def build_compounds(tagger, headwords, affix, lists, workers=WORKERS, in_text=No
             "gap": gap, "split": split, "in_context": in_context, "words_of": words_of, "own": own,
             "jmdict_apart": jmdict_apart, "not_verbs": not_verbs, "in_text": in_text, "added": added,
             "stems": stems, "reparted": reparted}
+
+
+# --- Potentials that are verbs of their own (app/dictionary_data.py) ------------------------------------------- #
+# analyzer § A potential that is a verb of its own: UniDic reads 近づける as 近付く's potential ("can approach") where
+# JMdict lists 近付ける, a transitive verb, and 近付く as intransitive only.
+_E_ROW = dict(zip("うくぐすつぬぶむる", "えけげせてねべめれ"))
+_E_ROW_KANA = dict(zip("ウクグスツヌブムル", "エケゲセテネベメレ"))
+
+
+def own_verb_table():
+    """{"lemma|reading" of a godan verb: [its e-row form's lemma, reading]} — every spelling and reading JMdict gives
+    a godan verb it lists as intransitive and never transitive, whose e-row form (近付く → 近付ける, チカヅク → チカヅケル)
+    JMdict lists, with that reading, as an ichidan transitive verb. The tagger reads such a form as the godan verb's
+    potential (lemma and reading the godan verb's, 下一段): the analyzer reads it as the transitive verb where it takes
+    an object or stands alone."""
+    try:
+        import jmdict_flags
+    except ImportError:
+        print("  (scripts/jmdict_flags.py is not here: no potential is read as a verb of its own)")
+        return {}
+    if not os.path.isfile(JMDICT):
+        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no potential is read as a verb of its own)")
+        return {}
+    entries, index = _jmdict()
+
+    def pos(found):
+        return {p for entry in found for sense in entry["senses"] for p in sense["pos"]}
+
+    out = {}
+    for entry in entries:
+        kinds = pos([entry])
+        if "vi" not in kinds or not any(p.startswith("v5") for p in kinds):
+            continue
+        for spelling, *_ in entry["kanji"] + entry["kana"]:
+            for reb, *_ in entry["kana"]:
+                reading = "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in reb)
+                if spelling[-1] not in _E_ROW or reading[-1] not in _E_ROW_KANA:
+                    continue
+                own, read = spelling[:-1] + _E_ROW[spelling[-1]] + "る", reading[:-1] + _E_ROW_KANA[reading[-1]] + "ル"
+                found = [e for e in jmdict_flags.lookup(index, own, read) if any(p.startswith("v1") for p in pos([e]))]
+                base = pos(jmdict_flags.lookup(index, spelling, reading))
+                if found and "vt" in pos(found) and "vi" in base and "vt" not in base:
+                    out[f"{spelling}|{reading}"] = [own, read]
+    return dict(sorted(out.items()))
 
 
 # --- Words the tagger cuts at their grammar (app/dictionary_data.py) ------------------------------------------- #
@@ -1928,7 +2000,7 @@ def cut_word_tables(tagger, joins, compounds, counters, lists, workers=WORKERS):
         print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no words cut at their grammar are joined)")
         return out
     t0 = time.time()
-    entries = jmdict_flags.load(JMDICT)
+    entries = _jmdict()[0]
     aux_c, particle_c = cut_candidates(tagger, entries, joins, compounds, lists)
     print(f"  read alone: {len(aux_c):,} as a verb + auxiliaries, {len(particle_c):,} as a word + particles "
           f"({time.time() - t0:.0f} s)")
@@ -2014,6 +2086,11 @@ def main():
     built.update(cut_words=cut)
     cut_tables = (cut["aux"], cut["particles"])
 
+    print("\nPotentials JMdict lists as verbs of their own...")
+    own_verbs = own_verb_table()
+    print(f"  {len(own_verbs):,} (" + ", ".join(f"{k.split('|')[0]} → {v[0]}" for k, v in list(own_verbs.items())[:5])
+          + " …)")
+
     print("\nBuilding alias map (tokenizing reference vocabulary)...")
     aliases = build_aliases(tagger, spoken + [written], joins, compounds, cut_tables)
     print(f"  {len(aliases):,} aliases")
@@ -2039,7 +2116,7 @@ def main():
                 dropped["veto"] += 1
                 continue
 
-        tokens = read_words(tagger, word, joins, compounds, cut_tables)
+        tokens = read_alone(tagger, word, joins, compounds, cut_tables)
         if len(tokens) != 1:
             dropped["multi"] += 1
             continue
@@ -2083,7 +2160,7 @@ def main():
             counters_b64=b64["counters"],
         ))
     print(f"\nWrote {OUTPUT} ({os.path.getsize(OUTPUT)/1024:,.0f} KB)")
-    write_dictionary_data(built["flags"], built["ogo"], built["created"], cut)
+    write_dictionary_data(built["flags"], built["ogo"], built["created"], cut, own_verbs)
     built.update(affix=affix, aliases=aliases, spoken_rank=spoken_rank, headwords=headwords,
                  seconds=time.time() - t_start, sizes={k: len(v) for k, v in b64.items()})
     write_report(built, COMPOUND_REPORT)
@@ -2158,17 +2235,18 @@ def compact_parts(table):
     return {"parts": unique, "of": of}
 
 
-def write_dictionary_data(flags, ogo, created, cut=None):
+def write_dictionary_data(flags, ogo, created, cut=None, own_verbs=None):
     sources = "JMnedict" + (f" and JMdict (JMdict created {created})" if created else "")
     aux, particles = (cut or {}).get("aux", {}), (cut or {}).get("particles", {})
+    own_verbs = own_verbs or {}
     with open(DICTIONARY_OUTPUT, "w", encoding="utf-8") as f:
         f.write(DICTIONARY_TEMPLATE.format(
             revision=date.today().isoformat(), created=created or "", sources=sources, n_flags=len(flags),
             n_titles=sum(1 for b in flags.values() if b & FLAG_TITLE == FLAG_TITLE),
             n_unlisted=sum(1 for b in flags.values() if b & FLAG_UNLISTED),
             n_stems=sum(1 for b in flags.values() if b & FLAG_STEMS), n_ogo=len(ogo), n_aux=len(aux),
-            n_particles=len(particles), flags_b64=blob(flags), ogo_b64=blob(ogo), aux_b64=blob(aux),
-            particles_b64=blob(particles)))
+            n_particles=len(particles), n_own=len(own_verbs), flags_b64=blob(flags), ogo_b64=blob(ogo),
+            aux_b64=blob(aux), particles_b64=blob(particles), own_b64=blob(own_verbs)))
     print(f"Wrote {DICTIONARY_OUTPUT} ({os.path.getsize(DICTIONARY_OUTPUT)/1024:,.0f} KB)")
 
 
@@ -2517,6 +2595,9 @@ Revision: {revision}
                   (いつも = いつ + も, ちなみに = 因み + に, でも = で + も) -> [lemma, reading, word class, the first word as
                   read, 1 when it is particles that open a clause, the longer spellings that hold it]: one word
                   where it stands, unless a longer spelling holds it there (かどうか).
+  OWN_VERBS       {n_own:,} potentials the tagger reads (近づける as 近付く's "can approach") that JMdict lists as a
+                  transitive verb of their own -> "lemma|reading" as read: [the verb's lemma, reading]: that verb
+                  where を is the nearest case particle before it, or where it stands alone.
 
 Derived from {sources}, dictionaries of the JMdict/EDICT project, property of the Electronic
 Dictionary Research and Development Group (EDRDG), used in conformance with the Group's licence: Creative
@@ -2552,10 +2633,15 @@ _PARTICLE_WORDS_B64 = (
     "{particles_b64}"
 )
 
+_OWN_VERBS_B64 = (
+    "{own_b64}"
+)
+
 _flags = None
 _ogo = None
 _aux = None
 _particles = None
+_own = None
 
 
 def _decode(b64):
@@ -2610,6 +2696,18 @@ def particle_words():
         except Exception:
             _particles = {{}}
     return _particles
+
+
+def own_verbs():
+    """A godan verb's "lemma|reading" -> [the transitive verb's lemma, reading]: the verb of its own JMdict lists
+    for the godan verb's potential (analyzer § A potential that is a verb of its own). Empty when unreadable."""
+    global _own
+    if _own is None:
+        try:
+            _own = _decode(_OWN_VERBS_B64)
+        except Exception:
+            _own = {{}}
+    return _own
 '''
 
 

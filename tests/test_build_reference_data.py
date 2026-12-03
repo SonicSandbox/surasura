@@ -229,6 +229,7 @@ def test_a_word_the_lists_read_as_no_count_goes_apart_where_jmdict_reads_it_as_a
     assert set(brd.jmdict_counts(test, clauses, headwords)) == {"三位", "七節", "一期"}
     # unmarked, 二十歳's はたち would be one reading among counts: apart too
     entries[2] = _entry([("二十歳", ())], [("はたち", (), ()), ("にじゅっさい", (), ("二十歳",))], [((), "20 years old")])
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)       # a build reads JMdict once: this one reads it again
     assert set(brd.jmdict_counts(test, clauses, headwords)) == {"三位", "七節", "一期", "二十歳"}
     # without JMdict's file nothing is checked: every word the lists read as no count joins
     monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "missing.gz"))
@@ -365,6 +366,7 @@ def test_a_kana_verb_compound_jmdict_knows_only_as_another_word_is_no_compound(b
     assert brd.kana_non_verbs(table) == ["きおく"]
     # a verb's class in any sense is enough: a kana word JMdict lists as a noun and as a verb stays
     entries[0] = _entry([("記憶", ())], [("きおく", (), ())], [((), "memory")], ("n", "v5k"))
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)
     assert brd.kana_non_verbs(table) == []
     # without JMdict's file nothing is checked
     monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "missing.gz"))
@@ -737,3 +739,89 @@ def test_the_dictionary_tables_are_the_same_object_on_every_call():
     assert dictionary_data.compound_flags().get("もののけ姫") == 3
     # a katakana compound JMdict doesn't list is marked 4 (never the switch's 1); one it lists (フジテレビ) isn't
     assert dictionary_data.compound_flags().get("ビルデ") == 4 and "フジテレビ" not in dictionary_data.compound_flags()
+
+
+# --- Voiced counts, words read alone, JMdict read once, potentials that are verbs of their own -------------------- #
+
+def test_a_counts_voiced_reading_is_compared_unvoiced_and_the_rendaku_table_keeps_its_own_name(brd):
+    # 一杯 イッパイ, 三杯 サンバイ and 二杯 ニハイ are one counter's counts once the voicing is off. A second table named
+    # _VOICED (the said parts' rendaku, hiragana) once took the name _unvoiced reads: nothing was unvoiced, and 22
+    # words holding a number were judged no count by the next build (一杯, 八つ, 三寸).
+    assert brd._unvoiced("イッパイ") == "イッハイ" and brd._unvoiced("サンバイ") == "サンハイ"
+    assert brd._unvoiced("ニハイ") == "ニハイ"
+    assert brd._RENDAKU["か"] == "が" and brd._HALF["は"] == "ぱ"
+
+
+def test_a_count_whose_reading_is_voiced_is_still_a_count(brd, tagger):
+    # 一杯 (イッパイ) is 杯's count as 二杯 (ニハイ) and 三杯 (サンバイ) are, its 一 said as in 一冊 (イッサツ): counts stay
+    # apart, whatever the voicing.
+    readings = {"一杯": {"イッパイ"}, "二杯": {"ニハイ"}, "三杯": {"サンバイ"}, "四杯": {"ヨンハイ"},
+                "一冊": {"イッサツ"}, "二冊": {"ニサツ"}}
+    numerals = {w: _words(brd, tagger, w) for w in readings if brd.compound_shape(_words(brd, tagger, w), w) == "Q"}
+    assert set(numerals) == set(readings)
+    counters, _named = brd.counters_of(numerals)
+    assert brd.NumeralTest(numerals, readings, counters).clause("一杯") == "count"
+
+
+def test_a_list_word_read_alone_keeps_the_taggers_word_where_a_later_step_reads_the_words_around_it(brd, tagger):
+    # The Kansai step reads ちゃう with no verb before it as 違う — right in a line (そうちゃう？), never for a list's
+    # word read alone: the lists' ちゃう is mostly てしまう's ending (食べちゃう). A step that reads inside the word
+    # stands: 歩きつかれる is 歩き + 疲れる's word (the tagger cuts it in three).
+    assert brd.read_words(tagger, "ちゃう", {})[0].feature.lemma == "違う"
+    assert [w.feature.lemma for w in brd.read_alone(tagger, "ちゃう", {})] == ["ちゃう"]
+    assert [w.feature.lemma for w in brd.read_alone(tagger, "歩きつかれる", {})] == ["歩き疲れる"]
+    assert [w.feature.lemma for w in brd.read_alone(tagger, "近づく", {})] == ["近付く"]
+    # ちゃう ranked far better than ちがう never becomes 違う's common spelling
+    assert brd.build_aliases(tagger, [{"ちゃう": 1, "ちがう": 50}]) == {"違う": "ちがう"}
+
+
+def test_jmdict_is_read_once_a_build_and_again_for_another_file_or_loader(brd, tmp_path, monkeypatch):
+    # Six steps read JMdict (each parse takes seconds); they share one parse. A test's own loader or file reads its own.
+    entries = [_entry([("修業", ())], [("しゅぎょう", (), ())], [((), "training")])]
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)
+    import jmdict_flags
+    calls = []
+    monkeypatch.setattr(jmdict_flags, "load", lambda path: calls.append(path) or entries)
+    first = brd._jmdict()
+    assert brd._jmdict() is first and len(calls) == 1
+    assert first[0] is entries and first[1][0]["修業"] == entries
+    monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "other.gz"))
+    assert brd._jmdict()[0] is entries and len(calls) == 2
+
+
+def test_a_potential_is_a_verb_of_its_own_only_where_jmdict_lists_it_transitive_and_the_base_intransitive(
+        brd, tmp_path, monkeypatch):
+    # 近づく 'approach' is intransitive only; 近づける 'bring near' is a transitive ichidan verb of its own: the tagger's
+    # 近付く-potential is that verb (keyed by every spelling and reading of the godan verb). 開く takes an object too
+    # (開ける is no other verb), and 行ける is intransitive ('can go'): neither. (Abridged from JMdict, by the EDRDG,
+    # CC BY-SA 4.0.)
+    entries = [_entry([("近付く", ()), ("近づく", ())], [("ちかづく", (), ())], [((), "to approach")], ("v5k", "vi")),
+               _entry([("近付ける", ()), ("近づける", ())], [("ちかづける", (), ())], [((), "to bring near")],
+                      ("v1", "vt")),
+               _entry([("開く", ())], [("あく", (), ())], [((), "to open")], ("v5k", "vi", "vt")),
+               _entry([("開ける", ())], [("あける", (), ())], [((), "to open")], ("v1", "vt")),
+               _entry([("行く", ())], [("いく", (), ())], [((), "to go")], ("v5k-s", "vi")),
+               _entry([("行ける", ())], [("いける", (), ())], [((), "to be able to go")], ("v1", "vi"))]
+    _jmdict_of(brd, entries, tmp_path, monkeypatch)
+    assert brd.own_verb_table() == {"ちかづく|チカヅク": ["ちかづける", "チカヅケル"],
+                                    "近づく|チカヅク": ["近づける", "チカヅケル"],
+                                    "近付く|チカヅク": ["近付ける", "チカヅケル"]}
+    monkeypatch.setattr(brd, "JMDICT", str(tmp_path / "missing.gz"))
+    assert brd.own_verb_table() == {}
+    # the table goes into app/dictionary_data.py and reads back
+    out = tmp_path / "dictionary_data.py"
+    monkeypatch.setattr(brd, "DICTIONARY_OUTPUT", str(out))
+    brd.write_dictionary_data({}, {}, "2026-09-28", None, {"近付く|チカヅク": ["近付ける", "チカヅケル"]})
+    spec = importlib.util.spec_from_file_location("written_dictionary_data_own", str(out))
+    written = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(written)
+    assert written.own_verbs() == {"近付く|チカヅク": ["近付ける", "チカヅケル"]}
+    assert written.aux_words() == {} and "OWN_VERBS       1 potentials" in written.__doc__
+
+
+def test_the_shipped_tables_read_a_potential_as_its_own_verb_and_keep_the_counts_apart():
+    assert dictionary_data.own_verbs()["近付く|チカヅク"] == ["近付ける", "チカヅケル"]
+    assert dictionary_data.own_verbs()["休む|ヤスム"] == ["休める", "ヤスメル"]
+    joins = reference_data.compound_joins()
+    assert not {"一杯", "八つ", "一俵", "数月"} & set(joins)          # counts, and a word and a count: apart
+    assert reference_data.aliases().get("違う") == "ちがう"

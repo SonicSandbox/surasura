@@ -60,6 +60,7 @@ import unicodedata
 from app import analyzer
 from app.connect import sentences
 from app.cues import seconds
+from app.unicode_ranges import KANA_LETTERS
 
 MODES = ("list", "unknown", "i1")
 SIDE = 2                # line_expansion: at most this many lines each side
@@ -471,11 +472,32 @@ def card_front(token):
     occurrence writes it (orthBase) — by its lemma where that form is another word's (`_by_lemma`: 行ける → 行く);
     anything else exactly as written (伯父さん, not おじさん; クソ, not くそ) — as the tagger reads it (`analyzer.tagger_text`:
     ﾗｲﾌﾞﾊｳｽ is ライブハウス), for Anki Miner asks its dictionary for the front as named (laptop round 5: a half-width
-    name found its line and no definition); the file's own spelling goes as `surface`."""
+    name found its line and no definition); the file's own spelling goes as `surface`. A word drawn out with a wave dash
+    no dictionary lists so goes without it (`_unstretched`: ぐぐ～っと is ぐぐっと)."""
     node = token.node
     if node is not None and node.feature.pos1 in CONJUGATED:
         return token.lemma if _by_lemma(token) else node.feature.orthBase or token.orth
-    return analyzer.tagger_text(token.written)[0]
+    return analyzer.tagger_text(_unstretched(token.written) or token.written)[0]
+
+
+# A wave dash between kana draws a word out (ぐぐ～っと, バイバ～イ), and the tagger reads it as ー. Where the tagger reads
+# the stretched spelling as no one word, no dictionary lists it either: the card asks for the word without the dash
+# (ぐぐっと, バイバイ). A stretched spelling the tagger reads as one word is a dictionary's (うーん, おーい, ずーっと: うん
+# and おい are other words) and stays; a dash between digits is a range (1～2) and stays. (#817)
+_WAVE_DASH = re.compile(f"(?<=[{KANA_LETTERS}ー])[～〜]+(?=[{KANA_LETTERS}ー])")
+_TAGGER = []            # made the first time a front holds such a dash
+
+
+def _unstretched(written):
+    """`written` without the wave dashes between its kana where the tagger reads it as no one word (§ above), else
+    None."""
+    if not written or not _WAVE_DASH.search(written):
+        return None
+    if not _TAGGER:
+        _TAGGER.append(analyzer.Tagger())
+    if len(_TAGGER[0](analyzer.tagger_text(written)[0])) == 1:
+        return None
+    return _WAVE_DASH.sub("", written)
 
 
 # The everyday reading of a front UniDic reads otherwise: 日本 is ニッポン in UniDic, にほん as people say it (and as

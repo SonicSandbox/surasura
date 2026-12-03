@@ -4,10 +4,12 @@ moves ruled 2026-11-20 — WL-36, WL-46, WL-46b).
 The learner answers a card on their phone with one of three moves, each *suspend, plus why*:
 
     ✓ Known   Suspend + Mark (or the signal they chose: *Count as known in Anki*, `known_from_anki`; WL-12)
-    ⇄ Swap    Suspend + Green flag (flag:3)    a better sentence, please: the word stays one to learn
+    ⇄ Swap    Green flag (flag:3), suspended or not    a better sentence, please: the word stays one to learn
     ✕ Ignore  Suspend + Red flag (flag:1)      not a word to learn
 
-(Swap's and Ignore's flags are the learner's pick since Mado-LT, Settings' move cards: `move_flags`.)
+(Swap's and Ignore's flags are the learner's pick since Mado-LT, Settings' move cards: `move_flags`. **Green alone**
+since SWAP-GREEN, 3.0.23 — Sonic 2026-12-02: a green flag on its own is Swap, and the card stays in reviews while it
+waits; Suspend + Green still is. A red flag alone is no move: it only keeps its word out of the known words.)
 
 A plain suspend means nothing; red and green never count as known, and win over every other state.
 
@@ -27,8 +29,14 @@ word (`known_signal._words_of`, the word only), and:
   is cleared, so the word is known and off the Ignore list.
 - **A card's newest move wins** (red, later green: off the Ignore list, a swap queued). The list's own state machine
   does it (`word_marks`: the last mark wins).
-- A swap card **taken back** (still in Anki, no longer Suspended + Green) before Swap made its card: its entry dropped.
-  A deleted card keeps its entry (the learner still wants the word).
+- A swap card **taken back** (still in Anki, its Swap flag off) before Swap made its card: its entry dropped. A
+  deleted card keeps its entry (the learner still wants the word).
+- **Only Swap flags put on after the update count** (SWAP-GREEN b): the first read with green alone, per Anki
+  profile, and again whenever the Swap flag changes, reads the cards already carrying the flag **unsuspended** as an
+  offer, never a swap (Suspend + Green ones were the move before too: read as always). The offer is *Needs you*'s
+  one-time question (`accept_offer`: forgotten from `seen`, so the next read swaps those still flagged, its toast
+  and Undo; `decline_offer`: never offered again), as Known's one-time offer is (`known_signal` § *The one-time
+  offer*).
 
 **Undo per sync** (`undo`): each read that moved something is one *sync* in the record (its id, the Known words, the
 list changes with each word's state before): Undo puts each word back **while it is still as that sync left it**
@@ -59,8 +67,10 @@ MOVES = (IGNORE, SWAP)
 # Mado-LT (3.0.18): each move's flag is the learner's pick on Settings' move cards — Anki's flag numbers 1 … 7; red
 # and green by default (WL-46 / 46b). Read only through `move_flags`.
 FLAG_KEYS = {IGNORE: "loop_ignore_flag", SWAP: "loop_swap_flag"}
-FLAG_DEFAULTS = {IGNORE: 1, SWAP: 3}    # Suspend + Red · Suspend + Green
+FLAG_DEFAULTS = {IGNORE: 1, SWAP: 3}    # Suspend + Red · Green (suspended or not)
 KEEP_SYNCS = 30             # the newest syncs kept for Undo
+HELD = "held"               # green alone's first read (b): the Swap cards already suspended, the move before it
+PENDING, ACCEPTED, DECLINED = "pending", "accepted", "declined"     # the one-time offer's states (b)
 
 
 def _flag(value):
@@ -89,8 +99,10 @@ def move_flags(settings):
 
 
 def move_search(move, settings):
-    """The search terms of a card carrying `move`: suspended, with its flag."""
-    return f"is:suspended flag:{move_flags(settings)[move]}"
+    """The search terms of a card carrying `move`: Ignore's flag on a suspended card; Swap's flag on any card
+    (SWAP-GREEN a)."""
+    flag = move_flags(settings)[move]
+    return f"flag:{flag}" if move == SWAP else f"is:suspended flag:{flag}"
 
 
 class Unreadable(RuntimeError):
@@ -184,12 +196,25 @@ def read(language, url, decks, fields, settings, known=None):
             return out
         try:
             profile = str(anki_connect.invoke("getActiveProfile", url) or "")
+            flag = move_flags(settings)[SWAP]
+            first = (state.get("green") or {}).get(profile) != flag     # green alone's first read (b): this profile,
+            if first:                                                   # this flag — the move's cards before it,
+                queries[HELD] = f"{queries[SWAP]} is:suspended"         # in the same request
             found = _found(url, queries)
+            held = found.pop(HELD, None)
             seen_all = state.setdefault("seen", {})
             seen = {m: _ints((seen_all.get(profile) or {}).get(m)) for m in MOVES}
             new = {m: sorted(found[m] - seen[m]) for m in MOVES}
+            offered = []
+            if held is not None:            # flagged before the update, unsuspended: asked once, never swapped (b)
+                declined = _ints(state.get("declined"))
+                offered = [c for c in new[SWAP] if c not in held and c not in declined]
+                new[SWAP] = [c for c in new[SWAP] if c in held]
             move_of = {c: m for m in MOVES for c in new[m]}
-            words = known_signal._words_of(url, new[IGNORE] + new[SWAP], fields, language) if move_of else []
+            words = known_signal._words_of(url, new[IGNORE] + new[SWAP] + offered, fields, language) \
+                if move_of or offered else []
+            offer_words = [t for t in words if t[1] not in move_of]
+            words = [t for t in words if t[1] in move_of]
             back = _taken_back(language, url, seen[SWAP] - found[SWAP],     # every Anki read before any write
                                move_flags(settings)[SWAP])
         except anki_connect.AnkiError as e:     # Anki closed or busy mid-read: the Known words stand, the rest waits
@@ -248,8 +273,13 @@ def read(language, url, decks, fields, settings, known=None):
             out["loop"] = payoff
         now_seen = {m: sorted(found[m]) for m in MOVES}
         if out.get("loop_error"):                           # a swap not queued stays new for the next read
-            now_seen[SWAP] = sorted(set(now_seen[SWAP]) - (set(found[SWAP]) - seen[SWAP] - set(new[SWAP])))
-        if moved or words or seen_all.get(profile) != now_seen:
+            now_seen[SWAP] = sorted(set(now_seen[SWAP]) - (set(found[SWAP]) - seen[SWAP] - set(new[SWAP])
+                                                           - set(offered)))
+        if held is not None:
+            state.setdefault("green", {})[profile] = flag
+            if offer_words:
+                _offer(state, profile, flag, offer_words)
+        if moved or words or held is not None or seen_all.get(profile) != now_seen:
             seen_all[profile] = now_seen
             state["read"] = _now()
             _save(language, state)          # nothing new, nothing written (charter S19)
@@ -258,10 +288,11 @@ def read(language, url, decks, fields, settings, known=None):
 
 def _taken_back(language, url, gone, flag=FLAG_DEFAULTS[SWAP]):
     """The waiting swap cards gone from the search that the learner took back -> their ids: still in Anki and no longer
-    suspended with Swap's flag `flag` (cardsInfo's `queue` -1 and `flags`; green, 3, by default). A deleted card
-    (cardsInfo has nothing for it), or one that only left the search (a leech, Surasura's own tag, another deck) while
-    still suspended with that flag, keeps its entry; a card whose answer lacks either field too. (Mado-LT: Swap's flag
-    changed in Settings, a card waiting with the old one reads as taken back — PROVISIONAL, the register's For Sonic.)"""
+    carrying Swap's flag `flag` (cardsInfo's `flags`; green, 3, by default — suspended or not since SWAP-GREEN d). A
+    deleted card (cardsInfo has nothing for it), or one that only left the search (a leech, Surasura's own tag, another
+    deck) while still carrying that flag, keeps its entry; a card whose answer lacks the field too. (Mado-LT: Swap's
+    flag changed in Settings, a card waiting with the old one reads as taken back — PROVISIONAL, the register's For
+    Sonic.)"""
     if not gone:
         return set()
     try:
@@ -275,11 +306,69 @@ def _taken_back(language, url, gone, flag=FLAG_DEFAULTS[SWAP]):
     from app import anki_connect
     back = set()
     for c in known_signal._chunked(anki_connect.cards_info, url, ask):
-        if not isinstance(c, dict) or c.get("cardId") is None or "queue" not in c or "flags" not in c:
+        if not isinstance(c, dict) or c.get("cardId") is None or "flags" not in c:
             continue
-        if not (c.get("queue") == -1 and c.get("flags") == flag):
+        if c.get("flags") != flag:
             back.add(c["cardId"])
     return back
+
+
+# --- the one-time offer (SWAP-GREEN b): cards already carrying the Swap flag, unsuspended, at its first read ------ #
+def _offer(state, profile, flag, found):
+    """The cards found at a first read kept as the offer (pending); a pending offer of this profile keeps its cards."""
+    old = state.get("offer") or {}
+    kept = [c for c in old.get("cards") or () if old.get("state") == PENDING and old.get("profile") == profile]
+    have = {c["card"] for c in kept}
+    state["offer"] = {"state": PENDING, "profile": profile, "flag": flag, "at": _now(),
+                      "cards": kept + [{"word": w, "card": c, "note": n} for w, c, n in found if c not in have]}
+
+
+def offer(language):
+    """The one-time offer still to answer -> {"cards": n, "flag": its flag, "ids": [card ids]}, or None (none, an
+    answered or empty one, a record that can't be read). Read-only."""
+    try:
+        state = load(language)
+    except Unreadable:
+        return None
+    got = state.get("offer") or {}
+    cards = [c for c in got.get("cards") or () if isinstance(c, dict)]
+    if got.get("state") != PENDING or not cards:
+        return None
+    return {"cards": len(cards), "flag": got.get("flag"), "ids": sorted(str(c.get("card")) for c in cards)}
+
+
+def accept_offer(language):
+    """*Swap them*: the offer's cards forgotten from `seen`, so the next read (the sync the window asks at once) swaps
+    each one still carrying the flag through the one read path (its toast, its Undo); a card read as a move since
+    stays read -> how many cards were asked for (0: nothing pending)."""
+    with known_signal._held(language, f"{VERB} (swap them)"):
+        state = load(language)
+        got = state.get("offer") or {}
+        if got.get("state") != PENDING:
+            return 0
+        cards = _ints(c.get("card") for c in got.get("cards") or () if isinstance(c, dict))
+        read = _ints((state.get("cards") or {}).keys())
+        mine = (state.get("seen") or {}).get(got.get("profile"))
+        if isinstance(mine, dict):
+            mine[SWAP] = sorted(_ints(mine.get(SWAP)) - (cards - read))
+        got.update(state=ACCEPTED, answered=_now())
+        state["offer"] = got
+        _save(language, state)
+        return len(cards)
+
+
+def decline_offer(language):
+    """*Leave them*: the offer answered; its cards are never offered again (a changed flag included)."""
+    with known_signal._held(language, f"{VERB} (leave them)"):
+        state = load(language)
+        got = state.get("offer") or {}
+        if got.get("state") != PENDING:
+            return
+        got.update(state=DECLINED, answered=_now())
+        state["offer"] = got
+        state["declined"] = sorted(_ints(state.get("declined")) |
+                                   _ints(c.get("card") for c in got.get("cards") or () if isinstance(c, dict)))
+        _save(language, state)
 
 
 def syncs(language):

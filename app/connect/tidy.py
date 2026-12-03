@@ -372,7 +372,7 @@ def _back_by_you(ledger):
 
 def asked_for(ledger, language, note_ids, why=None):
     """The notes of `note_ids` you asked for -> frozenset: a card you asked for is never Tidy's, studied or not, past
-    the cap or not (`why_kept`'s ASKED). A swap's new card is one (your ⇄ — Suspend + Green flag — asked for it, as it
+    the cap or not (`why_kept`'s ASKED). A swap's new card is one (your ⇄ — a Green flag — asked for it, as it
     is never held by the cap: OPEN 56 f / g, PROVISIONAL), read from Swap's own record (`swap.new_cards`), but not in
     the swap's own Undo (`why` "swap"), which takes back the card it made. Journey v3 D3's *Add now* is one too: it
     asks through Swap's maker (`door_routes.card_route`), so its card is in the same record."""
@@ -1246,15 +1246,15 @@ def _move_kinds(settings):
 
 
 def flag_of(info, cards, moves):
-    """The flag a note's cards carry (its lowest card with one) and what it means -> (flag, FLAG_*), or None: a
-    suspended card with a move's flag is that move (`moves`, `_move_kinds`: the loop reads only suspended ones);
-    purple with Junban's set-aside tag is *later*; any other is the learner's own."""
+    """The flag a note's cards carry (its lowest card with one) and what it means -> (flag, FLAG_*), or None: a card
+    with a move's flag is that move as the loop reads it (`moves`, `_move_kinds`: Ignore's on a suspended card, Swap's
+    on any — SWAP-GREEN a); purple with Junban's set-aside tag is *later*; any other is the learner's own."""
     for c in sorted(int(x) for x in info.get("cards") or ()):
         card = cards.get(c) or {}
         flag = int(card.get("flags") or 0)
         if not flag:
             continue
-        if int(card.get("queue") or 0) == -1 and flag in moves:
+        if flag in moves and (moves[flag] == FLAG_SWAP or int(card.get("queue") or 0) == -1):
             return flag, moves[flag]
         if flag == LATER_FLAG and any(str(t).lower().endswith(LATER_LEAF) for t in info.get("tags") or ()):
             return flag, FLAG_LATER

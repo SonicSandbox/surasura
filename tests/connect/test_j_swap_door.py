@@ -395,17 +395,20 @@ def test_a_loop_swap_undone_hands_the_card_it_would_put_back_to_the_journey_swap
     assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (2, 0)
 
 
-def test_a_loop_swap_made_never_suspends_its_old_card(ledger):
-    # the loop's Suspend + Green already took it out; one the learner put back in reviews before it was made stays there
+def test_a_loop_swap_made_as_a_new_card_takes_its_old_card_out_of_reviews_and_leaves_its_flag(ledger):
+    # SWAP-GREEN c (Sonic 2026-12-02; was: never suspended): a green flag alone leaves the old card in reviews while it
+    # waits — once its new card is made, one out, one in, as the journey's ⇄; the flag is the learner's
     lang, word = "ja", CASES["ja"][0]
     _library(lang)
     got = swap.make_card(lang, word, old_note=900, old_card=9000, ledger=ledger, wake=False)
     swap._set(ledger, got["id"], state=swap.MADE, new_note=950)
     anki = JourneyAnki()
-    anki.add(900, "Japanese", word, 1, cards=[{"reps": 3, "type": 2, "queue": 2}])
+    anki.add(900, "Japanese", word, 1, cards=[{"reps": 3, "type": 2, "queue": 2, "flags": 3}])
     swap._tag_waiting(ledger, lang, anki)
-    assert swap.SWAP_TAG in anki.notes_[900]["tags"] and anki.cards_[9000]["queue"] == 2
-    assert not [e for e in anki.log if e[0] == "suspend"]
+    assert swap.SWAP_TAG in anki.notes_[900]["tags"]
+    assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (-1, 3)
+    assert [e for e in anki.log if e[0] == "suspend"] == [("suspend", (9000,))]
+    assert _row(ledger, got["id"])["took"] == "[9000]"
 
 
 def test_a_line_id_too_long_to_be_a_line_or_a_padded_word_is_answered_in_words(ledger):

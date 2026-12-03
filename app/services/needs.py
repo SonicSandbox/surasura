@@ -51,6 +51,10 @@ Tk-free, pandas-free (the import guard); nothing here reads or writes the store.
   offer, never marked by themselves (`connect/known_signal.py`); this is where 3.0 asks it — *You'd already suspended
   and marked 40 cards in Anki: mark their words known?* · *Mark them known* (`known_signal.accept_offer`) · *Leave them*
   (`decline_offer`). Read with Connect's record (`known_offer`, read-only); answered, it is gone.
+- **The cards already green** (SWAP-GREEN b, PROVISIONAL words): the cards carrying the Swap flag, unsuspended, when a
+  flag alone came to mean Swap (`connect/review_loop.py`'s first read) — *12 cards already had a green flag: swap them
+  too?* · *Swap them* (`review_loop.accept_offer`, then a sync) · *Leave them* (`decline_offer`). Read with Connect's
+  record (`green_offer`, read-only); answered, it is gone.
 - **the shows behind the backlog** (Michi-C, A7B-1…A7B-3 PROVISIONAL; Sonic 2026-10-29 "Genius"): ONE card while a
   show 順's deck's new cards came from is on this PC and waits in New arrivals (`backlog_offer`: `modules/junban/
   backlog_shows`' last offer, read-only) — *Your 2,300 new cards come from 14 shows; 12 are on this PC. Add the 3
@@ -125,6 +129,7 @@ FIRST_CARDS = "first-cards"         # D1: setup's first scan took shows in; thei
 # unanswered, so nothing mines by itself (`inbox.first_run_waits`), and its line stays, only *Make cards* on it
 FIRST_CARDS_NOT_NOW = "first-cards:not-now"
 KNOWN_OFFER = "known-offer"         # #43: Known from Anki's first read, asked once (B3-1 A)
+GREEN_OFFER = "green-offer"         # SWAP-GREEN b: cards already green when green alone meant Swap, asked once
 # A3W-6 (Sonic, 2026-10-24 night): Connect's episodes wait on Anki for you (closed, a permission prompt, another
 # profile or none: `runner.anki_needs_you`) — one line, read from Connect's record, gone by itself once Anki opens
 ANKI_WAIT = "anki-wait"
@@ -161,7 +166,7 @@ LIBRARY_MIN = 20                # gone files (of two shows or more) before the l
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -316,6 +321,10 @@ STRINGS = {
     "known_title_one": "You'd already {states} a card in Anki: mark its word known?",
     "known_say": "Count as known in Anki (Settings › Known words) found them there when it first looked, so it asks "
                  "once. Every card you {states} from now on counts by itself.",
+    # SWAP-GREEN b (PROVISIONAL): the cards already carrying the Swap flag when a flag alone came to mean Swap
+    "green_title": "{n} cards already had a {colour} flag: swap them too?",
+    "green_title_one": "A card already had a {colour} flag: swap it too?",
+    "green_say": "A {colour} flag alone now means Swap. These had it before, so Surasura asks once.",
     # Michi-C (A7B-1…A7B-3 PROVISIONAL): the shows behind the backlog
     "behind_cards": "Your {n:,} new cards", "behind_cards_one": "Your new card",
     "behind_cards_some": "{n:,} of your new cards",
@@ -375,8 +384,10 @@ STRINGS = {
                          "damaged, so every card stays in Anki. It tries again next time."),
     # Kantan-SL (PROVISIONAL): Swap, said
     "swapped_title": "A new card for 「{word}」 from another sentence.",
-    "swapped_say": ("You flagged its old card green: the old card stays suspended in Anki, tagged surasura::swapped. "
-                    "Undo deletes the new card (a copy is kept) and puts the old one back in your reviews."),
+    # SWAP-GREEN c (PROVISIONAL): a green flag alone leaves the old card in reviews until the new one is made
+    "swapped_say": ("You flagged its old card green: it left your reviews when this one was made, tagged "
+                    "surasura::swapped. Undo deletes the new card (a copy is kept) and puts the old one back in your "
+                    "reviews."),
     # FS-2 (PROVISIONAL): the full Swap, said — the same card with a new sentence; a fall-back to a new card says why
     "swapped_same_title": "「{word}」 has a better sentence, on the same card.",
     "swapped_same_say": "You flagged it: it keeps its reviews and is back in them. Undo puts the old sentence back.",
@@ -436,7 +447,7 @@ REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_off
 REASON_AT = 3                       # cards of one reason that bring its line (the bulk answer's own: two shows)
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
-                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND))
+                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER))
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -592,6 +603,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     offer = (connect or {}).get("known_offer")
     if offer:
         out.append(_known_entry(offer, seen))
+    green = (connect or {}).get("green_offer")
+    if green:
+        out.append(_green_entry(green, seen))
     behind = _backlog_entry(backlog, view, seen, answered) if backlog else None
     if behind is not None:
         out.append(behind)
@@ -1345,6 +1359,16 @@ def _known_entry(offer, seen):
                  unseen=key not in seen, say=STRINGS["known_say"].format(states=states), data={"cards": n})
 
 
+def _green_entry(offer, seen):
+    n, flag = int(offer.get("cards") or 0), offer.get("flag")
+    colour = FLAG_WORDS[flag - 1] if isinstance(flag, int) and 1 <= flag <= len(FLAG_WORDS) else FLAG_WORDS[2]
+    title = (STRINGS["green_title_one"].format(colour=colour) if n == 1
+             else STRINGS["green_title"].format(colour=colour, n=n))
+    key = f"{GREEN_OFFER}:{offer.get('id') or n}"         # the offer's own cards: a new offer counts again
+    return Entry(key=key, kind=GREEN_OFFER, title=title, lines=(), actions=("swap_green", "leave_green"),
+                 unseen=key not in seen, say=STRINGS["green_say"].format(colour=colour), data={"cards": n})
+
+
 def backlog_offer(language, settings=None):
     """The shows behind 順's deck's new cards (`modules/junban/backlog_shows`'s last offer, read-only), or None (no
     offer, 順 not in this Surasura or switched off, no deck saved, or an offer worked out for another deck — setup's
@@ -1834,7 +1858,7 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
     if not store and lines is None:
         return 0
     judged = ({"item", "gone", "files", "library"} | ({"offline"} if offline_roots is not None else set()) |
-              ({"video", "gap", KNOWN_OFFER, "anki"} if connect is not None else set()) |
+              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, "anki"} if connect is not None else set()) |
               ({"ask"} if asks is not None else set()) |
               ({"folder"} if gone_folders is not None else set())) if store else set()
     if lines is not None:
@@ -1966,6 +1990,7 @@ def read_connect(language, path=None):
         rec = status.language_record(status.read([language], path=path), language)
         rec["gaps"] = _gaps(language, path or ledger.path())
         rec["known_offer"] = known_offer(language)
+        rec["green_offer"] = green_offer(language)
         if _anki_closed() in _anki_waits(rec):          # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)
@@ -2020,6 +2045,19 @@ def known_offer(language):
         return None
     ids = sorted(str(c.get("card")) for c in cards if isinstance(c, dict))
     return {"cards": len(cards), "terms": list(state.get("terms") or ()), "id": _digest(ids)}
+
+
+def green_offer(language):
+    """SWAP-GREEN b: the review loop's one-time question still to answer -> {"cards": n, "flag": its flag, "id": its
+    cards' digest}, or None. Read-only: the record is `review_loop`'s."""
+    try:
+        from app.connect import review_loop
+        got = review_loop.offer(language)
+    except Exception:
+        return None
+    if not got:
+        return None
+    return {"cards": got["cards"], "flag": got.get("flag"), "id": _digest(got["ids"])}
 
 
 def _gaps(language, path):

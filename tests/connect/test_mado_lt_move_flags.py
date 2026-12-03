@@ -160,7 +160,7 @@ def test_the_flags_swapped_ignore_green_and_swap_red_read_each_as_its_move(anki,
     anki.add(4, studied_red, flag=RED)
     _sync(language)
     assert _ignored(language) == {ignore}
-    assert _waiting(language) == [(swap, 2)]
+    assert _waiting(language) == [(swap, 2), (studied_red, 4)]      # SWAP-GREEN a: Swap's flag alone is Swap
     assert not {ignore, swap, studied_green, studied_red} & set(_known(language))
 
 

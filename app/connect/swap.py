@@ -70,6 +70,9 @@ GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by d
 VERB = "Swap"
 NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
 TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a card (TRIES of them, or every one left)
+# #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
+# dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
+NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
 GONE = "That swap can't be undone now."
 ALREADY = "That swap is undone already."
 NOT_MADE = "That swap's card isn't made yet."
@@ -707,6 +710,8 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
     if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
         why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
+        if why == TRIED:
+            why = _tried_why(ledger, language, row, tried)
         _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
              tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
         out["waits"] += 1
@@ -1087,9 +1092,25 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=TRIED if state == WAITS else None, tried=json.dumps(tried),
+    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
+         tried=json.dumps(tried),
          job_id=None, tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
+
+
+def _tried_why(ledger, language, row, tried):
+    """#817: why the episodes tried made no card from the word — NO_DEFINITION when Anki Miner's dictionary has no
+    entry for it (its answer in a tried episode, or in any two: `Ledger.uncardable`, after which no pick sends it), else
+    NOT_FOUND when it couldn't find it in a tried episode's line, else TRIED (the lines were the old card's, sung, unsure;
+    a job that failed). Read only when the ask waits: one read of the tried episodes' answers each, one of the
+    language's no-definition words."""
+    word = row["word"]
+    said = set()
+    for item in dict.fromkeys(tried):
+        said |= {o for (w, _r), o in ledger.declined_outcomes(language, item).items() if w == word}
+    if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
+        return NO_DEFINITION
+    return NOT_FOUND if NOT_FOUND in said else TRIED
 
 
 def _tag_waiting(ledger, language, anki, flag=None):

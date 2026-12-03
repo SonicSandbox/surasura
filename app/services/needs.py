@@ -395,8 +395,9 @@ STRINGS = {
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
     # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
     "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
-    "swap_waits_title": "No other sentence for 「{word}」 yet.",
-    "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
+    # #817 (PROVISIONAL): "no new card", true for every reason a line names (Anki Miner's answer among them)
+    "swap_waits_title": "No new card for 「{word}」 yet.",
+    "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
                        "Generate finds it."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
@@ -406,7 +407,10 @@ STRINGS = {
                  "no video": "its other sentences are in episodes whose video wasn't found",
                  "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
                  "none now": "its other sentences can't be read now: your next Generate reads them again",
-                 "tried": "the episodes tried made no card from it"},
+                 "tried": "the episodes tried made no card from it",
+                 # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
+                 "no_definition": "Anki Miner's dictionary has no entry for it",
+                 "not_found": "Anki Miner couldn't find it in its line"},
     "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "
                                                          "video folders)",
@@ -2229,6 +2233,13 @@ def _fold(text):
     return re.sub(r"[\W_]+", "", (text or "").casefold())
 
 
+def _season_episode_label(place):
+    """`episode_names.season_episode`'s (season, episodes, …) as a name writes it: `S04E14`, `S01E05-E06`."""
+    season, episodes = place[0], place[1]
+    label = f"S{season:02d}E{episodes[0]:02d}"
+    return label + (f"-E{episodes[-1]:02d}" if len(episodes) > 1 else "")
+
+
 _SUBS_FOLDER = re.compile(r"subs?|subtitles?|字幕", re.I)
 
 
@@ -2286,13 +2297,30 @@ def _sources(language, data_dir):
 
 def _find_one(line, data_dir, places, title, lister):
     from app.connect import runner
+    from app.episode_names import identity, season_episode
     if line.number is None:
         return line.label, None, STRINGS["why_no_number"]
     shown = f"{line.number:02d}" if isinstance(line.number, int) else str(line.number)   # LM1a: `- 12.5` is 12.5
     show = os.path.join(data_dir, *[p for p in _norm(line.rel_path).split("/")[:-1] if p])
+    want = season_episode(_norm(line.rel_path).rsplit("/", 1)[-1])
+    if want is not None:                            # #809: a subtitle that writes `S04E14` is looked for as it
+        shown = _season_episode_label(want)
+
+    def fits(path):
+        """#809: the line's episode by its number; when the subtitle writes `SxxEyy`, never a video that writes
+        another (S01E14 is not S04E14) or whose own season says another (`Season 1/Show - 14.mkv`: its folder's, or
+        its name's `S1`), and one that writes the same fits whatever number the rest reads."""
+        name = os.path.basename(path)
+        if want is None:
+            return view_rows.episode_number(name) == line.number
+        its = season_episode(name)
+        if its is not None:
+            return its == want
+        season = identity(name, folder_name=os.path.basename(os.path.dirname(path))).season
+        return view_rows.episode_number(name) == line.number and season in (None, want[0])
 
     def matching(paths):
-        return [p for p in paths if view_rows.episode_number(os.path.basename(p)) == line.number]
+        return [p for p in paths if fits(p)]
 
     names = [n for n in (_fold(title), _show_name(line.rel_path)) if _telling(n)]
 

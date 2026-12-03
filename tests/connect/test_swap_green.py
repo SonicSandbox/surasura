@@ -126,6 +126,20 @@ def test_a_green_flag_taken_off_before_the_card_is_made_drops_its_swap(anki, lan
     assert dropped["state"] == swap_queue.DROPPED and dropped["why"] == "taken back"
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_green_card_in_reviews_that_only_left_the_search_keeps_its_swap(anki, language):
+    # why (d): a leech tag (or Surasura's own tag, another deck) takes a green card in reviews out of the search; the
+    # learner never took the swap back — still green, unsuspended, is still the move (mutant M4: the old rule's
+    # "suspended and green" would drop it)
+    word, *_ = WORDS[language]
+    _sync(language)
+    anki.add(1, word, flag=GREEN)
+    _sync(language)
+    anki.set(1, tags=["leech"])
+    _sync(language)
+    assert _waiting(language) == [(word, 1)]
+
+
 # --- b: the cards already green, asked once ------------------------------------------------------------------------ #
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_cards_already_green_at_the_first_read_after_the_update_are_offered_never_swapped(anki, language):
@@ -216,7 +230,7 @@ def test_the_first_read_with_nothing_green_offers_nothing_and_writes_once(anki):
 
 
 # --- c: *A new card* takes the old card; Undo gives it back ------------------------------------------------------- #
-def _made_new_card(ledger, monkeypatch, lang, queue):
+def _made_new_card(ledger, monkeypatch, lang, queue, others=(), also_queued=()):
     """A loop swap made as *A new card* (`swap_in_place` off): the old card 9000 (note 900) green, in reviews
     (`queue` 2) or suspended (-1); the new card 950 made by its job; then the look that tags the old card."""
     word, _old, other = CASES[lang]
@@ -224,11 +238,13 @@ def _made_new_card(ledger, monkeypatch, lang, queue):
     c.library(lang)
     _lists(lang)
     _queued(lang, word)
+    for card in also_queued:                                           # another green card of the note
+        _queued(lang, word, card=card)
     with c.store(lang) as s:
         item = s.ids("now")[0]
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (item, other))
     anki = JourneyAnki()
-    anki.add(900, "Japanese", word, 1, cards=[{"reps": 3, "type": 2, "queue": queue, "flags": GREEN}])
+    anki.add(900, "Japanese", word, 1, cards=[{"reps": 3, "type": 2, "queue": queue, "flags": GREEN}, *others])
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     row = swap._rows(ledger, "1 = 1")[0]
     assert row["kind"] == swap.NEW_CARD
@@ -258,6 +274,55 @@ def test_a_new_card_takes_the_green_old_card_out_of_reviews_leaves_its_flag_and_
     assert got["undone"] and anki.deleted == [950]
     assert (anki.cards_[9000]["queue"], anki.cards_[9000]["flags"]) == (2, 0)
     assert swap.SWAP_TAG not in anki.notes_[900]["tags"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_new_card_takes_the_notes_other_cards_in_reviews_and_undo_gives_back_only_those(ledger, monkeypatch, lang):
+    # why (c): one out, one in for the whole note — its other card still in reviews (9001) is taken too; one the
+    # learner had suspended themselves (9002) is never taken, so Undo leaves it so; Undo gives back the flagged card
+    # and every card Swap took, the flag off only the flagged one (mutant M6: Undo without `took` left 9001 out)
+    anki, swap_id = _made_new_card(ledger, monkeypatch, lang, queue=2,
+                                   others=({"reps": 2, "type": 2, "queue": 2}, {"reps": 1, "type": 2, "queue": -1}))
+    assert json.loads(_row(ledger, swap_id)["took"]) == [9000, 9001]
+    assert [anki.cards_[c_]["queue"] for c_ in (9000, 9001, 9002)] == [-1, -1, -1]
+    assert swap.undo(anki, ledger, lang, swap_id, open_store=_opener(lang))["undone"]
+    assert [anki.cards_[c_]["queue"] for c_ in (9000, 9001, 9002)] == [2, 2, -1]
+    assert [anki.cards_[c_]["flags"] for c_ in (9000, 9001, 9002)] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_card_deleted_after_a_failed_take_never_blocks_the_next_looks_tag(ledger, monkeypatch, lang):
+    # why (c): the take is recorded first (`took`), then written; a write that failed is tried again at the next look
+    # — but a card deleted in between must not fail that write (and with it every row's tag, at every look)
+    def busy(self, ids):
+        raise RuntimeError("Anki is busy")
+    real = JourneyAnki.suspend
+    monkeypatch.setattr(JourneyAnki, "suspend", busy)
+    anki, swap_id = _made_new_card(ledger, monkeypatch, lang, queue=2, others=({"reps": 2, "type": 2, "queue": 2},))
+    row = _row(ledger, swap_id)
+    assert (row["tagged"], json.loads(row["took"])) == (0, [9000, 9001])
+    monkeypatch.setattr(JourneyAnki, "suspend", real)
+    del anki.cards_[9001]                                               # the learner deleted the note's other card
+    anki.notes_[900]["cards"] = [9000]
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert _row(ledger, swap_id)["tagged"] == 1 and swap.SWAP_TAG in anki.notes_[900]["tags"]
+    assert anki.cards_[9000]["queue"] == -1
+
+
+def test_undo_of_one_of_two_greens_sharing_a_new_card_leaves_the_others_card_out(ledger, monkeypatch):
+    # why (c): two green cards of one note share one new card; undoing one gives back its own card only — the card
+    # the other swap still holds stays out until that swap's own Undo (never two cards for one word in reviews)
+    anki, _first = _made_new_card(ledger, monkeypatch, "ja", queue=2, others=({"reps": 2, "type": 2, "queue": 2,
+                                                                                "flags": GREEN},), also_queued=(9001,))
+    rows = {r["old_card"]: r for r in swap._rows(ledger, "1 = 1")}
+    assert [rows[c_]["state"] for c_ in (9000, 9001)] == [swap.MADE, swap.MADE]
+    assert [anki.cards_[c_]["queue"] for c_ in (9000, 9001)] == [-1, -1]
+    swap.undo(anki, ledger, "ja", rows[9000]["id"], open_store=_opener("ja"))
+    assert [(anki.cards_[c_]["queue"], anki.cards_[c_]["flags"]) for c_ in (9000, 9001)] == [(2, 0), (-1, GREEN)]
+    assert anki.deleted == []                                           # the other swap still has the new card
+    swap.undo(anki, ledger, "ja", rows[9001]["id"], open_store=_opener("ja"))
+    assert [(anki.cards_[c_]["queue"], anki.cards_[c_]["flags"]) for c_ in (9000, 9001)] == [(2, 0), (2, 0)]
+    assert anki.deleted == [950]
 
 
 def test_a_new_card_for_a_suspended_green_card_takes_nothing_and_undo_is_as_before(ledger, monkeypatch):

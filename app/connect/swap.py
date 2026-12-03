@@ -1186,7 +1186,8 @@ def _take_old(anki, ledger, rows, infos):
             _set(ledger, row["id"], took=json.dumps(took))
             row["took"] = json.dumps(took)
         out |= set(took)
-    if out:
+    out &= in_reviews                   # only what is in reviews now: a card taken before (suspended) or deleted since
+    if out:                             # is never asked again (a deleted id fails the whole write, every row's tag)
         anki.suspend(sorted(out))
 
 
@@ -1287,7 +1288,8 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         took = _took(row) if row.get("by") == BY_JOURNEY else None
         back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,
                          hold=bool(still) if took is not None else bool(journey),
-                         also=_took(row) if row.get("by") == BY_SWAP else ())
+                         also=set(_took(row)) - {c for r in still for c in _took(r)} if row.get("by") == BY_SWAP
+                         else ())       # a card another made swap took stays out: its own Undo gives it back
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo

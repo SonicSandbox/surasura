@@ -800,7 +800,7 @@ def _book_media(language, asks, dirs, memo_path=None, library=None):
     return out
 
 
-def anki_backlog_keys(language, settings, list_path=None, saved=None):
+def anki_backlog_keys(language, settings, list_path=None, saved=None, placed=None):
     """The words of the new cards already waiting in Anki, for the report's label — "Label backlogged
     Anki words" (`anki_backlog_on_generate`; Junban_Backlog_Spec WP-B8). Keys only, never card
     content: each card's word and its hiragana fold, as the Anki sync wrote them
@@ -821,22 +821,33 @@ def anki_backlog_keys(language, settings, list_path=None, saved=None):
     is labelled on its own word's row, or on none; nor is a card the dictionary keeps apart from the row its
     spelling reaches or the word it is read as (`anki_match.another_word`, `word_of_its_own`: 生き is not 生きる's
     row, 心する not 心's). Without a list, every card's keys are given. `saved`: the backlog the caller already read
-    (`anki_sync.load_backlog`; the journey's render reads it once for these keys and its cards' lines)."""
+    (`anki_sync.load_backlog`; the journey's render reads it once for these keys and its cards' lines). `placed`: a
+    dict the caller hands in, filled with {note id, as the backlog keys it: the keys its card is labelled by that are
+    not its own} — the card these rules place (认真地 on 认真, 逃げだす on 逃げ出す, a "yes", Connect's row), so the
+    journey finds that card's line on the row it is labelled on (`journey_render.card_sentences`)."""
+    if placed is not None:
+        placed.clear()
     if not (settings or {}).get("anki_backlog_on_generate", True):
         return []
     try:
         from app import anki_sync
+        if not isinstance(saved, dict):         # read once, whichever branch reads it
+            saved = anki_sync.load_backlog(language)
         keys = anki_sync.backlog_keys(language, saved)
+        by_word = {}                            # {a card's word (zh: its key): the keys these rules label it by}
         if keys and language == "zh":
             from app.zh_script import convert, effective
             script = effective(language, (settings or {}).get("zh_script"))
             if script != "asis":
                 keys = {convert(key, script) for key in keys}
             if list_path:
-                keys |= _chinese_keys(keys, script, list_path, _pair_answers(language))
+                keys |= _chinese_keys(keys, script, list_path, _pair_answers(language), by_word)
+            if placed is not None and by_word:
+                _place(placed, saved, by_word, lambda entry: [convert(str(key), script) if script != "asis"
+                                                              else str(key) for key in entry.get("keys") or () if key])
         if keys and language == "ja":
             from app import anki_match
-            backlog = saved if isinstance(saved, dict) else anki_sync.load_backlog(language)
+            backlog = saved
             answers = _pair_answers(language)
             index = anki_match.build_index(list_path, language="ja") if list_path else None
             listed = index.rank_of if index else {}
@@ -847,13 +858,40 @@ def anki_backlog_keys(language, settings, list_path=None, saved=None):
             names = _name_cards(backlog, index, answers) if listed else {}
             keys = _own_keys(backlog, listed, names, index) if listed else keys
             phrases = bool(((settings or {}).get("logic") or {}).get("phrase_rows", True))
-            keys |= _dictionary_keys(backlog, answers, listed, names, index, phrases)
-            keys |= _confirmed_keys(backlog, answers, listed, names)
+            keys |= _dictionary_keys(backlog, answers, listed, names, index, phrases, by_word)
+            keys |= _confirmed_keys(backlog, answers, listed, names, by_word)
             keys |= set(made.values())
+            if placed is not None:
+                for word, key in names.items():
+                    if key:
+                        by_word.setdefault(word, set()).add(key)
+                _place(placed, backlog, by_word)
+                for note, key in made.items():
+                    placed.setdefault(note, set()).add(key)
         return sorted(keys)
     except Exception as e:
         print(f"Warning: could not read the Anki backlog for the report: {e}")
+        if placed is not None:
+            placed.clear()
         return []
+
+
+def _place(placed, backlog, by_word, spellings=None):
+    """`anki_backlog_keys`' `placed`: each note whose card these rules label by keys (`by_word`, looked up by its word,
+    or by `spellings(entry)`: zh's keys in the report's script) gets those that are not its own. One pass over the
+    cards."""
+    notes = backlog.get("notes") if isinstance(backlog, dict) else None
+    for note, entry in (notes.items() if isinstance(notes, dict) else ()):
+        if not isinstance(entry, dict):
+            continue
+        word = entry.get("word")
+        own = spellings(entry) if spellings else ([word] if isinstance(word, str) and word else [])
+        found = set()
+        for spelling in own:
+            found |= by_word.get(spelling, set())
+        found -= set(own) | {str(key) for key in entry.get("keys") or ()}
+        if found:
+            placed.setdefault(note, set()).update(found)
 
 
 # How a card's ending is written — する, な, に, と (`anki_match.CARD_ENDINGS`): a kana-only card word is
@@ -976,7 +1014,7 @@ def _on_the_list(word, answers, listed, names=None, index=None):
     return spelled or (answer.get("answer") == "yes" and answer.get("target") in listed)
 
 
-def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None, phrases=False):
+def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None, phrases=False, by_word=None):
     """The list words a Japanese backlog's cards ARE, read through the dictionary
     (Patterns_Quality_Spec §7). Each card word holding a kanji is tokenized alone, as the list's
     content was, and when it is one word its lemma — the list row's `Word` — is a key too: 逃げだす
@@ -998,7 +1036,7 @@ def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None,
 
     The tokenizer is built only when a card needs it, here where the report renders — never in the
     dashboard (Anki_Known_Sync_Spec I6). One that cannot be had leaves the cards' own keys, as
-    before."""
+    before. `by_word`, when given, gets {card word: the keys read for it}."""
     from app import anki_match
     notes = backlog.get("notes")
     words = {entry["word"] for entry in (notes.values() if isinstance(notes, dict) else ())
@@ -1011,6 +1049,7 @@ def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None,
         return set()
     rows, orths = (index.words, index.orths) if index else (None, None)
     keys = set()
+    read = {}                                   # {card word: its keys}, handed to `by_word` once all are read
     try:
         from app import analyzer
         # As every Japanese run sets it. The report can render in a process of its own, where it is
@@ -1031,6 +1070,7 @@ def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None,
                     if phrase_set.of_word(run) is not None and not (answer.get("answer") == "no"
                                                                     and answer.get("target") == run):
                         keys.add(run)
+                        read.setdefault(word, set()).add(run)
                 continue                # none, or a word of its own the dictionary keeps apart: 心する is no 心
             if len(tokens) == 1 and not anki_match.whole_word_alone(word, tokens):
                 continue                # 見 alone is 見る's stem, 1人 is not 人 — Junban places neither
@@ -1047,18 +1087,24 @@ def _dictionary_keys(backlog, answers=None, listed=None, names=None, index=None,
             if listed and not anki_match._grammar_off(tokens):
                 found = {key for key in found if not anki_match.another_word(word, key, listed, rows, orths)}
             keys |= found
+            if found:
+                read.setdefault(word, set()).update(found)
     except Exception as e:
         print(f"Warning: could not read the Anki backlog through the dictionary: {e}")
         return set()
+    if by_word is not None:
+        for word, found in read.items():
+            by_word.setdefault(word, set()).update(found)
     return keys
 
 
-def _chinese_keys(words, script, list_path, answers=None):
+def _chinese_keys(words, script, list_path, answers=None, by_word=None):
     """The list words Chinese backlog cards ARE when their word is no list key as written: the card read alone as ONE
     word, a 的 or 地 written on it taken off (认真地 is 认真), a 了 / 过 / 着 after a verb (吃了 is 吃) or a doubled form
     at its word — where Junban places it
     (`anki_match.card_key`, L7), the user's "no" kept. The tokenizer, in the report's script, is built only when a
-    card needs it; one that can't be had leaves the cards' own keys, as before."""
+    card needs it; one that can't be had leaves the cards' own keys, as before. `by_word`, when given, gets {card
+    word: {its key}}."""
     from app import anki_match
     listed = anki_match.build_index(list_path, language="zh").rank_of
     wanted = [word for word in words if word not in listed]
@@ -1067,8 +1113,15 @@ def _chinese_keys(words, script, list_path, answers=None):
     try:
         from app import analyzer
         tokenize = analyzer.ChineseTokenizer(script=script).tokenize
-        return {key for key in (anki_match.card_key(word, listed, "zh", answers, tokenize, verb=analyzer.chinese_verb)[0]
-                                for word in wanted) if key}
+        found = {}
+        for word in wanted:
+            key = anki_match.card_key(word, listed, "zh", answers, tokenize, verb=analyzer.chinese_verb)[0]
+            if key:
+                found[word] = key
+        if by_word is not None:
+            for word, key in found.items():
+                by_word.setdefault(word, set()).add(key)
+        return set(found.values())
     except Exception as e:
         print(f"Warning: could not read the Chinese backlog's cards: {e}")
         return set()
@@ -1087,17 +1140,22 @@ def _pair_answers(language):
     return {word: pair for word, pair in pairs.items() if isinstance(pair, dict)} if isinstance(pairs, dict) else {}
 
 
-def _confirmed_keys(backlog, answers, listed=None, names=None):
+def _confirmed_keys(backlog, answers, listed=None, names=None, by_word=None):
     """The list words the user said a waiting card IS — their "yes" (`_pair_answers`): あおぐ is 仰ぐ.
     Junban places the card there, so the label marks it there — unless the card's own spelling is on
-    the list (`listed`; a name's row it is not aside, `names`): Junban's exact keys come before any answer."""
+    the list (`listed`; a name's row it is not aside, `names`): Junban's exact keys come before any answer.
+    `by_word`, when given, gets {card word: {the word it was answered to be}}."""
     from app import anki_match
     notes = backlog.get("notes")
     words = {entry.get("word") for entry in (notes.values() if isinstance(notes, dict) else ())
              if isinstance(entry, dict) and not (listed and entry.get("word") not in (names or {})
                                                  and anki_match.lookup(entry.get("word"), listed, "ja"))}
-    return {str(pair["target"]) for word, pair in (answers or {}).items()
-            if word in words and pair.get("answer") == "yes" and pair.get("target")}
+    found = {word: str(pair["target"]) for word, pair in (answers or {}).items()
+             if word in words and pair.get("answer") == "yes" and pair.get("target")}
+    if by_word is not None:
+        for word, key in found.items():
+            by_word.setdefault(word, set()).add(key)
+    return set(found.values())
 
 
 # --- The journey: v3's page (J-CUT; SPEC §7, §8), for every look (J-RETIRE) ----------------------------------------- #

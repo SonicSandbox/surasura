@@ -183,3 +183,115 @@ def test_the_render_gives_a_carded_word_the_line_its_card_holds(tmp_path, langua
         out = jr.render(language, rows=rows, priority=rows, stats=_stats(3), settings={})
     w = _words(out)[word]
     assert w[6] & 8 and len(w) == 11 and w[9][w[10]][0] == row["Context 2"], w
+
+
+# --- Z1: a card the report places on a row only by its own rules ------------------------------------------------------ #
+# A card whose word is no key of the list as written is labelled where Junban places it (`anki_backlog_keys`' extra keys:
+# 认真地 on 认真, the dictionary's 逃げだす on 逃げ出す, the learner's "yes" あおぐ on 仰ぐ). Before, its sentence was held
+# only under the card's own word, so the row said *Surasura's pick* though the card's line was on the page. What it cost
+# a learner: ⇄ offered to swap in a line the card already holds, and the page hid which line their card has.
+_EXTRA = {
+    # (row word, reading, card word, the card's sentence (Anki's markup), the row's other line, "yes" answers)
+    "zh-ending": ("认真", "", "认真地", "他<b>认真地</b>学习。", "今天我们要去台北的夜市吃东西。", None),
+    "ja-dictionary": ("逃げ出す", "ニゲダス", "逃げだす", "猫が部屋から<b>逃げだした</b>。", "文化祭まで、あと三日しかないよ。",
+                      None),
+    "ja-yes": ("仰ぐ", "アオグ", "あおぐ", "うちわで顔をあおいだ。", "二時間目の授業、ちゃんと聞いてた？",
+               {"あおぐ": {"target": "仰ぐ", "answer": "yes", "via": "L6", "at": "2026-09-26T10:00:00"}}),
+}
+
+
+def _render_with_list(tmp_path, language, rows, saved):
+    """The whole render, unpatched keys: the list on disk (as the analyzer writes it), the backlog read once."""
+    from unittest.mock import patch
+    listed = os.path.join(str(tmp_path), "priority_learning_list.csv")
+    with open(listed, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("Word,Orth,Forms,Reading\n")
+        for row in rows:
+            f.write(f"{row['Word']},{row['Orth']},{row['Forms']},{row['Reading']}\n")
+    with patch.object(gen, "RESULTS_DIR", str(tmp_path)), patch.object(gen, "PRIORITY_CSV", listed), \
+            patch.object(anki_sync, "load_backlog", return_value=saved):
+        return _words(jr.render(language, rows=rows, priority=rows,
+                                stats=[{"File": "ep01.srt", "Total Words": 400, "Known Count": 360}], settings={}))
+
+
+def _write_answers(language, pairs):
+    folder = os.path.join(os.environ["SURASURA_TEST_ROOT"], "User Files", language)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "junban_pairs.json"), "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "pairs": pairs}, f, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("kind", sorted(_EXTRA))
+def test_a_card_placed_only_by_the_reports_own_rules_finds_its_line_on_the_row(tmp_path, kind):
+    word, reading, card, held, other, answers = _EXTRA[kind]
+    language = kind[:2]
+    if answers:
+        _write_answers(language, answers)
+    rows = [_row(language, word, reading, [other, held.replace("<b>", "").replace("</b>", "")])]
+    entry = {"word": card, "keys": [card]}
+    entry["sentence" if card == "あおぐ" else "line"] = held        # a kana card keeps its raw sentence (#808)
+    w = _render_with_list(tmp_path, language, rows, {"notes": {"1": entry}})[word]
+    assert w[6] & 8, f"{card} is labelled on {word}"
+    assert len(w) == 11 and w[10] == 1, w
+
+
+def test_an_extra_key_gives_the_row_only_the_cards_placed_on_it(tmp_path):
+    # two cards: 认真地 (placed on 认真 by its ending) and 学习 (its own row): 认真's card line is 认真地's sentence only —
+    # 学习's sentence, though it is also one of 认真's lines, never becomes 认真's "On your card"
+    rows = [_row("zh", "认真", "", ["我们一起学习。", "他认真地学习。"]), _row("zh", "学习", "", ["我们一起学习。"])]
+    saved = {"notes": {"1": {"word": "认真地", "keys": ["认真地"], "line": "他认真地学习。"},
+                       "2": {"word": "学习", "keys": ["学习"], "line": "我们一起学习。"}}}
+    words = _render_with_list(tmp_path, "zh", rows, saved)
+    assert words["认真"][10] == 1 and words["学习"][10] == 0
+
+
+def test_the_placed_cards_are_handed_back_by_note_and_nothing_without_a_list():
+    # the keys' caller asks which card each extra key came from: {note id: its extra keys}; none without a list
+    placed = {}
+    saved = {"notes": {"1": {"word": "认真地", "keys": ["认真地"]}}}
+    assert gen.anki_backlog_keys("zh", {}, None, saved=saved, placed=placed) == ["认真地"] and placed == {}
+
+
+def test_a_traditional_card_is_placed_in_the_reports_script_and_its_line_follows(tmp_path):
+    # a card in Traditional (認真地), the report in Simplified: placed under 认真 as the list spells it, its line too
+    listed = os.path.join(str(tmp_path), "priority_learning_list.csv")
+    with open(listed, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("Word,Orth,Forms,Reading\n认真,认真,认真,\n学习,学习,学习,\n")
+    saved = {"notes": {"1": {"word": "認真地", "keys": ["認真地"], "line": "他認真地學習。"},
+                       "2": {"word": "學習", "keys": ["學習"], "line": "我們一起學習。"}}}
+    placed = {}
+    keys = gen.anki_backlog_keys("zh", {"zh_script": "s"}, listed, saved=saved, placed=placed)
+    assert "认真" in keys and placed == {"1": {"认真"}}      # 學習 is its own row: nothing placed for it
+    assert jr.card_sentences(saved, "zh", "s", placed)["认真"] == {"他认真地学习"}
+
+
+def test_the_backlog_is_read_once_without_a_saved_one_and_a_reused_placed_starts_empty(tmp_path, monkeypatch):
+    # no backlog handed in: one read serves the keys and the placing; a dict handed in again holds only this call's
+    listed = os.path.join(str(tmp_path), "priority_learning_list.csv")
+    with open(listed, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("Word,Orth,Forms,Reading\n认真,认真,认真,\n")
+    reads = []
+
+    def load(language):
+        reads.append(language)
+        return {"notes": {"7": {"word": "认真地", "keys": ["认真地"], "line": "他认真地学习。"}}}
+    monkeypatch.setattr(anki_sync, "load_backlog", load)
+    placed = {"stale": {"别的"}}
+    assert gen.anki_backlog_keys("zh", {}, listed, placed=placed) == ["认真", "认真地"]
+    assert reads == ["zh"] and placed == {"7": {"认真"}}
+    assert gen.anki_backlog_keys("zh", {"anki_backlog_on_generate": False}, listed, placed=placed) == []
+    assert placed == {}
+
+
+def test_a_card_connect_made_for_a_row_is_placed_on_that_row(tmp_path, monkeypatch):
+    # alpha 4 M3: Connect mined the name ヒトリ, its card reads ひとり — placed on ヒトリ, the row Connect made it for
+    from app.connect import library
+    listed = os.path.join(str(tmp_path), "priority_learning_list.csv")
+    with open(listed, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("Word,Orth,Forms,Reading\nヒトリ,ヒトリ,ヒトリ,ヒトリ\n一人,一人,一人,ヒトリ\n")
+    monkeypatch.setattr(library, "made_notes_of", lambda language: {1789711432600: "ヒトリ"})
+    saved = {"notes": {"1789711432600": {"word": "ひとり", "keys": ["ひとり"], "sentence": "ひとりで帰るの？"}}}
+    placed = {}
+    assert gen.anki_backlog_keys("ja", {}, listed, saved=saved, placed=placed) == ["ヒトリ"]
+    assert placed == {"1789711432600": {"ヒトリ"}}
+    assert jr.card_sentences(saved, "ja", None, placed)["ヒトリ"] == {"ひとりで帰るの"}

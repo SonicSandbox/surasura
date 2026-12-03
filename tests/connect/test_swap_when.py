@@ -337,3 +337,21 @@ def test_a_swap_asked_while_the_run_looked_gets_one_more_pass(tmp_path, monkeypa
         summary = runner.run({}, ["ja"], steps=SwapSteps(str(tmp_path), {"line": {"ja": [1]}, "queue": {"ja": []}}),
                              ledger=ledger, sleep=lambda s: None, looks=3)
     assert seen == ["ja"] and summary["looks"] == 2, summary
+
+
+def test_a_new_green_beside_swaps_made_before_is_work_and_a_broken_entry_is_not(tmp_path):
+    # Why: the usual case after the first swap — the ledger already holds swaps (made, here), and the sync queues a new
+    # green: its entry, with no ask yet, is work. An entry with no id (a hand-edited or damaged queue) can never be
+    # asked by `look` under its id: never work, or every start would read the language again for it.
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        first = swap_queue.add("ja", "一生懸命", 9001, 901, "sync-1")
+        made = swap.make_card("ja", "一生懸命", old_note=901, old_card=9001, ref=first["id"], ledger=ledger, wake=False,
+                              state_of=lambda _w, _r: None)
+        swap._set(ledger, made["id"], state=swap.MADE, new_note=991)
+        swap_queue.made("ja", first["id"], 991)
+        assert swap.due(ledger, "ja") is False, "made: nothing waits"
+        swap_queue._save("ja", swap_queue.load("ja") + [{"word": "気配", "card": 9002, "note": 902,
+                                                         "state": swap_queue.WAITING}])
+        assert swap.due(ledger, "ja") is False, "an entry with no id"
+        assert swap_queue.add("ja", "溜め息", 9004, 904, "sync-4") is not None
+        assert swap.due(ledger, "ja") is True, "a new green beside the made swap"

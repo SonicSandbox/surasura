@@ -326,20 +326,19 @@ def _nothing(conn, lang):
 def _topped(conn, lang):
     """SWAP-WHEN: the items whose newest job — of any kind — is a *Mine the new words* press's (`level.TOP_UP_PRESS`)
     that ended `done` with no word to make a card from (`runner.NO_WORDS`: every word it named has a card in Anki by
-    then) and made none, and that no open job holds: [item id], the newest first. Kura-NT's `_nothing` leaves out
-    every level job and every part that ever made a card, so an already mined episode's press that made nothing was
-    said nowhere (the press said its cards come next, then silence). Any later job of the item — a raise, *Mine
-    again* — is its newest, and the item leaves this list. One filtered pass over the language's jobs (never a second
-    grouped pass beside `_nothing`'s): only such ended presses are candidates — rare — each checked against the jobs
-    after it (a key range) and its outcomes."""
+    then; `runner._pick` sets it only when the job made none) and that no open job holds: [item id], the newest first.
+    Kura-NT's `_nothing` leaves out every level job and every part that ever made a card, so an already mined
+    episode's press that made nothing was said nowhere (the press said its cards come next, then silence). Any later
+    job of the item — a raise, *Mine again* — is its newest, and the item leaves this list. One filtered pass over the
+    language's jobs (never a second grouped pass beside `_nothing`'s): only such ended presses are candidates — rare —
+    each checked against the jobs after it (a key range)."""
     from app.connect import level, runner
     marks = ",".join("?" * len(book.OPEN))
     return [r["item_id"] for r in _rows(
         conn, "SELECT j.item_id FROM jobs j WHERE j.language = ? AND j.kind = ? AND j.source = ? AND j.state = 'done' "
               "AND j.reason = ? AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.id > j.id AND k.language = j.language AND "
-              "k.item_id = j.item_id) AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.job_id = j.id AND o.outcome = "
-              f"'made') AND j.item_id NOT IN (SELECT item_id FROM jobs WHERE language = ? AND state IN ({marks})) "
-              "ORDER BY j.id DESC",
+              "k.item_id = j.item_id) AND j.item_id NOT IN (SELECT item_id FROM jobs WHERE language = ? AND state IN "
+              f"({marks})) ORDER BY j.id DESC",
         (lang, book.LEVEL, level.TOP_UP_PRESS, runner.NO_WORDS, lang) + book.OPEN)]
 
 

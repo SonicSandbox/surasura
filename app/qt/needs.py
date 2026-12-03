@@ -25,6 +25,9 @@ the window's spec A2 #69–70, G4–G7, 06 E8, E10, E11, P1.2-1).
   again), as a known-words import ends; *Leave them* → `decline_offer`. Either is the answer: the card goes. Pressed, the
   button's arc turns at once, before the worker starts (round 8 row 45: `app/qt/press.py`). A sync's end refreshes the
   page (`synced`), so the question shows as soon as the first read made it.
+- **The cards already green** (SWAP-GREEN b, PROVISIONAL words): *Swap them* → `review_loop.accept_offer` on a worker,
+  then the automation's `sync_now` (the loop's one read swaps those still flagged: its toast, its Undo); *Leave them*
+  → `decline_offer` (never asked again). Either is the answer: the card goes.
 - **A source folder that is gone** (T6, Sonic 2026-10-24): the shell hands in the looks' gone rows (`gone_in`, those
   *Keep waiting* hid left out). *Find its new folder…*: the system's folder picker, opened where its episodes are read
   now if a look found them, then `SourceLooks.find_new_folder` on the looks' worker (MV-1's one rule: the folder read,
@@ -250,6 +253,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "move_cards", "leave_cards",                                                  # Michi-DK
            "put_back_shelf", "leave_shelf",                                              # Kyou-SH
            "undo_tidy", "leave_tidy",                                                    # Kyou-SH2
+           "swap_green", "leave_green",                                                  # SWAP-GREEN b
            "dw_all_known", "dw_all_ignore", "dw_all_bad", "dw_leave",  # Kyou-DW: the whole card (All parsing
            "dw_forget_all", "dw_keep_old",                             # mistakes only asks its follow-up: Kyou-DW 3)
            "dw_all_word_wrong", "dw_all_only_line",
@@ -978,6 +982,7 @@ class NeedsYou(QObject):
         self.first_run_aside = _first_run_aside        # Kantan-B2b: *Not now* sets the log's queued jobs aside
         self.find_miner = _find_miner                   # row 13: Anki Miner looked for in the gather (a worker)
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
+        self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
                               "ask_hato": _connect_callable("hato", "backfill"),
@@ -2632,6 +2637,23 @@ class NeedsYou(QObject):
             self.refresh()
         self._press("leave_known", entry, self.decline_known, self.language, then=done)
 
+    # SWAP-GREEN b: the cards already green when a flag alone came to mean Swap
+    def _do_swap_green(self, entry, _line):
+        def done(n):
+            self._say(strings.NEEDS_GREEN_SWAPPED_ONE if n == 1 else strings.NEEDS_GREEN_SWAPPED.format(n=n) if n
+                      else strings.NEEDS_GREEN_SWAPPED_NONE)
+            automation = getattr(self.win.services, "automation", None)
+            if n and automation is not None:
+                automation.sync_now()           # the one read path swaps them now: its toast, its Undo
+            self.refresh()
+        self._press("swap_green", entry, self.accept_green, self.language, then=done)
+
+    def _do_leave_green(self, entry, _line):
+        def done(_n):
+            self._say(strings.NEEDS_GREEN_LEFT)
+            self.refresh()
+        self._press("leave_green", entry, self.decline_green, self.language, then=done)
+
     # the shows behind the backlog (Michi-C, A7B-2): New arrivals' own *Soon*, through the window's writer
     def _do_add_shows(self, entry, _line):
         if give_shows(self.win, (entry.data or {}).get("ids"), (entry.data or {}).get("shows"), self.language) is None:
@@ -2973,6 +2995,17 @@ def _accept_known(language, settings):
 def _decline_known(language):
     from app.connect import known_signal
     return known_signal.decline_offer(language)
+
+
+def _accept_green(language):
+    """(A worker.) SWAP-GREEN b, *Swap them* -> how many cards were asked for (the sync that follows swaps them)."""
+    from app.connect import review_loop
+    return review_loop.accept_offer(language)
+
+
+def _decline_green(language):
+    from app.connect import review_loop
+    return review_loop.decline_offer(language)
 
 
 def _settings_switch_on(settings, log):

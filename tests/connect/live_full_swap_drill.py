@@ -2,7 +2,7 @@
 kept — and its Undo puts every field back (never run by the suites; by hand, under `with-lock.sh anki`, Anki open — the
 drill loads DevTest and puts the profile back at the end).
 
-    python tests/connect/live_full_swap_drill.py --profile DevTest
+    python tests/connect/live_full_swap_drill.py --profile DevTest [--green-alone]
     ANKI_MINER_HOME=<a throwaway home> python tests/connect/live_full_swap_drill.py --profile DevTest \
         --miner <Anki Miner 3.11+'s program> --episode "<the episode's video, without .mkv>"
 
@@ -20,6 +20,8 @@ drill loads DevTest and puts the profile back at the end).
   (that Anki Miner, its profile *Surasura*, the field mapping read from it), the media named by the line, then the
   write. The cards are made in that mapping's fields. Each press is timed (`render` alone, and the step whole).
   Refused without `ANKI_MINER_HOME` at a home of its own: the drill never runs Anki Miner on the learner's home.
+- `--green-alone` (SWAP-GREEN a, 3.0.23): A and B carry the green flag without the suspend — the move since a flag
+  alone is Swap: A's in-place write clears the flag and A never left reviews.
 - Read back: each card's reps, interval, due, lapses and review log unchanged; only the sentence side changed, each
   value exactly as written (refuter R14: Anki keeps what it is given); the ふりがな filled; A unsuspended, flag off;
   C never out of reviews; the tags. Then *Undo* on A and C: every field back, the old media stored again, the first-
@@ -84,6 +86,7 @@ def main():
     ap.add_argument("--profile", required=True)
     ap.add_argument("--url", default="http://127.0.0.1:8765")
     ap.add_argument("--back-to", default="User 1", help="the profile loaded at the end (lane rules: Sonic's own)")
+    ap.add_argument("--green-alone", action="store_true", help="SWAP-GREEN: A and B green, never suspended")
     ap.add_argument("--miner", help="FS-R: Anki Miner's program (3.11+): render for real")
     ap.add_argument("--episode", help="FS-R: the episode's video without .mkv (its .ja.ass beside it), read only")
     ap.add_argument("--line", nargs=3, action="append", default=[], metavar=("CARD", "WORD", "FOUND_BY"),
@@ -229,7 +232,8 @@ def main():
                 answered = f"answerCards: {e}"
             out["studied_A"] = answered
             for key in ("A", "B"):
-                write("suspend", cards=[cards[key]])
+                if not a.green_alone:
+                    write("suspend", cards=[cards[key]])
                 with anki_connect.writer("FS-1 full swap drill", wait=60):
                     anki.set_flag([cards[key]], swap.GREEN)
                 swap_queue.add("ja", CARDS[key][0], cards[key], notes[key], f"drill-{run}-{key}")

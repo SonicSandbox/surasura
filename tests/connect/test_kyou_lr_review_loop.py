@@ -229,10 +229,12 @@ def test_surasuras_own_suspends_and_leeches_are_never_a_move(anki):
     assert result.loop is None and _ignored("ja") == set() and _waiting("ja") == []
 
 
-def test_the_moves_search_reads_suspend_plus_red_and_suspend_plus_green_only():
+def test_the_moves_search_reads_suspend_plus_red_and_green_suspended_or_not():
+    # SWAP-GREEN a (Sonic 2026-12-02): a green flag alone is Swap; Ignore keeps its suspend
     for move, flag in ((review_loop.IGNORE, "flag:1"), (review_loop.SWAP, "flag:3")):
         parts = review_loop.query(move, [DECK], {}).split()
-        assert "is:suspended" in parts and flag in parts and "-tag:leech" in parts and "-tag:Surasura::later" in parts
+        assert flag in parts and "-tag:leech" in parts and "-tag:Surasura::later" in parts
+        assert ("is:suspended" in parts) == (move == review_loop.IGNORE)
         assert not [p for p in parts if p.startswith("-flag:")], parts
     assert review_loop.query(review_loop.IGNORE, [], {}) is None
 

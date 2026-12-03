@@ -49,7 +49,10 @@ def _subtitle(path):
 
 
 def _index(tmp_path, deep=(), shallow=(), sources=()):
-    index = videos.Index("ja", path=str(tmp_path / "videos-ja.json"))
+    # a new index file each time: a test that adds a file and indexes again must never depend on its folder's
+    # modified time moving within the clock's resolution (an unchanged time keeps the old listing, the index's rule)
+    _index.made = getattr(_index, "made", 0) + 1
+    index = videos.Index("ja", path=str(tmp_path / f"videos-ja-{_index.made}.json"))
     index.refresh(list(shallow), list(deep), sources=list(sources))
     return index
 
@@ -287,8 +290,8 @@ def test_play_finds_the_same_video_for_the_window_and_the_journey(tmp_path, monk
     folder = tmp_path / "Videos" / "Re Zero S4"
     known = _video(str(folder / VID_E13))
     e14 = _video(str(folder / VID_E14))
-    _index(tmp_path, deep=[str(tmp_path / "Videos")])
-    monkeypatch.setattr(videos, "index_path", lambda lang: str(tmp_path / "videos-ja.json"))
+    saved = _index(tmp_path, deep=[str(tmp_path / "Videos")]).path
+    monkeypatch.setattr(videos, "index_path", lambda lang: saved)
     monkeypatch.setattr("app.path_utils.get_data_path", lambda lang: str(tmp_path / "data" / lang))
     rel = f"HighPriority/{TITLE}/{SUB_E14}"
     found, why = play._find("ja", rel, "subtitle", {}, {}, play._finder("ja"),

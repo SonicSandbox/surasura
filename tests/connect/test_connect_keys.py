@@ -494,3 +494,24 @@ def test_needs_you_says_a_made_add_now_was_asked_for_never_swaps_words_about_an_
     turned = dict(made, by=swap.BY_ADD_NOW, kind_why=swap.WORD_EDITED)
     (entry,) = needs._swap_entries({"swaps": {"made": [turned], "waits": []}}, frozenset())
     assert entry.say == needs.STRINGS["swapped_why_word"]
+
+
+# --------------------------------------------------------------------------- #
+# 7. A made *Add now*'s card on *Needs you* has its own title (ADDNOW-TITLE, after train 110)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_needs_you_titles_a_made_add_now_as_asked_for_and_a_swap_or_bad_card_keeps_swaps_title(lang):
+    # why: section 6 gave a made Add now its own line, but its title stayed Swap's "A new card for 「w」 from another
+    # sentence." — the learner asked for that card and its sentence is not "another". It is routed by the same marker
+    # as the line (`by` add now, a turned one too); a swap, a journey ⇄ and a deleted card's *Bad card* keep Swap's
+    from app.services import needs
+    word = CASES[lang][0]
+    made = {"id": 7, "word": word, "at": "2026-12-01T19:00:00Z", "kind": swap.NEW_CARD, "kind_why": None}
+    for why in (None, swap.WORD_EDITED):
+        (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=swap.BY_ADD_NOW, kind_why=why)],
+                                                  "waits": []}}, frozenset())
+        assert entry.title == needs.STRINGS["swapped_title_add_now"].format(word=word)
+        assert word in entry.title and "another" not in entry.title
+    for by in (swap.BY_SWAP, swap.BY_JOURNEY, swap.BY_BAD_CARD):
+        (entry,) = needs._swap_entries({"swaps": {"made": [dict(made, by=by)], "waits": []}}, frozenset())
+        assert entry.title == needs.STRINGS["swapped_title"].format(word=word)

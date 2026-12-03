@@ -312,3 +312,62 @@ def test_the_words_say_swap_is_the_flag_alone_only_deleting_asks_why_and_bad_car
     assert "never asks why" in ignore_line and "never mined again" in ignore_line
     assert strings.PATH_STEPS["loop"][1].endswith("Only deleting a card asks why.")
     assert "audio" in strings.NEEDS_ACTIONS["dw_bad"][1]
+
+
+def test_another_profiles_first_read_keeps_the_first_profiles_offer(anki):
+    # why (review, state lens #1): card ids are a profile's own — a second profile's offer must never drop the first's
+    a, b, *_ = WORDS["ja"]
+    anki.add(1, a, flag=GREEN)
+    _sync("ja")
+    anki.profile = "User 1"
+    anki.cards.clear()
+    anki.add(7, b, flag=GREEN)
+    _sync("ja")
+    assert _offered("ja") == sorted([(a, 1), (b, 7)])
+    assert review_loop.accept_offer("ja") == 2
+    anki.profile = "DevTest"
+    anki.cards.clear()
+    anki.add(1, a, flag=GREEN)
+    result, _ = _sync("ja")
+    assert _waiting("ja") == [(a, 1)] and result.loop["swap"] == 1
+
+
+def test_a_first_read_whose_queue_write_fails_never_swaps_a_declined_card_later(anki, monkeypatch):
+    # why (review, state lens #2): a declined card set aside at a first read stays seen even when that read's swap
+    # queue write fails — it is never swapped without a yes
+    a, b, *_ = WORDS["ja"]
+    anki.add(1, a, flag=GREEN)
+    _sync("ja")
+    review_loop.decline_offer("ja")
+    _set_swap_flag(BLUE)
+    _sync("ja")                                                        # a first read for blue: nothing blue yet
+    anki.set(1, flag=BLUE)
+    anki.add(2, b, flag=BLUE, suspended=True)
+    _set_swap_flag(GREEN)
+    anki.set(1, flag=GREEN)
+    anki.add(3, WORDS["ja"][2], flag=GREEN, suspended=True)           # a move in the same read: the queue is written
+    with monkeypatch.context() as patched:
+        patched.setattr(swap_queue, "add", lambda *a_, **k: (_ for _ in ()).throw(RuntimeError("queue locked")))
+        out = review_loop.read("ja", "http://127.0.0.1:8765", [DECK], [], _settings())
+    assert out["loop_error"]
+    _sync("ja")
+    assert (a, 1) not in _waiting("ja")
+
+
+def test_a_card_swapped_before_the_update_is_never_offered(anki):
+    # why (review, state lens #3): a card the loop read as a swap under the old rule, then unsuspended still green,
+    # was a move already — never asked again
+    a, *_ = WORDS["ja"]
+    path = review_loop.record_path("ja")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"seen": {"DevTest": {"ignore": [], "swap": [1]}}, "read": "2026-12-01T10:00:00",
+                   "cards": {"1": {"move": "swap", "word": a, "note": 1001, "sync": "1", "at": "2026-12-01"}}}, f)
+    anki.add(1, a, flag=GREEN)                                         # unsuspended since, still green
+    path_seen = review_loop.load("ja")["seen"]["DevTest"]["swap"]
+    assert path_seen == [1]
+    with open(path, "w", encoding="utf-8") as f:                       # its old seen lost the card (unsuspended)
+        json.dump({"seen": {"DevTest": {"ignore": [], "swap": []}}, "read": "2026-12-01T10:00:00",
+                   "cards": {"1": {"move": "swap", "word": a, "note": 1001, "sync": "1", "at": "2026-12-01"}}}, f)
+    result, _ = _sync("ja")
+    assert result.loop is None and _offered("ja") == [] and _waiting("ja") == []

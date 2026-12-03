@@ -1384,11 +1384,12 @@ def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, also
     if row.get("old_note") and not cards:
         for info in anki.notes([int(row["old_note"])]) or ():
             cards = [int(c) for c in info.get("cards") or ()]
-    extra = [int(c) for c in also or () if int(c) not in cards] if took is None else []
+    own = set(cards)
+    extra = sorted({int(c) for c in also or ()} - own) if took is None else []
     infos = [c for c in (anki.cards(cards + extra) if cards or extra else [])
              if isinstance(c, dict) and c.get("cardId")]
     back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (took is None or int(c["cardId"]) in took)]
-    flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag and int(c["cardId"]) in cards] \
+    flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag and int(c["cardId"]) in own] \
         if took is None else []
     if back and not hold:
         anki.unsuspend(back)

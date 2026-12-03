@@ -205,10 +205,11 @@ def read(language, url, decks, fields, settings, known=None):
             seen_all = state.setdefault("seen", {})
             seen = {m: _ints((seen_all.get(profile) or {}).get(m)) for m in MOVES}
             new = {m: sorted(found[m] - seen[m]) for m in MOVES}
-            offered = []
-            if held is not None:            # flagged before the update, unsuspended: asked once, never swapped (b)
-                declined = _ints(state.get("declined"))
-                offered = [c for c in new[SWAP] if c not in held and c not in declined]
+            offered, aside = [], set()
+            if held is not None:            # flagged before the update, unsuspended: asked once, never swapped (b);
+                aside = set(new[SWAP]) - held   # never offered: one declined, or one a move read before (swapped)
+                skip = _ints(state.get("declined")) | {c for c in aside if str(c) in (state.get("cards") or {})}
+                offered = sorted(aside - skip)
                 new[SWAP] = [c for c in new[SWAP] if c in held]
             move_of = {c: m for m in MOVES for c in new[m]}
             words = known_signal._words_of(url, new[IGNORE] + new[SWAP] + offered, fields, language) \
@@ -273,8 +274,7 @@ def read(language, url, decks, fields, settings, known=None):
             out["loop"] = payoff
         now_seen = {m: sorted(found[m]) for m in MOVES}
         if out.get("loop_error"):                           # a swap not queued stays new for the next read
-            now_seen[SWAP] = sorted(set(now_seen[SWAP]) - (set(found[SWAP]) - seen[SWAP] - set(new[SWAP])
-                                                           - set(offered)))
+            now_seen[SWAP] = sorted(set(now_seen[SWAP]) - (set(found[SWAP]) - seen[SWAP] - set(new[SWAP]) - aside))
         if held is not None:
             state.setdefault("green", {})[profile] = flag
             if offer_words:
@@ -316,11 +316,12 @@ def _taken_back(language, url, gone, flag=FLAG_DEFAULTS[SWAP]):
 # --- the one-time offer (SWAP-GREEN b): cards already carrying the Swap flag, unsuspended, at its first read ------ #
 def _offer(state, profile, flag, found):
     """The cards found at a first read kept as the offer (pending); a pending offer of this profile keeps its cards."""
-    old = state.get("offer") or {}
-    kept = [c for c in old.get("cards") or () if old.get("state") == PENDING and old.get("profile") == profile]
-    have = {c["card"] for c in kept}
+    old = state.get("offer") or {}             # each card with its Anki profile (card ids are a profile's own); a
+    kept = [c for c in old.get("cards") or () if old.get("state") == PENDING and isinstance(c, dict)]   # pending
+    have = {(c.get("profile", old.get("profile")), c.get("card")) for c in kept}       # offer keeps its cards
     state["offer"] = {"state": PENDING, "profile": profile, "flag": flag, "at": _now(),
-                      "cards": kept + [{"word": w, "card": c, "note": n} for w, c, n in found if c not in have]}
+                      "cards": kept + [{"word": w, "card": c, "note": n, "profile": profile} for w, c, n in found
+                                       if (profile, c) not in have]}
 
 
 def offer(language):
@@ -346,15 +347,21 @@ def accept_offer(language):
         got = state.get("offer") or {}
         if got.get("state") != PENDING:
             return 0
-        cards = _ints(c.get("card") for c in got.get("cards") or () if isinstance(c, dict))
         read = _ints((state.get("cards") or {}).keys())
-        mine = (state.get("seen") or {}).get(got.get("profile"))
-        if isinstance(mine, dict):
-            mine[SWAP] = sorted(_ints(mine.get(SWAP)) - (cards - read))
+        by_profile = {}
+        for c in got.get("cards") or ():
+            if isinstance(c, dict):
+                by_profile.setdefault(c.get("profile", got.get("profile")), set()).update(_ints([c.get("card")]))
+        asked = 0
+        for profile, cards in by_profile.items():
+            mine = (state.get("seen") or {}).get(profile)
+            if isinstance(mine, dict):
+                mine[SWAP] = sorted(_ints(mine.get(SWAP)) - (cards - read))
+            asked += len(cards - read)
         got.update(state=ACCEPTED, answered=_now())
         state["offer"] = got
         _save(language, state)
-        return len(cards)
+        return asked
 
 
 def decline_offer(language):

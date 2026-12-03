@@ -1373,7 +1373,10 @@ def _connected(st, item, word, online=None):
         return Status("retry", STRINGS["retry"], tip, "warn")
     if item is not None and item.kind == connect_feed.NOTHING:
         # Kura-NT: mined, no card ever made of it (`feed.NOTHING`) — said so while it holds no card, never "cards you
-        # deleted"; anything else (✓, a new try's) stays its own
+        # deleted"; anything else (✓, a new try's) stays its own — but a *Mine the new words* press that made nothing
+        # (SWAP-WHEN, `feed.TOPPED`) says so over its ✓ until its next job: the press never ends in silence
+        if item.source == connect_feed.TOPPED and st.kind in ("in_anki", "deleted"):
+            return _nothing(1)
         return _nothing(1) if st.kind == "deleted" else st
     if item is None or st.kind in ("in_anki", "no_media") or (st.kind == "mining" and item.kind != connect_feed.MINING):
         return st
@@ -1485,6 +1488,12 @@ def _row_connected(st, eps, connect, word):
                 retry = new
             elif new.kind == "mining" or (new.tone == "warn" and new.kind != "retry"):
                 return new                  # its progress and *Stop*; or *Not timed*, *No video*, Anki (RM2)
+    if retry is None and st.kind in ("in_anki", "deleted"):
+        # SWAP-WHEN: its parts with cards are passed by above; one whose *Mine the new words* made nothing says so
+        # over the row's ✓ (an episode's or a movie's row is its one part), · n for a show's several
+        topped = sum(1 for e in eps if getattr(connect.get(e.id), "source", None) == connect_feed.TOPPED)
+        if topped:
+            return _nothing(topped)
     return retry or st
 # --- end P4.1 L2
 

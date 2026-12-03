@@ -1104,11 +1104,25 @@ def read_known_signal(language, url, decks, fields, settings, known=None):
         return None
     try:
         from app.connect import review_loop
-        return review_loop.read(language, url, _clean_decks(decks), [str(f) for f in (fields or [])], settings,
-                                known=known)
+        got = review_loop.read(language, url, _clean_decks(decks), [str(f) for f in (fields or [])], settings,
+                               known=known)
     except Exception as e:
         print(f"Count as known in Anki skipped: {e}")
         return None
+    if ((got or {}).get("loop") or {}).get("swap"):
+        _start_connect(settings)
+    return got
+
+
+def _start_connect(settings):
+    """SWAP-WHEN: the loop queued a swap (a green flag read): Connect starts to make it, as a mine press starts it
+    (`kick.kick`: only while Connect is on, never paused or with an update staged; a running one looks now), never
+    left until some episode's job opens Connect. Never raises: its next start makes it."""
+    try:
+        from app.connect import kick
+        kick.kick(settings)
+    except Exception as e:
+        print(f"Connect wasn't started for the swaps (its next start makes them): {e}")
 
 
 def clear_backlog(language):

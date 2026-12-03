@@ -420,9 +420,9 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     _finish_undos(steps, ledger, lang)
                 if (summary["looks"] - 1) % OFFER_EVERY == 0:     # Kura-AB3 A2 r2 B1: whatever the queue
                     _add_audio_offers(steps, ledger, lang)          # (a book mined out has no job)
-                if not _open_jobs(ledger, lang, parked):
+                if not _open_jobs(ledger, lang, parked) and not _swap_due(ledger, lang):
                     _gone_look(steps, lang)     # nothing to mine: the deleted-cards look all the same (once a run)
-                    continue
+                    continue                    # (SWAP-WHEN: a swap waiting is work, its job made in `_language`)
                 work = True
                 if lang not in begun:
                     ledger.mark_run(lang)
@@ -449,7 +449,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 # nothing to look at again — unless a kick came during this pass (a video linked while Connect mined
                 # another episode: Michi-VF review B1) and let a parked job go: then one more pass, never an exit
                 # that leaves it parked for a start no one makes (a link puts nothing in the inbox)
-                if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) for lang in languages)):
+                if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
+                                                              for lang in languages)):
                     break
                 continue
             if not _window_open(steps):
@@ -974,6 +975,18 @@ def _swap_look(steps, ledger, lang, store_now):
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
+
+
+def _swap_due(ledger, lang):
+    """SWAP-WHEN: a swap waiting to be made (`swap.due`: a green flag a sync queued, a journey ⇄, *Add now* or *Bad card*
+    ask) — work for the language's pass as an open job is, so it is made at Connect's next look, never only once some
+    episode's job opens the language. A look that can't read it is none (logged): the next job's look makes it."""
+    try:
+        from app.connect import swap
+        return swap.due(ledger, lang)
+    except Exception:
+        log.info("Connect couldn't look at the waiting swaps this time (%s)", lang, exc_info=True)
+        return False
 
 
 def _after_mining(steps, ledger, lang, out, on_battery=False):

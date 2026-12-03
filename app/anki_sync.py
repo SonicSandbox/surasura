@@ -39,7 +39,7 @@ from app import anki_connect
 from app.anki_connect import AnkiError
 from app.anki_utils import clean_field_html
 from app.path_utils import decode_text, get_user_files_path, read_text
-from app.token_index import known_signature
+from app.token_index import kana_sentence_notes, kana_sentences_path, known_signature
 from app.unicode_ranges import HAN, KANA
 
 KNOWN_FILE = "KnownWord.json"
@@ -48,8 +48,10 @@ STATE_VERSION = 1
 # Bump when a studied note's words would now be read differently: a state saved under another reading makes the next
 # sync a full one, once (append-only: what was read before stays known). 2: a word field holding a sentence is read
 # whole, as "Also read" reads one (`anki_match.holds_sentence`; was its first clause: でも、そんな気がする -> でも).
-# Japanese only: Chinese read every line whole already.
-READING_VERSION = 2
+# Japanese only: Chinese read every line whole already. 3: a card written in kana alone keeps its sentence beside
+# KnownWord.json (`_keep_sentences`, KANA-KNOWN: the known words read its word there), so the cards studied before are
+# read once more for theirs.
+READING_VERSION = 3
 SOURCE = "AnkiConnect"
 # The source of the words GraduatedList.txt held, merged once into KnownWord.json (app/graduated_merge.py): Replace
 # keeps them.
@@ -67,7 +69,8 @@ BACKLOG_FILE = "anki_backlog.json"
 # Bump when a note's entry would now be read differently: a backlog saved under another version is
 # read again in full, once. 2: a field is read as its one word (`anki_match.card_word`: 「撒く」 -> 撒く).
 # 3: in NFKC (ﾊﾞｼｯと -> バシッと). 4: a Japanese card in kana alone keeps its sentence (`_note_sentence`, Kyou-KN).
-BACKLOG_VERSION = 4
+# 5: every other card keeps its sentence too, as text (`line`: the journey's "On your card" is that line, #808).
+BACKLOG_VERSION = 5
 # The note field a card's sentence is read from — Junban's (`modules/junban/connect.sentence_of`): a card written in
 # kana alone is read in it (`anki_match.card_word_in_sentence`: まく in 水をまく is 撒く).
 SENTENCE_FIELD = "Sentence"
@@ -837,9 +840,11 @@ def _sync(language, url, decks, fields, include_suspended, full, settings=None, 
 
     result.added = len(new_entries)
     result.total_known = len(file.keys())
+    # Before the state: its known_sig signs the sentences too. Unreadable in a delta: the next sync reads in full.
+    kept = _keep_sentences(language, notes, fields, full=full)
     _save_state(language, {
         "url": url, "decks": decks, "fields": fields, "include_suspended": include_suspended,
-        "reading": READING_VERSION,
+        "reading": READING_VERSION if kept else None,
         "note_ids": sorted(note_ids),                       # N, not a union (spec gotcha 8)
         "known_sig": known_signature(known_path),           # AFTER our own write (gotcha 7)
         "last_sync": now, "last_added": result.added,
@@ -912,15 +917,33 @@ def count_backlog(language):
     return len(notes) if isinstance(notes, dict) else 0
 
 
-def backlog_keys(language):
+def backlog_keys(language, saved=None):
     """Every key a report word can match a backlog card by — its word and, for Japanese kana, the
-    hiragana fold (`anki_match`). An empty set for anyone who never synced."""
-    notes = load_backlog(language).get("notes")
+    hiragana fold (`anki_match`). An empty set for anyone who never synced. `saved`: the backlog the caller already
+    read (`load_backlog`), so one render parses the file once."""
+    notes = (saved if isinstance(saved, dict) else load_backlog(language)).get("notes")
     keys = set()
     for entry in (notes.values() if isinstance(notes, dict) else ()):
         if isinstance(entry, dict):
             keys.update(str(k) for k in entry.get("keys") or [] if k)
     return keys
+
+
+def note_words(language):
+    """{note id: its card's word as the last sync read it} — the new cards' (the backlog) and the young cards' (Piyo's
+    record), each read again by the sync once edited in Anki (`edited:n`), so a card the learner corrected (棘 → 毒棘)
+    is its new word here. Connect's record names a card by the word it was made for; this is what it is now
+    (`connect.deleted._newer_cards`). Read-only, no Anki call: {} for anyone who never synced, or a file unreadable."""
+    out = {}
+    for notes in (load_young(language).get("notes"), load_backlog(language).get("notes")):    # (a new card's last)
+        for note_id, entry in (notes.items() if isinstance(notes, dict) else ()):
+            word = entry.get("word") if isinstance(entry, dict) else None
+            if isinstance(word, str) and word:
+                try:
+                    out[int(note_id)] = word
+                except (TypeError, ValueError):
+                    continue
+    return out
 
 
 def _note_word(note, fields, language):
@@ -953,12 +976,44 @@ def _note_sentence(note, word, language):
     return raw if isinstance(raw, str) and raw.strip() else ""
 
 
+def _keep_sentences(language, notes, fields, fresh=False, full=True):
+    """Keep each studied note's word and raw sentence, for a Japanese card written in kana alone (`_note_sentence`),
+    in KANA_SENTENCES_FILE beside KnownWord.json — the known words read its word there (KANA-KNOWN,
+    `analyzer.load_known_words`), as Junban and the ✓ chip do; KnownWord.json stays append-only. A note read again (an
+    edit) is kept as it reads now, or dropped once it is no such card; one not read stays. `fresh` (Replace): only the
+    notes read now. Written only when it changed (atomic), under the caller's known-words lock; raises OSError.
+    -> False when a delta (`full` False) finds the file there but unreadable: nothing written over the other cards'
+    sentences — the caller makes the next sync a full one, which reads them all again."""
+    if language != "ja":
+        return True
+    path = kana_sentences_path(_known_path(language))
+    try:
+        kept = {} if fresh else kana_sentence_notes(_known_path(language), strict=not full)
+    except ValueError:
+        return False
+    before = dict(kept)
+    for note in notes or ():
+        if note.get("noteId") is None:
+            continue
+        word = _note_word(note, fields, language)
+        sentence = _note_sentence(note, word, language) if word else ""
+        if sentence:
+            kept[str(note["noteId"])] = [word, sentence]
+        else:
+            kept.pop(str(note["noteId"]), None)
+    if kept != before or (fresh and os.path.exists(path) and not kept):
+        _atomic_write_json(path, {"version": 1, "notes": kept}, indent=None)
+    return True
+
+
 def _backlog_entry(note, fields, language):
-    """{word, keys, source, freqsort} for one backlog note, or None when it holds no usable word. The
+    """{word, keys, source, freqsort[, sentence | line]} for one backlog note, or None when it holds no usable word. The
     word comes from the known sync's WORD field (`word_field`: Auto = the first; never the "Also read"
     field, even on a note type that lacks the word field), read the way Junban reads it
     (`anki_match.card_word`: 「撒く」 and 撒く<br>まく are 撒く), so the report and the reorder agree on a
-    card's word."""
+    card's word. Its sentence: a Japanese card in kana alone keeps it raw (`sentence`, the ✓ chip reads its word
+    there); every other card keeps it as text (`line`, #808: the journey tags the line the card holds) — the one copy
+    each, read as `line or sentence`."""
     from app import anki_match
     word = _note_word(note, fields, language)
     if word is None:
@@ -981,6 +1036,10 @@ def _backlog_entry(note, fields, language):
     sentence = _note_sentence(note, word, language)
     if sentence:
         entry["sentence"] = sentence            # Kyou-KN: a kana card's word is read in it (the ✓ chip)
+    else:
+        line = text(SENTENCE_FIELD)
+        if line:
+            entry["line"] = line                # #808: the line the card holds (the journey's "On your card")
     return entry
 
 
@@ -1357,7 +1416,7 @@ def replace(language, url, decks, fields, include_suspended=False, dry_run=False
             return refused
         try:
             return _replace_held(language, result, known_path, words, url, decks, fields, include_suspended,
-                                 note_ids, now, expect, newest)
+                                 note_ids, now, expect, newest, notes)
         finally:
             if held is not None:
                 held.release()
@@ -1375,7 +1434,7 @@ def _count_replacement(result, path, language, words, newest=None):
 
 
 def _replace_held(language, result, known_path, words, url, decks, fields, include_suspended, note_ids, now,
-                  expect=None, newest=None):
+                  expect=None, newest=None, notes=()):
     """`replace`'s write, holding KnownWord.json's lock: the numbers checked against the confirmed ones, the backup,
     then the write."""
     refusal = known_file_refusal(language)                # changed since the dry run: still never written over
@@ -1394,6 +1453,7 @@ def _replace_held(language, result, known_path, words, url, decks, fields, inclu
         return result
     try:
         _atomic_write_json(known_path, _fresh_file(words))
+        _keep_sentences(language, notes, fields, fresh=True)       # a clean slate: only the cards read now
         state = load_state(language)
         state.update({
             "url": url, "decks": decks, "fields": fields, "include_suspended": include_suspended,

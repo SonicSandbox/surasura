@@ -37,8 +37,8 @@ def test_settings_defaults_shape():
         # (§17's "i+1 first" is no setting any more: always, Kyou-MO.)
         # WP-M — which of Surasura's two orders to follow.
         "junban_order": "content",
-        # WP-N — the report's own markers, as tags and as a filter.
-        "junban_tag_markers": False,
+        # WP-N — the report's own markers, as tags and as a filter. On by default since 3.0.22 (MARKERS-ON).
+        "junban_tag_markers": True,
         "junban_only_markers": [],
         # WP-L — the optional card touch-ups.
         "junban_tag": "Surasura",

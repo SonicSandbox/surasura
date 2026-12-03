@@ -105,7 +105,8 @@ def read_previews(settings, language):
         return word_selection.band_previews(
             freqs, sel.get("bands_ppm"), sel.get("min_count", word_selection.DEFAULT_MIN_COUNT),
             freqs["total_tokens"] / (store.file_count() or 1),
-            sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE))
+            sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE),
+            sel.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE))
     finally:
         store.close()
 
@@ -166,22 +167,34 @@ def _nothing_new():
 PUT_BACK_KEY = "settings:connect_tidy:put-back"       # its own press: *Tidy now* working doesn't silence it
 
 
-def read_sound(language):
-    """(A worker.) AUDIO-FILL: *Add sound*'s count as Connect last kept it (`card_sound.counted`: one ledger row), or
-    None (none kept yet, Connect absent, a read that failed)."""
+def read_sound(language, settings=None):
+    """(A worker.) AUDIO-FILL: *Add sound*'s count as Connect last kept it (`card_sound.counted`: one ledger row), with
+    whether the AI voice is on (`voice`) and how far ahead it voices (`days`) — SETTINGS-PASS — or None (none kept
+    yet, Connect absent, a read that failed)."""
     try:
         from app.connect import card_sound
-        return card_sound.counted(language)
+        got = card_sound.counted(language)
+        if got is not None:
+            got = dict(got, voice=card_sound._voice_on(settings, language), days=card_sound.days_of(settings))
+        return got
     except Exception:
         return None
 
 
 def sound_count_line(got):
-    """*Add sound*'s count beside its button, or "" (none kept yet: nothing shown)."""
+    """*Add sound*'s count beside its button, or "" (none kept yet: nothing shown). With no real sound to add and cards
+    waiting for the AI voice (on), it says so and when they get it (SETTINGS-PASS: "every card has it" read as if
+    the silent cards were done)."""
     if not got:
         return ""
     n = int(got.get("real") or 0)
-    return S.SOUND_COUNT_ONE if n == 1 else S.SOUND_COUNT.format(n=n) if n else S.SOUND_COUNT_NONE
+    if n:
+        return S.SOUND_COUNT_ONE if n == 1 else S.SOUND_COUNT.format(n=n)
+    ai = int(got.get("ai") or 0)
+    if ai and got.get("voice"):
+        ahead = S.SOUND_AHEAD.get(got.get("days"), S.SOUND_AHEAD_DAYS.format(n=got.get("days")))
+        return S.SOUND_WAIT_AI_ONE.format(ahead=ahead) if ai == 1 else S.SOUND_WAIT_AI.format(n=ai, ahead=ahead)
+    return S.SOUND_COUNT_NONE
 
 
 def sound_words(got):
@@ -838,7 +851,9 @@ class Live(QObject):
             import html
             from app.practice import STARTER
             view = self.page.row(row_id)
-            words = view.layout().itemAt(0).layout()                      # the row's words column
+            box = view.layout()                  # the row's words column: its first layout (Piyo's logo, a label,
+            words = next(box.itemAt(i).layout() for i in range(box.count())   # may stand before it: SETTINGS-PASS)
+                         if box.itemAt(i).layout() is not None)
             starter = sc.Door(S.PRACTICE_STARTER, tooltip=S.PRACTICE_STARTER_TIP, name=S.PRACTICE_STARTER)
             starter.clicked.connect(lambda _c=False: self.copy_practice("starter"))
             from app.qt import help_card           # help cards (§6.4): the ? is a press now — Piyo's card
@@ -920,6 +935,8 @@ class Live(QObject):
         self._paint_setup()
         if "enable_junban" in keys:
             self._paint_needs()                # S1: Card order's needs line follows 順's switch
+        if keys & {"enable_irodori", "card_sound_days"}:
+            self._read_sound()                 # SETTINGS-PASS: *Add sound*'s line follows the AI voice and its days
 
     def _language(self, _language):
         self.facts.update(known=None, band=None, auto=False, previews=None)
@@ -1549,8 +1566,9 @@ class Live(QObject):
                            failed=lambda info: done({"why": str(info[1] if len(info) > 1 else info)}))
 
     # --- REMAKE (3.0.19; PROVISIONAL words): *Make my new cards again…* — the count on a worker (`tidy.act_remake_plan`:
-    # Anki synced, read under its write lock, nothing deleted), then the sheet (the counts, *from before* off, No by
-    # default), then the yes on a worker (`tidy.act_remake`); its copy goes back through *Put back…*
+    # Anki synced, read under its write lock, nothing deleted), then the sheet (REMAKE-KEEP, 3.0.22: a table of what
+    # goes and what stays, `remake_sheet`; *from before* and *flagged and asked for* off, No by default), then the yes
+    # on a worker (`tidy.act_remake`, the two ticks as given); its copy goes back through *Put back…*
     def remake_count(self):
         from app.cli.contract import CliError
         from app.connect import tidy
@@ -1570,43 +1588,33 @@ class Live(QObject):
             return None
         if "made" not in got:
             return self._remake_said(got)
-        made, before = len(got.get("made") or ()), len(got.get("before") or ())
-        if not made and not before:
+        from app.qt import remake_sheet
+        if not remake_sheet.any_go(got):
             return self._remake_said({"say": _nothing_new()})
-        kept = got.get("kept") or {}
-        lines = [S.REMAKE_COUNTS.format(made=made)] if made else []
-        if kept:
-            lines.append(S.REMAKE_KEPT.format(kept=sum(kept.values()),
-                                              whys=" · ".join(f"{why} {n}" for why, n in sorted(kept.items()))))
         from app.connect.settings_values import cap_of
         # the pace: the learner's own cap for this language, read as its control shows it (`get()` is frozen: a
         # per-language cap is a mapping, never a dict)
         cap = cap_of(catalog.plain((self._settings() or {}).get("connect_backlog_cap", 300)), language)
         pace = S.REMAKE_PACE.format(cap=cap) if cap else S.REMAKE_PACE_ALL
-        lines += [pace, S.REMAKE_SYNC, S.REMAKE_EDITS]
-        asked = []                                # this sheet's own tick, never a later sheet's
-        if made:
-            title = S.REMAKE_ASK_ONE if made == 1 else S.REMAKE_ASK.format(n=made)
-            tick = (S.REMAKE_BEFORE_ONE if before == 1 else S.REMAKE_BEFORE.format(n=before)) if before else None
-        else:                                       # only cards from before wait: the sheet asks about them alone
-            title, tick = S.REMAKE_ASK_BEFORE_ONE if before == 1 else S.REMAKE_ASK_BEFORE.format(n=before), None
+        sheet = []                                # this card's own table and ticks (the title is the sheet's)
         self.remake_card = confirm.ask(
-            self.page, title, "\n\n".join(lines), S.REMAKE_YES,
+            self.page, "", "\n\n".join([pace, S.REMAKE_SYNC, S.REMAKE_EDITS]), S.REMAKE_YES,
             S.REMAKE_YES_TIP.format(cap=cap) if cap else S.REMAKE_YES_TIP_ALL, default_no=True, danger=True,
-            check=tick, check_tip=S.REMAKE_BEFORE_TIP,
-            on_answer=lambda yes: yes and self.remake_go(language, not made or bool(asked[0].checked)))
-        asked.append(self.remake_card)
+            build=lambda card: sheet.append(remake_sheet.RemakeSheet(card, got)),
+            on_answer=lambda yes: yes and self.remake_go(language, sheet[0].before, sheet[0].wide))
+        self.remake_table = sheet[0]
         return self.remake_card
 
-    def remake_go(self, language, before=False):
-        """The sheet's yes for the language it counted (never the one shown now, if the learner switched)."""
+    def remake_go(self, language, before=False, wide=False):
+        """The sheet's yes for the language it counted (never the one shown now, if the learner switched), its two
+        ticks as they were at the yes."""
         from app.cli.contract import CliError
         from app.connect import tidy
         settings = dict(self._settings() or {})
 
         def go():
             try:
-                return tidy.act_remake(settings, language, before=before)
+                return tidy.act_remake(settings, language, before=before, wide=wide)
             except CliError as e:
                 return {"cards": 0, "why": e.message}
 
@@ -1642,7 +1650,9 @@ class Live(QObject):
         if "count" not in self.parts.get("card_sound_add", {}):
             return                                        # (its row not built yet: read when it is)
         language = self.page.language
-        self._run(read_sound, language, then=lambda got, lang=language: self._sound(lang, got))
+        asked = self._sound_asked = getattr(self, "_sound_asked", 0) + 1    # the latest read wins: two reads on the
+        self._run(read_sound, language, self._settings(),                 # pool may land in either order
+                  then=lambda got, lang=language: asked == self._sound_asked and self._sound(lang, got))
 
     def _sound(self, language, got):
         from PyQt6 import sip

@@ -1698,7 +1698,13 @@ class SettingsPage(QWidget):
         if take is not None and take(default):
             return
         before = self._settings()
-        written = self._write_row(row, default, before)
+        written = catalog.unchoose(row, before)             # *Meanings*: back to not chosen, never a saved value
+        if written is not None:
+            if not written:
+                return
+            self._write(before, written)
+        else:
+            written = self._write_row(row, default, before)
         if written is None:
             return
         self._refresh_visibility(anchor=view)

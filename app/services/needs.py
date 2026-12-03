@@ -301,6 +301,12 @@ STRINGS = {
     "voice_title": "Some cards need the AI voice: set it up",
     "voice_say": "{n} of your cards have no real sound to cut from. The AI voice can read their sentences, made on this "
                  "computer.",
+    # NEEDS-FIX (PROVISIONAL): the same card while the voice's setup runs — where it is, and *Show it* opens it there
+    "voice_running_title": "Setting up the AI voice · step {step} of {of}",
+    "voice_testing_title": "Setting up the AI voice · trying it here",
+    "voice_running_say": ("The AI voice is being set up in the background: you can go on using Surasura. Show it opens "
+                          "its setup where it is."),
+    "voice_show_it": "Show it",
     "voice_say_one": "1 of your cards has no real sound to cut from. The AI voice can read its sentence, made on this "
                      "computer.",
     "more_say": "Next {to} episodes makes cards for your next {to} episodes by themselves, up to {cap} waiting. Keep "
@@ -383,10 +389,29 @@ STRINGS = {
     "swapped_why_hand": "You'd changed its sentence by hand, so it got a new card.",                 # decision 5
     "swapped_why_not_ours": "Surasura didn't make its card, so it got a new card.",                  # decision 6
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
-    "swap_waits_title": "No other sentence for 「{word}」 yet.",
-    "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
-    "swap_waits_say": ("Your library says these words in one sentence only, the one on their card. Their new card is "
-                       "made once a new episode or book says them again."),
+    # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
+    "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
+    # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
+    "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
+    # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
+    "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
+    # #817 (PROVISIONAL): "no new card", true for every reason a line names (Anki Miner's answer among them)
+    "swap_waits_title": "No new card for 「{word}」 yet.",
+    "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
+    "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
+                       "Generate finds it."),
+    # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
+    "swap_waits_line": "「{word}」: {why}",
+    "swap_why": {"one line": "your library says it in one sentence only, the one on its card",
+                 "books": "its other sentences are all in books, and no card can be made from them now",
+                 "no video": "its other sentences are in episodes whose video wasn't found",
+                 "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
+                 "none now": "its other sentences can't be read now: your next Generate reads them again",
+                 "tried": "the episodes tried made no card from it",
+                 # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
+                 "no_definition": "Anki Miner's dictionary has no entry for it",
+                 "not_found": "Anki Miner couldn't find it in its line"},
+    "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "
                                                          "video folders)",
     "why_found_named": "→ …\\{name} ✓ found: the one in a folder named like the show",
@@ -475,7 +500,8 @@ def item_key(item_id):
 def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(), asks=(), answered=frozenset(),
             mine_line=20, offers=frozenset(), cards_on=False, miner_found=True, gone_folders=(), settled=False,
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
-            generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None):
+            generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
+            voice_running=None):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -500,7 +526,8 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     Anki, the bar's *Anki · N waiting* (`status.anki_backlog`; None: no backlog saved) — a small start's one-time
     *Ready for more?* (`_more_entry`) once they are nearly studied; `ai_waiting` (VOICE-SETUP): the cards that wait
     for the AI voice while it isn't set up (Card sound's count, `sound_source.tally`'s "ai", handed in by the window
-    only then; None: nothing known) — the one-time *Some cards need the AI voice* (`_voice_entry`); `sound`
+    only then; None: nothing known) — the one-time *Some cards need the AI voice* (`_voice_entry`; `voice_running`,
+    NEEDS-FIX: the voice's setup run while it runs — the card then says its step); `sound`
     (AUDIO-FILL): Card sound's count (`card_sound.counted`) — ONE card while cards can get real sound now, until *Not
     now* (more of them ask again)."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
@@ -559,7 +586,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         MORE_CARDS not in answered else None
     if more is not None:
         out.append(more)
-    voice = _voice_entry(ai_waiting, seen) if VOICE_SETUP not in answered else None
+    voice = _voice_entry(ai_waiting, seen, voice_running) if VOICE_SETUP not in answered else None
     if voice is not None:
         out.append(voice)
     offer = (connect or {}).get("known_offer")
@@ -1230,17 +1257,34 @@ def _more_entry(view, waiting, seen):
                  data={"n": line, "to": to, "cap": cap})
 
 
-def _voice_entry(ai_waiting, seen):
+def _voice_entry(ai_waiting, seen, running=None):
     """VOICE-SETUP's one line (PROVISIONAL; Sonic § 108): *Some cards need the AI voice: set it up* — while `ai_waiting`
     cards have no real sound to cut from and the AI voice isn't set up (the window hands the count in only then) and
     it isn't answered (the caller's check). *Set it up* opens the voice's own guide; *Not now* answers it for good
-    (Settings › Anki & mining › *Card sound* has it any time) -> Entry or None."""
+    (Settings › Anki & mining › *Card sound* has it any time). `running` (NEEDS-FIX): the voice's setup run as it is
+    now ({"phase", "step", "of"}) while it runs — the card says where it is, and its one press, *Show it*, opens the
+    guide there (`voice_running`) -> Entry or None."""
     if not isinstance(ai_waiting, int) or ai_waiting <= 0:
         return None
+    if running:
+        testing = running.get("phase") == "testing"
+        title = STRINGS["voice_testing_title"] if testing else STRINGS["voice_running_title"].format(
+            step=running.get("step") or 1, of=running.get("of") or 6)
+        return Entry(key=VOICE_SETUP, kind=VOICE_SETUP, title=title, lines=(), actions=("voice_setup",),
+                     unseen=VOICE_SETUP not in seen, say=STRINGS["voice_running_say"],
+                     data={"n": ai_waiting, "running": True, "labels": {"voice_setup": STRINGS["voice_show_it"]}})
     return Entry(key=VOICE_SETUP, kind=VOICE_SETUP, title=STRINGS["voice_title"], lines=(),
                  actions=("voice_setup", "voice_not_now"), unseen=VOICE_SETUP not in seen,
                  say=STRINGS["voice_say_one"] if ai_waiting == 1 else STRINGS["voice_say"].format(n=ai_waiting),
                  data={"n": ai_waiting})
+
+
+def voice_running(entry, running):
+    """NEEDS-FIX: VOICE-SETUP's card `entry` as the voice's setup run now is (`running`: its state while it installs or
+    tests) — what the window shows at each of the run's steps without gathering again -> Entry (its seen state kept)."""
+    n = (entry.data or {}).get("n")
+    got = _voice_entry(n, (), running)
+    return entry if got is None else got._replace(unseen=entry.unseen)
 
 
 def sound_key(record):
@@ -1562,7 +1606,7 @@ def _swap_why(why):
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours",
-            s.NO_RENDER: "swapped_why_render"}.get(why)
+            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):
@@ -1585,8 +1629,12 @@ def _swap_entries(connect, seen, answered=frozenset()):
         else:                                          # a new card; why, once, when the setting asked for the same
             title, actions = STRINGS["swapped_title"].format(word=word), ("undo_swap", "leave_swap")
             why = _swap_why(made.get("kind_why"))
-            say = (STRINGS[why] + " " if why else "") + STRINGS[
-                "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
+            if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
+                title = STRINGS["swapped_title_add_now"].format(word=word)                   # ADDNOW-TITLE
+                say = STRINGS[why or "swapped_say_add_now"]
+            else:
+                say = (STRINGS[why] + " " if why else "") + STRINGS[
+                    "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
                          say=say, data={"id": int(made["id"]), "word": made.get("word")}))
     waits = list(swaps.get("waits") or ())
@@ -1595,10 +1643,19 @@ def _swap_entries(connect, seen, answered=frozenset()):
         if key not in answered:
             title = (STRINGS["swap_waits_title"].format(word=waits[0].get("word") or "") if len(waits) == 1 else
                      STRINGS["swap_waits_title_many"].format(n=len(waits)))
-            out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=(), actions=("leave_swap_wait",),
+            lines = tuple(NeedLine(key=f"{SWAP_WAITS}:{w['id']}", text=STRINGS["swap_waits_line"].format(
+                word=w.get("word") or "", why=_swap_wait_why(w.get("why"))), item_id=None, label=w.get("word") or "",
+                number=None, rel_path=None, actions=()) for w in waits)      # NEEDS-FIX: each word, its own reason
+            out.append(Entry(key=key, kind=SWAP_WAITS, title=title, lines=lines, actions=("leave_swap_wait",),
                              unseen=key not in seen, say=STRINGS["swap_waits_say"],
                              data={"words": [w.get("word") for w in waits]}))
     return out
+
+
+def _swap_wait_why(why):
+    """A waiting swap's reason in the card's words (NEEDS-FIX); one kept before reasons were (NO_LINE) or unknown: the
+    plain one — never a reason it may not be."""
+    return STRINGS["swap_why"].get(why) or STRINGS["swap_why_other"]
 
 
 def badge(entries_):
@@ -2176,6 +2233,13 @@ def _fold(text):
     return re.sub(r"[\W_]+", "", (text or "").casefold())
 
 
+def _season_episode_label(place):
+    """`episode_names.season_episode`'s (season, episodes, …) as a name writes it: `S04E14`, `S01E05-E06`."""
+    season, episodes = place[0], place[1]
+    label = f"S{season:02d}E{episodes[0]:02d}"
+    return label + (f"-E{episodes[-1]:02d}" if len(episodes) > 1 else "")
+
+
 _SUBS_FOLDER = re.compile(r"subs?|subtitles?|字幕", re.I)
 
 
@@ -2233,13 +2297,30 @@ def _sources(language, data_dir):
 
 def _find_one(line, data_dir, places, title, lister):
     from app.connect import runner
+    from app.episode_names import identity, season_episode
     if line.number is None:
         return line.label, None, STRINGS["why_no_number"]
     shown = f"{line.number:02d}" if isinstance(line.number, int) else str(line.number)   # LM1a: `- 12.5` is 12.5
     show = os.path.join(data_dir, *[p for p in _norm(line.rel_path).split("/")[:-1] if p])
+    want = season_episode(_norm(line.rel_path).rsplit("/", 1)[-1])
+    if want is not None:                            # #809: a subtitle that writes `S04E14` is looked for as it
+        shown = _season_episode_label(want)
+
+    def fits(path):
+        """#809: the line's episode by its number; when the subtitle writes `SxxEyy`, never a video that writes
+        another (S01E14 is not S04E14) or whose own season says another (`Season 1/Show - 14.mkv`: its folder's, or
+        its name's `S1`), and one that writes the same fits whatever number the rest reads."""
+        name = os.path.basename(path)
+        if want is None:
+            return view_rows.episode_number(name) == line.number
+        its = season_episode(name)
+        if its is not None:
+            return its == want
+        season = identity(name, folder_name=os.path.basename(os.path.dirname(path))).season
+        return view_rows.episode_number(name) == line.number and season in (None, want[0])
 
     def matching(paths):
-        return [p for p in paths if view_rows.episode_number(os.path.basename(p)) == line.number]
+        return [p for p in paths if fits(p)]
 
     names = [n for n in (_fold(title), _show_name(line.rel_path)) if _telling(n)]
 

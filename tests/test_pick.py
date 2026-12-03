@@ -427,7 +427,7 @@ def test_with_anki_up_a_card_deleted_since_the_last_sync_no_longer_blocks_its_wo
     monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
     monkeypatch.setattr(anki_sync, "load_backlog", lambda lang: {"notes": {
         "5": {"word": "用紙", "keys": ["用紙"]}, "6": {"word": "延長", "keys": ["延長"]}}})
-    monkeypatch.setattr(anki_sync, "backlog_keys", lambda lang: {"用紙", "延長"})
+    monkeypatch.setattr(anki_sync, "backlog_keys", lambda lang, saved=None: {"用紙", "延長"})
     monkeypatch.setattr(anki_sync, "_read_known_file", lambda lang: (None, None))
     monkeypatch.setattr(anki_connect, "probe", lambda url, timeout=5, required=(): {"ok": True})
     monkeypatch.setattr(anki_connect, "find_notes", lambda url, query: [6, 9])      # 5 deleted, 9 new

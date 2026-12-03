@@ -371,9 +371,14 @@ def test_choice_1_current_keeps_the_order_titles_were_sent_in_the_first_sent_on_
     now = [r["id"] for r in sorted((r for r in writer.library.items() if r["tier"] == "now"), key=lambda r: r["ord"])]
     sent = list(first.item_ids) + list(third.item_ids)                  # (never inside the title before it)
     assert [i for i in now if i in sent] == sent, "the first sent on top, in the order sent"
+    keys = {first.key, second.key, third.key}
+    assert wait_until(lambda: not keys & {a.key for _k, a in sort_screen._rows_of(screen.groups)}, 5)  # all landed
     screen.undo()                                       # all three back: the next goes to the top
     screen.undo()
     screen.undo()
+    # FLAKES-1202: a landed title comes back once its Undo lands and the view is read again (`set_groups`), never at
+    # once: the next choice waits for them, as a learner sees them come back before pressing
+    assert wait_until(lambda: keys <= set(keys_shown(screen)), 5)
     screen.choose("now")
     assert wait_until(lambda: len(calls(writer, "place")) == 4)
     assert calls(writer, "place")[3][2] == {"where": "top"}

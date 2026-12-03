@@ -1006,7 +1006,8 @@ class MasterDashboardApp:
                 avg_file = freqs["total_tokens"] / (store.file_count() or 1)
                 return word_selection.band_previews(
                     freqs, sel.get("bands_ppm"), sel.get("min_count", word_selection.DEFAULT_MIN_COUNT),
-                    avg_file, sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE))
+                    avg_file, sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE),
+                    sel.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE))
             finally:
                 store.close()
         except Exception:
@@ -1072,7 +1073,8 @@ class MasterDashboardApp:
                 # alone would never re-index: compare the identity the store was built with too.
                 return bool(store.needs_reconcile(files, **more)
                             or store.get_meta("build_sig") != token_index.build_signature(lang, script=script)
-                            or store.get_cached_known(token_index.known_signature(known_file, script)) is None)
+                            or store.get_cached_known(token_index.known_signature(known_file, script)) is None
+                            or store.lengths_missing())     # HOURS-REAL: a store from before, its back-fill
             finally:
                 store.close()
         except Exception:

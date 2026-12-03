@@ -71,6 +71,10 @@ TITLE_BAR = {"night": {"caption": "#0c1017", "border": "#161e2a", "text": "#e6ec
 # heads-up; `view_rows.pct_tone`), and amber is *needs you*. `bad` is a fill only, with `bad-type` on it.
 STATUS = MappingProxyType({"ok": "#7fcf9f", "warn": "#e7bf72", "bad": "#c02040", "bad-type": "#f8f0e0"})
 SOURCE_INK = MappingProxyType({"hato": "#f8a890", "youtube": "#ff6f7a", "anilist": "#5ec6ff"})
+# Never themed either: Anki's own flag colours, 1 red … 7 purple (as Anki's dark mode paints them, near enough), so a
+# chip beside a flag's name looks like the flag the learner put on in Anki (REMAKE-KEEP's sheet). Always with words.
+ANKI_FLAG = MappingProxyType({1: "#e5484d", 2: "#f5a340", 3: "#46a758", 4: "#3e83f5", 5: "#e05db7", 6: "#12a594",
+                              7: "#8e4ec6"})
 # The gems, by kind (brief §3: ✅ kinds, ✍ hexes; gem-kit.js `GEM`): base, light, edge. Sapphire = shows, emerald =
 # reading (and Anki's *connected* light), ruby = videos.
 GEM = MappingProxyType({

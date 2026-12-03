@@ -574,6 +574,8 @@ def test_choose_an_image_copies_it_keeps_the_old_one_dated_and_undo_takes_it_bac
     trash = os.path.join(covers_dir, ".trash")
     assert any(n.startswith(path[len("user:"):].rsplit(".", 1)[0]) for n in os.listdir(trash))   # dated backup
     assert os.path.isfile(kept)                                # ... and still there for the Undo
+    # the writer shows a change in the store before it calls on_saved (moves.py): both saves told, then counted
+    assert wait_until(lambda: len(lib.saved) == 2, 5)
     n = len(lib.saved)
     lib.writer.undo()
     assert wait_until(lambda: lib.record(work) == (source, path, True), 5)

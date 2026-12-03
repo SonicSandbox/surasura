@@ -37,11 +37,15 @@ def _tags(fake, card_id):
 
 
 def _state(fake):
-    """Every card's (due, queue) and its note's tags: what Undo must put back. The `Surasura::for::<show>` label is
-    left out: it describes the order as it stands, and the next re-order sets it (`modules/junban/show_tags.py`, "Not
+    """Every card's (due, queue) and its note's tags: what Undo must put back. The `Surasura::up-next::<show>` label and
+    the journey's ✦ ⚖ 📖 marks (`Surasura::☆ / ::⚖ / ::文`, MARKERS-ON) are left out: they describe the order and the
+    words as they stand, and the next re-order sets them (`modules/junban/show_tags.py`, `touchup.plan_markers`: "Not
     an undo matter")."""
+    from modules.junban import touchup
+    marks = {touchup.marker_tag(touchup.MARKER_PARENT, marker) for marker in touchup.MARKERS}
     return {card_id: (card["due"], card["queue"],
-                      tuple(sorted(t for t in _tags(fake, card_id) if not t.startswith("Surasura::for::"))))
+                      tuple(sorted(t for t in _tags(fake, card_id)
+                                   if not t.startswith(("Surasura::up-next::", "Surasura::for::")) and t not in marks)))
             for card_id, card in fake.cards.items()}
 
 

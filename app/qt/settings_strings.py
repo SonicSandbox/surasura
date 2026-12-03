@@ -185,7 +185,9 @@ SHOW_ME_NAME = "{need}: {show}"                                 # *Show me*, for
 
 # --- the group names inside a section ------------------------------------------------------------------------------ #
 GROUPS = {
-    "loop": "Your daily loop", "from_library": "Cards from your library",
+    # SETTINGS-PASS (3.0.22, PROVISIONAL): Anki & mining's four parts — *Your cards*, *While you review* (the loop's
+    # three moves), *How mining runs* (from *Mine automatically* on), *Cards already in Anki*
+    "your_cards": "Your cards", "loop": "While you review", "from_library": "How mining runs",
     "in_anki": "Cards already in Anki", "anki": "Anki", "names": "Names", "words_phrases": "Words and phrases",
     "houseki": "Houseki tools", "not_on_list": "Cards not on your list", "beta": "Beta",
     "card_sound": "Card sound",
@@ -349,11 +351,14 @@ ROWS = {
                                                   "Surasura makes them again with the best sentence. A copy is kept.",
                        "Start your new cards clean: the studied ones stay; Put back… brings these back.",
                        "remake make again new cards clean start fresh delete unstudied backlog legacy old rebuild"),
-    # a7 (DIAGNOSIS 5): an extra, under More options — the library's folders are always searched
-    "connect_video_folders": ("More video folders",
-                              "Library folders are searched already. Add others only if needed.",
-                              "Extra folders for videos kept outside your library.",
-                              "video folders pair moved where videos looked for more"),
+    # a7 (DIAGNOSIS 5): an extra, under More options — the library's folders are always searched. SETTINGS-PASS
+    # (PROVISIONAL words): named for what it holds — only card clips and pictures read it (`connect/videos.py`)
+    "connect_video_folders": ("Videos kept elsewhere",
+                              "Only for your cards' sound and pictures: where Surasura looks when a video isn't beside "
+                              "its subtitle. Your library's folders are searched already.",
+                              "Folders of videos kept outside your library, for card clips",
+                              "video folders more videos other drive nas moved pair where videos looked for card clips "
+                              "pictures elsewhere"),
     "connect_trust_timing": ("Trust my subtitles’ timing",
                              "No checker here: mine at the subtitles' own times.",
                              "Mine only once subtitles are checked in sync. On: trust them.",
@@ -364,11 +369,11 @@ ROWS = {
                       "and the next episode that has it makes its card", "deleted cards words mine again allow "
                       "never made again record reset"),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL: label and line for Sonic); its ? line says what it does and when
-    # (POLISH-321, 3.0.21; PROVISIONAL)
+    # (POLISH-321, 3.0.21; one sentence: POLISH, 3.0.23; PROVISIONAL)
     "connect_spot_every_episode": ("Check every episode’s audio first",
-                                   "Before making an episode’s cards, Surasura checks that its audio matches its "
-                                   "subtitles, for every episode rather than once per release. It’s slower; turn it "
-                                   "on when a release mixes dubs or languages.",
+                                   "Checks each episode’s audio against its subtitles before making its cards, not "
+                                   "just one per release: slower, so turn it on when a release mixes dubs or "
+                                   "languages.",
                                    "Surasura listens to a few lines of one episode of each release while it mines, "
                                    "and holds the release if its audio doesn’t say its subtitles’ lines (a dub, "
                                    "another language). On: every episode is listened to before its cards are "
@@ -439,9 +444,12 @@ ROWS = {
     "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
                               "Overwrites Anki's sort number. Restore puts it back. Off by default.",
                               "freqsort sort number overwrite"),
-    "junban_tag_markers": ("Tag ✦ ⚖ 📖 markers", "As sub-tags of the tag below",
-                           "Adds marker sub-tags (::star, ::reading) for filtered decks.",
-                           "markers star lopsided reading tag"),
+    # MARKERS-ON (3.0.22, PROVISIONAL): on by default, every listed card's marks kept true by each re-order
+    "junban_tag_markers": ("✦ ⚖ 📖 marks on your cards", "On: each re-order keeps them true on your listed cards",
+                           "✦ high leverage · ⚖ lopsided: almost all from one part of your library · 📖 a word "
+                           "you'll read more than hear. Tags under Surasura (::☆ ::⚖ ::文); a mark that no longer "
+                           "applies comes off.",
+                           "markers marks star lopsided reading tag card"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",
@@ -487,8 +495,16 @@ ROWS = {
                         "coverage percent target"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
-    "minutes_per_file": ("Minutes per file", "For the “every N hours” estimate",
-                         "How long a file takes you, for the “every N hours” estimate", "minutes per file"),
+    # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
+    "chars_per_minute": ("Reading speed",
+                         "How fast you read books, in characters a minute. To measure it: read for 5 minutes at "
+                         "your pace, then lines × characters in a line ÷ 5 (about 300 is comfortable).",
+                         "Characters a minute, for books in the “every N hours” estimate",
+                         "reading speed characters per minute chars books hours estimate"),
+    "minutes_per_file": ("Episode length when a file has no times",
+                         "Shows and videos count their own length; this is for one without times",
+                         "A show's file with no times counts this many minutes",
+                         "minutes per file episode length hours estimate"),
     "auto_max_words": ("Automatic keeps at least", "Words ahead of you",
                        "Automatic: the commonest level that holds at least this many words.",
                        "automatic max words ahead"),
@@ -651,8 +667,6 @@ ROWS = {
     "max_contexts": ("Up to", "", "Most example sentences per word", "max sentences per word"),
     "ensure_audio_example": ("Always include one with audio", "",
                              "A word always gets one video example, so you can hear it.", "audio example video"),
-    "only_i_plus_one": ("Only i+1 sentences", "Every other word already known",
-                        "Swaps a media sentence for an i+1 example when it isn't i+1.", "i+1 only"),
     "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
                   "hard cap max chars"),
 
@@ -685,15 +699,14 @@ ROWS = {
     "auto_update_enabled": ("Update automatically", "One click for small releases",
                             "One-click updates for small releases; big ones by hand.",
                             "update automatic"),
-    # Michi-LP (PROVISIONAL words): the Beta list's switch, and Connect's clips at once (More options)
-    "connect_low_priority": ("Run Anki Miner at low priority",
-                             "Mining waits for whatever else you run, so cards take longer",
-                             "Beta: Anki Miner and its clip cutting use only the CPU nothing else wants",
-                             "low priority anki miner ffmpeg cpu fans slow busy beta idle"),
-    "connect_clip_cuts": ("Clips cut at once",
-                          "Fewer: a quieter PC while cards are made. Automatic: from this PC, fewer on battery",
-                          "How many clips Anki Miner cuts at the same time. Anki Miner's own setting stays as it is",
-                          "clips cut parallel ffmpeg workers cpu fans laptop desktop load"),
+    # SETTINGS-PASS (3.0.22, PROVISIONAL words): Michi-LP's *Clips cut at once* and Beta's *Run Anki Miner at low
+    # priority* as one choice (More options); the battery rule in its ?, never as a number on a choice
+    "connect_card_pace": ("While cards are made",
+                          "Each card's sound and picture are cut from your episode. Automatic works out how many at "
+                          "once from this PC, fewer on battery.",
+                          "How hard your PC works while your cards are made",
+                          "clips cut at once parallel quiet automatic fast low priority anki miner ffmpeg cpu fans "
+                          "laptop battery load speed workers"),
     # Iro-AA, moved to *Card sound* by VOICE-SETUP (PROVISIONAL words): the AI voice, still a beta
     "ai_audio": ("AI voice", "A voice made on this computer reads a card's sentence when no real sound is found for it. "
                  "Nothing is sent anywhere.",
@@ -786,9 +799,8 @@ OPTIONS = {
     "word_search_category": {"all": "All", "anime": "Anime", "liveaction": "Live action", "youtube": "YouTube"},
     "text_size": {"S": "Small", "M": "Medium", "L": "Large"},
     "app_motion": {"follow": "Follow Windows", "full": "Full", "reduced": "Reduced"},
-    "connect_clip_cuts": {"auto": "Automatic", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"},
+    "connect_card_pace": {"quiet": "Quiet", "auto": "Automatic", "fast": "Fast"},      # SETTINGS-PASS (PROVISIONAL)
 }
-CLIP_CUTS_AUTO = "Automatic · {n} here"         # Michi-LP: the number Automatic picks on this PC now
 # The line under each choice card (Connect's own words, P3.1)
 OPTION_LINES = {}
 # An option's own tooltip (a choice's or a tablet's), where its label alone doesn't say it
@@ -796,6 +808,9 @@ OPTION_TIPS = {
     "junban_only_markers": {"star": "High leverage: the words your journey stars",
                             "lopsided": "Lopsided: words that come almost entirely from one part of your library",
                             "reading": "Reading: words you'll read but essentially never hear"},
+    "connect_card_pace": {"quiet": "One clip at a time, only when nothing else needs your PC",
+                          "auto": "As many at once as this PC can spare; fewer on battery",
+                          "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
     "junban_order_all": {False: "Your own cards go ahead of the made-for-you cards.",
@@ -898,6 +913,12 @@ SOUND_ADD = "Add sound"
 SOUND_COUNT = "{n:,} cards can get sound now"
 SOUND_COUNT_ONE = "1 card can get sound now"
 SOUND_COUNT_NONE = "Every card that can get sound has it"
+# SETTINGS-PASS (PROVISIONAL words): no real sound left to add, and cards waiting for the AI voice (on) — said, with
+# when it voices them (its *Made ahead for*: 1 / 3 / 7 days, `card_sound.DAYS`)
+SOUND_WAIT_AI = "{n:,} cards wait for the AI voice ({ahead} before they're due)"
+SOUND_WAIT_AI_ONE = "1 card waits for the AI voice ({ahead} before it's due)"
+SOUND_AHEAD = {1: "a day", 7: "a week"}
+SOUND_AHEAD_DAYS = "{n} days"
 SOUND_COUNT_TIP = "Counted the last time Surasura looked at your cards"
 SOUND_REMOVE = "Remove all AI audio…"
 SOUND_REMOVE_NONE = "No card has AI audio"
@@ -918,20 +939,33 @@ REMAKE_ASK_ONE = "Delete 1 new card and make it again?"
 REMAKE_ASK_BEFORE = "Delete the {n} cards from before Surasura and make them again?"
 REMAKE_ASK_BEFORE_ONE = "Delete the 1 card from before Surasura and make it again?"
 REMAKE_DONE_LATER = "{n} cards deleted · made again once your library is free · Put back… to undo"
-REMAKE_COUNTS = "Made by Surasura, never studied: {made}"
-REMAKE_KEPT = "Kept: {kept} ({whys})"
 REMAKE_SYNC = "Anki syncs before and after the copy is made, so a card you study on your phone stays."
 REMAKE_EDITS = "Edits you made to these cards go with them; they stay in the copy. Put back… brings them all back."
-REMAKE_BEFORE = "Also the {n} cards from before Surasura"
-REMAKE_BEFORE_ONE = "Also the 1 card from before Surasura"
-REMAKE_BEFORE_TIP = "Cards of the same note type in Surasura's deck that Surasura didn't make. Off: they stay."
+REMAKE_BEFORE = "Also the cards from before Surasura"
+REMAKE_BEFORE_TIP = "Cards of Surasura's note type it didn't make. Off: they stay."
+# REMAKE-KEEP (3.0.22; PROVISIONAL words): the second tick, and the sheet's table — one row per reason, its count, and
+# whether it goes (the ticks move rows live; the title's number follows)
+REMAKE_WIDE = "Also flagged cards and ones you asked for"
+REMAKE_WIDE_TIP = "Never-studied flagged or asked-for cards go too. Known and studied stay."
+REMAKE_ASK_NONE = "Nothing goes yet: tick what to delete and make again"
+REMAKE_GOES = "Goes"
+REMAKE_STAYS = "Stays"
+REMAKE_ROW_COUNT = "{n:,}"                    # a row's count (1,234)
+REMAKE_ROW_MADE = "Made by Surasura, never studied"
+REMAKE_ROW_BEFORE = "From before Surasura"
+REMAKE_ROW_FLAG = "{colour} flag · {means}"
+REMAKE_FLAG_MEANS = {"ignore": "Ignore", "swap": "Swap", "later": "set aside for later", "yours": "your own"}
+REMAKE_ROW_ASKED = "You asked for them (⇄, Add now)"
+REMAKE_ROW_KNOWN = "Your Known move"
+REMAKE_ROW_STUDIED = "You've studied them"
+REMAKE_TABLE_NAME = "What goes and what stays"
 REMAKE_YES = "Delete and make again"
 # the pace is the backlog cap (`connect_backlog_cap`, *Keep up to*, the row above), never a daily rate: Connect refills
 # up to it as fast as it mines, then more as the learner studies (REMAKE 3's words fix; PROVISIONAL)
 REMAKE_PACE = "Surasura makes them again: up to {cap} waiting in Anki (Keep up to, above), then more as you study."
 REMAKE_PACE_ALL = "Surasura makes them all again as it mines (Keep up to, above: 0, no limit)."
-REMAKE_YES_TIP = "Deletes them now. Surasura makes them again: up to {cap} waiting (Keep up to), then more as you study."
-REMAKE_YES_TIP_ALL = "Deletes them now. Surasura makes them all again as it mines (Keep up to: 0, no limit)."
+REMAKE_YES_TIP = "Deletes them now; made again up to {cap} waiting (Keep up to)."
+REMAKE_YES_TIP_ALL = "Deletes them now; all made again as it mines (Keep up to: 0)."
 REMAKE_DONE = "{n} cards deleted · {q} to make again · Put back… to undo"
 REMAKE_STUDIED = " · kept, you studied them meanwhile: {words}"
 REMAKE_NONE = "Nothing to make again: {why}"
@@ -1248,6 +1282,8 @@ ROWS.update({
                       "theme look night light dark journey page"),
     "journey_keys": ("Keys", "One key of your own: the page's ⚙ › Keys", "The keys your journey answers to",
                      "keys keyboard shortcuts qwerty dvorak hotkeys"),
+    "journey_focus_desk": ("In Focus", "", "What Focus (X) keeps beside the word",
+                           "focus meaning column desk hide keep x distraction"),
     "sentences_per_word": ("Sentences per word",
                            "All: every sentence kept for a word, up to about 85 — Generate and your lists grow with it",
                            "Most example sentences per word, on your journey and in your lists",
@@ -1262,5 +1298,6 @@ OPTIONS.update({
     "journey_sentence_size": _SIZES,
     "journey_theme": {"Dark Flow": "Night", "Modern Light": "Light"},
     "journey_keys": {"qwerty": "QWERTY", "dvorak": "Dvorak"},
+    "journey_focus_desk": {"keep": "Keep the meaning column", "hide": "Hide it"},
     "sentences_per_word": {**{n: str(n) for n in range(1, 11)}, 0: "All"},
 })

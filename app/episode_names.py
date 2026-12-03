@@ -211,6 +211,11 @@ SHOW_KEY_EXCEPTIONS = (
     ("ひだまりスケッチ×☆☆☆", "ひだまりスケッチ's 3rd season (2010)"),
 )
 _EXCEPTION_KEYS = frozenset(fold(title) for title, _why in SHOW_KEY_EXCEPTIONS)
+# HATO-JOIN (a Send report of 2026-11-30: hato's `<show> Season 2` beside the learner's `<show> S2`, never joined): a
+# season said at a `fold`ed title's end — `s2`, `season 2`, `2nd season`, `第2期` / `第二期` / `2期` (ja), `第二季` (zh, a
+# space before it or none) — keyed as the `s2` form is (`show_key`)
+_KEY_SEASON = re.compile(r"(?:\s+(?:s|season\s*)(\d{1,2})|\s+(\d{1,2})(?:st|nd|rd|th)\s+season|"
+                         r"\s*第\s*(\d{1,2}|[一二三四五六七八九十])\s*[期季]|\s+(\d{1,2})\s*期)$")
 
 
 def show_key(text):
@@ -218,11 +223,21 @@ def show_key(text):
     `Show!` and `Show`, `Re:Zero` and `Re Zero` are one show (two shows apart only by punctuation count as one,
     accepted) — except a title of `SHOW_KEY_EXCEPTIONS` (`Gintama'`), keyed as folded, marks kept: a show of its own.
     Asked by the covers' title check, where a loose file's copy lands (`sources._show_of`), the store's loose-file
-    title, *Same title?*, a removed episode's key and the one-time join of such pairs. "" when no letter or digit is
-    left."""
+    title, *Same title?*, a removed episode's key and the one-time join of such pairs. A season said at the title's end
+    is one key however it is written (`Show S2` = `Show Season 2` = `Show 2nd Season` = `Show 第2期`: `shows2`, the `S2`
+    form's key as before; HATO-JOIN). "" when no letter or digit is left."""
     folded = fold(text)
     if folded in _EXCEPTION_KEYS:
         return folded
+    end = len(folded)
+    while end and unicodedata.category(folded[end - 1])[0] not in "LN":    # `Show 2nd Season!`: its marks after
+        end -= 1
+    m = _KEY_SEASON.search(folded[:end])
+    if m:
+        base = "".join(c for c in folded[:m.start()] if unicodedata.category(c)[0] in "LN")
+        if base:
+            value = next(g for g in m.groups() if g is not None)
+            return f"{base}s{_KANJI_NUMBER.get(value) or int(value)}"
     return "".join(c for c in folded if unicodedata.category(c)[0] in "LN")
 
 
@@ -475,6 +490,17 @@ def identity(name, folder_name=None, bare_numbers=False):
     key = (f"{shown} ({year})" if year else shown, 1 if season is None else season, episode, part, special)
     return Name(show, season, episode, episodes, part, int(version), special, group, language, langs, flags, two,
                 retimed, stem, release, key, year)
+
+
+def season_episode(name):
+    """#809: (season, episodes, part, special) when the name writes its place as `SxxEyy` (`S04E14`, `S01E05-E06`) —
+    the one marker that names a season and an episode together, so two names of one episode written in two ways (a
+    Netflix subtitle, a fansub's video) read alike — else None (`- 05`, `第5話`: no season written beside it). Read
+    from `identity` (no pattern of its own but the marker's)."""
+    n = identity(name)
+    if n.season is None or not n.episodes or not _SEASON_EP.search(n.release):
+        return None
+    return n.season, n.episodes, n.part, n.special
 
 
 def _after(text):

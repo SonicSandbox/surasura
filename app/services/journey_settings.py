@@ -5,7 +5,11 @@ a value saved before the page reads. Settings › App › Journey (`app/qt/setti
 
 **The keys** (no new key while an existing one means the same, ROLES.md § The backbone): three the app already has —
 *The page's theme* is `theme`, *Where each line is from* is `source_display`, *Sentences per word* is
-`logic.context.max_contexts` (0 = All, `plan_rules.ALL_CONTEXTS`) — and six new ones (`settings_manager`'s defaults).
+`logic.context.max_contexts` (0 = All, `plan_rules.ALL_CONTEXTS`) — and seven new ones (`settings_manager`'s defaults).
+
+**Meanings, until the learner chooses** (JOURNEY-FIX, Sonic 2026-12-01): *Yours, then English* once Anki Miner's
+dictionaries are found (`own_dicts.chain`), else *English* — a value the learner saved is never changed
+(`settings_manager` keeps no default for it, so an unsaved key reads as unchosen).
 
 **A value saved before reads as its new meaning, never rewritten** (settings criteria 11: nothing writes on load): the
 five looks read as Night, but *Modern Light* as Light; *Hidden* reads as Icon (PROVISIONAL, table Q4), *File name* and
@@ -44,6 +48,7 @@ CHOICES = {
     "theme": tuple(_STORED["theme"]),
     "journey_keys": ("qwerty", "dvorak"),
     "journey_first_meeting": (True, False),
+    "journey_focus_desk": ("keep", "hide"),             # *In Focus*: the meaning column kept or hidden (JOURNEY-FIX)
 }
 KEYS = tuple(CHOICES)           # the keys the page may set (SPEC §3.3: only §1.4's, as the table corrected them)
 LOOKS = frozenset(KEYS) - {SENTENCES, "journey_meanings"}   # applied in the page: a change never re-renders
@@ -82,7 +87,20 @@ def page_value(settings, key):
         return _own_keys(found)
     if key == "journey_first_meeting":
         return found if isinstance(found, bool) else _default(key)     # a hand-edited "false" is no switch
+    if key == "journey_meanings" and found not in CHOICES[key]:
+        return meanings_unchosen()
     return found if found in CHOICES[key] else _default(key)
+
+
+def meanings_unchosen():
+    """*Meanings* the learner never chose (nothing saved, or a value it doesn't offer): *Yours, then English* once
+    Anki Miner's dictionaries are found — the page then says what the card will say — else *English*. One small read
+    (Anki Miner's gui_config.json, a stat per dictionary): per render or read-back, never per word. Never raises."""
+    try:
+        from app import own_dicts
+        return "yours_en" if own_dicts.chain() else "en"
+    except Exception:
+        return "en"
 
 
 def page_values(settings):

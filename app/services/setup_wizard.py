@@ -949,7 +949,8 @@ def _level_numbers(settings, language):
             previews = word_selection.band_previews(
                 freqs, sel.get("bands_ppm"), sel.get("min_count", word_selection.DEFAULT_MIN_COUNT),
                 freqs["total_tokens"] / (store.file_count() or 1),
-                sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE))
+                sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE),
+                sel.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE))
         finally:
             store.close()
         try:

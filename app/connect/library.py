@@ -398,6 +398,19 @@ def show_title(store, item_id):
     return row[0] if row and row[0] else None
 
 
+def source(store, item_id):
+    """TAGS-118: (the show's name, its place) a card cut from item `item_id` names in its source tags
+    (`runfile.card_tags`): its work's title (`show_title`), else its file's name; the place as `part_of` gives it
+    (None: a book, a channel's video, a special) — or None when the store has no such item (no tag, never a wrong one).
+    Decision 15's rule (Swap's first-episode tag, FS-1), now one for mining, Swap and the rename."""
+    item = store.item(int(item_id))
+    if item is None:
+        return None
+    rel = item.get("rel_path")
+    name = show_title(store, int(item_id)) or os.path.splitext(os.path.basename(str(rel or "")))[0]
+    return name, part_of(store, int(item_id), rel)
+
+
 def part_of(store, item_id, rel_path):
     """Michi-EO: an item's place in its show, (season, episode), or None (it names none: a channel's single video, a
     special). Its record's (hato's, the browser's `show`; none named is the first season), else its file's name as
@@ -476,6 +489,30 @@ def pairings(store):
         except ValueError:
             continue
     return out
+
+
+ShowVideos = namedtuple("ShowVideos", "title known items")
+#   #809: a show's title, the videos its episodes' records name, and its episodes' item ids (the ones it answers for)
+
+
+def show_videos(store, item_id):
+    """#809: `ShowVideos(title, known, items)` for item `item_id`'s show (its work) — every pairing record of its
+    episodes with a `video_path` (hato's, a *Link…*, a source folder's video beside): the folders a show's videos are
+    known to be in. Two reads through the store's indexes (`items_work`, `pairings_item`). ("", (), ()) when the store
+    has no such item."""
+    with store._reading():
+        row = store.conn.execute("SELECT w.title, i.work_id FROM items i LEFT JOIN works w ON w.id = i.work_id "
+                                 "WHERE i.id = ?", (item_id,)).fetchone()
+        if row is None or row[1] is None:
+            return ShowVideos("", (), ())
+        items, paths = [], []
+        for i, p in store.conn.execute(
+                "SELECT i.id, CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.video_path') END "
+                "FROM items i LEFT JOIN pairings p ON p.item_id = i.id WHERE i.work_id = ?", (row[1],)):
+            items.append(i)
+            if isinstance(p, str) and p and os.path.isabs(p):
+                paths.append(p)
+    return ShowVideos(row[0] or "", tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(items)))
 
 
 def pairing_of(store, item_id):

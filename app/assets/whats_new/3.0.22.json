@@ -1,0 +1,109 @@
+{
+  "version": "3.0.22",
+  "date": "2026-12-02",
+  "items": [
+    {
+      "id": "book-play",
+      "kind": "new",
+      "for": ["books", "audiobooks"],
+      "text": "A book lined up with its audiobook gets ▶ and ⇄ on its lines in the journey.",
+      "where": "control:journey"
+    },
+    {
+      "id": "real-hours",
+      "kind": "new",
+      "for": ["everyone"],
+      "text": "The level counts real hours: each file at its own length, books at your Reading speed.",
+      "where": "settings:chars_per_minute"
+    },
+    {
+      "id": "markers-on",
+      "kind": "tweak",
+      "for": ["anki", "junban"],
+      "text": "Your new cards now show the journey's ✦ ⚖ 📖 marks.",
+      "where": "settings:junban_tag_markers"
+    },
+    {
+      "id": "card-pace",
+      "kind": "tweak",
+      "for": ["anki", "miner"],
+      "text": "While cards are made: Quiet, Automatic or Fast. It replaces Clips cut at once.",
+      "where": "settings:connect_card_pace"
+    },
+    {
+      "id": "remake-keep",
+      "kind": "tweak",
+      "for": ["anki", "miner"],
+      "text": "Make my new cards again… keeps cards you know or studied, and shows a table of what goes.",
+      "where": "settings:connect_remake"
+    },
+    {
+      "id": "needs-why",
+      "kind": "tweak",
+      "for": ["anki", "miner"],
+      "text": "Needs you names each waiting word and why; a waiting swap is tried again after each Generate."
+    },
+    {
+      "id": "add-now-edited",
+      "kind": "tweak",
+      "for": ["anki", "miner"],
+      "text": "Add now on a card you edited in Anki makes a new card and leaves yours untouched."
+    },
+    {
+      "id": "journey-meanings",
+      "kind": "tweak",
+      "for": ["everyone"],
+      "text": "The journey: meanings show Yours, then English, and Focus keeps the meaning column.",
+      "where": "settings:journey_meanings"
+    },
+    {
+      "id": "settings-order",
+      "kind": "tweak",
+      "for": ["anki"],
+      "text": "Settings › Anki & mining in four groups; Card sentences sits near the top.",
+      "where": "settings:connect_sentence_dial"
+    },
+    {
+      "id": "tag-names",
+      "kind": "tweak",
+      "for": ["anki", "miner"],
+      "text": "Clearer card tags: where a card was first met, and where its sentence is from now."
+    },
+    {
+      "id": "play-mp4",
+      "kind": "fix",
+      "for": ["shows", "audiobooks"],
+      "text": "▶ plays again on .mp4 episode lines and audiobook-transcript lines in the journey."
+    },
+    {
+      "id": "journey-list",
+      "kind": "fix",
+      "for": ["everyone"],
+      "text": "The journey's list view: ⇄ and a click act on their own card; the page draws fast again."
+    },
+    {
+      "id": "said-parts",
+      "kind": "fix",
+      "for": ["ja"],
+      "text": "Words: a compound whose reading doesn't say a part (毒棘) no longer marks that part known."
+    },
+    {
+      "id": "hato-series",
+      "kind": "fix",
+      "for": ["hato"],
+      "text": "A show hato drops into its series folder joins, groups and lists like any other."
+    },
+    {
+      "id": "voice-guide-scrolls",
+      "kind": "fix",
+      "for": ["ja", "anki"],
+      "text": "The AI voice's guide scrolls on short screens and opens at the step it's on."
+    },
+    {
+      "id": "held-window",
+      "kind": "fix",
+      "for": ["everyone"],
+      "text": "We can now see what holds the window: the log names it, and Report a problem carries it."
+    }
+  ]
+}

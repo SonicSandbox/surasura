@@ -853,6 +853,7 @@ PARTS = (
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
     ("install", "covers", "covers", MOVES, STAYS),
+    ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)
     ("install", "airing_*.json", "airing", MOVES, STAYS),        # AniList's answers, kept as covers are
     ("install", "card_chip_*.json*", "card_chip", MOVES, STAYS),  # Michi-CK2: the ✓'s studied words + last answers
     ("install", "settings_import.json", "settings_import", MOVES, STAYS),

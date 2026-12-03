@@ -55,7 +55,7 @@ DEFAULT_SETTINGS = {
     "show_words_per_day": True,
     "onboarding_completed": False,
     "open_count": 0,
-    "only_i_plus_one": False,
+    "only_i_plus_one": False,      # retired (SETTINGS-PASS, 3.0.22): read as off — no run reads it (`run_args`)
     "ensure_audio_example": False,
     "add_graduated_words": True,
     "update_check_enabled": True,  # ask GitHub at start whether a new version is out (off: no request at all)
@@ -103,13 +103,17 @@ DEFAULT_SETTINGS = {
     # *Word size* / *Sentence size* "s" · "m" · "l"; *Keys* "qwerty" · "dvorak" · the learner's own {action: key};
     # *Where you'll first meet it* (the sentence you first meet the word in, its own marked line) shown or not. A data
     # setting, the render's (never a run's): *Meanings* "en" (JMdict / CC-CEDICT) · "yours_en" (yours, then English) · "yours"
-    # (J-CUT puts it in the render signature with the render that reads it).
+    # (J-CUT puts it in the render signature with the render that reads it); no default here (None: not chosen), so
+    # `journey_settings.meanings_unchosen` reads Yours, then English once Anki Miner's dictionaries are found and a
+    # learner's own choice is never changed (JOURNEY-FIX, Sonic 2026-12-01). *In Focus* (`journey_focus_desk`, a look):
+    # Focus keeps the meaning column ("keep") or hides it too ("hide"; JOURNEY-FIX, PROVISIONAL).
     "journey_pitch": "shown",
-    "journey_meanings": "en",
+    "journey_meanings": None,
     "journey_word_size": "m",
     "journey_sentence_size": "m",
     "journey_keys": "qwerty",
     "journey_first_meeting": True,
+    "journey_focus_desk": "keep",
     # Surasura Connect's preview switch (P2.1; docs/agent instructions/3.0/P1.5-connect/): off until the user turns it
     # on (2.x: an opt-in preview); with it off, `register` writes nothing. `placing_rules` = {source: target}: where a
     # program's drop goes instead of waiting in New arrivals (3.0 only, the store's `arrivals_on`; ✅ Q2-3, RD-S16:
@@ -229,9 +233,13 @@ DEFAULT_SETTINGS = {
     # text-to-speech — the word goes to Google — only while this is on; off, every Chinese run file leaves its
     # word-audio field unmapped (`runfile.config`). Japanese word audio is Anki Miner's own. Never in a signature.
     "connect_zh_word_audio": False,
-    # How hard Anki Miner works while Connect mines (Michi-LP, 2026-11-18; `connect/power.py`): the clips it cuts at
-    # once — "auto" (this PC's number, `power.clip_cuts`) or 1–6, sent per run, never written into Anki Miner; per PC
-    # (an import never brings another PC's) — and, Beta, its calls at idle priority. Never in a signature.
+    # *While cards are made* (SETTINGS-PASS, 3.0.22; words PROVISIONAL): how hard Anki Miner works while Connect mines
+    # (`connect/power.py`) — "quiet" (one clip at a time, its calls at idle priority), "auto" (this PC's number,
+    # `power.clip_cuts`) or "fast" (the most this PC holds, `power.PACE_FAST`). Read through `card_pace()`. Never in a
+    # signature.
+    "connect_card_pace": "auto",
+    # Retired by it (Michi-LP's two, 2026-11-18): *Clips cut at once* ("auto" or 1–6; per PC, never imported) and Beta's
+    # *Run Anki Miner at low priority* — read only while `connect_card_pace` is unset (`card_pace`, `load_settings`)
     "connect_clip_cuts": "auto",
     "connect_low_priority": False,
     # Known from Anki (P2.4, Sonic 2026-10-07): which card states mean "I know this word" — every one picked must hold
@@ -359,12 +367,13 @@ DEFAULT_SETTINGS = {
             "lopsided_threshold": 0.85
         },
         "selection": {
-            "_comment": "Density-band word selection (used when top-level 'strategy' == 'freq'; 'coverage' uses target_coverage instead). bands_ppm: per-band parts-per-million floors — how common a word must be to be included; scale-stable across library sizes; 'native' is a tiny 1ppm floor (~= min_count on typical libraries). band: the chosen tier. min_count: universal floor that drops one-off words from every band. minutes_per_file: immersion minutes per file, for the 'meet each word every N hours' estimate. auto (Automatic rarity, Settings -> Sentences & Logic): every Generate picks the band itself, the commonest band with auto_max_words words or more (the counts the Rarity slider shows; the rarest band when none has), in place of 'band'; auto_max_words is edited here only. These are the single source of truth (no magic numbers in code).",
+            "_comment": "Density-band word selection (used when top-level 'strategy' == 'freq'; 'coverage' uses target_coverage instead). bands_ppm: per-band parts-per-million floors — how common a word must be to be included; scale-stable across library sizes; 'native' is a tiny 1ppm floor (~= min_count on typical libraries). band: the chosen tier. min_count: universal floor that drops one-off words from every band. minutes_per_file: the minutes a show's file with no times counts for, in the 'meet each word every N hours' estimate (a subtitle or a video counts its own length). chars_per_minute: your reading speed, characters a minute: a book counts at it in that estimate. auto (Automatic rarity, Settings -> Sentences & Logic): every Generate picks the band itself, the commonest band with auto_max_words words or more (the counts the Rarity slider shows; the rarest band when none has), in place of 'band'; auto_max_words is edited here only. These are the single source of truth (no magic numbers in code).",
             "band": "occasional",
             "auto": False,
             "auto_max_words": 850,
             "min_count": 2,
             "minutes_per_file": 18,
+            "chars_per_minute": 300,
             "bands_ppm": {"core": 2000, "common": 150, "occasional": 25, "uncommon": 10, "rare": 4, "very_rare": 2.5, "native": 1}
         },
         "modality": {
@@ -501,6 +510,10 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
                 settings["study_order"] = study_order({"junban_order": user_settings.get("junban_order")})
             if "connect_every_word" not in user_settings:
                 settings["connect_every_word"] = user_settings.get("connect_mine_words") == "unknown"
+            # SETTINGS-PASS: *Clips cut at once* and Beta's low priority carry over into *While cards are made*, read
+            # here and never written (settings criteria 11)
+            if "connect_card_pace" not in user_settings:
+                settings["connect_card_pace"] = card_pace(user_settings)
         except Exception as e:
             if strict:
                 raise SettingsError(f"settings.json can't be read: {e}") from e
@@ -544,6 +557,7 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
         sel.setdefault("auto_max_words", default_sel["auto_max_words"])
         sel.setdefault("min_count", default_sel["min_count"])
         sel.setdefault("minutes_per_file", default_sel["minutes_per_file"])
+        sel.setdefault("chars_per_minute", default_sel["chars_per_minute"])
     except Exception:
         pass
 
@@ -907,6 +921,28 @@ def connect_every_word(settings) -> bool:
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     value = get("connect_every_word")
     return value if isinstance(value, bool) else get("connect_mine_words") == "unknown"
+
+
+CARD_PACES = ("quiet", "auto", "fast")       # *While cards are made* (SETTINGS-PASS), in the row's order
+
+
+def card_pace(settings) -> str:
+    """*While cards are made* (SETTINGS-PASS): `connect_card_pace` when it is one of CARD_PACES; unset (a file from
+    before 3.0.22), the two keys it retired — Beta's *Run Anki Miner at low priority* on, or *Clips cut at once* at 1,
+    is Quiet; at 6 (Anki Miner's own most, `power.CLIP_CUTS_MAX`) is Fast; else Automatic. A hand-edited value no
+    choice names reads Automatic. Takes a settings dict, a frozen copy, or None (Automatic)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    value = get("connect_card_pace")
+    if value in CARD_PACES:
+        return value
+    if value is not None:
+        return "auto"
+    cuts = get("connect_clip_cuts")
+    if isinstance(cuts, bool) or not isinstance(cuts, int):     # (a hand-edited true, 6.0 or "6" is no number:
+        cuts = None                                             # Automatic, as `power.clip_cuts` read it)
+    if get("connect_low_priority") is True or cuts == 1:
+        return "quiet"
+    return "fast" if cuts == 6 else "auto"
 
 
 def prestudied_only(settings) -> bool:

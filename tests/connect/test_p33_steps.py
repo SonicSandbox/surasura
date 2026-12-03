@@ -209,7 +209,10 @@ def test_with_your_actions_off_connects_step_writes_positions_and_the_unattended
     root, store = lib
     fake, off_ids, kinds = _connect_actions(root, store, monkeypatch, junban_auto_actions=False)
     assert "position" in kinds and fake.flag_writes == []
-    assert {tag for _action, _notes, tag in fake.tag_calls} <= {"Surasura::later"}, "no Surasura tag, no flag"
+    # MARKERS-ON (3.0.22): the journey's ✦ ⚖ 📖 marks ride every re-order, positions only too — labels, never an action
+    from modules.junban import touchup
+    marks = {touchup.marker_tag(touchup.MARKER_PARENT, marker) for marker in touchup.MARKERS}
+    assert {tag for _action, _notes, tag in fake.tag_calls} <= {"Surasura::later"} | marks, "no Surasura tag, no flag"
     assert [ids for action, ids in fake.suspend_calls if action == "suspend"] == [sorted(off_ids)]
 
 

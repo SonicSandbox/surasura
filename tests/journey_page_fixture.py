@@ -205,6 +205,9 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         w += n
         has_cards = (not watched) and rng.random() < 0.4
         e[10] = (1 if watched else 0) | (4 if has_cards or watched else 0) | (2 if rng.random() < 0.01 else 0)
+        if has_cards and idx % 5 == 2 and not e[10] & 2:
+            e[10] |= 8                  # ready to watch (READY-WATCH): every word in it on a card (no draw: the seed's
+            #                             sequence, and so every other field, stays as it was)
         e[9] = "cut" if watched else ("raw" if has_cards and n else ("nothing" if n == 0 else "rock"))
         e[6] = round(rng.uniform(84, 98.5), 1)
         if rng.random() < 0.05 and not watched:

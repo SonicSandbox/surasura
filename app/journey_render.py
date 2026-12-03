@@ -1155,6 +1155,8 @@ def _ready(plan, names, eps, carded, kw, by_name):
     if plan is None or kw is None:
         return []
     try:
+        if not carded and len(plan.keys):       # the plan lists words the page has none of (its list unread): none told
+            return []
         undone = {k for k, done in zip(kw, carded) if k >= 0 and not done}     # the listed keys not on a card
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
         out = []

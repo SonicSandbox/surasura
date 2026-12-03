@@ -136,3 +136,12 @@ def test_an_own_new_word_not_on_a_card_keeps_it_from_ready_even_where_its_plan_l
     # …and once w3 is on a card it is
     out = jr.build(language, rows, facts=_facts(), backlog={w[2], w[3]}, plan=plan, pitch=_NoPitch())
     assert _ready(out) == [False, False, True]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_plan_that_lists_words_the_page_lacks_marks_nothing_ready(language, setup):
+    # the list's CSV unreadable (no page words) while the plan beside it lists four: nothing can be told done, so no
+    # episode is called ready — ep03 would otherwise pass, its line's listed word on no page and so never asked
+    _rows, plan, w = setup(language)
+    out = jr.build(language, [], facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
+    assert len(out.head["eps"]) == 3 and _ready(out) == [False] * 3

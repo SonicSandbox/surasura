@@ -775,6 +775,13 @@ def test_a_list_word_read_alone_keeps_the_taggers_word_where_a_later_step_reads_
     assert brd.build_aliases(tagger, [{"ちゃう": 1, "ちがう": 50}]) == {"違う": "ちがう"}
 
 
+def test_the_build_reads_kanji_ippai_and_a_potential_as_the_tagger_does(brd, tagger):
+    # The app reads 一 + 杯 as 一杯 and 顔を近づける's potential as 近付ける; the build never does (ippai=False,
+    # own_verbs={}), so the spoken rank never gains a 一杯 and the tables stay as the tagger and the dictionaries make them.
+    assert [w.surface for w in brd.read_words(tagger, "一杯", {})] == ["一", "杯"]
+    assert [w.feature.lemma for w in brd.read_words(tagger, "顔を近づける", {})][-1] == "近付く"
+
+
 def test_jmdict_is_read_once_a_build_and_again_for_another_file_or_loader(brd, tmp_path, monkeypatch):
     # Six steps read JMdict (each parse takes seconds); they share one parse. A test's own loader or file reads its own.
     entries = [_entry([("修業", ())], [("しゅぎょう", (), ())], [((), "training")])]

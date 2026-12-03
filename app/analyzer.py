@@ -7957,7 +7957,7 @@ def main():
                                    | {unit for lr in lrs & rare for unit in _view.units(lr) if not _known(unit)})
                         freqs = _unknown_counts(lrs) if _shortlists else None
                     if s_hash is None:
-                        s_hash = walked.text_hash(s_no)    # (= text_hash_of(s_text))
+                        s_hash = plan_rules.text_hash_of(s_text)
                     if _shortlists:
                         new_ctx = _candidate(is_too_short, is_too_long,
                                              rolling_context_cost(_phrase_uses_of(index), freqs),
@@ -7993,7 +7993,7 @@ def main():
             if unk_freqs is None and _shortlists:   # (worked out already when a set phrase here needed it, above)
                 unk_freqs = _unknown_counts(unique_lrs)
             if s_hash is None:
-                s_hash = walked.text_hash(s_no)
+                s_hash = plan_rules.text_hash_of(s_text)
             n_unknown = len(unk_freqs) if _shortlists else 0
             audio_too = ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max
 
@@ -8257,7 +8257,7 @@ def main():
                 short = 1 if len(s_text) < min_chars else 0
                 long = 1 if len(s_text) > preferred_max_chars else 0
                 marks = tuple(index for _start, _end, index in found) if found else None
-                s_hash = walked.text_hash(s_no)
+                s_hash = plan_rules.text_hash_of(s_text)
                 for start, end, index in rows_here:
                     unknown_uses = Counter(unknown_keys)
                     waits = _phrase_waits[index][0]

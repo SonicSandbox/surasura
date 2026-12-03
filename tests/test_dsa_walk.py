@@ -465,27 +465,6 @@ def test_a_files_sentences_are_built_with_no_python_call_a_token(made):
     assert asked[0] == sum(len(tokens) for _s, tokens in truth), "the run's own ids still read through Walk.token"
 
 
-def test_a_sentences_hash_from_the_rows_bytes_is_its_texts_hash(made):
-    # why: SPEED-BACK — the walk hashed each sentence it offers (`plan_rules.text_hash_of`: CRC-32 of the text's UTF-8)
-    # by encoding again the text it had just decoded from the row's bytes (~2 M sentences at 20k); `text_hash` takes the
-    # CRC of those bytes. It must be the text's hash for every sentence of every file (mixed scripts, CRLF, an empty
-    # line), a file with its song lines blanked, and a file read as tokens (no row: the texts as given)
-    from app import plan_rules
-    language, store, paths = made
-    walk = ti.Walk(store, _classes([tuple(t) for p in paths for _s, tokens in store.file_tokens(p) for t in tokens]))
-    checked = 0
-    for p in paths:
-        truth = store.file_tokens(p)
-        for got in (walk.file(p), walk.file(p, {0, 1}), walk.read(iter(truth)) if truth else None):
-            if got is None:
-                continue
-            for n in range(len(got)):
-                assert got.text_hash(n) == plan_rules.text_hash_of(got[n][0]) == plan_rules.text_hash_of(truth[n][0])
-                checked += 1
-    assert checked > 50
-    assert any(not text.isascii() for p in paths for text, _t in store.file_tokens(p)), "the real data's own script"
-
-
 def test_the_walk_decides_each_type_once_and_joins_the_names_as_file_tokens_does(tmp_path):
     # why: the name tables join a library's names at read (メロンベンチ one word in every file): on ids a join is the
     # run's own id (past any the store gives, whatever another process adds meanwhile); the walk's sentences must be

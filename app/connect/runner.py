@@ -3667,8 +3667,8 @@ class Steps:
         if season_episode(subtitle) is None and (not origin or season_episode(origin) is None):
             return None
         with self._open(lang) as store:
-            title, known = library.show_videos(store, job["item_id"])
-        return self._videos(lang).episode(subtitle, origin, title, known)[0]
+            show = library.show_videos(store, job["item_id"])
+        return self._videos(lang).episode(subtitle, origin, show.title, show.known)[0]
 
     def online(self, lang, job):
         """Michi-YT: the online title the job's episode is (its item a YouTube or bilibili.tv transcript) ->

@@ -2294,7 +2294,7 @@ def _sources(language, data_dir):
 
 def _find_one(line, data_dir, places, title, lister):
     from app.connect import runner
-    from app.episode_names import season_episode
+    from app.episode_names import identity, season_episode
     if line.number is None:
         return line.label, None, STRINGS["why_no_number"]
     shown = f"{line.number:02d}" if isinstance(line.number, int) else str(line.number)   # LM1a: `- 12.5` is 12.5
@@ -2303,16 +2303,21 @@ def _find_one(line, data_dir, places, title, lister):
     if want is not None:                            # #809: a subtitle that writes `S04E14` is looked for as it
         shown = _season_episode_label(want)
 
-    def fits(name):
+    def fits(path):
         """#809: the line's episode by its number; when the subtitle writes `SxxEyy`, never a video that writes
-        another (S01E14 is not S04E14), and one that writes the same fits whatever number the rest reads."""
-        its = season_episode(name) if want is not None else None
+        another (S01E14 is not S04E14) or whose own season says another (`Season 1/Show - 14.mkv`: its folder's, or
+        its name's `S1`), and one that writes the same fits whatever number the rest reads."""
+        name = os.path.basename(path)
+        if want is None:
+            return view_rows.episode_number(name) == line.number
+        its = season_episode(name)
         if its is not None:
             return its == want
-        return view_rows.episode_number(name) == line.number
+        season = identity(name, folder_name=os.path.basename(os.path.dirname(path))).season
+        return view_rows.episode_number(name) == line.number and season in (None, want[0])
 
     def matching(paths):
-        return [p for p in paths if fits(os.path.basename(p))]
+        return [p for p in paths if fits(p)]
 
     names = [n for n in (_fold(title), _show_name(line.rel_path)) if _telling(n)]
 

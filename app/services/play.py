@@ -127,8 +127,8 @@ def _finder(language, listings=None):
         try:
             if not held:
                 held.append(videos.Index(language))
-            title, known = show()
-            return held[0].episode(subtitle, origin, title, known, on_disk=there)[0]
+            got = show()
+            return held[0].episode(subtitle, origin, got.title, got.known, on_disk=there)[0]
         except Exception as e:
             print(f"Play: Connect's video index couldn't be read ({e!r})")
             return None
@@ -137,25 +137,30 @@ def _finder(language, listings=None):
 
 
 def _shows(language, handed=None):
-    """#809: item_id -> its show's (title, known videos) (`connect.library.show_videos`), each read once a call and
-    only when asked (an unpaired episode whose name writes `SxxEyy` and whose name look missed): through `handed`
-    (the caller's open store), else one reader open each. ("", ()) when it can't be read."""
+    """#809: item_id -> its show's `connect.library.ShowVideos` (title, known videos), read only when asked (an
+    unpaired episode whose name writes `SxxEyy` and whose name look missed) and once a show a call — every episode of
+    the show answered by that one read: through `handed` (the caller's open store), else one reader open a show.
+    Empty when it can't be read."""
+    from app.connect import library
     kept = {}
 
     def show(item_id):
         if item_id not in kept:
-            kept[item_id] = ("", ())
+            kept[item_id] = library.ShowVideos("", (), ())
             try:
                 from app import library_store, path_utils
-                from app.connect import library
                 if handed is not None:
-                    kept[item_id] = library.show_videos(handed, item_id)
+                    got = library.show_videos(handed, item_id)
                 else:
+                    got = None
                     store = library_store.open_store(language, path_utils.get_data_path(language),
                                                      path_utils.get_user_files_path(language), role="reader")
                     if store is not None:
                         with store:
-                            kept[item_id] = library.show_videos(store, item_id)
+                            got = library.show_videos(store, item_id)
+                if got is not None:
+                    kept.update(dict.fromkeys(got.items, got))
+                    kept[item_id] = got
             except Exception as e:
                 print(f"Play: the episode's show couldn't be read ({e!r})")
         return kept[item_id]
@@ -382,7 +387,9 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
             else:
                 out[rel] = _find(language, rel, media, record, listings, find, moved.get(item_id),
                                  show=None if item_id is None else (lambda i=item_id: shows(i)))[0]
-            if memo is not None and record is not None:    # (a record that couldn't be read is never kept)
+            # (a record that couldn't be read is never kept; nor #809's miss: another episode's video linked later
+            # makes its show's folder known, and nothing in the key moves with that)
+            if memo is not None and record is not None and (out[rel] or not _by_episode(rel, record)):
                 memo[rel] = [out[rel], key, _digest(_folder_of(out[rel]), listings, digests) if out[rel] else None]
         except Exception as e:                      # one source's fault never stops the others
             print(f"Play: a line's file couldn't be looked for ({e!r})")
@@ -694,6 +701,17 @@ def _memo_key(language, media, texts, sources, places, listings, digests, stamps
     raw = "\x1f".join([str(media), sources, stamps["index"], *sorted(texts),
                        *(_digest(p, listings, digests) for p in places)])
     return hashlib.blake2b(raw.encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
+
+
+def _by_episode(rel_path, record):
+    """#809: may `_find`'s look by `SxxEyy` answer for this episode — no video named by its record, and its name or
+    its original's writes `SxxEyy` (`episode_names.season_episode`)?"""
+    from app.connect import runner
+    from app.episode_names import season_episode
+    if isinstance((record or {}).get("video_path"), str) and record["video_path"]:
+        return False
+    origin = runner.origin_of(record)
+    return season_episode(rel_path or "") is not None or bool(origin and season_episode(origin) is not None)
 
 
 def _find(language, rel_path, media, record, listings, find, moved=None, show=None):

@@ -65,6 +65,53 @@ def test_both_names_of_809_read_the_same_season_and_episode_and_a_name_without_s
     assert season_episode("葬送のフリーレン 第05話.srt") is None
     assert season_episode("Show S01E05-E06.mkv") == (1, (5, 6), None, False)             # a double episode: both
     assert season_episode("Show OVA S01E01.mkv")[3] == "OVA"                                # a special stays one
+    # a season said in the show's name or its folder, with another marker for the episode, is no SxxEyy: such a
+    # name may be the same show's other release or another show's, and the rule asks both names to write it
+    assert season_episode("Re Zero S2 - 05.mkv") is None
+    assert season_episode("Re Zero 2nd Season - 05.ja.srt") is None
+
+
+def test_a_name_with_no_show_of_its_own_is_never_evidence_of_one(tmp_path):
+    # `S01E03.ja.srt` and `S01E03.mkv` both name no show: alike, they say nothing about being one show's
+    sub = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / "ぼっち・ざ・ろっく！" / "S01E03.ja.srt"))
+    downloads = tmp_path / "Downloads"
+    known = _video(str(downloads / "[SubsPlease] Bocchi the Rock! S01E02 (1080p).mkv"))
+    _video(str(downloads / "S01E03.mkv"))
+    index = _index(tmp_path, deep=[str(downloads)])
+    assert index.episode(sub, None, "ぼっち・ざ・ろっく！", [known]) == (None, 1)
+
+
+def test_a_folder_that_only_holds_the_title_in_its_name_is_not_the_shows(tmp_path):
+    # `Dark Matter/` is not `Dark`'s folder (needs' substring rule asks the learner; Connect takes nothing on it)
+    sub = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / "Dark" / "Dark.S01E05.ja.srt"))
+    _video(str(tmp_path / "Videos" / "Dark Matter" / "[Group] Dark Matter S01E05 (1080p).mkv"))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert index.episode(sub, None, "Dark", ()) == (None, 0)
+    mine = _video(str(tmp_path / "Videos" / "Dark S1" / "[Group] Dark (Netflix) S01E05 (1080p).mkv"))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    assert _same(index.episode(sub, None, "Dark", ())[0], mine), "a season said at the folder's end aside"
+
+
+def test_one_folder_spelled_in_nfc_and_nfd_is_one_place_and_its_video_one_video(tmp_path):
+    import unicodedata
+    folder = tmp_path / "Videos" / "ぼっち・ざ・ろっく！"
+    mine = _video(str(folder / "[SubsPlease] Bocchi the Rock! S01E03 (1080p).mkv"))
+    known = _video(str(folder / "[SubsPlease] Bocchi the Rock! S01E02 (1080p).mkv"))
+    index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
+    sub = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / "ぼっち・ざ・ろっく！" /
+                        "ぼっち・ざ・ろっく！.S01E03.WEBRip.Netflix.ja[cc].srt"))
+    nfd = unicodedata.normalize("NFD", known)                    # its record written on a Mac
+    assert _same(index.episode(sub, None, "ぼっち・ざ・ろっく！", [known, nfd])[0], mine)
+
+
+def test_a_folder_that_cant_be_listed_is_looked_at_again_not_kept_empty(tmp_path):
+    # a share offline at the first look: the run's next look lists it once it is back
+    sub = str(tmp_path / "Share" / "Bocchi" / "Bocchi the Rock! S01E03.ja.srt")
+    index = _index(tmp_path)
+    assert index.episode(sub, None, "", ()) == (None, 0)                          # the share isn't there
+    _subtitle(sub)
+    mine = _video(str(tmp_path / "Share" / "Bocchi" / "[SubsPlease] Bocchi the Rock! S01E03 (1080p).mkv"))
+    assert _same(index.episode(sub, None, "", ())[0], mine), "back: listed now, never kept empty"
 
 
 # --- the index's look ------------------------------------------------------------------------------------------- #
@@ -225,7 +272,8 @@ def test_connects_video_step_takes_the_episodes_video_after_its_name_look_misses
     e14 = _video(str(folder / VID_E14))
     index = _index(tmp_path, deep=[str(tmp_path / "Videos")])
     asked = []
-    monkeypatch.setattr(library, "show_videos", lambda store, item: asked.append(item) or (TITLE, (known,)))
+    monkeypatch.setattr(library, "show_videos",
+                        lambda store, item: asked.append(item) or library.ShowVideos(TITLE, (known,), (7,)))
     assert _same(_steps(sub, index, None).video("ja", {"id": 1, "item_id": 7}), e14)
     assert asked == [7]
     plain = _subtitle(str(tmp_path / "data" / "ja" / "HighPriority" / TITLE / "Re Zero - 14.ja.srt"))
@@ -243,11 +291,42 @@ def test_play_finds_the_same_video_for_the_window_and_the_journey(tmp_path, monk
     monkeypatch.setattr(videos, "index_path", lambda lang: str(tmp_path / "videos-ja.json"))
     monkeypatch.setattr("app.path_utils.get_data_path", lambda lang: str(tmp_path / "data" / lang))
     rel = f"HighPriority/{TITLE}/{SUB_E14}"
-    found, why = play._find("ja", rel, "subtitle", {}, {}, play._finder("ja"), show=lambda: (TITLE, (known,)))
+    found, why = play._find("ja", rel, "subtitle", {}, {}, play._finder("ja"),
+                            show=lambda: library.ShowVideos(TITLE, (known,), ()))
     assert _same(found, e14) and why is None
-    found, _why = play._find("ja", rel, "subtitle", {}, {}, play._finder("ja"), show=lambda: (TITLE, ()))
+    found, _why = play._find("ja", rel, "subtitle", {}, {}, play._finder("ja"),
+                             show=lambda: library.ShowVideos(TITLE, (), ()))
     assert found is None, "no folder of the show known, none named like it: no ▶"
     assert os.path.exists(sub)
+    # the journey's memo never keeps such a miss: a sibling linked later makes the show's folder known, and nothing
+    # in its key moves with that; a hit, or an episode the look can't answer for, is kept as before
+    assert play._by_episode(rel, {}) is True
+    assert play._by_episode(rel, {"video_path": known}) is False
+    assert play._by_episode(f"HighPriority/{TITLE}/Re Zero - 14.ja.srt", {}) is False
+    assert play._by_episode(f"HighPriority/{TITLE}/Re Zero - 14.ja.srt",
+                            {"producer": "source", "origin": str(tmp_path / SUB_E14)}) is True
+
+
+def test_play_reads_a_shows_known_videos_once_for_all_its_episodes(monkeypatch):
+    # ▶'s look asks up to 200 episodes a round: one store read answers every episode of the show
+    from app import library_store
+    from app.services import play
+    c.library("ja")
+    show = {"title": "Example Show", "season": 1, "episode": 5, "movie": False}
+    with c.store() as s:
+        ids = []
+        for n in (5, 6, 7):
+            sub = c.drop(f"Example Show - 0{n}.ja.srt")
+            ids.append(s.register(sub, c.record(sub, f"v{n}", show=dict(show, episode=n),
+                                                video_path=f"D:\\Shows\\Example Show\\Example Show - 0{n}.mkv")).added[0])
+    opened = []
+    real = library_store.open_store
+    monkeypatch.setattr(library_store, "open_store", lambda *a, **k: opened.append(a) or real(*a, **k))
+    shows = play._shows("ja")
+    got = [shows(i) for i in ids]
+    assert len(opened) == 1, "one reader open for the show's three episodes"
+    assert got[0] is got[1] is got[2] and len(got[0].known) == 3
+    assert shows(10 ** 9) == ("", (), ()) and len(opened) == 2
 
 
 def test_show_videos_reads_the_folders_its_shows_records_name_from_the_store():
@@ -260,11 +339,11 @@ def test_show_videos_reads_the_folders_its_shows_records_name_from_the_store():
         b = s.register(e6, c.record(e6, "v6", show=dict(show, episode=6),
                                     video_path="D:\\Shows\\Example Show\\Example Show - 06.mkv"))
         five, six = a.added[0], b.added[0]
-        title, known = library.show_videos(s, six)
-        assert library.show_videos(s, 10 ** 9) == ("", ())
+        got = library.show_videos(s, six)
+        assert library.show_videos(s, 10 ** 9) == ("", (), ())
         assert s.item(five)["work_id"] == s.item(six)["work_id"]
-    assert title and "D:\\Shows\\Example Show\\Example Show - 05.mkv" in known
-    assert len(known) == len(set(known))
+    assert got.title and "D:\\Shows\\Example Show\\Example Show - 05.mkv" in got.known
+    assert len(got.known) == len(set(got.known)) and {five, six} <= set(got.items)
 
 
 # --- Find video's line ------------------------------------------------------------------------------------------ #
@@ -286,6 +365,7 @@ def test_find_video_never_offers_another_seasons_same_number_and_names_sxxeyy_on
     _video(str(videos_dir / "a" / VID_E14.replace("S04E14", "S04E15")))
     _video(str(videos_dir / "b" / "[Erai-raws] Re Zero kara Hajimeru Isekai Seikatsu S04E15 [1080p].mkv"))
     settings = {"connect_video_folders": {"ja": [str(videos_dir)]}}
+    _video(str(videos_dir / "Re Zero" / "Season 1" / "Re Zero - 14.mkv"))      # season 1's by its folder: never
     got = needs.find_videos("ja", entry, settings, data_dir=data, _sources_=[])
     (_l14, p14, why14), (_l15, p15, why15) = got
     assert _same(p14, e14) and why14.endswith("✓ found")

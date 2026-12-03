@@ -95,6 +95,16 @@ def test_a_kanji_card_inside_a_longer_word_is_read_alone_as_before(tmp_path):
     assert not reposition.known_test("ja", _settings())("王", queen), "女王 known says nothing of 王"
 
 
+def test_a_kanji_card_the_dictionary_keeps_apart_from_its_sentence_word_is_not_known_through_it(tmp_path):
+    # 生き 'freshness' in 生きていく is written as the verb 生きる's stem — the dictionary keeps the two apart
+    # (word_of_its_own, the rule a kana card follows: ことに is never 事 + に), so knowing 生きる says nothing of the card
+    _library(tmp_path)
+    _known(tmp_path, ["生きる"])
+    is_known = reposition.known_test("ja", _settings())
+    assert not is_known("生き", "これからも<b>生き</b>ていく。") and not is_known("生き", "これからも生きていく。")
+    assert not is_known("生き"), "alone, as before"
+
+
 def test_an_ignore_line_holding_the_kanji_cards_own_word_still_files_it_known(tmp_path):
     # the learner's own Ignore line for 王 is about this card's word, whatever its sentence reads (as Kyou-KN's kana)
     _library(tmp_path)

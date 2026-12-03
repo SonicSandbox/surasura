@@ -763,7 +763,8 @@ def card_written_in_sentence(word, raw_sentence, tokenize):
     Junban's known test (`reposition.is_known_word`; KNOWN-AGREE, 2026-12-03): alone, the tagger reads 王 as the noun,
     in 王さんは… Connect counts the surname (オウ); alone 容子 is the name ヨウコ, in 地獄の容子 様子. Only a token that is the
     card's word by its forms (lemma, dictionary spelling or surface; `_word_in_sentence`'s placement) — never the one
-    token that only holds it (王 in 海賊王: the part Connect credited, read alone). -> the analyzer's `(lemma, reading,
+    token that only holds it (王 in 海賊王: the part Connect credited, read alone), nor one the dictionary keeps apart from the
+    card (`word_of_its_own`, as for a kana card: 生き in 生きて is 生きる). -> the analyzer's `(lemma, reading,
     surface, orth)`, or None (no tokenizer, a kana word — `card_word_in_sentence`'s —, no sentence placing it)."""
     if (not tokenize or not isinstance(word, str) or not word or _KANA_ONLY_RE.match(word)
             or not isinstance(raw_sentence, str) or not raw_sentence):
@@ -774,7 +775,9 @@ def card_written_in_sentence(word, raw_sentence, tokenize):
     token = placed[1]
     wanted = fold_kana(word)
     forms = (token[0], token[3] if len(token) > 3 else token[2], token[2])
-    return token if wanted in {fold_kana(form or "") for form in forms} else None
+    if wanted not in {fold_kana(form or "") for form in forms} or word_of_its_own(word, *placed):
+        return None
+    return token
 
 
 def _word_in_sentence(word, sentence, tokenize):

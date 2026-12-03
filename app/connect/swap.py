@@ -237,11 +237,12 @@ def book_line(steps, language, item_id, text):
     """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, text) when the item
     is a part of a book (or a text: `library.waits_for` "books") whose paired audiobook's line-up is usable now and says
     the line (`lineup.reach` / `said`, Kyou-PB's own gate: the line-up's cues read once a process, by their files'
-    stamps); BOOK_UNLINED when no audiobook is paired with its book or its line-up isn't usable now; BOOK_UNSAID when
+    stamps; its own timed subtitle first, as Connect's pick: `runner.own_lineup`); BOOK_UNLINED when no audiobook is
+    paired with its book or its line-up isn't usable now; BOOK_UNSAID when
     the line-up doesn't say that line; None when the item isn't a book's (a subtitle's line: its time finds it) or is
     gone. One store read (the item, then the audiobook records: `library.paired_parts`); a busy store raises
     `runner.Wait`, as the line's every store read does."""
-    from app.connect import library, lineup
+    from app.connect import library, lineup, runner
     with steps._open(language) as store:
         item = store.item(item_id)
         if item is None or library.waits_for(item) != "books":
@@ -249,7 +250,9 @@ def book_line(steps, language, item_id, text):
         part = library.paired_parts(store).get(item_id)
     if part is None:
         return BOOK_UNLINED
-    found = lineup.reach(part[2])
+    own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
+                            lambda: steps._settings(language).get("connect_trust_timing") is True)
+    found = lineup.reach(part[2], own=own)
     if not isinstance(found, lineup.Reach):
         return BOOK_UNLINED
     return (item_id, text) if lineup.said(found, text) else BOOK_UNSAID

@@ -1580,7 +1580,9 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                      and source_map[rel].get("type") in gen.BOOK_TYPES}
         if book_rels:
             memo_path = os.path.join(gen.RESULTS_DIR, gen.BOOK_LINES_MEMO)
-            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library))
+            trusted = lambda: settings.get("connect_trust_timing") is True        # (an own subtitle's: the run's read)
+            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library,
+                                                             trusted=trusted))
     ranks = {}
     if language == "ja":
         try:

@@ -537,15 +537,17 @@ def stamps(paths):
     return tuple(out)
 
 
-def reach(audiobook):
+def reach(audiobook, own=None):
     """Kyou-PB: can a paired book's line-up give its lines the narrator's clip? `audiobook`: the audiobook's record
     (its `book`, `files`, `lineup` mark, `transcript`) -> None (no: its audio away — a source offline, a file gone —,
     *Keep them together*, nothing lined up, a line-up graded C or D, given up after TRIES, *Not now* to the speech
     model), a `Reach` (lined up, usable — its own timed subtitle's line-up too: a line gets a clip only where the
     line-up says it, `said`), or True (not lined up yet — the part's job lines it up first —, or its own timed subtitle
     that Hon found the book's, not lined up yet). The line-up's own exits that the record and the disk answer
-    (`runner.Steps.lineable`'s; Anki Miner is never asked). Read only."""
-    got = _gate(audiobook)
+    (`runner.Steps.lineable`'s; Anki Miner is never asked). Read only. `own` (AUDIOBOOK-PLAY): the audiobook's own
+    timed subtitle as Connect cuts the book's cards from it (`runner.own_lineup`) — the line-up read in place of the
+    one written (Connect never writes that one down)."""
+    got = (own_key(own), own) if own is not None else _gate(audiobook)
     if not isinstance(got, tuple):
         return got
     key, state = got
@@ -560,6 +562,12 @@ def reach(audiobook):
                 heads.setdefault(t[:MIN_CHARS], set()).add(t)
         kept = _REACH[key] = (stamp, Reach(frozenset(texts), "\n".join(texts), heads) if texts else None)
     return kept[1]
+
+
+def own_key(state):
+    """AUDIOBOOK-PLAY: an own line-up's (`own`) key for the readers that keep a line-up by its key: the pair's, else
+    its subtitle's path (a pair with no key yet)."""
+    return state.get("key") or "own\0" + str(((state.get("files") or [{}])[0]).get("subtitle_file") or "")
 
 
 def _gate(audiobook):

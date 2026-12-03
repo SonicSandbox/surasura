@@ -239,12 +239,14 @@ def in_anki(row, keys, owners, language):
     return False
 
 
-def card_sentences(saved, language, script=None):
+def card_sentences(saved, language, script=None, placed=None):
     """{a waiting card's key: {its sentence, as Swap compares lines}} (#808): each new card's line as the known-words
     sync kept it in the backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), normalised once
     (`connect.sentences.norm_line`: markup, sound tags, punctuation out), under the card's own keys (its word and its
-    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys. One pass
-    over the cards; a sentence two cards share is kept once. `saved`: the backlog the render read once. {} with none."""
+    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys — and
+    under the keys the report labels it by beyond those (`placed`, that function's: {note id: keys}, already in the
+    report's script; 认真地's line under 认真). One pass over the cards; a sentence two cards share is kept once.
+    `saved`: the backlog the render read once. {} with none."""
     notes = saved.get("notes") if isinstance(saved, dict) else None
     out = {}
     if not isinstance(notes, dict):
@@ -254,7 +256,7 @@ def card_sentences(saved, language, script=None):
     if language == "zh" and script and script != "asis":
         from app.zh_script import convert
         to_script = lambda text: convert(text, script)  # noqa: E731
-    for entry in notes.values():
+    for note, entry in notes.items():
         line = (entry.get("line") or entry.get("sentence")) if isinstance(entry, dict) else None
         if not isinstance(line, str) or not line.strip():
             continue
@@ -264,6 +266,8 @@ def card_sentences(saved, language, script=None):
         for key in entry.get("keys") or ():
             if key:
                 out.setdefault(to_script(str(key)) if to_script else str(key), set()).add(line)
+        for key in (placed or {}).get(note) or ():
+            out.setdefault(key, set()).add(line)
     return out
 
 
@@ -273,8 +277,9 @@ def card_line(row, lines, cards, language, owners=None):
     the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
     is the row's by its own spellings (word, orth, forms; Japanese their kana fold) that the row owns (`owners`:
     `anki_owners`; a Form another row owns is that row's card), as `in_anki` reads them. Each spelling looked up once,
-    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row only by
-    its own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) has no sentence here: None."""
+    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row by its
+    own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) holds its sentence under that key (`card_sentences`'
+    `placed`)."""
     owner = (_text(row.get("Word")), _text(row.get("Reading")))
     spellings = set()
     for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
@@ -1548,7 +1553,8 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         facts = None
     from app import anki_sync
     saved = anki_sync.load_backlog(language) if settings.get("anki_backlog_on_generate", True) else {}   # read once
-    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved)
+    placed = {}                                 # {note id: the keys its card is labelled by beyond its own}
+    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved, placed=placed)
     source_map = gen._load_source_map()
     rels = set()
     for row in rows:
@@ -1559,7 +1565,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
              and source_map[rel].get("type") in gen.TIMED_TYPES}
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
-    cards = card_sentences(saved, language, script) if backlog else {}
+    cards = card_sentences(saved, language, script, placed) if backlog else {}
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)

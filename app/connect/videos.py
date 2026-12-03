@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import struct
 
 from app.connect import runner
@@ -115,6 +116,8 @@ class Index:
         self.listed = 0             # folders listed again this refresh (the rest: one stat each)
         self.roots = None           # the last refresh's folders (shallow, deep, sources): what a re-list walks
         self.relisted = False       # the re-list ran (once a run: this index lives one run)
+        self._named_of = {}         # #809: a show's folders named like it, by its folded title (again at a refresh)
+        self._listed_of = {}        # #809: folders the index doesn't hold, listed once
 
     def refresh(self, shallow, deep, budget=None, sources=()):
         """Every folder of `shallow` (alone) and `deep` (with subfolders, DEPTH deep), listed again only when its
@@ -124,6 +127,7 @@ class Index:
         `sources` (SRC M1): the folders the store reads, walked as `deep` ones but by a source's skip rule (`_list`'s
         `skip`, marked `"skip"` on their entries) — except inside a folder of `deep`, which is listed as before."""
         self.roots = (list(shallow), list(deep), list(sources))
+        self._named_of = {}
         old, new = self.data["dirs"], {}
         self.listed = 0
         left = budget
@@ -219,6 +223,81 @@ class Index:
                     if (on_disk or runner._on_disk)(path) and (size is None or _size(path) == size):
                         found.add(path)
         return found.pop() if len(found) == 1 else None
+
+    def episode(self, subtitle, origin=None, title="", known=(), on_disk=None):
+        """#809 (PROVISIONAL, the lead's technical rule): a video named otherwise than the subtitle but for the same
+        episode, when the subtitle's name writes it as `SxxEyy` (`episode_names.season_episode`: a Netflix subtitle
+        and a fansub's video share nothing else) -> (its path or None, how many fit). Looked for only in the show's
+        own folders: the subtitle's and its original's (`origin`), the folders of the videos its show's records
+        name (`known`, `connect.library.show_videos`), and the indexed folders named like the show (`title`; a
+        season folder's: its parent's name) — each alone, never their subfolders. The one video there with the same
+        season, episodes, part and special is the episode's; two or more -> None (Connect never guesses). Never
+        across shows: one found only in a known video's folder is taken only when its name's show is a known
+        video's or the subtitle's (`identity`'s key: a folder of downloads holds every show). The subtitle's name
+        is read first, then its original's (a copy renamed)."""
+        from app.episode_names import identity, season_episode
+        want = season_episode(subtitle)
+        if want is None and isinstance(origin, str) and origin:
+            want = season_episode(origin)           # the original writes it (its copy renamed)
+        if want is None:
+            return None, 0
+        kinds = {}                  # folder key -> (its spelling, own / named / known)
+        for path in (subtitle, origin):
+            if isinstance(path, str) and os.path.isabs(path):
+                where = os.path.dirname(os.path.abspath(path))
+                kinds.setdefault(os.path.normcase(where), (where, "own"))
+        for where in self._named(title):
+            kinds.setdefault(os.path.normcase(where), (where, "named"))
+        for path in known:
+            where = os.path.dirname(os.path.abspath(path))
+            kinds.setdefault(os.path.normcase(where), (where, "known"))
+        found = {}
+        for key, (where, kind) in kinds.items():
+            entry = self.data["dirs"].get(key)
+            videos = entry.get("videos") if entry else self._listed(where)
+            for name, _size_ in (videos or {}).values():
+                if season_episode(name) == want:
+                    path = os.path.join((entry or {}).get("path") or where, name)
+                    if (on_disk or runner._on_disk)(path):
+                        found.setdefault(os.path.normcase(path), (path, kind))
+        if len(found) != 1:
+            return None, len(found)
+        path, kind = next(iter(found.values()))
+        if kind == "known":
+            shows = {identity(p).key[0] for p in (subtitle, origin, *known) if isinstance(p, str) and p}
+            if identity(path).key[0] not in shows:
+                return None, 1      # another show's video beside this one's: never taken
+        return path, 1
+
+    def _named(self, title):
+        """The indexed folders named like the show (`title` folded, its punctuation and spaces aside, in the folder's
+        name, or its parent's for a season folder) — the folders' names read once an index for each title."""
+        from app.episode_names import fold, season_folder
+        squash = lambda text: re.sub(r"[\W_]+", "", fold(text))     # noqa: E731
+        want = squash(title)
+        if len(want) < 3 and not (len(want) == 2 and not want.isascii()):
+            return []                   # too short to tell one show from another (needs' `_telling`)
+        kept = self._named_of
+        if want not in kept:
+            out = []
+            for key, entry in self.data["dirs"].items():
+                where = entry.get("path") or key
+                name = os.path.basename(where.rstrip("\\/"))
+                if season_folder(name) is not None:
+                    name = os.path.basename(os.path.dirname(where.rstrip("\\/")))
+                if want in squash(name):
+                    out.append(where)
+            kept[want] = out
+        return kept[want]
+
+    def _listed(self, folder):
+        """A folder the index doesn't hold (the library's own copy of a show), listed once an index."""
+        kept = self._listed_of
+        key = os.path.normcase(folder)
+        if key not in kept:
+            got = _list(folder)
+            kept[key] = got[0] if got else {}
+        return kept[key]
 
 
 def _size(path):

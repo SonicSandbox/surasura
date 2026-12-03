@@ -491,6 +491,23 @@ def pairings(store):
     return out
 
 
+def show_videos(store, item_id):
+    """#809: (the show's title, the videos its episodes' records name) for item `item_id` — its work's every pairing
+    record with a `video_path` (hato's, a *Link…*, a source folder's video beside), one read through the store's
+    indexes (`items_work`, `pairings_item`): the folders a show's videos are known to be in. ("", ()) when the store
+    has no such item."""
+    with store._reading():
+        row = store.conn.execute("SELECT w.title, i.work_id FROM items i LEFT JOIN works w ON w.id = i.work_id "
+                                 "WHERE i.id = ?", (item_id,)).fetchone()
+        if row is None or row[1] is None:
+            return "", ()
+        paths = [p for (p,) in store.conn.execute(
+            "SELECT json_extract(p.pairing, '$.video_path') FROM items i JOIN pairings p ON p.item_id = i.id "
+            "WHERE i.work_id = ? AND json_valid(p.pairing)", (row[1],))
+            if isinstance(p, str) and p and os.path.isabs(p)]
+    return row[0] or "", tuple(dict.fromkeys(paths))
+
+
 def pairing_of(store, item_id):
     """The item's newest pairing record (hato's, as written), or None. A source folder's origin row (`src:…`, SRC B1)
     only when the item has no other — it never shadows hato's video path, ids and episode numbers — and read without

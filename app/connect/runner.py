@@ -3656,7 +3656,19 @@ class Steps:
         if origin:
             names += videos.names_for(origin)   # a copy renamed `name (2)` in Library/: the original's name finds it
         moved = moved_video(was()) if pairing.get("producer") == "source" else None    # a source record's own
-        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(names)
+        return beside(subtitle) or beside_origin(pairing) or moved or self._videos(lang).find(names) or \
+            self._episode_video(lang, job, subtitle, origin)
+
+    def _episode_video(self, lang, job, subtitle, origin):
+        """#809: a video named otherwise, by the `SxxEyy` the subtitle's name writes (`videos.Index.episode`: the one
+        in the show's own folders) — the show's known videos read only for such a name. None otherwise."""
+        from app.connect import library
+        from app.episode_names import season_episode
+        if season_episode(subtitle) is None and (not origin or season_episode(origin) is None):
+            return None
+        with self._open(lang) as store:
+            title, known = library.show_videos(store, job["item_id"])
+        return self._videos(lang).episode(subtitle, origin, title, known)[0]
 
     def online(self, lang, job):
         """Michi-YT: the online title the job's episode is (its item a YouTube or bilibili.tv transcript) ->

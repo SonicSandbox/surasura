@@ -117,7 +117,49 @@ def _finder(language, listings=None):
         except Exception as e:
             print(f"Play: Connect's video index couldn't be read ({e!r})")
             return None
+
+    def episode(subtitle, origin, show):
+        """#809: Connect's look by the `SxxEyy` a name writes (`videos.Index.episode`), in the same index; `show()` ->
+        (title, known videos), read only when a name writes one."""
+        from app.episode_names import season_episode
+        if season_episode(subtitle or "") is None and (not origin or season_episode(origin) is None):
+            return None
+        try:
+            if not held:
+                held.append(videos.Index(language))
+            title, known = show()
+            return held[0].episode(subtitle, origin, title, known, on_disk=there)[0]
+        except Exception as e:
+            print(f"Play: Connect's video index couldn't be read ({e!r})")
+            return None
+    find.episode = episode
     return find
+
+
+def _shows(language, handed=None):
+    """#809: item_id -> its show's (title, known videos) (`connect.library.show_videos`), each read once a call and
+    only when asked (an unpaired episode whose name writes `SxxEyy` and whose name look missed): through `handed`
+    (the caller's open store), else one reader open each. ("", ()) when it can't be read."""
+    kept = {}
+
+    def show(item_id):
+        if item_id not in kept:
+            kept[item_id] = ("", ())
+            try:
+                from app import library_store, path_utils
+                from app.connect import library
+                if handed is not None:
+                    kept[item_id] = library.show_videos(handed, item_id)
+                else:
+                    store = library_store.open_store(language, path_utils.get_data_path(language),
+                                                     path_utils.get_user_files_path(language), role="reader")
+                    if store is not None:
+                        with store:
+                            kept[item_id] = library.show_videos(store, item_id)
+            except Exception as e:
+                print(f"Play: the episode's show couldn't be read ({e!r})")
+        return kept[item_id]
+    return show
 
 
 def _reachable(path, listings=None):
@@ -187,7 +229,8 @@ def to_open(language, item_id, rel_path, media, online=None):
     record, moved = pairing(language, item_id), {}
     if isinstance(record, dict) and record.get("producer") == "source":
         _pairings(language, [item_id], moved)       # D5 / MV-2: a source record's move, as `look` reads it
-    return _find(language, rel_path, media, record, {}, _finder(language), moved.get(item_id))
+    return _find(language, rel_path, media, record, {}, _finder(language), moved.get(item_id),
+                 show=lambda: _shows(language)(item_id))
 
 
 def online_link(language, rel_path, record=None):
@@ -240,10 +283,12 @@ def look(language, asks, listings=None, find=None):
     records = _pairings(language, list(asks), moved)
     listings = {} if listings is None else listings
     find = find or _finder(language, listings)
+    shows = _shows(language)
     out = {}
     for item_id, (rel_path, media) in asks.items():
         try:
-            path, why = _find(language, rel_path, media, records.get(item_id), listings, find, moved.get(item_id))
+            path, why = _find(language, rel_path, media, records.get(item_id), listings, find, moved.get(item_id),
+                              show=lambda i=item_id: shows(i))
             out[item_id] = True if path is not None else None if why in _UNSURE else \
                 MovedAway(why.folder) if isinstance(why, _Left) else False
         except Exception as e:                      # one episode's fault never stops the others
@@ -325,6 +370,7 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
     moved = {}
     records = _pairings(language, ids, moved, handed=library) if ids else {}
     find = _finder(language, listings)
+    shows = _shows(language, handed=library)
     for rel, key in misses.items():
         item_id, media = known.get(rel, _UNKNOWN)[:2]
         record = records.get(item_id) if item_id is not None else {}
@@ -334,7 +380,8 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
                 parts = book.get("files") or []
                 out[rel] = parts[0] if len(parts) == 1 and _on_disk(parts[0], listings) else None
             else:
-                out[rel] = _find(language, rel, media, record, listings, find, moved.get(item_id))[0]
+                out[rel] = _find(language, rel, media, record, listings, find, moved.get(item_id),
+                                 show=None if item_id is None else (lambda i=item_id: shows(i)))[0]
             if memo is not None and record is not None:    # (a record that couldn't be read is never kept)
                 memo[rel] = [out[rel], key, _digest(_folder_of(out[rel]), listings, digests) if out[rel] else None]
         except Exception as e:                      # one source's fault never stops the others
@@ -649,11 +696,12 @@ def _memo_key(language, media, texts, sources, places, listings, digests, stamps
     return hashlib.blake2b(raw.encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
 
 
-def _find(language, rel_path, media, record, listings, find, moved=None):
+def _find(language, rel_path, media, record, listings, find, moved=None, show=None):
     """The one lookup, ▶'s click and whether ▶ shows: `record` the item's pairing (None: unread), `listings` the
     folders listed this round ({folder: names}, False for one that couldn't be), `find` Connect's index (`_finder`),
     `moved` its `connect.library.Moved` (D5 / MV-2; None: nothing known) — Connect's own two rules on it, a marked
-    origin's video still on disk (`runner.moved_video`) and a video that left its folder (`runner.video_left`)."""
+    origin's video still on disk (`runner.moved_video`) and a video that left its folder (`runner.video_left`).
+    `show()` (#809): the item's show's (title, known videos), for Connect's look by `SxxEyy` (`find.episode`)."""
     from app import path_utils
     from app.connect import library, runner, videos
     from app.services.view_rows import MEDIA_WORD
@@ -699,6 +747,8 @@ def _find(language, rel_path, media, record, listings, find, moved=None):
     if word == "video":
         found = (runner.moved_video(moved.was, there) if record.get("producer") == "source" else None) or \
             find([n for p in (path, origin) if p for n in videos.names_for(p)])
+        if not found and show is not None and getattr(find, "episode", None):
+            found = find.episode(path, origin, show)
         if found:
             return found, None
     if unreachable:

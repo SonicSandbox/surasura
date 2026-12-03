@@ -79,7 +79,7 @@ def test_the_waiting_card_names_each_word_with_its_own_reason():
     entries = needs._swap_entries({"swaps": record}, frozenset())
     assert [e.kind for e in entries] == [needs.SWAP_WAITS]
     e = entries[0]
-    assert e.title == "No other sentence yet for 4 words you swapped."
+    assert e.title == "No new card yet for 4 words you swapped."
     assert [ln.text for ln in e.lines] == [
         "「大男」: its other sentences are all in books, and no card can be made from them now",
         "「投げつける」: it isn't in your word list as written (a phrase, or another spelling)",

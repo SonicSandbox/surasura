@@ -69,11 +69,19 @@ def test_a_preview_with_no_job_answers_each_cards_known_test_once(tmp_path, monk
     assert sorted(first) == ([False, True] if language == "ja" else [True]), "王 in 王さん is the surname: not known"
 
 
+@pytest.mark.parametrize("store", [True, False], ids=["store", "no-store"])
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_a_preview_reads_the_known_words_again_the_moment_they_change(tmp_path, monkeypatch, language):
+def test_a_preview_reads_the_known_words_again_the_moment_they_change(tmp_path, monkeypatch, language, store):
     # a memo that outlives a change files a word the learner just unmarked as still known (or a marked one as new).
-    # The swap keeps the file's size (王 → 森, 国王 → 王国) and its clock is not moved: only the write tells them apart
+    # The swap keeps the file's size (王 → 森, 国王 → 王国) and its clock is not moved: only the write tells them apart.
+    # With no token store to be had (its known-words signature gone from the key), the files' own stats still must
     monkeypatch.setattr(reposition, "_KNOWN_MEMO", {})
+    if not store:
+        from app import token_index
+
+        def no_store(*_args, **_kwargs):
+            raise OSError("no token store")
+        monkeypatch.setattr(token_index, "open_store", no_store)
     word, other = ("王", "森") if language == "ja" else ("国王", "王国")
     settings, fake, _word = _setup(tmp_path, language, [word])
     assert True in _known_tiers(fake, settings, word)

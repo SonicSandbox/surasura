@@ -277,7 +277,8 @@ class Session:
         puts sentences that practise them first among equally easy ones."""
         if fill.key != "sentence" or self._words is None:
             return
-        targets = {self.sentence_key(note["word"]) for note in notes} - {None} - self._looked_up
+        targets = ({self.sentence_key(note["word"], connect.sentence_of(note)) for note in notes}
+                   - {None} - self._looked_up)
         if targets:
             from app import sentence_corpus
             fresh = {key for key in map(self.sentence_key, young or ()) if isinstance(key, tuple)}
@@ -286,7 +287,7 @@ class Session:
             # Part D). Looked up here: 例文 runs before any パターン value, and may be ticked on its own.
             prefer = {}
             for note in notes:
-                key = self.sentence_key(note["word"])
+                key = self.sentence_key(note["word"], connect.sentence_of(note))
                 if isinstance(key, tuple) and key in targets and key not in prefer:
                     runs = self._shown_runs(note["word"], note.get("reading") or "")
                     if self._grammar_off(note["word"]):
@@ -326,7 +327,7 @@ class Session:
                         if len(run) > 1]
         return []
 
-    def sentence_key(self, word):
+    def sentence_key(self, word, sentence=None):
         """What the library is searched for: the list row the card's word reaches, as Junban places the
         card and the report labels it (`_list_key`); else one word as the token store keys it, (lemma,
         reading) — written with its な / に / する or not (斬新な, 来日する) — or, for several (当事者,
@@ -335,7 +336,8 @@ class Session:
         list row its spelling reaches (`_another_row`: 従兄 is no 従兄弟) is the card's word itself too: its run
         of lemmas, or — one word — the word as the card writes it (a lemma or a dictionary spelling the library
         writes so: 揚げる, never 上げる). None: no word. A Chinese word is keyed by the analyzer's own Chinese
-        tokenizer: (the word in the user's script, "")."""
+        tokenizer: (the word in the user's script, ""). `sentence`: the card's (`connect.sentence_of`), for Junban's
+        known test, which reads a card in its own sentence as Junban places it (KNOWN-AGREE)."""
         from modules.junban import patterns
         if self.language == "zh":
             tokens = self._words.tokenize(word or "") if self._words else []
@@ -344,14 +346,14 @@ class Session:
             from app.analyzer import chinese_verb   # 认真地 is 认真, 吃了 吃, as Junban places it (match.one_word)
             token = match.one_word(tokens, "zh", chinese_verb)
             return tuple(token[:2]) if token else word
-        listed = self._list_key(word)
+        listed = self._list_key(word, sentence)
         if listed is not None:
             return listed
         tokens = self.tokenize(word or "") if self.tokenize else []
         bare = match.affixes_off(tokens, kana=bool(patterns._KANA_WORD.fullmatch(word or "")))   # お部屋: 部屋
         if len(bare) < len(tokens):
             tokens = bare
-        elif tokens and (match.two_words(word, tokens[0][0]) or self._another_row(word)):
+        elif tokens and (match.two_words(word, tokens[0][0]) or self._another_row(word, sentence)):
             return word                         # a word of its own: never the one it is read as
         if len(tokens) == 2 and patterns._is_attached(tokens[1]):
             tokens = tokens[:1]
@@ -359,11 +361,11 @@ class Session:
             return None
         return tuple(tokens[0][:2]) if len(tokens) == 1 else word
 
-    def _another_row(self, word):
+    def _another_row(self, word, sentence=None):
         """Does the card of a word the learner does not know reach a list row only as another dictionary word's
         spelling — the row's Forms hold it, and the dictionary keeps the two apart (`match.another_word`: 従兄 in
         従兄弟's, 集い in 集う's)? A known card takes nothing from the list (`_list_key`), so never."""
-        if self.is_known(word or ""):
+        if self.is_known(word or "", sentence):
             return False
         rank_of, words, orths = self._list
         key = match.lookup(word or "", rank_of, "ja")
@@ -376,7 +378,7 @@ class Session:
         tokens = self.tokenize(word or "") if self.tokenize else []
         return len(match.affixes_off(tokens, kana=bool(patterns._KANA_WORD.fullmatch(word or "")))) < len(tokens)
 
-    def _list_key(self, word):
+    def _list_key(self, word, sentence=None):
         """The list row a Japanese card's word reaches with no question asked — `match.card_key`: its
         exact keys, the user's "yes", one word + one ending — as the token store keys that row, (Word,
         Reading). One card, one key everywhere (2026-09-27): read alone, 従兄 is じゅうけい and 仕向け
@@ -384,8 +386,8 @@ class Session:
         it — or when the learner knows the word, which Junban tests first: the list holds only the
         words not known, so a known card reaches another word's row (だいぶ the loanword ダイブ through
         the kana fold, 好き the verb 好く's Forms), and Backfill fills studied cards too. The word is then
-        read on its own."""
-        if self.is_known(word or ""):
+        read on its own. Known as Junban places the card: in its `sentence`, when the caller has it."""
+        if self.is_known(word or "", sentence):
             return None
         rank_of, words, orths = self._list
         tokenize = self._words.tokenize if self._words is not None else None
@@ -427,7 +429,7 @@ class Session:
         """The easiest SENTENCES_PER_CARD sentences, one per line: none the card's own or like it, no
         two alike, and each from an episode not used yet when an equally good one is there (the user,
         2026-09-24: "we want variety")."""
-        target = self.sentence_key(note["word"])
+        target = self.sentence_key(note["word"], connect.sentence_of(note))
         if target is None:
             return "", "no word"
         found = self.sentences.get(target)

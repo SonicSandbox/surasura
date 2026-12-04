@@ -1,5 +1,5 @@
 """Swap, the simple version (Kantan-SL, 3.0.18; ROLES.md's *Swap*: gives a card a better sentence — simple: a new card;
-the full Swap, 3.1 #385, rewrites the old card in place from the same record). The review loop's ⇄ (Suspend + Green
+the full Swap, 3.1 #385, rewrites the old card in place from the same record). The review loop's ⇄ (a Green
 flag, WL-46b) queues the word (Kyou-LR's `swap_queue`); Swap makes it a NEW card from another line, through Connect's
 own maker — a job of kind `swap` (`ledger.SWAP`) that picks, cuts, fills and orders as every Connect card does, and so
 waits as every one does (never while you review, the cap, Anki closed): there is no second path into Anki — **but
@@ -21,8 +21,10 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
   again when the library has changed (`RETRY_S`).
 - **Made** (by the job's `mine`, or beside the old card — `add_new_card`, above): the swap queue's entry marked made
   with the new note (`swap_queue.made`: the pair old note → new note, the
-  record the full Swap reads); the old card stays as the learner left it (suspended, green) and gains the tag
-  `surasura::swapped` (`SWAP_TAG`) — Swap's only write to it. Said on *Needs you*: *A new card for 「…」 · Undo · OK*.
+  record the full Swap reads); the old card gains the tag `surasura::swapped` (`SWAP_TAG`) and keeps the learner's
+  flag; its cards still in reviews (a green flag alone: SWAP-GREEN c) are suspended as the journey's ⇄ suspends its
+  old card (`LOOP_TAKES_OLD`, `_take_old`: recorded first, `took`). Said on *Needs you*: *A new card for 「…」 ·
+  Undo · OK*.
   **The journey's ⇄** (`BY_JOURNEY`) is the same ask from the page, so it is one out, one in too: once its new card is
   made (never at the press), Swap suspends the old card's cards still in reviews, as the learner would have, through
   the shelf's writer (`JOURNEY_TAKES_OLD`, `_take_old`: the cards it took recorded first, `took`), and never flags them.
@@ -31,7 +33,8 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
   Tidy never takes it by itself: you asked for it (`new_cards`, read by `tidy.asked_for`); only its Undo does.
 - **Undo** (`undo`): the new card removed with a backup, as Tidy removes one (`tidy.run`, why `swap`: notes, media and
   an Anki package kept; a card you studied or changed stays, and then nothing is undone), the old card unsuspended,
-  its Swap flag off (the learner's pick, `review_loop.move_flags`) and its tag gone — a journey ⇄'s old card gets
+  its Swap flag off (the learner's pick, `review_loop.move_flags`) and its tag gone, with every card Swap took
+  (`took`; the note's cards the learner suspended themselves stay so) — a journey ⇄'s old card gets
   back only the cards the press took (`took`), its flags untouched: as it was before the press —, then the queue's entry `undone`
   (`swap_queue.undone`) with the ledger's row in one step. Twice: nothing more.
 
@@ -61,6 +64,9 @@ BY_SWAP, BY_BAD_CARD = "swap", "bad card"
 BY_JOURNEY, BY_ADD_NOW = "journey", "add now"   # the journey page's ⇄ and *Add now* (`door_routes`): the line pressed
 JOURNEY_TAKES_OLD = True        # a journey ⇄ is one out, one in: its old card suspended once the new one is made (the
                                 # lead's ruling, PROVISIONAL — OPEN-FOR-SONIC 72 a); False: two cards, the old one tagged only
+LOOP_TAKES_OLD = True           # SWAP-GREEN c (Sonic 2026-12-02): the loop's flag with *A new card* is one out, one in
+                                # too: the old card's cards still in reviews (a green flag alone) suspended once the new
+                                # one is made
 ASKED, QUEUED, MADE, WAITS, DROPPED, UNDONE = "asked", "queued", "made", "waits", "dropped", "undone"
 TRIES = 3                       # episodes tried before an ask waits (each cut no card: its lines were the old card's)
 RETRY_S = 6 * 3600              # a waiting ask is looked at again this long after, when the library has more files,
@@ -70,6 +76,9 @@ GREEN = 3                       # Anki's flag numbers: 3 green (Swap's move by d
 VERB = "Swap"
 NO_LINE = "no other line"       # (before NEEDS-FIX every wait's why; now each its own: `sentences.why_none`, TRIED)
 TRIED = sentences.TRIED         # NEEDS-FIX: the episodes tried, none made a card (TRIES of them, or every one left)
+# #817 (PROVISIONAL words): Anki Miner's own answer for the word in the episodes tried, said in TRIED's place — its
+# dictionary has no entry for it, or it couldn't find it in its line (`ledger.LEFT_WHY`'s words on the card)
+NO_DEFINITION, NOT_FOUND = "no_definition", "not_found"
 GONE = "That swap can't be undone now."
 ALREADY = "That swap is undone already."
 NOT_MADE = "That swap's card isn't made yet."
@@ -234,11 +243,12 @@ def book_line(steps, language, item_id, text):
     """BOOK-PLAY ⇄: the line `text` of the library's item `item_id` as a book's line -> (item id, text) when the item
     is a part of a book (or a text: `library.waits_for` "books") whose paired audiobook's line-up is usable now and says
     the line (`lineup.reach` / `said`, Kyou-PB's own gate: the line-up's cues read once a process, by their files'
-    stamps); BOOK_UNLINED when no audiobook is paired with its book or its line-up isn't usable now; BOOK_UNSAID when
+    stamps; its own timed subtitle first, as Connect's pick: `runner.own_lineup`); BOOK_UNLINED when no audiobook is
+    paired with its book or its line-up isn't usable now; BOOK_UNSAID when
     the line-up doesn't say that line; None when the item isn't a book's (a subtitle's line: its time finds it) or is
     gone. One store read (the item, then the audiobook records: `library.paired_parts`); a busy store raises
     `runner.Wait`, as the line's every store read does."""
-    from app.connect import library, lineup
+    from app.connect import library, lineup, runner
     with steps._open(language) as store:
         item = store.item(item_id)
         if item is None or library.waits_for(item) != "books":
@@ -246,7 +256,14 @@ def book_line(steps, language, item_id, text):
         part = library.paired_parts(store).get(item_id)
     if part is None:
         return BOOK_UNLINED
-    found = lineup.reach(part[2])
+    try:
+        own = runner.own_lineup(language, library.paired_audiobook(part[1], part[2], part[0]),
+                                lambda: steps._settings(language).get("connect_trust_timing") is True) \
+            if runner.one_file(part[2]) else None
+    except Exception as e:                      # (its own subtitle unreadable now: the line-up as written, as before)
+        log.info("Swap: a book's own subtitle couldn't be looked at (%r)", e)
+        own = None
+    found = lineup.reach(part[2], own=own)
     if not isinstance(found, lineup.Reach):
         return BOOK_UNLINED
     return (item_id, text) if lineup.said(found, text) else BOOK_UNSAID
@@ -673,6 +690,32 @@ def _due(row, count, generated=None):
     return time.time() - float(row["tried_at"]) >= RETRY_S
 
 
+def due(ledger, language):
+    """SWAP-WHEN: would a `look` turn a swap into a job now? -> True for a swap queue entry not asked yet (a green flag
+    a sync read), an ask not started (`ASKED`: the journey's ⇄, *Add now*, *Bad card*) or a waiting one whose time
+    came (`_due`, without the library's file count: a stat of every file — a file the library gained reaches the
+    picker's table only through a Generate, which `_generated_at` sees). Connect's run looks at a language with no
+    open job for these alone (`runner.run`): one read of the queue's file, one pass over the language's swaps (a
+    swap a row: never many), no write. A queue that can't be read is none (the look reads it at the next job)."""
+    try:
+        refs = {str(e["id"]) for e in swap_queue.waiting(language) if e.get("id") is not None}
+    except swap_queue.Unreadable:
+        refs = set()
+    if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+        return bool(refs)                   # nothing asked yet: only the queue's entries
+    rows = ledger.conn.execute("SELECT ref, state, tried_at, tried_files FROM swaps WHERE language = ?",
+                               (language,)).fetchall()
+    if refs - {str(ref) for ref, _s, _t, _f in rows if ref is not None}:
+        return True
+    if any(state == ASKED for _r, state, _t, _f in rows):
+        return True
+    waits = [{"tried_at": t, "tried_files": f} for _r, state, t, f in rows if state == WAITS]
+    if not waits:
+        return False
+    generated = _generated_at()
+    return any(_due(row, None, generated) for row in waits)
+
+
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
     word = sentences.list_word(language, row["word"])
@@ -707,6 +750,8 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
         picked = choose_line(language, row["word"], avoid, reachable, skip_items=tried, reading=row.get("reading"))
     if picked is None:                      # (why, said per word on Needs you: the picker's own answer, NEEDS-FIX)
         why = sentences.why_none(language, (row["word"], row.get("reading") or ""), avoid, tried)
+        if why == TRIED:
+            why = _tried_why(ledger, language, row, tried)
         _set(ledger, row["id"], state=WAITS, why=why, avoid=json.dumps(avoid, ensure_ascii=False),
              tried_at=asked_at, tried_files=count if count is not None else _file_count(language))
         out["waits"] += 1
@@ -1087,9 +1132,25 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
     # another episode next look — after TRIES of them, the ask waits
     tried = (json.loads(row["tried"]) if row.get("tried") else []) + [row["item_id"]]
     state = WAITS if len(tried) >= TRIES else ASKED
-    _set(ledger, row["id"], state=state, why=TRIED if state == WAITS else None, tried=json.dumps(tried),
+    _set(ledger, row["id"], state=state, why=_tried_why(ledger, language, row, tried) if state == WAITS else None,
+         tried=json.dumps(tried),
          job_id=None, tried_at=time.time() if state == WAITS else None)
     out["waits"] += int(state == WAITS)
+
+
+def _tried_why(ledger, language, row, tried):
+    """#817: why the episodes tried made no card from the word — NO_DEFINITION when Anki Miner's dictionary has no
+    entry for it (its answer in a tried episode, or in any two: `Ledger.uncardable`, after which no pick sends it), else
+    NOT_FOUND when it couldn't find it in a tried episode's line, else TRIED (the lines were the old card's, sung, unsure;
+    a job that failed). Read only when the ask waits: one read of the tried episodes' answers each, one of the
+    language's no-definition words."""
+    word = row["word"]
+    said = set()
+    for item in dict.fromkeys(tried):
+        said |= {o for (w, _r), o in ledger.declined_outcomes(language, item).items() if w == word}
+    if NO_DEFINITION in said or any(w == word for w, _r in ledger.uncardable(language)):
+        return NO_DEFINITION
+    return NOT_FOUND if NOT_FOUND in said else TRIED
 
 
 def _tag_waiting(ledger, language, anki, flag=None):
@@ -1109,7 +1170,7 @@ def _tag_waiting(ledger, language, anki, flag=None):
             infos = [n for n in anki.notes(notes) if isinstance(n, dict) and n.get("noteId")] if notes else []
             info_of = {int(n["noteId"]): n for n in infos}
             have = set(info_of)
-            back_flag, turned = None, set()
+            back_flag, turned, take = None, set(), []
             for r in rows:
                 if r.get("by") == BY_JOURNEY and r.get("kind") != IN_PLACE and r.get("took") is None and r.get(
                         "old_note") and int(r["old_note"]) in have and _another_word(ledger, r,
@@ -1125,7 +1186,12 @@ def _tag_waiting(ledger, language, anki, flag=None):
                         _old_back(anki, r, keep_tag=True, flag=back_flag)
                     continue
                 if r.get("by") == BY_JOURNEY and JOURNEY_TAKES_OLD:
-                    _take_old(anki, ledger, r, infos)
+                    take.append(r)
+                elif (r.get("by") == BY_SWAP and LOOP_TAKES_OLD and r.get("kind_why") != WORD_EDITED
+                      and r.get("old_note") and int(r["old_note"]) in have):
+                    take.append(r)              # SWAP-GREEN c: a new card for the loop's flag, one out, one in
+            if take:
+                _take_old(anki, ledger, take, infos)
             have -= {int(r["old_note"]) for r in rows if r.get("kind") == IN_PLACE and r.get("old_note")} | turned
             if have:
                 anki.add_tags(sorted(have), SWAP_TAG)
@@ -1136,19 +1202,27 @@ def _tag_waiting(ledger, language, anki, flag=None):
         _set(ledger, r["id"], tagged=1)
 
 
-def _take_old(anki, ledger, row, infos):
-    """A journey ⇄'s old card out of reviews (one out, one in), under the caller's write lock: its cards in reviews now
-    are added to the record first (`took`: a retry after a failed write keeps the cards it suspended), then suspended
-    through Junban's door. A card the learner had suspended isn't taken, so Undo leaves it so."""
-    cards = [int(c) for n in infos if int(n["noteId"]) == int(row["old_note"] or 0) for c in n.get("cards") or ()]
-    now = {int(c["cardId"]) for c in (anki.cards(cards) if cards else [])
-           if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
-    took = sorted(set(_took(row)) | now)
-    if row.get("took") is None or now - set(_took(row)):
-        _set(ledger, row["id"], took=json.dumps(took))
-        row["took"] = json.dumps(took)
-    if took:
-        anki.suspend(took)
+def _take_old(anki, ledger, rows, infos):
+    """The old cards of made swaps out of reviews (one out, one in: a journey ⇄'s, and the loop's flag with *A new
+    card*, SWAP-GREEN c), under the caller's write lock: each row's cards in reviews now are added to its record first
+    (`took`: a retry after a failed write keeps the cards it suspended), then suspended through Junban's door — one
+    cardsInfo and one suspend for every row of the look. A card the learner had suspended isn't taken, so Undo leaves
+    it so (the loop's flagged card itself excepted: its Undo puts it back to study, as before)."""
+    cards_of = {int(n["noteId"]): [int(c) for c in n.get("cards") or ()] for n in infos}
+    wanted = sorted({c for r in rows for c in cards_of.get(int(r["old_note"] or 0), ())})
+    in_reviews = {int(c["cardId"]) for c in (anki.cards(wanted) if wanted else [])
+                  if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
+    out = set()
+    for row in rows:
+        now = in_reviews & set(cards_of.get(int(row["old_note"] or 0), ()))
+        took = sorted(set(_took(row)) | now)
+        if row.get("took") is None or now - set(_took(row)):
+            _set(ledger, row["id"], took=json.dumps(took))
+            row["took"] = json.dumps(took)
+        out |= set(took)
+    out &= in_reviews                   # only what is in reviews now: a card taken before (suspended) or deleted since
+    if out:                             # is never asked again (a deleted id fails the whole write, every row's tag)
+        anki.suspend(sorted(out))
 
 
 # --------------------------------------------------------------------------- #
@@ -1247,7 +1321,9 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         journey = [r for r in still if r.get("by") == BY_JOURNEY]
         took = _took(row) if row.get("by") == BY_JOURNEY else None
         back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,
-                         hold=bool(still) if took is not None else bool(journey))
+                         hold=bool(still) if took is not None else bool(journey),
+                         also=set(_took(row)) - {c for r in still for c in _took(r)} if row.get("by") == BY_SWAP
+                         else ())       # a card another made swap took stays out: its own Undo gives it back
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo
@@ -1334,18 +1410,23 @@ def _took(row):
     return [int(c) for c in json.loads(row["took"])] if row.get("took") else []
 
 
-def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False):
+def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, also=()):
     """The old card back as the swap found it, `SWAP_TAG` gone -> the suspended cards it puts back. The loop's move
-    (`took` None) took it out of reviews: unsuspended, its Swap flag off. A journey ⇄ (`took`: the cards its press
-    suspended) gets back only those, no flag changed: a card the learner had put away stays so. `hold`: another made
-    swap still keeps the card out (its Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
+    (`took` None) took it out of reviews: unsuspended, its Swap flag off — and `also`, the cards Swap took with *A new
+    card* (SWAP-GREEN c), unsuspended too. A journey ⇄ (`took`: the cards its press suspended) gets back only those, no
+    flag changed: a card the learner had put away stays so. `hold`: another made swap still keeps the card out (its
+    Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
     cards = [int(row["old_card"])] if row.get("old_card") else []
     if row.get("old_note") and not cards:
         for info in anki.notes([int(row["old_note"])]) or ():
             cards = [int(c) for c in info.get("cards") or ()]
-    infos = [c for c in (anki.cards(cards) if cards else []) if isinstance(c, dict) and c.get("cardId")]
+    own = set(cards)
+    extra = sorted({int(c) for c in also or ()} - own) if took is None else []
+    infos = [c for c in (anki.cards(cards + extra) if cards or extra else [])
+             if isinstance(c, dict) and c.get("cardId")]
     back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (took is None or int(c["cardId"]) in took)]
-    flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag] if took is None else []
+    flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag and int(c["cardId"]) in own] \
+        if took is None else []
     if back and not hold:
         anki.unsuspend(back)
     if flagged:

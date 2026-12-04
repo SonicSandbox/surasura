@@ -1633,6 +1633,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
                                       "next Generate"),
     "leave_known": ("Leave them", "Their words stay as they are, and these cards stop asking. Cards you suspend or "
                                   "mark from now on still count"),
+    # SWAP-GREEN b (PROVISIONAL): the cards already green when a flag alone came to mean Swap
+    "swap_green": ("Swap them", "Each gets a better sentence, as a flag does now: Surasura reads them at once"),
+    "leave_green": ("Leave them", "They keep their flag and stop asking. Flags you put on from now on still swap"),
     # Michi-C (A7B-2 / A7B-3): the shows behind the backlog
     "add_shows": ("Add them", "Put these shows from New arrivals into your list, at Soon: their cards go in the order "
                               "you'll meet the words. Undo puts them back"),
@@ -1659,7 +1662,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "dw_ignore": ("Ignore", "Not a word to learn: it goes on your Ignore list"),
     "dw_parsing": ("Parsing mistake", "Surasura cut this word wrong: it asks one more thing, the word or only this "
                                       "sentence"),
-    "dw_bad": ("Bad card", "The word is fine, the card wasn't: a new card from another sentence"),
+    # SWAP-GREEN f (PROVISIONAL): a bad sentence or its audio
+    "dw_bad": ("Bad card", "The word is fine; its sentence or audio wasn't: a new card from another sentence"),
     "dw_all_known": ("All known", "Every card here: you know their words"),
     "dw_all_ignore": ("Ignore all", "Every card here: not words to learn"),
     "dw_all_parsing": ("All parsing mistakes", "Every card here: cut wrong; it asks one more thing, for all of them"),
@@ -1682,6 +1686,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "undo_swap": ("Undo", "Delete the new card (Surasura keeps a copy) and put the old card back in your reviews"),
     "leave_swap": ("OK", "Keep the new card"),
     "leave_swap_wait": ("OK", "They keep waiting for another sentence; this asks again for a new one"),
+    # AUTO-SAY (PROVISIONAL): Automatic moved the level, said
+    "auto_ok": ("OK", "Automatic keeps choosing your level; this says so again when it moves"),
+    "auto_level": ("Level…", "Choose your level yourself, or switch Automatic off, in Settings › Level"),
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
@@ -1804,6 +1811,10 @@ NEEDS_VOICE_NOT_NOW = "Not now · the AI voice is in Settings › Anki & mining 
 NEEDS_KNOWN_MARKED = "{n} words are known now · your list follows at the next Generate"
 NEEDS_KNOWN_MARKED_NONE = "Their words were known already"
 NEEDS_KNOWN_LEFT = "Left as they are · cards you suspend or mark from now on still count"
+NEEDS_GREEN_SWAPPED = "{n} cards asked for a better sentence · Surasura reads them now"     # SWAP-GREEN b (PROVISIONAL)
+NEEDS_GREEN_SWAPPED_ONE = "A card asked for a better sentence · Surasura reads it now"
+NEEDS_GREEN_SWAPPED_NONE = "Nothing left to swap"
+NEEDS_GREEN_LEFT = "Left as they are · flags you put on from now on still swap"
 NEEDS_SHOWS_ADDED = "Added {n} shows from your Anki backlog"
 NEEDS_SHOWS_ADDED_ONE = "Added a show from your Anki backlog"
 NEEDS_SHOWS_LEFT = "Left in New arrivals · a show that comes in later asks again"
@@ -1850,6 +1861,7 @@ NEEDS_SWAP_UNDONE = "Undone · the new card is gone and the old one is back in y
 NEEDS_SWAP_NOT_UNDONE = "Not undone: {why}"
 NEEDS_SWAP_LEFT = "OK · the new card stays"
 NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
+NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
@@ -2454,8 +2466,9 @@ PATH_STEPS = {           # id -> (title, the line behind its ?)
     "backfill": ("Let your cards show how each word is used",
                  "Your cards can carry the word's usual patterns (パターン) and more lines from your shows (例文)."),
     # Mado-LT (WL-9, PROVISIONAL words): the ? line is the loop's sheet — one line, the moves by what you do
+    # SWAP-GREEN f (PROVISIONAL): only deleting a card asks why
     "loop": ("Tell Surasura from your phone", "In Anki, suspend a card and mark it, or flag it: Surasura follows at the "
-             "next sync. Once synced, delete freely."),
+             "next sync. Only deleting a card asks why."),
     "yours": ("Pick which words get a card", "Which words Anki Miner makes cards from: its choice in Settings."),
     "audiobook": ("Line up a book with its audiobook",
     "Its cards get the narrator's voice: the book's ⋯ → Its audiobook…"),

@@ -143,7 +143,7 @@ def audiobook_of_book(store, epub):
     (Kura-AB5: with no `timing`, the book's own `.srt` beside its EPUB, `book_timing` — its path, else None), seconds
     (its length, as its tags or frames said, or None)}; None when
     no audiobook reads it (or its record holds no file). The first such item when two do. One read of the records."""
-    from app import audiobooks, library_store
+    from app import library_store
     want = library_store.path_key(os.path.abspath(epub)) if epub else None
     if not want:
         return None
@@ -156,15 +156,25 @@ def audiobook_of_book(store, epub):
         if not isinstance(book, dict) or not files or not isinstance(book.get("epub"), str) or \
                 library_store.path_key(os.path.abspath(book["epub"])) != want:
             continue
-        mark = ab.get("lineup") if isinstance(ab.get("lineup"), dict) else {}
-        key = book.get("key")
-        rel = (ab.get("transcript") or {}).get("rel") if audiobooks.transcript_use(ab) == audiobooks.TIMING else None
-        return {"item_id": item_id, "key": key if isinstance(key, str) and key else None, "files": files,
-                "title": book.get("title") or ab.get("title") or os.path.splitext(os.path.basename(epub))[0],
-                "lineup": mark.get("status") if mark.get("key") == key else None,
-                "timing": rel if isinstance(rel, str) and rel else None, "seconds": ab.get("seconds"),
-                "book_timing": None if isinstance(rel, str) and rel else book_timing(epub)}
+        return paired_audiobook(item_id, ab, epub)
     return None
+
+
+def paired_audiobook(item_id, ab, epub):
+    """`audiobook_of_book`'s answer for the audiobook record `ab` (item `item_id`) paired with the book `epub` — also
+    for a reader holding `paired_parts`' records (the journey's ▶ and ⇄: `runner.own_lineup`), so both read it alike.
+    The record and the book's folder (`book_timing`, only with no `timing`); never the store."""
+    from app import audiobooks
+    book = ab.get("book") if isinstance(ab.get("book"), dict) else {}
+    files = [f for f in ab.get("files") or () if isinstance(f, str) and f]
+    mark = ab.get("lineup") if isinstance(ab.get("lineup"), dict) else {}
+    key = book.get("key")
+    rel = (ab.get("transcript") or {}).get("rel") if audiobooks.transcript_use(ab) == audiobooks.TIMING else None
+    return {"item_id": item_id, "key": key if isinstance(key, str) and key else None, "files": files,
+            "title": book.get("title") or ab.get("title") or os.path.splitext(os.path.basename(epub))[0],
+            "lineup": mark.get("status") if mark.get("key") == key else None,
+            "timing": rel if isinstance(rel, str) and rel else None, "seconds": ab.get("seconds"),
+            "book_timing": None if isinstance(rel, str) and rel else book_timing(epub)}
 
 
 def paired_books(store):
@@ -489,6 +499,30 @@ def pairings(store):
         except ValueError:
             continue
     return out
+
+
+ShowVideos = namedtuple("ShowVideos", "title known items")
+#   #809: a show's title, the videos its episodes' records name, and its episodes' item ids (the ones it answers for)
+
+
+def show_videos(store, item_id):
+    """#809: `ShowVideos(title, known, items)` for item `item_id`'s show (its work) — every pairing record of its
+    episodes with a `video_path` (hato's, a *Link…*, a source folder's video beside): the folders a show's videos are
+    known to be in. Two reads through the store's indexes (`items_work`, `pairings_item`). ("", (), ()) when the store
+    has no such item."""
+    with store._reading():
+        row = store.conn.execute("SELECT w.title, i.work_id FROM items i LEFT JOIN works w ON w.id = i.work_id "
+                                 "WHERE i.id = ?", (item_id,)).fetchone()
+        if row is None or row[1] is None:
+            return ShowVideos("", (), ())
+        items, paths = [], []
+        for i, p in store.conn.execute(
+                "SELECT i.id, CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.video_path') END "
+                "FROM items i LEFT JOIN pairings p ON p.item_id = i.id WHERE i.work_id = ?", (row[1],)):
+            items.append(i)
+            if isinstance(p, str) and p and os.path.isabs(p):
+                paths.append(p)
+    return ShowVideos(row[0] or "", tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(items)))
 
 
 def pairing_of(store, item_id):

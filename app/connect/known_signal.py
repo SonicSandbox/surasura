@@ -13,7 +13,7 @@ A card you suspend and mark in Anki says "I know this": at Surasura's next known
   `<junban_tag>::out`: P4.1 L2, `unlisted.out_tag`) and Connect's shelf (`surasura::shelf`) — and Anki's leeches
   (`leech`). A Connect-made card **you** suspend counts like any (Anki's tag
   search ignores case). **A red or a green flag never counts** (Kotoba-WS2; Sonic 2026-11-20, the review loop's moves:
-  Suspend + Red flag is *Ignore*, Suspend + Green flag is *Swap*, WL-46 / 46b), whatever the terms — red and green win
+  Suspend + Red flag is *Ignore*, a Green flag is *Swap*, WL-46 / 46b), whatever the terms — red and green win
   over every other state, so a pick naming one of them counts no card. (The two flags are the learner's pick since
   Mado-LT, Settings' move cards: `not_known_flags`.)
 - **Newly signalled since the last read → known**: appended to KnownWord.json as the sync appends (append-only, under

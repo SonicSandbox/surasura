@@ -156,7 +156,9 @@ from operator import itemgetter
 #    (analyzer._tsukare, ENGINE_REVISION 53): a v32 row holds 突く for もうつかれた — users rebuild once.
 # v34 the reference data's compound parts mark a part the compound's reading doesn't say (ENGINE_REVISION 57): the
 #    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
-SCHEMA_VERSION = 34
+# v35 a potential that is a verb of its own (analyzer § A potential that is a verb of its own, ENGINE_REVISION 58): a
+#    v34 row holds 近付く for 顔を近づける — users rebuild once.
+SCHEMA_VERSION = 35
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -1124,6 +1126,7 @@ class WalkFile:
         self._blob, self._texts, self.words, self.joined = texts_blob, texts, words, joined
         self._raw = self._ends = None
         self._built = {}
+        self._at = self._of = None      # the starts as ints and the id -> token lookup, made at the first sentence read
 
     def __len__(self):
         return self.n
@@ -1134,9 +1137,16 @@ class WalkFile:
             raise IndexError(no)
         got = self._built.get(no)
         if got is None:
-            token = self.walk.token
-            got = self._built[no] = (self.text(no), [token(i) for i in self.ids[self.starts[no]:self.starts[no + 1]]
-                                                     .tolist()])
+            at = self._at
+            if at is None:
+                # (once a file: the starts as ints, and — when every id is the store's, as nearly always — the
+                # vocabulary's own lookup, so a sentence's tokens are one map in C, never a Python call a token: 16 M
+                # tokens a warm Generate at 20k)
+                at = self._at = self.starts.tolist()
+                ids = self.ids
+                self._of = (self.walk.types.__getitem__ if not len(ids) or int(ids.max()) < _RUN
+                            else self.walk.token)
+            got = self._built[no] = (self.text(no), list(map(self._of, self.ids[at[no]:at[no + 1]].tolist())))
         return got
 
     def _open(self):
@@ -1173,7 +1183,7 @@ class WalkFile:
         order = np.argsort(first, kind="stable")
         kids, counts = kids[order], counts[order]
         keys = self.walk.keys
-        dict.update(out, zip([keys[k] for k in kids.tolist()], counts.tolist()))
+        dict.update(out, zip(map(keys.__getitem__, kids.tolist()), counts.tolist()))
         # (kept for the whole run, every file's: the counts in the smallest type that holds them — 20k 13 M entries)
         self.first = kids, counts.astype(np.uint16 if not len(counts) or counts.max() < 1 << 16 else np.int32)
         return out

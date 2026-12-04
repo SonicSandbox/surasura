@@ -25,6 +25,9 @@ the window's spec A2 #69–70, G4–G7, 06 E8, E10, E11, P1.2-1).
   again), as a known-words import ends; *Leave them* → `decline_offer`. Either is the answer: the card goes. Pressed, the
   button's arc turns at once, before the worker starts (round 8 row 45: `app/qt/press.py`). A sync's end refreshes the
   page (`synced`), so the question shows as soon as the first read made it.
+- **The cards already green** (SWAP-GREEN b, PROVISIONAL words): *Swap them* → `review_loop.accept_offer` on a worker,
+  then the automation's `sync_now` (the loop's one read swaps those still flagged: its toast, its Undo); *Leave them*
+  → `decline_offer` (never asked again). Either is the answer: the card goes.
 - **A source folder that is gone** (T6, Sonic 2026-10-24): the shell hands in the looks' gone rows (`gone_in`, those
   *Keep waiting* hid left out). *Find its new folder…*: the system's folder picker, opened where its episodes are read
   now if a look found them, then `SourceLooks.find_new_folder` on the looks' worker (MV-1's one rule: the folder read,
@@ -57,7 +60,7 @@ from PyQt6.QtGui import QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
                              QVBoxLayout, QWidget)
 
-from app import path_utils, settings_manager, theme
+from app import library_store, path_utils, settings_manager, theme
 from app.qt import addon_steps, bridge, motion, strings, style, toast
 from app.qt import press as qpress
 from app.services import needs as service
@@ -250,6 +253,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "move_cards", "leave_cards",                                                  # Michi-DK
            "put_back_shelf", "leave_shelf",                                              # Kyou-SH
            "undo_tidy", "leave_tidy",                                                    # Kyou-SH2
+           "swap_green", "leave_green",                                                  # SWAP-GREEN b
            "dw_all_known", "dw_all_ignore", "dw_all_bad", "dw_leave",  # Kyou-DW: the whole card (All parsing
            "dw_forget_all", "dw_keep_old",                             # mistakes only asks its follow-up: Kyou-DW 3)
            "dw_all_word_wrong", "dw_all_only_line",
@@ -258,7 +262,8 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap_deleted",                                                          # FS-2 2
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
-           "sound_not_now")                                                              # AUDIO-FILL
+           "sound_not_now",                                                              # AUDIO-FILL
+           "auto_ok")                                                                    # AUTO-SAY
 PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "open_logs", "save_logs", "generate_again",
                      "pick_audiobook",
                      "open_anki", "find_book", "choose_video", "choose_file",      # a7: a picker's start looked for
@@ -270,7 +275,7 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
                      "dw_word_wrong", "dw_only_line")                  # mistake only asks its follow-up: Kyou-DW 3)
 # Kyou-DW: the cards whose line stands behind a ? beside the title (the Qt guide: no visible line under a title)
 ABOUT_KINDS = frozenset((service.DELETED, service.OLD_DELETES, service.MORE_CARDS,      # (ONB-4's too,
-                         service.VOICE_SETUP))                                           # ... VOICE-SETUP's)
+                         service.VOICE_SETUP, service.AUTO_MOVED))                       # ... VOICE-SETUP's, AUTO-SAY's)
 
 
 class NeedsCards(QWidget):
@@ -658,6 +663,29 @@ def _voice_offered(language):
         return False
 
 
+def _auto_move(language, data_dir):
+    """(A worker.) AUTO-SAY: Automatic's last move as Generate recorded it (`library_store.read_auto_move`), or None —
+    none, no store, a read that failed. `data_dir` None: the language's data folder."""
+    try:
+        return library_store.read_auto_move(language, data_dir or path_utils.get_data_path(language))
+    except Exception:
+        return None
+
+
+def _auto_on(settings):
+    """AUTO-SAY: Automatic is on — read as the analyzer reads it (`logic.selection.auto` is True)."""
+    return ((settings.get("logic") or {}).get("selection") or {}).get("auto") is True
+
+
+def _cap(settings, language):
+    """(A worker.) AUTO-SAY: Connect's *Keep up to* for `language`, read as Connect reads it (`settings_values.cap_of`)."""
+    try:
+        from app.connect.settings_values import cap_of
+        return cap_of(settings.get("connect_backlog_cap", 300), language)
+    except Exception:                       # (a hand-edited Infinity: int() overflows) — the line without the number
+        return None
+
+
 def _voice_run():
     """NEEDS-FIX: the AI voice's setup run as it is now ({"phase", "step", "of", …}) while it installs or tests, else
     None (none running, the module absent or failing) — a dict's copy, no file read."""
@@ -932,6 +960,7 @@ class NeedsYou(QObject):
         self.more_open = False                   # ... and whether its card may show (offered, unanswered: the gather's)
         self.ai_waiting = None                   # VOICE-SETUP: Card sound's count of cards waiting for the AI voice
         self._ai_gathered = None                 # ... and the count the last gather was given (what the page shows)
+        self._auto_at = None                     # AUTO-SAY: the Automatic move the last gather read (its time; None)
         self._miner = None                       # Michi-U: the Anki Miner the last gather knew of (the feed's `miner`)
         self.gathers = 0                         # entries worked out (tests: N9)
         self.gone_folders = None                 # T6: the looks' gone rows (None: no look has said yet)
@@ -978,6 +1007,7 @@ class NeedsYou(QObject):
         self.first_run_aside = _first_run_aside        # Kantan-B2b: *Not now* sets the log's queued jobs aside
         self.find_miner = _find_miner                   # row 13: Anki Miner looked for in the gather (a worker)
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
+        self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
                               "ask_hato": _connect_callable("hato", "backfill"),
@@ -1054,6 +1084,24 @@ class NeedsYou(QObject):
         folders written (a6: an imported folder found or taken out): its card goes."""
         if {"connect_enabled", settings_io.FOLDERS} & set(keys or ()) and self._alive():
             self.refresh()
+        elif "logic.selection.auto" in set(keys or ()) and self._alive():
+            self.refresh()                       # AUTO-SAY: Automatic switched (a rare press): its move's card follows
+
+    def generated(self):
+        """AUTO-SAY: a Generate ended (the shell's own rule, `_show_generate`) — Automatic may have moved the level. One
+        look at the move it recorded (`library_store.read_auto_move`, one `mode=ro` row, on a worker); the page is
+        gathered again only when that move isn't the one the last gather read."""
+        if not self._alive():
+            return
+        lang, data_dir, read_settings = self.language, self.data_dir, self.read_settings
+
+        def look():
+            return (_auto_move(lang, data_dir) or {}).get("at") if _auto_on(read_settings() or {}) else None
+
+        def then(at):
+            if at != self._auto_at and self._alive():
+                self.refresh()
+        bridge.run_in_worker(look, then=then, failed=lambda _info: None)    # (a failed look: the next gather says it)
 
     def _switched(self):
         """The shell showed another language's library (`library_switched`): its cards are that library's from here."""
@@ -1239,6 +1287,8 @@ class NeedsYou(QObject):
                 print(f"Needs you: the seen file wasn't pruned: {e!r}")
             answered, offers = service.read_answered(lang), service.read_offers(lang)
             self.more_open = service.MORE_CARDS in offers and service.MORE_CARDS not in answered   # ONB-4 (a bool)
+            move = _auto_move(lang, data_dir) if _auto_on(settings) else None   # AUTO-SAY: only while Automatic is on
+            self._auto_at = (move or {}).get("at")
             out = service.entries(view, failures, connect, service.read_seen(lang), roots, asks,
                                   answered, offers=offers,
                                   cards_on=settings_manager.connect_on(settings),    # B2-8: the one rule
@@ -1257,7 +1307,9 @@ class NeedsYou(QObject):
                                   waiting=waiting,                            # ONB-4: Ready for more?
                                   ai_waiting=_ai_waiting(ai_waiting, sound, lang),
                                   sound=sound,
-                                  voice_running=_voice_run())                 # NEEDS-FIX: its step meanwhile
+                                  voice_running=_voice_run(),                 # NEEDS-FIX: its step meanwhile
+                                  auto_move=move,                             # AUTO-SAY: Automatic moved, said
+                                  cap=_cap(settings, lang) if move else None)     # ... and its Keep up to
             return asked, tuple(out)
         bridge.run_in_worker(gather, then=self._got, failed=self._gather_failed)
 
@@ -1359,6 +1411,8 @@ class NeedsYou(QObject):
             return callable(getattr(getattr(self.win, "looks", None), "fresh", None))
         if name == "generate_again":                 # Kantan-B1: the window's own Generate (the header's)
             return callable(getattr(getattr(self.win, "services", None), "generate", None))
+        if name == "auto_level":                     # AUTO-SAY: Settings › Level, the window's own route
+            return callable(getattr(self.win, "open_setting", None))
         return True
 
     def act(self, name, entry, line=None):
@@ -2612,6 +2666,18 @@ class NeedsYou(QObject):
             self.refresh()
         self._press("voice_not_now", entry, service.answer, self.language, [service.VOICE_SETUP], then=done)
 
+    # AUTO-SAY (PROVISIONAL): *Automatic moved to Rare: …*
+    def _do_auto_ok(self, entry, _line):
+        """*OK*: this move answered for good (the next move asks again); Automatic stays on."""
+        def done(_n):
+            self._say(strings.NEEDS_AUTO_OK)
+            self.refresh()
+        self._press("auto_ok", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+
+    def _do_auto_level(self, entry, _line):
+        """*Level…*: Settings › Level (`open_setting`), where Automatic and the levels are; the card stays."""
+        self.win.open_setting("level")
+
     # Known from Anki's question (#43)
     def _do_mark_known(self, entry, _line):
         lang, settings = self.language, self.win.services.settings.get() or {}
@@ -2631,6 +2697,23 @@ class NeedsYou(QObject):
             self._say(strings.NEEDS_KNOWN_LEFT)
             self.refresh()
         self._press("leave_known", entry, self.decline_known, self.language, then=done)
+
+    # SWAP-GREEN b: the cards already green when a flag alone came to mean Swap
+    def _do_swap_green(self, entry, _line):
+        def done(n):
+            self._say(strings.NEEDS_GREEN_SWAPPED_ONE if n == 1 else strings.NEEDS_GREEN_SWAPPED.format(n=n) if n
+                      else strings.NEEDS_GREEN_SWAPPED_NONE)
+            automation = getattr(self.win.services, "automation", None)
+            if n and automation is not None:
+                automation.sync_now()           # the one read path swaps them now: its toast, its Undo
+            self.refresh()
+        self._press("swap_green", entry, self.accept_green, self.language, then=done)
+
+    def _do_leave_green(self, entry, _line):
+        def done(_n):
+            self._say(strings.NEEDS_GREEN_LEFT)
+            self.refresh()
+        self._press("leave_green", entry, self.decline_green, self.language, then=done)
 
     # the shows behind the backlog (Michi-C, A7B-2): New arrivals' own *Soon*, through the window's writer
     def _do_add_shows(self, entry, _line):
@@ -2751,7 +2834,7 @@ class NeedsYou(QObject):
     # answer turns its own button, *Same for all* the card's
     def _deleted_answer(self, name, entry, line, why):
         from app.connect import deleted
-        lang, read_settings = self.language, self.read_settings
+        lang, read_settings, kick = self.language, self.read_settings, self.connect_calls.get("kick")
         whole = line is None or line.number is None     # Same for all (its follow-up's line has no card of its own)
         notes = list((entry.data or {}).get("notes") or ()) if whole else [line.number]
 
@@ -2759,6 +2842,11 @@ class NeedsYou(QObject):
             got = deleted.answer(lang, notes, why)
             if got["done"]:
                 service.answer(lang, [service.deleted_line_key(n) for n, _w in got["done"]])
+                if why in (deleted.BAD, deleted.LINE) and kick is not None:
+                    try:        # SWAP-WHEN: Swap's ask made now (its maker only wakes a running Connect)
+                        kick(read_settings() or {})
+                    except Exception:           # the answer stands: Connect's next start makes the card
+                        pass
             return got
 
         def done(got):
@@ -2968,6 +3056,17 @@ def _accept_known(language, settings):
 def _decline_known(language):
     from app.connect import known_signal
     return known_signal.decline_offer(language)
+
+
+def _accept_green(language):
+    """(A worker.) SWAP-GREEN b, *Swap them* -> how many cards were asked for (the sync that follows swaps them)."""
+    from app.connect import review_loop
+    return review_loop.accept_offer(language)
+
+
+def _decline_green(language):
+    from app.connect import review_loop
+    return review_loop.decline_offer(language)
 
 
 def _settings_switch_on(settings, log):

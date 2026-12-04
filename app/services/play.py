@@ -117,7 +117,54 @@ def _finder(language, listings=None):
         except Exception as e:
             print(f"Play: Connect's video index couldn't be read ({e!r})")
             return None
+
+    def episode(subtitle, origin, show):
+        """#809: Connect's look by the `SxxEyy` a name writes (`videos.Index.episode`), in the same index; `show()` ->
+        (title, known videos), read only when a name writes one."""
+        from app.episode_names import season_episode
+        if season_episode(subtitle or "") is None and (not origin or season_episode(origin) is None):
+            return None
+        try:
+            if not held:
+                held.append(videos.Index(language))
+            got = show()
+            return held[0].episode(subtitle, origin, got.title, got.known, on_disk=there)[0]
+        except Exception as e:
+            print(f"Play: Connect's video index couldn't be read ({e!r})")
+            return None
+    find.episode = episode
     return find
+
+
+def _shows(language, handed=None):
+    """#809: item_id -> its show's `connect.library.ShowVideos` (title, known videos), read only when asked (an
+    unpaired episode whose name writes `SxxEyy` and whose name look missed) and once a show a call — every episode of
+    the show answered by that one read: through `handed` (the caller's open store), else one reader open a show.
+    Empty when it can't be read."""
+    from app.connect import library
+    kept = {}
+
+    def show(item_id):
+        if item_id not in kept:
+            kept[item_id] = library.ShowVideos("", (), ())
+            try:
+                from app import library_store, path_utils
+                if handed is not None:
+                    got = library.show_videos(handed, item_id)
+                else:
+                    got = None
+                    store = library_store.open_store(language, path_utils.get_data_path(language),
+                                                     path_utils.get_user_files_path(language), role="reader")
+                    if store is not None:
+                        with store:
+                            got = library.show_videos(store, item_id)
+                if got is not None:
+                    kept.update(dict.fromkeys(got.items, got))
+                    kept[item_id] = got
+            except Exception as e:
+                print(f"Play: the episode's show couldn't be read ({e!r})")
+        return kept[item_id]
+    return show
 
 
 def _reachable(path, listings=None):
@@ -187,7 +234,8 @@ def to_open(language, item_id, rel_path, media, online=None):
     record, moved = pairing(language, item_id), {}
     if isinstance(record, dict) and record.get("producer") == "source":
         _pairings(language, [item_id], moved)       # D5 / MV-2: a source record's move, as `look` reads it
-    return _find(language, rel_path, media, record, {}, _finder(language), moved.get(item_id))
+    return _find(language, rel_path, media, record, {}, _finder(language), moved.get(item_id),
+                 show=lambda: _shows(language)(item_id))
 
 
 def online_link(language, rel_path, record=None):
@@ -240,10 +288,12 @@ def look(language, asks, listings=None, find=None):
     records = _pairings(language, list(asks), moved)
     listings = {} if listings is None else listings
     find = find or _finder(language, listings)
+    shows = _shows(language)
     out = {}
     for item_id, (rel_path, media) in asks.items():
         try:
-            path, why = _find(language, rel_path, media, records.get(item_id), listings, find, moved.get(item_id))
+            path, why = _find(language, rel_path, media, records.get(item_id), listings, find, moved.get(item_id),
+                              show=lambda i=item_id: shows(i))
             out[item_id] = True if path is not None else None if why in _UNSURE else \
                 MovedAway(why.folder) if isinstance(why, _Left) else False
         except Exception as e:                      # one episode's fault never stops the others
@@ -325,6 +375,7 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
     moved = {}
     records = _pairings(language, ids, moved, handed=library) if ids else {}
     find = _finder(language, listings)
+    shows = _shows(language, handed=library)
     for rel, key in misses.items():
         item_id, media = known.get(rel, _UNKNOWN)[:2]
         record = records.get(item_id) if item_id is not None else {}
@@ -334,15 +385,18 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
                 parts = book.get("files") or []
                 out[rel] = parts[0] if len(parts) == 1 and _on_disk(parts[0], listings) else None
             else:
-                out[rel] = _find(language, rel, media, record, listings, find, moved.get(item_id))[0]
-            if memo is not None and record is not None:    # (a record that couldn't be read is never kept)
+                out[rel] = _find(language, rel, media, record, listings, find, moved.get(item_id),
+                                 show=None if item_id is None else (lambda i=item_id: shows(i)))[0]
+            # (a record that couldn't be read is never kept; nor #809's miss: another episode's video linked later
+            # makes its show's folder known, and nothing in the key moves with that)
+            if memo is not None and record is not None and (out[rel] or not _by_episode(rel, record)):
                 memo[rel] = [out[rel], key, _digest(_folder_of(out[rel]), listings, digests) if out[rel] else None]
         except Exception as e:                      # one source's fault never stops the others
             print(f"Play: a line's file couldn't be looked for ({e!r})")
     return out
 
 
-def book_lines(language, asks, memo=None, library=None):
+def book_lines(language, asks, memo=None, library=None, trusted=None):
     """BOOK-PLAY: {(rel path, line): (audio file, start s, end s)} for the journey page's ▶ on a book's lines — `asks`
     {rel path: [its lines the page shows]}, the render's book sources. A part of a book an audiobook is paired with
     (`connect.library.paired_parts`, one read of the audiobook records) whose line-up is usable now (`lineup.lined`:
@@ -350,14 +404,19 @@ def book_lines(language, asks, memo=None, library=None):
     audio file, so a book whose audiobook is split in files plays each line from its own part. Only a file the
     browser plays (`PLAYABLE`), never an mp3 whose bit rate varies (seeking in one is off by a second or two: the
     words around the line). Anything else — no store, no audiobook, not lined up, a line the line-up doesn't say — is
-    no answer: the line shows as it did, with no ▶. Never writes, never raises.
+    no answer: the line shows as it did, with no ▶. Never writes, never raises. AUDIOBOOK-PLAY: a book whose line-up
+    is its audiobook's own timed subtitle (one audio file, its `.srt`: Connect cuts its cards from it and never writes
+    that line-up down) plays from it, by Connect's own rule (`runner.own_lineup`, asked first as Connect's pick asks
+    it); `trusted()`: *Trust my subtitles' timing* (None: settings.json read, once, only when a book asks).
 
     `memo` (the render's, kept between renders, results/`BOOK_LINES_MEMO`): {the pair's line-up key: {"stamp": its
     files and their sizes and times, "lines": {line: [audio, start, end] or 0}, "vbr": {mp3: bool}}} — a book's cues
     are read only for a line its entry lacks (one `lineup.Book` a book, built once), never while its files are as
-    they were; it keeps the books placed this render alone, each with this render's lines. `library`: as `files`'."""
+    they were; it keeps the books placed this render alone, each with this render's lines — and each own subtitle's
+    timing check (`OWN_TIMED` + its path: {"stamp", "fits"}, its cues read once while it is as it was). `library`: as
+    `files`'."""
     from app import audiobooks, library_store, path_utils
-    from app.connect import library as paired, lineup
+    from app.connect import library as paired, lineup, runner
     asks = {rel: lines for rel, lines in asks.items() if rel and lines}
     if not asks or library is False:
         return {}
@@ -381,15 +440,36 @@ def book_lines(language, asks, memo=None, library=None):
     except Exception as e:
         print(f"Play: a book's lines couldn't be looked up ({e!r})")
         return {}
-    books = {}                                  # {the book's path: (its audiobook's record, {rel: lines})}
+    books = {}                                  # {the book's path: (its audiobook's item, its record, {rel: lines})}
     for rel, lines in asks.items():
         part = parts.get(ids.get(rel))
         if part is not None:
-            books.setdefault(part[0], (part[2], {}))[1][rel] = lines
+            books.setdefault(part[0], (part[1], part[2], {}))[2][rel] = lines
     out, placed = {}, set()                     # placed: the line-up keys answered this render (the memo keeps those)
-    for record, asked in books.values():
+    trust = []
+
+    def trusting():                             # (read once a render, only for an own subtitle's book)
+        if not trust:
+            trust.append(_trusts_timing() if trusted is None else trusted() is True)
+        return trust[0]
+
+    def in_time(srt, seconds):                  # S1's check kept by the subtitle's stamp (its cues: ~70 ms a book)
+        name = OWN_TIMED + srt
+        placed.add(name)
+        stamp = json.dumps([lineup.stamps([srt]), seconds])
+        kept = memo.get(name) if memo is not None else None
+        if isinstance(kept, dict) and kept.get("stamp") == stamp and isinstance(kept.get("fits"), bool):
+            return kept["fits"]
+        fits = runner.own_in_time(srt, seconds)
+        if memo is not None:
+            memo[name] = {"stamp": stamp, "fits": fits}
+        return fits
+
+    for book, (ab_item, record, asked) in books.items():
         try:
-            got = lineup.lined(record)
+            own = runner.own_lineup(language, paired.paired_audiobook(ab_item, record, book), trusting, in_time) \
+                if runner.one_file(record) else None    # (an audiobook of several files: never its own subtitle)
+            got = (lineup.own_key(own), own) if own is not None else lineup.lined(record)
             if got is None:
                 continue
             key, state = got
@@ -433,6 +513,18 @@ def book_lines(language, asks, memo=None, library=None):
         for key in [key for key in memo if key not in placed]:
             del memo[key]                       # a book not asked, or no longer lined up: its lines go
     return out
+
+
+OWN_TIMED = "own-timed\0"     # `book_lines`' memo: an own subtitle's timing check, "<this><its path>" (no key holds it)
+
+
+def _trusts_timing():
+    """*Trust my subtitles' timing* (`connect_trust_timing`) as settings.json says it now; False when it can't be read."""
+    try:
+        from app import settings_manager
+        return settings_manager.load_settings().get("connect_trust_timing") is True
+    except Exception:
+        return False
 
 
 def _placed(where):
@@ -649,11 +741,23 @@ def _memo_key(language, media, texts, sources, places, listings, digests, stamps
     return hashlib.blake2b(raw.encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
 
 
-def _find(language, rel_path, media, record, listings, find, moved=None):
+def _by_episode(rel_path, record):
+    """#809: may `_find`'s look by `SxxEyy` answer for this episode — no video named by its record, and its name or
+    its original's writes `SxxEyy` (`episode_names.season_episode`)?"""
+    from app.connect import runner
+    from app.episode_names import season_episode
+    if isinstance((record or {}).get("video_path"), str) and record["video_path"]:
+        return False
+    origin = runner.origin_of(record)
+    return season_episode(rel_path or "") is not None or bool(origin and season_episode(origin) is not None)
+
+
+def _find(language, rel_path, media, record, listings, find, moved=None, show=None):
     """The one lookup, ▶'s click and whether ▶ shows: `record` the item's pairing (None: unread), `listings` the
     folders listed this round ({folder: names}, False for one that couldn't be), `find` Connect's index (`_finder`),
     `moved` its `connect.library.Moved` (D5 / MV-2; None: nothing known) — Connect's own two rules on it, a marked
-    origin's video still on disk (`runner.moved_video`) and a video that left its folder (`runner.video_left`)."""
+    origin's video still on disk (`runner.moved_video`) and a video that left its folder (`runner.video_left`).
+    `show()` (#809): the item's show's (title, known videos), for Connect's look by `SxxEyy` (`find.episode`)."""
     from app import path_utils
     from app.connect import library, runner, videos
     from app.services.view_rows import MEDIA_WORD
@@ -699,6 +803,8 @@ def _find(language, rel_path, media, record, listings, find, moved=None):
     if word == "video":
         found = (runner.moved_video(moved.was, there) if record.get("producer") == "source" else None) or \
             find([n for p in (path, origin) if p for n in videos.names_for(p)])
+        if not found and show is not None and getattr(find, "episode", None):
+            found = find.episode(path, origin, show)
         if found:
             return found, None
     if unreachable:

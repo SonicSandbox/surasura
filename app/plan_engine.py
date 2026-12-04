@@ -614,6 +614,11 @@ class _CountLines:
         """A file's `prog` alone (`journey_render._plan_pcts` reads every file's: no line made for it)."""
         return self._total[f], self._baseline[f]
 
+    def keys_of(self, f):
+        """A file's listed keys alone, one slice of the table (`journey_render._ready` reads every unwatched file's: no
+        line made for it)."""
+        return self._uses[self._at[f]:self._at[f + 1]:2]
+
 
 def read_counts(path, run_signature):
     """The counts table `CountsTable.write` put beside the plan -> `Counts`, shaped as `counts` reads the plan (`files`

@@ -1095,7 +1095,7 @@ def sync_all(language, url, decks, fields, settings, include_suspended=False, fu
 def read_known_signal(language, url, decks, fields, settings, known=None):
     """The review loop's reader (Kyou-LR: `app/connect/review_loop.py`), beside this sync, in the same decks: Known
     from Anki first (P2.4 row 2.4.15: cards you suspended and marked, or the signal you chose, `known_from_anki`, mark
-    their words known — `app/connect/known_signal.py`), then Suspend + Red (Ignore) and Suspend + Green (Swap). Only
+    their words known — `app/connect/known_signal.py`), then Suspend + Red (Ignore) and Green (Swap). Only
     while Connect is on (its switch and, 3.0, D29's automation: `settings_manager.connect_on`, P4.1 row 4.1.1): off,
     nothing is imported or asked (None). Never raises: a read that fails is tried at the next sync. `known`: the sync's
     `KnownFile` (`sync_all`), read instead of parsing the file again."""
@@ -1104,11 +1104,25 @@ def read_known_signal(language, url, decks, fields, settings, known=None):
         return None
     try:
         from app.connect import review_loop
-        return review_loop.read(language, url, _clean_decks(decks), [str(f) for f in (fields or [])], settings,
-                                known=known)
+        got = review_loop.read(language, url, _clean_decks(decks), [str(f) for f in (fields or [])], settings,
+                               known=known)
     except Exception as e:
         print(f"Count as known in Anki skipped: {e}")
         return None
+    if ((got or {}).get("loop") or {}).get("swap"):
+        _start_connect(settings)
+    return got
+
+
+def _start_connect(settings):
+    """SWAP-WHEN: the loop queued a swap (a green flag read): Connect starts to make it, as a mine press starts it
+    (`kick.kick`: only while Connect is on, never paused or with an update staged; a running one looks now), never
+    left until some episode's job opens Connect. Never raises: its next start makes it."""
+    try:
+        from app.connect import kick
+        kick.kick(settings)
+    except Exception as e:
+        print(f"Connect wasn't started for the swaps (its next start makes them): {e}")
 
 
 def clear_backlog(language):

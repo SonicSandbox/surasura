@@ -259,9 +259,10 @@ ROWS = {
                         "A card in every state you pick turns its word known.",     # Kotoba-WS2: ≤ 12 words (rule 8)
                         "known from anki suspended marked flag count as known in anki count suspended cards as known "
                         "include suspended studied then suspended review loop daily loop move phone"),
+    # SWAP-GREEN f (PROVISIONAL): the flag alone is Swap, suspend optional; only deleting a card asks why
     "loop_swap_flag": ("⇄ Swap",
                        "At the next sync Surasura gives the word a better sentence",       # FS-2: either way
-                       "Suspend a card with this flag: a different sentence, please.",
+                       "Flag a card, suspended or not: a different sentence, please.",
                        "swap different sentence better sentence flag green review loop daily loop move phone"),
     # FS-2 (the full Swap, SCOPE § 4, decisions 5, 6, 9; PROVISIONAL words): what Swap gives the card, under its flag
     "swap_in_place": ("Swap gives",
@@ -272,7 +273,7 @@ ROWS = {
                       "new card daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
-                         "Suspend a card with this flag: not a word to learn.",
+                         "Suspend + flag: never asks why, its word never mined again.",
                          "ignore flag red not a word name noise review loop daily loop move phone ignored"),
 
     # Anki & mining
@@ -369,11 +370,11 @@ ROWS = {
                       "and the next episode that has it makes its card", "deleted cards words mine again allow "
                       "never made again record reset"),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL: label and line for Sonic); its ? line says what it does and when
-    # (POLISH-321, 3.0.21; PROVISIONAL)
+    # (POLISH-321, 3.0.21; one sentence: POLISH, 3.0.23; PROVISIONAL)
     "connect_spot_every_episode": ("Check every episode’s audio first",
-                                   "Before making an episode’s cards, Surasura checks that its audio matches its "
-                                   "subtitles, for every episode rather than once per release. It’s slower; turn it "
-                                   "on when a release mixes dubs or languages.",
+                                   "Checks each episode’s audio against its subtitles before making its cards, not "
+                                   "just one per release: slower, so turn it on when a release mixes dubs or "
+                                   "languages.",
                                    "Surasura listens to a few lines of one episode of each release while it mines, "
                                    "and holds the release if its audio doesn’t say its subtitles’ lines (a dub, "
                                    "another language). On: every episode is listened to before its cards are "
@@ -771,7 +772,7 @@ OPTIONS = {
                         "flag:5": "Flag 5 (Pink)", "flag:6": "Flag 6 (Turquoise)", "flag:7": "Flag 7 (Purple)"},
     "junban_scope": {"deck": "This deck", "all": "All decks"},
     # Mado-LT: a move's flag, said as the move is (one formula: what you do to the card)
-    "loop_swap_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
+    "loop_swap_flag": {n: f"{colour} flag" for n, colour in enumerate(          # SWAP-GREEN: suspend optional
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},

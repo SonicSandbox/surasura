@@ -1,0 +1,115 @@
+{
+  "version": "3.0.23",
+  "date": "2026-12-04",
+  "items": [
+    {
+      "id": "audiobook-srt",
+      "kind": "new",
+      "for": [
+        "books",
+        "audiobooks"
+      ],
+      "text": "An audiobook with its own timed .srt gets ▶ and ⇄ on its lines in the journey.",
+      "where": "control:journey"
+    },
+    {
+      "id": "ready-watch",
+      "kind": "new",
+      "for": [
+        "shows",
+        "everyone"
+      ],
+      "text": "Ready to watch: a green ▶ on an episode's stone once no word in it is left to learn.",
+      "where": "control:journey"
+    },
+    {
+      "id": "auto-say",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Automatic says on Needs you when it moves your level, with OK and Level….",
+      "where": "settings:level"
+    },
+    {
+      "id": "swap-green",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A green flag on its own means Swap, suspended or not. Suspend + flag still works.",
+      "where": "settings:loop_swap_flag"
+    },
+    {
+      "id": "swap-when",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A flagged card is swapped at the next sync, without waiting for a mine press."
+    },
+    {
+      "id": "nothing-new",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "Mine the new words says Nothing new to mine when every word has a card or is known."
+    },
+    {
+      "id": "line-filter",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A card's sentence is its line as your Anki Miner profile's subtitle filter leaves it."
+    },
+    {
+      "id": "known-agree",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "junban"
+      ],
+      "text": "Junban's preview and Connect agree on which words you know."
+    },
+    {
+      "id": "words-r7",
+      "kind": "fix",
+      "for": [
+        "ja"
+      ],
+      "text": "Words: 休める, 手を休める, 気を休める, 一杯 in kanji, and wave-dash card fronts."
+    },
+    {
+      "id": "pair-sxxeyy",
+      "kind": "fix",
+      "for": [
+        "shows",
+        "miner"
+      ],
+      "text": "A subtitle and a video named differently pair by S01E02, only within one show."
+    },
+    {
+      "id": "swap-reason",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A waiting swap names Anki Miner's reason; an Add now card has its own title."
+    },
+    {
+      "id": "card-line-forms",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "A card reached through another form of its word shows its own sentence on the journey."
+    }
+  ]
+}

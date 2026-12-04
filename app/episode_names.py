@@ -492,6 +492,17 @@ def identity(name, folder_name=None, bare_numbers=False):
                 retimed, stem, release, key, year)
 
 
+def season_episode(name):
+    """#809: (season, episodes, part, special) when the name writes its place as `SxxEyy` (`S04E14`, `S01E05-E06`) —
+    the one marker that names a season and an episode together, so two names of one episode written in two ways (a
+    Netflix subtitle, a fansub's video) read alike — else None (`- 05`, `第5話`: no season written beside it). Read
+    from `identity` (no pattern of its own but the marker's)."""
+    n = identity(name)
+    if n.season is None or not n.episodes or not _SEASON_EP.search(n.release):
+        return None
+    return n.season, n.episodes, n.part, n.special
+
+
 def _after(text):
     """Does an episode marker follow (`text`: what comes after a year tag)? Then the tag was before the number."""
     plain = _TAGS.sub(" ", text)

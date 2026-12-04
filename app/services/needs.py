@@ -51,6 +51,10 @@ Tk-free, pandas-free (the import guard); nothing here reads or writes the store.
   offer, never marked by themselves (`connect/known_signal.py`); this is where 3.0 asks it — *You'd already suspended
   and marked 40 cards in Anki: mark their words known?* · *Mark them known* (`known_signal.accept_offer`) · *Leave them*
   (`decline_offer`). Read with Connect's record (`known_offer`, read-only); answered, it is gone.
+- **The cards already green** (SWAP-GREEN b, PROVISIONAL words): the cards carrying the Swap flag, unsuspended, when a
+  flag alone came to mean Swap (`connect/review_loop.py`'s first read) — *12 cards already had a green flag: swap them
+  too?* · *Swap them* (`review_loop.accept_offer`, then a sync) · *Leave them* (`decline_offer`). Read with Connect's
+  record (`green_offer`, read-only); answered, it is gone.
 - **the shows behind the backlog** (Michi-C, A7B-1…A7B-3 PROVISIONAL; Sonic 2026-10-29 "Genius"): ONE card while a
   show 順's deck's new cards came from is on this PC and waits in New arrivals (`backlog_offer`: `modules/junban/
   backlog_shows`' last offer, read-only) — *Your 2,300 new cards come from 14 shows; 12 are on this PC. Add the 3
@@ -125,6 +129,7 @@ FIRST_CARDS = "first-cards"         # D1: setup's first scan took shows in; thei
 # unanswered, so nothing mines by itself (`inbox.first_run_waits`), and its line stays, only *Make cards* on it
 FIRST_CARDS_NOT_NOW = "first-cards:not-now"
 KNOWN_OFFER = "known-offer"         # #43: Known from Anki's first read, asked once (B3-1 A)
+GREEN_OFFER = "green-offer"         # SWAP-GREEN b: cards already green when green alone meant Swap, asked once
 # A3W-6 (Sonic, 2026-10-24 night): Connect's episodes wait on Anki for you (closed, a permission prompt, another
 # profile or none: `runner.anki_needs_you`) — one line, read from Connect's record, gone by itself once Anki opens
 ANKI_WAIT = "anki-wait"
@@ -156,12 +161,13 @@ MORE_CARDS = "more-cards"             # ONB-4 (PROVISIONAL): a small start's car
 MORE_AT = 10                    # new cards waiting in Anki (the bar's *Anki · N waiting*) at most: "nearly studied"
 VOICE_SETUP = "voice-setup"           # VOICE-SETUP (PROVISIONAL): cards first wait for the AI voice — *set it up*, once
 CARD_SOUND = "card-sound"             # AUDIO-FILL (PROVISIONAL): cards with no sentence audio your library has — *Add sound*
+AUTO_MOVED = "auto-moved"             # AUTO-SAY (PROVISIONAL): Automatic moved your level — said once a move, *OK*
 FOLDER_MIN = 10                 # gone files (of two shows or more) before a folder is one card
 LIBRARY_MIN = 20                # gone files (of two shows or more) before the library is one card
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -316,6 +322,10 @@ STRINGS = {
     "known_title_one": "You'd already {states} a card in Anki: mark its word known?",
     "known_say": "Count as known in Anki (Settings › Known words) found them there when it first looked, so it asks "
                  "once. Every card you {states} from now on counts by itself.",
+    # SWAP-GREEN b (PROVISIONAL): the cards already carrying the Swap flag when a flag alone came to mean Swap
+    "green_title": "{n} cards already had a {colour} flag: swap them too?",
+    "green_title_one": "A card already had a {colour} flag: swap it too?",
+    "green_say": "A {colour} flag alone now means Swap. These had it before, so Surasura asks once.",
     # Michi-C (A7B-1…A7B-3 PROVISIONAL): the shows behind the backlog
     "behind_cards": "Your {n:,} new cards", "behind_cards_one": "Your new card",
     "behind_cards_some": "{n:,} of your new cards",
@@ -375,8 +385,10 @@ STRINGS = {
                          "damaged, so every card stays in Anki. It tries again next time."),
     # Kantan-SL (PROVISIONAL): Swap, said
     "swapped_title": "A new card for 「{word}」 from another sentence.",
-    "swapped_say": ("You flagged its old card green: the old card stays suspended in Anki, tagged surasura::swapped. "
-                    "Undo deletes the new card (a copy is kept) and puts the old one back in your reviews."),
+    # SWAP-GREEN c (PROVISIONAL): a green flag alone leaves the old card in reviews until the new one is made
+    "swapped_say": ("You flagged its old card green: it left your reviews when this one was made, tagged "
+                    "surasura::swapped. Undo deletes the new card (a copy is kept) and puts the old one back in your "
+                    "reviews."),
     # FS-2 (PROVISIONAL): the full Swap, said — the same card with a new sentence; a fall-back to a new card says why
     "swapped_same_title": "「{word}」 has a better sentence, on the same card.",
     "swapped_same_say": "You flagged it: it keeps its reviews and is back in them. Undo puts the old sentence back.",
@@ -393,8 +405,11 @@ STRINGS = {
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
     # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
-    "swap_waits_title": "No other sentence for 「{word}」 yet.",
-    "swap_waits_title_many": "No other sentence yet for {n:,} words you swapped.",
+    # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
+    "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
+    # #817 (PROVISIONAL): "no new card", true for every reason a line names (Anki Miner's answer among them)
+    "swap_waits_title": "No new card for 「{word}」 yet.",
+    "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
                        "Generate finds it."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
@@ -404,7 +419,10 @@ STRINGS = {
                  "no video": "its other sentences are in episodes whose video wasn't found",
                  "not listed": "it isn't in your word list as written (a phrase, or another spelling)",
                  "none now": "its other sentences can't be read now: your next Generate reads them again",
-                 "tried": "the episodes tried made no card from it"},
+                 "tried": "the episodes tried made no card from it",
+                 # #817 (PROVISIONAL): Anki Miner's own answer in the episodes tried (`ledger.LEFT_WHY`'s words)
+                 "no_definition": "Anki Miner's dictionary has no entry for it",
+                 "not_found": "Anki Miner couldn't find it in its line"},
     "swap_why_other": "no other sentence found yet",
     "why_found": "→ …\\{name} ✓ found", "why_found_own": "→ …\\{name} ✓ found in its own folder ({k} more in your "
                                                          "video folders)",
@@ -421,6 +439,15 @@ STRINGS = {
     "reason_say": "One answer for all of them, or answer each card below on its own.",
     # Kantan-B1 (A1, PROVISIONAL): the same failure again is one card, counted
     "failure_times": "{text} · {n} times",
+    # AUTO-SAY (PROVISIONAL): Automatic moved the level — the move, then its line behind the ?: a rarer level (more
+    # words) or a commoner one (fewer); with Connect on, what it means for cards
+    "auto_title": "Automatic moved to {band}: {words:,} words on your list (was {was:,}).",
+    "auto_title_band": "Automatic moved to {band}: {words:,} words on your list (was {was}).",
+    "auto_up": "More words per episode.",
+    "auto_up_cards": "More words per episode; your cards waiting stay at your limit (Keep up to {cap:,}).",
+    "auto_up_cards_free": "More words per episode; Keep up to has no limit, so each one can get a card.",
+    "auto_down": "Fewer words per episode.",
+    "auto_down_cards": "Fewer words per episode; the words that left keep their cards.",
 }
 # kinds whose cards share a reason (3+ of one: one line over them, `_reason_lines`), and its words
 REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_offline", FAILURE: "reason_failure",
@@ -430,7 +457,7 @@ REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_off
 REASON_AT = 3                       # cards of one reason that bring its line (the bulk answer's own: two shows)
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
-                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND))
+                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED))
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -495,7 +522,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             mine_line=20, offers=frozenset(), cards_on=False, miner_found=True, gone_folders=(), settled=False,
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
             generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
-            voice_running=None):
+            voice_running=None, auto_move=None, cap=None):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -523,7 +550,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     only then; None: nothing known) — the one-time *Some cards need the AI voice* (`_voice_entry`; `voice_running`,
     NEEDS-FIX: the voice's setup run while it runs — the card then says its step); `sound`
     (AUDIO-FILL): Card sound's count (`card_sound.counted`) — ONE card while cards can get real sound now, until *Not
-    now* (more of them ask again)."""
+    now* (more of them ask again); `auto_move` (AUTO-SAY): Automatic's last move (`library_store.read_auto_move`,
+    handed in only while Automatic is on) — ONE card a move, until *OK*; `cap`: Connect's *Keep up to* for this
+    language (`settings_values.cap_of`), which its line names while Connect is on."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
@@ -586,6 +615,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     offer = (connect or {}).get("known_offer")
     if offer:
         out.append(_known_entry(offer, seen))
+    green = (connect or {}).get("green_offer")
+    if green:
+        out.append(_green_entry(green, seen))
     behind = _backlog_entry(backlog, view, seen, answered) if backlog else None
     if behind is not None:
         out.append(behind)
@@ -606,6 +638,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         out.append(unsaved)
     out.extend(_deleted_entries(connect, seen, answered, asking) if cards_on and connect else ())    # Kyou-DW: why
     out.extend(_swap_entries(connect, seen, answered) if cards_on and connect else ())    # Kantan-SL: Swap, said
+    moved = _auto_entry(auto_move, seen, answered, cards_on, cap) if auto_move else None  # AUTO-SAY: said once
+    if moved is not None:
+        out.append(moved)
     anki = _anki_entry(connect, seen) if cards_on else None    # Connect may run (it clears the line by itself: A-5)
     if anki is not None:
         out.append(anki)
@@ -1251,6 +1286,38 @@ def _more_entry(view, waiting, seen):
                  data={"n": line, "to": to, "cap": cap})
 
 
+def _auto_entry(move, seen, answered, cards_on=False, cap=None):
+    """AUTO-SAY's one card (PROVISIONAL; Sonic 2026-12-03: the named levels stay, "but make sure it tells them"):
+    Automatic moved the level at a Generate — *Automatic moved to Rare: 4,431 words on your list (was 812).* Its line
+    behind the ?: more words per episode (a rarer level) or fewer (a commoner one); with Connect on (`cards_on`), that
+    the cards waiting stay at *Keep up to* (`cap`; Connect's raise mines the new words under it, `connect/level.py`) or
+    that the words that left keep their cards (N38). One card a move (its key the move's time): *OK* answers it for
+    good, the next move asks again; *Level…* opens Settings › Level. `move`: `read_auto_move`'s record -> Entry or
+    None (answered, or a record it can't say)."""
+    from app import word_selection
+    was = move.get("was") or {}
+    band, old = move.get("band"), was.get("band")
+    if not isinstance(band, str) or not isinstance(old, str) or band == old or not isinstance(move.get("words"), int):
+        return None
+    key = f"{AUTO_MOVED}:{move.get('at')}"
+    if key in answered:
+        return None
+    order = word_selection.BANDS_ORDER
+    rarer = order.index(band) > order.index(old) if band in order and old in order else \
+        not isinstance(was.get("words"), int) or move["words"] > was["words"]
+    name = word_selection.band_label(band)
+    title = STRINGS["auto_title"].format(band=name, words=move["words"], was=was["words"]) \
+        if isinstance(was.get("words"), int) else \
+        STRINGS["auto_title_band"].format(band=name, words=move["words"], was=word_selection.band_label(old))
+    if rarer:
+        say = STRINGS["auto_up"] if not cards_on or not isinstance(cap, int) else \
+            STRINGS["auto_up_cards_free"] if cap == 0 else STRINGS["auto_up_cards"].format(cap=cap)
+    else:
+        say = STRINGS["auto_down_cards"] if cards_on else STRINGS["auto_down"]
+    return Entry(key=key, kind=AUTO_MOVED, title=title, lines=(), actions=("auto_ok", "auto_level"),
+                 unseen=key not in seen, say=say, data={"band": band, "was": old, "rarer": rarer})
+
+
 def _voice_entry(ai_waiting, seen, running=None):
     """VOICE-SETUP's one line (PROVISIONAL; Sonic § 108): *Some cards need the AI voice: set it up* — while `ai_waiting`
     cards have no real sound to cut from and the AI voice isn't set up (the window hands the count in only then) and
@@ -1337,6 +1404,16 @@ def _known_entry(offer, seen):
     key = f"{KNOWN_OFFER}:{offer.get('id') or n}"         # the offer's own cards: a new offer counts again
     return Entry(key=key, kind=KNOWN_OFFER, title=title, lines=(), actions=("mark_known", "leave_known"),
                  unseen=key not in seen, say=STRINGS["known_say"].format(states=states), data={"cards": n})
+
+
+def _green_entry(offer, seen):
+    n, flag = int(offer.get("cards") or 0), offer.get("flag")
+    colour = FLAG_WORDS[flag - 1] if isinstance(flag, int) and 1 <= flag <= len(FLAG_WORDS) else FLAG_WORDS[2]
+    title = (STRINGS["green_title_one"].format(colour=colour) if n == 1
+             else STRINGS["green_title"].format(colour=colour, n=n))
+    key = f"{GREEN_OFFER}:{offer.get('id') or n}"         # the offer's own cards: a new offer counts again
+    return Entry(key=key, kind=GREEN_OFFER, title=title, lines=(), actions=("swap_green", "leave_green"),
+                 unseen=key not in seen, say=STRINGS["green_say"].format(colour=colour), data={"cards": n})
 
 
 def backlog_offer(language, settings=None):
@@ -1624,6 +1701,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
             title, actions = STRINGS["swapped_title"].format(word=word), ("undo_swap", "leave_swap")
             why = _swap_why(made.get("kind_why"))
             if made.get("by") == _swap().BY_ADD_NOW:    # *Add now* (CONNECT-KEYS): no old card taken; a ⇄ it became says why
+                title = STRINGS["swapped_title_add_now"].format(word=word)                   # ADDNOW-TITLE
                 say = STRINGS[why or "swapped_say_add_now"]
             else:
                 say = (STRINGS[why] + " " if why else "") + STRINGS[
@@ -1827,7 +1905,7 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
     if not store and lines is None:
         return 0
     judged = ({"item", "gone", "files", "library"} | ({"offline"} if offline_roots is not None else set()) |
-              ({"video", "gap", KNOWN_OFFER, "anki"} if connect is not None else set()) |
+              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, "anki"} if connect is not None else set()) |
               ({"ask"} if asks is not None else set()) |
               ({"folder"} if gone_folders is not None else set())) if store else set()
     if lines is not None:
@@ -1959,6 +2037,7 @@ def read_connect(language, path=None):
         rec = status.language_record(status.read([language], path=path), language)
         rec["gaps"] = _gaps(language, path or ledger.path())
         rec["known_offer"] = known_offer(language)
+        rec["green_offer"] = green_offer(language)
         if _anki_closed() in _anki_waits(rec):          # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)
@@ -2013,6 +2092,19 @@ def known_offer(language):
         return None
     ids = sorted(str(c.get("card")) for c in cards if isinstance(c, dict))
     return {"cards": len(cards), "terms": list(state.get("terms") or ()), "id": _digest(ids)}
+
+
+def green_offer(language):
+    """SWAP-GREEN b: the review loop's one-time question still to answer -> {"cards": n, "flag": its flag, "id": its
+    cards' digest}, or None. Read-only: the record is `review_loop`'s."""
+    try:
+        from app.connect import review_loop
+        got = review_loop.offer(language)
+    except Exception:
+        return None
+    if not got:
+        return None
+    return {"cards": got["cards"], "flag": got.get("flag"), "id": _digest(got["ids"])}
 
 
 def _gaps(language, path):
@@ -2226,6 +2318,13 @@ def _fold(text):
     return re.sub(r"[\W_]+", "", (text or "").casefold())
 
 
+def _season_episode_label(place):
+    """`episode_names.season_episode`'s (season, episodes, …) as a name writes it: `S04E14`, `S01E05-E06`."""
+    season, episodes = place[0], place[1]
+    label = f"S{season:02d}E{episodes[0]:02d}"
+    return label + (f"-E{episodes[-1]:02d}" if len(episodes) > 1 else "")
+
+
 _SUBS_FOLDER = re.compile(r"subs?|subtitles?|字幕", re.I)
 
 
@@ -2283,13 +2382,30 @@ def _sources(language, data_dir):
 
 def _find_one(line, data_dir, places, title, lister):
     from app.connect import runner
+    from app.episode_names import identity, season_episode
     if line.number is None:
         return line.label, None, STRINGS["why_no_number"]
     shown = f"{line.number:02d}" if isinstance(line.number, int) else str(line.number)   # LM1a: `- 12.5` is 12.5
     show = os.path.join(data_dir, *[p for p in _norm(line.rel_path).split("/")[:-1] if p])
+    want = season_episode(_norm(line.rel_path).rsplit("/", 1)[-1])
+    if want is not None:                            # #809: a subtitle that writes `S04E14` is looked for as it
+        shown = _season_episode_label(want)
+
+    def fits(path):
+        """#809: the line's episode by its number; when the subtitle writes `SxxEyy`, never a video that writes
+        another (S01E14 is not S04E14) or whose own season says another (`Season 1/Show - 14.mkv`: its folder's, or
+        its name's `S1`), and one that writes the same fits whatever number the rest reads."""
+        name = os.path.basename(path)
+        if want is None:
+            return view_rows.episode_number(name) == line.number
+        its = season_episode(name)
+        if its is not None:
+            return its == want
+        season = identity(name, folder_name=os.path.basename(os.path.dirname(path))).season
+        return view_rows.episode_number(name) == line.number and season in (None, want[0])
 
     def matching(paths):
-        return [p for p in paths if view_rows.episode_number(os.path.basename(p)) == line.number]
+        return [p for p in paths if fits(p)]
 
     names = [n for n in (_fold(title), _show_name(line.rel_path)) if _telling(n)]
 

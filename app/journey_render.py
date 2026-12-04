@@ -239,12 +239,14 @@ def in_anki(row, keys, owners, language):
     return False
 
 
-def card_sentences(saved, language, script=None):
+def card_sentences(saved, language, script=None, placed=None):
     """{a waiting card's key: {its sentence, as Swap compares lines}} (#808): each new card's line as the known-words
     sync kept it in the backlog (`anki_sync._backlog_entry`: `line`, a kana card's raw `sentence`), normalised once
     (`connect.sentences.norm_line`: markup, sound tags, punctuation out), under the card's own keys (its word and its
-    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys. One pass
-    over the cards; a sentence two cards share is kept once. `saved`: the backlog the render read once. {} with none."""
+    kana fold) — Chinese in the report's script, as `static_html_generator.anki_backlog_keys` reads the keys — and
+    under the keys the report labels it by beyond those (`placed`, that function's: {note id: keys}, already in the
+    report's script; 认真地's line under 认真). One pass over the cards; a sentence two cards share is kept once.
+    `saved`: the backlog the render read once. {} with none."""
     notes = saved.get("notes") if isinstance(saved, dict) else None
     out = {}
     if not isinstance(notes, dict):
@@ -254,7 +256,7 @@ def card_sentences(saved, language, script=None):
     if language == "zh" and script and script != "asis":
         from app.zh_script import convert
         to_script = lambda text: convert(text, script)  # noqa: E731
-    for entry in notes.values():
+    for note, entry in notes.items():
         line = (entry.get("line") or entry.get("sentence")) if isinstance(entry, dict) else None
         if not isinstance(line, str) or not line.strip():
             continue
@@ -264,6 +266,8 @@ def card_sentences(saved, language, script=None):
         for key in entry.get("keys") or ():
             if key:
                 out.setdefault(to_script(str(key)) if to_script else str(key), set()).add(line)
+        for key in (placed or {}).get(note) or ():
+            out.setdefault(key, set()).add(line)
     return out
 
 
@@ -273,8 +277,9 @@ def card_line(row, lines, cards, language, owners=None):
     the same line, or one inside the other) — or None: then the page marks the first line *Surasura's pick*. A card
     is the row's by its own spellings (word, orth, forms; Japanese their kana fold) that the row owns (`owners`:
     `anki_owners`; a Form another row owns is that row's card), as `in_anki` reads them. Each spelling looked up once,
-    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row only by
-    its own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) has no sentence here: None."""
+    each sentence held once, each line normalised once (`same_normed`). A card the report places on the row by its
+    own rules (`anki_backlog_keys`' extra keys: 认真地 on 认真) holds its sentence under that key (`card_sentences`'
+    `placed`)."""
     owner = (_text(row.get("Word")), _text(row.get("Reading")))
     spellings = set()
     for raw in [row.get("Word"), row.get("Orth"), *_text(row.get("Forms")).split("|")]:
@@ -1126,7 +1131,60 @@ def _plan_pcts(plan, by_name=None):
         return None
 
 
-def _ahead(plan, names, word_eps, word_id, by_name=None):
+def _plan_words(plan, word_id, n):
+    """Each page word's key in the plan -> array, one number a word (-1: none), from `word_id` {(Word, Reading): its
+    word index} (`build`'s); `_ahead` and `_ready` read it, made once a render. None when the plan can't be read."""
+    try:
+        kw = array("i", [-1]) * n
+        for k, key in enumerate(plan.keys):
+            wid = word_id.get((key[0], key[1]))
+            if wid is not None and wid < n:
+                kw[wid] = k
+        return kw
+    except Exception:
+        return None
+
+
+def _ready(plan, names, eps, carded, kw, by_name):
+    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
+    there, and every listed word in it on a card, wherever it was first met — the plan's per-file counts hold each
+    file's uses of every listed row (the words not known or ignored at its run), so an episode whose own new words are
+    all done but which still holds an earlier episode's word not done is never ready. `carded` one byte a page word
+    (1: on a card, `in_anki`), `kw` `_plan_words`', `names` / `by_name` as `_ahead`'s. An episode with one of its own
+    new words not on a card is never read; no plan, or no line for an episode: not ready (today's look)."""
+    if plan is None or kw is None:
+        return []
+    try:
+        if not carded and len(plan.keys):       # the plan lists words the page has none of (its list unread): none told
+            return []
+        undone = {k for k, done in zip(kw, carded) if k >= 0 and not done}     # the listed keys not on a card
+        keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
+        out = []
+        for e, ep in enumerate(eps):
+            name = names[e]
+            if name is None or ep[10] & 3:                      # a set-aside namesake · watched · missing
+                continue
+            a, n = ep[8], ep[7]
+            if n and carded.find(0, a, a + n) >= 0:             # one of its own new words not on a card
+                continue
+            f = by_name.get(name)
+            if f is None:
+                continue
+            if undone:                          # a set's isdisjoint walks the line's keys in C
+                if keys_of is not None:
+                    if not undone.isdisjoint(keys_of(f)):
+                        continue
+                else:
+                    line = plan.per_file[f]
+                    if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
+                        continue
+            out.append(e)
+        return out
+    except Exception:
+        return []
+
+
+def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
     """Each page word's count ahead -> array, one number a word: its uses in its own episode and the next AHEAD - 1,
     from the plan's per-file counts (`plan_engine.Plan`, `Counts`), or -1 where its own episode has no count for it (no
     line in the plan, or the word not met there: the page then shows its count in its own episode); None without a
@@ -1134,17 +1192,13 @@ def _ahead(plan, names, word_eps, word_id, by_name=None):
     order), `word_id` {(Word, Reading): its word index} (`build`'s); the plan's keys are distinct. At 20,000 files the
     {episode: {key: count}} dicts this was, and the asked sets that cut them, were 12.5 MB of the render's peak (J-CUT
     5's gate); here a window of AHEAD episodes' words at a time. `by_name`: `_plan_files`' (made here when not handed
-    in)."""
+    in); `kw`: `_plan_words`' (made here when not handed in)."""
     if plan is None:
         return None
     try:
         by_name = _plan_files(plan) if by_name is None else by_name
         n = len(word_eps)
-        kw = array("i", [-1]) * n                  # each word's key in the plan
-        for k, key in enumerate(plan.keys):
-            wid = word_id.get((key[0], key[1]))
-            if wid is not None and wid < n:
-                kw[wid] = k
+        kw = _plan_words(plan, word_id, n) if kw is None else kw     # each word's key in the plan
         out = array("i", [-1]) * n
         order = sorted(range(n), key=word_eps.__getitem__)
         lo = hi = 0
@@ -1220,7 +1274,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
 
     def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True):
         coverage = plan_pcts.get(key) if plan_pcts is not None else _pct(last)
-        flags = (1 if watched else 0) | (2 if missing else 0) | (4 if cards else 0)
+        flags = (1 if watched else 0) | (2 if missing else 0) | (4 if cards else 0)     # 8 ready: `_ready`, below
         if key not in ep_of or (counted and ep_of[key] in aside):
             ep_of[key] = len(eps)
         if not counted:
@@ -1285,9 +1339,17 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         ep[7] = len(words) - ep[8]
     # The count ahead, one number a word: its uses in its own episode and the next AHEAD - 1
     names = [k if ep_of.get(k) == n else None for n, k in enumerate(ep_keys)]    # a set-aside namesake: none
-    ahead = _ahead(plan, names, [e for e, _row in words], word_id, plan_files) if plan_files is not None else None
+    kw = _plan_words(plan, word_id, len(words)) if plan_files is not None else None
+    ahead = _ahead(plan, names, [e for e, _row in words], word_id, plan_files, kw) if plan_files is not None else None
+    # Each word on a card or not, asked once (the chunks' Anki bit reads it); then the episodes ready to watch
+    carded = bytearray(len(words))
+    if keys:
+        carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
+    for e in _ready(plan, names, eps, carded, kw, plan_files) if plan_files is not None else ():
+        eps[e][10] |= 8
     del names
     del plan_files
+    del kw
 
     sources = sources or Sources(language)
     if not sources.ep_of:
@@ -1377,7 +1439,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             elif type(hit) is not tuple:
                 hit = hit[1], hit[2]            # [anchor, start, end], as the memo was read
             found_lines.append((text, rel) + hit)
-        marks = marks_of(row, thresholds) | (8 if in_anki(row, keys, owners, language) else 0)
+        marks = marks_of(row, thresholds) | (8 if carded[wid] else 0)
         here = ahead[wid] if ahead is not None else -1
         count = int(_num(row.get("Occurrences (File)"))) if here < 0 else here
         try:
@@ -1548,7 +1610,8 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
         facts = None
     from app import anki_sync
     saved = anki_sync.load_backlog(language) if settings.get("anki_backlog_on_generate", True) else {}   # read once
-    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved)
+    placed = {}                                 # {note id: the keys its card is labelled by beyond its own}
+    backlog = gen.anki_backlog_keys(language, settings, gen.PRIORITY_CSV, saved=saved, placed=placed)
     source_map = gen._load_source_map()
     rels = set()
     for row in rows:
@@ -1559,7 +1622,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
              and source_map[rel].get("type") in gen.TIMED_TYPES}
     from app.zh_script import effective
     script = effective(language, settings.get("zh_script"))
-    cards = card_sentences(saved, language, script) if backlog else {}
+    cards = card_sentences(saved, language, script, placed) if backlog else {}
     media, dirs, timer = {}, [], None
     if settings.get("line_player", True) and timed:
         from app.connect.runner import VIDEO_EXTENSIONS     # the one cutter's videos: the page cuts their lines (J-CLIP)
@@ -1574,7 +1637,9 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                      and source_map[rel].get("type") in gen.BOOK_TYPES}
         if book_rels:
             memo_path = os.path.join(gen.RESULTS_DIR, gen.BOOK_LINES_MEMO)
-            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library))
+            trusted = lambda: settings.get("connect_trust_timing") is True        # (an own subtitle's: the run's read)
+            books = (book_rels, lambda asks: gen._book_media(language, asks, dirs, memo_path, library=library,
+                                                             trusted=trusted))
     ranks = {}
     if language == "ja":
         try:

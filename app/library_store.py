@@ -11160,9 +11160,9 @@ def read_only_view(language, data_dir, user_files_dir):
         conn.close()
 
 
-def read_auto_band(language, data_dir):
-    """Q4-3: the band Automatic rarity last chose, as this library's store remembers it (`meta.auto_band`), or None —
-    no ready store, read-only, nothing remembered. A `mode=ro` look: never built, never waits."""
+def _auto_row(language, data_dir):
+    """`meta.auto_band` as `record_auto_band` wrote it (a dict), or None — no ready store, not readable now, nothing
+    remembered. A `mode=ro` look: never built, never waits."""
     db_path = library_db_path(language, data_dir)
     if not os.path.exists(db_path) or os.path.exists(damaged_marker(db_path)):
         return None
@@ -11176,7 +11176,26 @@ def read_auto_band(language, data_dir):
         value = json.loads(row[0]) if row else None
     except (sqlite3.Error, ValueError, TypeError):
         return None
-    return value.get("band") if isinstance(value, dict) and isinstance(value.get("band"), str) else None
+    return value if isinstance(value, dict) and isinstance(value.get("band"), str) else None
+
+
+def read_auto_band(language, data_dir):
+    """Q4-3: the band Automatic rarity last chose, as this library's store remembers it (`meta.auto_band`), or None —
+    no ready store, read-only, nothing remembered. A `mode=ro` look: never built, never waits."""
+    return (_auto_row(language, data_dir) or {}).get("band")
+
+
+def read_auto_move(language, data_dir):
+    """AUTO-SAY: Automatic's last move, as `record_auto_band` kept it -> {"band", "words", "at", "was": {"band",
+    "words"}}, or None — no move recorded (a first pick, Automatic off: forgotten), no ready store, not readable now.
+    The same `mode=ro` look as `read_auto_band`."""
+    value = _auto_row(language, data_dir)
+    if value is None or not isinstance(value.get("at"), str):
+        return None
+    was = value.get("was")
+    if not isinstance(was, dict) or not isinstance(was.get("band"), str) or was["band"] == value["band"]:
+        return None
+    return value
 
 
 def read_state(language, data_dir):
@@ -11245,9 +11264,14 @@ def read_watched_marks(language, data_dir):
         conn.close()
 
 
-def record_auto_band(language, data_dir, user_files_dir, band, words):
+def record_auto_band(language, data_dir, user_files_dir, band, words, was=None):
     """Remember the band Automatic rarity chose (bookkeeping: no version moves; the copy carries it). Never into
-    settings.json (S16). False when there is no store to write (JSON mode, read-only): the run then had today's rule."""
+    settings.json (S16). False when there is no store to write (JSON mode, read-only): the run then had today's rule.
+    `was` (AUTO-SAY): (the band it moved from, that band's words now) when it moved from a remembered band — kept in
+    the same row, so *Needs you* says the move once (`read_auto_move`); a first pick has none."""
+    value = {"band": band, "words": words, "at": _now()}
+    if was and isinstance(was[0], str) and was[0] != band:
+        value["was"] = {"band": was[0], "words": was[1]}
     try:
         store = open_store(language, data_dir, user_files_dir, role="analyzer", busy_wait=0.5)
     except StoreError:
@@ -11256,7 +11280,7 @@ def record_auto_band(language, data_dir, user_files_dir, band, words):
         return False
     try:
         with store:
-            store.bookkeeping({"auto_band": _dumps({"band": band, "words": words, "at": _now()})}, copy_carries=True)
+            store.bookkeeping({"auto_band": _dumps(value)}, copy_carries=True)
         return True
     except (StoreError, sqlite3.Error):
         return False

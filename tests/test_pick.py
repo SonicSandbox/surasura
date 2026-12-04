@@ -536,3 +536,23 @@ def test_the_line_on_a_spans_edge_is_outside_after_the_files_rounding(tmp_path):
     # 11 ms inside is inside
     held = pick.pick(read, tokens, "ja", _known(), mode="unknown", unsure=[(65.8, 100.011)])
     assert {n["word"]: n["reason"] for n in held["not_offered"]}.get("船") == "unsure"
+
+
+def test_a_word_drawn_out_with_a_wave_dash_no_dictionary_lists_is_asked_for_without_it(tmp_path):
+    # #817: the tagger reads ～ as ー, and no dictionary lists ぐぐーっと or バイバーイ: Anki Miner found no definition.
+    # Where the tagger reads the stretched spelling as no one word, the front drops the dash (ぐぐっと, バイバイ); a
+    # stretched spelling it reads as one word is a dictionary's and stays (うーん 'hmm' — うん is 'yes'; おーい, ずーっと);
+    # a conjugated word goes by its dictionary form as before (すご～い is 凄い).
+    path = _srt(tmp_path, [(1, 3, "ぐぐ～っと背中を伸ばした。"), (4, 6, "じゃあね、バイバ～イ！"), (7, 9, "う～ん、どうしようかな。"),
+                           (10, 12, "お～い、こっちだよ！"), (13, 15, "ず～っと待ってたんだから。"), (16, 18, "この景色、すご～い！")])
+    _read_, tokens = _read(path)
+    fronts = {t.written: pick.card_front(t) for t in tokens if "～" in (t.written or "")}
+    assert fronts == {"ぐぐ～っと": "ぐぐっと", "バイバ～イ": "バイバイ", "う～ん": "うーん", "お～い": "おーい",
+                      "ず～っと": "ずーっと", "すご～い": "凄い"}
+
+
+def test_a_wave_dash_between_digits_or_at_a_words_edge_stays():
+    # A range (1～2) is no stretch; nor is a dash with kana on one side only (～さん). Neither asks the tagger.
+    for written in ("1～2", "～さん", "あ～", "", None):
+        assert pick._unstretched(written) is None, written
+    assert pick._unstretched("ぐぐ〜っと") == "ぐぐっと"            # the wave dash 〜 (U+301C) as ～ (U+FF5E)

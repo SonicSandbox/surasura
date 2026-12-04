@@ -3848,6 +3848,8 @@ class ShellWindow(QMainWindow):
         if ended:
             self._check_journey()                          # a run ended: a journey on disk now, the level again
             self._read_level()
+            if self.needs_you is not None:
+                self.needs_you.generated()                 # AUTO-SAY: Automatic may have moved it: said on Needs you
 
     def _generate_pressed(self):
         """A click runs Generate — or, while one the user asked for is asked for or running, cancels it (before

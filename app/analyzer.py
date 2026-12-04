@@ -260,7 +260,13 @@ ENSURE_AUDIO_EXAMPLE = False
 #     (どくきょく) is one unknown, never given back to 毒 + 棘 (とげ), and counts for 毒 alone; a compound is never read
 #     through such a part; a known 毒棘 makes 毒 known, never 棘. 1,916 of the table's 45,662 compounds hold one
 #     (雀牌's 雀 すずめ, 外骨格's 外 そと). SCHEMA_VERSION 34. 3.0.22.
-ENGINE_REVISION = 57
+# 58: a godan verb's potential that JMdict lists as a transitive verb of its own is that verb where を is the nearest
+#     case particle before it or it stands alone in the dictionary form (§ A potential that is a verb of its own:
+#     顔を近づける is 近付ける, #807; a command said alone, 休めよ, stays 休む's; app/dictionary_data.py's own_verbs(),
+#     from the reference data build, which also brings 歩きつかれる as 歩き疲れる's spelling); the set phrases whose verb
+#     that reads after を keyed so (手を休める: app/phrase_data.py); kanji 一 + 杯 is one word 一杯, as kana いっぱい is
+#     (§ Kanji 一杯: お腹一杯, 一杯飲む). SCHEMA_VERSION 35. 3.0.23.
+ENGINE_REVISION = 58
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -945,7 +951,7 @@ def _joined(parts, key, pos1, entry):
     return JoinedWord(surface, feature, snaps, getattr(parts[0], "white_space", ""))
 
 
-def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None):
+def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None, own_verbs=None, ippai=True):
     """`words` — one tagger call's nodes — with every prefix / suffix run that makes a dictionary word
     joined into one `JoinedWord` (§ above); every other node passes through untouched.
 
@@ -965,7 +971,10 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     then a sound word + と is that word shown with と (ドキッと); then a word the dictionary lists that the tagger cuts
     at its grammar is that word (§ Words the tagger cuts: くだらない, 知らせる, いつも, ちなみに; `cut_words` defaults to
     `cut_word_tables()`, ({}, {}) joins none); then the Kansai forms (§ Kansai), and a verb's stem + つかれ in kana is
-    疲れる (§ 〜つかれた: 歩きつかれた). These depend on the text alone, so the token store caches them.
+    疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
+    takes an object or stands alone in the dictionary form (§ A potential that is a verb of its own: 顔を近づける;
+    `own_verbs` defaults to `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
+    keeps them apart: the reference data build). These depend on the text alone, so the token store caches them.
 
     Then a name the tagger cut into pieces is made one word (app/names.py): a katakana name no dictionary
     list spells (logic.names_katakana), and — with `library`, from the library's own tables — a katakana name
@@ -1013,6 +1022,12 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     words = _kansai(words)
     if _TSUKA in map(_SURFACE, words):
         words = _tsukare(words)
+    if own_verbs is None:
+        own_verbs = own_verb_table()
+    if own_verbs:
+        words = _own_verbs(words, own_verbs)
+    if ippai and _CUP in map(_SURFACE, words):
+        words = _ippai(words)
     if LOGIC.get("names_katakana", True):
         words = names.join_katakana(words)
     if library:
@@ -2063,6 +2078,99 @@ def _tsukare(words):
         return words
     out.extend(words[last:])
     return out
+
+
+# --- A potential that is a verb of its own: 顔を近づける ------------------------------------------------------- #
+# UniDic reads 近づける as 近付く's potential, "can approach" — in running text and read alone — though JMdict lists
+# 近付ける 'bring near' as a transitive verb of its own, and 近付く as intransitive only. Such a potential is that verb
+# where を is the nearest case particle before it (顔を近づける, 手を休めないで: an intransitive verb takes no object;
+# looked for back to a verb or a mark, at most _OWN_VERB_BACK words) and where it is its line's one word in the
+# dictionary form (a card's word, a known entry: 近づける). Anywhere else the tagger's reading stands
+# (近づけるようになった; a command said alone, 落ちつけよ, くつろげ！ and 休めよ, is the intransitive's). The table is
+# app/dictionary_data.py's own_verbs(): {"lemma|reading" UniDic gives the potential: [the transitive verb's lemma,
+# reading]}, built by scripts/build_reference_data.py from JMdict for every spelling the tagger reads alone as such a
+# potential (近付く / 近付ける, 休む / 休める). A line holding none of its lemmas passes in C. A change here changes
+# cached tokenization: SCHEMA_VERSION + ENGINE_REVISION.
+_OWN_VERB_BACK = 7
+_LEMMA = attrgetter("feature.lemma")
+_OWN_VERB_HEADS = [None, frozenset()]          # (the table, the lemmas it is keyed by), made once per table
+
+
+def own_verb_table():
+    """app/dictionary_data.py's own_verbs() (§ above), resolved once; {} when it can't be read: no potential is read
+    as a verb of its own."""
+    return _resolved("own_verb_table", _own_verb_table)
+
+
+def _own_verb_table():
+    return _dictionary_table("own_verbs", {})
+
+
+def _takes_an_object(words, i):
+    """Is を the nearest case particle before words[i], looking back to a verb or a mark (at most _OWN_VERB_BACK)?"""
+    for j in range(i - 1, max(-1, i - 1 - _OWN_VERB_BACK), -1):
+        f = words[j].feature
+        if f.pos1 in ("動詞", "補助記号"):
+            return False
+        if f.pos2 == "格助詞":
+            return words[j].surface == "を"
+    return False
+
+
+def _own_verbs(words, table):
+    """join_affixes' potentials that are verbs of their own (§ above): `words` read again — the same list when none
+    is."""
+    if _OWN_VERB_HEADS[0] is not table:
+        _OWN_VERB_HEADS[:] = [table, frozenset(key.split("|")[0] for key in table)]
+    if _OWN_VERB_HEADS[1].isdisjoint(map(_LEMMA, words)):
+        return words                    # nearly every line: one pass in C
+    out = None
+    for i, w in enumerate(words):
+        f = w.feature
+        if f.pos1 != "動詞" or isinstance(w, JoinedWord) or not str(f.cType).startswith("下一段"):
+            continue
+        entry = table.get(f"{f.lemma}|{f.lForm}")
+        if entry is None:
+            continue
+        if not _takes_an_object(words, i) and not (str(f.cForm).startswith("終止形")
+                                                   and sum(x.feature.pos1 not in ("補助記号", "空白") for x in words) == 1):
+            continue
+        if out is None:
+            out = list(words)
+        out[i] = ReadNode(w.surface, f._replace(lemma=entry[0], lForm=entry[1]), False, getattr(w, "white_space", ""))
+    return words if out is None else out
+
+
+# --- Kanji 一杯: one word, as kana いっぱい is ------------------------------------------------------------------- #
+# The tagger reads kana いっぱい as one word, 一杯 イッパイ ('full; a lot; a cupful'), but kanji 一杯 as the number 一 + the
+# counter 杯 ハイ: お腹一杯, 一杯飲む, 一杯の水 then count 杯 (一 is a number, never counted). So 一 + 杯 is 一杯
+# イッパイ — except after a number (十一杯 is eleven cups) and before 目 (一杯目, the first cup), where 杯 counts.
+# A compound the dictionary lists keeps its word (精一杯, 一杯機嫌: joined before this step). A line without 杯 passes
+# in C. A change here changes cached tokenization: SCHEMA_VERSION + ENGINE_REVISION.
+_CUP = "杯"
+_IPPAI = ("一杯", "イッパイ")
+
+
+def _ippai(words):
+    """join_affixes' kanji 一杯 (§ above): `words` with each 一 + 杯 that says 一杯 one word — the same list when none
+    does."""
+    out, i, n = None, 0, len(words)
+    while i < n:
+        w = words[i]
+        if (w.surface == "一" and i + 1 < n and words[i + 1].surface == _CUP and w.feature.pos2 == "数詞"
+                and words[i + 1].feature.lForm == "ハイ"
+                and not isinstance(w, JoinedWord) and not isinstance(words[i + 1], JoinedWord)
+                and not (i and words[i - 1].feature.pos2 == "数詞")             # 十一杯: eleven cups
+                and not (i + 2 < n and words[i + 2].surface[:1] == "目")):      # 一杯目: the first cup
+            if out is None:
+                out = list(words[:i])
+            out.append(_joined(words[i:i + 2], _IPPAI[0], "名詞", _IPPAI))
+            i += 2
+            continue
+        if out is not None:
+            out.append(w)
+        i += 1
+    return words if out is None else out
 
 
 def see_through_base(lemma, reading, tagger, joins=None):
@@ -7339,7 +7447,9 @@ def main():
                 band, why = auto, f" (automatic: the commonest band with {SELECT_AUTO_MAX_WORDS} words or more)"
                 if auto != plain:
                     why = f" (automatic: kept until a commoner band passes {word_selection.DEFAULT_AUTO_STEP_BACK_WORDS} words)"
-                _auto_pick.update(band=auto, words=previews[auto]["word_count"])
+                # AUTO-SAY: the band it moves from, and that band's words now (what *Needs you* says it was)
+                _auto_pick.update(band=auto, words=previews[auto]["word_count"],
+                                  was=(remembered, (previews.get(remembered) or {}).get("word_count")))
         floor = word_selection.band_floor_count(band, total_tokens, SELECT_BANDS_PPM, SELECT_MIN_COUNT)
         print(f"Configuration: Selection band '{band}'{why} -> keep count >= {floor:.2f} "
               f"(of {total_tokens} library tokens).")
@@ -9220,7 +9330,8 @@ def main():
         from app import library_store as _library_store
         if _auto_pick and _sig_parts is not None and "auto_band" in _sig_parts:
             if _auto_pick["band"] != _sig_parts["auto_band"] and _library_store.record_auto_band(
-                    language, data_dir, user_files_dir, _auto_pick["band"], _auto_pick["words"]):
+                    language, data_dir, user_files_dir, _auto_pick["band"], _auto_pick["words"],
+                    was=_auto_pick.get("was")):      # AUTO-SAY: a move from a remembered band, said once
                 _sig_parts = dict(_sig_parts, auto_band=_auto_pick["band"])
                 _run_sig = signature_digest(_sig_parts, chunked=False)
         elif not SELECT_AUTO:

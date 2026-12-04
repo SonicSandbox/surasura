@@ -194,9 +194,9 @@ class PhraseSet:
             # in a row in its words, said in it too — the shorter one's reading, its last kana aside (a form of its
             # own there), in the longer one's (身に余る in 身に余る光栄, 痛い目に遭う in 痛い目に遭わせる; never どやる
             # 'look smug' in どうやって: the tagger reads どやる as どう + やる). None in a grammar expression (`_inside`).
-            # 582 of the 13,217 hold one.
+            # 582 of the 13,216 hold one.
             by_key = {entry.key: index for index, entry in enumerate(self.entries)}    # as the trie: the last wins
-            entries, none = self.entries, frozenset()      # one empty set for the 12,635 that hold none
+            entries, none = self.entries, frozenset()      # one empty set for the 12,634 that hold none
             self._nests = [none if entry.grammar else frozenset(
                 inner for a in range(len(entry.key)) for b in range(a + 1, len(entry.key) + (a > 0))
                 for inner in (by_key.get(entry.key[a:b]),)

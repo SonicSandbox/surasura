@@ -182,9 +182,10 @@ def skip_refused(language, need_id, path=None):
         ledger.conn.execute(f"UPDATE outcomes SET outcome = 'skipped' WHERE job_id = ? AND word IN ({marks}) AND "
                             "outcome IN ('uncertain', 'not_attempted')", [job_id] + words)
         picked = (ledger.picked(job_id) or {}).get("words") or ()
+        from app.connect.runner import UNSETTLED    # (MEDIA-EXPECTED's `no_media` too: its word is sent again)
         owed = [w for w in picked if (ledger.conn.execute(
             "SELECT outcome FROM outcomes WHERE job_id = ? AND word = ? AND reading = ?",
-            (job_id, w.get("word"), w.get("reading"))).fetchone() or [None])[0] in (None, "uncertain", "not_attempted")]
+            (job_id, w.get("word"), w.get("reading"))).fetchone() or [None])[0] in UNSETTLED]
         marks = ",".join("?" * len(book.OPEN))
         answer = SKIPPED_OWES
         if not owed and ledger.conn.execute(f"SELECT 1 FROM jobs WHERE language = ? AND item_id = ? AND state IN "

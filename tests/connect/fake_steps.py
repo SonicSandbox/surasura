@@ -375,7 +375,9 @@ class FakeSteps:
         return out
 
     def media_fields(self, lang, job, picked):
-        return {kind: kind.title() for kind in self.plan.get("expected_media") or ()}
+        from app.connect.anki_miner import is_audio     # (an audio episode's picture is its cover: as the real one)
+        return {kind: kind.title() for kind in self.plan.get("expected_media") or ()
+                if not (kind == "picture" and is_audio(picked.get("video")))}
 
     def note_media(self, lang, job, picked, ids):
         self.log.append(("note_media", list(ids)))

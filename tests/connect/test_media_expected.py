@@ -204,3 +204,83 @@ def test_the_media_a_card_is_set_to_have_follow_the_episode_and_the_mapping(monk
     monkeypatch.setattr(steps, "_export_fields", lambda lang, job: {"word": "Expression", "audio": "SentenceAudio"},
                         raising=False)
     assert set(steps.media_fields("ja", {"id": 1}, picked)) == want - {"picture"}, "no picture field: none expected"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_card_cut_from_another_episodes_line_is_judged_by_that_episodes_file(tmp_path, monkeypatch, lang):
+    # why: Kantan-SD 6 — a word moved to an audio episode's line was never set to have a picture there (Z-16), while
+    # the home episode's video card was
+    from tests.connect.test_kantan_sd6_best_mining import _best_from, _spread
+    home, away = WORDS[lang]
+    _best_from(monkeypatch, away)
+    steps = _spread(tmp_path, lang)
+    steps.plan.update(expected_media=BOTH, videos={"2": str(tmp_path / "episode-2.mp3")},
+                      media_missing={home[0]: [["picture"]], away[0]: [["picture"]]})
+    path = str(tmp_path / "ledger.sqlite")
+    _run(steps, path, lang)
+    assert [w for _a, w in _mines(steps)] == [[home[0], away[0]], [home[0]]], "only the video's card tried again"
+    assert _state(path)[1] == {home[0]: "made", away[0]: "made"}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_an_older_anki_miner_with_unstored_files_is_trusted_as_before(tmp_path, lang):
+    # why: no `media_missing` on its rows: Sonic's "no key = trust it as today", its store failures too
+    (first, _r1), (second, _r2) = WORDS[lang]
+    steps = _media_steps(tmp_path, lang, expected_media=BOTH, media_unsure=True, carried={first: []})
+    path = str(tmp_path / "ledger.sqlite")
+    _run(steps, path, lang)
+    assert not [e for e in steps.log if e[0] in ("drop_notes", "note_media")]
+    assert _state(path)[1] == {first: "made", second: "made"}
+
+
+class _Held:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _real_steps():
+    steps = runner.Steps.__new__(runner.Steps)
+    steps.url = "http://127.0.0.1:9"
+    return steps
+
+
+def test_the_real_delete_never_runs_while_you_review_nor_while_another_program_writes(monkeypatch):
+    # why: K88 — Connect never deletes a note while you review in Anki (Undo's rule); a busy writer waits too
+    from app import anki_connect, locks
+    sent = []
+    monkeypatch.setattr(anki_connect, "invoke", lambda action, url, **kw: sent.append((action, kw)))
+    monkeypatch.setattr(anki_connect, "writer", lambda verb, wait=0.0: _Held())
+    monkeypatch.setattr(anki_connect, "reviewing", lambda url: True)
+    with pytest.raises(runner.Wait) as got:
+        _real_steps().drop_notes("ja", [1001, 1002])
+    assert got.value.reason == runner.REVIEWING and sent == []
+
+    def busy(verb, wait=0.0):
+        raise locks.Busy(anki_connect.WRITER_LOCK, {"verb": "順 reorder"})
+    monkeypatch.setattr(anki_connect, "writer", busy)
+    with pytest.raises(runner.Wait) as got:
+        _real_steps().drop_notes("ja", [1001])
+    assert got.value.reason == runner.WRITER_BUSY and sent == []
+    monkeypatch.setattr(anki_connect, "writer", lambda verb, wait=0.0: _Held())
+    monkeypatch.setattr(anki_connect, "reviewing", lambda url: False)
+    _real_steps().drop_notes("ja", ["1001", 1002])
+    assert sent == [("deleteNotes", {"notes": [1001, 1002]})], "one request, the ids as numbers"
+
+
+def test_the_real_notes_read_trusts_every_card_when_anki_cant_answer(monkeypatch):
+    from app import anki_connect
+    steps = _real_steps()
+    monkeypatch.setattr(steps, "media_fields", lambda lang, job, picked: {"audio": "SentenceAudio",
+                                                                           "picture": "Picture"}, raising=False)
+    notes = [{"noteId": 7, "fields": {"SentenceAudio": {"value": ""}, "Picture": {"value": '<img src="a.webp">'}}},
+             {"noteId": 8, "fields": {"SentenceAudio": {"value": "[sound:b.opus]"}, "Picture": {"value": ""}}}]
+    monkeypatch.setattr(media_names.AnkiConnectMedia, "notes", lambda self, ids: notes)
+    assert steps.note_media("ja", {"id": 1}, {}, [7, 8]) == {7: {"picture"}, 8: {"audio"}}
+
+    def gone(self, ids):
+        raise anki_connect.AnkiError("Anki is busy")
+    monkeypatch.setattr(media_names.AnkiConnectMedia, "notes", gone)
+    assert steps.note_media("ja", {"id": 1}, {}, [7, 8]) == {}, "a read that failed deletes nothing"

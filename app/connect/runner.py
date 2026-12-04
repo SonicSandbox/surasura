@@ -2650,6 +2650,8 @@ def _mine(steps, ledger, lang, job, record=True):
             raise Wait(then.reason, then.look, "mining")
         if then is not None:
             raise then
+    _no_media_need(steps, ledger, lang, job)    # MEDIA-EXPECTED: said even when a kill came between (the same words:
+    #                                             nothing written)
     left = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
     if _failures(ledger, jid) >= 2 and any(_outcome(ledger, jid, w) == "uncertain" for w in left):
         _fail_mining(steps, ledger, lang, job, record)     # a second crash in the last try
@@ -2710,8 +2712,9 @@ def _short_of_media(steps, ledger, lang, job, picked, outcomes):
         return wanted[item]
     short = [o for o in made if wanted_of((o["word"], o["reading"])) & set(o.get("media_missing") or ())]
     ids = {o["note_id"] for o in short}
-    unsure = [o for o in made if o.get("media_unsure") and o["note_id"] not in ids
-              and wanted_of((o["word"], o["reading"]))]
+    # (a row without `media_missing` is an older Anki Miner's: trusted, its store failures too)
+    unsure = [o for o in made if o.get("media_unsure") and o.get("media_missing") is not None
+              and o["note_id"] not in ids and wanted_of((o["word"], o["reading"]))]
     if unsure:      # one read of their notes (`notesInfo`); a note it couldn't read is trusted
         have = steps.note_media(lang, job, picked, [o["note_id"] for o in unsure])
         short += [o for o in unsure if o["note_id"] in have
@@ -2751,11 +2754,11 @@ def _drop_short(steps, ledger, lang, jid):
     except Wait as w:
         raise Wait(w.reason, w.look, "mining") from None
     gone = set(record["delete"])
+    pending = _pending(ledger, jid)
+    if gone & set(pending):     # before the record forgets them: a kill between leaves the tag owed to none
+        ledger.set_state(jid, "mining", tag_pending=json.dumps([n for n in pending if n not in gone]))
     record["delete"] = []
     _keep_media_short(ledger, jid, record)
-    pending = _pending(ledger, jid)
-    if gone & set(pending):
-        ledger.set_state(jid, "mining", tag_pending=json.dumps([n for n in pending if n not in gone]))
 
 
 def _no_media_need(steps, ledger, lang, job):

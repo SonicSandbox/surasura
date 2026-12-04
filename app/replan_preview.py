@@ -186,8 +186,9 @@ def unavailable(settings):
     scope = str(settings.get("junban_scope") or "deck").strip().lower()
     if scope != "deck" or not str(settings.get("junban_deck") or "").strip():
         return ONE_DECK
-    if settings.get("strategy") == "coverage":
-        return NOT_COVERAGE
+    from app.settings_manager import picks
+    if picks(settings, preview_language(settings)) == "coverage":    # (the deck's language's choice, WHITELIST Q7;
+        return NOT_COVERAGE                                         # a word list's words don't hang on the order)
     deck = deck_set_aside(settings)
     if deck:
         now = str(settings.get("junban_deck") or "").strip()

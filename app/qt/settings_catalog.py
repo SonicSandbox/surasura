@@ -509,6 +509,8 @@ PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_prog
 # Every setting no row shows, and why (the test holds it to PLACED).
 NOT_SHOWN = {
     "app_theme": "one theme in 3.0 (RS-1): no theme picker",
+    "strategy_by_language": "not yet: *Choose words by* per language (WHITELIST Q7) is WL-4's; read through "
+                            "`settings_manager.picks`",
     "onboarding_completed": "state: the first start's",
     "setup_seen": "state: the version whose setup pages were seen (the wizard, WZ-8)",
     "setup_passed": "state: the setup pages saved before setup finished (the wizard)",

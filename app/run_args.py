@@ -24,8 +24,14 @@ def analyzer_args(settings, language=None, headless=False, opens=True):
     if not settings.get("exclude_single", True):
         args.append('--include-single-chars')
 
-    if settings.get("strategy", "freq") == "coverage":
+    from app.settings_manager import picks       # *Choose words by*, this language's (WHITELIST Q7)
+    chosen = picks(settings, language)
+    if chosen == "coverage":
         args.append(f'--target-coverage={settings.get("target_coverage", 90)}')
+    elif chosen == "list":
+        # *Your word list*: the analyzer finds this language's list itself (`word_list.path`); its contents sign the
+        # run with the other lists. Without a list file `picks` reads the level, so the args are the level's.
+        args.append('--word-list')
     # else: density-band selection. The analyzer reads logic.selection (band + ppm floors)
     # from settings, which are saved before this run. Raw --min-freq is retired from the UI
     # (kept only as a CLI override); the band slider writes logic.selection.band.

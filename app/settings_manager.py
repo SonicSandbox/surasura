@@ -29,6 +29,10 @@ DEFAULT_SETTINGS = {
     "open_app_mode": False,
     "theme": "Dark Flow",
     "strategy": "freq",
+    # *Choose words by*, one language's own (WHITELIST Q7: "language bound"): {lang: "freq" | "coverage" | "list"}; a
+    # language not named reads `strategy` above, which stays every language's default and the only value an older
+    # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
+    "strategy_by_language": {},
     "target_coverage": 90,
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
@@ -951,6 +955,26 @@ def prestudied_only(settings) -> bool:
     (`runner.Steps.prestudied_only`) and the journey's mark (`services.prestudied`: a mark kicks Connect)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     return get("connect_prestudied_only") is True
+
+
+STRATEGIES = ("freq", "coverage", "list")     # *Choose words by*: Level · Coverage % · Word list (WHITELIST)
+
+
+def picks(settings, language) -> str:
+    """How `language`'s words are chosen (WHITELIST § 2.3, Q7): "freq" (the level), "coverage" or "list" — the
+    language's own value in `strategy_by_language`, else the top-level `strategy`. "list" only while the language has
+    a list file (`word_list.path`): without one it reads "freq", the level. A value no choice names reads "freq", as a
+    run reads it. Every reader of the choice asks this, never `strategy` raw. Takes a settings dict, a frozen copy, or
+    None (the level)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("strategy_by_language")
+    value = own.get(language) if hasattr(own, "get") else None
+    if value not in STRATEGIES:
+        value = get("strategy")
+    if value == "list":
+        from app import word_list
+        return "list" if word_list.path(language) else "freq"
+    return value if value in STRATEGIES else "freq"
 
 
 def mine_mode(settings) -> str:

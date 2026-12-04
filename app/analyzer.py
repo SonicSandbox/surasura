@@ -6272,8 +6272,9 @@ def settings_signature(settings, language):
         # Rarity or coverage: a run reads neither key, only the --target-coverage the dashboard
         # passes in coverage mode — in the args below.
         "strategy", "target_coverage",
-        # A language's own choice (WHITELIST Q7): the same — run_args turns it into the args (`settings_manager.picks`).
-        "strategy_by_language",
+        # A language's own choice and Coverage target (WHITELIST Q7): the same — run_args turns them into the args
+        # (`settings_manager.picks`, `coverage_target`).
+        "strategy_by_language", "target_coverage_by_language",
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",

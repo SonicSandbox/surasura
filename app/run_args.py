@@ -24,10 +24,10 @@ def analyzer_args(settings, language=None, headless=False, opens=True):
     if not settings.get("exclude_single", True):
         args.append('--include-single-chars')
 
-    from app.settings_manager import picks       # *Choose words by*, this language's (WHITELIST Q7)
+    from app.settings_manager import coverage_target, picks      # *Choose words by*, this language's (WHITELIST Q7)
     chosen = picks(settings, language)
     if chosen == "coverage":
-        args.append(f'--target-coverage={settings.get("target_coverage", 90)}')
+        args.append(f'--target-coverage={coverage_target(settings, language)}')
     elif chosen == "list":
         # *Your word list*: the analyzer finds this language's list itself (`word_list.path`); its contents sign the
         # run with the other lists. Without a list file `picks` reads the level, so the args are the level's.

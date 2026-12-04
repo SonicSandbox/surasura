@@ -84,7 +84,49 @@ def test_the_default_settings_choose_by_level_with_no_language_of_its_own():
     assert settings_manager.DEFAULT_SETTINGS["strategy_by_language"] == {}
 
 
+# --- coverage_target: Coverage %'s number, per language too (Q7) ---------------------------------------------------- #
+
+def test_coverage_target_reads_the_languages_own_number_else_the_top_level_one():
+    # Why (Q7, the lead's call 2026-12-04): the choice is per language, so Coverage %'s number is too; a learner's
+    # current top-level target is every language's until a language has its own (no migration, nothing rewritten).
+    assert settings_manager.coverage_target({"target_coverage": 85}, "zh") == 85
+    own = {"target_coverage": 85, "target_coverage_by_language": {"ja": 95}}
+    assert settings_manager.coverage_target(own, "ja") == 95
+    assert settings_manager.coverage_target(own, "zh") == 85, "Chinese keeps the top-level number"
+    assert settings_manager.coverage_target({"target_coverage_by_language": {"zh": 70}}, "zh") == 70
+    assert settings_manager.coverage_target({}, "ja") == 90 and settings_manager.coverage_target(None, "zh") == 90
+    for edge in (1, 100):       # both ends of the range are a target of the language's own
+        assert settings_manager.coverage_target({"target_coverage": 85, "target_coverage_by_language": {"zh": edge}},
+                                                "zh") == edge
+
+
+@pytest.mark.parametrize("hand_edited", ["80", True, False, 0, -5, 101, 92.5, 100.0, float("nan"), None, [80]])
+def test_coverage_target_reads_a_number_no_target_could_be_as_the_top_level_one(hand_edited):
+    # Why: a hand-edited per-language value never breaks Generate (92.5 would fail the run's int option) or sets a
+    # target of 0 / 101 %: the top-level stands.
+    settings = {"target_coverage": 88, "target_coverage_by_language": {"ja": hand_edited}}
+    assert settings_manager.coverage_target(settings, "ja") == 88
+    assert settings_manager.coverage_target({"target_coverage": 88, "target_coverage_by_language": "ja"}, "ja") == 88
+
+
+def test_the_default_settings_have_no_coverage_target_of_a_languages_own():
+    # Why: an older build reads only `target_coverage`; the per-language map starts empty.
+    assert settings_manager.DEFAULT_SETTINGS["target_coverage"] == 90
+    assert settings_manager.DEFAULT_SETTINGS["target_coverage_by_language"] == {}
+
+
 # --- run_args: Generate's argv ------------------------------------------------------------------------------------ #
+
+def test_run_args_pass_each_languages_own_coverage_target():
+    # Why: Japanese at 95 % and Chinese at the top-level 85 % are two runs with their own targets (and signatures).
+    settings = {"strategy": "coverage", "target_coverage": 85, "target_coverage_by_language": {"ja": 95}}
+    assert "--target-coverage=95" in run_args.analyzer_args(settings, "ja")
+    zh = run_args.analyzer_args(settings, "zh")
+    assert "--target-coverage=85" in zh and "--target-coverage=95" not in zh
+    level = {"strategy": "freq", "target_coverage_by_language": {"ja": 95}}
+    assert not any(a.startswith("--target-coverage") for a in run_args.analyzer_args(level, "ja")),         "a language's own number does nothing while its choice is the level"
+    assert run_args.analyzer_args({"strategy": "coverage", "target_coverage": 85}, "ja") ==         run_args.analyzer_args({"strategy": "coverage", "target_coverage": 85, "target_coverage_by_language": {}}, "ja"),         "no number of its own: the argv (and signature) as before"
+
 
 def test_run_args_passes_word_list_for_the_language_that_chose_it():
     # Why (row 1): the flag alone, the file found by the analyzer; no coverage target beside it.
@@ -197,6 +239,154 @@ def test_a_generate_by_the_list_lists_its_words_the_library_holds_and_no_others(
     assert set(rows) == set(word_list.keys(language)), "Generate matched as the run's map reads"
     assert len(rows) == len(set(rows))
     assert _header(root).get("word_list") is True
+
+
+def _progressive(root):
+    with open(root / "results" / "progressive_learning_list.csv", encoding="utf-8-sig", newline="") as handle:
+        return {row["Word"] for row in csv.DictReader(handle)}
+
+
+@pytest.mark.parametrize("library_env", ["ja", "zh"], indirect=True)
+def test_a_list_word_rarer_than_the_level_allows_is_a_row_with_its_sentences(library_env):
+    # Why (§ 0, the list replaces the level): a learner's list word met once in the library is theirs to learn, whatever
+    # the level's cut-off — a row, with an example sentence kept for it in the walk (never dropped because the level's
+    # cut-off would not have reached it). The control: the same cut-off at the level lists none of them.
+    root, language = library_env
+    _list_file(language, WORDS[language]["listed"])
+    high = {"band": "native", "min_count": 100000}          # a cut-off no word of the samples reaches
+    with patch.dict(analyzer.LOGIC, selection=high):
+        assert _generate(root, language) is None
+        assert not (root / "results" / "priority_learning_list.csv").exists() or _rows(root) == [],             "the level at this cut-off lists nothing"
+        assert _generate(root, language, "--word-list") is None
+    with open(root / "results" / "priority_learning_list.csv", encoding="utf-8-sig", newline="") as handle:
+        rows = {row["Word"]: row for row in csv.DictReader(handle)}
+    for word in WORDS[language]["listed"]:
+        assert word in rows, f"{word}: on the list, so a row"
+        assert rows[word].get("Context 1", "").strip(), f"{word}: its example sentence was kept"
+
+
+@pytest.mark.parametrize("selection", [None, {"band": "native", "bands_ppm": {"native": 0}, "min_count": 0}],
+                         ids=["level-cut-off", "cut-off-zero"])
+@pytest.mark.parametrize("library_env", ["ja", "zh"], indirect=True)
+def test_the_progressive_list_follows_the_word_list_not_the_cut_off(library_env, selection):
+    # Why: the study order (the progressive list, the plan's pass) is the list's words — a word off the list never
+    # enters it, whether the level's cut-off is set or is 0 (where the level itself would keep every word).
+    root, language = library_env
+    _list_file(language, WORDS[language]["listed"])
+    with patch.dict(analyzer.LOGIC, **({"selection": selection} if selection else {})):
+        assert _generate(root, language, "--word-list") is None
+    rows = {word for word, _reading in _rows(root)}
+    progressive = _progressive(root)
+    assert progressive, "the list's words are studied in an order"
+    assert progressive <= rows, f"off the list: {sorted(progressive - rows)[:5]}"
+    assert WORDS[language]["unlisted"] not in progressive
+
+
+@pytest.mark.parametrize("library_env", ["ja"], indirect=True)
+def test_a_csv_list_the_csv_reader_refuses_runs_nothing(library_env):
+    # Why (review F1): a .csv list the csv module refuses (`csv.Error`) is an unreadable list: the run stops before
+    # writing, as for any unreadable list — never a crash out of main(), never the level's words under the list's name.
+    # (`path_utils.list_reader` raises the field limit, so a huge cell is read; the error stays possible, so caught.)
+    import csv as _csv
+    root, language = library_env
+    _list_file(language, ["地獄,meaning", "蜘蛛,web"], name="mine.csv")
+    with patch("app.word_list.read", side_effect=_csv.Error("refused")):
+        assert _generate(root, language, "--word-list") == 1
+    assert not (root / "results" / analyzer.PLAN_FILE).exists(), "nothing written"
+
+
+@pytest.mark.parametrize("library_env", ["ja"], indirect=True)
+def test_a_set_phrase_typed_as_it_is_written_is_a_row(library_env):
+    # Why: a learner types a set phrase as they see it (いつの間にか, ありがとうございます), never as the lemmas
+    # joined that name its row (何時の間にか, 有り難う御座るます); the walk keeps its sentences by its dictionary
+    # spelling too, so it is a row with an example. (Japanese only: Chinese has no set-phrase table.)
+    root, language = library_env
+    _list_file(language, ["いつの間にか", "ありがとうございます"])
+    assert _generate(root, language, "--word-list") is None
+    with open(root / "results" / "priority_learning_list.csv", encoding="utf-8-sig", newline="") as handle:
+        rows = {row["Word"]: row for row in csv.DictReader(handle)}
+    assert {"何時の間にか", "有り難う御座るます"} <= set(rows), sorted(rows)
+    assert all(rows[word].get("Context 1", "").strip() for word in ("何時の間にか", "有り難う御座るます"))
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_rare_list_word_takes_its_example_from_finished_content_too(language):
+    # Why (F7 with a list): a word the learner listed, met once in what they still study and once in a show they've
+    # finished, keeps the finished show's line as an example sentence (finished first: the line they have heard), as a
+    # level row does — even under a cut-off no word reaches: the list, not the level, says which words are rows.
+    import subprocess
+    import sys
+    from app import path_utils
+    from tests.plan_file_cases import child_env
+    from tests.test_generate_finished import _shows
+    from tests.test_generate_watched import SEEDS
+    root = os.environ["SURASURA_TEST_ROOT"]
+    store, _paths, ids = _shows(language)
+    (_only, _line), (later, finished_line, ahead_line) = SEEDS[language]
+    assert store.finish([ids[n] for n in ("A1", "A2", "A3")]) is not None
+    store.close()
+    _list_file(language, [later])
+    with open(path_utils.get_settings_path(), "w", encoding="utf-8") as handle:
+        json.dump({"logic": {"selection": {"band": "native", "min_count": 100000}}}, handle)
+    run = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "analyzer.py"), f"--language={language}",
+                          "--static", "--no-open", "--word-list"], env=child_env(root), capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    assert run.returncode == 0, (run.stdout + run.stderr)[-3000:]
+    with open(os.path.join(root, "results", "priority_learning_list.csv"), encoding="utf-8-sig", newline="") as handle:
+        rows = {row["Word"]: row for row in csv.DictReader(handle)}
+    assert set(rows) == {later}, "the list's one word, under a cut-off nothing reaches"
+    contexts = [text for column, text in rows[later].items() if column.startswith("Context ") and text]
+    assert any(finished_line.rstrip("。？") in text for text in contexts), contexts
+    assert any(ahead_line.rstrip("。？") in text for text in contexts), contexts
+
+
+def _list_view(language="ja"):
+    """A `View` as `Gates.build` reads it, for a plan *Your word list* chose (its header's `word_list`)."""
+    from types import SimpleNamespace
+    plan = SimpleNamespace(keys=[["地獄", "ジゴク", False, False, 5]], rows=[], ties=[], spell={},
+                           header={"floor": 2, "total_tokens": 1000, "word_list": True})
+    return SimpleNamespace(
+        language=language, plan=plan, args=SimpleNamespace(min_freq=0, exclude_freq_one=False, target_coverage=0),
+        counts={("地獄", "ジゴク"): 5}, total=1000, skip_singles=False, rare=frozenset(), script="asis",
+        learning=SimpleNamespace(parts={}, credits=lambda compound: []),
+        known=lambda key: False, entry_of={}, phrase_set=None)
+
+
+def test_the_gates_of_a_list_plan_hold_no_automatic_and_say_when_the_list_is_gone():
+    # Why: Automatic never chose a list plan's rows, so an arrival is never judged by a band Automatic would pick now
+    # (that would call a list plan inexact for nothing); and a list plan whose list file is gone is no longer the
+    # plan's choice — stale, said, never checked against a list that isn't there.
+    from tests.test_arrivals_gates import _NamesStore
+
+    class _Store(_NamesStore):          # a store holding no name tables yet: the gate reads its (empty) records list
+        def names_records(self):
+            return []
+
+    _list_file("ja", ["地獄", "蜘蛛"])
+    with patch.dict(analyzer.LOGIC, selection={"auto": True}):
+        gates = arrivals.Gates.build(_list_view(), _Store([], {}), remembered=None)
+    assert gates.auto is False and gates.reached and "地獄" in gates.reached
+    for listed in (_root() / "User Files" / "ja").glob("word_list_ja_*"):
+        listed.unlink()
+    gates = arrivals.Gates.build(_list_view(), _Store([], {}), remembered=None)
+    assert gates.stale == "the word list isn't the plan's" and gates.reached is None
+
+
+@pytest.mark.parametrize("library_env", ["ja", "zh"], indirect=True)
+def test_automatic_never_picks_the_band_while_a_list_chooses(library_env, capsys):
+    # Why (SPEC § 3.7 row 2): Automatic moves the level, and the list replaces the level — so with a list the band is
+    # the hand-picked one, nothing is picked, remembered or said (AUTO-SAY's *Needs you* card never fires on a list).
+    # The same settings at the level do pick (the control: the test would pass vacuously if Automatic never ran here).
+    root, language = library_env
+    _list_file(language, WORDS[language]["listed"])
+    automatic = {"auto": True, "band": "occasional", "auto_max_words": 1}
+    with patch.dict(analyzer.LOGIC, selection=automatic):
+        assert _generate(root, language, "--word-list") is None
+        listed = capsys.readouterr().out
+        assert _generate(root, language) is None
+        level = capsys.readouterr().out
+    assert "Selection band 'occasional' ->" in listed and "(automatic" not in listed
+    assert "(automatic" in level, "the level's Generate picks the band itself"
 
 
 @pytest.mark.parametrize("library_env", ["ja", "zh"], indirect=True)

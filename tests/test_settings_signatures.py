@@ -512,7 +512,8 @@ def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_
 
 
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
-               "junban_backfill_note_languages", "placing_rules", "strategy_by_language"}
+               "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
+               "target_coverage_by_language"}
 
 
 def _paths(settings, prefix=""):
@@ -874,9 +875,11 @@ from app.settings_placement import OWNERS, PLACED, _installed  # noqa: E402  (mo
 
 # A setting read only in some state is flipped from that state.
 WHILE = {"target_coverage": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
+         "target_coverage_by_language": {"strategy": "coverage"},
          "koe_port": {"enable_koe": True}}                 # in the report only while Speech is on
 # A valid other value, where "not" or "add one" wouldn't be one.
 FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
+         "target_coverage_by_language": {"ja": 80, "zh": 80},
          "target_language": "zh", "zh_script": "s",
          "source_display": "icon", "word_search_category": "anime", "logic.paren_readings": "any",
          "logic.selection.band": "rare", "logic.selection.bands_ppm": {"very_rare": 3},

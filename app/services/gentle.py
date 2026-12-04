@@ -157,6 +157,7 @@ class Gentle:
         self._late = False              # the boot never told by START_HOLD_MAX_S (the watcher says so once)
         self._pressing = set()          # kinds a press waits on now (`press`): never held
         self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
+        self._mark_failed = False       # its take failed (said once, until one goes through)
 
     # --- the window's calls ---------------------------------------------------------------------------------------- #
     def attach(self, watch=True):
@@ -290,8 +291,8 @@ class Gentle:
         (`_turn` against its mining job: the hold `_reason` gives) or one running is marked for Connect —
         GENERATE_WAITS held — so Connect lets it in at its next episode boundary; the mark goes when none waits for
         Connect or runs. The watcher's (never under the registry's lock: the jobs read first, then the lock taken or
-        let go, only when the answer changed); a mark that can't be taken or let go is logged and asked again at the
-        next look."""
+        let go, only when the answer changed); a mark that can't be taken is logged once and asked again at the next
+        look (Connect then mines on as before: the Generate waits for its queue)."""
         live = self.registry.live()
         with self._lock:
             gentle = self.gentle and not self._stop.is_set()
@@ -310,8 +311,11 @@ class Gentle:
                     mark, self._mark = self._mark, None
                     mark.release()
             except Exception as e:
-                self._log(f"the Generate's mark for Connect: {e!r}")
+                said, self._mark_failed = self._mark_failed, True
+                if not said:
+                    self._log(f"the Generate's mark for Connect couldn't be set: {e!r}")
                 return
+            self._mark_failed = False
         self._log("a Generate waits or runs: Connect lets it in between two episodes" if want
                   else "no Generate waits or runs: Connect goes on")
 

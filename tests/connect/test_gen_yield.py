@@ -123,6 +123,7 @@ def test_an_episode_you_asked_for_goes_before_the_waiting_generate_the_rest_afte
 def test_the_pause_ends_within_seconds_of_the_generates_end_never_two_minutes_on(tmp_path, ledger, monkeypatch):
     # why: a 10-second Generate must not cost 2 minutes of mining (`_pause` asks its wakes every UPDATE_LOOK_S)
     monkeypatch.setattr(runner, "UPDATE_LOOK_S", 0.02)
+    monkeypatch.setattr(runner, "LOOK_EVERY_S", 20)      # the 2-minute look, shortened: a wake missed costs 20 s
     asks = {"n": 0}
 
     def waits(_steps):
@@ -132,7 +133,7 @@ def test_the_pause_ends_within_seconds_of_the_generates_end_never_two_minutes_on
     steps = _steps(tmp_path, "ja", waits=waits)
     began = time.monotonic()
     summary = runner.run({}, ["ja"], steps=steps, ledger=ledger, cancel=threading.Event(), looks=2)
-    assert time.monotonic() - began < 30, "woken by the Generate's end, not LOOK_EVERY_S"
+    assert time.monotonic() - began < 10, "woken by the Generate's end, not LOOK_EVERY_S"
     assert summary["looks"] == 2 and _mined(steps) == [1, 2, 3]
 
 
@@ -302,6 +303,8 @@ def test_a_mark_that_cant_be_taken_is_logged_and_tried_again(monkeypatch):
     monkeypatch.setattr(locks, "take", refused)
     w.later()
     assert not _marked() and any("mark" in line for line in w.lines), "never a dead watcher"
+    w.later()
+    assert len([line for line in w.lines if "couldn't be set" in line]) == 1, "said once, never every second"
     monkeypatch.setattr(locks, "take", real)
     w.later()
     assert _marked()

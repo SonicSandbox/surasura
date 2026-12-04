@@ -97,6 +97,13 @@ def test_a_csv_gives_its_first_column_and_skips_a_header_holding_no_word(tmp_pat
     assert word_list.read(without, "ja") == {"アイドル", "流行"}     # its first row is a word: kept
 
 
+def test_a_csv_skips_empty_rows_before_its_header_and_keeps_a_cell_holding_a_line_end(tmp_path):
+    """A spreadsheet's export: an empty row first (`,,`) is no header, so the real header still goes; a quoted cell
+    with a line end in it is one cell, never two entries."""
+    path = _write(tmp_path, "export.csv", ',,\nWord,Note\n練習,"毎日\n二時間"\n"ステージ",\n')
+    assert word_list.read(path, "ja") == {"練習", "ステージ"}
+
+
 def test_a_chinese_list_reads_in_the_librarys_script(zh_list):
     """Typed in Traditional, read for a library Surasura reads in Simplified (zh_script "s"), so 牛肉麵 is 牛肉面."""
     assert word_list.read(zh_list, "zh") >= {"牛肉麵", "排隊", "老闆"}
@@ -148,6 +155,25 @@ def test_a_file_of_another_kind_or_too_big_is_refused_and_nothing_changes(ja_lis
     assert os.path.basename(word_list.path("ja")) == "word_list_ja_idol.txt" and _trash("ja") == []
 
 
+def test_an_old_list_that_cant_be_put_away_leaves_the_new_one_as_the_list(ja_list, tmp_path, monkeypatch):
+    """The old list open in an editor (Windows refuses the move): the add still succeeds, the new list is the list,
+    and the next add puts the old one away. Nothing is deleted."""
+    word_list.add(ja_list, "ja")
+    real = frequency_lists.remove
+
+    def refused(*args):
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(frequency_lists, "remove", refused)
+    major = _write(tmp_path, "major.txt", "プロデューサー\n")
+    old = word_list.path("ja")
+    os.utime(old, (1_000_000_000, 1_000_000_000))               # older than the list just added
+    name, kept = word_list.add(major, "ja")
+    assert kept == [] and os.path.basename(word_list.path("ja")) == name and os.path.isfile(old)
+    monkeypatch.setattr(frequency_lists, "remove", real)
+    word_list.add(_write(tmp_path, "major.txt", "プロデューサー\n事務所\n"), "ja")
+    assert frequency_lists.listed("ja", word_list.PREFIX, word_list.EXTENSIONS) == [name] and len(_trash("ja")) == 2
+
+
 def test_adding_the_list_that_is_already_there_changes_nothing(ja_list):
     name, _kept = word_list.add(ja_list, "ja")
     with pytest.raises(shutil.SameFileError):
@@ -162,7 +188,7 @@ def test_frequency_lists_keep_their_own_names_beside_a_word_list(ja_list, ja_res
     assert frequency_lists.listed("ja") == ["frequency_list_ja_novels.csv"]
     assert frequency_lists.dest_name("Novel.CSV", "ja") == "frequency_list_ja_Novel.csv"
     assert os.path.basename(word_list.path("ja")) == "word_list_ja_idol.txt"
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="is not one of the ja frequency lists$"):   # the window shows it
         frequency_lists.remove("word_list_ja_idol.txt", "ja")
 
 
@@ -305,3 +331,26 @@ def test_chinese_keys_follow_the_script_setting(zh_list, zh_map, results_map):
     results_map(zh_map)
     assert len(word_list.keys("zh", settings={"zh_script": "s"})) == 7
     assert len(word_list.keys("zh", settings={"zh_script": "asis"})) == 4   # another script: worked out again
+
+
+def test_a_map_that_couldnt_be_opened_is_asked_again_but_another_languages_is_read_once(
+        ja_list, zh_list, ja_map, results_map, monkeypatch):
+    """A virus scan holding results/library_frequency.json for a moment reads as no words: never kept until the next
+    Generate. Another language's map is also no words, but a real answer: read once, not at every pick."""
+    word_list.add(ja_list, "ja")
+    word_list.add(zh_list, "zh")
+    results_map(ja_map)
+    reads = []
+    real = anki_match.library_keys
+    held = {"on": True}
+
+    def library_keys(path, language):
+        reads.append(language)
+        return {} if held["on"] else real(path, language)
+    monkeypatch.setattr(anki_match, "library_keys", library_keys)
+    monkeypatch.setattr(word_list, "_opens", lambda file: not held["on"])
+    assert word_list.keys("ja") == frozenset()
+    held["on"] = False
+    assert word_list.keys("ja") == set().union(*JA_REACHED.values()) and reads == ["ja", "ja"]
+    assert word_list.keys("zh", settings={}) == frozenset() and word_list.keys("zh", settings={}) == frozenset()
+    assert reads == ["ja", "ja", "zh"]

@@ -97,5 +97,6 @@ def remove(name, language, prefix=PREFIX, extensions=(EXTENSION,)):
     FileNotFoundError for a name that isn't one of this language's lists (nothing touched), OSError when it can't be
     moved (left where it was)."""
     if name not in listed(language, prefix, extensions):
-        raise FileNotFoundError(f"{name} is not one of the {language} lists named {_prefix(language, prefix)}…")
+        kind = "frequency lists" if prefix == PREFIX else f"lists named {_prefix(language, prefix)}…"
+        raise FileNotFoundError(f"{name} is not one of the {language} {kind}")     # the window shows it
     return path_utils.backup_to_trash(os.path.join(folder(language), name), move=True)

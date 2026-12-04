@@ -23,6 +23,7 @@ Qt-free. `path`, `add`, `remove`, `read` and `keys` read the disk (a window's wo
 binary search an entry over the names sorted once (never a scan of the names per entry); `keys` reads nothing again
 until a file changes.
 """
+import io
 import os
 import re
 import threading
@@ -72,7 +73,9 @@ def add(src, language):
     """Copy the list `src` (a .txt or .csv, at most 50 MB) in as `language`'s list. -> (name, kept): its name now,
     and where the lists it replaced went (`User Files/<lang>/.trash`; [] when there was none). Raises ValueError for
     another kind of file or one too big (nothing changed), `shutil.SameFileError` when `src` is that list already,
-    OSError when it can't be added (the list there before left as it was)."""
+    OSError when it can't be added (the list there before left as it was). An older list that can't be put away just
+    now (open in an editor) stays where it is: the new one is the list (`path`: the newest), and the next add or
+    remove puts the other away."""
     if not os.path.basename(src).lower().endswith(EXTENSIONS):
         raise ValueError(f"{src} is not a .txt or .csv file")
     if os.path.getsize(src) > MAX_BYTES:
@@ -81,7 +84,10 @@ def add(src, language):
     kept = [same] if same else []
     for other in frequency_lists.listed(language, PREFIX, EXTENSIONS):
         if other != name:                         # one list a language: the one it replaces goes to .trash
-            kept.append(frequency_lists.remove(other, language, PREFIX, EXTENSIONS))
+            try:
+                kept.append(frequency_lists.remove(other, language, PREFIX, EXTENSIONS))
+            except OSError:
+                pass                              # the new list is in and is the list; this one waits (above)
     return name, kept
 
 
@@ -97,16 +103,16 @@ def read(list_path, language, script="asis"):
     library's (`zh_script.effective`). Raises ValueError for a file over 50 MB, OSError when it can't be read."""
     if os.path.getsize(list_path) > MAX_BYTES:
         raise ValueError(f"{list_path} is over {MAX_BYTES // (1024 * 1024)} MB")
-    lines = unicodedata.normalize("NFC", path_utils.read_text(list_path, language)).splitlines()
-    if list_path.lower().endswith(".csv"):
-        lines = _first_column(lines)
+    text = unicodedata.normalize("NFC", path_utils.read_text(list_path, language))
+    lines = _first_column(text) if list_path.lower().endswith(".csv") else text.splitlines()
     from app import analyzer
     return frozenset(analyzer._list_entries(lines, script, sanitize=language == "ja"))
 
 
-def _first_column(lines):
-    """A CSV's first column, one a row; its first row left out when nothing in it is a word (a header)."""
-    rows = [row for row in path_utils.list_reader(lines, header=False) if row]
+def _first_column(text):
+    """A CSV's first column, one a row (a quoted cell may hold a line end); a row of empty cells skipped; its first
+    row left out when nothing in it is a word (a header)."""
+    rows = [row for row in path_utils.list_reader(io.StringIO(text), header=False) if any(c.strip() for c in row)]
     if rows and not any(_WORD_RE.search(cell) for cell in rows[0]):
         rows = rows[1:]
     return [row[0] for row in rows]
@@ -222,7 +228,17 @@ def keys(language, settings=None):
         if held is not None and held[0] == stamp:
             return held[1]
     entries = read(list_path, language, script)
-    found = match(entries, anki_match.library_keys(library, language), language, kana_words(entries, language))
-    with _LOCK:
-        _KEPT[language] = (stamp, found)
+    names = anki_match.library_keys(library, language)
+    found = match(entries, names, language, kana_words(entries, language))
+    if names or stamp[1] is None or _opens(library):     # a map that couldn't be opened just now (a virus scan
+        with _LOCK:                                       # holding it) is asked again, never kept until the next
+            _KEPT[language] = (stamp, found)              # Generate; another language's map is kept (read once)
     return found
+
+
+def _opens(file):
+    try:
+        with open(file, "rb"):
+            return True
+    except OSError:
+        return False

@@ -125,7 +125,7 @@ def _argv(lang, settings=None):
         var_context_max_chars=_Var(context.get("preferred_max_chars", 50)),
         var_max_contexts=_Var(context.get("max_contexts", 3)),
         combo_theme=_Var(s.get("theme") if s.get("theme") in THEMES else "Dark Flow"),
-        var_open_app_mode=_Var(s.get("open_app_mode", False)))
+        var_open_app_mode=_Var(s.get("open_app_mode", False)), _current_settings=s)
     dashboard._effective_zh_script = lambda language: MasterDashboardApp._effective_zh_script(dashboard, language)
     dashboard._run_settings = lambda: MasterDashboardApp._run_settings(dashboard)
     return MasterDashboardApp._analyzer_args(dashboard)

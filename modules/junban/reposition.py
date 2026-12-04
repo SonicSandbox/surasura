@@ -606,6 +606,8 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     skip = _skip(language, _singles(settings))
     # Kyou-KN: a card's sentence is read once — its known test and its place by that sentence read the same text
     read_once = _read_once(tokenize) if tokenize else None
+    # Part 3: each card's word as its sentence reads it, kept across known-words changes (the answers aren't)
+    kept = _kept_reads(language, settings, tokenize) if known_memo is not None else None
 
     def unknown(token):
         return word_unknown(token[0], token[1], token[2])
@@ -690,7 +692,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
             is_known = answered.get(memo)
             if is_known is None:
                 is_known = answered[memo] = is_known_word(word, known, known_lemmas, ignore, read_once, known_tuples,
-                                                          sentence=sentence)
+                                                          sentence=sentence, kept=kept)
         if is_known:
             card.update(tier="known", sort=(), why="known", key="")
             continue
@@ -883,7 +885,7 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
 BANNER_MIN = 10
 
 
-def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None, sentence=None):
+def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None, sentence=None, kept=None):
     """Is a card's word one the learner already knows — 順's "known" tier (Junban_Backlog_Spec §5.5)?
 
     The word itself on the known or ignore lists, or ONE word — an ending written onto it aside
@@ -915,24 +917,86 @@ def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None
     A card in kanji (or kanji and kana) is read there too (KNOWN-AGREE, 2026-12-03), where a token of the sentence IS
     the word by its forms (`match.card_written_in_sentence`): Connect mined a 王 card from 王さん — the surname オウ —
     that this test filed known through the noun 王 it reads alone; 容子 in 地獄の容子 is 様子, never the name ヨウコ. One
-    inside a longer word (王 in 海賊王) is read alone, as below."""
+    inside a longer word (王 in 海賊王) is read alone, as below.
+
+    `kept` (`_kept_reads`'): the word as its sentence reads it and as it reads alone — neither depends on the known
+    words, so they are kept across a change of them (KNOWN-AGREE Part 3); only the answer below is worked out again."""
     if not word:
         return False
-    token = (match.card_word_in_sentence(word, sentence, tokenize)
-             or match.card_written_in_sentence(word, sentence, tokenize))
+    token = _kept_read(kept, ("in", word, sentence or ""), _token_in_sentence, word, sentence, tokenize)
     if token is not None:
         return word in ignore or bool(known(token[0], token[1]))
     if word in known_lemmas or word in ignore:
         return True
     if tokenize:
-        tokens = list(tokenize(word))
-        token = match.one_word(tokens)
-        if token is None or match.word_of_its_own(word, tokens, token):
+        token = _kept_read(kept, ("alone", word), _token_alone, word, tokenize)
+        if token is None:
             return False
         if _KANA_ONLY_RE.match(word):
             return len(token[2]) > 1 and (token[0] in ignore or (token[0], token[1]) in (known_tuples or ()))
         return known(token[0], token[1])
     return False
+
+
+def _token_in_sentence(word, sentence, tokenize):
+    """The token a card's word IS in its own sentence (`is_known_word`), or None."""
+    return (match.card_word_in_sentence(word, sentence, tokenize)
+            or match.card_written_in_sentence(word, sentence, tokenize))
+
+
+def _token_alone(word, tokenize):
+    """The ONE word a card's word reads as alone (`match.one_word`), or None: several, or one the dictionary keeps
+    apart from it (`match.word_of_its_own`)."""
+    tokens = list(tokenize(word))
+    token = match.one_word(tokens)
+    if token is None or match.word_of_its_own(word, tokens, token):
+        return None
+    return token
+
+
+_UNREAD = object()
+
+
+def _kept_read(kept, key, read, *args):
+    """`read(*args)`, through `kept` (a dict, or None: read afresh)."""
+    if kept is None:
+        return read(*args)
+    hit = kept.get(key, _UNREAD)
+    if hit is _UNREAD:
+        hit = kept[key] = read(*args)
+    return hit
+
+
+_TOKEN_MEMO = {}
+_KEPT_CAP = 60_000          # reads kept a language (two a card at most): past it, they start again
+
+
+def _kept_reads(language, settings, tokenize):
+    """{key: token} — what each card's word reads as in its sentence and alone (`is_known_word`), kept for the process
+    while what the reading depends on is unchanged: the tokenizer (its function, its library switch, its script), the
+    analyzer's switches (`LOGIC`, as the tokenizer reads them) and its cleaning (SANITIZE_JA), the library's name tables
+    the tokenizer applies (`names.library_tables`, the same tables object), the data folder and the Chinese script.
+    The known words aren't among them: a known-words change re-answers each card from these (KNOWN-AGREE Part 3: the
+    first placement after Connect mines a card read every known card's sentence again). None without a tokenizer."""
+    if not tokenize:
+        return None
+    from app import analyzer
+    from app.path_utils import get_user_files_path
+    tables = None
+    if language == "ja":
+        try:
+            from app import names
+            tables = names.library_tables()
+        except Exception:
+            tables = None
+    owner = getattr(tokenize, "__self__", None)
+    key = (get_user_files_path(language), _script(settings), analyzer.SANITIZE_JA,
+           getattr(tokenize, "__func__", tokenize), getattr(owner, "library", None), getattr(owner, "script", None),
+           repr(sorted(analyzer.LOGIC.items())))
+    hit = _TOKEN_MEMO.get(language)
+    if hit is None or hit[0] != key or hit[1] is not tables or len(hit[2]) > _KEPT_CAP:
+        hit = _TOKEN_MEMO[language] = (key, tables, {})
+    return hit[2]
 
 
 def _read_once(tokenize):
@@ -974,15 +1038,17 @@ def known_test(language, settings, tokenizer=None):
         return lambda word, sentence=None: is_known_word(convert(word or "", script), known, known_lemmas, ignore,
                                                          tokenize)
     # Each card's answer, once: Backfill asks for one card's up to four times (its action, 例文's keys), each a sentence
-    # read since KNOWN-AGREE — the known sets above are this test's for its whole life, so the answers are too
+    # read since KNOWN-AGREE — the known sets above are this test's for its whole life, so the answers are too; the
+    # reads behind them are the placements' (`_kept_reads`), kept across known-words changes
     answers = {}
+    kept = _kept_reads(language, settings, tokenize)
 
     def is_known(word, sentence=None):
         key = _known_key(word, sentence)
         hit = answers.get(key)
         if hit is None:
             hit = answers[key] = is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
-                                               sentence=sentence)
+                                               sentence=sentence, kept=kept)
         return hit
     return is_known
 

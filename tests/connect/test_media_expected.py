@@ -284,3 +284,13 @@ def test_the_real_notes_read_trusts_every_card_when_anki_cant_answer(monkeypatch
         raise anki_connect.AnkiError("Anki is busy")
     monkeypatch.setattr(media_names.AnkiConnectMedia, "notes", gone)
     assert steps.note_media("ja", {"id": 1}, {}, [7, 8]) == {}, "a read that failed deletes nothing"
+
+
+def test_a_swaps_card_is_never_judged_nor_deleted():
+    # why: FS-1 rewrites the learner's old card in place — its note is theirs, with its reviews: never Connect's to delete
+    class Steps:
+        def media_fields(self, lang, job, picked):
+            return {"audio": "SentenceAudio", "picture": "Picture"}
+    made = [{"word": "迷宮", "reading": "メイキュウ", "outcome": "made", "note_id": 1001, "media_missing": ["audio"]}]
+    assert runner._short_of_media(Steps(), None, "ja", {"id": 1, "item_id": 1, "kind": runner.SWAP}, {}, made) == []
+    assert made[0]["outcome"] == "made" and made[0]["note_id"] == 1001

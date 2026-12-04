@@ -1686,6 +1686,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "undo_swap": ("Undo", "Delete the new card (Surasura keeps a copy) and put the old card back in your reviews"),
     "leave_swap": ("OK", "Keep the new card"),
     "leave_swap_wait": ("OK", "They keep waiting for another sentence; this asks again for a new one"),
+    # AUTO-SAY (PROVISIONAL): Automatic moved the level, said
+    "auto_ok": ("OK", "Automatic keeps choosing your level; this says so again when it moves"),
+    "auto_level": ("Level…", "Choose your level yourself, or switch Automatic off, in Settings › Level"),
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
@@ -1858,6 +1861,7 @@ NEEDS_SWAP_UNDONE = "Undone · the new card is gone and the old one is back in y
 NEEDS_SWAP_NOT_UNDONE = "Not undone: {why}"
 NEEDS_SWAP_LEFT = "OK · the new card stays"
 NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
+NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)

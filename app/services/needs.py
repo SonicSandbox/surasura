@@ -161,12 +161,13 @@ MORE_CARDS = "more-cards"             # ONB-4 (PROVISIONAL): a small start's car
 MORE_AT = 10                    # new cards waiting in Anki (the bar's *Anki · N waiting*) at most: "nearly studied"
 VOICE_SETUP = "voice-setup"           # VOICE-SETUP (PROVISIONAL): cards first wait for the AI voice — *set it up*, once
 CARD_SOUND = "card-sound"             # AUDIO-FILL (PROVISIONAL): cards with no sentence audio your library has — *Add sound*
+AUTO_MOVED = "auto-moved"             # AUTO-SAY (PROVISIONAL): Automatic moved your level — said once a move, *OK*
 FOLDER_MIN = 10                 # gone files (of two shows or more) before a folder is one card
 LIBRARY_MIN = 20                # gone files (of two shows or more) before the library is one card
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -438,6 +439,15 @@ STRINGS = {
     "reason_say": "One answer for all of them, or answer each card below on its own.",
     # Kantan-B1 (A1, PROVISIONAL): the same failure again is one card, counted
     "failure_times": "{text} · {n} times",
+    # AUTO-SAY (PROVISIONAL): Automatic moved the level — the move, then its line behind the ?: a rarer level (more
+    # words) or a commoner one (fewer); with Connect on, what it means for cards
+    "auto_title": "Automatic moved to {band}: {words:,} words on your list (was {was:,}).",
+    "auto_title_band": "Automatic moved to {band}: {words:,} words on your list (was {was}).",
+    "auto_up": "More words per episode.",
+    "auto_up_cards": "More words per episode; your cards waiting stay at your limit (Keep up to {cap:,}).",
+    "auto_up_cards_free": "More words per episode; Keep up to has no limit, so each one can get a card.",
+    "auto_down": "Fewer words per episode.",
+    "auto_down_cards": "Fewer words per episode; the words that left keep their cards.",
 }
 # kinds whose cards share a reason (3+ of one: one line over them, `_reason_lines`), and its words
 REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_offline", FAILURE: "reason_failure",
@@ -447,7 +457,7 @@ REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_off
 REASON_AT = 3                       # cards of one reason that bring its line (the bulk answer's own: two shows)
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
-                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER))
+                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED))
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -512,7 +522,7 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             mine_line=20, offers=frozenset(), cards_on=False, miner_found=True, gone_folders=(), settled=False,
             hidden=frozenset(), emptied=None, settings_folders=(), backlog=None, miner_update=None, no_subs=None,
             generate_log=None, strays=None, asking=frozenset(), waiting=None, ai_waiting=None, sound=None,
-            voice_running=None):
+            voice_running=None, auto_move=None, cap=None):
     """The page's entries in order (see the module's doc). `view`: the reader's `View` (None: no library); `failures`:
     `status` Entries (text, at, seen); `connect`: one language's Connect record (`read_connect`; None: Connect off);
     `seen` / `answered`: `read_seen` / `read_answered`; `offline_roots`: `find_offline`'s Roots; `asks`: `asks_of`'s
@@ -540,7 +550,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     only then; None: nothing known) — the one-time *Some cards need the AI voice* (`_voice_entry`; `voice_running`,
     NEEDS-FIX: the voice's setup run while it runs — the card then says its step); `sound`
     (AUDIO-FILL): Card sound's count (`card_sound.counted`) — ONE card while cards can get real sound now, until *Not
-    now* (more of them ask again)."""
+    now* (more of them ask again); `auto_move` (AUTO-SAY): Automatic's last move (`library_store.read_auto_move`,
+    handed in only while Automatic is on) — ONE card a move, until *OK*; `cap`: Connect's *Keep up to* for this
+    language (`settings_values.cap_of`), which its line names while Connect is on."""
     seen, answered, hidden = frozenset(seen or ()), frozenset(answered or ()), frozenset(hidden or ())
     rows = tuple(view.rows) if view is not None and view.mode == "store" else ()
     by_id = {e.id: (r, e) for r in rows for e in r.episodes}
@@ -626,6 +638,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         out.append(unsaved)
     out.extend(_deleted_entries(connect, seen, answered, asking) if cards_on and connect else ())    # Kyou-DW: why
     out.extend(_swap_entries(connect, seen, answered) if cards_on and connect else ())    # Kantan-SL: Swap, said
+    moved = _auto_entry(auto_move, seen, answered, cards_on, cap) if auto_move else None  # AUTO-SAY: said once
+    if moved is not None:
+        out.append(moved)
     anki = _anki_entry(connect, seen) if cards_on else None    # Connect may run (it clears the line by itself: A-5)
     if anki is not None:
         out.append(anki)
@@ -1269,6 +1284,38 @@ def _more_entry(view, waiting, seen):
     return Entry(key=MORE_CARDS, kind=MORE_CARDS, title=title, lines=(), actions=("more_cards", "keep_small"),
                  unseen=MORE_CARDS not in seen, say=STRINGS["more_say"].format(to=to, cap=cap, n=line),
                  data={"n": line, "to": to, "cap": cap})
+
+
+def _auto_entry(move, seen, answered, cards_on=False, cap=None):
+    """AUTO-SAY's one card (PROVISIONAL; Sonic 2026-12-03: the named levels stay, "but make sure it tells them"):
+    Automatic moved the level at a Generate — *Automatic moved to Rare: 4,431 words on your list (was 812).* Its line
+    behind the ?: more words per episode (a rarer level) or fewer (a commoner one); with Connect on (`cards_on`), that
+    the cards waiting stay at *Keep up to* (`cap`; Connect's raise mines the new words under it, `connect/level.py`) or
+    that the words that left keep their cards (N38). One card a move (its key the move's time): *OK* answers it for
+    good, the next move asks again; *Level…* opens Settings › Level. `move`: `read_auto_move`'s record -> Entry or
+    None (answered, or a record it can't say)."""
+    from app import word_selection
+    was = move.get("was") or {}
+    band, old = move.get("band"), was.get("band")
+    if not isinstance(band, str) or not isinstance(old, str) or band == old or not isinstance(move.get("words"), int):
+        return None
+    key = f"{AUTO_MOVED}:{move.get('at')}"
+    if key in answered:
+        return None
+    order = word_selection.BANDS_ORDER
+    rarer = order.index(band) > order.index(old) if band in order and old in order else \
+        not isinstance(was.get("words"), int) or move["words"] > was["words"]
+    name = word_selection.band_label(band)
+    title = STRINGS["auto_title"].format(band=name, words=move["words"], was=was["words"]) \
+        if isinstance(was.get("words"), int) else \
+        STRINGS["auto_title_band"].format(band=name, words=move["words"], was=word_selection.band_label(old))
+    if rarer:
+        say = STRINGS["auto_up"] if not cards_on or not isinstance(cap, int) else \
+            STRINGS["auto_up_cards_free"] if cap == 0 else STRINGS["auto_up_cards"].format(cap=cap)
+    else:
+        say = STRINGS["auto_down_cards"] if cards_on else STRINGS["auto_down"]
+    return Entry(key=key, kind=AUTO_MOVED, title=title, lines=(), actions=("auto_ok", "auto_level"),
+                 unseen=key not in seen, say=say, data={"band": band, "was": old, "rarer": rarer})
 
 
 def _voice_entry(ai_waiting, seen, running=None):

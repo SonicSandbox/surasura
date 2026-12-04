@@ -83,6 +83,14 @@ def test_a_list_saved_with_a_bom_as_utf16_or_in_cp932_reads_the_same_words(ja_li
     assert word_list.read(path, "ja") == JA_ALL
 
 
+def test_a_line_with_its_reading_after_a_space_or_in_decomposed_kana_reads_as_the_word(tmp_path):
+    """A list typed with each word's reading after it (流行 りゅうこう) is cut as a run cuts a term; a file saved with
+    decomposed kana (a Mac's が = か + ゛) reads as the composed word the library holds."""
+    import unicodedata
+    text = "流行 りゅうこう\n" + unicodedata.normalize("NFD", "がんばる") + "\nアイドル-idol\n"
+    assert word_list.read(_write(tmp_path, "typed.txt", text), "ja") == {"流行", "がんばる", "アイドル"}
+
+
 def test_an_empty_list_and_a_list_of_only_comments_hold_no_words(tmp_path):
     assert word_list.read(_write(tmp_path, "empty.txt", ""), "ja") == frozenset()
     only = _write(tmp_path, "notes.txt", "# アイドルの単語\n\n   \n# あとで足す\n")

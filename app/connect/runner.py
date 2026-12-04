@@ -42,6 +42,12 @@ day's words first:
   memory, or on battery): the next step that touches Anki waits while a Generate runs (GENERATE_FIRST, its `results`
   lock: `Steps.blocked`, after the battery), so a Generate goes in at Connect's next step boundary; an ask goes on
   (a press is the yes, as on battery). A strong PC mines beside a Generate as before.
+- **A Generate the window holds for Connect goes in between two episodes** (GEN-YIELD, RR-48HWFH cause 2; Sonic's A,
+  2026-12-04: the window held its automatic Generate while Connect mined, and Connect yielded only to one already
+  running, so the journey and the level waited for the whole queue): before each episode that carries no ask, a
+  Generate the window marks (`gentle.GENERATE_WAITS`) or one running (`Steps.generate_waits`) makes the rest wait
+  with GENERATE_FIRST — never mid-episode, never mid-write — and the pause ends within UPDATE_LOOK_S of its end
+  (`_generate_through`), mining going on from the same place.
 - **An item that left the top 20** before mining → dropped; once mining started → it finishes (E18). A job of another
   store (the library set up again: a new `store_id`) is dropped before mining (P2.1 adversary #12). Never one carrying
   an ask, nor a level job beyond the line on 3.0 (P4.1 C3, C4: `inbox.keeps`).
@@ -407,7 +413,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
             summary["looks"] += 1
             _woken(steps, ledger, parked)   # a kick before this look is answered by it: no extra look after (S19)
             _copy_changed(ledger, parked)   # Michi-NT: a not-timed episode's subtitle fixed meanwhile
-            outside = work = battery = unread = False
+            outside = work = battery = unread = generate = False
             for lang in languages:
                 stop = _stop(steps)
                 if stop:
@@ -434,6 +440,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 finally:
                     _working(ledger, lang, False)   # the pass ended: what is left waits for the next look (A2)
                 battery |= ON_BATTERY in out["waiting"].values()
+                generate |= GENERATE_FIRST in out["waiting"].values()
                 out["waiting"] = {**earlier, **out["waiting"]}
                 _said(steps, lang, out)
                 stop = _stop(steps)                 # staged or switched off while its jobs ran: this step boundary
@@ -463,6 +470,7 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 log.info("Connect: what is left waits and no Surasura window is open: it stops until the next start")
                 break
             if not _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _plugged_in(steps, battery)
+                          or _generate_through(steps, generate)
                           or _woken(steps, ledger, parked) or _replaced(steps) or not _window_open(steps)):
                 summary["stopped"] = "cancelled"
                 break
@@ -743,6 +751,35 @@ def _pause(seconds, sleep, cancel, staged):
     return True
 
 
+def _generate_waits(steps):
+    """GEN-YIELD: does a Generate wait for Connect's next episode boundary, or run (`steps.generate_waits`)? A stand-in
+    without the look, or a look that fails (logged), says no: mining goes on as before."""
+    waits = getattr(steps, "generate_waits", None)
+    if waits is None:
+        return False
+    try:
+        return bool(waits())
+    except Exception:
+        log.warning("Connect couldn't look for a Generate waiting; it goes on", exc_info=True)
+        return False
+
+
+def _generate_through(steps, waited):
+    """GEN-YIELD: episodes wait for a Generate and none waits or runs now: the pause ends, so the next look mines them,
+    in order, within UPDATE_LOOK_S of the Generate's end — never 2 minutes on, and never only on the window's wake (a
+    Generate stopped before it ran, or a mark let go after the wake). `waited`: the pass that just ended left one
+    waiting with GENERATE_FIRST (its own summary: no ledger read in the pause). A stand-in without the look, or a look
+    that fails, is no wake."""
+    waits = getattr(steps, "generate_waits", None)
+    if not waited or waits is None:
+        return False
+    try:
+        return not waits()
+    except Exception:
+        log.warning("Connect couldn't look for a Generate waiting; the pause goes on", exc_info=True)
+        return False
+
+
 def _plugged_in(steps, battery):
     """Episodes wait on battery and the plug is back: the pause ends now, so the next look mines them first, in order,
     within seconds (laptop round 5 #34; `_pause` asks every UPDATE_LOOK_S), never after the 2-minute look. `battery`:
@@ -901,6 +938,10 @@ def _language(steps, ledger, lang, prepared, parked, out):
         job = _ordered(jobs, line)[0]
         if only_asked and not job.get("asked_at"):     # the asked ones are mined: the rest still wait for the plug
             return _waiting_all(ledger, lang, parked, out, held, True, tried) or outside
+        if not job.get("asked_at") and _generate_waits(steps):
+            # GEN-YIELD: a Generate the window holds for Connect (or one running) goes in here, between two episodes;
+            # the rest keep their places (an asked one went first: a press) and the pause ends at its end
+            return _waiting_all(ledger, lang, parked, out, GENERATE_FIRST, True, tried) or outside
         tried.add(job["id"])
         # Michi-T1: the releases of the episodes in line heard beside this one's mining, never waited for
         getattr(steps, "listen_ahead", lambda _l, _j: None)(lang, _ordered(jobs, line)[:AHEAD_JOBS])
@@ -1178,6 +1219,17 @@ def _blocked(steps, lang, resume, asked=False):
     if isinstance(why, Wait):
         return Wait(why.reason, why.look, resume)
     return Wait(why, resume=resume)
+
+
+def _generate_mark():
+    """GEN-YIELD: is the window's mark held — a Generate it holds for Connect's turn, or one running
+    (`gentle.GENERATE_WAITS`)? Never raises: a look that fails is no mark."""
+    try:
+        from app import locks
+        from app.services import gentle
+        return locks.in_use(gentle.GENERATE_WAITS)
+    except Exception:
+        return False
 
 
 def _generate_first():
@@ -3929,6 +3981,11 @@ class Steps:
         if _generate_first():
             return GENERATE_FIRST
         return self.session_blocked(lang)
+
+    def generate_waits(self):
+        """GEN-YIELD: a Generate the window holds for Connect's next episode boundary (its mark), or one running on a
+        gentle PC (GENERATE_FIRST's own look) -> True. Asked between two episodes and in the pause; never raises."""
+        return _generate_mark() or _generate_first()
 
     def session_blocked(self, lang):
         """The session's reason alone (Anki closed, busy, another profile, none named yet, you reviewing), or None —

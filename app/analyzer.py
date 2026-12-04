@@ -7339,7 +7339,9 @@ def main():
                 band, why = auto, f" (automatic: the commonest band with {SELECT_AUTO_MAX_WORDS} words or more)"
                 if auto != plain:
                     why = f" (automatic: kept until a commoner band passes {word_selection.DEFAULT_AUTO_STEP_BACK_WORDS} words)"
-                _auto_pick.update(band=auto, words=previews[auto]["word_count"])
+                # AUTO-SAY: the band it moves from, and that band's words now (what *Needs you* says it was)
+                _auto_pick.update(band=auto, words=previews[auto]["word_count"],
+                                  was=(remembered, (previews.get(remembered) or {}).get("word_count")))
         floor = word_selection.band_floor_count(band, total_tokens, SELECT_BANDS_PPM, SELECT_MIN_COUNT)
         print(f"Configuration: Selection band '{band}'{why} -> keep count >= {floor:.2f} "
               f"(of {total_tokens} library tokens).")
@@ -9220,7 +9222,8 @@ def main():
         from app import library_store as _library_store
         if _auto_pick and _sig_parts is not None and "auto_band" in _sig_parts:
             if _auto_pick["band"] != _sig_parts["auto_band"] and _library_store.record_auto_band(
-                    language, data_dir, user_files_dir, _auto_pick["band"], _auto_pick["words"]):
+                    language, data_dir, user_files_dir, _auto_pick["band"], _auto_pick["words"],
+                    was=_auto_pick.get("was")):      # AUTO-SAY: a move from a remembered band, said once
                 _sig_parts = dict(_sig_parts, auto_band=_auto_pick["band"])
                 _run_sig = signature_digest(_sig_parts, chunked=False)
         elif not SELECT_AUTO:

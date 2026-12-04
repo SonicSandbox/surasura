@@ -11,6 +11,9 @@ floor (CLAUDE.md §4) the Tk window fell short of:
 - `remove(name, lang)`: moved into `User Files/<lang>/.trash` (`path_utils.backup_to_trash(move=True)`; that folder is
   never purged) — never deleted (the Tk window's `os.remove`); only a name `listed` gives.
 Qt-free; every call reads or writes the disk (a window's worker calls it).
+
+Every call takes the kind of list as its `prefix` and the `extensions` it may end in, the frequency lists' by default:
+*Your word list* (`app/word_list.py`, WL-1) is the same kind of file under its own names.
 """
 import os
 import shutil
@@ -21,54 +24,57 @@ PREFIX = "frequency_list_"
 EXTENSION = ".csv"
 
 
-def _prefix(language):
-    return f"{PREFIX}{language}_"
+def _prefix(language, prefix=PREFIX):
+    return f"{prefix}{language}_"
 
 
 def folder(language):
     return path_utils.get_user_files_path(language)
 
 
-def dest_name(base, language):
+def dest_name(base, language, prefix=PREFIX, extensions=(EXTENSION,)):
     """The name a list `base` takes for `language`: the language's prefix added (`Novel.csv` →
     `frequency_list_ja_Novel.csv`), a bare `frequency_list_` prefix made the language's, a right one kept. Pure."""
-    prefix = _prefix(language)
-    if base.lower().endswith(EXTENSION):                  # `.CSV` too (Windows' picker matches either): the analyzer
-        base = base[:-len(EXTENSION)] + EXTENSION         # and the list read `.csv` only
-    if base.startswith(prefix):
+    own = _prefix(language, prefix)
+    for extension in extensions:
+        if base.lower().endswith(extension):              # `.CSV` too (Windows' picker matches either): the analyzer
+            base = base[:-len(extension)] + extension     # and the list read `.csv` only
+            break
+    if base.startswith(own):
         return base
-    if base.startswith(PREFIX):
-        return prefix + base[len(PREFIX):]
-    return prefix + base
+    if base.startswith(prefix):
+        return own + base[len(prefix):]
+    return own + base
 
 
-def display_name(name, language):
+def display_name(name, language, prefix=PREFIX, extensions=(EXTENSION,)):
     """The list's own name, as the report's column names it (`frequency_list_ja_Novels.csv` → `Novels`). Pure."""
-    prefix = _prefix(language)
-    if name.startswith(prefix):
-        name = name[len(prefix):]
-    return name[:-len(EXTENSION)] if name.endswith(EXTENSION) else name
+    own = _prefix(language, prefix)
+    if name.startswith(own):
+        name = name[len(own):]
+    extension = next((e for e in extensions if name.endswith(e)), "")
+    return name[:-len(extension)] if extension else name
 
 
-def listed(language):
+def listed(language, prefix=PREFIX, extensions=(EXTENSION,)):
     """This language's lists, by name, sorted: the files the analyzer reads for `language`. [] when there are none."""
     where = folder(language)
-    prefix = _prefix(language)
+    own = _prefix(language, prefix)
     try:
         names = os.listdir(where)
     except OSError:
         return []
     return sorted(n for n in names
-                  if n.startswith(prefix) and n.endswith(EXTENSION) and os.path.isfile(os.path.join(where, n)))
+                  if n.startswith(own) and n.endswith(extensions) and os.path.isfile(os.path.join(where, n)))
 
 
-def add(src, language):
+def add(src, language, prefix=PREFIX, extensions=(EXTENSION,)):
     """Copy the list `src` in for `language`. -> (name, kept): the name it has now, and the dated copy of the list it
     replaced (None when there was none). Raises `shutil.SameFileError` when `src` is that list already (nothing
     changed) and OSError when it can't be added (the list there before, if any, left as it was)."""
     where = folder(language)
     os.makedirs(where, exist_ok=True)
-    name = dest_name(os.path.basename(src), language)
+    name = dest_name(os.path.basename(src), language, prefix, extensions)
     dest = os.path.join(where, name)
     if os.path.exists(dest) and os.path.samefile(src, dest):
         raise shutil.SameFileError(f"{src} is {dest} already")
@@ -86,10 +92,10 @@ def add(src, language):
     return name, kept
 
 
-def remove(name, language):
+def remove(name, language, prefix=PREFIX, extensions=(EXTENSION,)):
     """Move the list `name` (one `listed(language)` gives) into `User Files/<lang>/.trash`. -> where it went. Raises
     FileNotFoundError for a name that isn't one of this language's lists (nothing touched), OSError when it can't be
     moved (left where it was)."""
-    if name not in listed(language):
-        raise FileNotFoundError(f"{name} is not one of the {language} frequency lists")
+    if name not in listed(language, prefix, extensions):
+        raise FileNotFoundError(f"{name} is not one of the {language} lists named {_prefix(language, prefix)}…")
     return path_utils.backup_to_trash(os.path.join(folder(language), name), move=True)

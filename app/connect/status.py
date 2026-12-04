@@ -225,6 +225,7 @@ def _language(conn, lang, is_running, words):
     needs = _needs(conn, lang)
     failed = _failed(conn, lang)
     nothing = _nothing(conn, lang)
+    topped = _topped(conn, lang)
     items = _items(lang, {j["item_id"] for j in open_jobs} | {u["item_id"] for u in undoable}
                    | {n["item_id"] for n in needs if n["item_id"] is not None})
 
@@ -263,6 +264,7 @@ def _language(conn, lang, is_running, words):
     rec["skipped"] = _skipped(conn, lang)       # T2 (alpha 2's try): refusals you dismissed — no waiting episode
     rec["failed"] = failed                      # Mattias #5: parts Anki Miner stopped on — the rows' *Try again*
     rec["nothing"] = nothing                    # Kura-NT: parts mined with nothing new to make — *Nothing new to mine*
+    rec["topped"] = topped                      # SWAP-WHEN: a *Mine the new words* press that made nothing — the same
     rec["undo"] = [{"job": u["id"], "item": u["item_id"], "title": items.get(u["item_id"], {}).get("title"),
                     "kind": u["kind"] or "mine", "made": u["made"], "at": u["updated_at"],
                     "not_made": _not_made(conn, u["id"])} for u in undoable]
@@ -319,6 +321,25 @@ def _nothing(conn, lang):
               "(SELECT k.item_id FROM jobs k JOIN outcomes o ON o.job_id = k.id AND o.outcome = 'made' WHERE "
               "k.language = ?) ORDER BY j.id DESC",
         (lang, book.LEVEL, runner.NO_WORDS, lang) + book.OPEN + (lang,))]
+
+
+def _topped(conn, lang):
+    """SWAP-WHEN: the items whose newest job — of any kind — is a *Mine the new words* press's (`level.TOP_UP_PRESS`)
+    that ended `done` with no word to make a card from (`runner.NO_WORDS`: every word it named has a card in Anki by
+    then; `runner._pick` sets it only when the job made none) and that no open job holds: [item id], the newest first.
+    Kura-NT's `_nothing` leaves out every level job and every part that ever made a card, so an already mined
+    episode's press that made nothing was said nowhere (the press said its cards come next, then silence). Any later
+    job of the item — a raise, *Mine again* — is its newest, and the item leaves this list. One filtered pass over the
+    language's jobs (never a second grouped pass beside `_nothing`'s): only such ended presses are candidates — rare —
+    each checked against the jobs after it (a key range)."""
+    from app.connect import level, runner
+    marks = ",".join("?" * len(book.OPEN))
+    return [r["item_id"] for r in _rows(
+        conn, "SELECT j.item_id FROM jobs j WHERE j.language = ? AND j.kind = ? AND j.source = ? AND j.state = 'done' "
+              "AND j.reason = ? AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.id > j.id AND k.language = j.language AND "
+              "k.item_id = j.item_id) AND j.item_id NOT IN (SELECT item_id FROM jobs WHERE language = ? AND state IN "
+              f"({marks})) ORDER BY j.id DESC",
+        (lang, book.LEVEL, level.TOP_UP_PRESS, runner.NO_WORDS, lang) + book.OPEN)]
 
 
 def nothing(language, path=None):

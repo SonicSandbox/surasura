@@ -396,7 +396,7 @@ def files(language, rel_paths, memo=None, explain=False, cut_kinds=(), library=N
     return out
 
 
-def book_lines(language, asks, memo=None, library=None):
+def book_lines(language, asks, memo=None, library=None, trusted=None):
     """BOOK-PLAY: {(rel path, line): (audio file, start s, end s)} for the journey page's ▶ on a book's lines — `asks`
     {rel path: [its lines the page shows]}, the render's book sources. A part of a book an audiobook is paired with
     (`connect.library.paired_parts`, one read of the audiobook records) whose line-up is usable now (`lineup.lined`:
@@ -404,14 +404,19 @@ def book_lines(language, asks, memo=None, library=None):
     audio file, so a book whose audiobook is split in files plays each line from its own part. Only a file the
     browser plays (`PLAYABLE`), never an mp3 whose bit rate varies (seeking in one is off by a second or two: the
     words around the line). Anything else — no store, no audiobook, not lined up, a line the line-up doesn't say — is
-    no answer: the line shows as it did, with no ▶. Never writes, never raises.
+    no answer: the line shows as it did, with no ▶. Never writes, never raises. AUDIOBOOK-PLAY: a book whose line-up
+    is its audiobook's own timed subtitle (one audio file, its `.srt`: Connect cuts its cards from it and never writes
+    that line-up down) plays from it, by Connect's own rule (`runner.own_lineup`, asked first as Connect's pick asks
+    it); `trusted()`: *Trust my subtitles' timing* (None: settings.json read, once, only when a book asks).
 
     `memo` (the render's, kept between renders, results/`BOOK_LINES_MEMO`): {the pair's line-up key: {"stamp": its
     files and their sizes and times, "lines": {line: [audio, start, end] or 0}, "vbr": {mp3: bool}}} — a book's cues
     are read only for a line its entry lacks (one `lineup.Book` a book, built once), never while its files are as
-    they were; it keeps the books placed this render alone, each with this render's lines. `library`: as `files`'."""
+    they were; it keeps the books placed this render alone, each with this render's lines — and each own subtitle's
+    timing check (`OWN_TIMED` + its path: {"stamp", "fits"}, its cues read once while it is as it was). `library`: as
+    `files`'."""
     from app import audiobooks, library_store, path_utils
-    from app.connect import library as paired, lineup
+    from app.connect import library as paired, lineup, runner
     asks = {rel: lines for rel, lines in asks.items() if rel and lines}
     if not asks or library is False:
         return {}
@@ -435,15 +440,36 @@ def book_lines(language, asks, memo=None, library=None):
     except Exception as e:
         print(f"Play: a book's lines couldn't be looked up ({e!r})")
         return {}
-    books = {}                                  # {the book's path: (its audiobook's record, {rel: lines})}
+    books = {}                                  # {the book's path: (its audiobook's item, its record, {rel: lines})}
     for rel, lines in asks.items():
         part = parts.get(ids.get(rel))
         if part is not None:
-            books.setdefault(part[0], (part[2], {}))[1][rel] = lines
+            books.setdefault(part[0], (part[1], part[2], {}))[2][rel] = lines
     out, placed = {}, set()                     # placed: the line-up keys answered this render (the memo keeps those)
-    for record, asked in books.values():
+    trust = []
+
+    def trusting():                             # (read once a render, only for an own subtitle's book)
+        if not trust:
+            trust.append(_trusts_timing() if trusted is None else trusted() is True)
+        return trust[0]
+
+    def in_time(srt, seconds):                  # S1's check kept by the subtitle's stamp (its cues: ~70 ms a book)
+        name = OWN_TIMED + srt
+        placed.add(name)
+        stamp = json.dumps([lineup.stamps([srt]), seconds])
+        kept = memo.get(name) if memo is not None else None
+        if isinstance(kept, dict) and kept.get("stamp") == stamp and isinstance(kept.get("fits"), bool):
+            return kept["fits"]
+        fits = runner.own_in_time(srt, seconds)
+        if memo is not None:
+            memo[name] = {"stamp": stamp, "fits": fits}
+        return fits
+
+    for book, (ab_item, record, asked) in books.items():
         try:
-            got = lineup.lined(record)
+            own = runner.own_lineup(language, paired.paired_audiobook(ab_item, record, book), trusting, in_time) \
+                if runner.one_file(record) else None    # (an audiobook of several files: never its own subtitle)
+            got = (lineup.own_key(own), own) if own is not None else lineup.lined(record)
             if got is None:
                 continue
             key, state = got
@@ -487,6 +513,18 @@ def book_lines(language, asks, memo=None, library=None):
         for key in [key for key in memo if key not in placed]:
             del memo[key]                       # a book not asked, or no longer lined up: its lines go
     return out
+
+
+OWN_TIMED = "own-timed\0"     # `book_lines`' memo: an own subtitle's timing check, "<this><its path>" (no key holds it)
+
+
+def _trusts_timing():
+    """*Trust my subtitles' timing* (`connect_trust_timing`) as settings.json says it now; False when it can't be read."""
+    try:
+        from app import settings_manager
+        return settings_manager.load_settings().get("connect_trust_timing") is True
+    except Exception:
+        return False
 
 
 def _placed(where):

@@ -143,7 +143,7 @@ def audiobook_of_book(store, epub):
     (Kura-AB5: with no `timing`, the book's own `.srt` beside its EPUB, `book_timing` — its path, else None), seconds
     (its length, as its tags or frames said, or None)}; None when
     no audiobook reads it (or its record holds no file). The first such item when two do. One read of the records."""
-    from app import audiobooks, library_store
+    from app import library_store
     want = library_store.path_key(os.path.abspath(epub)) if epub else None
     if not want:
         return None
@@ -156,15 +156,25 @@ def audiobook_of_book(store, epub):
         if not isinstance(book, dict) or not files or not isinstance(book.get("epub"), str) or \
                 library_store.path_key(os.path.abspath(book["epub"])) != want:
             continue
-        mark = ab.get("lineup") if isinstance(ab.get("lineup"), dict) else {}
-        key = book.get("key")
-        rel = (ab.get("transcript") or {}).get("rel") if audiobooks.transcript_use(ab) == audiobooks.TIMING else None
-        return {"item_id": item_id, "key": key if isinstance(key, str) and key else None, "files": files,
-                "title": book.get("title") or ab.get("title") or os.path.splitext(os.path.basename(epub))[0],
-                "lineup": mark.get("status") if mark.get("key") == key else None,
-                "timing": rel if isinstance(rel, str) and rel else None, "seconds": ab.get("seconds"),
-                "book_timing": None if isinstance(rel, str) and rel else book_timing(epub)}
+        return paired_audiobook(item_id, ab, epub)
     return None
+
+
+def paired_audiobook(item_id, ab, epub):
+    """`audiobook_of_book`'s answer for the audiobook record `ab` (item `item_id`) paired with the book `epub` — also
+    for a reader holding `paired_parts`' records (the journey's ▶ and ⇄: `runner.own_lineup`), so both read it alike.
+    The record and the book's folder (`book_timing`, only with no `timing`); never the store."""
+    from app import audiobooks
+    book = ab.get("book") if isinstance(ab.get("book"), dict) else {}
+    files = [f for f in ab.get("files") or () if isinstance(f, str) and f]
+    mark = ab.get("lineup") if isinstance(ab.get("lineup"), dict) else {}
+    key = book.get("key")
+    rel = (ab.get("transcript") or {}).get("rel") if audiobooks.transcript_use(ab) == audiobooks.TIMING else None
+    return {"item_id": item_id, "key": key if isinstance(key, str) and key else None, "files": files,
+            "title": book.get("title") or ab.get("title") or os.path.splitext(os.path.basename(epub))[0],
+            "lineup": mark.get("status") if mark.get("key") == key else None,
+            "timing": rel if isinstance(rel, str) and rel else None, "seconds": ab.get("seconds"),
+            "book_timing": None if isinstance(rel, str) and rel else book_timing(epub)}
 
 
 def paired_books(store):

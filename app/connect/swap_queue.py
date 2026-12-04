@@ -1,4 +1,4 @@
-"""The swap queue (Kyou-LR, 3.0.18; the review loop's ⇄ Swap = Suspend + Green flag, WL-46b): the cards whose word
+"""The swap queue (Kyou-LR, 3.0.18; the review loop's ⇄ Swap = a Green flag, WL-46b): the cards whose word
 wants a better sentence, waiting for Swap to make it (Kantan-SL: a new card from the word's best other line; the full
 Swap, 3.1 #385, rewrites the old card in place from the same record).
 
@@ -20,14 +20,14 @@ Writers, each under the known-words lock (`anki_sync.hold_known_words`: the read
 and atomic; nothing ever deletes an entry (the made ones are the record the full Swap reads):
 
     add(language, word, card, note, sync, line_id=None)
-                                            the reader: a card newly Suspended + Green (None when it waits already);
+                                            the reader: a card newly Green (None when it waits already);
                                             the journey's door: with the line picked
     waiting(language)                       Swap's read: the waiting entries, oldest first
     made(language, id, note)                Swap: the new card exists
     undone(language, id)                    Swap's Undo: the made card taken back (only from "made"); a card flagged
                                             green again later queues a new entry
     drop(language, id, why)                 Swap: the word is now Known / Ignored ("known" · "ignored"); the reader:
-                                            "taken back" (the old card no longer Suspended + Green), "undone"
+                                            "taken back" (the old card no longer Green), "undone"
     drop_sync(language, sync, why)          the reader's Undo: that sync's waiting entries
 
 A deleted old card keeps its entry waiting (the learner still wants the word). Qt-free; standard library only.
@@ -97,7 +97,7 @@ def waiting(language):
 
 
 def add(language, word, card, note, sync, line_id=None):
-    """A card newly Suspended + Green (or a swap asked on the journey page, with the `line_id` picked), queued -> its
+    """A card newly Green (or a swap asked on the journey page, with the `line_id` picked), queued -> its
     entry; None when that card waits already."""
     with _held(language):
         swaps = load(language)

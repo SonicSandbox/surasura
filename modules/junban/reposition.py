@@ -419,11 +419,12 @@ _KNOWN_MEMO = {}
 
 
 def _known_memo(language, settings):
-    """A fast re-plan job's known words (E3.1): `(_known_sets(...), {(word, sentence): known?})`, read again only when
-    one of the files they come from changes (KnownWord.json — its parse held the window's thread ~200 ms at every move —
-    and the three word lists), the Chinese script does, or what else they read does (review 3 R5): the token store's
-    known-words key (the names, phrases and pronouns switches, the library's name tables) and the key it holds, and
-    the library's names while Ignore names is on. The token store is opened once a job, for the key and, after a
+    """A run's known words (E3.1: a fast re-plan job's; since KNOWN-AGREE, a run with no job too):
+    `(_known_sets(...), {(word, sentence): known?})`, read again only when one of the files they come from changes
+    (KnownWord.json — its parse held the window's thread ~200 ms at every move — and the three word lists), the
+    Chinese script does, or what else they read does (review 3 R5): the token store's known-words key (the names,
+    phrases and pronouns switches, the library's name tables) and the key it holds, and the library's names while
+    Ignore names is on. The token store is opened once a job, for the key and, after a
     change, the read — or tried once, when it can't be opened (KYOU-MO-WASTE)."""
     from app import token_index
     from app.path_utils import get_user_files_path
@@ -572,8 +573,8 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     read with the word found by its forms (`connect.find_unbolded`); two words that could each be it, never guessed.
     `lean` (an automatic job, E3.1): no fallback for a card placed with the list and no §16 suggestion — both are the
     順 window's, for a card the user takes off the list or answers; every card's place is the same. `known_memo`
-    (`_known_memo`, a job's): the known sets as last read, and each card's "known?" answer (`_known_key`), kept while
-    their files are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as
+    (`_known_memo`, every run's): the known sets as last read, and each card's "known?" answer (`_known_key`), kept
+    while their files are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as
     `needs` (their lemmas), so the weave makes it i+1 once they are picked (`plan`'s `weave`).
 
     Returns the sentence reading it built (`_learning`'s), for the unlocking word's pass to read with (KYOU-MO-WASTE).
@@ -623,7 +624,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     def waiting(word, beside=None):
         if phrase_set is None:
             return 0
-        index = phrase_set.of_word("".join(token[0] for token in tokenize(word)))
+        index = phrase_set.of_word("".join(token[0] for token in read_once(word)))
         if index is None:
             return 0
         words = phrase_rules.waiting(phrase_set.entry(index),
@@ -659,7 +660,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
         """§16: what "Same word as one on your list?" shows for this card, or None."""
         word = card.get("word") or ""
         sentence = connect.sentence_of((notes or {}).get(card.get("note")))
-        found = match.suggest(word, sentence, tokenize, rank_of, language)
+        found = match.suggest(word, sentence, read_once, rank_of, language)
         answer = (answers or {}).get(word) or {}
         if card.get("matched"):             # placed by an earlier "yes": shown as answered
             if found is None or found.key != answer.get("target"):
@@ -670,7 +671,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
         else:
             state = "no" if answer.get("answer") == "no" and answer.get("target") == found.key else None
         return {"found": found, "answer": state,
-                "excerpt": match.sentence_excerpt(sentence, word, tokenize=tokenize)}
+                "excerpt": match.sentence_excerpt(sentence, word, tokenize=read_once)}
 
     suggesting = japanese and bool(tokenize) and bool(rank_of)
     for card in cards:
@@ -2094,8 +2095,10 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
         files = show_tags.file_items(language, current=getattr(job, "rows", None) is not None)
         weave = pin_feed.side_groups(language, cards, detail["notes"], side=side, files=files)
     suggestions = {}
-    # A job's known words, read once for both passes below (KYOU-MO-HOLD: the unlocking word's read them again)
-    known_memo = _known_memo(language, settings) if job is not None and tiers else None
+    # The known words, read once for both passes below (KYOU-MO-HOLD: the unlocking word's read them again) — and
+    # kept, with each card's answer, until their files change: a job's, and a run with none (KNOWN-AGREE: the preview
+    # paid each known card's sentence read at every open)
+    known_memo = _known_memo(language, settings) if tiers else None
     learning = None
     if tiers:
         # Known words last; everything still unplaced by its own sentence, then FreqSort (§5.4).

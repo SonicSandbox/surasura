@@ -923,7 +923,8 @@ def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None
     words, so they are kept across a change of them (KNOWN-AGREE Part 3); only the answer below is worked out again."""
     if not word:
         return False
-    token = _kept_read(kept, ("in", word, sentence or ""), _token_in_sentence, word, sentence, tokenize)
+    token = _kept_read(kept, ("in", word, sentence if isinstance(sentence, str) else ""), _token_in_sentence, word,
+                       sentence, tokenize)
     if token is not None:
         return word in ignore or bool(known(token[0], token[1]))
     if word in known_lemmas or word in ignore:
@@ -968,7 +969,7 @@ def _kept_read(kept, key, read, *args):
 
 
 _TOKEN_MEMO = {}
-_KEPT_CAP = 60_000          # reads kept a language (two a card at most): past it, they start again
+_KEPT_CAP = 40_000          # reads kept a language (~0.7 KB each with its sentence; two a card at most): past it, anew
 
 
 def _kept_reads(language, settings, tokenize):
@@ -1014,7 +1015,7 @@ def _read_once(tokenize):
 def _known_key(word, sentence):
     """A card's "known?" answer's key in a job's memo: every card's answer is its sentence's (`is_known_word`: a
     kana word since Kyou-KN, a kanji one since KNOWN-AGREE — 王 in 王さん is not the 王 of 王が死んだ)."""
-    return (word, sentence or "")
+    return (word, sentence if isinstance(sentence, str) else "")
 
 
 def known_test(language, settings, tokenizer=None):
@@ -1039,16 +1040,16 @@ def known_test(language, settings, tokenizer=None):
                                                          tokenize)
     # Each card's answer, once: Backfill asks for one card's up to four times (its action, 例文's keys), each a sentence
     # read since KNOWN-AGREE — the known sets above are this test's for its whole life, so the answers are too; the
-    # reads behind them are the placements' (`_kept_reads`), kept across known-words changes
+    # reads behind them are the placements' (`_kept_reads`, looked up at each new answer: the name tables a Generate
+    # leaves while Backfill is open start them again), kept across known-words changes
     answers = {}
-    kept = _kept_reads(language, settings, tokenize)
 
     def is_known(word, sentence=None):
         key = _known_key(word, sentence)
         hit = answers.get(key)
         if hit is None:
             hit = answers[key] = is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
-                                               sentence=sentence, kept=kept)
+                                               sentence=sentence, kept=_kept_reads(language, settings, tokenize))
         return hit
     return is_known
 

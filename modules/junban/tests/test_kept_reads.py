@@ -171,6 +171,8 @@ def test_the_kept_reads_are_each_tokenizers_own(tmp_path, monkeypatch, fresh):
     assert "probe" not in reposition._kept_reads("ja", settings, analyzer.JapaneseTokenizer(library=False).tokenize)
     reposition._kept_reads("ja", settings, _tokenize())["probe"] = 1
     assert "probe" not in reposition._kept_reads("ja", settings, lambda text: [])
+    reposition._kept_reads("ja", settings, lambda text: [])["probe"] = 1
+    assert "probe" not in reposition._kept_reads("ja", settings, lambda text: [("x", "x", "x", "x")])
     zh = analyzer.ChineseTokenizer(script="asis").tokenize
     reposition._kept_reads("zh", {"target_language": "zh", "zh_script": "asis"}, zh)["probe"] = 1
     assert "probe" not in reposition._kept_reads("zh", {"target_language": "zh", "zh_script": "s"}, zh)
@@ -204,3 +206,19 @@ def test_backfills_known_test_reads_through_the_kept_reads(tmp_path, monkeypatch
     assert test("王", KING) is False
     assert test("王", NAME) is False
     assert [a[1] for a in asked] == [NAME], "KING's read was not kept across the change"
+    # what the reads depend on changes while Backfill stays open (a Generate's new name tables, a switch): an answer it
+    # hasn't given yet is read afresh, never served from the reads kept before the change
+    other = "<b>王</b>は笑った。"
+    reposition.known_test("ja", settings, tokenizer=words)("王", other)      # another window kept its read
+    _change_logic(monkeypatch)
+    asked.clear()
+    assert test("王", other) is False
+    assert [a[1] for a in asked] == [other], "read by the switches before the change"
+
+
+def test_a_sentence_field_that_is_not_text_is_read_as_none(tmp_path, fresh):
+    # a damaged note's field (a list from a bad export) is no sentence: answered as before, never a TypeError
+    settings = _setup(tmp_path)
+    _write_known(tmp_path, ["王"])
+    test = reposition.known_test("ja", settings)
+    assert test("王", ["<b>王</b>"]) is True

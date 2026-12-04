@@ -134,3 +134,37 @@ def test_backfill_looks_a_card_up_on_the_list_row_junban_places_it_on_read_in_it
 
     assert calls[0]["wanted"] == {("到頭", "トウトウ")}, calls[0]["wanted"]
     assert list(result["by_fill"]["sentence"]) == ["fill"]
+
+
+def test_backfills_known_test_reads_each_card_once_and_keeps_each_sentences_answer_apart(tmp_path, monkeypatch):
+    # Backfill asks one card's known answer up to four times (its action, 例文's keys); since the sentence is read, each
+    # ask was a sentence read (3.6 → 21 s for 3,000 test-data cards). One read per card — and never one answer for 王
+    # in 王が死んだ (the noun, known) and 王 in 王さん (the surname, not)
+    _setup(tmp_path, "ja", ["王"])
+    asked = []
+    real = reposition.is_known_word
+    monkeypatch.setattr(reposition, "is_known_word", lambda *a, **k: asked.append(a[0]) or real(*a, **k))
+    is_known = reposition.known_test("ja", _settings())
+    assert [is_known("王", KING) for _ in range(4)] == [True] * 4 and len(asked) == 1
+    assert not is_known("王", NAME) and not is_known("王", NAME) and len(asked) == 2
+    assert is_known("王") and is_known("王", "") and len(asked) == 3
+
+
+def test_the_known_memo_never_crosses_from_one_data_folder_to_another(tmp_path, monkeypatch):
+    # two data folders whose known-word files match by size and clock (a copied profile, two test roots) must never
+    # share answers: 王 known in one, 森 in the other
+    monkeypatch.setattr(reposition, "_KNOWN_MEMO", {})
+    stamp = time.time_ns() - 10 ** 9
+    roots = []
+    for name, word in (("one", "王"), ("two", "森")):
+        root = tmp_path / name
+        _setup(root, "ja", [word])
+        known = os.path.join(str(root), "User Files", "ja", "KnownWord.json")
+        os.utime(known, ns=(stamp, stamp))
+        roots.append(str(root))
+    monkeypatch.setenv("SURASURA_TEST_ROOT", roots[0])
+    (_tuples, lemmas, _ignore), _answers = reposition._known_memo("ja", _settings())
+    assert "王" in lemmas
+    monkeypatch.setenv("SURASURA_TEST_ROOT", roots[1])
+    (_tuples, lemmas, _ignore), _answers = reposition._known_memo("ja", _settings())
+    assert "森" in lemmas and "王" not in lemmas, "the second folder read the first one's known words"

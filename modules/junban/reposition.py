@@ -429,7 +429,7 @@ def _known_memo(language, settings):
     from app import token_index
     from app.path_utils import get_user_files_path
     user_files = get_user_files_path(language)
-    key = [_script(settings)]
+    key = [user_files, _script(settings)]          # (the folder: a test root, or another data folder, never shares)
     for name in ("KnownWord.json", "IgnoreList.txt", "Blacklist.txt", "GraduatedList.txt"):
         try:
             st = os.stat(os.path.join(user_files, name))
@@ -973,8 +973,18 @@ def known_test(language, settings, tokenizer=None):
         script = _script(settings)
         return lambda word, sentence=None: is_known_word(convert(word or "", script), known, known_lemmas, ignore,
                                                          tokenize)
-    return lambda word, sentence=None: is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
-                                                     sentence=sentence)
+    # Each card's answer, once: Backfill asks for one card's up to four times (its action, 例文's keys), each a sentence
+    # read since KNOWN-AGREE — the known sets above are this test's for its whole life, so the answers are too
+    answers = {}
+
+    def is_known(word, sentence=None):
+        key = _known_key(word, sentence)
+        hit = answers.get(key)
+        if hit is None:
+            hit = answers[key] = is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
+                                               sentence=sentence)
+        return hit
+    return is_known
 
 
 def _known_sets(language, settings, store=None):

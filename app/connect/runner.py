@@ -420,9 +420,9 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     _finish_undos(steps, ledger, lang)
                 if (summary["looks"] - 1) % OFFER_EVERY == 0:     # Kura-AB3 A2 r2 B1: whatever the queue
                     _add_audio_offers(steps, ledger, lang)          # (a book mined out has no job)
-                if not _open_jobs(ledger, lang, parked):
+                if not _open_jobs(ledger, lang, parked) and not _swap_due(ledger, lang):
                     _gone_look(steps, lang)     # nothing to mine: the deleted-cards look all the same (once a run)
-                    continue
+                    continue                    # (SWAP-WHEN: a swap waiting is work, its job made in `_language`)
                 work = True
                 if lang not in begun:
                     ledger.mark_run(lang)
@@ -449,7 +449,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                 # nothing to look at again — unless a kick came during this pass (a video linked while Connect mined
                 # another episode: Michi-VF review B1) and let a parked job go: then one more pass, never an exit
                 # that leaves it parked for a start no one makes (a link puts nothing in the inbox)
-                if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) for lang in languages)):
+                if not (_woken(steps, ledger, parked) and any(_open_jobs(ledger, lang, parked) or _swap_due(ledger, lang)
+                                                              for lang in languages)):
                     break
                 continue
             if not _window_open(steps):
@@ -974,6 +975,18 @@ def _swap_look(steps, ledger, lang, store_now):
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
+
+
+def _swap_due(ledger, lang):
+    """SWAP-WHEN: a swap waiting to be made (`swap.due`: a green flag a sync queued, a journey ⇄, *Add now* or *Bad card*
+    ask) — work for the language's pass as an open job is, so it is made at Connect's next look, never only once some
+    episode's job opens the language. A look that can't read it is none (logged): the next job's look makes it."""
+    try:
+        from app.connect import swap
+        return swap.due(ledger, lang)
+    except Exception:
+        log.info("Connect couldn't look at the waiting swaps this time (%s)", lang, exc_info=True)
+        return False
 
 
 def _after_mining(steps, ledger, lang, out, on_battery=False):
@@ -5129,26 +5142,16 @@ class Steps:
         time, is None. A sync still running for the pair is stopped once its subtitle is used (S2). `look_only`
         (*Add audio to these cards*' plan, `lined_up`): never a listen, never a stop, nothing written."""
         from app.connect import lineup
-        from app.path_utils import get_data_path
-        rel, own = ab.get("timing"), ab.get("book_timing")      # Kura-AB5: else the book's own `.srt` beside its EPUB
-        if not (rel or own) or len(ab["files"]) != 1 or not (rel or own).lower().endswith(".srt"):
-            return None
-        audio, srt = ab["files"][0], os.path.join(get_data_path(lang), *rel.split("/")) if rel else own
-        if not _on_disk(audio) or not os.path.isfile(srt):
-            return None
-        found = lineup.srt_cues(srt)
-        seconds = ab.get("seconds")
-        if not found or (isinstance(seconds, (int, float)) and seconds > 0 and
-                         max(end for _s, end, _t in found) > seconds + OWN_SLACK_S):
-            return None                     # timed to a longer cut than this audio (S1)
+        got = own_subtitle(lang, ab)
+        if got is None or not own_in_time(got[1], ab.get("seconds")):
+            return None                     # (none; or timed to a longer cut than this audio: S1)
+        audio, srt = got
         synced = (lineup.read if look_only else lineup.look)(ab["key"]) if ab["key"] else {}
-        doubt = synced.get("status") == lineup.NONE or (
-            synced.get("status") == lineup.DONE and synced.get("grade") not in lineup.GOOD)
         # never a listen while Anki Miner's own line-up is done and good (it cuts the cards: review r2 S2) or still
         # running (each look would listen again beside it: r2 S3) — only a kept or trusted answer counts then
         listen = not look_only and not lineup.usable(synced) and not (ab["key"] and lineup.running(ab["key"]))
         said = self._own_spot(lang, job, audio, srt, listen=listen)
-        if said not in (lineup.MATCHED, OWN_TRUSTED) or (doubt and said != lineup.MATCHED):
+        if not own_fits(said, synced):
             log.info("Connect: %s's own subtitle isn't used for its timing (%s)", ab["title"], said or "unchecked")
             return None
         if not look_only and ab["key"] and lineup.running(ab["key"]):
@@ -5229,11 +5232,7 @@ class Steps:
         out — looked at again next time). Raises Wait on battery before an unasked listen (as the sync waits). A kept *not in time* wins over your trust (review r2 S1:
         never a clip heard out of time); `listen` False: only a kept or trusted answer, never a call."""
         from app.connect import anki_miner, lineup
-        kept = lineup.spot_kept(lineup.spot_key(audio, srt))
-        if kept == lineup.NOT_MATCHED:
-            return kept
-        if self._settings(lang).get("connect_trust_timing") is True:
-            return OWN_TRUSTED
+        kept = own_said(audio, srt, lambda: self._settings(lang).get("connect_trust_timing") is True)
         if kept is not None or not listen or lineup.answer() == "no" or not anki_miner.can_now(anki_miner.SPOT_CHECK):
             return kept
         found = self._miner_profile(lang, job)
@@ -5930,6 +5929,94 @@ def _miner_wait_or_needs(error, url=None):
         return Skip("Anki Miner isn't installed")
     from app.cli.verbs import _MINER_CODES
     return Needs(f"anki-miner-{error.kind}", error.message, whole=_MINER_CODES.get(error.kind) == "needs-you")
+
+
+def one_file(record):
+    """An audiobook record of one audio file: the only kind whose own subtitle can be its book's line-up
+    (`own_subtitle`) — a reader skips the look (and its folder listing) for the rest."""
+    return len([f for f in (record or {}).get("files") or () if isinstance(f, str) and f]) == 1
+
+
+def own_subtitle(lang, ab):
+    """Kura-AB3 / AB5: the paired audiobook `ab`'s (`library.audiobook_of_book`'s) own timed subtitle that could be its
+    book's line-up -> (its audio file, the `.srt`): one audio file, an `.srt` — its transcript's copy in the library
+    (`timing`), else the book's own beside its EPUB (`book_timing`) —, both on this computer; else None. The record and
+    the disk alone (no cue read: `own_in_time` reads them). One rule for Connect's cards (`Steps._own_timing`) and the
+    journey's ▶ and ⇄ on the book's lines (`own_lineup`)."""
+    rel, own = ab.get("timing"), ab.get("book_timing")
+    if not (rel or own) or len(ab.get("files") or ()) != 1 or not (rel or own).lower().endswith(".srt"):
+        return None
+    if rel:
+        from app.path_utils import get_data_path
+        srt = os.path.join(get_data_path(lang), *rel.split("/"))
+    else:
+        srt = own
+    audio = ab["files"][0]
+    if not _on_disk(audio) or not os.path.isfile(srt):
+        return None
+    return audio, srt
+
+
+def own_in_time(srt, seconds):
+    """Review S1: the subtitle `srt` timed to this audio — cues, its last ending inside the audio's length `seconds`
+    (None: not known) and OWN_SLACK_S; a subtitle of a longer cut is another recording's. Reads its cues once a
+    process while the file and `seconds` are as they were (`_IN_TIME`: a ⇄ press, a job — 17,000 cues ~70 ms)."""
+    from app.connect import lineup
+    stamp = (lineup.stamps([srt]), seconds)
+    kept = _IN_TIME.get(srt)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found = lineup.srt_cues(srt)
+    fits = bool(found) and not (isinstance(seconds, (int, float)) and seconds > 0 and
+                                max(end for _s, end, _t in found) > seconds + OWN_SLACK_S)
+    if len(_IN_TIME) >= 64:
+        _IN_TIME.clear()
+    _IN_TIME[srt] = (stamp, fits)
+    return fits
+
+
+_IN_TIME = {}           # `own_in_time`'s answers: {subtitle: ((its stamp, the audio's length), fits)}
+
+
+def own_said(audio, srt, trusted):
+    """AB-Q5's answer for an audiobook's own subtitle with no listen: a kept *not in time* (review r2 S1: never a clip
+    heard out of time, even trusted); OWN_TRUSTED (*Trust my subtitles' timing* on: `trusted()`, asked only then); else
+    the kept verdict, or None (never checked)."""
+    from app.connect import lineup
+    kept = lineup.spot_kept(lineup.spot_key(audio, srt))
+    if kept == lineup.NOT_MATCHED:
+        return kept
+    return OWN_TRUSTED if trusted() else kept
+
+
+def own_fits(said, synced):
+    """Whether the spot-check's answer `said` lets the own subtitle be the line-up: heard in time or trusted — and,
+    once Anki Miner's own line-up `synced` said this audio doesn't follow the book (nothing lined up, a grade of C or
+    D), only heard in time (review B2: never a wrong clip)."""
+    from app.connect import lineup
+    doubt = synced.get("status") == lineup.NONE or (
+        synced.get("status") == lineup.DONE and synced.get("grade") not in lineup.GOOD)
+    return said in (lineup.MATCHED, OWN_TRUSTED) and not (doubt and said != lineup.MATCHED)
+
+
+def own_lineup(lang, ab, trusted, in_time=own_in_time):
+    """AUDIOBOOK-PLAY: `Steps._own_timing`'s look (*look only*) with no Connect running — the paired audiobook `ab`'s
+    own timed subtitle as its book's line-up (`lineup.own`), or None: *Keep them together*, no such subtitle, not timed
+    to this audio, not heard in time nor trusted (`trusted()`: *Trust my subtitles' timing*). Connect cuts that book's
+    cards from it and never writes it down, so a reader of the line-ups as written (`lineup.lined`, `reach`) finds
+    none: the journey's ▶ and ⇄ ask here first, as Connect's pick does (`line_up`). Never a listen, a stop or a write.
+    `in_time`: S1's check (its cues read) — the ▶'s render hands one it keeps by the subtitle's stamp."""
+    from app.connect import lineup
+    if ab.get("lineup") == "kept":
+        return None
+    got = own_subtitle(lang, ab)
+    if got is None:
+        return None
+    audio, srt = got
+    synced = lineup.read(ab["key"]) if ab.get("key") else {}
+    if not own_fits(own_said(audio, srt, trusted), synced) or not in_time(srt, ab.get("seconds")):
+        return None
+    return lineup.own(ab.get("key"), audio, srt)
 
 
 def _on_disk(path):

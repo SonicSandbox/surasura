@@ -419,16 +419,17 @@ _KNOWN_MEMO = {}
 
 
 def _known_memo(language, settings):
-    """A fast re-plan job's known words (E3.1): `(_known_sets(...), {word: known?})`, read again only when one of
-    the files they come from changes (KnownWord.json — its parse held the window's thread ~200 ms at every move —
-    and the three word lists), the Chinese script does, or what else they read does (review 3 R5): the token store's
-    known-words key (the names, phrases and pronouns switches, the library's name tables) and the key it holds, and
-    the library's names while Ignore names is on. The token store is opened once a job, for the key and, after a
+    """A run's known words (E3.1: a fast re-plan job's; since KNOWN-AGREE, a run with no job too):
+    `(_known_sets(...), {(word, sentence): known?})`, read again only when one of the files they come from changes
+    (KnownWord.json — its parse held the window's thread ~200 ms at every move — and the three word lists), the
+    Chinese script does, or what else they read does (review 3 R5): the token store's known-words key (the names,
+    phrases and pronouns switches, the library's name tables) and the key it holds, and the library's names while
+    Ignore names is on. The token store is opened once a job, for the key and, after a
     change, the read — or tried once, when it can't be opened (KYOU-MO-WASTE)."""
     from app import token_index
     from app.path_utils import get_user_files_path
     user_files = get_user_files_path(language)
-    key = [_script(settings)]
+    key = [user_files, _script(settings)]          # (the folder: a test root, or another data folder, never shares)
     for name in ("KnownWord.json", "IgnoreList.txt", "Blacklist.txt", "GraduatedList.txt"):
         try:
             st = os.stat(os.path.join(user_files, name))
@@ -572,9 +573,9 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     read with the word found by its forms (`connect.find_unbolded`); two words that could each be it, never guessed.
     `lean` (an automatic job, E3.1): no fallback for a card placed with the list and no §16 suggestion — both are the
     順 window's, for a card the user takes off the list or answers; every card's place is the same. `known_memo`
-    (`_known_memo`, a job's): the known sets as last read, and each word's "known?" answer, kept while their files
-    are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as `needs` (their
-    lemmas), so the weave makes it i+1 once they are picked (`plan`'s `weave`).
+    (`_known_memo`, every run's): the known sets as last read, and each card's "known?" answer (`_known_key`), kept
+    while their files are unchanged. `needs` (Kyou-A, side by side on): a card placed with more unknowns carries them as
+    `needs` (their lemmas), so the weave makes it i+1 once they are picked (`plan`'s `weave`).
 
     Returns the sentence reading it built (`_learning`'s), for the unlocking word's pass to read with (KYOU-MO-WASTE).
     """
@@ -605,6 +606,8 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     skip = _skip(language, _singles(settings))
     # Kyou-KN: a card's sentence is read once — its known test and its place by that sentence read the same text
     read_once = _read_once(tokenize) if tokenize else None
+    # Part 3: each card's word as its sentence reads it, kept across known-words changes (the answers aren't)
+    kept = _kept_reads(language, settings, tokenize) if known_memo is not None else None
 
     def unknown(token):
         return word_unknown(token[0], token[1], token[2])
@@ -623,7 +626,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
     def waiting(word, beside=None):
         if phrase_set is None:
             return 0
-        index = phrase_set.of_word("".join(token[0] for token in tokenize(word)))
+        index = phrase_set.of_word("".join(token[0] for token in read_once(word)))
         if index is None:
             return 0
         words = phrase_rules.waiting(phrase_set.entry(index),
@@ -659,7 +662,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
         """§16: what "Same word as one on your list?" shows for this card, or None."""
         word = card.get("word") or ""
         sentence = connect.sentence_of((notes or {}).get(card.get("note")))
-        found = match.suggest(word, sentence, tokenize, rank_of, language)
+        found = match.suggest(word, sentence, read_once, rank_of, language)
         answer = (answers or {}).get(word) or {}
         if card.get("matched"):             # placed by an earlier "yes": shown as answered
             if found is None or found.key != answer.get("target"):
@@ -670,7 +673,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
         else:
             state = "no" if answer.get("answer") == "no" and answer.get("target") == found.key else None
         return {"found": found, "answer": state,
-                "excerpt": match.sentence_excerpt(sentence, word, tokenize=tokenize)}
+                "excerpt": match.sentence_excerpt(sentence, word, tokenize=read_once)}
 
     suggesting = japanese and bool(tokenize) and bool(rank_of)
     for card in cards:
@@ -689,7 +692,7 @@ def _place_the_rest(cards, notes, language, settings, rank_of=None, answers=None
             is_known = answered.get(memo)
             if is_known is None:
                 is_known = answered[memo] = is_known_word(word, known, known_lemmas, ignore, read_once, known_tuples,
-                                                          sentence=sentence)
+                                                          sentence=sentence, kept=kept)
         if is_known:
             card.update(tier="known", sort=(), why="known", key="")
             continue
@@ -882,7 +885,7 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
 BANNER_MIN = 10
 
 
-def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None, sentence=None):
+def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None, sentence=None, kept=None):
     """Is a card's word one the learner already knows — 順's "known" tier (Junban_Backlog_Spec §5.5)?
 
     The word itself on the known or ignore lists, or ONE word — an ending written onto it aside
@@ -909,23 +912,92 @@ def is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples=None
     known (`known`) — まく in 水をまく is 撒く, never the 膜 it is alone nor the bare まく a known entry wrote; まみれ in
     泥まみれ is 泥塗れ — or when an ignore line holds the card's word itself (the learner's own line for it). A card
     the dictionary keeps apart from the sentence's word (ことに read 事 + に) is read as itself, as below; so is one
-    no sentence places."""
+    no sentence places.
+
+    A card in kanji (or kanji and kana) is read there too (KNOWN-AGREE, 2026-12-03), where a token of the sentence IS
+    the word by its forms (`match.card_written_in_sentence`): Connect mined a 王 card from 王さん — the surname オウ —
+    that this test filed known through the noun 王 it reads alone; 容子 in 地獄の容子 is 様子, never the name ヨウコ. One
+    inside a longer word (王 in 海賊王) is read alone, as below.
+
+    `kept` (`_kept_reads`'): the word as its sentence reads it and as it reads alone — neither depends on the known
+    words, so they are kept across a change of them (KNOWN-AGREE Part 3); only the answer below is worked out again."""
     if not word:
         return False
-    token = match.card_word_in_sentence(word, sentence, tokenize)
+    token = _kept_read(kept, ("in", word, sentence if isinstance(sentence, str) else ""), _token_in_sentence, word,
+                       sentence, tokenize)
     if token is not None:
         return word in ignore or bool(known(token[0], token[1]))
     if word in known_lemmas or word in ignore:
         return True
     if tokenize:
-        tokens = list(tokenize(word))
-        token = match.one_word(tokens)
-        if token is None or match.word_of_its_own(word, tokens, token):
+        token = _kept_read(kept, ("alone", word), _token_alone, word, tokenize)
+        if token is None:
             return False
         if _KANA_ONLY_RE.match(word):
             return len(token[2]) > 1 and (token[0] in ignore or (token[0], token[1]) in (known_tuples or ()))
         return known(token[0], token[1])
     return False
+
+
+def _token_in_sentence(word, sentence, tokenize):
+    """The token a card's word IS in its own sentence (`is_known_word`), or None."""
+    return (match.card_word_in_sentence(word, sentence, tokenize)
+            or match.card_written_in_sentence(word, sentence, tokenize))
+
+
+def _token_alone(word, tokenize):
+    """The ONE word a card's word reads as alone (`match.one_word`), or None: several, or one the dictionary keeps
+    apart from it (`match.word_of_its_own`)."""
+    tokens = list(tokenize(word))
+    token = match.one_word(tokens)
+    if token is None or match.word_of_its_own(word, tokens, token):
+        return None
+    return token
+
+
+_UNREAD = object()
+
+
+def _kept_read(kept, key, read, *args):
+    """`read(*args)`, through `kept` (a dict, or None: read afresh)."""
+    if kept is None:
+        return read(*args)
+    hit = kept.get(key, _UNREAD)
+    if hit is _UNREAD:
+        hit = kept[key] = read(*args)
+    return hit
+
+
+_TOKEN_MEMO = {}
+_KEPT_CAP = 40_000          # reads kept a language (~0.7 KB each with its sentence; two a card at most): past it, anew
+
+
+def _kept_reads(language, settings, tokenize):
+    """{key: token} — what each card's word reads as in its sentence and alone (`is_known_word`), kept for the process
+    while what the reading depends on is unchanged: the tokenizer (its function, its library switch, its script), the
+    analyzer's switches (`LOGIC`, as the tokenizer reads them) and its cleaning (SANITIZE_JA), the library's name tables
+    the tokenizer applies (`names.library_tables`, the same tables object), the data folder and the Chinese script.
+    The known words aren't among them: a known-words change re-answers each card from these (KNOWN-AGREE Part 3: the
+    first placement after Connect mines a card read every known card's sentence again). None without a tokenizer."""
+    if not tokenize:
+        return None
+    from app import analyzer
+    from app.path_utils import get_user_files_path
+    tables = None
+    if language == "ja":
+        try:
+            from app import names
+            tables = names.library_tables()
+        except Exception:
+            tables = None
+    owner = getattr(tokenize, "__self__", None)
+    key = (get_user_files_path(language), _script(settings), analyzer.SANITIZE_JA,
+           getattr(tokenize, "__func__", tokenize), getattr(owner, "library", None), getattr(owner, "script", None),
+           repr(sorted(analyzer.LOGIC.items())))
+    hit = _TOKEN_MEMO.get(language)
+    if hit is None or hit[0] != key or hit[1] is not tables or len(hit[2]) > _KEPT_CAP:
+        hit = _TOKEN_MEMO[language] = (key, tables, {})
+    return hit[2]
 
 
 def _read_once(tokenize):
@@ -941,8 +1013,9 @@ def _read_once(tokenize):
 
 
 def _known_key(word, sentence):
-    """A card's "known?" answer's key in a job's memo: a kana word's answer is its sentence's (`is_known_word`)."""
-    return (word, sentence or "") if _KANA_ONLY_RE.match(word or "") else word
+    """A card's "known?" answer's key in a job's memo: every card's answer is its sentence's (`is_known_word`: a
+    kana word since Kyou-KN, a kanji one since KNOWN-AGREE — 王 in 王さん is not the 王 of 王が死んだ)."""
+    return (word, sentence if isinstance(sentence, str) else "")
 
 
 def known_test(language, settings, tokenizer=None):
@@ -965,8 +1038,20 @@ def known_test(language, settings, tokenizer=None):
         script = _script(settings)
         return lambda word, sentence=None: is_known_word(convert(word or "", script), known, known_lemmas, ignore,
                                                          tokenize)
-    return lambda word, sentence=None: is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
-                                                     sentence=sentence)
+    # Each card's answer, once: Backfill asks for one card's up to four times (its action, 例文's keys), each a sentence
+    # read since KNOWN-AGREE — the known sets above are this test's for its whole life, so the answers are too; the
+    # reads behind them are the placements' (`_kept_reads`, looked up at each new answer: the name tables a Generate
+    # leaves while Backfill is open start them again), kept across known-words changes
+    answers = {}
+
+    def is_known(word, sentence=None):
+        key = _known_key(word, sentence)
+        hit = answers.get(key)
+        if hit is None:
+            hit = answers[key] = is_known_word(word, known, known_lemmas, ignore, tokenize, known_tuples,
+                                               sentence=sentence, kept=_kept_reads(language, settings, tokenize))
+        return hit
+    return is_known
 
 
 def _known_sets(language, settings, store=None):
@@ -2087,8 +2172,10 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
         files = show_tags.file_items(language, current=getattr(job, "rows", None) is not None)
         weave = pin_feed.side_groups(language, cards, detail["notes"], side=side, files=files)
     suggestions = {}
-    # A job's known words, read once for both passes below (KYOU-MO-HOLD: the unlocking word's read them again)
-    known_memo = _known_memo(language, settings) if job is not None and tiers else None
+    # The known words, read once for both passes below (KYOU-MO-HOLD: the unlocking word's read them again) — and
+    # kept, with each card's answer, until their files change: a job's, and a run with none (KNOWN-AGREE: the preview
+    # paid each known card's sentence read at every open)
+    known_memo = _known_memo(language, settings) if tiers else None
     learning = None
     if tiers:
         # Known words last; everything still unplaced by its own sentence, then FreqSort (§5.4).

@@ -1286,8 +1286,9 @@ def test_a_moves_picks_never_offer_a_flag_another_move_holds():
     assert picks["loop_ignore_flag"] == [1, 4, 5, 6, 7]                  # not Swap's green, not Known's orange
     assert "flag:7" not in picks["known_from_anki"] and "flag:3" not in picks["known_from_anki"]
     assert "flag:1" in picks["known_from_anki"]                          # red is free once Ignore moved off it
-    labels = S.OPTIONS["loop_swap_flag"]
-    assert labels[3] == "Suspend + Green flag" and labels[1] == "Suspend + Red flag" and labels ==         S.OPTIONS["loop_ignore_flag"]
+    labels = S.OPTIONS["loop_swap_flag"]                                 # SWAP-GREEN: Swap's flag alone, suspend optional
+    assert labels[3] == "Green flag" and labels[1] == "Red flag"
+    assert S.OPTIONS["loop_ignore_flag"][1] == "Suspend + Red flag" and S.OPTIONS["loop_ignore_flag"][3] ==         "Suspend + Green flag"
 
 
 @pytest.mark.parametrize("rid, value", [("loop_swap_flag", 2), ("loop_ignore_flag", 7)])

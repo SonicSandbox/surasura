@@ -55,5 +55,6 @@
 .pr .tt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .pr .r { margin-left:auto; display:flex; align-items:center; gap:8px; color:var(--ink-dim); font:500 11.5px var(--f-ui); white-space:nowrap; }
 .pr .r b { color:var(--ink); }
+.pr .r .rw { color:var(--ok); font-weight:700; }
 .pr .mk3 { width:20px; height:20px; display:inline-grid; place-items:center; flex:none; }
 .pr .mk3 svg { width:12px; height:12px; }

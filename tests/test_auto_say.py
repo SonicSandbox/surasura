@@ -206,7 +206,7 @@ def test_ok_answers_one_move_and_the_next_move_asks_again():
     # Why: told once a move — *OK* records the move's own key; another move (a new time) is a new card.
     first = _card(auto_move=_move())
     assert _card(auto_move=_move(), answered={first.key}) is None
-    assert _card(auto_move=_move(at="2026-12-20T09:00:00Z"), answered={first.key}) is not None
+    assert _card(auto_move=_move(at="2026-11-28T09:00:00Z"), answered={first.key}) is not None
     assert service.answer_keys(first) == [first.key]
     assert _card(auto_move=_move(), seen={first.key}).unseen is False
 

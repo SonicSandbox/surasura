@@ -100,6 +100,16 @@ def test_two_cards_on_one_sentence_field_each_read_their_own_word(tmp_path, fres
     assert _tiers(fake, settings) == [("森", False), ("王", True)]
 
 
+def test_cards_read_alone_each_keep_their_own_word(tmp_path, fresh):
+    # with no sentence to place it, a card is read alone: 王's read (known) is never 森's
+    settings = _setup(tmp_path)
+    _write_known(tmp_path, ["王"])
+    fake = _mined([("王", "", 1000, ""), ("森", "", 1001, "")])
+    assert _tiers(fake, settings) == [("森", False), ("王", True)]
+    _write_known(tmp_path, ["森"])
+    assert _tiers(fake, settings) == [("森", True), ("王", False)]
+
+
 def test_a_kept_read_follows_the_sentence(tmp_path, fresh):
     # the key holds the sentence: the same word in the surname's sentence is read there, not as the noun read before
     settings = _setup(tmp_path)

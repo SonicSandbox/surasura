@@ -2636,7 +2636,6 @@ def _mine(steps, ledger, lang, job, record=True):
             _keep_alone(ledger, jid, got["anki_said"], got.get("refused"))
         if failed:
             _no_media_need(steps, ledger, lang, job)
-        _drop_short(steps, ledger, lang, jid)
         then = got.get("then")              # a word-at-a-time batch a wait cut short: its words not all sent
         if then is None and paused and any(_row(got, w) in UNSETTLED for w in todo):
             then = Wait(REVIEWING, resume="mining")     # OPEN 40: its cards recorded; the rest once you've reviewed
@@ -2644,6 +2643,7 @@ def _mine(steps, ledger, lang, job, record=True):
             _count_failure(ledger, jid)     # only a run that crashed or timed out: an unknown status is no crash
         if any(o["outcome"] == "made" for o in got["outcomes"]):
             steps.after_write(lang)         # new cards: the session's sync clock (S3), Junban or not (adversary #12)
+        _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: before a Stop ends the job (its batch counted)
         if stopped:
             _stopped_mid_batch(steps, ledger, lang, job, record)
         if isinstance(then, Wait):          # (its cards recorded above; it resumes at mining)

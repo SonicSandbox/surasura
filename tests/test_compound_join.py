@@ -135,8 +135,9 @@ def test_a_numeral_inside_a_word_counts_nothing(tokenizer):
     assert "精一杯" in _surfaces(tokenizer, "精一杯やった。", table)
     assert "精一杯" in _surfaces(tokenizer, "今日も精一杯した。", table)
     assert "力一杯" in _surfaces(tokenizer, "彼は力一杯投げた。", table)
-    # a numeral word never ends in a bare number
-    assert _surfaces(tokenizer, "今日も精一杯した。", {"精一": _entry("精一", "セイイチ", "Q")})[2:4] == ["精", "一"]
+    # a numeral word never ends in a bare number (精一 stays apart; with no 精一杯 in the table, 一 + 杯 is then the
+    # word 一杯: analyzer § Kanji 一杯)
+    assert _surfaces(tokenizer, "今日も精一杯した。", {"精一": _entry("精一", "セイイチ", "Q")})[2:4] == ["精", "一杯"]
 
 
 # --- compound verbs ---------------------------------------------------------------------------------------------- #

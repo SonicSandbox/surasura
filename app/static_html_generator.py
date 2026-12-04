@@ -744,11 +744,12 @@ def _line_media(language, rel_paths, memo_path=None, explain=False, cut_kinds=()
     return out, dirs
 
 
-def _book_media(language, asks, dirs, memo_path=None, library=None):
+def _book_media(language, asks, dirs, memo_path=None, library=None, trusted=None):
     """BOOK-PLAY: {(rel path, line): [where, start s, end s]} for the journey's ▶ on the lines of a book whose
     audiobook is lined up (`play.book_lines`; `asks` {rel path: [its lines shown]}): `where` as `_line_media` writes it,
     in the same `dirs` (a folder `_line_media` named keeps its place; a new one is added). `memo_path`: `play.book_lines`'
-    memo kept between renders, written only when it changed. Never raises: a lookup that fails is no ▶."""
+    memo kept between renders, written only when it changed. `trusted`: as `play.book_lines`'. Never raises: a lookup
+    that fails is no ▶."""
     if not asks:
         return {}
     memo = {}
@@ -762,7 +763,7 @@ def _book_media(language, asks, dirs, memo_path=None, library=None):
     before = dict(memo)                         # (`book_lines` replaces a book's entry, never changes one in place)
     try:
         from app.services import play
-        found = play.book_lines(language, asks, memo=memo, library=library)
+        found = play.book_lines(language, asks, memo=memo, library=library, trusted=trusted)
     except Exception as e:
         print(f"Warning: could not look for a book's lines in its audiobook: {e}")
         return {}

@@ -284,8 +284,20 @@ LANGUAGE_NAMES = {"ja": "Japanese", "zh": "Chinese"}
 # `Steps.order`'s answer when the plan can't serve the re-order now and the Generate after mining will (P3.3, F11)
 DEFERRED = "deferred"
 
+# MEDIA-EXPECTED (DISCORD-1204 bug 1; Sonic 2026-12-04: only media the card was set to have): a card Anki Miner made
+# without the sentence audio or picture its fields are mapped for (`Steps.media_fields`) is no card — Connect deletes its
+# own new note and the word goes in the next batch once more (`NO_MEDIA`, unsettled); a second time it is
+# `media_failed` (the episode's *Not made from this episode*) and one *Needs you* line for the episode (PROVISIONAL
+# words). Ledger meta `media_short:<job id>` -> {"tried": [[word, reading]…] once short, "delete": [note id…] still to
+# delete, "failed": [word…] short twice}
+NO_MEDIA = "no_media"
+MEDIA_SHORT = "media_short:"
+NO_MEDIA_NEED = "no-media"
+NO_MEDIA_SAY = ("{title}: the {cards} for {words} came out without the sound or picture {they} should have, twice, so "
+                "Connect didn't keep {them}. Mine again on the episode tries once more.")
+
 # Anki Miner's settled outcomes: a word with one of these is never sent again for the job
-UNSETTLED = (None, "uncertain", "not_attempted")
+UNSETTLED = (None, "uncertain", "not_attempted", NO_MEDIA)
 VIDEO_EXTENSIONS = (".mkv", ".mp4", ".webm", ".avi", ".m4v", ".mov", ".ts")
 TS_MIN = 1 << 20                # a `.ts` under this size is TypeScript, not a video (K6, S9: by the listing's stat)
 
@@ -920,8 +932,11 @@ def _language(steps, ledger, lang, prepared, parked, out):
                 elif ended.get("state") in ("done", "undone"):  # Michi-RM2: the part went through: its records go
                     _forget_alone(ledger, lang, job["item_id"])     # (never skipped: reopened; nor dropped: unmined)
                 keep |= _add_audio_says(ledger, lang, job["item_id"])     # Kura-AB3 A2 r1 S6: the book's line stays
-                keep |= {n["say"] for n in ledger.needs(lang, listed=False)     # a line Ukai didn't record: stays
-                         if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}   # till a *Mine*
+                needs = ledger.needs(lang, listed=False)
+                keep |= {n["say"] for n in needs     # a line Ukai didn't record: stays till a *Mine*
+                         if n["kind"] == BROWSER_LINE and n["item_id"] == job["item_id"]}
+                keep |= {n["say"] for n in needs     # MEDIA-EXPECTED: the cards this job couldn't make whole
+                         if n["kind"] == NO_MEDIA_NEED and n["job_id"] == job["id"]}
                 _fixed(ledger, lang, item_id=job["item_id"], keep=keep)
                 _book_orphans(ledger, lang)    # Kura-AB2: a book's question no part waits on any more
         except Wait as w:
@@ -2513,6 +2528,7 @@ def _mine(steps, ledger, lang, job, record=True):
     by_key = {(w["word"], w["reading"]): w for w in words}
     ran = False                     # a batch ran in this call: the next one waits for an update staged meanwhile
     for _ in range(3):              # a batch in doubt is tried once more; a second failure ends it
+        _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: a delete a review or a busy Anki put off, first
         batches = ledger.batches(jid)
         last = batches[-1] if batches else None
         if last is not None and last["state"] == "running":
@@ -2611,12 +2627,16 @@ def _mine(steps, ledger, lang, job, record=True):
             if got.get("doubt") and not stopped and not paused and got.get("then") is None:
                 _count_failure(ledger, jid)     # (never for a word-at-a-time batch a wait cut short, nor a review)
             raise Wait(w.reason, w.look, "mining") from None
+        failed = _short_of_media(steps, ledger, lang, job, picked, got["outcomes"])     # MEDIA-EXPECTED
         state = "uncertain" if any(o["outcome"] == "uncertain" for o in got["outcomes"]) else "done"
         # Kyou-SH4: the deck the batch made its cards in is each card's home (`homes`: Tidy keeps one you moved)
         ledger.end_batch(jid, attempt, state, _enriched(got["outcomes"], by_key), anki_miner=got.get("app"),
                          deck=got.get("deck"))
         if got.get("anki_said") and state == "uncertain":    # Mattias #5: Anki refused a card: next, a word at a time
             _keep_alone(ledger, jid, got["anki_said"], got.get("refused"))
+        if failed:
+            _no_media_need(steps, ledger, lang, job)
+        _drop_short(steps, ledger, lang, jid)
         then = got.get("then")              # a word-at-a-time batch a wait cut short: its words not all sent
         if then is None and paused and any(_row(got, w) in UNSETTLED for w in todo):
             then = Wait(REVIEWING, resume="mining")     # OPEN 40: its cards recorded; the rest once you've reviewed
@@ -2647,6 +2667,112 @@ def _mine(steps, ledger, lang, job, record=True):
     # look (adversary B #6, S19)
     _record_made(steps, ledger, lang, job, record)
     ledger.set_state(jid, "filling")
+
+
+def _media_short(ledger, jid):
+    """MEDIA-EXPECTED: the job's `media_short:` record ({"tried", "delete", "failed"}; empty ones when none)."""
+    row = ledger.conn.execute("SELECT value FROM meta WHERE key = ?", (f"{MEDIA_SHORT}{int(jid)}",)).fetchone()
+    try:
+        got = json.loads(row[0]) if row is not None else {}
+    except ValueError:
+        got = {}
+    got = got if isinstance(got, dict) else {}
+    return {k: list(got.get(k) or ()) for k in ("tried", "delete", "failed")}
+
+
+def _keep_media_short(ledger, jid, record):
+    with ledger.transaction():
+        ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                            (f"{MEDIA_SHORT}{int(jid)}", json.dumps(record, ensure_ascii=False)))
+
+
+def _short_of_media(steps, ledger, lang, job, picked, outcomes):
+    """MEDIA-EXPECTED: the batch's made cards that lack a sound or picture they were set to have — Anki Miner's
+    `media_missing` for them, or (Anki didn't store some files: `media_unsure`) the field found empty — turned into
+    `NO_MEDIA` (the word sent once more) or, short a second time, `media_failed`, in `outcomes` itself, each note kept
+    to delete in the job's record (written before the batch's end: a kill between finds them deleted first, then not
+    by the job's tag). Never a swap (its note may be your old card, rewritten), a book (no clip or picture: Z-9) nor
+    a card from an Anki Miner older than `media_missing` (trusted, as before). -> the words that failed now."""
+    expect = getattr(steps, "media_fields", None)
+    made = [o for o in outcomes if o["outcome"] == "made" and o.get("note_id") is not None]
+    if expect is None or job.get("kind") == SWAP or not made:
+        return []
+    sources, wanted = picked.get("sources") or {}, {}
+    # Kantan-SD 6: a card cut from another episode's line was set to have that episode's media (its video or audio)
+    where = {(w["word"], w["reading"]): str(w["from"]) for w in picked.get("words") or ()
+             if w.get("from") is not None and str(w["from"]) in sources}
+
+    def wanted_of(word):
+        item = where.get(word)
+        if item not in wanted:
+            there = picked if item is None else dict(picked, video=sources[item].get("video"))
+            wanted[item] = set(expect(lang, job, there))
+        return wanted[item]
+    short = [o for o in made if wanted_of((o["word"], o["reading"])) & set(o.get("media_missing") or ())]
+    ids = {o["note_id"] for o in short}
+    unsure = [o for o in made if o.get("media_unsure") and o["note_id"] not in ids
+              and wanted_of((o["word"], o["reading"]))]
+    if unsure:      # one read of their notes (`notesInfo`); a note it couldn't read is trusted
+        have = steps.note_media(lang, job, picked, [o["note_id"] for o in unsure])
+        short += [o for o in unsure if o["note_id"] in have
+                  and wanted_of((o["word"], o["reading"])) - set(have[o["note_id"]])]
+    if not short:
+        return []
+    record = _media_short(ledger, job["id"])
+    tried = {tuple(t) for t in record["tried"]}
+    failed = []
+    for o in short:
+        record["delete"].append(int(o["note_id"]))
+        key = (o["word"], o["reading"])
+        if key in tried:
+            o["outcome"] = "media_failed"
+            failed.append(o["word"])
+        else:
+            o["outcome"] = NO_MEDIA
+            record["tried"].append(list(key))
+            tried.add(key)
+        o["note_id"] = None
+    record["failed"] = list(dict.fromkeys(record["failed"] + failed))
+    _keep_media_short(ledger, job["id"], record)
+    log.info("Connect: job %s: %d cards came without the media they were set to have (%d a second time)", job["id"],
+             len(short), len(failed))
+    return failed
+
+
+def _drop_short(steps, ledger, lang, jid):
+    """MEDIA-EXPECTED: the job's notes still to delete (`_short_of_media`) deleted — Connect's own, just made, never
+    studied — and taken from the names' tag still owed. A review or a busy Anki: `Steps.drop_notes`' Wait, nothing
+    deleted, done at the next look before anything else."""
+    record = _media_short(ledger, jid)
+    if not record["delete"]:
+        return
+    try:
+        steps.drop_notes(lang, record["delete"])
+    except Wait as w:
+        raise Wait(w.reason, w.look, "mining") from None
+    gone = set(record["delete"])
+    record["delete"] = []
+    _keep_media_short(ledger, jid, record)
+    pending = _pending(ledger, jid)
+    if gone & set(pending):
+        ledger.set_state(jid, "mining", tag_pending=json.dumps([n for n in pending if n not in gone]))
+
+
+def _no_media_need(steps, ledger, lang, job):
+    """MEDIA-EXPECTED: the episode's one *Needs you* line naming the words short twice (its words follow: `standing`);
+    an earlier job's line for the episode gives way to this one, as a failed part's does (`_fail_mining`)."""
+    words = _media_short(ledger, job["id"])["failed"]
+    if not words:
+        return
+    named = "「" + "」, 「".join(words[:3]) + "」" + (f" and {len(words) - 3} more" if len(words) > 3 else "")
+    one = len(words) == 1
+    say = NO_MEDIA_SAY.format(title=steps.title(lang, job) or "An episode", words=named, cards="card" if one else
+                              "cards", they="it" if one else "they", them="it" if one else "them")
+    with ledger.transaction():
+        ledger.conn.execute("UPDATE needs SET fixed_at = ? WHERE language = ? AND item_id = ? AND kind = ? "
+                            "AND fixed_at IS NULL AND COALESCE(job_id, -1) != ?",
+                            (_now(), lang, job["item_id"], NO_MEDIA_NEED, job["id"]))
+        ledger.need(lang, NO_MEDIA_NEED, say, item_id=job["item_id"], job_id=job["id"], standing=True)
 
 
 # Mattias's field report (3.0.0, #5): ledger meta `alone:<job id>` -> {"said": what Anki said when it refused a batch of
@@ -4647,19 +4773,13 @@ class Steps:
         (review B #2); some of its actions failed -> that episode's own wait (R2-1)."""
         from app import anki_connect, locks
         from app.connect import media_names
-        if picked.get("reading"):
-            return None                     # Z-9: a book's cards have no clip; their picture is the book's cover
-        from app.connect.anki_miner import is_audio
-        # Z-16: an audio episode's picture is the audio's cover, one file for every card — never renamed per line (a
-        # copy per card: review AB-4); its clip is
-        audio = is_audio(picked.get("video"))
-        fields = getattr(self._job_mapping(job), "fields", None) or self._export_fields(lang, job)
+        fields = self.media_fields(lang, job, picked)
         if not lines or not fields:
             return None
         key = self._media_key(lang, job)
         try:
             return media_names.rename(media_names.AnkiConnectMedia(self.url), lines, key, fields.get("audio"),
-                                      None if audio else fields.get("picture"))    # the clip renamed (review AB-4)
+                                      fields.get("picture"))
         except media_names.Reviewing:
             raise Wait(REVIEWING, resume="mining") from None
         except locks.Busy:
@@ -4668,6 +4788,48 @@ class Steps:
             raise Wait(ANKI_SLOW, resume="mining") from None
         except anki_connect.AnkiError as e:
             raise _anki_wait(self.url, "mining", e) from None
+
+    def media_fields(self, lang, job, picked):
+        """{role: field} of the media the job's cards are set to have ("audio" the clip, "picture"): the fields mapped
+        for them — this run's mapping, else the job's own settings export (a run after a kill: review B #4); none
+        mapped, none expected. A book: {} (Z-9: no clip; its picture is the book's cover). An audio episode: its clip
+        alone (Z-16: its picture is the audio's cover, one file for every card — never renamed per line, review AB-4).
+        `name_media` renames these; the mine step's MEDIA-EXPECTED check wants them."""
+        if picked.get("reading"):
+            return {}
+        from app.connect.anki_miner import is_audio
+        fields = getattr(self._job_mapping(job), "fields", None) or self._export_fields(lang, job)
+        roles = ("audio",) if is_audio(picked.get("video")) else ("audio", "picture")
+        return {role: fields[role] for role in roles if fields.get(role)}
+
+    def note_media(self, lang, job, picked, ids):
+        """MEDIA-EXPECTED: {note id: the media its fields carry ("audio", "picture")} of `ids`, one `notesInfo`; Anki
+        busy or gone: {} (logged: those cards are trusted, as before)."""
+        from app import anki_connect
+        from app.connect import media_names
+        fields = self.media_fields(lang, job, picked)
+        try:
+            notes = media_names.AnkiConnectMedia(self.url).notes(ids)
+        except anki_connect.AnkiError:
+            log.warning("Connect couldn't read the media of %d new cards", len(ids), exc_info=True)
+            return {}
+        return {n["noteId"]: media_names.carried(n, fields) for n in notes
+                if isinstance(n, dict) and n.get("noteId") is not None}
+
+    def drop_notes(self, lang, ids):
+        """MEDIA-EXPECTED: Connect's own just-made notes deleted, under Anki's writer and never while you review
+        (K88, as Undo's) — a Wait otherwise, nothing deleted."""
+        from app import anki_connect, locks
+        try:
+            with anki_connect.writer("Connect's cards without their media", wait=10.0):
+                if anki_connect.reviewing(self.url):
+                    raise Wait(REVIEWING, resume="mining")
+                anki_connect.invoke("deleteNotes", self.url, notes=[int(n) for n in ids])
+        except locks.Busy:
+            raise Wait(WRITER_BUSY, resume="mining") from None
+        except anki_connect.AnkiError as e:
+            raise _anki_wait(self.url, "mining", e) from None
+        log.info("Connect: deleted %d new cards that came without their media", len(ids))
 
     def _media_key(self, lang, job):
         """The episode's key its media are named by (`media_names`): hato's `content_key`, else the item's own."""

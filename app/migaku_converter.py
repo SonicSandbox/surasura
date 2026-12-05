@@ -1,4 +1,3 @@
-import csv
 import glob
 import os
 import sqlite3
@@ -15,7 +14,7 @@ if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.anki_sync import EXIT_CHANGED, NumbersChanged, parse_expect
-from app.path_utils import get_user_file, get_user_files_path, backup_to_trash, read_text
+from app.path_utils import get_user_file, get_user_files_path, backup_to_trash, list_reader, read_text
 from app.unicode_ranges import HAN, KANA_LETTERS
 
 # The browser console line that downloads Migaku's database (the importer's step 1: without it there is no .db).
@@ -126,7 +125,8 @@ def read_list(path, language=None):
     held, _first, delimiter = max((sum(d in line for line in sample), -i, d) for i, d in enumerate(DELIMITERS))
     delimiter = delimiter if held else None
     # each line its own row: a stray quote never swallows the lines after it
-    rows = (next(csv.reader([line], delimiter=delimiter)) for line in lines) if delimiter else ([line] for line in lines)
+    rows = ((next(list_reader([line], header=False, delimiter=delimiter)) for line in lines) if delimiter
+            else ([line] for line in lines))
     marks = sentence_marks(language)
     letter = WORD_LETTER.get(language, WORD_LETTER["ja"])
     column, first = 0, True

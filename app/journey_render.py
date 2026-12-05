@@ -76,12 +76,13 @@ HEAD_SETTINGS = {
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")
-StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks",
-                        defaults=(None, None))
+StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks pages",
+                        defaults=(None, None, None))
 #   items {id: feed row} · works {id: row} · order [id] (the study order, set-aside watched items in their place) ·
 #   cards {id: n} · pre {id: (day, by)} · growth {id: {kind: {...}}} · library: the queue's key (D31) ·
 #   counted {id}: the items Generate's list reads (None: all of `order`) · marks: `Store.watched_marks`' from the same
-#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`)
+#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`) ·
+#   pages {rel path: its record}: each manga part's place in its volume (`extract.page_split`'s, M2), the same read
 
 
 # --- values --------------------------------------------------------------------------------------------------------- #
@@ -138,6 +139,50 @@ def page_settings(settings):
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
     return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings)}
+
+
+def line_page(chapter, text, line):
+    """M2: the page a line of a manga part is on (*p.42*), from the part's record (`extract.page_split`'s: `by`
+    "pages", `page_starts`) and its text as written -> the page, or None. The line is found with whitespace ignored
+    (a pattern allowing any between its characters, so a match starts at an offset in the text as written); its page
+    is the last `page_starts` at or before that offset. Found on two pages, or not found: None, never a wrong one."""
+    starts = chapter.get("page_starts") if isinstance(chapter, dict) and chapter.get("by") == "pages" else None
+    chars = [c for c in line or "" if not c.isspace()]
+    if not starts or not chars:
+        return None
+    found = set()
+    for m in re.finditer(r"\s*".join(map(re.escape, chars)), text):
+        found.add(next((p for p, at in reversed(starts) if at <= m.start()), None))
+        if len(found) > 1:
+            return None
+    return found.pop() if len(found) == 1 else None
+
+
+def _line_pages(language, texts, rels, records):
+    """{line number: its page} of the lines (`texts[i]` said in `rels[i]`) from a manga part (`records`: StoreFacts'
+    `pages`), each part's text read once, as written."""
+    out, held = {}, {}
+    if not records:
+        return out
+    from app.path_utils import get_data_path
+    data_dir = None
+    for i, rel in enumerate(rels):
+        key = (rel or "").replace("\\", "/")
+        chapter = records.get(key)
+        if chapter is None:
+            continue
+        if key not in held:
+            data_dir = data_dir or get_data_path(language)
+            try:
+                with open(os.path.join(data_dir, *key.split("/")), encoding="utf-8", newline="") as f:
+                    held[key] = f.read()
+            except (OSError, ValueError):
+                held[key] = None
+        if held[key] is not None:
+            page = line_page(chapter, held[key], texts[i])
+            if page is not None:
+                out[i] = page
+    return out
 
 
 def sentences_of(row, per_word):
@@ -830,6 +875,7 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
     if store is None:
         return None
     try:
+        from app import library_store
         with store._reading():                  # one read: what the page draws is what it is signed with
             feed = store.read_feed()
             items = {row["id"]: {k: row.get(k) for k in _ITEM_FIELDS} for row in feed["items"]}
@@ -859,7 +905,18 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
                 marks = store.watched_marks()
             except Exception:
                 marks = library_store.UNREAD        # drawn, never signed as current (`analyzer.signed_render`)
-        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks)
+            pages = {}
+            try:                                    # M2: each manga part's pages (a seam that fails: no page shown)
+                for rel, raw in store.conn.execute(
+                        f"SELECT i.rel_path, p.pairing FROM pairings p JOIN items i ON i.id = p.item_id WHERE "
+                        f"{library_store._LIVE_ORIGIN} AND lower(p.content_key) LIKE '%.mokuro#%'"):
+                    chapter = (json.loads(raw) if raw else {}).get("chapter")
+                    if rel and isinstance(chapter, dict) and chapter.get("by") == "pages":
+                        pages[rel.replace("\\", "/")] = chapter
+            except Exception as e:
+                pages = {}
+                print(f"Warning: the journey couldn't read the manga parts' pages: {e}")
+        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks, pages)
     except Exception as e:
         print(f"Warning: the journey couldn't read the library store: {e}")
         return None
@@ -1372,6 +1429,11 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         hits = sources.prepare(texts, rels) or [None] * len(texts)
     except Exception:
         hits = [None] * len(texts)              # `times` then asks line by line
+    try:                                        # M2: a manga line's page (a line's 6th place), from the store's records
+        line_pages = _line_pages(language, texts, rels, facts.pages if facts is not None else None)
+    except Exception as e:
+        print(f"Warning: the journey couldn't find the manga lines' pages: {e}")
+        line_pages = {}
 
     meanings = Meanings(language, memo)
     if words:
@@ -1410,7 +1472,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     def numbered(found_lines):
         """The word's lines with their sources numbered in the open chunk's table, and the sources it adds."""
         lines, added = [], {}
-        for text, rel, at, end in found_lines:
+        for text, rel, at, end, page in found_lines:
             src = None
             if rel:
                 src = cur_src.get(rel)
@@ -1421,6 +1483,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             line = [text, src, at, end]
             if silent and (rel.partition(BOOK_PLAY)[0], text) in silent:
                 line.append(1)                  # marked silent (SPEC § 4.5): its ▶ time, if any, stays where it is
+            if page is not None:                # M2: a manga line's page (*p.42*), its 5th place null when not silent
+                line += [None] * (5 - len(line)) + [page]
             while line[-1] is None:
                 line.pop()
             lines.append(line)
@@ -1442,7 +1506,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
                 hit = sources.times(rel, text) if rel else (None, None)
             elif type(hit) is not tuple:
                 hit = hit[1], hit[2]            # [anchor, start, end], as the memo was read
-            found_lines.append((text, rel) + hit)
+            found_lines.append((text, rel) + hit + (line_pages.get(i),))
         marks = marks_of(row, thresholds) | (8 if carded[wid] else 0)
         here = ahead[wid] if ahead is not None else -1
         count = int(_num(row.get("Occurrences (File)"))) if here < 0 else here

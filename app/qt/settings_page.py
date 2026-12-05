@@ -1635,7 +1635,7 @@ class SettingsPage(QWidget):
                 return None
             key = row.keys[0]
             self._overlay[key] = [changes[key], self._landings]          # shown until the merge lands (S1)
-            self.store.set({}, update=update)
+            self.store.set({}, update=update, keys=(key,))               # named: its listeners hear it (WL-4)
             from app.qt import settings_store
             settings_store.kick_on_release(settings, changes, self.store, win=self.shell)   # the cap changed:
             #                                                                     Connect looks again

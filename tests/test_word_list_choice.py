@@ -164,3 +164,19 @@ def test_the_chip_reads_the_level_coverage_or_the_list_by_the_languages_choice()
     assert automation.choice(settings, "zh") == ("coverage", 95)
     assert automation.choice(settings, "ja") == ("freq", None)          # a list chosen, no file: the level
     assert automation.choice({}, "ja") == ("freq", None)
+
+
+# --- the 2.x window (§ 3.7: a settings.json a 3.0 build wrote, opened by the window that has no *Word list* radio) -- #
+@pytest.mark.parametrize("strategy, level_shown", [("list", True), ("freq", True), ("coverage", False)])
+def test_the_2x_strategy_box_shows_the_level_for_a_list_it_has_no_radio_for(strategy, level_shown):
+    """`main.update_strategy_ui`: before WL-4 only "freq" showed the level, so a "list" in the box (a hand edit, or a
+    language's own value read in) showed neither the level nor the coverage target — an empty box."""
+    from unittest.mock import MagicMock
+
+    from app import main
+    window = MagicMock()
+    window.var_strategy.get.return_value = strategy
+    main.MasterDashboardApp.update_strategy_ui(window)
+    assert window.freq_frame.pack.called is level_shown
+    assert window.coverage_frame.pack.called is not level_shown
+    assert window._refresh_band_preview.called is level_shown

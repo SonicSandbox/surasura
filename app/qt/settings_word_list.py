@@ -252,8 +252,9 @@ class WordListRow(QObject):
 
     # --- reading ---------------------------------------------------------------------------------------------- #
     def _wanted(self):
-        """Whether the row shows for the page's language: read only then (a learner choosing Level reads nothing)."""
-        return catalog.chosen(self.page._settings(), self.page.language, self.page._ctx()) == "list"
+        """Whether the row shows for the page's language (*Word list* saved, its file there or gone): read only then
+        (a learner choosing Level reads nothing)."""
+        return catalog.chosen(self.page._settings(), self.page.language) == "list"
 
     def read(self, force=False):
         """The line read on a worker (`read_line`) while the row shows (`force`: whatever the choice); the newest

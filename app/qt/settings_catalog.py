@@ -180,7 +180,8 @@ def _coverage(settings, language, ctx):
 
 
 def _list(settings, language, ctx):
-    return chosen(settings, language, ctx) == "list"
+    # as saved, never the look's: a list chosen whose file is gone keeps its row, which says so (*Choose a list…*)
+    return chosen(settings, language) == "list"
 
 
 # WL-4 (WHITELIST § 3.3, his 2): the rows a choice overrides go quiet — greyed in place, values kept, never written,

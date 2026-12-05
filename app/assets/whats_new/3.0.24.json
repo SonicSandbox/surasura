@@ -1,0 +1,42 @@
+{
+  "version": "3.0.24",
+  "date": "2026-12-04",
+  "items": [
+    {
+      "id": "own-dicts-314",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "The journey's Yours tab shows your dictionaries again after Anki Miner 3.14."
+    },
+    {
+      "id": "book-part-lines",
+      "kind": "fix",
+      "for": [
+        "books",
+        "audiobooks",
+        "miner"
+      ],
+      "text": "A book lined up with its audiobook makes its cards much faster."
+    },
+    {
+      "id": "gen-yield",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "The journey and your level update between two episodes while cards are made."
+    },
+    {
+      "id": "busy-anki",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A busy Anki no longer stops card making with a missing note type."
+    }
+  ]
+}

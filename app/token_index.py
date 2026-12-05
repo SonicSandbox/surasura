@@ -2992,6 +2992,14 @@ class Store:
                     bound.pop(key, None)
         return bound
 
+    def keys_spelled(self, spellings):
+        """{(lemma, reading)} of every word the library meets in one of `spellings` (a token's orth): one statement over
+        the vocabulary (`types`), however many spellings. *Your word list* (WL-2) finds the words a list may reach by
+        it before a Generate's aggregation."""
+        rows = self.conn.execute("SELECT DISTINCT lemma, reading FROM types WHERE orth IN (SELECT value FROM json_each(?))",
+                                 (json.dumps(list(spellings), ensure_ascii=False),)).fetchall()
+        return {(lemma, reading) for lemma, reading in rows}
+
     def unknown_frequencies(self, known_tuples=None, known_lemmas=None, ignore_set=None,
                             skip_singles=False, settings=None):
         """Project the aggregate into the *learnable unknown* distribution (`unknown_distribution`), the set

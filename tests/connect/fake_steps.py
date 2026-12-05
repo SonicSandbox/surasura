@@ -60,6 +60,12 @@ class FakeAnki:
     def words(self):
         return [n["word"] for n in self.notes().values()]
 
+    def remove(self, note_ids):
+        data = self._load()
+        for n in note_ids:
+            data["notes"].pop(str(n), None)
+        self._save(data)
+
 
 class Killed(SystemExit):
     pass
@@ -324,7 +330,7 @@ class FakeSteps:
                 continue
             note = self.anki.add(w["word"], TAG + job["tag"])
             out.append({"word": w["word"], "reading": w["reading"], "outcome": "made", "note_id": note,
-                        "line_start": w["line_start"]})
+                        "line_start": w["line_start"], **self._media_row(w["word"])})
         self._kill("after-mine")
         # names_tag_refused: Anki didn't take the names' tag, so every made note comes back tag_pending
         pending = [o["note_id"] for o in out if o["outcome"] == "made"] if self.plan.get("names_tag_refused") else []
@@ -364,6 +370,35 @@ class FakeSteps:
 
     def name_media(self, lang, job, picked, lines):
         self.log.append(("name_media", job["item_id"], len(lines)))
+
+    # --- MEDIA-EXPECTED: `media_missing` {word: [[kinds] a send…]} (Anki Miner's row, a send after the list: none;
+    # no key at all: an Anki Miner older than it) · `media_unsure` (Anki didn't store some files) · `expected_media`
+    # [kinds] (the job's mapped fields; none by default) · `carried` {word: [kinds]} (the note's
+    # fields as `notesInfo` reads them; every expected kind by default) · `drop_wait` (a reason: Anki can't delete now)
+    def _media_row(self, word):
+        out = {"media_unsure": bool(self.plan.get("media_unsure"))}
+        sends = (self.plan.get("media_missing") or {}).get(word)
+        if "media_missing" in self.plan:
+            sent = self.__dict__.setdefault("_sent", {})
+            sent[word] = sent.get(word, 0) + 1
+            out["media_missing"] = list(sends[sent[word] - 1]) if sends and sent[word] <= len(sends) else []
+        return out
+
+    def media_fields(self, lang, job, picked):
+        from app.connect.anki_miner import is_audio     # (an audio episode's picture is its cover: as the real one)
+        return {kind: kind.title() for kind in self.plan.get("expected_media") or ()
+                if not (kind == "picture" and is_audio(picked.get("video")))}
+
+    def note_media(self, lang, job, picked, ids):
+        self.log.append(("note_media", list(ids)))
+        carried, notes = self.plan.get("carried") or {}, self.anki.notes()
+        return {n: set(carried.get(notes[n]["word"], self.media_fields(lang, job, picked))) for n in ids if n in notes}
+
+    def drop_notes(self, lang, ids):
+        self.log.append(("drop_notes", list(ids)))
+        if self.plan.get("drop_wait"):
+            raise runner.Wait(self.plan["drop_wait"], resume="mining")
+        self.anki.remove(ids)
 
     def order(self, lang, job):
         self.log.append(("order", job["item_id"] if job is not None else None))   # None: F11's follow-up

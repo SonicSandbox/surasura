@@ -290,3 +290,106 @@ def test_the_other_language_never_gets_the_marks(main, monkeypatch):
     assert word_marks.learning("ja") == {"灯台", "看板"} and word_marks.learning("zh") == set()
     assert w.cleared == {} and w.pending == {} and not w.undo_button.isVisible()
     assert all(source == "known" for _word, source in _shown(w))
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_press_while_the_read_after_an_add_is_on_its_way_keeps_the_added_word(main, monkeypatch, language):
+    """✓ pressed while the read after an *Add* is on its way: that read still lands — the added word shows at once,
+    not at some later read — and the pressed row keeps its ○ (the read answers the file as it was before the press).
+    A pre-existing slip the KNOWN-UNMARK review found: the press used to drop that read."""
+    from app.services import word_lists
+    words = _known_file(language, 5)
+    added = "行灯" if language == "ja" else "灯塔"
+    w = _open_in(main, language)
+    gate, real, reads = threading.Event(), word_lists.read, []
+
+    def held(kind, lang):
+        listing = real(kind, lang)                         # (the file as it is now: the added word, no mark yet)
+        reads.append(True)
+        gate.wait(10)
+        return listing
+    monkeypatch.setattr(word_lists, "read", held)
+    w.add_field.setText(added)
+    w.add_typed()
+    assert wait_until(lambda: reads)                       # the read after the Add has read the file, held
+    _click_mark(w, words[2])
+    assert dict(_shown(w))[words[2]] == "learning"
+    assert wait_until(lambda: not w.busy() and words[2] in w.cleared)
+    gate.set()
+    assert wait_until(lambda: added in dict(_shown(w)), 2)
+    wait_until(lambda: False, 0.3)                         # (every answer delivered)
+    assert dict(_shown(w))[words[2]] == "learning" and dict(_shown(w))[added] == "known"
+    assert words[2] in word_marks.learning(language)
+    assert w.batch is None and not w.undo_button.isVisible()       # (one word's write: its ○ is its Undo)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_marks_pressed_while_a_write_runs_still_land_when_the_window_closes(main, monkeypatch, language):
+    """✓ on one word (its write held), ✓ on two more (waiting for it), then the window closed before the first write
+    answered: the waiting marks are written all the same — every press the learner saw turn lands — and the bar says
+    what was done."""
+    words = _known_file(language, 6)
+    w = _open_in(main, language)
+    gate, calls = _gated(main, monkeypatch)
+    _click_mark(w, words[0])
+    assert wait_until(lambda: calls)
+    _click_mark(w, words[2])
+    _click_mark(w, words[4])
+    w.close()
+    gate.set()
+    assert wait_until(lambda: word_marks.learning(language) == {words[0], words[2], words[4]}, 10)
+    assert [sorted(call[1]) for call in calls] == [[(words[0], "learning")],
+                                                    sorted([(words[2], "learning"), (words[4], "learning")])]
+    assert wait_until(lambda: main.bar_line.full() == "2 words: still learning", 5)
+
+
+def test_a_search_that_hides_the_picked_rows_hides_their_action(main):
+    """Rows picked, then a search that shows none of them: the picks are gone with the rows (Qt drops them on the
+    list's reset), so their action goes too — never a stale *Still learning · 2* that does nothing."""
+    _write("ja", JA)
+    w = _open_in(main, "ja")
+    w.list.setFocus()
+    w.list.setCurrentIndex(w.shown.index(_row(w, "看板"), 0))
+    picked = w.list.selectionModel()
+    picked.select(w.shown.index(_row(w, "提灯"), 0), picked.SelectionFlag.Select)
+    assert w.picked_button.text() == "Still learning · 2" and not w.picked_button.isHidden()
+    w.search.setText("とうだい")                                            # 灯台 alone
+    assert [word for word, _source in _shown(w)] == ["灯台"]
+    assert w.picked_button.isHidden()
+
+
+def test_delete_turns_the_current_row_when_one_other_row_is_picked(main, monkeypatch):
+    """Delete acts on the current row (the one the keyboard is on) unless more than one row is picked: one picked row
+    that is not the current one stays as it is."""
+    _write("ja", JA)
+    w = _open_in(main, "ja")
+    w.list.setFocus()
+    picked = w.list.selectionModel()
+    picked.select(w.shown.index(_row(w, "提灯"), 0), picked.SelectionFlag.ClearAndSelect)
+    picked.setCurrentIndex(w.shown.index(_row(w, "看板"), 0), picked.SelectionFlag.NoUpdate)
+    QTest.keyClick(w.list, Qt.Key.Key_Delete)
+    assert dict(_shown(w))["看板"] == "learning" and dict(_shown(w))["提灯"] == "known"
+    assert wait_until(lambda: not w.busy() and not w.pending and w.sent is None)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_mark_waiting_for_an_add_still_lands_when_the_window_closes(main, monkeypatch, language):
+    """✓ pressed while *Add* writes (the mark waits for it), then the window closed before the Add answered: the Add
+    lands, then the mark — never dropped with the window."""
+    from app.services import word_lists
+    words = _known_file(language, 5)
+    w = _open_in(main, language)
+    gate, real_add, order = threading.Event(), word_lists.add, []
+
+    def slow_add(*a):
+        order.append("add")
+        gate.wait(10)
+        return real_add(*a)
+    monkeypatch.setattr(word_lists, "add", slow_add)
+    w.add_field.setText("行灯" if language == "ja" else "灯塔")
+    w.add_typed()
+    assert wait_until(lambda: order == ["add"])
+    _click_mark(w, words[1])
+    w.close()
+    gate.set()
+    assert wait_until(lambda: word_marks.learning(language) == {words[1]}, 10)

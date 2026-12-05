@@ -260,6 +260,8 @@ class WordListsWindow(SecondaryWindow):
         self.writes = 0                                   # the mark writes made (a burst of presses: at most two)
         self._listing = 0                                 # a list write (Add, ✕) under way: marks wait for it
         self._places = ({}, None)                         # {word: its place in `entries`}, for the entries it was made of
+        self._turned = {}                                 # Known: {word: its row's mark} turned since the newest read
+        #                                                   that left with no mark write out (`_still_wanted`)
         pasting = self._pasting = [None]                  # the paste whose child is running (`word_lists.Paste`)
         self.destroyed.connect(lambda *_a: pasting[0] is not None and pasting[0].cancel())   # gone with its main window
 
@@ -376,6 +378,8 @@ class WordListsWindow(SecondaryWindow):
     # --- reading ---------------------------------------------------------------------------------------------- #
     def read(self, then_say=None):
         self._asked += 1
+        if self.sent is None and not self.pending:
+            self._turned = {}                             # (every mark written before this read: the file has them)
         asked, kind, language = self._asked, self.kind, self.language
         if self.entries is None:
             self.say(s.WORD_LISTS_READING)
@@ -403,10 +407,10 @@ class WordListsWindow(SecondaryWindow):
         self._picked_changed()
 
     def _still_wanted(self, entries):
-        """A Known read that answers while marks wait to be written (or are being written): those rows as pressed,
-        not as the file still says (one pass, only then)."""
-        wanted = {word: after for word, (after, _row) in (self.sent or {}).items()}
-        wanted.update((word, after) for word, (after, _row) in self.pending.items())
+        """A Known read that answers the file as it was before rows were turned (pressed, put back, waiting or written
+        meanwhile): those rows as the window shows them, never dropped — the read after an *Add* keeps its words (one
+        pass, only then)."""
+        wanted = self._turned
         if not wanted or self.kind != word_lists.KNOWN:
             return entries
         return [(e[0], wanted[e[0]]) + tuple(e[2:]) if e[0] in wanted and e[1] in s.WORD_LISTS_KNOWN_MARK else e
@@ -447,6 +451,7 @@ class WordListsWindow(SecondaryWindow):
         if row is not None:
             self.list.setCurrentIndex(self.shown.mapFromSource(self.model.index(row, 0)))
         self._count()
+        self._picked_changed()                            # (the picks go with the reset, never a signal: their action)
 
     def show_kind(self, kind):
         """The words you know (`known`) or the Ignore list (`ignore`), read on a worker."""
@@ -471,7 +476,8 @@ class WordListsWindow(SecondaryWindow):
     def language_changed(self, language):
         self._drop_question()
         self._stop_paste()
-        self.cleared, self.pending, self.batch = {}, {}, None   # (the switch waits for every write: none waits now)
+        self.cleared, self.pending, self.batch, self._turned = {}, {}, None, {}   # (the switch waits for every
+        #                                                                           write: none waits now)
         self.entries = None
         self.model.fill([], [])
         self._picked_changed()
@@ -574,8 +580,7 @@ class WordListsWindow(SecondaryWindow):
             rows[at] = (word, after) + tuple(entry[2:])
         if not rows:
             return
-        self._set_rows(rows)
-        self._asked += 1                                  # (a read on its way answers what was before: dropped)
+        self._set_rows(rows)                              # (a read on its way keeps them: `_still_wanted`)
         self._send()
         self._picked_changed()
 
@@ -590,6 +595,12 @@ class WordListsWindow(SecondaryWindow):
         marks = [(word, "learning" if after == "learning" else self.cleared.get(word, "known") if word in self.cleared
                   else "known") for word, (after, _written) in sent.items()]
         language = self.language
+        if self.gone:                                     # closed while they waited: written all the same, the bar says
+            shell = self.shell                            # what was done (nothing left to paint)
+            bridge.run_in_worker(services.mark_words, language, marks,
+                                 then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent)),
+                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent)))
+            return
         self.sent = sent
         self.writes += 1
         self.begin_write()
@@ -603,15 +614,12 @@ class WordListsWindow(SecondaryWindow):
     def _marked(self, language, sent, result):
         """A write of marks answered: each row kept (a word made Still learning keeps its mark before, for its ○) or
         put back with why; the marks pressed meanwhile go now; a write of many words holds its *Undo*."""
-        if isinstance(result, (str, Exception)):          # (a break with no words still says what broke)
-            error = str(result) or type(result).__name__
-        else:
-            error = result.error
-        done = {} if error else {d[0]: d for d in result.done}
+        error, done = _answer(result)
         self.sent = None
-        line = _marked_line(error, sent, done)
+        line = _marked_line(error, done, sent)
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             say_in_bar(self.shell, line)
+            self._send()                                  # (and the marks pressed meanwhile still go)
             return
         mine = language == self.language
         rows = {}
@@ -688,6 +696,7 @@ class WordListsWindow(SecondaryWindow):
         """{at: entry}: those entries changed, their rows alone painted again (S19)."""
         for at, entry in rows.items():
             self.entries[at] = entry
+            self._turned[entry[0]] = entry[1]
         self.model.set_entries(rows)
 
     def add_typed(self):
@@ -745,6 +754,7 @@ class WordListsWindow(SecondaryWindow):
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             if line:
                 say_in_bar(self.shell, line)
+            self._send()                                  # (and the marks pressed meanwhile still go)
             return
         self._send()                                      # marks pressed meanwhile (before this ends: a language
         self.end_write(line)                              # switch waits for them too)
@@ -903,7 +913,17 @@ def _date(ms):
     return f"{day.tm_mday} {time.strftime('%b %Y', day)}"
 
 
-def _marked_line(error, sent, done):
+def _answer(result):
+    """A write of marks' answer (`mark_words`' result, or what broke) -> (why it was refused, else "";
+    {word: (word, its mark before, after)} for the words it changed)."""
+    if isinstance(result, (str, Exception)):              # (a break with no words still says what broke)
+        error = str(result) or type(result).__name__
+    else:
+        error = result.error
+    return error, ({} if error else {d[0]: d for d in result.done})
+
+
+def _marked_line(error, done, sent):
     """The status line for a write of marks: why it was refused; a word's own line; or how many words each way."""
     if error:
         return s.WORD_LISTS_WRITE_FAILED.format(why=error)

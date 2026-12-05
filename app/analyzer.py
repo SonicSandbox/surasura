@@ -266,7 +266,12 @@ ENSURE_AUDIO_EXAMPLE = False
 #     from the reference data build, which also brings 歩きつかれる as 歩き疲れる's spelling); the set phrases whose verb
 #     that reads after を keyed so (手を休める: app/phrase_data.py); kanji 一 + 杯 is one word 一杯, as kana いっぱい is
 #     (§ Kanji 一杯: お腹一杯, 一杯飲む). SCHEMA_VERSION 35. 3.0.23.
-ENGINE_REVISION = 58
+# 59: real sentences in a transcript whose captions carry no punctuation (§ a transcript's sentences, SENTENCES-1):
+#     a stretch past 100 characters with no 。！？ is cut — Japanese auto captions by grammar and the caption joins,
+#     any other kind at each caption join (a comma or an arrow runs on); before, such a video read as one sentence
+#     (no examples, no i+1). And two speakers in one cue — every line opening with a dash — are two sentences
+#     (close_caption; the cue reader closes them the same way). SCHEMA_VERSION 36. 3.0.25.
+ENGINE_REVISION = 59
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -3886,6 +3891,42 @@ def close_cue(block_text):
     return block_text
 
 
+# Two speakers in one cue (SENTENCES-1, ENGINE 59; Sonic 2026-12-04): a streaming subtitle writes two people's lines
+# in one cue, each line opening with a dialogue dash (-, ‐, －; never ― or —, the marks a line runs on with) — 2.1 % of
+# one show's cues, none in the library's others. Read as one cue, the two lines were one sentence. When EVERY line of a
+# cue (an .srt cue, an .ass event's \N lines) opens with a dash, each line is closed as a cue of its own: a new speaker
+# starts a new sentence (one opening with a dash alone, or after a line without one, is read as before). The cue
+# reader (app/cues.py) keeps the cue whole — Anki Miner's line — and closes its text the same way.
+_SPEAKER_DASHES = '-‐－'
+
+
+def speaker_lines(lines):
+    """Whether a cue's raw `lines` (its markup still on) are two speakers' or more: two or more lines, each opening
+    with a dialogue dash (§ above)."""
+    opened = [_SUBRIP_TAG_RE.sub('', _ASS_BLOCK_RE.sub('', line)).lstrip() for line in lines]
+    opened = [line for line in opened if line]
+    return len(opened) >= 2 and all(line[0] in _SPEAKER_DASHES for line in opened)
+
+
+def close_caption(members, language='ja'):
+    """One caption's text, closed for concatenation with the next: `members`, its cues in order — (text, lines) each:
+    the cue's text as speech, and its speakers' lines (cleaned) when they are two speakers' (speaker_lines), else
+    None. Without speakers: the texts joined as one cue's lines (_join_lines), then close_cue. With: each speaker's
+    line closed as a cue of its own (close_cue), one that runs on (a comma, an arrow) ended by a line break — the
+    caption's last line runs on into the next caption as a cue does."""
+    if not any(lines for _text, lines in members):
+        return close_cue(_join_lines([text for text, _lines in members], language))
+    said = [line for text, lines in members for line in (lines or (text,))]
+    out = []
+    for line in said[:-1]:
+        closed = close_cue(line)
+        if closed and line.rstrip()[-1:] in _CUE_COMMAS + _CUE_CONTINUATIONS:
+            closed += '\n'
+        out.append(closed)
+    out.append(close_cue(said[-1]))
+    return ''.join(out)
+
+
 # A caption's lines are read as CSS Text 3 reads a line break in running text (its segment break rules): nothing
 # between two East Asian wide characters (width F, W or H, and not Hangul) — 我觉得 / 他不会来 is 我觉得他不会来, not
 # 我觉得 他不会来 — and a space elsewhere (我买了 / T恤). Japanese keeps the space: the tagger reads it as the word
@@ -3928,23 +3969,24 @@ def _captions(events, language='ja', marks=None):
     speaker label).
 
     An event may carry a fourth field, whether its style is a song style (parse_ass): `marks`, a list, then receives
-    one per caption yielded — True when every event of that caption is in a song style."""
-    screen, shown = {}, None                        # colour -> the texts in it, of the events on screen together
+    one per caption yielded — True when every event of that caption is in a song style. And a fifth, its speakers'
+    lines when they are two speakers' (speaker_lines), else None: the caption is closed by close_caption."""
+    screen, shown = {}, None                        # colour -> (text, speakers' lines) of the events on screen together
     sung = {}                                       # colour -> whether every event in it is in a song style
-    for timing, colour, text, *song in events:
+    for timing, colour, text, *more in events:
         if screen and timing != shown:
-            for key, texts in screen.items():
+            for key, members in screen.items():
                 if marks is not None:
                     marks.append(sung[key])
-                yield close_cue(_join_lines(texts, language))
+                yield close_caption(members, language)
             screen, sung = {}, {}
-        screen.setdefault(colour, []).append(text)
-        sung[colour] = sung.get(colour, True) and bool(song and song[0])
+        screen.setdefault(colour, []).append((text, more[1] if len(more) > 1 else None))
+        sung[colour] = sung.get(colour, True) and bool(more and more[0])
         shown = timing
-    for key, texts in screen.items():
+    for key, members in screen.items():
         if marks is not None:
             marks.append(sung[key])
-        yield close_cue(_join_lines(texts, language))
+        yield close_caption(members, language)
 
 
 # A line shown again is one line (ENGINE_REVISION 40, SPEC card-lines rule 5): streaming subtitles show a line through
@@ -4114,11 +4156,18 @@ def ass_dialogue_text(text, language='ja'):
     """One ASS / SSA Dialogue event's Text as speech, or '' — read like an .srt cue: its lines (split at the
     \\N / \\n line breaks) each kept only when they hold the language's script and cleaned, then joined
     as extract_text joins a cue's lines (_join_lines). A sung event (karaoke timing) is no speech."""
+    return _join_lines(ass_dialogue_lines(text, language)[0], language)
+
+
+def ass_dialogue_lines(text, language='ja'):
+    """(lines, speakers): one ASS / SSA Dialogue event's lines as speech — ass_dialogue_text's before they are joined
+    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None."""
     if _ASS_KARAOKE_RE.search(text):
-        return ""
+        return [], None
     lines = _ASS_BREAK_RE.split(_ass_event_text(text))
     kept = [clean_subtitle_text(line, language) for line in lines if has_target_language(line, language)]
-    return _join_lines([line for line in kept if line], language)
+    kept = [line for line in kept if line]
+    return kept, (kept if len(kept) >= 2 and speaker_lines(lines) else None)
 
 
 # The colour a Japanese TV caption tells its speaker by (_captions): an ASS event's text is drawn in its style's
@@ -4198,14 +4247,15 @@ def parse_ass(file_path, language='ja', facts=None):
                 # Split by comma but only up to text_index
                 comma_parts = line.split(',', text_index)
                 if len(comma_parts) > text_index:
-                    cleaned = ass_dialogue_text(comma_parts[text_index], language)
+                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language)
+                    cleaned = _join_lines(kept, language)
                     if cleaned:
                         colour = _ass_colour(comma_parts[text_index], colours.get(comma_parts[style_index].strip(), ''),
                                              colours)
                         song = song_lines.song_style(comma_parts[style_index].strip())
                         sung = sung or song
                         events.append(((comma_parts[start_index].strip(), comma_parts[end_index].strip()),
-                                       colour, cleaned, song))
+                                       colour, cleaned, song, speakers))
         elif line.startswith('Format:'):          # [V4+ Styles] / [V4 Styles]
             fields = [f.strip() for f in line[7:].split(',')]
             if 'PrimaryColour' in fields:
@@ -4218,7 +4268,7 @@ def parse_ass(file_path, language='ja', facts=None):
     # A line shown again — drawn twice, or written again through another line — is read once (shown_again)
     again = shown_again([(start, end, text) if start is not None and end is not None else None
                          for start, end, text in ((ass_ms(timing[0]), ass_ms(timing[1]), text)
-                                                  for timing, _colour, text, _song in events)])
+                                                  for timing, _colour, text, *_more in events)])
     events = [event for event, first in zip(events, again) if first is None]
     if not sung or facts is None:
         return " ".join(caption for caption in _captions(events, language) if caption)
@@ -4343,6 +4393,103 @@ def caption_kind(text):
         return None
     kind = _CAPTION_KIND_RE.search(text.split("\n", 3)[2].strip())
     return kind.group(1) if kind else None
+
+
+# --- a transcript's sentences where its captions carry no punctuation (SENTENCES-1, ENGINE 59 / SCHEMA 36) --------- #
+# The downloader joins a YouTube video's captions with spaces (one line), and a space ends no sentence: a video whose
+# captions have no 。！？ — Japanese auto captions uploaded before 2025 (YouTube punctuates the ones since), Chinese
+# creators' own captions (YouTube offers no Chinese auto captions) — read as ONE sentence of thousands of words: no
+# example sentence (over 150 characters), no i+1. So, in a downloaded transcript (its header names its captions'
+# kind), a stretch of a line with no terminator (。｡！？!?) longer than TRANSCRIPT_GATE characters, spaces
+# aside, is cut where its sentences end — each end a line break, which every reader takes as one (the sentence stays
+# a verbatim piece of the file; a space at the end becomes the break). Measured on public captions cut by hand
+# (SENTENCES-YT; Sonic's ruling 2026-12-04):
+#   Japanese auto captions ("native auto") — by grammar: after a polite ます / です in either form the tagger gives (it
+#     reads ます before a noun as attributive: 思っています｜自然な日本語), a sentence-final particle, or a final form
+#     (終止形) of a verb, adjective or auxiliary — when the next word may open a sentence (no particle, auxiliary,
+#     suffix or mark; です / だ + から, が, けど … may: ですから opens one); at a caption join (a space) also after an
+#     attributive form (連体形), and before an interjection (はい, うん, ええ, あ …).
+#   any other kind (manual, auto-translated) and Chinese — at every caption join, as a subtitle's cue is closed
+#     (close_cue): a caption ending in a comma or an arrow runs on.
+# Below the gate a stretch is read as before: a punctuated transcript keeps its sentences.
+TRANSCRIPT_GATE = 100
+_TERMINATOR_RE = re.compile("[%s]" % re.escape("。｡！？!?"))
+_NO_OPENER = frozenset(("助詞", "助動詞", "接尾辞", "補助記号"))
+_FINAL_POS = frozenset(("助動詞", "動詞", "形容詞"))
+_CONJ_OPENERS = frozenset(("から", "が", "けど", "けれど", "けれども", "し", "ので", "のに"))
+_INTERJECTIONS = frozenset(("はい", "うん", "ええ", "いや", "あ", "え", "ああ", "おお", "うわ", "わ", "へえ", "あれ", "さあ",
+                            "ほら", "まあ", "ま"))
+_TRANSCRIPT_TAGGER = []         # the Tagger the grammar ends read with, made at the first auto-captioned stretch
+
+
+def transcript_sentences(text, kind, language='ja'):
+    """`text`, a downloaded transcript's body (its header gone: strip_text_conventions), with a line break where a
+    sentence ends inside each stretch the gate opens (§ above). `kind`: the captions' kind its header names
+    (caption_kind) — None: not a transcript, the text as given."""
+    if not kind or not text:
+        return text
+    grammar = language == 'ja' and kind == 'native auto'
+    out = []
+    for line in text.split('\n'):
+        if len(line) <= TRANSCRIPT_GATE:            # no stretch of it can pass the gate
+            out.append(line)
+            continue
+        pieces, start = [], 0
+        for stretch_end in [m.end() for m in _TERMINATOR_RE.finditer(line)] + [len(line)]:
+            stretch = line[start:stretch_end]
+            if len(stretch) - stretch.count(' ') > TRANSCRIPT_GATE:
+                stretch = _cut_stretch(stretch, _grammar_ends(stretch) if grammar else _caption_ends(stretch))
+            pieces.append(stretch)
+            start = stretch_end
+        out.append(''.join(pieces))
+    return '\n'.join(out)
+
+
+def _cut_stretch(stretch, ends):
+    """`stretch` with a line break at each of `ends` (offsets): a space there becomes the break."""
+    pieces, last = [], 0
+    for end in sorted(ends):
+        if end <= last or end >= len(stretch):
+            continue
+        pieces.append(stretch[last:end].rstrip(' '))
+        last = end + 1 if stretch[end] == ' ' else end
+    pieces.append(stretch[last:])
+    return '\n'.join(pieces)
+
+
+def _caption_ends(stretch):
+    """Where each caption join (a space) closes the sentence: the space's offset, unless what it follows runs on."""
+    return [i for i, ch in enumerate(stretch)
+            if ch == ' ' and i and stretch[i - 1] not in _CUE_COMMAS and stretch[i - 1] not in _CUE_CONTINUATIONS
+            and not stretch[i - 1].isspace()]
+
+
+def _grammar_ends(stretch):
+    """Where a Japanese sentence ends by its grammar (§ above): the offset after each such word."""
+    if not _TRANSCRIPT_TAGGER:
+        _TRANSCRIPT_TAGGER.append(Tagger())
+    nodes, pos = [], 0
+    for node in _TRANSCRIPT_TAGGER[0](stretch):
+        at = stretch.find(node.surface, pos)
+        if at < 0:
+            continue
+        pos = at + len(node.surface)
+        nodes.append((at, pos, node.feature))
+    ends = []
+    for k in range(len(nodes) - 1):
+        _a, b, f = nodes[k]
+        f2 = nodes[k + 1][2]
+        if f2.pos1 in _NO_OPENER and not (f2.lemma in ("です", "だ") and k + 2 < len(nodes)
+                                           and nodes[k + 2][2].lemma in _CONJ_OPENERS):
+            continue
+        form = f.cForm or ""
+        if (f.pos1 == "助動詞" and f.lemma in ("ます", "です") and form.startswith(("終止形", "連体形"))
+                or f.pos1 == "助詞" and f.pos2 == "終助詞"
+                or f.pos1 in _FINAL_POS and form.startswith("終止形")
+                or nodes[k + 1][0] > b and (f.pos1 in _FINAL_POS and form.startswith("連体形")
+                                            or f2.pos1 == "感動詞" or f2.lemma in _INTERJECTIONS)):
+            ends.append(b)
+    return ends
 
 
 # --- a file's own length (HOURS-REAL): what the level's "about every N hours" adds up ------------------------------ #
@@ -4550,9 +4697,13 @@ def extract_text(file_path, language='ja', facts=None):
                         filtered_lines.append(cleaned)
 
                 if filtered_lines:
-                    said.append((sub.start.ordinal, sub.end.ordinal, _join_lines(filtered_lines, language)))
+                    # two speakers' lines (each opening with a dash) are closed one by one (close_caption)
+                    speakers = filtered_lines if len(filtered_lines) >= 2 and speaker_lines(lines) else None
+                    said.append((sub.start.ordinal, sub.end.ordinal, _join_lines(filtered_lines, language),
+                                 speakers))
             # A line shown again (the same text, touching times) is read once (shown_again)
-            parts = [close_cue(line[2]) for line, first in zip(said, shown_again(said)) if first is None]
+            parts = [close_caption([(line[2], line[3])], language)
+                     for line, first in zip(said, shown_again([line[:3] for line in said])) if first is None]
             text = "".join(part for part in parts if part)
         except Exception as e:
             print(f"Error reading SRT {file_path}: {e}")
@@ -4563,10 +4714,12 @@ def extract_text(file_path, language='ja', facts=None):
         text = raw = read_text(file_path, language)
 
     if ext not in SUBTITLE_EXTENSIONS:
+        kind = caption_kind(text)
         if facts is not None:
-            facts["captions"] = caption_kind(text)
+            facts["captions"] = kind
             facts["spoken"], facts["seconds"] = _transcript_length(file_path, text)
-        text = strip_text_conventions(text, language, ext)
+        # a transcript's stretches with no punctuation cut into their sentences (transcript_sentences)
+        text = transcript_sentences(strip_text_conventions(text, language, ext), kind, language)
     elif facts is not None:
         facts["spoken"] = True
         if ext == '.srt':

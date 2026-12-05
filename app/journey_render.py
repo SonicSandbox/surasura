@@ -1145,39 +1145,43 @@ def _plan_words(plan, word_id, n):
         return None
 
 
-def _ready(plan, names, eps, carded, kw, by_name):
+def _ready(plan, names, eps, kw, by_name):
     """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
-    there, and every listed word in it on a card, wherever it was first met — the plan's per-file counts hold each
-    file's uses of every listed row (the words not known or ignored at its run), so an episode whose own new words are
-    all done but which still holds an earlier episode's word not done is never ready. `carded` one byte a page word
-    (1: on a card, `in_anki`), `kw` `_plan_words`', `names` / `by_name` as `_ahead`'s. An episode with one of its own
-    new words not on a card is never read; no plan, or no line for an episode: not ready (today's look)."""
+    there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
+    — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
+    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
+    but never studied counts against it. The counts table holds each file's uses of the listed rows only, so an episode
+    is learned when its line there holds no key — an earlier episode's word as much as its own. The plan's own tables
+    (an older run's, every key, learned or not) are asked for the page words' keys instead, and with none of those (the
+    list unread, or no page word in the plan) nothing is told ready. An episode with a new word of its own is never
+    read; no plan, or no line for an episode: not ready (today's look). `kw` `_plan_words`', `names` / `by_name` as
+    `_ahead`'s."""
     if plan is None or kw is None:
         return []
     try:
-        if not carded and len(plan.keys):       # the plan lists words the page has none of (its list unread): none told
-            return []
-        undone = {k for k, done in zip(kw, carded) if k >= 0 and not done}     # the listed keys not on a card
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
+        undone = None
+        if keys_of is None:
+            undone = {k for k in kw if k >= 0}  # the page words' keys: the listed ones, none learned yet
+            if not undone:
+                return []
         out = []
         for e, ep in enumerate(eps):
             name = names[e]
             if name is None or ep[10] & 3:                      # a set-aside namesake · watched · missing
                 continue
-            a, n = ep[8], ep[7]
-            if n and carded.find(0, a, a + n) >= 0:             # one of its own new words not on a card
+            if ep[7]:                                           # a new word of its own, not learned yet
                 continue
             f = by_name.get(name)
             if f is None:
                 continue
-            if undone:                          # a set's isdisjoint walks the line's keys in C
-                if keys_of is not None:
-                    if not undone.isdisjoint(keys_of(f)):
-                        continue
-                else:
-                    line = plan.per_file[f]
-                    if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
-                        continue
+            if keys_of is not None:
+                if len(keys_of(f)):                             # a listed word in it, wherever first met
+                    continue
+            else:                               # a set's isdisjoint walks the line's keys in C
+                line = plan.per_file[f]
+                if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
+                    continue
             out.append(e)
         return out
     except Exception:
@@ -1345,7 +1349,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     carded = bytearray(len(words))
     if keys:
         carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
-    for e in _ready(plan, names, eps, carded, kw, plan_files) if plan_files is not None else ():
+    for e in _ready(plan, names, eps, kw, plan_files) if plan_files is not None else ():
         eps[e][10] |= 8
     del names
     del plan_files

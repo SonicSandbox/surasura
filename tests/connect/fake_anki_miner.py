@@ -13,6 +13,9 @@ What it does is read from the plan file named by FAKE_ANKI_MINER_PLAN (JSON; eve
      "mine": "ok" | "busy" | "anki-closed" | "crash" | "hang" | "no-stdout" | "refuse-sentence-keys"
              | "mining-failed" | "garbage" | "video-unreadable" | "crash-after-result" | "internal-after-result",
      "statuses": {"<word>": "<status>"},                   # each named word's status (default created)
+     "media_missing": {"<word>": ["audio", "picture"]},     # 3.14: the cuts its card came without (default none)
+     "media_store_failures": 0,                            # 3.14: files Anki didn't store in the run
+     "no_media_keys": false,                               # an Anki Miner before 3.14: neither key written
      "shift": {"<word>": 1.5},                             # seconds added to a word's returned line_start
      "fail_after": 2,                                      # mining-failed: rows past this many are uncertain
      "forms": {"<word>": "<mined_form>"},                  # a word Anki Miner placed by another form
@@ -358,7 +361,8 @@ def _mine(argv, plan):
                 start += plan.get("shift", {}).get(request["word"], 0.0)
             form = plan.get("forms", {}).get(request["word"], request["word"])   # placed by its dictionary form
             row = {"word": request["word"], "mined_form": form if status != "not_found" else None,
-                   "status": status, "note_id": note if status == "created" else None, "media_missing": [],
+                   "status": status, "note_id": note if status == "created" else None,
+                   "media_missing": list((plan.get("media_missing") or {}).get(request["word"], ())),
                    "line_start": start if status != "not_found" else None, "sentence": None, "start": start,
                    "end": None, "filter": plan.get("filter", {}).get(request["word"]) if status == "not_found" else None}
             if episode["run_id"] in readings:
@@ -384,7 +388,11 @@ def _mine(argv, plan):
         result = {"schema": 1, "run_id": episode["run_id"], "outcome": "failed" if failed else "success",
                   "anki_write_state": "partial" if failed else "complete", "failure_is_transient": False,
                   "error": "MINING_FAILED" if failed else None, "message": "addNotes failed" if failed else None,
-                  "media_store_failures": 0, "words": rows}
+                  "media_store_failures": plan.get("media_store_failures", 0), "words": rows}
+        if plan.get("no_media_keys"):     # an Anki Miner before 3.14: neither key
+            result.pop("media_store_failures")
+            for row in rows:
+                row.pop("media_missing")
         if "dry-run" in plan.get("features", []):
             result["dry_run"] = dry
         numbers = [int(p[7:-5]) for p in os.listdir(folder) if p.startswith("result-") and p.endswith(".json")]

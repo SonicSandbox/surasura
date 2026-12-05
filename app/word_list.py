@@ -40,6 +40,7 @@ MAX_BYTES = 50 * 1024 * 1024                  # a list bigger than this is refus
 LIBRARY_MAP = os.path.join("results", "library_frequency.json")
 
 _WORD_RE = re.compile(f"[{HAN}{KANA}]")       # a CSV's first row with none of these is its header
+_KANA_ONLY_RE = anki_match._KANA_ONLY_RE      # the card ladder's kana-only test (its fold's)
 
 # The four cells of the coverage line, each a tuple of entries (sorted); `inside` holds (entry, a longer word).
 Coverage = namedtuple("Coverage", "learn known inside missing")
@@ -147,6 +148,35 @@ def match(entries, names, language, aliases=None):
         if name:
             found.update(names[name])
     return frozenset(found)
+
+
+def run_names(spellings, language):
+    """A run's own {name: keys} (Generate, WL-2) — the library map's names by its own walk
+    (`anki_match._library_names`), so a Generate matches exactly as `keys` will read its map. `spellings`:
+    {(lemma, reading): the spelling the content uses (`plan_rules.display_orth`)}. Pure."""
+    words = {f"{lemma}|{reading}": [0, 0, 0, 0, 0, 0, spelling] for (lemma, reading), spelling in spellings.items()}
+    names = {}
+    anki_match._library_names(words, language, names)
+    return names
+
+
+def reach(entries, language, aliases=None):
+    """Every name `entries` can reach by the card ladder (`anki_match.lookup`): each entry, the word a hiragana entry is
+    typed for (`aliases`), and for Japanese a kana-only one folded to hiragana — a set. A word none of whose names
+    `may_match` it is never matched; one that does may be (`match` decides). Pure."""
+    found = set(entries)
+    found.update((aliases or {}).values())
+    if language == "ja":
+        found.update([anki_match.fold_kana(name) for name in found if _KANA_ONLY_RE.match(name)])
+    return found
+
+
+def may_match(name, reached, language):
+    """Can a word named `name` (its lemma, or a spelling it is met in) be reached by a list that reaches `reached`
+    (`reach`)? The card ladder's two folds: a kana-only name is also its hiragana form."""
+    if name in reached:
+        return True
+    return language == "ja" and bool(_KANA_ONLY_RE.match(name)) and anki_match.fold_kana(name) in reached
 
 
 def coverage(entries, names, known, language, aliases=None, ordered=None):

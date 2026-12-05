@@ -61,6 +61,18 @@ def _kept(plan):
                                                                      (strings.IGNORED_BACK, plan.ignored)) if n)
 
 
+def _split(plan):
+    """Migaku's question: how its export splits (Known · still learning or on a card · deleted, each part only when
+    there are any) and, when some words are learning or carded, that only Known words count (MIGAKU-KNOWN)."""
+    split = plan.split
+    if split is None:
+        return ""
+    line = strings.MIGAKU_SPLIT.format(known=split.known) + "".join(
+        part.format(n=n) for part, n in ((strings.MIGAKU_SPLIT_LEARNING, split.learning),
+                                         (strings.MIGAKU_SPLIT_DELETED, split.deleted)) if n)
+    return f"\n{line}." + (f"\n{strings.MIGAKU_KNOWN_ONLY}" if split.learning else "")
+
+
 def _remove(kept):
     """A destroyed Jiten window's fetched cards (`kept[0]`, its folder): removed — the app quitting with the question
     open destroys the window with its main window, with no closeEvent."""
@@ -387,8 +399,8 @@ class MigakuWindow(ToolWindow):
             self.say(strings.MIGAKU_EMPTY)
             return
         saved = plan.saved.strftime(strings.MIGAKU_SAVED) if plan.saved else strings.MIGAKU_SAVED_UNKNOWN
-        body = strings.MIGAKU_ASK_BODY.format(file=os.path.basename(plan.path), time=saved, now=plan.now,
-                                              after=plan.after, kept=_kept(plan))
+        body = strings.MIGAKU_ASK_BODY.format(file=os.path.basename(plan.path), time=saved, split=_split(plan),
+                                              now=plan.now, after=plan.after, kept=_kept(plan))
         self.ask(strings.MIGAKU_ASK_TITLE.format(language=strings.LANGUAGE_NAMES.get(language, language)), body,
                  strings.MIGAKU_ASK_YES, strings.MIGAKU_ASK_YES_TIP,
                  default_no=True, danger=True,

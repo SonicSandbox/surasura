@@ -19,6 +19,7 @@ for every counted file of the test libraries, `record` gives the plan file's own
 **Pure** except `View.build` (the tokenizer, the store, the user's lists) and `View.sentences`: `record` reads only its
 arguments and writes nothing.
 """
+import csv
 import json
 import math
 import os
@@ -344,7 +345,7 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
     prog = [sum(file_counter.values()), baseline, prog_tokens, [x for k, n in prog_given.items() for x in (k, n)],
             prog_credits, met, [[lemma, n] for lemma, n in siblings.items()]]
     return {"main": main, "ph": ph, "sp": sp, "prog": prog, "spc": spc, "uses": uses, "phrases": dict(phrase_uses),
-            "tokens": tokens, "counts": counts, "bound": bound_all, "tally": (tally, taken_names), "names": names,
+            "spelled": spelled, "tokens": tokens, "counts": counts, "bound": bound_all, "tally": (tally, taken_names), "names": names,
             "plan": view.plan.header["run_signature"], "keys": len(view.keys),
             "name": os.path.basename(file_path) if file_path else None, "path": _path_of(file_path, language)}
 
@@ -365,7 +366,7 @@ def _path_of(file_path, language):
 # The gates (E2.2 D7, K6): is an arrival's placement the next Generate's?
 # --------------------------------------------------------------------------------------------------------------- #
 
-GATES = ("band", "floor", "compounds", "names", "phrases", "spellings")
+GATES = ("band", "floor", "list", "compounds", "names", "phrases", "spellings")
 
 
 class Gates:
@@ -381,12 +382,17 @@ class Gates:
       floor      every list word stays at or over the new cut-off, and no other word reaches it (its uses before are
                  under the plan's cut-off and at most the store's count less its pieces plus what rare compounds can
                  give it; the arrivals' uses are exact);
+      list       in the floor's place when *Your word list* chose the plan's rows (its header's `word_list`, WL-2; no
+                 band either: Automatic doesn't apply): no word or phrase the list may reach arrives that the plan
+                 doesn't hold — by its lemma or a spelling met in the arrival (`word_list.may_match`);
       compounds  no compound's rarity flips (`LearningView.rare`: its count and the cut-off, both new);
       names      the name tables, worked out again with the arrivals' name records, are the same (their stamp; only
                  the spellings a record touches are decided again), and with Ignore names on no new name;
       phrases    no phrase row comes or goes: its uses against the new cut-off, a word of its lemmas joined arriving,
                  a spelling the learner knows it by;
       spellings  no list word's Orth / Forms moves and no tie appears that the plan doesn't hold."""
+
+    reached = None      # the names a word list reaches, when one chose the plan's rows (`build`; WL-2)
 
     def __init__(self, **values):
         self.__dict__.update(values)
@@ -401,7 +407,8 @@ class Gates:
         # The cut-off's rule, as main() reads it (its MIN_FREQ and SELECT_* globals, `_floor_count`).
         sel = analyzer.LOGIC.get("selection", {})
         min_freq = args.min_freq if args.min_freq > 0 else (1 if args.exclude_freq_one else 0)
-        auto = sel.get("auto") is True and not min_freq and not args.target_coverage > 0
+        listed = plan.header.get("word_list") is True     # *Your word list* chose the rows (WL-2): no Automatic
+        auto = sel.get("auto") is True and not min_freq and not args.target_coverage > 0 and not listed
         user_files_dir = user_files_dir or get_user_files_path(language)
         if auto and remembered is False:
             try:
@@ -425,6 +432,19 @@ class Gates:
             gates.band0 = gates._auto_band(gates._band_words(Counter(), Counter(), (), total))
         if gates._floor(total, gates.band0) != gates.floor0 or total != plan.header.get("total_tokens"):
             gates.stale = "the token store isn't the plan's library"
+        # The list's gate (WL-2) in the floor's place: the names the learner's list reaches, read as Generate read them.
+        gates.reached = None
+        if listed:
+            from app import word_list
+            try:
+                list_path = word_list.path(language)
+                if list_path is None:
+                    gates.stale = "the word list isn't the plan's"
+                else:
+                    entries = word_list.read(list_path, language, view.script)
+                    gates.reached = word_list.reach(entries, language, word_list.kana_words(entries, language))
+            except (OSError, ValueError, csv.Error):
+                gates.stale = "the word list can't be read"
         # What rare compounds can give a word (main()'s `_room`), and every unknown compound's count, ascending.
         room = Counter()
         for compound in view.rare:
@@ -613,7 +633,12 @@ class Gates:
         # floor: the list's words stay on it, no other word reaches it.
         index = view.index
         row_of_phrase = self.row_of_phrase
-        if self.occ_min < floor:
+        if self.reached is not None:
+            # A word list chose the rows (WL-2): no word it may reach arrives that the plan doesn't hold (by its lemma
+            # or a spelling met here, `word_list.may_match`); the counts don't choose, so no cut-off to stay over.
+            if self._list_moves(records, phrases_add):
+                moved.add("list")
+        elif self.occ_min < floor:
             add = [0] * len(self.occ)
             for key, n in uses_add.items():
                 k = index.get(key)
@@ -628,7 +653,7 @@ class Gates:
                     moved.add("phrases" if view.plan.keys[k][2] else "floor")
         under = math.ceil(floor0) - 1               # every word off the plan was used fewer times than its cut-off
         for key, n in uses_add.items():
-            if key in index:
+            if key in index or self.reached is not None:
                 continue
             most = self.counts.get(key, 0) - self.pieces.get(key, 0) + self.room.get(key, 0)
             if min(most, under) + n >= floor:
@@ -668,6 +693,27 @@ class Gates:
         if self._spellings_move(spc_add):
             moved.add("spellings")
         return not moved, [name for name in GATES if name in moved]
+
+    def _list_moves(self, records, phrases_add):
+        """Does a word or a phrase the word list may reach arrive that isn't one of the plan's rows (WL-2)?"""
+        from app.word_list import may_match
+        view, reached, language = self.view, self.reached, self.view.language
+        index = view.index
+        for rec in records:
+            spelled = rec.get("spelled") or {}
+            for key in rec["uses"]:
+                if key in index:
+                    continue
+                met = spelled.get(key)
+                names = (key[0],) if met is None else (key[0], met[0]) if met.__class__ is tuple else (key[0], *met[0])
+                if any(name and may_match(name, reached, language) for name in names):
+                    return True
+        for p_index in phrases_add:
+            if self.row_of_phrase.get(p_index) is None:
+                entry = view.phrase_set.entry(p_index)
+                if any(name and may_match(name, reached, language) for name in (entry.word, entry.display)):
+                    return True
+        return False
 
     def _names_move(self, held):
         """Do the arrivals' name records change the name tables (or, Ignore names on, the library's names)?"""

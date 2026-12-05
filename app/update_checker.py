@@ -74,6 +74,12 @@ def _clock(epoch):
     return time.strftime("%H:%M", time.localtime(epoch))
 
 
+def _reset_at(value):
+    """GitHub's reset time (epoch seconds) when it is one this PC's clock can show, else None."""
+    import math
+    return value if math.isfinite(value) and 0 < value < 32503680000 else None    # (before the year 3000)
+
+
 def describe_failure(error) -> CheckFailure:
     """`error` (from the API's answer or the download link's) as a CheckFailure: an HTTP refusal names its status and,
     from GitHub's headers, its limit and when it resets (X-RateLimit-Reset, else Retry-After)."""
@@ -88,6 +94,7 @@ def describe_failure(error) -> CheckFailure:
                 reset = time.time() + float(headers.get("Retry-After"))
         except (TypeError, ValueError):
             reset = None
+        reset = _reset_at(reset) if reset is not None else None
         detail = f"HTTP {error.code} {error.reason}"
         if headers.get("X-RateLimit-Remaining") is not None:
             detail += f", {headers.get('X-RateLimit-Remaining')} of {headers.get('X-RateLimit-Limit', '?')} calls left"

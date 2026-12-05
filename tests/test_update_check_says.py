@@ -78,6 +78,8 @@ class GitHub:
                 kind, value = "status", 500
             if kind == "bad-json":
                 return self._send(request, 200, b"<html>not a release</html>", {})
+            if kind == "json":
+                return self._send(request, 200, json.dumps(value).encode("utf-8"), {})
             return self._send(request, value, b'{"message": "API rate limit exceeded"}', headers)
         for prefix in (f"/{REPO}/releases/latest/download/", f"/{REPO}/releases/download/v{self.version}/"):
             name = path[len(prefix):] if path.startswith(prefix) else None
@@ -153,8 +155,9 @@ def test_a_rate_limited_api_finds_the_signed_release_by_its_download_link(github
     ("status", 500, {}),                                   # GitHub failing
     ("status", 502, {}),
     ("bad-json", None, {}),                                # an answer that isn't a release
+    ("json", {"message": "Moved"}, {}),                    # JSON that names no release
     ("slow", 1.0, {}),                                     # a timeout (the check's is shortened below)
-], ids=["429", "500", "502", "bad-json", "timeout"])
+], ids=["429", "500", "502", "bad-json", "no-tag", "timeout"])
 def test_every_kind_of_api_failure_falls_back_once_to_the_download_link(github, release, api):
     out, _ = release()
     github.folder, github.api = out, api
@@ -439,3 +442,75 @@ def test_the_real_check_end_to_end_logs_githubs_refusal_and_offers_the_release(w
     log = app_log(tmp_path)
     assert "update check: GitHub's release answer failed (HTTP 403" in log
     assert "updates: v3.0.1 on offer (APP)" in log
+
+
+# --- the review's cases (register UPDATE-SAYS: F1, S1, S3, S6) -----------------------------------------------------------
+
+@pytest.mark.parametrize("headers", [
+    {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "nan"},
+    {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "inf"},
+    {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "-5"},
+    {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1e300"},
+    {"Retry-After": "nan"},
+    {"Retry-After": "soon"},
+], ids=["nan", "inf", "negative", "huge", "retry-nan", "retry-words"])
+def test_a_reset_time_no_clock_can_show_is_left_out_never_raised(headers):
+    """A proxy's (or GitHub's) odd header never breaks the check: the refusal is still "busy", with no reset."""
+    message = email.message.Message()
+    for key, value in headers.items():
+        message[key] = value
+    said = uc.describe_failure(urllib.error.HTTPError("u", 403, "rate limit exceeded", message, None))
+    assert said.why == "busy" and said.reset is None and "resets at" not in said.detail
+
+
+def test_odd_reset_headers_from_github_still_fall_back(github, release):
+    out, _ = release()
+    github.folder, github.api = out, ("status", 403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "nan"})
+    info = uc.get_update_info()
+    assert info is not None and info.signed is True
+
+
+def test_check_again_past_its_wait_says_still_waiting_and_never_asks_twice(world, monkeypatch):
+    gate, asked = threading.Event(), []
+    monkeypatch.setattr(uc, "get_update_info", lambda *a, **k: asked.append(1) or (gate.wait(10) and None))
+    monkeypatch.setattr(U, "CHECK_WAIT", 0.2)
+    svc = world.service(FakeSettings())
+    assert svc.check()
+    assert h.until(lambda: asked, seconds=5)
+    assert svc.check_again() == "waiting" and asked == [1]
+    gate.set()
+    assert h.until(lambda: not svc._checking, seconds=5)
+    assert svc.check_again() == "none" and asked == [1, 1]
+
+
+def test_a_check_that_breaks_unforeseen_is_a_failed_check_and_the_next_one_runs(world, logged, monkeypatch):
+    """A fault outside every expected one (here the version compare itself) never leaves the check stuck (HR-14): it
+    is a failed check (`error`), logged, and the next check runs."""
+    svc = world.service(FakeSettings())
+    world.release = _app_release(version="99.0")
+    with monkeypatch.context() as patched:
+        patched.setattr(uc, "parse_version", lambda v: (_ for _ in ()).throw(RuntimeError("unforeseen")))
+        patched.setattr(updater, "can_auto_apply", lambda info=None: (_ for _ in ()).throw(OSError("x")))
+        assert svc.check_again() == "failed"
+    assert svc.state().check_failed.why == "error" and not svc._checking
+    assert any("the check broke (RuntimeError: unforeseen)" in line for line in logged())
+    world.release = None
+    assert svc.check_again() == "none" and svc.state().check_failed is None
+
+
+def test_check_again_waiting_on_the_starts_check_answers_only_once_the_window_has_its_state(world, monkeypatch):
+    """The press's answer ("found": the sheet opens) comes after the offer's state was delivered, never before — so the
+    window's sheet has the release to show."""
+    gate, order = threading.Event(), []
+    monkeypatch.setattr(uc, "get_update_info", lambda *a, **k: gate.wait(10) and world.release)
+    svc = world.service(FakeSettings())
+    svc.subscribe(lambda state: (time.sleep(0.2), order.append(("state", state.state))))
+    assert svc.check()
+    answers = []
+    pressed = threading.Thread(target=lambda: answers.append(svc.check_again()), name="update-test-press")
+    pressed.start()
+    time.sleep(0.1)
+    gate.set()
+    pressed.join(10)
+    order.append(("answer", answers[0]))
+    assert order == [("state", U.AVAILABLE), ("answer", "found")]

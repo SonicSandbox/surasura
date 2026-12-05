@@ -237,11 +237,7 @@ class UpdateService:
     def check(self, now=False):
         """Ask whether a newer release is on offer: on a worker (`now`: on this thread — a worker's). False when the
         test switch is on, *Check for updates* is off (no request at all) or a check is already running."""
-        if os.environ.get("SURASURA_NO_UPDATE_CHECK"):
-            return False
-        from app import settings_manager
-        from app.services.settings import thaw
-        if not settings_manager.update_check_on(thaw(self.settings.get())):
+        if not self._may_check():
             return False
         with self._lock:
             if self._checking:
@@ -253,19 +249,62 @@ class UpdateService:
             threading.Thread(target=self._check, name="update-check", daemon=True).start()
         return True
 
+    def _may_check(self):
+        if os.environ.get("SURASURA_NO_UPDATE_CHECK"):
+            return False
+        from app import settings_manager
+        from app.services.settings import thaw
+        return settings_manager.update_check_on(thaw(self.settings.get()))
+
     def check_again(self):
         """Settings' *Check again* (a worker's call: its press is live until this returns): the check now, on this
-        thread -> "found" (on offer: the usual offer), "none" (up to date), "failed" (couldn't check), or "off" (the test
-        switch, or *Check for updates* off: no request). The start's check still running: its answer, once it ends."""
-        if not self.check(now=True):
-            with self._lock:
-                if not self._checking:
-                    return "off"
-                self._checked.wait_for(lambda: not self._checking, timeout=CHECK_WAIT)
+        thread -> "found" (on offer: the usual offer), "none" (up to date), "failed" (couldn't check), "off" (the test
+        switch, or *Check for updates* off: no request) — or, a check already running (the start's), its answer once it
+        ends ("waiting" while it hasn't after CHECK_WAIT): never a second request."""
+        if not self._may_check():
+            return "off"
         with self._lock:
-            return self._outcome or "none"
+            if self._checking:
+                ended = self._checked.wait_for(lambda: not self._checking, timeout=CHECK_WAIT)
+                return (self._outcome or "none") if ended else "waiting"
+            self._checking = True
+        return self._check()
 
     def _check(self):
+        """The check (`_checking` set by its caller), its outcome logged and kept, the state sent when it changed;
+        `_checking` cleared — whatever happens — only after that send, so *Check again*'s wait never answers before the
+        window has the state. -> the outcome."""
+        try:
+            info, cls, failed, gone_wrong, outcome = self._ask()
+        except Exception as e:                        # a fault nobody foresaw never leaves the check stuck (HR-14)
+            path_utils.write_app_log(f"updates: the check broke ({type(e).__name__}: {e})")
+            info, cls, failed, outcome = None, "NONE", None, "failed"
+            gone_wrong = CheckFailed("error", time.time(), None, f"{type(e).__name__}: {e}")
+        snap = None
+        try:
+            with self._lock:
+                if failed is not None:
+                    self._failed_version = failed
+                was, self._check_failed, self._outcome = self._check_failed, gone_wrong, outcome
+                if cls != "NONE" and info is not None and self._update is None:
+                    self._info, self._cls = info, cls
+                    critical = bool(getattr(info, "critical", False))
+                    open_now = critical and info.version not in self._surfaced
+                    if critical:
+                        self._surfaced.add(info.version)
+                    snap = self._assign(AVAILABLE, open_now=open_now)
+                elif was != gone_wrong:               # Settings' version row: failed (again: its time), or no longer
+                    snap = self._assign(self._state.state, keep=True)
+            self._send(snap)
+        finally:
+            with self._lock:
+                self._checking = False
+                self._checked.notify_all()
+        return outcome
+
+    def _ask(self):
+        """GitHub asked and the answer classified -> (info, class, failed version, CheckFailed or None, outcome); the
+        outcome in the app log."""
         failure, info, cls, failed = [], None, "NONE", None
         try:
             info = update_checker.get_update_info(failure=failure)
@@ -304,23 +343,7 @@ class UpdateService:
         else:
             outcome, line = "none", f"up to date (v{__version__}; the latest is v{info.version})"
         path_utils.write_app_log(f"updates: {line}")
-        snap = None
-        with self._lock:
-            self._checking = False
-            if failed is not None:
-                self._failed_version = failed
-            was, self._check_failed, self._outcome = self._check_failed, gone_wrong, outcome
-            if cls != "NONE" and info is not None and self._update is None:
-                self._info, self._cls = info, cls
-                critical = bool(getattr(info, "critical", False))
-                open_now = critical and info.version not in self._surfaced
-                if critical:
-                    self._surfaced.add(info.version)
-                snap = self._assign(AVAILABLE, open_now=open_now)
-            elif was != gone_wrong:                   # Settings' version row: failed (again: its time), or no longer
-                snap = self._assign(self._state.state, keep=True)
-            self._checked.notify_all()
-        self._send(snap)
+        return info, cls, failed, gone_wrong, outcome
 
     def _manual(self, info):
         """FULL for a release newer than this program that the learner hasn't skipped, else NONE."""

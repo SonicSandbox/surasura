@@ -887,6 +887,7 @@ UPDATE_CHECK_LINES = {
     "none": "Surasura is up to date",
     "failed": "Still couldn't check for updates: the ? says why",
     "off": "Check for updates is off",
+    "waiting": "Still checking for updates: GitHub hasn't answered yet",
 }
 CREDITS_VIEW = "View"
 CREDITS_TITLE = "Data credits"

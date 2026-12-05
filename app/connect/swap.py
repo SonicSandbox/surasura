@@ -13,7 +13,8 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
 
 - **The one maker** (`make_card`): "a new card for this word from another line" — the swap queue's entries and Kyou-DW's
   *Bad card* both call it. It records the ask (Connect's ledger, table `swaps`) and wakes Connect; Connect's next look
-  (`look`) turns it into a job. Never for a word now Known or Ignored (`word_state`: the entry dropped, with why).
+  (`look`) turns it into a job. Never for a word now Ignored, nor Known except a ⇄ in *Same card, new sentence*
+  (`word_state`, `swaps_known`: the entry dropped, with why).
 - **The line** (`choose_line`): the line the learner picked (`line_id`), else **only the one picker's** (Kantan-SD's
   `sentences.choose`, over Generate's list: Swap ranks and searches nothing itself) whose episode Connect can cut —
   **never a line the old card holds** (the picker's `sentences.same_line`, by its text: the old card's sentence from Connect's record, else
@@ -145,6 +146,8 @@ def ensure(ledger):
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN wrote TEXT")
     if "kind_why" not in have:  # FS-1: why a swap the setting would make in place makes a new card (said once)
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN kind_why TEXT")
+    if "card_word" not in have:  # SWAP-FIX: the card's word as written, when Swap asks by another key (塊 -> 固まり)
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN card_word TEXT")
 
 
 def _now():
@@ -209,8 +212,11 @@ def _update(conn, swap_id, **values):
 
 
 def _same_word(a, b):
-    """Two swaps of one word: the same lemma, and the same reading where both say one (生 なま is not 生 せい)."""
-    return a["word"] == b["word"] and (not a.get("reading") or not b.get("reading") or a["reading"] == b["reading"])
+    """Two swaps of one word: the same lemma, and the same reading where both say one (生 なま is not 生 せい), in
+    either kana (a reading Swap read from the old line is the tokenizer's katakana: SWAP-FIX)."""
+    from app.anki_match import fold_kana
+    return a["word"] == b["word"] and (not a.get("reading") or not b.get("reading")
+                                       or fold_kana(a["reading"]) == fold_kana(b["reading"]))
 
 
 def line_id(item_id, start_s):
@@ -284,6 +290,19 @@ def states(language):
     return lambda word, reading="": "ignored" if word in ignored else ("known" if known((word, reading or "")) else None)
 
 
+def swaps_known(by, settings=None):
+    """Does a swap asked `by` this press get its new sentence though its word is known? SWAP-FIX (Sonic, 2026-12-04:
+    "The whole point of swapping is to swap it"): a ⇄ — the review loop's flag, the journey's — in *Same card, new
+    sentence* (`in_place_on`) swaps known or not; in *A new card*, and for a *Bad card* or *Add now*, "known" drops it
+    as before. "ignored" always drops it."""
+    return by in (BY_SWAP, BY_JOURNEY) and in_place_on(settings)
+
+
+def _dropped(why, by, settings=None):
+    """`states`' answer for a swap asked `by` -> the why it is dropped with, or None (`swaps_known`)."""
+    return None if why == "known" and swaps_known(by, settings) else why
+
+
 def word_state(language, word, reading=None):
     """`states` for one word."""
     return states(language)(word, reading or "")
@@ -299,7 +318,8 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
     Connect's record); `line_id`: the line the learner picked (`line_id()`'s form), else Swap picks; `ref`: the swap
     queue's entry id (one ask an entry). Records the ask and wakes Connect (`wake`) -> {"id", "state", "why"}:
     `asked` (Connect makes it at its next look), `dropped` with why "known" / "ignored" (nothing asked; a queue entry
-    dropped with that why), or the ask already recorded for `ref` (`new` False). `state_of`: `states`' tester.
+    dropped with that why; "known" only where `swaps_known` says so), or the ask already recorded for `ref` (`new`
+    False). `state_of`: `states`' tester.
     `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both)."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
@@ -315,7 +335,8 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
                 elif last["state"] in (MADE, UNDONE) and last.get("new_note"):
                     _queue_made(language, ref, last["new_note"])
                 return {"id": last["id"], "state": last["state"], "why": last["why"], "new": False}
-        why = state_of(word, reading or "") if state_of is not None else word_state(language, word, reading)
+        why = _dropped(state_of(word, reading or "") if state_of is not None else word_state(language, word, reading),
+                       by)
         now = _now()
         with ledger.transaction():
             cur = ledger.conn.execute(
@@ -388,12 +409,16 @@ def _chosen(language, keys, avoid, files, bad, reachable):
 
     def reach(item):
         return item is not None and item not in bad and (reachable is None or bool(reachable(item)))
+    try:                                # a set phrase (SWAP-FIX): the library search looks for its run of words
+        runs = sentences.phrase_runs(language, keys)
+    except Exception:
+        runs = {}
     # The score's line first, one asked (every line returned is read); one it can't use (a file outside the library:
     # no item) -> asked again for the picker's TOP, as before. Today's path answers whole the first time
     for top in (1, sentences.TOP):
         try:
             ranked = picker.choose(language, sorted(keys), never={k: set(avoid) for k in keys}, files=files,
-                                   reach=reach, top=top)
+                                   reach=reach, top=top, **({"runs": runs} if runs else {}))
         except Exception:
             log.info("Swap: the sentence picker didn't answer for a word; the swap waits", exc_info=True)
             return None
@@ -718,11 +743,18 @@ def due(ledger, language):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
-    word = sentences.list_word(language, row["word"])
-    if word != row["word"]:                 # the card's spelling (Anki's ⇄ carries it: 投げつける) is the list's word
-        _set(ledger, row["id"], word=word)  # (投げ付ける): the line, the job, its pick and `_finish` all ask by it
-        row = dict(row, word=word)
-    why = (state_of or states(language))(row["word"], row.get("reading") or "")
+    own = json.loads(row["avoid"]) if row.get("avoid") else _old_lines(ledger, row, anki)
+    if own is None:
+        return                              # the old card's sentence can't be read now: the next look
+    # SWAP-FIX: one key for the card's word (Anki's ⇄ carries its spelling, no reading: 塊, フリをする) — the list's
+    # row, the word as its old sentence reads it, read alone, a set phrase (`sentences.swap_key`); the known test, the
+    # line, the job, its pick and `_finish` all ask by it
+    word, reading = sentences.swap_key(language, row["word"], row.get("reading") or "", own)
+    row = dict(row, avoid=json.dumps(own, ensure_ascii=False))     # (read once: `_avoid` takes them from here)
+    if (word, reading) != (row["word"], row.get("reading") or ""):
+        _set(ledger, row["id"], word=word, reading=reading, card_word=row.get("card_word") or row["word"])
+        row = dict(row, word=word, reading=reading, card_word=row.get("card_word") or row["word"])
+    why = _dropped((state_of or states(language))(row["word"], row.get("reading") or ""), row.get("by"))
     if why:
         _set(ledger, row["id"], state=DROPPED, why=why)
         _queue_drop(language, row["ref"], why)
@@ -848,7 +880,8 @@ def _another_word(ledger, row, info, settings=None):
         made = ledger.conn.execute("SELECT word, orth, reading FROM outcomes WHERE note_id = ? AND outcome = 'made' "
                                    "AND word IS NOT NULL", (int(info["noteId"]),)).fetchall()
         return not any(now == w or deleted._same_word(now, w, orth, reading, language)
-                       for w, orth, reading in [(word, None, row.get("reading"))] + made if w)
+                       for w, orth, reading in [(word, None, row.get("reading")),
+                                                (row.get("card_word"), None, None)] + made if w)
     except Exception:
         log.info("Swap: the old card's word couldn't be judged", exc_info=True)
         return False
@@ -1122,7 +1155,7 @@ def _finish(ledger, language, row, out, state_of=None, anki=None):
             _queue_made(language, r["ref"], note)
             out["made"] += 1
         return
-    why = (state_of or states(language))(row["word"], row.get("reading") or "")
+    why = _dropped((state_of or states(language))(row["word"], row.get("reading") or ""), row.get("by"))
     if why:
         _set(ledger, row["id"], state=DROPPED, why=why)
         _queue_drop(language, row["ref"], why)
@@ -1468,8 +1501,9 @@ def act_undo(settings, language, swap_id):
 # Read-only: the pick's spec, the window's record
 # --------------------------------------------------------------------------- #
 def spec_of(job_id, language):
-    """`pick`'s `swap` for Connect's job `job_id` (a job of kind `swap` of `language`), or None. Read-only (a pick never
-    writes Connect's ledger); raises sqlite3.Error when the ledger can't be read."""
+    """`pick`'s `swap` for Connect's job `job_id` (a job of kind `swap` of `language`), or None — its `known`: the
+    pick sends the word though it is known (`swaps_known`). Read-only (a pick never writes Connect's ledger); raises
+    sqlite3.Error when the ledger can't be read."""
     import sqlite3
     from app.connect import ledger as ledger_mod
     if not os.path.exists(ledger_mod.path()):
@@ -1481,14 +1515,15 @@ def spec_of(job_id, language):
         if (conn.execute("SELECT kind FROM jobs WHERE id = ? AND language = ?", (job_id, language)).fetchone()
                 or (None,))[0] != ledger_mod.SWAP:
             return None
-        row = conn.execute("SELECT word, reading, avoid, line FROM swaps WHERE job_id = ? AND language = ? "
+        row = conn.execute("SELECT word, reading, avoid, line, by FROM swaps WHERE job_id = ? AND language = ? "
                            "ORDER BY id DESC LIMIT 1", (job_id, language)).fetchone()
     finally:
         conn.close()
     if row is None:
         return {"word": "", "reading": "", "avoid": [], "line": None}     # a swap job with no record: nothing to send
-    word, reading, avoid, line = row
-    return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line}
+    word, reading, avoid, line, by = row
+    return {"word": word, "reading": reading or "", "avoid": json.loads(avoid) if avoid else [], "line": line,
+            "known": swaps_known(by)}       # SWAP-FIX: the pick sends a known word only where Swap kept its ask
 
 
 def status_of(conn, language, newest=5):
@@ -1501,12 +1536,13 @@ def status_of(conn, language, newest=5):
             return {"made": [], "waits": []}
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         kinds = ", ".join(c if c in have else "NULL" for c in ("kind", "kind_why"))
+        shown = "COALESCE(card_word, word)" if "card_word" in have else "word"     # the card's word as written
         made = [{"id": r[0], "word": r[1], "at": r[2], "kind": r[3] or NEW_CARD, "kind_why": r[4], "by": r[5]}
                 for r in conn.execute(
-            f"SELECT id, word, updated_at, {kinds}, by FROM swaps WHERE language "
+            f"SELECT id, {shown}, updated_at, {kinds}, by FROM swaps WHERE language "
             "= ? AND state = ? ORDER BY id DESC LIMIT ?", (language, MADE, int(newest)))]
         waits = [{"id": r[0], "word": r[1], "why": r[2]} for r in conn.execute(
-            "SELECT id, word, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
+            f"SELECT id, {shown}, why FROM swaps WHERE language = ? AND state = ? ORDER BY id", (language, WAITS))]
     except Exception:
         return {"made": [], "waits": []}
     return {"made": made, "waits": waits}

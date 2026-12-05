@@ -13,8 +13,8 @@ new word* on (the list beats it). `verbs.pick`, as Connect's runner calls it (`w
 ROW 2 and ADDED; those three are then mined by the real Anki Miner into deck DevTest (`anki_miner.mine_batch`, as
 `live_drill.py` mines), each note tagged `surasura::connect::test-<run id>`, found again, then deleted and counted.
 
-It refuses any Anki profile but DevTest (`getActiveProfile`, before any write), and the user's own Anki Miner home
-or install. Anki Miner's selected profile is read before and after: the drill changes none of its settings.
+It refuses any Anki profile but DevTest (`getActiveProfile`, before any write) and the user's own Anki Miner home:
+the installed Anki Miner runs on a test home (`ANKI_MINER_HOME`), as every drill since AM-UP (2026-11-24). Anki Miner's selected profile is read before and after: the drill changes none of its settings.
 """
 import argparse
 import datetime
@@ -30,7 +30,7 @@ def _args():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--profile", required=True)
     ap.add_argument("--deck", required=True)
-    ap.add_argument("--anki-miner", required=True, help="Anki Miner's program (a test checkout's)")
+    ap.add_argument("--anki-miner", required=True, help="Anki Miner's program (the installed one, AM-UP's am_pin)")
     ap.add_argument("--am-home", required=True, help="a test copy's home (ANKI_MINER_HOME)")
     ap.add_argument("--episode", required=True, help="the episode's video without .mkv (its .ja.ass beside it)")
     ap.add_argument("--am-profile", default="Surasura")
@@ -54,9 +54,6 @@ def main():
     home = os.path.realpath(a.am_home)
     if home == os.path.realpath(os.path.join(os.path.expanduser("~"), ".anki_miner")):
         refuse("that is the user's own Anki Miner home")
-    own = os.path.realpath(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "AnkiMiner"))
-    if os.path.realpath(a.anki_miner).startswith(own):
-        refuse("that is the user's own Anki Miner install")
     os.environ["ANKI_MINER_HOME"] = home
     root = os.path.abspath(a.root)
     os.makedirs(root, exist_ok=True)

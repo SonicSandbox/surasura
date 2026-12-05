@@ -129,8 +129,9 @@ def test_each_rows_mark_is_a_lit_check_or_a_violet_circle_never_the_ignore_tabs_
 @pytest.mark.parametrize("by", ["click", "delete"])
 def test_the_lit_check_makes_the_word_still_learning_at_once_and_its_circle_undoes_it(main, monkeypatch, by):
     """✓ (or Delete on the row): the ○ shows before the worker answers, the write is `mark_words([(word,
-    "learning")])` on a worker, only that row changes; the file's Anki entry is kept, turned not known. Then ○: that
-    write undone by its own id — the word known again, the file's entry known again."""
+    "learning")])` on a worker, only that row changes; the file's Anki entry is kept, turned not known. Then ○: the
+    word's own mark before written back (KNOWN-UNMARK: an Anki word's is none; never its whole write's Undo) — the word
+    known again, the file's entry known again."""
     path = _write("ja", JA)
     w = _open(main)
     seen = _changes(w)
@@ -165,7 +166,7 @@ def test_the_lit_check_makes_the_word_still_learning_at_once_and_its_circle_undo
     _click_mark(w, "看板")
     assert dict(_shown(w))["看板"] == "known"                              # at once
     assert wait_until(lambda: not w.busy() and len(calls) == 2)
-    assert calls[1][0] == "undo" and calls[1][2] is not None and calls[1][3] is False
+    assert calls[1] == ("mark", "ja", [("看板", None)], False)
     assert wait_until(lambda: w.status.text() == "看板: known again")
     assert "看板" not in word_marks.learning("ja") and "看板" not in w.cleared
     with open(path, encoding="utf-8") as f:
@@ -204,7 +205,7 @@ def test_a_circle_whose_undo_is_gone_marks_the_word_known(main, monkeypatch):
     w = _open(main)
     _click_mark(w, "看板")
     assert wait_until(lambda: not w.busy() and "看板" in w.cleared)
-    assert not word_marks.undo("ja", w.cleared["看板"]).error                 # the main window's Undo took it
+    assert not word_marks.undo("ja").error                                  # the main window's Undo took it
     assert "看板" not in word_marks.learning("ja")
     assert not word_marks.apply("ja", [("看板", "learning")]).error           # and the word Still learning again
     _click_mark(w, "看板")
@@ -262,8 +263,9 @@ def test_a_write_that_breaks_puts_the_row_back_too(main, monkeypatch):
     assert dict(_shown(w))["灯台"] == "known"
 
 
-def test_a_click_while_a_write_runs_does_nothing(main, monkeypatch):
-    """One write at a time (the window's rule): a second ✓ while the first is on its way changes no row."""
+def test_a_click_while_a_write_runs_turns_its_row_at_once_and_lands_in_the_next_write(main, monkeypatch):
+    """(KNOWN-UNMARK; one write at a time, Mado-LT's rule, kept) A second ✓ while the first is on its way: its row
+    turns at once and its mark goes in the next write — never a press that does nothing."""
     import threading
     _write("ja", JA)
     w = _open(main)
@@ -277,10 +279,10 @@ def test_a_click_while_a_write_runs_does_nothing(main, monkeypatch):
     _click_mark(w, "灯台")
     assert w.busy()
     _click_mark(w, "提灯")
-    assert dict(_shown(w))["提灯"] == "known"
+    assert dict(_shown(w))["提灯"] == "learning"
     gate.set()
-    assert wait_until(lambda: not w.busy())
-    assert dict(_shown(w))["灯台"] == "learning" and dict(_shown(w))["提灯"] == "known"
+    assert wait_until(lambda: not w.busy() and not w.pending and "提灯" in w.cleared)
+    assert dict(_shown(w))["灯台"] == "learning" and dict(_shown(w))["提灯"] == "learning"
 
 
 # --- the other language, and a big list ------------------------------------------------------------------------- #
@@ -366,7 +368,7 @@ def test_ten_thousand_known_words_open_search_and_mark_in_steps_under_4_ms(main,
     steps = {"open": [], "keystroke": [], "press": []}
     paints = {"ms": [], "drawn": [], "rows": []}
     moment = ["open"]
-    real_show, real_marked, real_paint = WordListsWindow._show, WordListsWindow._row_marked, _RemoveDelegate.paint
+    real_show, real_marked, real_paint = WordListsWindow._show, WordListsWindow._marked, _RemoveDelegate.paint
 
     def timed(real):
         def step(self, *a, **k):
@@ -381,7 +383,7 @@ def test_ten_thousand_known_words_open_search_and_mark_in_steps_under_4_ms(main,
         paints["rows"].append(index.row())
         return real_paint(self, painter, option, index)
     monkeypatch.setattr(WordListsWindow, "_show", timed(real_show))
-    monkeypatch.setattr(WordListsWindow, "_row_marked", timed(real_marked))
+    monkeypatch.setattr(WordListsWindow, "_marked", timed(real_marked))
     monkeypatch.setattr(_RemoveDelegate, "paint", paint)
     shutil.copyfile(os.path.join(ja_resources_dir, "KnownWord.json"), _write("ja", []))
     w = _open(main)
@@ -404,9 +406,9 @@ def test_ten_thousand_known_words_open_search_and_mark_in_steps_under_4_ms(main,
     _after(w, own_ms, paints)                                              # (the scroll's own: not the press)
     steps["press"].append(_step(own_ms, w.mark_known_row, word))
     assert w.shown.index(5000, 0).data(SOURCE) == "learning"               # its ○ at once
-    steps["press"] += _after(w, own_ms, paints)                            # (its marks greyed: not now)
+    steps["press"] += _after(w, own_ms, paints)
     assert wait_until(lambda: not w.busy() and word in w.cleared, 30)      # the answer's step timed …
-    steps["press"] += _after(w, own_ms, paints)                            # … and the marks back
+    steps["press"] += _after(w, own_ms, paints)                            # … and its line
     assert 0 < max(paints["drawn"]) <= in_view, (paints["drawn"], in_view)  # only ever the rows in view
     worst = {name: round(max(took), 2) for name, took in steps.items()}
     print("Mado-LT 6 worst step, ms:", worst, "budget", round(budget, 2), "paint, ms:", round(max(paints["ms"]), 2),

@@ -28,14 +28,16 @@ JA_LINES = ["冒険の準備はできていますか？", "素晴らしい冒険
 ZH_LINES = ["我们需要去寻找新的冒险。", "冒险总是伴随着巨大的挑战。", "他在冒险中学会了勇敢和坚强。"]
 
 
-def _library(language, lines, decks):
+def _library(language, lines, decks, names=("第01話.txt", "第02話.txt")):
     """A library of two episodes in NOW (the lines split between them: the dictionary keeps two lines a word from one
-    file), indexed as the background indexer leaves it, and settings.json naming the known-words sync's decks."""
+    file), indexed as the background indexer leaves it, and settings.json naming the known-words sync's decks.
+    `names`: the two episodes' paths below NOW (a show's folder in them: フリーレン/第01話.txt)."""
     root = os.environ["SURASURA_TEST_ROOT"]
     now = os.path.join(root, "data", language, "HighPriority")
     os.makedirs(now, exist_ok=True)
     half = (len(lines) + 1) // 2
-    for name, part in (("第01話.txt", lines[:half]), ("第02話.txt", lines[half:])):
+    for name, part in ((names[0], lines[:half]), (names[1], lines[half:])):
+        os.makedirs(os.path.dirname(os.path.join(now, name)), exist_ok=True)
         with open(os.path.join(now, name), "w", encoding="utf-8") as f:
             f.write("\n".join(part) + "\n")
     user_files = os.path.join(root, "User Files", language)
@@ -411,3 +413,150 @@ def test_a_produce_round_of_known_cards_skips_a_word_passed_in_a_produce_round_t
     chat = _data(_call(_deck(), state, "surasura_practice_start", {"words": 1, "source": "known"}))
     assert [w["word"] for w in produce["round_words"]] == ["価値"]
     assert [w["word"] for w in chat["round_words"]] == ["出かける"]
+
+
+# --------------------------------------------------------------------------- #
+# The struggling words coming up: the next episodes, one title, one episode (Piyo, 2026-12-01)
+# --------------------------------------------------------------------------- #
+def _deck_famous():
+    """_deck's struggling cards, and 有名 a leech with the most lapses: first in Anki's order, met only in 第02話."""
+    fake = CardCollection()
+    fake.card_note("有名", [{"ivl": 0, "lapses": 9, "suspended": True}], leech=True)
+    fake.card_note("危険", [{"ivl": 0, "lapses": 8, "suspended": True}], leech=True)
+    fake.card_note("準備", [{"ivl": 1, "lapses": 6}], leech=True)
+    fake.card_note("冒険", [{"ivl": 2, "lapses": 3}, {"ivl": 5, "lapses": 1}])
+    fake.card_note("価値", [{"ivl": 40}])
+    return fake
+
+
+def test_the_struggling_words_in_the_next_episode_are_those_it_says():
+    # "My struggling words from the next episode": only 第01話's cards (危険, 準備, 冒険), each line from 第01話 too.
+    _library("ja", JA_LINES, [JA_DECK])
+    brief = _data(_call(_deck(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                        {"source": "struggling", "upcoming": 1}))
+    assert [w["word"] for w in brief["round_words"]] == ["危険", "準備", "冒険"]
+    assert {line["from"] for w in brief["round_words"] for line in w["lines"]} == {"第01話.txt"}
+    assert brief["round"]["upcoming"] == 1 and brief["round"]["batch"] == 1
+    assert brief["from_files"] == ["第01話"] and brief["batches"] == 1
+    assert any("第01話" in rule and "next" in rule for rule in brief["rules"])
+
+
+def test_the_struggling_words_of_one_episode_named_by_its_title():
+    # title "第02話": the episode's own cards (冒険 alone among _deck's), never 第01話's leeches.
+    _library("ja", JA_LINES, [JA_DECK])
+    brief = _data(_call(_deck(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                        {"source": "struggling", "title": "第02話"}))
+    assert [w["word"] for w in brief["round_words"]] == ["冒険"]
+    assert {line["from"] for line in brief["round_words"][0]["lines"]} == {"第02話.txt"}
+    assert brief["from_files"] == ["第02話"] and brief["round"]["title"] == "第02話"
+
+
+def test_the_words_come_in_the_order_the_journey_meets_them_then_ankis():
+    # 有名 is Anki's first (9 lapses), but the journey meets it only in 第02話: it comes after 第01話's three.
+    _library("ja", JA_LINES, [JA_DECK])
+    brief = _data(_call(_deck_famous(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                        {"source": "struggling", "upcoming": 2}))
+    assert [w["word"] for w in brief["round_words"]] == ["危険", "準備", "冒険", "有名"]
+
+
+def test_batch_two_gives_the_next_words_and_a_batch_past_the_last_says_how_many():
+    _library("ja", JA_LINES, [JA_DECK])
+    state = _state(known_texts=JA_LINES)
+    first = _data(_call(_deck_famous(), state, "surasura_practice_start",
+                        {"words": 2, "source": "struggling", "upcoming": 2}))
+    second = _data(_call(_deck_famous(), state, "surasura_practice_start",
+                         {"words": 2, "source": "struggling", "upcoming": 2, "batch": 2}))
+    assert [w["word"] for w in first["round_words"]] == ["危険", "準備"]
+    assert [w["word"] for w in second["round_words"]] == ["冒険", "有名"]
+    assert first["batches"] == second["batches"] == 2 and second["round"]["batch"] == 2
+    assert "batch 2" in first["next"] and "batch 3" not in second["next"]
+    past = _said(_call(_deck_famous(), state, "surasura_practice_start",
+                       {"words": 2, "source": "struggling", "upcoming": 2, "batch": 3}))
+    assert past == "`batch` is 1 to 2 (2 batches of 2 words)."
+
+
+def test_a_chinese_round_of_the_struggling_words_coming_up():
+    _library("zh", ZH_LINES, ["中文"])
+
+    def deck():
+        fake = CardCollection()
+        fake.card_note("冒险", [{"ivl": 3, "lapses": 4}], deck="中文")
+        fake.card_note("挑战", [{"ivl": 3, "lapses": 2}], deck="中文")
+        fake.card_note("勇敢地", [{"ivl": 3, "lapses": 1}], deck="中文")
+        return fake
+    state = _zh_state(keep=False)
+    next_one = _data(_call(deck(), state, "surasura_practice_start", {"source": "struggling", "upcoming": 1}))
+    second = _data(_call(deck(), state, "surasura_practice_start", {"source": "struggling", "title": "第02話"}))
+    assert [w["word"] for w in next_one["round_words"]] == ["冒险", "挑战"]
+    assert [w["word"] for w in second["round_words"]] == ["冒险", "勇敢地"]
+    assert second["round_words"][1]["lines"] == [{"line": "他在冒险中学会了勇敢和坚强。", "from": "第02話.txt"}]
+
+
+def test_the_filters_wrong_uses_each_say_what_to_pass():
+    _library("ja", JA_LINES, [JA_DECK], names=("フリーレン/第01話.txt", "フリーレン/第02話.txt"))
+    state = _state(known_texts=JA_LINES)
+
+    def said(args):
+        return _said(_call(_deck(), state, "surasura_practice_start", args))
+    assert said({"source": "soon", "upcoming": 2}).startswith("upcoming, title and batch go with source struggling")
+    assert said({"source": "struggling", "upcoming": 31}) == (
+        "`upcoming` is how many of the next episodes or parts: a number from 1 to 30.")
+    assert said({"source": "struggling", "title": "x" * 101}) == (
+        "Keep `title` short: a show's, a season's or an episode's name.")
+    assert said({"source": "struggling", "kind": "produce", "batch": 2}) == (
+        "A produce round picks its own words each time: leave batch out.")
+    nothing = said({"source": "struggling", "title": "葬送"})
+    assert nothing.startswith('No title in the learner\'s library matches "葬送".') and "フリーレン" in nothing
+    elsewhere = CardCollection()
+    elsewhere.card_note("散歩", [{"ivl": 3, "lapses": 2}])
+    none = _said(_call(elsewhere, state, "surasura_practice_start", {"source": "struggling", "upcoming": 2}))
+    assert none.startswith("None of the learner's struggling Anki cards come up in the next 2 episodes")
+    assert "source soon" in none
+
+
+def test_the_words_tool_lists_the_struggling_words_coming_up():
+    _library("ja", JA_LINES, [JA_DECK])
+    got = _data(_call(_deck_famous(), _state(known_texts=JA_LINES), "surasura_words",
+                      {"which": "struggling", "upcoming": 2}))
+    assert [w["word"] for w in got["words"]] == ["危険", "準備", "冒険", "有名"]
+    assert got["from_files"] == ["第01話", "第02話"] and got["batches"] == 1 and got["upcoming"] == 2
+
+
+def test_an_episode_not_read_yet_holds_nothing_and_the_note_says_so():
+    # 第02話 not in the token store yet (a new arrival the indexer hasn't reached): no crash, 有名 not offered.
+    from app import token_index
+    _library("ja", JA_LINES, [JA_DECK])
+    store = token_index.open_store("ja")
+    try:
+        gone = [p for (p,) in store.conn.execute("SELECT path FROM files") if p.endswith("第02話.txt")]
+        store.conn.execute("DELETE FROM files WHERE path=?", (gone[0],))
+        store.conn.commit()
+    finally:
+        store.close()
+    brief = _data(_call(_deck_famous(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                        {"source": "struggling", "upcoming": 2}))
+    assert [w["word"] for w in brief["round_words"]] == ["危険", "準備", "冒険"]
+    assert "1 episode" in brief["note"]
+
+
+def test_the_filter_reads_each_files_counts_once(monkeypatch):
+    # words × files must be set lookups: a read per word per file would be 500 × 30 blob reads.
+    from app import token_index
+    _library("ja", JA_LINES, [JA_DECK])
+    calls = []
+    real = token_index.Store.file_counts
+    monkeypatch.setattr(token_index.Store, "file_counts", lambda self, path: calls.append(path) or real(self, path))
+    _data(_call(_deck(), _state(known_texts=JA_LINES), "surasura_practice_start", {"source": "struggling",
+                                                                                     "upcoming": 2}))
+    assert len(calls) == 2
+
+
+def test_a_filtered_round_done_again_keeps_its_words_without_asking_anki():
+    _library("ja", JA_LINES, [JA_DECK])
+    state = _state(known_texts=JA_LINES)
+    state.keep_rounds = lambda: True
+    first = _data(_call(_deck(), state, "surasura_practice_start", {"source": "struggling", "title": "第02話"}))
+    _call(_deck(), state, "surasura_save_round", {"round_id": first["round_id"]})
+    closed = CardCollection(offline=True)
+    again = _data(_call(closed, state, "surasura_practice_start", {"again": first["round_id"]}))
+    assert [w["word"] for w in again["round_words"]] == ["冒険"] and closed.requests == []

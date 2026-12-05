@@ -1344,6 +1344,15 @@ class Store:
         """The set-aside files' keys (W-1): tokenized and cached, never counted, the name tables' evidence."""
         return [r[0] for r in self.conn.execute(f"SELECT path FROM files WHERE {_STATE} = 2 ORDER BY rowid")]
 
+    def file_counts(self, path):
+        """{key: count} of the file at `path` as this store counted it (`key` is `make_key(lemma, reading)`), or None
+        when the file isn't in the store or has no counts yet: its counts blob, never its sentences (Piyo's struggling
+        words coming up in the journey; the title hover's `title_words.counts_of` reads the same)."""
+        row = self.conn.execute("SELECT counts FROM files WHERE path=?", (_norm(path),)).fetchone()
+        if not row or not row[0]:
+            return None
+        return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
         of `runs` (a several-word target) — a byte search of each file's counts blob, never its sentences: the cheap

@@ -187,6 +187,16 @@ class FakeSteps:
         self.log.append(("blocked", lang))
         return self.plan.get("blocked")
 
+    def generate_waits(self):
+        """GEN-YIELD, as `Steps.generate_waits`: the window holds a Generate for Connect's next episode boundary (or one
+        runs) — the plan's `generate_waits`, a bool or `waits(steps)` (a test's own clock); without it, a plan that
+        blocks on GENERATE_FIRST (a Generate running, as the real look also reads). Not logged: asked before every
+        episode."""
+        if "generate_waits" not in self.plan:
+            return self.plan.get("blocked") == runner.GENERATE_FIRST
+        waits = self.plan.get("generate_waits")
+        return bool(waits(self) if callable(waits) else waits)
+
     def prepare(self, lang, ledger):
         self.log.append(("prepare", lang))
         error = self.plan.get("prepare_error")

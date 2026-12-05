@@ -226,6 +226,24 @@ def _no_tools_entry_from_the_shell(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _gentle_mark_let_go():
+    """GEN-YIELD: a window's scheduler a test left behind (its `_current` reset by hand, a window never closed) would
+    keep holding its Generate mark (`gentle.GENERATE_WAITS`, a lock this process holds), and every later Connect loop
+    in the process would read it and wait for a Generate that never ends — a test that passes alone and fails in a
+    shard's company. Let go after each test (only the mark: a window kept for several tests marks again if it must)."""
+    yield
+    locks = sys.modules.get("app.locks")
+    gentle = sys.modules.get("app.services.gentle")
+    if locks is None or gentle is None:
+        return
+    owner = (locks._registry.get(gentle.GENERATE_WAITS) or (None,))[0]
+    mark = getattr(owner, "_mark", None)
+    if mark is not None:
+        owner._mark = None
+        mark.release()
+
+
+@pytest.fixture(autouse=True)
 def _no_learners_anki_miner(tmp_path_factory, monkeypatch):
     """Never the learner's own Anki Miner folder (~/.anki_miner): since the journey v3 cut-over (J-CUT) every Generate's
     render and the render signature read its dictionaries and Kanjium copy (`own_dicts`), so a test would read this

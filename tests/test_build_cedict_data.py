@@ -122,6 +122,7 @@ def test_the_route_never_keeps_the_whole_entry(b):
     (["非常", "规"], {"非常": "d", "规": "n"}, "b", False),                     # 'unconventional'
     (["特别", "区"], {"特别": "a", "区": "n"}, "n", False),
     (["十分", "想念"], {"十分": "m", "想念": "v"}, "v", False),                 # a verb of feeling: left whole
+    (["真", "十分"], {"真": "d", "十分": "m"}, "l", False),                     # the adverb last: nothing to read after it
 ])
 def test_grammar_is_read_where_grammar_stands(b, pieces, tags, token_tag, holds):
     assert b.grammar(pieces, tags, frozenset("碗个本"), token_tag) is holds
@@ -141,13 +142,17 @@ def test_the_split_table_spares_what_cedict_lists_names_and_doubled_words(b):
     assert "这个" not in table and "王小明" not in table and "开开心心" not in table
 
 
-def test_the_verb_object_list_is_cut_after_its_verb_even_where_jieba_names_it(b):
+def test_the_verb_object_list_is_cut_after_its_verb_even_where_jieba_names_it(b, monkeypatch):
     entries, _ = b.parse_cedict(CEDICT_LINES)
     freq = {"喝咖啡": 3, "喝": 900, "咖啡": 500, "吃饭": 700, "吃": 3000, "饭": 800}
     tags = {"喝咖啡": "nr", "喝": "v", "咖啡": "n", "吃饭": "v"}
     table = b.split_table(entries, {}, freq, sum(freq.values()), tags, b.classifier_chars(entries))
     assert table["喝咖啡"] == (1, 2), "on the hand-checked list: 喝 + 咖啡, though jieba tags it a name"
     assert "吃饭" not in table, "CC-CEDICT lists 吃饭: a listed verb + object word stays whole"
+    # On the list too, a word CC-CEDICT lists still stays whole: the list never cuts a dictionary word.
+    monkeypatch.setattr(b, "VERB_OBJECT", b.VERB_OBJECT | {"吃饭"})
+    table = b.split_table(entries, {}, freq, sum(freq.values()), tags, b.classifier_chars(entries))
+    assert "吃饭" not in table
 
 
 def test_the_verb_object_list_is_literal_phrases_cedict_lacks(b):
@@ -160,9 +165,12 @@ def test_the_verb_object_list_is_literal_phrases_cedict_lacks(b):
 
 def test_a_measure_word_noun_is_a_classifier_and_a_listed_word_no_entry_lists(b):
     entries, _ = b.parse_cedict(CEDICT_LINES)
-    freq = {"本月": 40, "个月": 30, "这个": 900, "本": 900, "碗饭": 0, "个": 9000, "本月份": 0}
+    freq = {"本月": 40, "个月": 30, "这个": 900, "本": 900, "碗饭": 0, "个": 9000, "本月份": 0,
+            "本十二月": 5, "本猫": 6}
     nouns = b.measure_nouns(entries, freq, b.classifier_chars(entries))
-    assert nouns == frozenset({"本月", "个月"}), "这个 is CC-CEDICT's word; a zero count is no entry"
+    # 这个 is CC-CEDICT's word; a zero count is no entry; 本十二月 is four characters (the measure word + a word of
+    # three: past the 2-3 the cut reads); 猫 after 本 is no word CC-CEDICT lists here.
+    assert nouns == frozenset({"本月", "个月"})
 
 
 def test_the_built_module_decodes_back_to_its_table(b, tmp_path):

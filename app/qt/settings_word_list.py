@@ -39,6 +39,7 @@ ROW_ID = "word_list"
 CELLS = ("learn", "known", "missing", "inside")                # the line's order (§ 3.4)
 INK = {"learn": "accent", "known": "ok", "missing": "ink-faint", "inside": "line-hi"}    # each cell's swatch and bar
 BUSY = ("queued", "running", "cancelling")
+SEE_MAX = 200                                                  # *See ›*'s lines shown at most
 
 
 # --- the work, on a worker ---------------------------------------------------------------------------------------- #
@@ -259,9 +260,11 @@ class WordListRow(QObject):
     def read(self, force=False):
         """The line read on a worker (`read_line`) while the row shows (`force`: whatever the choice); the newest
         answer only."""
-        if not self.alive() or not (force or self._wanted()):
+        if not self.alive():
             return
-        self.asked += 1
+        self.asked += 1                       # (first: a read still on its way when the list stops showing is dropped)
+        if not (force or self._wanted()):
+            return
         asked, language = self.asked, self.page.language
         if self.read_for != language:
             self._show(None)                  # another language's numbers never stand under this one's choice
@@ -311,7 +314,7 @@ class WordListRow(QObject):
         self.status.setText(status)
         self.status.setVisible(bool(status))
         self.gone.setVisible(gone)
-        self.choose.setVisible(gone)
+        self.choose.setVisible(gone or bool(why))     # (a list that can't be read: another one chosen here)
 
     def _written(self, keys):
         """A write landed: the choice moved to *Word list* (here or by an import) → its numbers read."""
@@ -427,7 +430,7 @@ class WordListRow(QObject):
 
     # --- removing --------------------------------------------------------------------------------------------- #
     def ask_remove(self):
-        if not self.alive() or self.line is None or self.asking is not None:
+        if not self.alive() or self.line is None or self._asking():
             return None
         language, name = self.page.language, self.line.name
 
@@ -438,6 +441,11 @@ class WordListRow(QObject):
         self.asking = confirm.ask(self.page, S.WL_REMOVE_TITLE, S.WL_REMOVE_BODY.format(name=name), S.WL_REMOVE_YES,
                                   S.WL_REMOVE_YES_TIP, default_no=True, danger=True, on_answer=answered)
         return self.asking
+
+    def _asking(self):
+        """*Remove…*'s card still open (a card whose window hid answers nothing: it never holds the press after)."""
+        card = self.asking
+        return card is not None and not sip.isdeleted(card) and card.isVisible()
 
     def remove_list(self, language):
         """The file to the trash on a worker; then the choice back to Level in one write (PROVISIONAL)."""
@@ -459,7 +467,8 @@ class WordListRow(QObject):
         before = page._settings()
         if page._write_row(row, "freq", before) is not None:
             page._refresh_visibility(anchor=self._choice())
-        self.read_for, self.line = None, None
+        self.read_for = None
+        self._show(None)
         self._list_moved()
 
     # --- the cells' presses ------------------------------------------------------------------------------------ #
@@ -482,7 +491,12 @@ class WordListRow(QObject):
         self.inside.show()
 
     def _inside_text(self):
-        return "\n".join(S.WL_INSIDE_LINE.format(word=word, longer=longer) for word, longer in self.line.cells.inside)
+        """*See ›*'s lines, the first `SEE_MAX` (one label: a long list is never laid out whole on the window's thread)."""
+        inside = self.line.cells.inside
+        lines = [S.WL_INSIDE_LINE.format(word=word, longer=longer) for word, longer in inside[:SEE_MAX]]
+        if len(inside) > SEE_MAX:
+            lines.append(S.WL_INSIDE_MORE.format(n=len(inside) - SEE_MAX))
+        return "\n".join(lines)
 
     # --- telling the others ---------------------------------------------------------------------------------- #
     def _list_moved(self):

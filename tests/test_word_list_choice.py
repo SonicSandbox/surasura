@@ -59,6 +59,9 @@ def test_each_language_reads_its_own_choice_else_the_top_level_one():
     assert catalog.chosen(settings, "ja") == "list"
     assert catalog.chosen(settings, "zh") == "coverage"
     assert catalog.chosen({"strategy_by_language": {"ja": "bogus"}}, "ja") == "freq"    # a hand edit: the level
+    # ... or, with a top-level choice, that one — as a run reads it (`picks`)
+    hand_edit = {"strategy": "coverage", "strategy_by_language": {"ja": "bogus"}}
+    assert catalog.chosen(hand_edit, "ja") == settings_manager.picks(hand_edit, "ja") == "coverage"
 
 
 def test_a_list_chosen_whose_file_the_look_didnt_find_reads_the_level_and_before_the_look_as_saved():
@@ -143,8 +146,12 @@ def test_the_line_is_kept_until_the_known_words_move_then_worked_out_again(ja_li
     real = word_list.coverage
     monkeypatch.setattr(word_list, "coverage", lambda *a, **k: calls.append(1) or real(*a, **k))
     assert word_list.line("ja") is first and not calls                 # nothing moved: nothing read again
+    tokenized = []
+    real_kana = word_list.kana_words
+    monkeypatch.setattr(word_list, "kana_words", lambda *a: tokenized.append(1) or real_kana(*a))
     _user_file("ja", "IgnoreList.txt", "練習\n")
     assert "練習" in word_list.line("ja").cells.known and calls == [1]
+    assert tokenized == []                     # the list didn't move: its kana lines never tokenized again
 
 
 def test_no_numbers_under_another_languages_map_and_none_without_a_list(zh_list, ja_map, zh_map):

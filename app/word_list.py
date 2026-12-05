@@ -274,6 +274,8 @@ def keys(language, settings=None):
 
 
 _LINES = {}                                   # language -> (stamp, Line)
+_PARTS = {}                                   # language -> {"list": (stamp, entries, aliases), "map": (stamp, names,
+#                                               sorted names)}: `line`'s inputs, each kept until its own file moves
 
 
 def line(language, settings=None):
@@ -293,12 +295,21 @@ def line(language, settings=None):
         held = _LINES.get(language)
         if held is not None and held[0] == stamp:
             return held[1]
-    entries = read(list_path, language, script)
-    names = anki_match.library_keys(library, language)
+    # the list's entries and kana aliases (a tokenizer for a Japanese list with kana lines) and the map's names sorted
+    # each kept by its own file's stamp: a word marked known works out the cells again, never these
+    parts = _PARTS.setdefault(language, {})
+    list_key, map_key = (stamp[0], script), (stamp[1], script)
+    if parts.get("list", (None,))[0] != list_key:
+        entries = read(list_path, language, script)
+        parts["list"] = (list_key, entries, kana_words(entries, language))
+    if parts.get("map", (None,))[0] != map_key:
+        names = anki_match.library_keys(library, language)
+        parts["map"] = (map_key, names, sorted(names) if names else [])
+    _key, entries, aliases = parts["list"]
+    _key, names, ordered = parts["map"]
     cells = None
     if names:
-        cells = coverage(entries, names, _known(language, folder, script, settings), language,
-                         kana_words(entries, language))
+        cells = coverage(entries, names, _known(language, folder, script, settings), language, aliases, ordered)
     found = Line(display_name(os.path.basename(list_path), language), len(entries), cells)
     with _LOCK:
         _LINES[language] = (stamp, found)

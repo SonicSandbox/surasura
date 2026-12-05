@@ -203,6 +203,21 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     assert wait_until(lambda: row.name.text() == renamed.stem, 10)
     assert _settings(w)["strategy_by_language"][language] == "list"
 
+    # Coverage % for a while: its target's row instead of the list's, only the level and Automatic's floor quiet; then
+    # *Word list* again with the list there — written at once, no picker
+    _click_choice(page, "coverage")
+    assert wait_until(lambda: _settings(w)["strategy_by_language"][language] == "coverage", 10)
+    assert wait_until(lambda: page.row("target_coverage").isVisibleTo(page), 5)
+    assert not page.row("word_list").isVisibleTo(page)
+    assert _greyed(page, "level") and _lit(page, "min_count") and _lit(page, "connect_every_word")
+    assert page.row("auto_max_words").help.text() == S.QUIET["coverage"]
+    assert wait_until(lambda: page.row("setup_level").help.text() == S.SETUP_BY["coverage"].format(n=90), 10)
+    picked = len(asked)
+    _click_choice(page, "list")
+    assert wait_until(lambda: _settings(w)["strategy_by_language"][language] == "list", 10)
+    assert len(asked) == picked and wait_until(lambda: row.grid.isVisibleTo(page), 10)
+    assert page.row("setup_mining").help.text().startswith(S.SETUP_MINE_WORDS["list"])
+
     # 7. the list's file deleted outside the app, then a Generate ends: the row says so and offers *Choose a list…*,
     # the choice shows the level (what a run reads now), the rows it silenced are lit; the choice on file stays
     from app.services import generate
@@ -239,3 +254,28 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     assert wait_until(lambda: w.d.pop.word_list is None and w.d.pop.slider.isEnabled(), 10)
     # the other language: its list and its choice exactly as they were
     assert word_list.path(other) == other_list and _settings(w)["strategy_by_language"][other] == "list"
+    # *Word list* again after Remove: no list now, so the picker first (Cancel: the level stays)
+    picked = len(asked)
+    answers.append("")
+    _click_choice(page, "list")
+    assert len(asked) == picked + 1 and control.value() == "freq"
+    assert _settings(w)["strategy_by_language"][language] == "freq"
+
+
+def test_copy_and_see_are_off_for_an_empty_cell_and_see_shows_a_long_list_cut_short(world):
+    w = world("ja")
+    page = _open_level(w)
+    row = page.takes["strategy"].__self__
+    cells = word_list.Coverage(learn=("学校",), known=(), missing=(), inside=())
+    row._show(word_list.Line("idol", 1, cells))
+    # (the row hides under Level, its page greys what it hides: the buttons' own state, under the grid)
+    assert not row.cells["missing"][2].isEnabledTo(row.grid) and not row.cells["inside"][2].isEnabledTo(row.grid)
+    assert row.cells["learn"][1].text() == S.WL_SHARE.format(p=100)
+    inside = tuple((f"語{i}", f"語{i}彙") for i in range(250))     # a big list's words met only inside longer ones
+    row._show(word_list.Line("idol", 250, word_list.Coverage(learn=(), known=(), inside=inside, missing=())))
+    assert row.cells["inside"][2].isEnabledTo(row.grid)
+    row.see_inside()
+    lines = row.inside.text().split("\n")
+    from app.qt import settings_word_list
+    assert len(lines) == settings_word_list.SEE_MAX + 1
+    assert lines[-1] == S.WL_INSIDE_MORE.format(n=250 - settings_word_list.SEE_MAX)

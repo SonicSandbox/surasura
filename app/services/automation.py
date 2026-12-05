@@ -212,6 +212,8 @@ def choice(settings, language):
     n) — ("freq", None) the level; ("coverage", its target %); ("list", how many of the list's words are left to learn
     here — None until a Generate of this language made its library map, or while the list can't be read). The mode is
     `settings_manager.picks`' (a list chosen with no file is the level). Reads the disk: a worker's call."""
+    import sqlite3
+
     from app import settings_manager, word_list
     mode = settings_manager.picks(settings, language)
     if mode == "coverage":
@@ -220,7 +222,7 @@ def choice(settings, language):
         return "freq", None
     try:
         found = word_list.line(language, settings)
-    except (OSError, ValueError):
+    except (OSError, ValueError, sqlite3.Error):    # (the token store locked or broken: the known test's)
         found = None                                # (Generate says why: it refuses an unreadable list)
     return mode, len(found.cells.learn) if found is not None and found.cells is not None else None
 

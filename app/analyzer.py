@@ -4410,7 +4410,10 @@ def caption_kind(text):
 #     reads ます before a noun as attributive: 思っています｜自然な日本語), a sentence-final particle, or a final form
 #     (終止形) of a verb, adjective or auxiliary — when the next word may open a sentence (no particle, auxiliary,
 #     suffix or mark; です / だ + から, が, けど … may: ですから opens one); at a caption join (a space) also after an
-#     attributive form (連体形), and before an interjection (はい, うん, ええ, あ …).
+#     attributive form (連体形), and before an interjection (はい, うん, ええ, あ …). And after the polite volitional
+#     ましょう and after ください (下さる's imperative): 座りましょう｜ここから…, 見てください｜それでは… (Sonic, 2026-12-04:
+#     measured as a variant first — 3 more right ends, none wrong, on the hand-cut sentences; not every volitional
+#     or imperative: 行こう, 来い stay as they were).
 #   any other kind (manual, auto-translated) and Chinese — at every caption join, as a subtitle's cue is closed
 #     (close_cue): a caption ending in a comma or an arrow runs on.
 # Below the gate a stretch is read as before: a punctuated transcript keeps its sentences.
@@ -4486,6 +4489,8 @@ def _grammar_ends(stretch):
             continue
         form = f.cForm or ""
         if (f.pos1 == "助動詞" and f.lemma in ("ます", "です") and form.startswith(("終止形", "連体形"))
+                or f.pos1 == "助動詞" and f.lemma == "ます" and form.startswith("意志推量形")    # ましょう
+                or f.lemma == "下さる" and form.startswith("命令形")                            # ください
                 or f.pos1 == "助詞" and f.pos2 == "終助詞"
                 or f.pos1 in _FINAL_POS and form.startswith("終止形")
                 or nodes[k + 1][0] > b and (f.pos1 in _FINAL_POS and form.startswith("連体形")

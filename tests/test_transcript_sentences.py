@@ -192,3 +192,15 @@ def test_an_interjection_the_tagger_files_as_an_adverb_still_opens_a_sentence():
             "お店の中はお昼時なのでかなり混んでいます")
     out = analyzer.transcript_sentences(body, "native auto", "ja")
     assert "お店の名前\nまあ" in out
+
+
+def test_mashou_and_kudasai_end_a_sentence_but_a_plain_volitional_does_not():
+    # The polite volitional ましょう and ください close a sentence when the next word can open one; a plain volitional
+    # (行こう) or another imperative is not an end of its own (the ruling took these two only)
+    body = ("今日は公園を散歩しています 天気がいいので人がたくさんいますね じゃあベンチに座りましょう "
+            "ここから見る景色はとてもきれいです 皆さんもぜひ一度来てみてください それでは池の方に行こう "
+            "そこには大きな鯉がたくさん泳いでいるんですよ")
+    out = analyzer.transcript_sentences(body, "native auto", "ja")
+    assert "ベンチに座りましょう\nここから見る景色" in out
+    assert "来てみてください\nそれでは池の方に" in out
+    assert "池の方に行こう そこには" in out

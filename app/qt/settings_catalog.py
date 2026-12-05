@@ -1094,6 +1094,8 @@ def is_default(row, settings, language):
     if not holds_value(row):
         return True
     try:
+        if row.kind == "levels":        # *Sentences from*: changed while a line selects (the tick alone changes nothing)
+            return source_preset(control_value(row, settings, language), language) == "all_normal"
         return control_value(row, settings, language) == default_value(row, language)
     except (ValueError, TypeError, KeyError, AttributeError):
         return True
@@ -1188,10 +1190,10 @@ def source_kinds():
 
 def source_lines(held):
     """{kind: "more" | "less"} as saved: a known kind's line that isn't Normal, in the lines' order — a kind or a value
-    the score doesn't know is Normal, so it is never written back (an older or hand-edited file)."""
-    if not isinstance(held, Mapping):
-        return {}
-    return {kind: held[kind] for kind in source_kinds() if held.get(kind) in ("more", "less")}
+    the score doesn't know is Normal, so it is never written back (an older or hand-edited file): the score's own
+    reading, `sentence_score.lines_of`."""
+    from app.sentence_score import lines_of
+    return lines_of(dict(held) if isinstance(held, Mapping) else None)
 
 
 def source_presets(language):

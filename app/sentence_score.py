@@ -305,7 +305,7 @@ def _cost_free(columns, moment, low, high, r, kept):
         lean = r.source * level.astype(np.float64)[moment["kind"].astype(np.int64)[src]]
         spoken = moment.get("spoken")
         if spoken is not None:
-            lean = lean * np.where(spoken.astype(bool)[row], r.spoken, 1.0)
+            lean = lean * np.where(spoken[row], r.spoken, 1.0)        # (the marks are bool already)
     free = {"row": row, "n": n, "src": src, "cow": cow, "cow_x": cow_x, "line_x": line_x, "cow_at": cow_at,
             "crowd": crowd, "crowd_line": crowd_line, "not_own_phrase": not_own_phrase, "outside": outside,
             "few": few, "usable": usable, "late_cost": late_cost, "ctx": ctx, "heard": heard, "lean": lean}
@@ -486,19 +486,26 @@ def _kind_code(kind):
     return _KIND_CODE.get("video" if kind is None else kind, len(KINDS))
 
 
+def lines_of(levels):
+    """*Sentences from*'s lines that select, {kind: "more" | "less"} in KINDS' order — a kind or a value it doesn't know
+    is Normal, and so is anything but a dict (an older or hand-edited file): {} is all Normal. The one reading of the
+    setting: the score, Connect's door, the run signature and the Settings page all take it from here."""
+    if not isinstance(levels, dict) or not levels:
+        return {}
+    return {kind: levels[kind] for kind in KINDS if isinstance(levels.get(kind), str) and levels[kind] in _LEVEL}
+
+
 def _levels(moment):
     """The moment's *Sentences from* as the cost's "level", one a kind code (and 0 for the code past them) — None when
-    every kind is Normal (none set, or only kinds and values it doesn't know: an older or hand-edited file)."""
+    every kind is Normal (`lines_of`)."""
     import numpy as np
-    got = moment.levels
-    if not got or not hasattr(got, "items"):
+    lines = lines_of(moment.levels)
+    if not lines:
         return None
     level = np.zeros(len(KINDS) + 1)
-    for kind, said in got.items():
-        code, step = _KIND_CODE.get(kind), _LEVEL.get(said) if isinstance(said, str) else None
-        if code is not None and step is not None:
-            level[code] = step
-    return level if level.any() else None
+    for kind, said in lines.items():
+        level[_KIND_CODE[kind]] = _LEVEL[said]
+    return level
 
 
 _SPOKEN = []                # [(the table, the test, its rows' marks)]: the last asked
@@ -552,7 +559,7 @@ def _files_kept(tab, moment, root):
         return hit[2]
     n = len(held[1])
     kept = ({"ctx": np.zeros(n), "show_only": np.zeros(n, bool), "hear": np.zeros(n, np.int8),
-             "kind": np.zeros(n, np.int8)}, {})
+             "kind": np.full(n, len(KINDS), np.int8)}, {})    # (a file not placed yet: no kind, Normal)
     _FILES[:] = [(held, root, kept)]
     return kept
 

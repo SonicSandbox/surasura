@@ -6471,11 +6471,16 @@ def settings_signature(settings, language):
     # Chinese (a Japanese run's args carry no script), the Japanese-only switches only for Japanese.
     if isinstance(_logic.get("sentence_boundaries"), dict):
         _logic["sentence_boundaries"] = {language: _logic["sentence_boundaries"].get(language)}
-    # *Sentences from* (SOURCE-PREF) signs only while it holds a line, and *Spoken words count double* only while it
-    # is on: at their defaults the run is the one it was before either existed
-    if not _logic.get("sentence_sources"):
+    # *Sentences from* (SOURCE-PREF) signs only the lines that select (`sentence_score.lines_of`: a Normal or unknown
+    # line changes no output), and *Spoken words count double* only while it is on beside one: at their defaults the
+    # run is the one it was before either existed
+    from app.sentence_score import lines_of
+    _lines = lines_of(_logic.get("sentence_sources"))
+    if _lines:
+        _logic["sentence_sources"] = _lines
+    else:
         _logic.pop("sentence_sources", None)
-    if _logic.get("sentence_sources_spoken") is not True:
+    if not _lines or _logic.get("sentence_sources_spoken") is not True:
         _logic.pop("sentence_sources_spoken", None)
     if language == "zh":
         _sj.pop("exclude_single", None)

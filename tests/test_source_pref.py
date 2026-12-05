@@ -279,6 +279,43 @@ def test_all_normal_signs_as_the_run_before_the_setting_existed():
         assert moved is (language == "ja"), "the tick is Japanese only"
 
 
+@pytest.mark.parametrize("lines, tick", [
+    ({"anime": "normal"}, False), ({"anime": None, "drama": 1}, False), (["anime"], False), ("anime", False),
+    ({"cartoon": "more", "anime": "sideways"}, False),
+    ({}, True), ({"anime": "normal"}, True),                # the tick beside no line that selects: nothing changes
+])
+def test_a_saved_value_that_selects_nothing_signs_as_the_default(lines, tick):
+    # why: the run signature says whether a Generate's outputs could change; a Normal or unknown line (a hand edit, an
+    # older file) and a tick beside no line change none, so they must not mark the learner's list out of date
+    import copy
+    from app import analyzer, settings_manager
+    base = copy.deepcopy(settings_manager.DEFAULT_SETTINGS)
+    edited = copy.deepcopy(base)
+    edited["logic"]["sentence_sources"], edited["logic"]["sentence_sources_spoken"] = lines, tick
+    for language in ("ja", "zh"):
+        assert analyzer.settings_signature(edited, language) == analyzer.settings_signature(base, language)
+
+
+def test_a_line_that_selects_signs_as_itself_whatever_else_the_file_holds():
+    # the signature reads the lines as the score does (`lines_of`): an unknown line beside a real one changes nothing
+    import copy
+    from app import analyzer, settings_manager
+    clean = copy.deepcopy(settings_manager.DEFAULT_SETTINGS)
+    clean["logic"]["sentence_sources"] = {"anime": "less", "movie": "more"}
+    noisy = copy.deepcopy(clean)
+    noisy["logic"]["sentence_sources"] = {"cartoon": "more", "movie": "more", "drama": "normal", "anime": "less"}
+    for language in ("ja", "zh"):
+        assert analyzer.settings_signature(noisy, language) == analyzer.settings_signature(clean, language)
+    assert SS.lines_of(noisy["logic"]["sentence_sources"]) == {"anime": "less", "movie": "more"}, "in KINDS' order"
+
+
+def test_the_door_reads_a_line_that_selects_nothing_or_a_broken_logic_as_all_normal():
+    from app.connect import sentences
+    for settings in ({"logic": {"sentence_sources": {"anime": "normal"}, "sentence_sources_spoken": True}},
+                     {"logic": "hand-edited"}, {"logic": ["sentence_sources"]}):
+        assert sentences.source_levels(settings, "ja") == (None, None)
+
+
 def test_a_saved_lean_merges_over_the_default_and_a_normal_line_is_never_kept(tmp_path, monkeypatch):
     # the file holds only the lines not Normal; the load reads them over the default {} (logic.* is deep-merged)
     import json

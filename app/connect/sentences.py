@@ -979,15 +979,16 @@ def source_levels(settings, language):
     Normal (`logic.sentence_sources`) and, Japanese only, *Spoken words count double*'s test
     (`logic.sentence_sources_spoken`: `spoken_words.is_spoken`) — (None, None) with every line Normal. Connect's card
     and the level-2 list (`analyzer.ListSentences`) read it here, so the list shows what a card would get."""
-    logic = (settings or {}).get("logic") or {}
-    levels = logic.get("sentence_sources")
-    if not isinstance(levels, dict) or not levels:
+    from app import sentence_score
+    logic = (settings or {}).get("logic")
+    levels = sentence_score.lines_of(logic.get("sentence_sources") if isinstance(logic, dict) else None)
+    if not levels:
         return None, None
     spoken = None
     if language == "ja" and logic.get("sentence_sources_spoken") is True:
         from app import spoken_words
         spoken = spoken_words.is_spoken
-    return dict(levels), spoken
+    return levels, spoken
 
 
 def _unnamed_of(ai):

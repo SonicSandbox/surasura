@@ -59,6 +59,19 @@ def test_a_change_saves_only_the_lines_not_normal_in_their_order():
         catalog.change(row, {}, "ja", "real_speech")
 
 
+@pytest.mark.parametrize("held, language, changed", [
+    ({LINES: REAL}, "ja", True), ({LINES: REAL}, "zh", True),
+    ({LINES: {}, TICK: True}, "ja", False),             # the tick beside no line changes nothing: no dot
+    ({LINES: {}, TICK: True}, "zh", False),             # (Chinese never reads the tick)
+    ({LINES: {"anime": "normal"}}, "ja", False),        # a hand edit that selects nothing
+])
+def test_the_rows_changed_dot_follows_the_lines_that_select(held, language, changed):
+    # why: the dot says "this differs from the default"; it must agree with the lit preset (All normal = no dot)
+    row = catalog.ROW["sentence_sources"]
+    settings = {"logic": {key.split(".", 1)[1]: v for key, v in held.items()}}
+    assert catalog.is_default(row, settings, language) is not changed
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_choosing_a_preset_sets_every_line_in_one_save_with_undo_and_a_hand_change_turns_it_custom(qapp, language):
     page, store = make_page(ALL_ON, language)

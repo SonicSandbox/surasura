@@ -322,3 +322,121 @@ def test_a_release_that_keeps_more_of_a_definition_never_serves_the_shorter_one(
     own_dicts._MEMO.clear()
     found = own_dicts.lookup(PAGE, root=home, memo=own_dicts.Memo(path))
     assert found[("冒険", "ボウケン")][1] == "危険を冒して行うこと。\n成功の確かでないことをあえてすること。"
+
+
+# --- Anki Miner 3.14's schema 7 (2026-12-04, a tester: no definition for any word on the journey) ------------------- #
+# From 3.14.0 Anki Miner keeps each definition deflated against a preset its index holds (`entries.content` a BLOB,
+# table `content_dict`; its `storage.py` ContentCodec: raw deflate, level 6, the preset ~32 KiB of evenly spaced rows),
+# and a learner's *Reimport All* turns every index into it. Read as text, every word was no hit (and a Jitendex
+# redirect row raised), so *Yours* went blank — and the page's memo kept those misses. Built here as 3.14 builds them.
+
+def _deflate_preset(samples):
+    """Anki Miner's `build_content_dict`: evenly spaced rows, about 32 KiB of them, the last 32 KiB kept."""
+    encoded = [s.encode("utf-8") for s in samples if s]
+    average = sum(map(len, encoded)) / len(encoded)
+    wanted = max(1, int(32 * 1024 / max(average, 1.0)))
+    return b"".join(encoded[::max(1, len(encoded) // wanted)])[-32 * 1024:]
+
+
+def _dict7(root, dict_id, title, rows, damaged=()):
+    """A schema-7 index as Anki Miner 3.14 writes it; `damaged`: the (term, sequence) rows whose bytes are cut short."""
+    import zlib
+    folder = os.path.join(root, "dicts", dict_id)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "index.sqlite")
+    if os.path.exists(path):
+        os.remove(path)
+    preset = _deflate_preset([r[2] for r in rows])
+    primed = zlib.compressobj(6, zlib.DEFLATED, -15, zlib.DEF_MEM_LEVEL, zlib.Z_DEFAULT_STRATEGY, preset)
+
+    def deflate(text):
+        one = primed.copy()
+        return one.compress(text.encode("utf-8")) + one.flush()
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA.replace("content TEXT NOT NULL", "content BLOB NOT NULL")
+                       + "CREATE TABLE content_dict (data BLOB NOT NULL);")
+    conn.execute("INSERT INTO meta VALUES ('source_name', ?)", (title,))
+    conn.execute("INSERT INTO meta VALUES ('schema_version', '7')")
+    conn.execute("INSERT INTO content_dict VALUES (?)", (preset,))
+    conn.executemany("INSERT INTO entries (term, reading, content, score, sequence) VALUES (?, ?, ?, ?, ?)",
+                     [(t, r, deflate(c)[:3] if (t, q) in damaged else deflate(c), s, q) for t, r, c, s, q in rows])
+    conn.commit()
+    conn.close()
+
+
+JITENDEX7 = [("冒険", "ぼうけん", '<ul><li><span class="gloss">adventure</span></li><li>venture</li></ul>', 9, 40),
+             ("気付く", "きづく", "⟶ 気づく", 9, -41),
+             ("気づく", "きづく", '<ul><li><span class="gloss">to notice; to recognize</span></li></ul>', 1, 41),
+             ("支度", "したく", '<ul><li><span class="gloss">preparation; arrangements</span></li></ul>', 5, 42)]
+CEDICT7 = [("认真", "rèn zhēn", '<ul><li>conscientious</li><li>earnest</li><li>serious</li></ul>', 5, 50),
+           ("冒险", "mào xiǎn", '<ul><li>to take risks</li><li>to take chances</li><li>adventure</li></ul>', 5, 51)]
+
+
+def test_a_reimported_3_14_dictionary_answers_again_ja(home):
+    _dict7(home, "jitendex", "Jitendex", JITENDEX7)
+    _chain(home, ("jitendex", True), ("jmdict-english", True))
+    found = own_dicts.lookup([("冒険", "ボウケン"), ("支度", "シタク"), ("峠", "トウゲ")], root=home)
+    assert found[("冒険", "ボウケン")] == ("Jitendex", "adventure\nventure")      # the first in the chain, as before
+    assert found[("支度", "シタク")] == ("Jitendex", "preparation; arrangements")
+    assert found[("峠", "トウゲ")] == ("JMdict", "mountain pass")                 # a schema-6 one beside it still read
+
+
+def test_a_reimported_3_14_dictionary_answers_again_zh(home):
+    _dict7(home, "cc-cedict", "CC-CEDICT", CEDICT7)
+    _chain(home, ("cc-cedict", True))
+    found = own_dicts.lookup([("认真", "rèn zhēn"), ("冒险", "mào xiǎn"), ("没有的词", "")], root=home)
+    assert found == {("认真", "rèn zhēn"): ("CC-CEDICT", "conscientious\nearnest\nserious"),
+                     ("冒险", "mào xiǎn"): ("CC-CEDICT", "to take risks\nto take chances\nadventure")}
+
+
+def test_a_3_14_redirect_row_is_read_then_followed_one_hop(home):
+    # its arrow is inside the deflated bytes: read before the redirect check, or the whole page's Yours was lost
+    _dict7(home, "jitendex", "Jitendex", JITENDEX7)
+    _chain(home, ("jitendex", True))
+    found = own_dicts.lookup([("気付く", "キヅク"), ("冒険", "ボウケン")], root=home)
+    assert found[("気付く", "キヅク")] == ("Jitendex", "to notice; to recognize")
+    assert found[("冒険", "ボウケン")] == ("Jitendex", "adventure\nventure")
+
+
+def test_a_row_that_will_not_inflate_is_no_hit_there_and_never_kept(home, tmp_path):
+    # one damaged row: the next dictionary answers this page, and the next render asks again (a failed read)
+    _dict7(home, "jitendex", "Jitendex", JITENDEX7, damaged=(("冒険", 40),))
+    _chain(home, ("jitendex", True), ("jmdict-english", True))
+    path = str(tmp_path / "own-ja.json")
+    memo = own_dicts.Memo(path)
+    found = own_dicts.lookup([("冒険", "ボウケン"), ("支度", "シタク")], root=home, memo=memo)
+    assert found[("冒険", "ボウケン")] == ("JMdict", "adventure")
+    assert found[("支度", "シタク")] == ("Jitendex", "preparation; arrangements")
+    memo.save()
+    assert "冒険\tボウケン" not in json.load(open(path, encoding="utf-8"))["d"]
+
+
+def test_misses_a_3_0_22_page_kept_from_a_3_14_dictionary_are_never_served(home, tmp_path):
+    # 3.0.22's memo kept every word as a clean miss under the reimported index's stamp: that format is read no more
+    _dict7(home, "jitendex", "Jitendex", JITENDEX7)
+    _chain(home, ("jitendex", True))
+    links = own_dicts.chain(home)
+    old_key = json.dumps([1, own_dicts.TEXT_MAX, own_dicts.ROWS_MAX, home, own_dicts.stamp(links)], ensure_ascii=False)
+    path = str(tmp_path / "own-ja.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "d_key": old_key, "d": {"冒険\tボウケン": None}, "k_key": None, "k": {}}, f)
+    found = own_dicts.lookup([("冒険", "ボウケン")], root=home, memo=own_dicts.Memo(path))
+    assert found == {("冒険", "ボウケン"): ("Jitendex", "adventure\nventure")}
+
+
+def test_a_damaged_sense_never_shown_neither_hides_the_word_nor_is_read(home):
+    # 支度's best entry is whole; another entry of it (never shown: only the best entry's rows are) is cut short
+    rows = JITENDEX7 + [("支度", "したく", "<ul><li>(archaic) dressing up</li></ul>", 1, 43)]
+    _dict7(home, "jitendex", "Jitendex", rows, damaged=(("支度", 43),))
+    _chain(home, ("jitendex", True), ("jmdict-english", True))
+    assert own_dicts.lookup([("支度", "シタク")], root=home) == {("支度", "シタク"): ("Jitendex", "preparation; arrangements")}
+
+
+def test_a_preset_stored_as_text_is_no_hit_never_an_error(home):
+    _dict7(home, "jitendex", "Jitendex", JITENDEX7)
+    conn = sqlite3.connect(os.path.join(home, "dicts", "jitendex", "index.sqlite"))
+    conn.execute("UPDATE content_dict SET data = 'not a preset'")
+    conn.commit()
+    conn.close()
+    _chain(home, ("jitendex", True), ("jmdict-english", True))
+    assert own_dicts.lookup([("冒険", "ボウケン")], root=home) == {("冒険", "ボウケン"): ("JMdict", "adventure")}

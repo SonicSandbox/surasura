@@ -432,12 +432,13 @@ def test_hello_lists_both_routes_so_the_page_shows_swap_and_add_now():
     assert {"swap/queue", "card/make"} <= set(routes)
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("route", ["swap/queue", "card/make"])
-def test_a_new_ask_starts_connect_and_a_second_press_starts_nothing(ledger, route, monkeypatch):
+def test_a_new_ask_starts_connect_and_a_second_press_starts_nothing(ledger, lang, route, monkeypatch):
     # why: `make_card`'s wake only ends a running Connect's pause; with Connect exited (no job left), a journey ⇄ said
     # *Queued* and nothing came until something else started Connect (Mattias, 2026-11-28: ぐぐっと's swap sat asked)
     from app.connect import kick
-    lang, (word, _old, other) = "ja", CASES["ja"]
+    word, _old, other = CASES[lang]
     item = _library(lang)
     if route == "swap/queue":
         _connects_card(ledger, lang, item)
@@ -449,12 +450,30 @@ def test_a_new_ask_starts_connect_and_a_second_press_starts_nothing(ledger, rout
     assert len(started) == 1, "a second press answers the open ask: nothing more to start"
 
 
-def test_a_refused_press_starts_no_connect(ledger, monkeypatch):
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_refused_press_starts_no_connect(ledger, lang, monkeypatch):
     from app.connect import kick
-    lang, (word, old, _other) = "ja", CASES["ja"]
+    word, old, _other = CASES[lang]
     item = _library(lang)
     _connects_card(ledger, lang, item)
     started = []
     monkeypatch.setattr(kick, "kick", lambda settings, videos=False: started.append(settings))
     assert _refused("swap/queue", lang, word, _line(lang, item, old)[0]).message == door_routes.SAME
     assert started == [] and _asks(ledger) == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("route", ["swap/queue", "card/make"])
+def test_a_known_words_press_is_refused_before_any_start_and_records_only_why(ledger, lang, route, monkeypatch):
+    # A Known word is refused before the start: moving the start above the refusal would wake Connect for nothing.
+    from app.connect import kick
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    line_id = _line(lang, item, other)[0]
+    _lists(lang, known=[word])
+    started = []
+    monkeypatch.setattr(kick, "kick", lambda settings, videos=False: started.append(settings))
+    e = _refused(route, lang, word, line_id)
+    assert (e.message, e.kind) == (door_routes.KNOWN.format(word), "known")
+    assert started == []
+    assert [r["state"] for r in _asks(ledger)] == [swap.DROPPED]               # one record of why, nothing asked

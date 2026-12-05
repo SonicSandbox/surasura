@@ -51,6 +51,11 @@ def test_lines_counts_only_sentences_holding_a_counted_word():
     assert walked.lines() == 2
     assert walk.read([]).lines() == 0                            # an empty file: no sentence at all, never an error
     assert walk.read([SENTENCES[1], SENTENCES[3]]).lines() == 0
+    # a sentence with no token at all (an empty cue line) before, between and after: never counted, never shifting the
+    # count onto its neighbour
+    empty = ("", [])
+    assert walk.read([empty, SENTENCES[0], empty, empty, SENTENCES[1], SENTENCES[2], empty]).lines() == 2
+    assert walk.read([empty, SENTENCES[1], empty]).lines() == 0
 
 
 # --- the plan line's and the counts table's "ks" ------------------------------------------------------------------- #

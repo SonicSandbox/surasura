@@ -51,7 +51,7 @@ def _numbers(language):
 
 
 def _figures(table):
-    return {item: (known, counted) for item, (known, counted, _n) in table.items()}
+    return {item: (known, counted) for item, (known, counted, _n, *_) in table.items()}
 
 
 def _reads(monkeypatch):

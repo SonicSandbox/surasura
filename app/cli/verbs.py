@@ -1425,10 +1425,14 @@ def _check_note_type(loaded, mapping, info=None):
     url = anki_connect.address(loaded)
     if not anki_connect.probe(url, timeout=2).get("ok"):
         return mapping
-    try:
-        model_fields = anki_connect.invoke("modelFieldNames", url, modelName=mapping.note_type)
-    except anki_connect.AnkiError:
-        model_fields = None
+    try:            # busy with a collection operation (the last episode's cards going in): asked again for a while
+        model_fields = anki_connect.patient("modelFieldNames", url, modelName=mapping.note_type)
+    except anki_connect.AnkiError as e:
+        if e.kind != "action" or e.busy:
+            return mapping      # busy, timed out, not answering: unknown, never a missing note type (2026-12-04:
+            #                     Mine again's next episodes stopped on *no note type "Kiku"* with Kiku there) —
+            #                     Anki Miner's own `check` asks again before it mines, as with Anki closed
+        model_fields = None     # Anki's own answer: no such note type
     try:
         fields.check_note_type(mapping, model_fields, fields.pointer(info))
     except fields.NeedsYou as e:

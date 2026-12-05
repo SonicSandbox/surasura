@@ -158,7 +158,10 @@ from operator import itemgetter
 #    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
 # v35 a potential that is a verb of its own (analyzer § A potential that is a verb of its own, ENGINE_REVISION 58): a
 #    v34 row holds 近付く for 顔を近づける — users rebuild once.
-SCHEMA_VERSION = 35
+# v36 a transcript's unpunctuated stretches cut into sentences, two speakers' dash-led lines in one cue apart
+#    (analyzer.transcript_sentences, close_caption; ENGINE_REVISION 59): a v35 row holds such a video as one
+#    sentence — users rebuild once.
+SCHEMA_VERSION = 36
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

@@ -191,18 +191,20 @@ def test_a_swap_takes_its_word_whatever_the_list_holds(monkeypatch, verb, ja_epi
     _list(tmp_path, "ja", JA_LIST)
     monkeypatch.setattr(verbs, "_swap_spec", lambda job, lang: {"word": "先輩", "reading": "", "avoid": []})
     out = verb(ja_episode, {RENSHUU: 0}, {RENSHUU, SENPAI}, {"strategy": "list"})
-    assert _words(out) == [SENPAI]
+    assert _words(out) == [SENPAI] and out["mode"] == "unknown"        # (Swap's, not the list's)
 
 
 # --- 3. the list's spellings, kept ------------------------------------------------------------------------------------ #
 def test_the_lists_spellings_hold_its_entries_the_maps_names_and_the_kana_fold(ja_resources_dir, tmp_path):
-    # why: a card's word is what Anki Miner or you wrote: the entry (お伽話), the library's name of a matched word
-    # (御伽話), or katakana folded (キラキラ is reached by きらきら); never a word off the list (夢)
+    # why: a card's word is what Anki Miner or you wrote: the entry (お伽話; 宇宙, in no episode yet, for your own
+    # card), the library's name of a matched word (御伽話), or katakana folded (a card's きらきら reaches キラキラ,
+    # どらま the list's ドラマ, in no episode yet); never a word off the list (夢)
     _map(ja_resources_dir, "ja")
-    _list(tmp_path, "ja", "お伽話\nきらきら\n練習\n")
+    _list(tmp_path, "ja", "お伽話\nキラキラ\n練習\n宇宙\nドラマ\n")
     got = word_list.live("ja")
     assert {("御伽話", "オトギバナシ"), ("キラキラ", "キラキラ"), RENSHUU} <= got.keys
-    assert {"お伽話", "御伽話", "きらきら", "キラキラ", "練習"} <= got.spellings and "夢" not in got.spellings
+    assert {"お伽話", "御伽話", "きらきら", "キラキラ", "練習", "宇宙", "どらま"} <= got.spellings
+    assert "夢" not in got.spellings
     assert word_list.live("ja") is got                                  # kept while the files are the same
 
 
@@ -232,13 +234,13 @@ def _steps(monkeypatch, notes, made, plan, **saved):
 
 
 def test_the_cap_counts_an_added_words_card_at_once_and_a_removed_ones_not(monkeypatch, ja_resources_dir, tmp_path):
-    # why: SPEC § 4's cap row — Connect's card for 事務所 (added since the last Generate) waits as a listed one; the card
-    # for 頑張る (taken off) no longer holds the cap; 先輩's never did, *Cards for every new word* on or not
+    # why: SPEC § 4's cap row — Connect's cards for 事務所 and 応援 (added since the last Generate) wait as listed ones;
+    # the card for 頑張る (taken off) no longer holds the cap; 先輩's never did, *Cards for every new word* on or not
     _map(ja_resources_dir, "ja")
     _list(tmp_path, "ja", JA_LIST)
-    made = {1: (7, "事務所"), 2: (7, "頑張る"), 3: (7, "先輩"), 4: (7, "練習")}
-    steps = _steps(monkeypatch, [1, 2, 3, 4], made, [RENSHUU, GANBARU], strategy="list", connect_every_word=True)
-    assert steps.waiting_count("ja") == 2
+    made = {1: (7, "事務所"), 2: (7, "頑張る"), 3: (7, "先輩"), 4: (7, "練習"), 5: (7, "応援")}
+    steps = _steps(monkeypatch, [1, 2, 3, 4, 5], made, [RENSHUU, GANBARU], strategy="list", connect_every_word=True)
+    assert steps.waiting_count("ja") == 3
 
 
 def test_with_the_list_off_the_cap_counts_as_before(monkeypatch, ja_resources_dir, tmp_path):

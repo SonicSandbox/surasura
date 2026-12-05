@@ -6,7 +6,8 @@ What each test holds still:
   furigana and punctuation aside, a line inside the old card's sentence counts as it); an episode that says the word
   only there gives no card (`only-line`, the picker's one rule), and the swap tries another episode, then waits;
 - **never for a word now Known or Ignored:** checked at the ask, at the job's start and at its end — the swap queue's
-  entry dropped with why ("known" · "ignored");
+  entry dropped with why ("known" · "ignored"); "known" only in *A new card* mode — in *Same card, new sentence* a ⇄
+  swaps known or not (SWAP-FIX, Sonic 2026-12-04: "The whole point of swapping is to swap it");
 - **one maker:** the swap queue's entries and Kyou-DW's *Bad card* both ask through `make_card`; Connect's job of kind
   `swap` picks only that word (whatever the list, its old card), is never moved by a store ask nor un-asked, and makes
   no receipt;
@@ -87,6 +88,18 @@ def test_an_episode_saying_the_word_only_in_its_old_cards_lines_gives_no_card(la
 def test_a_known_or_ignored_word_is_never_sent_by_a_swap(lang):
     word, old, _other = CASES[lang]
     assert _swap_pick(lang, [old], known={word})["words"] == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_known_word_swap_kept_known_or_not_is_sent(lang):
+    # SWAP-FIX: in *Same card, new sentence* Swap keeps a ⇄ of a known word (`swap.swaps_known`); its spec says so and
+    # the pick sends the word, its old line still never the card's
+    word, old, other = CASES[lang]
+    read, tokens = _read(lang)
+    spec = {"word": word, "reading": "", "avoid": [old], "line": None, "known": True}
+    got = pick.pick(read, tokens, lang, lambda key: key[0] == word, mode="list", listed={}, carded=set(), swap=spec)
+    assert [w["word"] for w in got["words"]] == [word]
+    assert other in got["words"][0]["line_text"] and not sentences.same_line(got["words"][0]["line_text"], [old])
 
 
 def test_the_old_cards_sentence_as_anki_holds_it_still_counts_as_its_line():
@@ -231,9 +244,11 @@ def test_a_queued_green_becomes_one_swap_job_then_made_with_the_pair_and_the_old
     assert got["queued"] == 1 and picked == [(word, [old])]          # the old card's line from Connect's record
     row = swap._rows(ledger, "language = ?", (lang,))[0]
     job = ledger.job_by_id(row["job_id"])
-    assert (job["kind"], job["item_id"], job["words"], job["state"]) == (SWAP, 7, [(word, "")], "queued")
+    key = sentences.swap_key(lang, word, "", [old])                  # SWAP-FIX: the word as its old line reads it
+    assert (job["kind"], job["item_id"], job["words"], job["state"]) == (SWAP, 7, [key], "queued")
     assert job["asked_at"]                                           # the learner's move: never held by the cap
-    assert swap.spec_of(job["id"], lang) == {"word": word, "reading": "", "avoid": [old], "line": other}
+    assert swap.spec_of(job["id"], lang) == {"word": word, "reading": key[1], "avoid": [old], "line": other,
+                                             "known": True}     # *Same card, new sentence*: sent known or not
     _make_the_job(ledger, row)
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     row = _row(ledger, row["id"])
@@ -247,6 +262,7 @@ def test_a_queued_green_becomes_one_swap_job_then_made_with_the_pair_and_the_old
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_word_known_or_ignored_between_queue_and_make_is_dropped_with_why(ledger, lang, monkeypatch):
     word = CASES[lang][0]
+    h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
     _lists(lang, known=[word])
     entry = _queued(lang, word)
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: pytest.fail("no line for a known word"))
@@ -259,8 +275,34 @@ def test_a_word_known_or_ignored_between_queue_and_make_is_dropped_with_why(ledg
     assert not ledger.jobs(lang)
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("in_place, lists, why", [(False, {"known": True}, "known"), (True, {"ignored": True}, "ignored")],
+                         ids=["known-in-a-new-card", "ignored-in-same-card"])
+def test_a_swap_dropped_as_its_card_spells_it_drops_with_anki_closed_never_reading_the_old_card(ledger, lang, in_place,
+                                                                                               lists, why):
+    # SWAP-FIX (row 12): the old card's sentence is read only for an ask that may be made — a ⇄ on a card Connect
+    # didn't make, waiting for Anki, whose word turns known (*A new card*) or ignored drops at the next look, even
+    # while Anki still can't be read
+    word = CASES[lang][0]
+    h.write_settings(target_language=lang, swap_in_place=in_place, swap_in_place_chosen=True)
+    _lists(lang)
+    entry = _queued(lang, word)
+    anki = Anki()
+
+    def closed(_ids):
+        raise OSError("Anki closed")
+    anki.notes = closed
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert [r["state"] for r in swap._rows(ledger, "1 = 1")] == [swap.ASKED]       # (its old line: the next look)
+    _lists(lang, **{k: [word] for k in lists})
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert [e["why"] for e in swap_queue.load(lang) if e["id"] == entry["id"]] == [why]
+    assert [r["state"] for r in swap._rows(ledger, "1 = 1")] == [swap.DROPPED] and not ledger.jobs(lang)
+
+
 def test_a_word_known_while_its_job_ran_is_dropped_at_the_end(ledger, monkeypatch):
     lang, (word, _old, other) = "ja", CASES["ja"]
+    h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
     _lists(lang)
     entry = _queued(lang, word)
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (7, other))
@@ -341,6 +383,7 @@ def test_two_greens_for_one_word_share_one_new_card(ledger, monkeypatch):
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     rows = swap._rows(ledger, "1 = 1")
     assert [r["state"] for r in rows] == [swap.QUEUED, swap.ASKED] and len(ledger.jobs(lang)) == 1
+    assert rows[1]["avoid"]                 # SWAP-FIX (row 13): its old line read once, kept: no Anki read each look
     _make_the_job(ledger, rows[0])
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     made = {e["id"]: e for e in swap_queue.load(lang)}
@@ -878,6 +921,7 @@ def test_the_maker_itself_drops_a_known_or_ignored_word_at_once(ledger, lang):
     # Why: Kyou-DW's *Bad card* and the journey's ⇄ call the maker directly; they must hear "known" / "ignored" at
     # once, with nothing asked, not a look later.
     word = CASES[lang][0]
+    h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
     _lists(lang, known=[word])
     got = swap.make_card(lang, word, old_note=900, ledger=ledger, wake=False)
     assert (got["state"], got["why"]) == (swap.DROPPED, "known")
@@ -890,6 +934,7 @@ def test_the_maker_itself_drops_a_known_or_ignored_word_at_once(ledger, lang):
 def test_an_ask_whose_word_became_known_before_its_job_is_dropped_when_it_starts(ledger, monkeypatch):
     # Why: an ask recorded while the word was new, then known before Connect's look: no job, the entry dropped.
     lang, (word, _old, other) = "ja", CASES["ja"]
+    h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
     _lists(lang)
     got = swap.make_card(lang, word, old_note=900, ledger=ledger, wake=False)
     assert got["state"] == swap.ASKED
@@ -903,6 +948,7 @@ def test_an_ask_whose_word_became_known_before_its_job_is_dropped_when_it_starts
 def test_a_word_known_while_its_last_try_ran_is_dropped_not_left_waiting(ledger, monkeypatch):
     # Why: on its third episode an ask would wait 6 h; a word known meanwhile is dropped at the job's end instead.
     lang, (word, _old, other) = "ja", CASES["ja"]
+    h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
     _lists(lang)
     entry = _queued(lang, word)
     monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (7, other))
@@ -914,6 +960,32 @@ def test_a_word_known_while_its_last_try_ran_is_dropped_not_left_waiting(ledger,
     swap.look(Steps(), ledger, lang, anki=Anki(), files=5)
     assert (_row(ledger, row["id"])["state"], _row(ledger, row["id"])["why"]) == (swap.DROPPED, "known")
     assert [e["why"] for e in swap_queue.load(lang) if e["id"] == entry["id"]] == ["known"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_in_same_card_new_sentence_a_known_words_swap_is_never_dropped_as_known(ledger, lang, monkeypatch):
+    # Why (SWAP-FIX, Sonic 2026-12-04: "The whole point of swapping is to swap it"): a ⇄ asks a better sentence for a
+    # card the learner studies, so in *Same card, new sentence* (the default) "known" never drops it — not at the ask,
+    # not at the job's start, not at its end. "ignored" still does; a *Bad card* of a known word still drops "known".
+    word, _old, other = CASES[lang]
+    h.write_settings(target_language=lang)                 # *Same card, new sentence*: the default
+    _lists(lang, known=[word])
+    got = swap.make_card(lang, word, old_note=900, ledger=ledger, wake=False)
+    assert got["state"] == swap.ASKED
+    asked = []
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: asked.append(a[1]) or (7, other))
+    swap.look(Steps(), ledger, lang, anki=Anki(), files=5)
+    row = _row(ledger, got["id"])
+    assert row["state"] == swap.QUEUED and asked
+    assert swap.spec_of(row["job_id"], lang)["known"] is True      # the pick sends it though known
+    ledger.set_state(row["job_id"], "done")                 # nothing made: the next episode, never "known"
+    swap.look(Steps(), ledger, lang, anki=Anki(), files=5)
+    assert _row(ledger, got["id"])["why"] != "known"
+    bad = swap.make_card(lang, word, old_note=901, ledger=ledger, wake=False, by=swap.BY_BAD_CARD)
+    assert (bad["state"], bad["why"]) == (swap.DROPPED, "known")
+    _lists(lang, ignored=[word])
+    again = swap.make_card(lang, word, old_note=902, ledger=ledger, wake=False)
+    assert (again["state"], again["why"]) == (swap.DROPPED, "ignored")
 
 
 def test_a_picked_line_that_is_the_old_cards_own_is_never_the_line(ledger, monkeypatch):

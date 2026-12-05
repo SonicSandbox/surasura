@@ -710,9 +710,12 @@ def test_a_lined_up_part_goes_as_one_audio_episode_a_file_and_the_rest_as_the_bo
     steps = runner.Steps({})
     monkeypatch.setattr(steps, "_mine_one", one)
     got = steps.mine("ja", {"id": 3}, picked, words, 2)
-    assert calls == [(audio[0], os.path.join(SYNCED, "toshisyun_01.srt"), None, ["若者"], 2, [20.84]),
-                     (audio[1], os.path.join(SYNCED, "toshisyun_02.srt"), None, ["贅沢"], "2-1", [23.92]),
-                     (None, None, "book.epub", ["吾輩"], "2-2", [None])]
+    # (each file's subtitle goes as a copy holding only its words' lines, named as the file: RR-48HWFH)
+    sent = [(c[0], os.path.basename(c[1] or ""), [s for s, _e, _t in lineup.srt_cues(c[1])] if c[1] else None) + c[2:]
+            for c in calls]
+    assert sent == [(audio[0], "toshisyun_01.srt", [20.84], None, ["若者"], 2, [20.84]),
+                    (audio[1], "toshisyun_02.srt", [23.92], None, ["贅沢"], "2-1", [23.92]),
+                    (None, "", None, "book.epub", ["吾輩"], "2-2", [None])]
     assert [o["word"] for o in got["outcomes"]] == ["若者", "吾輩", "贅沢"]
     assert all(o["outcome"] == "made" for o in got["outcomes"])
 

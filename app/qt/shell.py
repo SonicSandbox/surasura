@@ -1787,6 +1787,10 @@ class ShellWindow(QMainWindow):
             lst.words_keep.connect(lambda row, ep, rect: self.words.keep(word_peek.PeekHost.scope(row, ep), _at(rect)))
             lst.words_left.connect(self.words.left)
             lst.delegate.growth = self._growth_of                # Kura-GS: Up next's % hover, its growth line
+        try:                                                     # COMPREHENSION-1: the score each row paints
+            self.score_changed(services.settings.get().get("known_score"))
+        except Exception as e:                                   # (a settings read that fails: the words, as before)
+            applog.log("window", f"Known sentences: the setting couldn't be read: {e!r}")
         # --- W3.1a: the drag, the moves, Done and Undo (`drag.py`), given a writer beside the library ---------------- #
         self.moves = None
         if services.library is not None and services.writer is not None:
@@ -3648,6 +3652,21 @@ class ShellWindow(QMainWindow):
             bridge.run_in_worker(self.services.activated)   # the Tk <FocusIn>: the services keep their throttles
             self._look_for_anki()                           # Kantan-B1 (B3): Anki opened meanwhile?
             self._words_anki()                              # Hover-W: Anki's standing for the word card (throttled)
+
+    def score_changed(self, score):
+        """COMPREHENSION-1: `known_score` painted from now on — every page's rows, the word card's head and the open
+        journey repaint at once (both scores are on every row: no build, no Generate, no redraw)."""
+        for page in self.page_widgets.values():
+            lst = getattr(page, "list", None)
+            delegate = getattr(lst, "delegate", None)
+            if delegate is not None and hasattr(delegate, "set_score") and delegate.set_score(score):
+                lst.viewport().update()
+        card = getattr(self.words, "card", None)
+        if card is not None:
+            card.score = score if score in ("words", "sentences") else "words"
+            if card.isVisible():
+                card._relayout()
+                card.update()
 
     def _growth_of(self, item_id):
         """Kura-GS: an item's growth snapshots from the numbers the rows show (a language switch's new ones), or

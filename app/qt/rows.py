@@ -1169,17 +1169,43 @@ class RowDelegate(QStyledItemDelegate):
         #                                              width) (`title_w`)
         self.growth = None                           # Kura-GS: (item id) -> its growth snapshots or None (the window's
         #                                              numbers, `Numbers.growth`): the % hover's one line
+        self.score = "words"                         # COMPREHENSION-1: `known_score`, the score painted (`set_score`)
+
+    def set_score(self, score):
+        """COMPREHENSION-1: `known_score` ("words" / "sentences") painted from now on — every picture keyed on it, so
+        the view's next paint draws it (both scores are on every row: no build, no Generate). -> whether it changed."""
+        score = score if score in view_rows.SCORES else "words"
+        if score == self.score:
+            return False
+        self.score = score
+        return True
 
     def _pct_tip(self, ep):
         """Up next's % hover (Kantan-B1), and Kura-GS's one line under it: what it was when added
-        (`view_rows.growth_line`), where the store has it."""
+        (`view_rows.growth_line`), where the store has it. COMPREHENSION-1: under *Known sentences* the hover is
+        `view_rows.score_tip` (that score, *N one word away*, the words'), with no growth line (the store keeps no
+        sentence figures: never made up); under *Known words* the sentences' line follows the words' explanation."""
+        if self.score == "sentences" and view_rows.ks_pct(getattr(ep, "ks", None)) is not None:
+            return view_rows.score_tip(ep, "sentences")
         tip = strings.ROWS_HERO_PCT_TIP.format(pct=round(ep.pct))
+        line = view_rows.score_tip(ep, "sentences") if view_rows.ks_pct(getattr(ep, "ks", None)) is not None else None
+        if line:                                         # (the words' figure already said above: the rest of the line)
+            tip = f"{tip}\n{line.rsplit(' · ', 1)[0]}"
         try:
             snaps = None if self.growth is None else self.growth(ep.id)
             line = view_rows.growth_line(snaps, getattr(ep, "added", None))
         except Exception:
             line = None                                  # (the hover never fails for its extra line)
         return tip if not line else f"{tip}\n{line}"
+
+    def _hero_known(self, nxt):
+        """Up next's score line (Kantan-B1's words; COMPREHENSION-1's sentences while `known_score` picks them and its
+        Generate counted them, else the words' line as it says)."""
+        if self.score == "sentences":
+            pct = view_rows.ks_pct(getattr(nxt, "ks", None))
+            if pct is not None:
+                return strings.ROWS_HERO_SENTENCES.format(pct=round(pct))
+        return strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
 
     def _sprite(self, kind, payload, size, dpr, hovered, draw, ident=None, ground="bg", to=None, spare=False,
                 extra=None):
@@ -1201,7 +1227,7 @@ class RowDelegate(QStyledItemDelegate):
         name = "ep" if kind == "ep" else "row"
         cache, kept = self._sprites[name], EPISODES_KEPT if kind == "ep" else SPRITES_KEPT
         key = (kind, payload.key if ident is None else ident, size.width(), size.height(), dpr, style.current(),
-               hovered, extra, scrub.drawing())        # (a picture being taken: its own, scrubbed)
+               hovered, extra, scrub.drawing(), self.score)    # (a picture being taken: its own, scrubbed)
         hit = cache.get(key)
         if hit is not None and (hit[0] is payload or _same_face(hit[0], payload, kind)):
             if hit[0] is not payload:
@@ -2052,11 +2078,11 @@ class RowDelegate(QStyledItemDelegate):
         g["journey"] = None                                   # (every file watched: *Watched it*, no link: Fresh-U 5)
         g["pct"] = None                                       # Kantan-B1: the % says what it counts in its hover
         if nxt.pct is not None and not nxt.watched and not view_rows.audio_only(row):
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
+            known = self._hero_known(nxt)
             hs = TEXT.metrics("hero-sub")
             g["pct"] = QRect(main.left(), y, min(hs.horizontalAdvance(known.rstrip(" ·")), main.width()), stats_h)
         if nxt.pct is not None and nxt.n_new is not None and not nxt.watched:   # *N new words ↗*: the journey (A3; S6);
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))   # no number, no link (row 36)
+            known = self._hero_known(nxt)   # no number, no link (row 36)
             link = strings.ROWS_HERO_NEW_LINK.format(n=nxt.n_new)
             hs = TEXT.metrics("hero-sub")
             x0 = main.left() + hs.horizontalAdvance(known)
@@ -2315,7 +2341,8 @@ class RowDelegate(QStyledItemDelegate):
         if not opened and not alone:
             self._paint_string(p, self._info(row)[0], g["gstr"], mid, sheet, ring=active)
         self._paint_stat(p, row.status, g["stat"], mid, dpr)
-        paint_diff(p, row.pct, row.pct_tone, row.n_new, g["diff"].right(), mid, dpr, row.new_faded)
+        pct, tone = view_rows.shown(row, self.score)             # COMPREHENSION-1: the score `known_score` picks
+        paint_diff(p, pct, tone, row.n_new, g["diff"].right(), mid, dpr, row.new_faded)
         if active:
             self._paint_hover_group(p, g, ground, opened)
 
@@ -2993,7 +3020,8 @@ class RowDelegate(QStyledItemDelegate):
         text_w = cols["text_right"] - cols["text_left"]
         TEXT.draw(p, cols["text_left"], r.center().y(), ep.label, "episode-label", text_w * 0.6,
                   c("ink-dim" if ep.watched else "ink"), dpr=dpr)
-        paint_diff(p, ep.pct, view_tone(ep.pct), ep.n_new, cols["diff"].right(), r.center().y(), dpr, ep.new_faded)
+        pct, tone = view_rows.shown(ep, self.score)              # COMPREHENSION-1
+        paint_diff(p, pct, tone, ep.n_new, cols["diff"].right(), r.center().y(), dpr, ep.new_faded)
         right = cols["stat"].right()
         if ep.status is not None:
             sr = self._ep_pill(r, ep, dpr)
@@ -3062,7 +3090,7 @@ class RowDelegate(QStyledItemDelegate):
             TEXT.draw(p, st.left(), st.center().y(), strings.ROWS_HERO_STATS_NONE, "hero-sub", st.width(),
                       c("ink-dim"), dpr=dpr)
         else:
-            known = strings.ROWS_HERO_KNOWN.format(pct=round(nxt.pct))
+            known = self._hero_known(nxt)
             j = g["journey"]
             if j is None:                               # row 36: no *N new* yet, so no link — the % alone
                 known = known.rstrip(" ·")

@@ -33,6 +33,10 @@ DEFAULT_SETTINGS = {
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
+    # Which score each episode shows (Settings → Content, *Each episode's score*; COMPREHENSION-1, Sonic 12-04): "words"
+    # (Known words, the share of its words known) or "sentences" (Known sentences); the other is on the hover. Both are
+    # always counted: the window and the journey repaint, never a Generate or a redraw
+    "known_score": "words",
     # What ▶ opens a video or an EPUB with (Settings → Content, *Videos open in* / *Books open in*; Sonic 2026-11-05,
     # the mock's rows): "default" — the program Windows opens it with — or "program", the one chosen there
     # (`open_video_program` / `open_book_program`: its path, kept when "default" is picked again). YouTube always opens

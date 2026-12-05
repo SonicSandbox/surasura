@@ -137,7 +137,17 @@ def page_settings(settings):
     and ⌕'s switch and category (`journey_settings.lookup_values`: Settings' rows, not the page's ⚙)."""
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
-    return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings)}
+    return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
+            "known_score": known_score(settings)}
+
+
+def known_score(settings):
+    """COMPREHENSION-1: `known_score` as the page reads it ("words" / "sentences"; anything else the words). In the
+    head at the render, never in the render signature: the door's state answer carries a later switch
+    (`journey_settings.door_state`), and the page repaints in place."""
+    from app.services.view_rows import SCORES
+    value = (settings or {}).get("known_score")
+    return value if value in SCORES else "words"
 
 
 def sentences_of(row, per_word):
@@ -1131,6 +1141,27 @@ def _plan_pcts(plan, by_name=None):
         return None
 
 
+def _plan_ks(plan, by_name=None):
+    """{file's key (`_plan_files`'): [*Known sentences* %, to a tenth, or None; sentences one word away]} from each
+    file's "ks" (COMPREHENSION-1: the plan's line, or the counts table's) — files a Generate before it never counted
+    left out; None without a plan."""
+    if plan is None:
+        return None
+    try:
+        from app.services.view_rows import ks_pct
+        by_name = _plan_files(plan) if by_name is None else by_name
+        of = getattr(plan.per_file, "ks", None)         # the counts table's (`plan_engine.read_counts`)
+        out = {}
+        for name, f in by_name.items():
+            ks = of(f) if of is not None else plan.per_file[f].get("ks")
+            if ks:
+                pct = ks_pct(ks)
+                out[name] = [None if pct is None else round(pct, 1), ks[2]]
+        return out
+    except Exception:
+        return None
+
+
 def _plan_words(plan, word_id, n):
     """Each page word's key in the plan -> array, one number a word (-1: none), from `word_id` {(Word, Reading): its
     word index} (`build`'s); `_ahead` and `_ready` read it, made once a render. None when the plan can't be read."""
@@ -1271,6 +1302,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     # caller hands it in, else the store's 'last' snapshot (the same count, kept by that Generate); else none
     plan_files = _plan_files(plan, by_path)
     plan_pcts = _plan_pcts(plan, plan_files) if plan_files is not None else None
+    plan_ks = _plan_ks(plan, plan_files) if plan_files is not None else None     # COMPREHENSION-1
 
     def add_ep(item_id, name, key, tier, kind, show, watched, cards, missing, pre, growth, last=None, counted=True):
         coverage = plan_pcts.get(key) if plan_pcts is not None else _pct(last)
@@ -1281,7 +1313,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             aside.add(len(eps))
         ep_keys.append(key)
         eps.append([item_id, name, None, show, tier, kind, coverage, 0, 0,
-                    _stone_state(watched, cards, item_id is not None and item_id in nothing), flags, pre, growth])
+                    _stone_state(watched, cards, item_id is not None and item_id in nothing), flags, pre, growth,
+                    plan_ks.get(key) if plan_ks is not None else None])     # 13: *Known sentences* (COMPREHENSION-1)
 
     if facts is not None:
         from app import library_store

@@ -42,7 +42,8 @@
   after `release()`.
 - **`finish(deadline)`**: the quit waits for the queue (*Saving your moves…*); what is left at the deadline stays in the
   journal for the next start.
-- **`Numbers`**: the reader's numbers provider (`numbers()` → (version, {item_id: (known, counted, n_new)})) over the plan
+- **`Numbers`**: the reader's numbers provider (`numbers()` → (version, {item_id: (known, counted, n_new, ks)}), ks
+  *Known sentences*' (sentences, clear, one word away) or None — COMPREHENSION-1) over the plan
   engine, built from the plan file on its own worker. *% known* is the plan's own per-file count (the tokens known before
   any file over the tokens counted: order-free, as the last Generate left it); *N new* is the engine's, kept live by
   `after_move` (the touched rows within RP-6's 50 ms) and `resync()` for everything else. With no plan, a plan that
@@ -2971,8 +2972,8 @@ class Numbers:
                 item = eng._ids[f]
                 if item is None:
                     continue
-                known, counted, _n = table.get(item, (0, 0, None))
-                touched[item] = table[item] = (known, counted, after[f])
+                got = table.get(item) or (0, 0, None)
+                touched[item] = table[item] = (got[0], got[1], after[f]) + tuple(got[3:4])
             if not touched:
                 return {}
             self._publish(table, set(touched))
@@ -3035,8 +3036,10 @@ class Numbers:
         counts = {}
         for f, item in enumerate(ids):
             if item is not None:
-                total, baseline = plan.per_file[f]["prog"][0], plan.per_file[f]["prog"][1]
-                counts[item] = (baseline, total, None)
+                line = plan.per_file[f]
+                total, baseline = line["prog"][0], line["prog"][1]
+                ks = line.get("ks")                 # COMPREHENSION-1: *Known sentences*' figures (None: not counted)
+                counts[item] = (baseline, total, None, tuple(ks) if ks else None)
         order = self._order(store)                  # read once a load: the staleness check and the engine share it
         why = self._stale(plan, store, ids, order)
         if why is not None:
@@ -3084,7 +3087,7 @@ class Numbers:
         for f, item in enumerate(ids):
             if item is not None:
                 total, baseline = table.per_file.prog(f)
-                counts[item] = (baseline, total, None)
+                counts[item] = (baseline, total, None, table.per_file.ks(f))
         why = self._stale(light, store, ids, self._order(store), check=lambda _plan, _store: verdict[1])
         self._set(None, self._kept(counts), why, key)
         return True
@@ -3186,15 +3189,15 @@ class Numbers:
         numbered has none."""
         with self._lock:
             last = self._table if self._seeded is None else self._seeded
-        return Kept({item: (known, counted, (last.get(item) or (0, 0, None))[2])
-                     for item, (known, counted, _n) in counts.items()})
+        return Kept({item: (known, counted, (last.get(item) or (0, 0, None))[2], ks)
+                     for item, (known, counted, _n, ks) in counts.items()})
 
     def _figures(self, eng, counts):
         n_new = eng._n_new
         table = {}
-        for item, (known, counted, _n) in counts.items():
+        for item, (known, counted, _n, ks) in counts.items():
             f = eng._f_of.get(item)
-            table[item] = (known, counted, n_new[f] if f is not None and eng._pos[f] is not None else None)
+            table[item] = (known, counted, n_new[f] if f is not None and eng._pos[f] is not None else None, ks)
         return table
 
     def _set(self, eng, table, why, key):

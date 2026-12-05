@@ -18,7 +18,7 @@ import importlib.util
 # (J-RETIRE): a saved Zen look is one more look.
 PLACED = {
     "exclude_single": "analysis:ja", "open_app_mode": "neither", "theme": "neither", "strategy": "analysis",
-    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "target_language": "analysis",
+    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "known_score": "neither", "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
     "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)

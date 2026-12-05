@@ -334,6 +334,8 @@ def _validate(plan, deep=True):
                 isinstance(sib, list) and len(sib) == 2 and isinstance(sib[0], str) and _count(sib[1])
                 for sib in prog[6]):
             raise PlanError("a file's progressive record is damaged")
+        if not ks_valid(line.get("ks")):
+            raise PlanError("a file's known sentences are damaged")
     if uses != [key[4] for key in plan.keys]:
         raise PlanError("the plan file's uses don't add up to its words' Occurrences")
 
@@ -417,7 +419,8 @@ def counts(path):
                 found = json.loads(line)
                 if found["f"] != len(per_file):
                     raise PlanError("the plan file's files are out of order")
-                per_file.append({"main": found["main"], "ph": found["ph"], "prog": found["prog"]})
+                per_file.append({"main": found["main"], "ph": found["ph"], "prog": found["prog"],
+                                 "ks": found.get("ks")})
             elif line.startswith(_COUNT_TABLES):
                 (name, chunk), = json.loads(line).items()
                 if name == "files":
@@ -454,8 +457,16 @@ def counts(path):
     return Counts(header, files, keys, per_file)
 
 
+def ks_valid(ks):
+    """A plan line's "ks" (COMPREHENSION-1): None, or [sentences, clear, one word away] — ints, the clear and the one
+    word away apart and both within the sentences."""
+    return ks is None or (isinstance(ks, list) and len(ks) == 3 and all(type(x) is int for x in ks)
+                          and 0 <= ks[1] and 0 <= ks[2] and ks[1] + ks[2] <= ks[0] < _LIMIT)
+
+
 COUNTS_FILE = "plan_counts.bin"         # results/: the journey's counts, beside the plan (`CountsTable`)
-COUNTS_FORMAT = 2                       # its head's "counts" (2, E-NAMES: its files are paths; 1 held report names)
+COUNTS_FORMAT = 3                       # its head's "counts" (3, COMPREHENSION-1: each file's *Known sentences*
+#                                         figures too; 2, E-NAMES: its files are paths; 1 held report names)
 _NO_PHRASES = ()
 
 
@@ -473,6 +484,7 @@ class CountsTable:
     def __init__(self):
         self._renumber, self.keys, self.files = {}, [], []
         self.uses, self.at, self.total, self.baseline = array("i"), array("i", [0]), array("i"), array("i")
+        self.ks = array("i")            # each file's (sentences, clear, one word away); -1s: not known (`add`)
 
     def start(self, keys, rows, names):
         """The plan's keys, its rows (None: not listed) and its files' paths (the plan's `files`: what tells two files
@@ -484,8 +496,9 @@ class CountsTable:
                 self.keys.append([keys[k][0], keys[k][1]])
         self.files = list(names)
 
-    def add(self, main, phrases, prog):
-        """One file's line as the plan has it ([k, uses, …] twice, its `prog`), in the plan's order."""
+    def add(self, main, phrases, prog, ks=None):
+        """One file's line as the plan has it ([k, uses, …] twice, its `prog`, its "ks": *Known sentences*' (sentences,
+        clear, one word away) or None), in the plan's order."""
         renumber, counts = self._renumber, {}
         for table in (main, phrases):
             for k, n in zip(table[0::2], table[1::2]):
@@ -497,16 +510,17 @@ class CountsTable:
         self.at.append(len(self.uses))
         self.total.append(prog[0])
         self.baseline.append(prog[1])
+        self.ks.extend(ks if ks is not None else (-1, -1, -1))
 
     def write(self, results_dir, run_signature):
         """Write the table (atomically: a temp file, then `os.replace`) for the plan `run_signature` wrote. -> True,
         or False (an old table stays, for its own run: never read for this one). Never raises."""
-        if len(self.total) != len(self.files):
+        if len(self.total) != len(self.files) or len(self.ks) != 3 * len(self.files):
             return False
         path = os.path.join(results_dir, COUNTS_FILE)
         tmp = f"{path}.{os.getpid()}.tmp"
         try:
-            body = b"".join(a.tobytes() for a in _little(self.at, self.total, self.baseline, self.uses))
+            body = b"".join(a.tobytes() for a in _little(self.at, self.total, self.baseline, self.ks, self.uses))
             head = {"counts": COUNTS_FORMAT, "run_signature": run_signature, "keys": self.keys, "files": self.files,
                     "uses": len(self.uses), "crc": zlib.crc32(body)}
             with open(tmp, "wb") as f:
@@ -595,11 +609,11 @@ class _Keys:
 
 class _CountLines:
     """`read_counts`' per-file lines, kept as the table's arrays and each read as `counts` gives a line: {"main": [k,
-    uses, …], "ph": (), "prog": (total, baseline)}."""
-    __slots__ = ("_uses", "_at", "_total", "_baseline")
+    uses, …], "ph": (), "prog": (total, baseline), "ks": (sentences, clear, one word away) or None}."""
+    __slots__ = ("_uses", "_at", "_total", "_baseline", "_ks")
 
-    def __init__(self, uses, at, total, baseline):
-        self._uses, self._at, self._total, self._baseline = uses, at, total, baseline
+    def __init__(self, uses, at, total, baseline, ks):
+        self._uses, self._at, self._total, self._baseline, self._ks = uses, at, total, baseline, ks
 
     def __len__(self):
         return len(self._total)
@@ -608,11 +622,17 @@ class _CountLines:
         if f < 0:
             f += len(self._total)
         return {"main": self._uses[self._at[f]:self._at[f + 1]], "ph": _NO_PHRASES,
-                "prog": (self._total[f], self._baseline[f])}
+                "prog": (self._total[f], self._baseline[f]), "ks": self.ks(f)}
 
     def prog(self, f):
         """A file's `prog` alone (`journey_render._plan_pcts` reads every file's: no line made for it)."""
         return self._total[f], self._baseline[f]
+
+    def ks(self, f):
+        """A file's *Known sentences* figures alone, (sentences, clear, one word away) — None when the table doesn't
+        know them."""
+        got = tuple(self._ks[3 * f:3 * f + 3])
+        return None if got[0] < 0 else got
 
     def keys_of(self, f):
         """A file's listed keys alone, one slice of the table (`journey_render._ready` reads every unwatched file's: no
@@ -636,24 +656,26 @@ def read_counts(path, run_signature):
             return None
         keys, files, n = head["keys"], head["files"], head["uses"]
         if not all(isinstance(k, list) and len(k) == 2 for k in keys) or \
-                not all(isinstance(rel, str) for rel in files) or len(body) != 4 * (3 * len(files) + 1 + n):
+                not all(isinstance(rel, str) for rel in files) or len(body) != 4 * (6 * len(files) + 1 + n):
             return None
         arrays, view, at = [], memoryview(body), 0
-        for size in (len(files) + 1, len(files), len(files), n):
+        for size in (len(files) + 1, len(files), len(files), 3 * len(files), n):
             a = array("i")
             a.frombytes(view[at:at + 4 * size])
             at += 4 * size
             arrays.append(a)
         view.release()
-        at, total, baseline, uses = _little(*arrays)
+        at, total, baseline, ks, uses = _little(*arrays)
         if at[0] != 0 or at[-1] != n or any(at[f] > at[f + 1] for f in range(len(files))) or \
                 any(d % 2 for d in (at[f + 1] - at[f] for f in range(len(files)))) or \
-                (n and not 0 <= min(uses[0::2]) <= max(uses[0::2]) < len(keys)):
+                (n and not 0 <= min(uses[0::2]) <= max(uses[0::2]) < len(keys)) or \
+                any(not (ks[i] == ks[i + 1] == ks[i + 2] == -1 or 0 <= ks[i + 2] <= ks[i] and 0 <= ks[i + 1]
+                         and ks[i + 1] + ks[i + 2] <= ks[i]) for i in range(0, len(ks), 3)):
             return None
         if n and max(uses) < 1 << 16 and min(uses) >= 0:
             uses = array("H", uses)         # the narrower type when every key and count fits (2 bytes a number, not 4)
         return Counts({"run_signature": run_signature, "counts": COUNTS_FORMAT}, _Names(files), _Keys(keys),
-                      _CountLines(uses, at, total, baseline))
+                      _CountLines(uses, at, total, baseline, ks))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None
 

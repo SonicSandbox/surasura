@@ -458,7 +458,7 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     aside INTEGER NOT NULL DEFAULT 0,   -- 1 with counted 0: set aside (W-1), never summed, the name tables' evidence
     counts BLOB,               -- zlib(json {"lemma|reading": n}) for O(delta) subtract
     bound  BLOB,               -- zlib(json {"lemma|reading": n}) — one-kanji words' uses as pieces (Japanese)
-    names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (Japanese)
+    names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (both languages)
     lines BLOB,                -- zlib(json [key << 2 | marks, ...]) — each sentence's line (app/song_lines.py)
     words BLOB,                -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
                                -- once while the sentence table is on (E-INDEX); NULL: the walk counts them

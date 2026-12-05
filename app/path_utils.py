@@ -1114,14 +1114,14 @@ def append_text(path, text, language=None):
 LIST_FIELD_LIMIT = 2 ** 31 - 1
 
 
-def list_reader(f, header=True):
+def list_reader(f, header=True, delimiter=","):
     """A csv reader for one of Generate's lists (`results/*.csv`, or a list written the same way) on the open file
     `f`: `csv.DictReader` (header=False: `csv.reader`), the field limit raised for the process first. Every reader of
-    a list reads through it."""
+    a list reads through it (`delimiter`: a known-words list's tab or semicolon, MIGAKU-LIST)."""
     import csv
     if csv.field_size_limit() < LIST_FIELD_LIMIT:
         csv.field_size_limit(LIST_FIELD_LIMIT)
-    return csv.DictReader(f) if header else csv.reader(f)
+    return csv.DictReader(f, delimiter=delimiter) if header else csv.reader(f, delimiter=delimiter)
 
 
 def write_app_log(msg):

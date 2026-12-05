@@ -999,9 +999,12 @@ def coverage_target(settings, language):
     return 90 if value is None else value
 
 
-def mine_mode(settings) -> str:
-    """Connect's pick mode (`app/connect/pick.py`'s MODES) from the settings: "unknown" with *Cards for every new
-    word* on, else "list" — the list (Level) decides (Kantan-MO; *Only i+1* retired)."""
+def mine_mode(settings, language=None) -> str:
+    """Connect's pick mode from the settings: "word_list" while *Your word list* chooses `language`'s words (`picks`,
+    WHITELIST § 4: the list read live; *Cards for every new word* not read), else "unknown" with *Cards for every new
+    word* on, else "list" — the list (Level) decides (Kantan-MO; *Only i+1* retired). No language: the last two."""
+    if language is not None and picks(settings, language) == "list":
+        return "word_list"
     return "unknown" if connect_every_word(settings) else "list"
 
 

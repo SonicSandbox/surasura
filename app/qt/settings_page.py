@@ -476,7 +476,7 @@ class Slab(QWidget):
 # leaving this computer, something that replaces or deletes for good, and Anki Miner's credit (Sonic's own words). A
 # live line in its place — a state, a warning, a readout — always shows (`described`).
 HELP_SHOWN = frozenset((
-    "known_import",              # replaces your known words
+    "known_import",              # may replace your known words
     "update_check_enabled",      # asks GitHub at start
     "telemetry_enabled",         # what the counts never hold
     "covers_download",           # what goes to AniList and YouTube

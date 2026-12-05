@@ -45,7 +45,7 @@
 
 ## 4. Your list and your journey
 
-![The journey: each episode's new words with a sentence from it](assets/images/readme/journey.png)
+![The journey: each new word in an episode, with the sentences you'll meet it in](assets/images/readme/journey.png)
 
 - **Generate** (top) builds your list from your library and the words you know. It shows ✓ when it's up to date.
 - **Journey ↗** opens it: each episode's new words, in the order you'll meet them, each with a sentence from your

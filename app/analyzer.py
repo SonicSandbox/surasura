@@ -270,7 +270,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     name (chinese_cut's `_address_names`: 阿兹克先生); a show's own names and terms the library keeps using
 #     together are one word (app/names.py § Chinese, behind logic.names_zh_terms); Ignore names reads Chinese.
 #     SCHEMA_VERSION 37. (59: SENTENCES-1, 60: COMPREHENSION-1.)
-ENGINE_REVISION = 61
+# 62: the Chinese cut (ZH-CUT-1): right after a number or 这 / 那 / 哪 / 几 / 每 / 某, a measure word jieba glued to
+#     its noun is cut off (三本书 is 三 + 本 + 书: chinese_cut's `_guessed_names`, app/cedict_data.py's measure_nouns());
+#     十分 / 非常 / 比较 … + an adjective is read as its two words, and a hand-checked list of literal verb + object
+#     phrases as theirs (喝咖啡 is 喝 + 咖啡) — new rows of app/cedict_data.py's SPLITS. SCHEMA_VERSION 38.
+ENGINE_REVISION = 62
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -2897,9 +2901,10 @@ def chinese_cut(text, cued=None):
     so they are off — but a name it guesses is kept (_guessed_names). jieba's dictionary holds phrases no dictionary
     lists as words (吃了饭, 一碗, 电影吧, 很多): an entry CC-CEDICT doesn't list whose words hold grammar is read as
     those words, and a count CC-CEDICT lists is read as its number and its measure word (一个 is 一 + 个) — the table
-    scripts/build_cedict_data.py builds (app/cedict_data.py). Pieces that say one word doubled are one piece
-    (_join_doubled); chinese_base reads its word. `cued`, a set: receives the place of each name the address cue
-    joined (`_address_names`)."""
+    scripts/build_cedict_data.py builds (app/cedict_data.py); right after a number or 这 / 那 / 哪 / 几 / 每 / 某, a
+    measure word glued to its noun is cut off (三本书 is 三 + 本 + 书, `_guessed_names`). Pieces that say one word
+    doubled are one piece (_join_doubled); chinese_base reads its word. `cued`, a set: receives the place of each name
+    the address cue joined (`_address_names`)."""
     import jieba   # lazy (cached after first use): only a Chinese run loads jieba
     pieces = list(jieba.cut(text, cut_all=False, HMM=False))
     splits = _cedict_table("splits")
@@ -2917,7 +2922,8 @@ def _guessed_names(pieces, splits):
     guessed at, by jieba's own model (finalseg), as its cut with the guesses on would; a guess stays whole when it is
     2-3 characters led by a character CC-CEDICT gives a surname, no word of jieba's dictionary, with no character
     jieba's tags file as grammar and, at 3, no verb last — 李明, 王芳; else its first two characters are tried (龙仁用 is
-    龙仁 + 用), and any other guess stays in characters (我要 is 我 + 要)."""
+    龙仁 + 用), and any other guess stays in characters (我要 is 我 + 要). A measure word jieba glued to a noun
+    (measure_nouns: 本书, 段时间) is cut off right after a number or a demonstrative (`_counts`)."""
     import jieba
     from jieba import finalseg
     freq, family = jieba.dt.FREQ, _cedict_table("surnames")
@@ -2942,6 +2948,7 @@ def _guessed_names(pieces, splits):
 
     out, run = [], []
     chinese = _CHINESE_CHAR
+    nouns = _cedict_table("measure_nouns")
     for piece in pieces:
         if len(piece) == 1:
             single = chinese.get(piece)
@@ -2955,7 +2962,10 @@ def _guessed_names(pieces, splits):
             run = []
         cuts = splits.get(piece)
         if cuts is None:
-            out.append(piece)
+            if piece in nouns and out and _counts(out[-1]):
+                out.extend((piece[0], piece[1:]))     # 三 + 本书 is 三 + 本 + 书 (ZH-CUT-1); 本书 alone stays 'this book'
+            else:
+                out.append(piece)
             continue
         pos = 0
         for n in cuts:
@@ -2964,6 +2974,23 @@ def _guessed_names(pieces, splits):
     if run:
         guessed(run)
     return out
+
+
+# What a measure word counts after (ZH-CUT-1, Sonic 2026-12-04): a number, or one of these demonstratives.
+_COUNTERS_AFTER = frozenset("这那哪几每某")
+
+
+def _counts(piece):
+    """Does a measure word right after `piece` count something — `piece` a number (numerals or digits) or 这 / 那 /
+    哪 / 几 / 每 / 某?"""
+    return bool(piece) and (piece in _COUNTERS_AFTER or not piece.strip(_ZH_NUMERALS) or piece.isdecimal())
+
+
+def _zh_counted(before, piece):
+    """Is `piece` a measure word counting after `before` (十九 + 个, 一 + 碗, 这 + 本)? Such a one never stands in a
+    show's name or term (NAMES-ZH-1 15a, Sonic 2026-12-05: 十九个钱 and 一碗酒 made 个钱 and 碗酒 names), as a
+    Japanese name never starts right after a number (NAMES-KANJI)."""
+    return piece in _cedict_table("measure_chars") and _counts(before)
 
 
 # The address terms a name stands right before (NAMES-ZH-1, Sonic 2026-12-04): 阿兹克先生, 正义小姐.
@@ -3324,7 +3351,7 @@ class ChineseTokenizer(Tokenizer):
                     names.c[word] += 1
                     for char in word:
                         names.q[char] += 1
-                elif not is_skippable and _zh_run_piece(piece):
+                elif not is_skippable and _zh_run_piece(piece) and not (k and _zh_counted(pieces[k - 1], piece)):
                     if not run:
                         run_at = len(current_sentence_tokens)
                     run.append((word, surface))

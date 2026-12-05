@@ -161,7 +161,9 @@ from operator import itemgetter
 # v37 Chinese names (ENGINE_REVISION 61): a run of single characters before 先生 / 小姐 … is one name, and each
 #    Chinese file records its name candidates (app/names.py § Chinese): a v36 row holds 阿 / 兹 / 克 for 阿兹克先生
 #    and no names column — users rebuild once. (36: SENTENCES-1.)
-SCHEMA_VERSION = 37
+# v38 the Chinese cut (ZH-CUT-1, ENGINE_REVISION 62): a v37 row holds 本书 for 三本书, 喝咖啡 and 十分高兴 whole —
+#    users rebuild once.
+SCHEMA_VERSION = 38
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

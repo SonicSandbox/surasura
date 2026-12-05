@@ -1406,7 +1406,9 @@ class WorkNames:
 # stay — when no dictionary spells it (jieba's, CC-CEDICT). Unlike a Japanese run, a Chinese one holds the words around
 # a name (是 + 阿 / 兹 / 克), so every part of a run, 2..ZH_LONGEST characters, is weighed, and the longest the table
 # holds is joined from the left (`_inside`). A run is cut one character at a time by jieba's dictionary and never holds
-# a number, a sound or a pronoun / preposition / conjunction / particle character (`analyzer._zh_run_piece`).
+# a number, a sound or a pronoun / preposition / conjunction / particle character (`analyzer._zh_run_piece`), nor a
+# measure word right after a number or 这 / 那 … (`analyzer._zh_counted`: 十九个钱 makes no 个钱), and no part made only of
+# characters jieba tags a verb or an adverb joins (还欠, 都如) — NAMES-ZH-1 15a, Sonic 2026-12-05.
 # The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w"; "c": each name the
 # address cue joined, analyzer._address_names, counted as a run — a name met only before 先生 joins without it too;
 # "q": each of their characters' uses) as it indexes it, computes the table after indexing (`zh_tables`), applies it
@@ -1420,7 +1422,8 @@ def zh_tables(records, previous=None):
     """The Chinese library's table from every file's `Record` data: {"w": {spelling: [stickiness, spelling, "",
     spelling]}, "lang": "zh", "stamp": …} — each part of a recorded run, 2..ZH_LONGEST characters, joins at STICKY with
     FLOOR uses, or stays while KEEP when `previous` holds it; a part nearly always used inside a longer one that joins
-    (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds. A name
+    (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds, and none
+    made only of characters jieba tags a verb or an adverb (还欠, 有念, 都如: NAMES-ZH-1 15a, Sonic 2026-12-05). A name
     the address cue joined ("c") counts as its run, and one that joins is listed a person's ("p": `zh_name_words`). A
     record of auto-generated captions ("a") counts toward nothing.
     One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST)."""
@@ -1466,14 +1469,17 @@ def zh_tables(records, previous=None):
                   if not any(uses[longer] >= STICKY * uses[spelling] for longer in holders.get(spelling, ()))}
     if passed:
         from app import zh_script
+        from app.analyzer import _zh_tags
         import jieba
         jieba.initialize()          # its dictionary (FREQ) is empty until loaded: a reconcile may tokenize nothing
         freq = jieba.dt.FREQ
         simple = {spelling: zh_script.to_simplified(spelling) for spelling in passed}
         listed = cedict_kinds(simple.values())
+        tags = _zh_tags()
         passed = {} if listed is None else {      # CC-CEDICT unreadable: no spelling can be shown to be no word
             spelling: stick for spelling, stick in passed.items()
-            if not freq.get(simple[spelling]) and simple[spelling] not in listed}
+            if not freq.get(simple[spelling]) and simple[spelling] not in listed
+            and not all(str(tags.get(c) or "")[:1] in ("v", "d") for c in simple[spelling])}
     tables = {"w": {spelling: [round(stick, 3), spelling, "", spelling] for spelling, stick in sorted(passed.items())},
               "lang": "zh"}
     people = sorted(cued.intersection(passed))
@@ -1488,10 +1494,10 @@ def join_zh(pieces, words, table, starts=None):
     Chinese library's "w") holds made one piece, the longest from the left — `words`, the text the pieces spell as the
     tokenizer keys it (its script), is what the table is keyed by. `starts`, a pattern of the table's spellings' first
     two characters: a line holding none is passed over."""
-    from app.analyzer import _zh_run_piece
+    from app.analyzer import _zh_counted, _zh_run_piece
     if starts is not None and starts.search(words) is None:
         return pieces
-    out, run, pos, at = [], [], 0, 0
+    out, run, pos, at, before = [], [], 0, 0, ""
 
     def close():
         if len(run) >= 2:
@@ -1507,7 +1513,7 @@ def join_zh(pieces, words, table, starts=None):
         run.clear()
 
     for piece in pieces:
-        if _zh_run_piece(piece):
+        if _zh_run_piece(piece) and not _zh_counted(before, piece):
             if not run:
                 at = pos
             run.append(piece)
@@ -1516,6 +1522,7 @@ def join_zh(pieces, words, table, starts=None):
                 close()
             out.append(piece)
         pos += len(piece)
+        before = piece
     if run:
         close()
     return out

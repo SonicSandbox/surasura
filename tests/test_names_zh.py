@@ -14,6 +14,7 @@ and a show's own terms too (魔药 is 魔 'demon' + 药 'medicine'). Three rules
 Made-up sentences throughout; the names are common transliterations (莫雷蒂 Moretti, 凡森特 Vincent) or made up.
 """
 import json
+import os
 import pathlib
 from collections import Counter
 
@@ -462,3 +463,49 @@ def test_the_switches_move_the_chinese_run_signature_and_never_the_japanese_one(
         assert (analyzer.settings_signature(_settings(ignore_names=True), language)
                 != analyzer.settings_signature(_settings(ignore_names=False), language)), language
     assert settings_manager.DEFAULT_SETTINGS["logic"]["names_zh_terms"] is True
+
+
+# --- NAMES-ZH-1 15a (Sonic 2026-12-05, both fixes taken): no count, no verbs and adverbs alone ---------------------- #
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LU_XUN = ["samples/zh/HighPriority/孔乙己（鲁迅）.txt", "samples/zh/HighPriority/从百草园到三味书屋（鲁迅）.txt",
+          "samples/zh/LowPriority/故乡（鲁迅）.txt", "samples/zh/LowPriority/风筝（鲁迅）.txt",
+          "tests/Test Resources/zh/chinese_text_1.txt", "tests/Test Resources/zh/night_market.srt"]
+FAKES = {"个钱", "碗酒", "还欠", "有念", "都如"}
+
+
+def test_a_measure_word_after_a_number_stands_in_no_run():
+    """孔乙己's 还欠十九个钱 / 温一碗酒: 个 after 十九 and 碗 after 一 count, so neither starts a run (个钱, 碗酒 were
+    learned as names) — as a Japanese name never starts right after a number (NAMES-KANJI)."""
+    record = names.Record()
+    tok = analyzer.ChineseTokenizer(library=False)
+    list(tok.tokenize_sentences("孔乙己还欠十九个钱。\n温一碗酒，要一碟茴香豆。\n这个钱是你的。\n", names=record))
+    runs = {span[6] for span in record.data().get("s", ())}
+    assert not any(run.startswith(("个", "碗")) for run in runs), runs
+    assert {"个", "碗"}.isdisjoint(record.data()["q"]), "a counting measure word is no run character's use"
+
+
+def test_a_table_spelling_after_a_count_is_not_joined_live():
+    """Live text (join_zh): a table that holds 个钱 still never joins it right after a number."""
+    pieces = _cut("还欠十九个钱。")
+    assert names.join_zh(pieces, "还欠十九个钱。", {"个钱": [1.0, "个钱", "", "个钱"]}) == pieces
+    assert names.join_zh(["个", "钱"], "个钱", {"个钱": [1.0, "个钱", "", "个钱"]}) == ["个钱"], \
+        "first in its line (nothing before it): no count, so it joins as before"
+
+
+def test_a_spelling_made_only_of_verbs_and_adverbs_never_joins():
+    """还欠 (还 d, 欠 v), 有念 (v v), 都如 (d v) are collocations, never a show's name; 倒吊人 (倒 v, 吊 v, 人 n) and 尊名
+    (q q) are LoM's own, and stay."""
+    tables = names.zh_tables([_record("还欠", "有念", "都如", "倒吊人", "尊名")] * 3)
+    assert set(tables["w"]) == {"倒吊人", "尊名"}
+
+
+def test_the_lu_xun_library_learns_its_names_and_none_of_its_collocations():
+    """The zh test library indexed file by file, each table the next one's `previous` (what joined early stays at
+    KEEP): 闰土 and 宏儿 join, and none of the five collocations NAMES-ZH-1 found."""
+    tokenize = ti.make_tokenizer("zh")
+    records, tables = [], None
+    for path in LU_XUN:
+        records.append(tokenize(os.path.join(REPO, *path.split("/")))["names"])
+        tables = names.zh_tables(records, tables)
+        assert FAKES.isdisjoint(tables["w"]), (path, sorted(tables["w"]))
+    assert {"闰土", "宏儿"} <= set(tables["w"])

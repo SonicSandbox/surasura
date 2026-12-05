@@ -21,10 +21,13 @@ dictionary, and the app ships only the result:
                好得多 — never after a noun, never last (种瓜得瓜, 录得 'record (a figure)', 募得 stay whole);
              a sentence-final particle after a verb, an adjective, a noun or a pronoun: 电影吧, 走吧 — never after an
                adverb (甚么 'what' stays whole);
-             the degree adverb 很 before a word: 很多, 很着急;
+             the degree adverb 很 before a word: 很多, 很着急; 十分 非常 特别 相当 比较 有点 before an adjective (jieba's
+               a, ad, an or b tags): 十分高兴, 比较简单 — never before another word (十分钟 'ten minutes', 非常规
+               'unconventional', 比较法 'comparative law' stay whole);
              a number, or a one-character pronoun (这, 那, 每), before a measure word: 一碗, 这次, 两杯.
            A name jieba tags as one (王小明), and a doubled word whose single form CC-CEDICT lists (开开心心, 休息休息),
-           stay whole. A number written in several pieces is one piece (一万二千 + 名, never 一 + 万一 + 千 + 名).
+           stay whole. And VERB_OBJECT, a hand-checked list of literal verb + object phrases CC-CEDICT doesn't list,
+           is read as the verb and its object (喝咖啡 is 喝 + 咖啡, even where jieba tags it a name). A number written in several pieces is one piece (一万二千 + 名, never 一 + 万一 + 千 + 名).
            Where CC-CEDICT lists a number + a measure word, the dictionary still wins — unless it is a count: one the
            treebanks cut after the number in most of their uses, at least twice (一个, 一次, 一种, 一家 are cut; 一下,
            一些, 一样, 一起 are kept whole by the treebanks, the months, 一方面, 两岸 have no measure word).
@@ -48,6 +51,13 @@ dictionary, and the app ships only the result:
            (呃, 呀), and SOUNDS (哈哈, 呵呵, 嘻嘻). Standing on its own — between marks, spaces or its line's edges —
            such a word is a sound, no word (the app: analyzer.chinese_sounds); 好啊's 啊 is grammar and stays.
 
+  MEASURE_NOUNS  jieba's entries of 2-3 characters CC-CEDICT doesn't list that are a measure word (a single
+           character CC-CEDICT gives a classifier sense) + a word CC-CEDICT lists — 本书, 段时间, 首歌: right after a
+           number or 这 / 那 / 哪 / 几 / 每 / 某 the app cuts the measure word off (三本书 is 三 + 本 + 书), and elsewhere
+           leaves them whole (本书 'this book'; app/analyzer.py chinese_cut).
+  MEASURE_CHARS  the measure words of one character: a CC-CEDICT classifier sense or jieba's measure tag (碗). One
+           right after a number or a demonstrative never stands in a show's name or term (十九个钱's 个钱, 一碗酒's 碗酒:
+           app/names.py § Chinese).
   SURNAMES, GRAMMAR_CHARS, VERB_CHARS  what the guard on jieba's guessed names reads (app/analyzer.py chinese_cut):
            the single characters CC-CEDICT gives a surname sense (李 'surname Li', 王, 龙), and those jieba's tag table
            files as grammar (prepositions, conjunctions, particles, modal particles, interjections, onomatopoeia,
@@ -94,6 +104,25 @@ DE_TAG, DI_TAG, DE2_TAG, MODAL_TAG = "uj", "uv", "ud", "y"   # 的, 地, 得, se
 # pronouns, adverbs, numerals, measure words, localisers — a character tagged so is no piece of a name.
 GRAMMAR_TAGS = frozenset(("p", "c", "u", "uj", "ul", "uz", "ug", "uguo", "uv", "ud", "y", "e", "o", "r", "d", "m", "q",
                           "f"))
+# The degree adverbs of more than one character that are cut off an adjective after them, as 很 is off any word
+# (ZH-CUT-1, Sonic 2026-12-04: ANKIMINER-ZH Q2). Each is also another word before other words (十分钟, 非常规, 比较法),
+# so only before an adjective: jieba's tags a, ad, an and b (高兴 is b).
+DEGREE_ADVERBS = frozenset(("十分", "非常", "特别", "相当", "比较", "有点"))
+# Literal verb + object phrases jieba keeps as one entry, read as the verb and its object (ZH-CUT-1, Sonic 2026-12-04:
+# ANKIMINER-ZH Q3, "list only"). Read one by one by hand from jieba's entries CC-CEDICT lacks whose route is a
+# one-character verb + a CC-CEDICT word: kept are the everyday literal ones; left out are figurative phrases (坐江山,
+# 喝墨水, 放长线 — Chinese has no phrase rows, so cut they would lose their meaning), nouns (学杂费, 修理工, 送风口),
+# names (戴大夫, 发罗拉) and a verb + a complement (看不到). Each is the verb's one character + the object.
+VERB_OBJECT = frozenset("""
+    拍桌子 说梦话 发高烧 说胡话 拍巴掌 说瞎话 看电视 踢毽子 放电影 说空话 戴眼镜 发消息 炒黄豆 买房子 买手机 交学费
+    交租金 交费用 修房子 修铁路 做习题 做手势 做手术 做假账 做零工 写序言 写文章 写日记 写错字 卖东西 卖房子 卖火柴
+    卖烧饼 卖狗肉 发传单 发低烧 发信号 发图片 发工资 发帖子 发彩信 发文件 发电报 发红包 发薪水 发高热 发邮件 吃喜糖
+    吃宵夜 吃快餐 吃晚饭 吃水果 吃海鲜 吃火锅 吃零嘴 吃零食 吃饺子 唱国歌 唱山歌 唱歌曲 喝咖啡 喝啤酒 喝牛奶 坐公车
+    坐地铁 坐板凳 坐火车 坐轮椅 坐轿子 坐飞机 学法语 寄挂号信 带徒弟 带电池 弹棉花 弹钢琴 戴假发 戴面具 戴面纱 拍照片
+    拍电报 拍肩膀 拍苍蝇 拿薪水 拿大奖 换尿布 换衣服 换车票 换零钱 搬东西 搬书本 放唱片 放寒假 放烟火 放长假 洗地板
+    洗头发 洗照片 洗衣服 炒年糕 炒栗子 炒花生 炒青菜 炒豆子 爬楼梯 玩电脑 看球赛 租厂房 租房子 穿便衣 穿耳洞 穿衣服
+    订合同 订房间 订机票 订杂志 说坏话 说心里话 跳交谊舞 跳街舞 踢足球 送礼物 逛公园 逛商场 逛商店 逛庙会
+""".split())
 
 
 def _sha256(path):
@@ -373,6 +402,8 @@ def grammar(pieces, tags, measure, token_tag=None):
         last = i == len(pieces) - 1
         if piece == "很" and not last:
             return True
+        if piece in DEGREE_ADVERBS and not last and (tags.get(pieces[i + 1]) or "")[:1] in ("a", "b"):
+            return True
         if not prev:
             continue
         if tag in ASPECT_TAGS and (_verbal(prev_tag) or verb_entry):
@@ -413,12 +444,23 @@ def split_table(entries, units, freq, total, tags, measure):
             k = units[token]
             table[token] = (k, len(token) - k)
             continue
+        if token in VERB_OBJECT and token not in listed:
+            table[token] = (1, len(token) - 1)
+            continue
         if token in listed or tags.get(token) in NAME_TAGS or doubled_form(token, listed):
             continue
         pieces = join_numbers(recut(token, freq, logtotal, listed))
         if len(pieces) > 1 and grammar(pieces, tags, measure, tags.get(token)):
             table[token] = tuple(len(piece) for piece in pieces)
     return table
+
+
+def measure_nouns(entries, freq, measure):
+    """MEASURE_NOUNS: jieba's entries of 2-3 characters CC-CEDICT doesn't list that are a measure word + a word it
+    lists (本书, 段时间) — cut after the measure word by the app only right after a number or a demonstrative."""
+    return frozenset(word for word, count in freq.items()
+                     if count and 2 <= len(word) <= 3 and word not in entries and word[0] in measure
+                     and word[1:] in entries)
 
 
 def jieba_tables():
@@ -480,6 +522,8 @@ def build(gold_dir=GOLD_DIR, jieba_data=None):
             "units": units, "splits": splits, "not_counts": not_counts(entries), "folds": folds, "own_meaning": own,
             "sounds": sounds, "interjections": interjections(entries, freq, tags, sounds),
             "surnames": surnames(entries), "grammar_chars": grammar_chars,
+            "measure_nouns": measure_nouns(entries, freq, measure),
+            "measure_chars": measure | {word for word, tag in tags.items() if len(word) == 1 and tag == "q"},
             "verb_chars": verb_chars}
 
 
@@ -501,7 +545,10 @@ def main(gold_dir=GOLD_DIR, output=OUTPUT, jieba_data=None):
                            n_interjections=len(tables["interjections"]),
                            interjections_tuple="".join(f'"{word}", ' for word in sorted(tables["interjections"])),
                            n_surnames=len(tables["surnames"]), surnames=_chars(tables["surnames"]),
-                           grammar_chars=_chars(tables["grammar_chars"]), verb_chars=_chars(tables["verb_chars"]))
+                           grammar_chars=_chars(tables["grammar_chars"]), verb_chars=_chars(tables["verb_chars"]),
+                           n_measure_nouns=len(tables["measure_nouns"]), measure_chars=_chars(tables["measure_chars"]),
+                           n_measure_chars=len(tables["measure_chars"]),
+                           measure_nouns_hex=_hex(sorted(tables["measure_nouns"])))
     wrote = _write(output, text)
     print(f"{'Wrote' if wrote else 'Kept (unchanged)'} {output} ({os.path.getsize(output) / 1024:,.0f} KB): "
           f"{len(splits):,} jieba entries read as their words")
@@ -531,6 +578,18 @@ Revision: {revision}   CC-CEDICT: {cedict_date}   jieba: {jieba}
   SOUNDS  the {n_sounds} sounds and laughs a longer run of their character is read as (哈哈哈哈哈 is 哈哈): {sounds}.
   INTERJECTIONS  the {n_interjections} words that are only said — interjections, laughs, a modal particle said alone
           (啊, 嗯, 哦, 呃, 哈哈): standing on their own (between marks, spaces or a line's edges) they are no word.
+  MEASURE_NOUNS  jieba's entries of 2-3 characters CC-CEDICT doesn't list that are a measure word (a single
+           character CC-CEDICT gives a classifier sense) + a word CC-CEDICT lists — 本书, 段时间, 首歌: right after a
+           number or 这 / 那 / 哪 / 几 / 每 / 某 the app cuts the measure word off (三本书 is 三 + 本 + 书), and elsewhere
+           leaves them whole (本书 'this book'; app/analyzer.py chinese_cut).
+  MEASURE_CHARS  the measure words of one character: a CC-CEDICT classifier sense or jieba's measure tag (碗). One
+           right after a number or a demonstrative never stands in a show's name or term (十九个钱's 个钱, 一碗酒's 碗酒:
+           app/names.py § Chinese).
+  MEASURE_NOUNS  {n_measure_nouns:,} entries of jieba's dictionary that are a measure word + a word (本书, 段时间):
+          right after a number or 这 / 那 / 哪 / 几 / 每 / 某 the measure word is cut off (三本书 is 三 + 本 + 书).
+  MEASURE_CHARS  the {n_measure_chars} measure words of one character — a CC-CEDICT classifier sense or jieba's
+          measure tag (碗): one right after a number or a demonstrative is no part of a show's name or term (十九个钱's
+          个钱, 一碗酒's 碗酒: app/names.py § Chinese).
   SURNAMES, GRAMMAR_CHARS, VERB_CHARS  what the guard on jieba's guessed names reads: the {n_surnames} characters
           CC-CEDICT gives a surname sense, and those jieba's tag table files as grammar or as verbs.
 
@@ -560,6 +619,10 @@ _FOLDS = (
     "{folds_hex}"
 )
 
+_MEASURE_NOUNS = (
+    "{measure_nouns_hex}"
+)
+
 NOT_COUNTS = ({not_counts_tuple})
 
 SOUNDS = ({sounds_tuple})
@@ -578,6 +641,10 @@ VERB_CHARS = (
 {verb_chars}
 )
 
+MEASURE_CHARS = (
+{measure_chars}
+)
+
 
 def splits():
     """{{jieba entry: the lengths of its words, in order}}."""
@@ -587,6 +654,11 @@ def splits():
         if token:
             table[token] = tuple(int(n) for n in cuts.split(","))
     return table
+
+
+def measure_nouns():
+    """The entries a measure word + a word, cut after the measure word right after a number or a demonstrative."""
+    return frozenset(line for line in _lines(_MEASURE_NOUNS) if line)
 
 
 def not_counts():
@@ -622,6 +694,11 @@ def grammar_chars():
 def verb_chars():
     """The characters jieba's tag table files as verbs."""
     return frozenset(VERB_CHARS)
+
+
+def measure_chars():
+    """The measure words of one character (a CC-CEDICT classifier sense, or jieba's measure tag)."""
+    return frozenset(MEASURE_CHARS)
 '''
 
 if __name__ == "__main__":

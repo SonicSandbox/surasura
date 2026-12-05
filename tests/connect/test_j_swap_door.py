@@ -272,6 +272,18 @@ def test_a_second_press_while_the_first_ask_is_open_answers_the_first_never_a_se
     assert (again["id"], again["already"]) == (first["id"], True) and len(_asks(ledger)) == 1
 
 
+def test_a_press_on_the_cards_spelling_finds_the_open_ask_swap_renamed_to_its_list_key(ledger):
+    # SWAP-FIX (row 7): Swap asks by one resolved key and keeps the card's spelling in `card_word` (塊 -> 固まり); a
+    # second press spelled as the card must still answer the open ask, never record a second one
+    lang, (word, _old, other) = "ja", CASES["ja"]
+    item = _library(lang)
+    line_id = _line(lang, item, other)[0]
+    first = _press("card/make", lang, word, line_id)
+    swap._set(ledger, first["id"], word="借り入れる", card_word=word)       # as `_start` renames it
+    again = _press("card/make", lang, word, line_id)
+    assert (again["id"], again["already"]) == (first["id"], True) and len(_asks(ledger)) == 1
+
+
 def test_a_body_the_page_never_sends_is_refused_and_writes_nothing(ledger):
     item = _library("ja")
     line_id = _line("ja", item, CASES["ja"][2])[0]

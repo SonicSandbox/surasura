@@ -158,6 +158,9 @@ from operator import itemgetter
 #    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
 # v35 a potential that is a verb of its own (analyzer § A potential that is a verb of its own, ENGINE_REVISION 58): a
 #    v34 row holds 近付く for 顔を近づける — users rebuild once.
+# v36 a transcript's unpunctuated stretches cut into sentences, two speakers' dash-led lines in one cue apart
+#    (analyzer.transcript_sentences, close_caption; ENGINE_REVISION 59): a v35 row holds such a video as one
+#    sentence — users rebuild once.
 # v37 Chinese names (ENGINE_REVISION 61): a run of single characters before 先生 / 小姐 … is one name, and each
 #    Chinese file records its name candidates (app/names.py § Chinese): a v36 row holds 阿 / 兹 / 克 for 阿兹克先生
 #    and no names column — users rebuild once. (36: SENTENCES-1.)

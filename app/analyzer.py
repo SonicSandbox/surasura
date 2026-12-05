@@ -3903,6 +3903,8 @@ _SPEAKER_DASHES = '-‐－'
 def speaker_lines(lines):
     """Whether a cue's raw `lines` (its markup still on) are two speakers' or more: two or more lines, each opening
     with a dialogue dash (§ above)."""
+    if len(lines) < 2 or not any(dash in line for line in lines for dash in _SPEAKER_DASHES):
+        return False                                # most cues: no dash anywhere, no markup to take off
     opened = [_SUBRIP_TAG_RE.sub('', _ASS_BLOCK_RE.sub('', line)).lstrip() for line in lines]
     opened = [line for line in opened if line]
     return len(opened) >= 2 and all(line[0] in _SPEAKER_DASHES for line in opened)

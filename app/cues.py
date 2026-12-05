@@ -273,9 +273,10 @@ def _text(cues, language):
             at += len(joiner)
         inner = 0
         for cue in members:
-            found = closed.find(cue.speakers[0] if cue.speakers else cue.text, inner)    # two speakers: the first
+            said = cue.speakers[0] if cue.speakers else cue.text       # two speakers: the first one's line
+            found = closed.find(said, inner)
             if found < 0:       # its end changed in closing (an arrow taken off): find what is left of it
-                found = closed.find(cue.text.rstrip(analyzer._CUE_CONTINUATIONS).rstrip(), inner)
+                found = closed.find(said.rstrip(analyzer._CUE_CONTINUATIONS).rstrip(), inner)
             found = inner if found < 0 else found
             starts.append((at + found, cue.index))
             inner = found

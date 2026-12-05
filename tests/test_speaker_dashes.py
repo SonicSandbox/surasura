@@ -82,3 +82,14 @@ def test_an_ass_events_two_dashed_lines_split_in_a_generate_and_in_connect(tmp_p
                     "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,こちらへどうぞ\n", encoding="utf-8")
     assert _generate(path, "ja") == ["いらっしゃいませ。", "二人です。", "こちらへどうぞ。"]
     assert _connect(path, "ja") == _generate(path, "ja")
+
+
+def test_a_second_cue_whose_first_speaker_runs_on_starts_at_its_own_line():
+    # Two cues of one caption (cues._text): the second cue's start is where its first speaker's line sits in the
+    # closed text — found again after its arrow is taken off, never left at the first cue's start (Connect times the
+    # pieces by these offsets).
+    read = cues.Cues([cues.Cue(0, 1000, 2500, "こちらへどうぞ", 0, False, True),
+                      cues.Cue(1, 1000, 2500, "窓際の席が→ 空いてますよ", 0, False, True, None,
+                               ["窓際の席が→", "空いてますよ"])])
+    text, starts = cues._text(read, "ja")
+    assert starts == [(0, 0), (text.index("窓際の席が"), 1)]

@@ -304,15 +304,19 @@ def other_install():
 def _wait_others(wait, on_wait, cancel):
     """Every other Surasura program's running mark, waited for up to `wait` s (up to CONNECT_WAIT while Connect's is
     one of them: it is stopping, `stopping_connect`) -> [] once none is held, else the holders still there.
-    `on_wait(holders)` once, and again whenever the kinds waited for change (Connect gone, a window left)."""
-    began = time.monotonic()
+    `on_wait(holders)` once, and again whenever the kinds waited for change (Connect gone, a window left). Once
+    Connect has gone, the programs left get the ordinary `wait` from then on, never a wait Connect used up."""
+    began = since = time.monotonic()
     told = None
     while True:
         others = locks.running_others()
-        limit = float(wait)
+        now = time.monotonic()
         if any(o.get("kind") == CONNECT for o in others):
-            limit = max(limit, float(CONNECT_WAIT))
-        if not others or time.monotonic() - began >= limit or (cancel is not None and cancel.is_set()):
+            since = now
+            over = now - began >= max(float(wait), float(CONNECT_WAIT))
+        else:
+            over = now - since >= float(wait)
+        if not others or over or (cancel is not None and cancel.is_set()):
             return others
         kinds = [o.get("kind") for o in others]
         if kinds != told and on_wait is not None:

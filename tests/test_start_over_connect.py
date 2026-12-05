@@ -309,3 +309,61 @@ def test_a_run_stopped_for_start_over_starts_no_connect_again_and_waits_for_no_r
         pytest.skip("another Connect holds this test root's lock")
     connect_verbs._loop({}, ["ja"])
     assert kicked == [] and finished == []
+
+
+def test_connect_and_a_window_in_another_sign_in_the_refusal_names_the_window(tmp_path, monkeypatch):
+    # why: Connect stops by itself; the program the learner has to close is the one the refusal must name
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 0.5, raising=False)
+    _profile()
+    connect = _child(tmp_path, 'locks.hold_running("connect")', "connect")
+    window = _child(tmp_path, 'locks.hold_running("window")', "window")
+    try:
+        profile_reset.request(profile_reset.START_OVER)
+        answer = profile_reset.run(wait=0.1)
+        assert answer["status"] == "refused" and answer["holder"]["kind"] == "window"
+        assert answer["words"] == profile_reset.REFUSED_RUNNING.format(who=profile_reset.WHO["window"])
+    finally:
+        _end(connect)
+        _end(window)
+
+
+def test_the_wait_is_told_again_when_the_programs_waited_for_change_and_ends_once_none_is_left(monkeypatch):
+    # why: the gate's words follow the wait (*Stopping card making first…* → a window's name, or the move running)
+    turns = [[{"kind": "connect", "pid": 1}], [{"kind": "connect", "pid": 1}],
+             [{"kind": "connect", "pid": 1}, {"kind": "window", "pid": 2}], [{"kind": "window", "pid": 2}], []]
+    monkeypatch.setattr(locks, "running_others", lambda: turns.pop(0) if len(turns) > 1 else turns[0])
+    monkeypatch.setattr(locks, "POLL", 0)
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 30.0, raising=False)
+    told = []
+    assert profile_reset._wait_others(5, lambda others: told.append([o["kind"] for o in others]), None) == []
+    assert told == [["connect"], ["connect", "window"], ["window"]]
+
+
+def test_with_connect_gone_the_rest_get_only_the_ordinary_wait(monkeypatch):
+    # why: the longer wait is Connect's while its mark is there, never carried over to the program left after it
+    turns = [[{"kind": "connect", "pid": 1}], [{"kind": "mcp", "pid": 3}]]
+    monkeypatch.setattr(locks, "running_others", lambda: turns.pop(0) if len(turns) > 1 else turns[0])
+    monkeypatch.setattr(locks, "POLL", 0.05)
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 30.0, raising=False)
+    started = time.monotonic()
+    left = profile_reset._wait_others(0.3, None, None)
+    assert [o["kind"] for o in left] == ["mcp"] and time.monotonic() - started < 5
+
+
+def test_a_program_left_after_a_slow_connect_still_gets_its_own_ordinary_wait(monkeypatch):
+    # why (review, two lenses): Connect leaving after longer than `wait` must not leave the program after it refused
+    # at once — it gets the ordinary wait from Connect's end
+    monkeypatch.setattr(locks, "POLL", 0.02)
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 30.0, raising=False)
+    began = time.monotonic()
+    gone = {}
+
+    def others():
+        if time.monotonic() - began < 0.5:
+            return [{"kind": "connect", "pid": 1}, {"kind": "mcp", "pid": 3}]
+        gone.setdefault("at", time.monotonic())
+        return [{"kind": "mcp", "pid": 3}]
+    monkeypatch.setattr(locks, "running_others", others)
+    left = profile_reset._wait_others(0.3, None, None)
+    assert [o["kind"] for o in left] == ["mcp"]
+    assert time.monotonic() - gone["at"] >= 0.25, "the 0.3 s wait counted from Connect's end"

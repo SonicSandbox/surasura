@@ -16,7 +16,8 @@ library's words. Generate selects by it (WL-2), Connect mines by it (WL-3), Sett
   為る, `kana_words`). One function, two sources: Generate passes its run's names, everything else the last run's map.
 - `coverage(...)`: each entry in one of four cells — to learn here · you know · only in longer words · not in your
   library. An entry found only at the start of a longer word (一回 in 一回戦) is never matched, only shown.
-- `keys(lang)`: `match` over the language's list and the last Generate's library map, kept until either changes.
+- `keys(lang)`: `match` over the language's list and the last Generate's library map, kept until either changes;
+  `live(lang)` the same keys with the spellings a card of them may carry (Connect's pick and its cap, WL-3).
 
 Qt-free. `path`, `add`, `remove`, `read` and `keys` read the disk (a window's worker calls them); `match` and
 `coverage` are pure. Costs: a read is one pass over the file; `match` one dict lookup an entry; `coverage` adds one
@@ -44,6 +45,8 @@ _KANA_ONLY_RE = anki_match._KANA_ONLY_RE      # the card ladder's kana-only test
 
 # The four cells of the coverage line, each a tuple of entries (sorted); `inside` holds (entry, a longer word).
 Coverage = namedtuple("Coverage", "learn known inside missing")
+# The list as Connect reads it live (`live`): the matched keys, and the spellings a card of one of them may carry.
+Live = namedtuple("Live", "keys spellings")
 
 
 # --- the file ----------------------------------------------------------------------------------------------------- #
@@ -218,7 +221,7 @@ def _longer(entry, ordered):
 
 
 # --- the language's matched keys, kept --------------------------------------------------------------------------- #
-_KEPT = {}                                    # language -> (stamp, frozenset of keys)
+_KEPT = {}                                    # language -> (stamp, `Live` or None)
 _LOCK = threading.Lock()
 
 
@@ -247,9 +250,20 @@ def keys(language, settings=None):
     """The (lemma, reading) keys `language`'s list reaches in the last Generate's library map: a frozenset, empty with
     no list or no map of this language. Worked out again only when the list, the map or the Chinese script changed.
     `settings`: the caller's, already loaded (None reads them for Chinese). Raises as `read` raises."""
+    got = live(language, settings)
+    return got.keys if got is not None else frozenset()
+
+
+def live(language, settings=None):
+    """The list as Connect reads it while it mines (WL-3): `Live(keys, spellings)` — `keys` as `keys` gives them, and
+    `spellings` every name a card of the list's words may carry (the cap's, `anki_match.lookup`): the list's own
+    entries, each name of the map that reaches a matched key, and for Japanese a kana-only one folded to hiragana.
+    None with no list, or while the map holds none of `language`'s words (no Generate of it yet, another language's,
+    or not readable just now). Kept as `keys` is kept; the spellings cost one walk of the map's names. Raises as
+    `read` raises."""
     list_path = path(language)
     if list_path is None:
-        return frozenset()
+        return None
     library = library_path()
     script = _script(language, settings)
     stamp = (_stamp(list_path), _stamp(library), script)
@@ -259,11 +273,17 @@ def keys(language, settings=None):
             return held[1]
     entries = read(list_path, language, script)
     names = anki_match.library_keys(library, language)
-    found = match(entries, names, language, kana_words(entries, language))
+    aliases = kana_words(entries, language)
+    found = match(entries, names, language, aliases)
+    got = None
+    if names:
+        spelt = set(entries)
+        spelt.update(name for name, reached in names.items() if not found.isdisjoint(reached))
+        got = Live(found, frozenset(reach(spelt, language, aliases)))
     if names or stamp[1] is None or _opens(library):     # a map that couldn't be opened just now (a virus scan
         with _LOCK:                                       # holding it) is asked again, never kept until the next
-            _KEPT[language] = (stamp, found)              # Generate; another language's map is kept (read once)
-    return found
+            _KEPT[language] = (stamp, got)                # Generate; another language's map is kept (read once)
+    return got
 
 
 def _opens(file):

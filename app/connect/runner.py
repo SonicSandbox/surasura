@@ -5395,6 +5395,11 @@ class Steps:
         else:
             from app.connect import lineup
             groups, rest = lineup.split(words, lined)
+            # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
+            # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
+            lines = os.path.join(self.run_dir(job), "lines")
+            groups = {(video, lineup.lines_only(srt, ws, os.path.join(lines, str(n)))): ws
+                      for n, ((video, srt), ws) in enumerate(groups.items(), 1)}
         runs = [dict(picked, video=video, subtitle=srt, reading=None, offset=0.0, _words=ws)
                 for (video, srt), ws in groups.items()]
         if rest:

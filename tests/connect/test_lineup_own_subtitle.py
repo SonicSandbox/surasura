@@ -124,7 +124,10 @@ def test_the_pick_hands_the_own_line_up_to_the_mine_and_the_book_asks_nothing(mo
                        [_word(pair["lines"][2])], 1)
     [run] = sent
     assert run["video"] == os.path.abspath(pair["files"][0]) and run["reading"] is None
-    assert run["subtitle"] == lined["files"][0]["subtitle_file"]
+    # the transcript's copy holding only the word's line, named as the transcript (RR-48HWFH)
+    whole = lined["files"][0]["subtitle_file"]
+    assert os.path.basename(run["subtitle"]) == os.path.basename(whole) and run["subtitle"] != whole
+    assert [t for _s, _e, t in lineup.srt_cues(run["subtitle"])] == [pair["lines"][2]]
 
 
 def test_one_transcript_for_several_audio_files_is_lined_up_as_before(monkeypatch, fake_miner):

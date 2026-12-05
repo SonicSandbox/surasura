@@ -275,6 +275,31 @@ def test_a_word_known_or_ignored_between_queue_and_make_is_dropped_with_why(ledg
     assert not ledger.jobs(lang)
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("in_place, lists, why", [(False, {"known": True}, "known"), (True, {"ignored": True}, "ignored")],
+                         ids=["known-in-a-new-card", "ignored-in-same-card"])
+def test_a_swap_dropped_as_its_card_spells_it_drops_with_anki_closed_never_reading_the_old_card(ledger, lang, in_place,
+                                                                                               lists, why):
+    # SWAP-FIX (row 12): the old card's sentence is read only for an ask that may be made — a ⇄ on a card Connect
+    # didn't make, waiting for Anki, whose word turns known (*A new card*) or ignored drops at the next look, even
+    # while Anki still can't be read
+    word = CASES[lang][0]
+    h.write_settings(target_language=lang, swap_in_place=in_place, swap_in_place_chosen=True)
+    _lists(lang)
+    entry = _queued(lang, word)
+    anki = Anki()
+
+    def closed(_ids):
+        raise OSError("Anki closed")
+    anki.notes = closed
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert [r["state"] for r in swap._rows(ledger, "1 = 1")] == [swap.ASKED]       # (its old line: the next look)
+    _lists(lang, **{k: [word] for k in lists})
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert [e["why"] for e in swap_queue.load(lang) if e["id"] == entry["id"]] == [why]
+    assert [r["state"] for r in swap._rows(ledger, "1 = 1")] == [swap.DROPPED] and not ledger.jobs(lang)
+
+
 def test_a_word_known_while_its_job_ran_is_dropped_at_the_end(ledger, monkeypatch):
     lang, (word, _old, other) = "ja", CASES["ja"]
     h.write_settings(target_language=lang, swap_in_place=False, swap_in_place_chosen=True)     # *A new card*: "known" drops a ⇄ (SWAP-FIX)
@@ -358,6 +383,7 @@ def test_two_greens_for_one_word_share_one_new_card(ledger, monkeypatch):
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     rows = swap._rows(ledger, "1 = 1")
     assert [r["state"] for r in rows] == [swap.QUEUED, swap.ASKED] and len(ledger.jobs(lang)) == 1
+    assert rows[1]["avoid"]                 # SWAP-FIX (row 13): its old line read once, kept: no Anki read each look
     _make_the_job(ledger, rows[0])
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     made = {e["id"]: e for e in swap_queue.load(lang)}

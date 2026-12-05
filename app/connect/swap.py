@@ -743,9 +743,19 @@ def due(ledger, language):
 
 def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_of=None):
     from app.connect import ledger as ledger_mod
-    own = json.loads(row["avoid"]) if row.get("avoid") else _old_lines(ledger, row, anki)
+    state_of = state_of or states(language)
+    own = json.loads(row["avoid"]) if row.get("avoid") else None
     if own is None:
-        return                              # the old card's sentence can't be read now: the next look
+        why = _dropped(state_of(row["word"], row.get("reading") or ""), row.get("by"))
+        if why:                             # dropped as the card spells it: no Anki read for an ask that won't be made
+            _set(ledger, row["id"], state=DROPPED, why=why)
+            _queue_drop(language, row["ref"], why)
+            out["dropped"] += 1
+            return
+        own = _old_lines(ledger, row, anki)
+        if own is None:
+            return                          # the old card's sentence can't be read now: the next look
+        _set(ledger, row["id"], avoid=json.dumps(own, ensure_ascii=False))     # read once: never again at a later look
     # SWAP-FIX: one key for the card's word (Anki's ⇄ carries its spelling, no reading: 塊, フリをする) — the list's
     # row, the word as its old sentence reads it, read alone, a set phrase (`sentences.swap_key`); the known test, the
     # line, the job, its pick and `_finish` all ask by it
@@ -754,7 +764,7 @@ def _start(steps, ledger, language, row, store_id, anki, out, count=None, state_
     if (word, reading) != (row["word"], row.get("reading") or ""):
         _set(ledger, row["id"], word=word, reading=reading, card_word=row.get("card_word") or row["word"])
         row = dict(row, word=word, reading=reading, card_word=row.get("card_word") or row["word"])
-    why = _dropped((state_of or states(language))(row["word"], row.get("reading") or ""), row.get("by"))
+    why = _dropped(state_of(row["word"], row.get("reading") or ""), row.get("by"))
     if why:
         _set(ledger, row["id"], state=DROPPED, why=why)
         _queue_drop(language, row["ref"], why)

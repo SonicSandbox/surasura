@@ -62,15 +62,31 @@ def _kept(plan):
 
 
 def _split(plan):
-    """Migaku's question: how its export splits (Known · still learning or on a card · deleted, each part only when
-    there are any) and, when some words are learning or carded, that only Known words count (MIGAKU-KNOWN)."""
+    """Migaku's question: how its export splits (Known · still learning or on a card · deleted · sentences left out,
+    each part only when there are any) and, when some words are learning or carded, that only Known words count
+    (MIGAKU-KNOWN); a list's: its words and the lines left out (MIGAKU-LIST)."""
     split = plan.split
     if split is None:
         return ""
+    if plan.kind == "list":
+        return "\n" + strings.LIST_SPLIT[split.known != 1].format(known=split.known) + (
+            strings.LIST_SPLIT_LEFT_OUT[split.left_out != 1].format(n=split.left_out) if split.left_out else "") + "."
     line = strings.MIGAKU_SPLIT.format(known=split.known) + "".join(
         part.format(n=n) for part, n in ((strings.MIGAKU_SPLIT_LEARNING, split.learning),
-                                         (strings.MIGAKU_SPLIT_DELETED, split.deleted)) if n)
-    return f"\n{line}." + (f"\n{strings.MIGAKU_KNOWN_ONLY}" if split.learning else "")
+                                         (strings.MIGAKU_SPLIT_DELETED, split.deleted),
+                                         (strings.MIGAKU_SPLIT_LEFT_OUT[split.left_out != 1], split.left_out)) if n)
+    only = strings.MIGAKU_KNOWN_ONLY if plan.added is None else strings.MIGAKU_KNOWN_ONLY_CHOICE
+    return f"\n{line}." + (f"\n{only}" if split.learning else "")
+
+
+def _replace_look(button, replace):
+    """The add / replace question's action as its tick says: *Add* (primary) or *Replace* (danger)."""
+    button.setText(strings.MIGAKU_ASK_YES if replace else strings.KNOWN_ASK_ADD)
+    button.setToolTip(strings.MIGAKU_ASK_YES_TIP if replace else strings.KNOWN_ASK_ADD_TIP)
+    button.setAccessibleName(button.text())
+    button.setProperty("kind", "danger" if replace else "primary")
+    button.style().unpolish(button)
+    button.style().polish(button)
 
 
 def _remove(kept):
@@ -327,8 +343,9 @@ class DeckWindow(ToolWindow):
 
 # --- Migaku (inv §3) ------------------------------------------------------------------------------------------------ #
 class MigakuWindow(ToolWindow):
-    """Migaku's database export replaces the known words (`migaku_converter`), after one confirmation with both
-    numbers."""
+    """Migaku's database export or a list of words (`migaku_converter.read_any` tells them apart) becomes the known
+    words (`migaku_converter`), after one confirmation with the numbers: with known words already there it asks add
+    (the default) or replace (its tick); with none, it imports (MIGAKU-LIST)."""
 
     def __init__(self, shell, language=None):
         from app import migaku_converter
@@ -396,23 +413,42 @@ class MigakuWindow(ToolWindow):
         if language != self.language:
             return                                        # read for the language the window has left
         if not plan.words:
-            self.say(strings.MIGAKU_EMPTY)
+            self.say(strings.LIST_EMPTY if plan.kind == "list" else strings.MIGAKU_EMPTY)
             return
         saved = plan.saved.strftime(strings.MIGAKU_SAVED) if plan.saved else strings.MIGAKU_SAVED_UNKNOWN
-        body = strings.MIGAKU_ASK_BODY.format(file=os.path.basename(plan.path), time=saved, split=_split(plan),
-                                              now=plan.now, after=plan.after, kept=_kept(plan))
-        self.ask(strings.MIGAKU_ASK_TITLE.format(language=strings.LANGUAGE_NAMES.get(language, language)), body,
-                 strings.MIGAKU_ASK_YES, strings.MIGAKU_ASK_YES_TIP,
-                 default_no=True, danger=True,
-                 on_answer=lambda yes: yes and self.start(plan.path, language, importers_view.expect_arg(plan)))
+        name = strings.LANGUAGE_NAMES.get(language, language)
+        parts = dict(file=os.path.basename(plan.path), time=saved, split=_split(plan), now=plan.now, after=plan.after,
+                     kept=_kept(plan))
+        if plan.added is None:                            # no known words yet: nothing to choose, it imports
+            self.ask(strings.IMPORT_FIRST_TITLE.format(n=plan.after, language=name),
+                     strings.IMPORT_FIRST_BODY.format(**parts), strings.IMPORT_FIRST_YES, strings.IMPORT_FIRST_YES_TIP,
+                     default_no=bool(plan.ignored),
+                     on_answer=lambda yes: yes and self.start(plan.path, language, importers_view.expect_arg(plan)))
+            return
+        asked = []
 
-    def start(self, path, language, expect=None):
-        """The replace as a child, in the language its numbers were read for; `expect`: those numbers (moved by the
-        time it holds the lock, it writes nothing and the window asks again)."""
-        argv = ["migaku_converter.py", path, "--language", language] + (["--expect", expect] if expect else [])
-        return self._run(strings.MIGAKU_NAME, argv, lambda code: self._done(code, path, language))
+        def answered(yes):
+            add = not asked[0].checked                    # the tick: replace instead
+            if yes:
+                self.start(plan.path, language, importers_view.expect_arg(plan, add), add=add)
 
-    def _done(self, code, path=None, language=None):
+        def build(card):
+            asked.append(card)
+            card.check.toggled.connect(lambda on: _replace_look(card.yes, on))
+
+        self.ask(strings.KNOWN_ASK_TITLE.format(language=name), strings.KNOWN_ASK_BODY.format(added=plan.added, **parts),
+                 strings.KNOWN_ASK_ADD, strings.KNOWN_ASK_ADD_TIP, default_no=True,
+                 check=strings.KNOWN_ASK_REPLACE, check_tip=strings.KNOWN_ASK_REPLACE_TIP, build=build,
+                 on_answer=answered)
+
+    def start(self, path, language, expect=None, add=False):
+        """The import as a child, in the language its numbers were read for: a replace, or an add (`add`); `expect`:
+        those numbers (moved by the time it holds the lock, it writes nothing and the window asks again)."""
+        argv = (["migaku_converter.py", path, "--language", language] + (["--expect", expect] if expect else [])
+                + (["--add"] if add else []))
+        return self._run(strings.MIGAKU_NAME, argv, lambda code: self._done(code, path, language, add))
+
+    def _done(self, code, path=None, language=None, add=False):
         key, values = importers_view.replace_outcome(code, self._why())
         if key == "changed":
             self.say(strings.KNOWN_CHANGED)
@@ -420,7 +456,8 @@ class MigakuWindow(ToolWindow):
             if path and language == self.language:
                 self.read(path)                           # the numbers as they are now, asked again
             return
-        line = strings.MIGAKU_DONE if key == "done" else self._failed_line(values["why"])
+        done = strings.KNOWN_ADDED if add else strings.MIGAKU_DONE
+        line = done if key == "done" else self._failed_line(values["why"])
         if key == "done":
             self._wrote()
         self.say(line)

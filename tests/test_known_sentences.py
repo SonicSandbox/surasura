@@ -54,6 +54,13 @@ def test_lines_counts_only_sentences_holding_a_counted_word():
 
 
 # --- the plan line's and the counts table's "ks" ------------------------------------------------------------------- #
+def test_the_reports_column_is_the_clear_sentences_over_the_sentences():
+    # file_statistics' Known Sentences (%): two places as Coverage (%); a file with no counted sentence is 0, not an error
+    assert analyzer.known_sentences_pct((8, 6, 1)) == 75.0
+    assert analyzer.known_sentences_pct([3, 1, 2]) == 33.33
+    assert analyzer.known_sentences_pct((0, 0, 0)) == 0 and analyzer.known_sentences_pct(None) == 0
+
+
 def test_ks_valid_holds_the_clear_and_the_one_away_inside_the_sentences():
     assert plan_engine.ks_valid(None) and plan_engine.ks_valid([10, 6, 3]) and plan_engine.ks_valid([0, 0, 0])
     # (a fourth number is a damaged line too: the counts table keeps exactly three a file)
@@ -191,7 +198,8 @@ def test_a_generate_counts_each_files_known_sentences_in_its_plan_and_its_statis
     with open(os.path.join(results, "file_statistics.json"), encoding="utf-8") as f:
         stats = {s["Path"]: s for s in json.load(f)}
     for entry, k in zip(plan["files"], ks):
-        assert stats[entry[0]]["Known Sentences (%)"] == analyzer.known_sentences_pct(k)
+        # (worked out here from the plan line, never by the function that wrote it)
+        assert stats[entry[0]]["Known Sentences (%)"] == (round(100.0 * k[1] / k[0], 2) if k[0] else 0)
     assert any(s["Known Sentences (%)"] < s["Coverage (%)"] for s in stats.values())
     table = plan_engine.read_counts(os.path.join(results, plan_engine.COUNTS_FILE), plan["header"]["run_signature"])
     assert [table.per_file.ks(f) for f in range(len(ks))] == [tuple(k) for k in ks]

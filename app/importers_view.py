@@ -12,8 +12,9 @@ from app import anki_db_import, extract
 
 # What a replacing import's confirmation states: the file it reads (or the fetched cards), its words, the known words
 # now and after, how many past Graduates' words it keeps and how many ignored words it drops (they come back on the
-# list); `saved` is the export's time (Migaku's).
-Plan = namedtuple("Plan", "path words now after graduated ignored saved")
+# list); `saved` is the export's time (Migaku's); `split` how Migaku's export splits (`migaku_converter.Split`: Known ·
+# still learning or on a card · deleted; None for Jiten).
+Plan = namedtuple("Plan", "path words now after graduated ignored saved split", defaults=(None,))
 
 
 class KnownUnreadable(Exception):
@@ -82,13 +83,13 @@ def migaku_plan(db_path, language):
     word list, sqlite3.Error when it can't be read, KnownUnreadable when the known words can't be. A worker's call."""
     from app import anki_sync, migaku_converter
     _refuse_unreadable(language)
-    words = migaku_converter.read_words(db_path, language)
+    words, split = migaku_converter.read_export(db_path, language)
     now, after, graduated, ignored = anki_sync.replace_numbers(language, words)
     try:
         saved = datetime.fromtimestamp(os.path.getmtime(db_path))
     except OSError:
         saved = None
-    return Plan(db_path, len(words), now, after, graduated, ignored, saved)
+    return Plan(db_path, len(words), now, after, graduated, ignored, saved, split)
 
 
 def find_migaku(folder=None):

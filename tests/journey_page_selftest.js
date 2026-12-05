@@ -385,8 +385,23 @@
         let R = -1, bad = 0;
         for (let i = 0; i < N; i++) { const e = page.ep(i); if (e.ready && R < 0) R = i; if (e.ready && e.watched) bad++; if (!e.ready && PLAY.test(page.stone(i, false))) bad++; }
         ok("ready to watch: a ▶ at its stone's foot and its tip says so; no other stone has it, no watched one is ready", R >= 0 && PLAY.test(page.stone(R, false)) && /Ready to watch/.test(page.stoneTip(R)) && !bad, `${R} · ${bad}`);
-        const row = [...rail._p.rows.entries()].find(([k]) => k[0] === "e" && page.ep(Number(k.slice(1))).ready);
-        if (row) ok("…and its picker row says ready where its % sits", row[1].querySelector(".r .rw")?.textContent === "ready" && !row[1].querySelector(".r .pc"));
+        /* its picker row: the first ready episode's, brought into view as a learner would (its show opened, scrolled
+           to), then the picker put back as it was */
+        const P = rail._p, sc = P.scroll, top0 = sc.scrollTop, frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+        const at = [...P.rows.keys()].find((k) => P.list.indexOf(k) > 0), ROWH = at ? P.rows.get(at).offsetTop / P.list.indexOf(at) : 0;
+        const showRow = async (key) => { sc.scrollTop = Math.max(0, P.list.indexOf(key) * ROWH - 100); sc.dispatchEvent(new Event("scroll")); await frame(); await settle(); return P.rows.get(key); };
+        let opened = -1, row = null;
+        if (R >= 0 && ROWH) {
+          const s = page.ep(R).show;
+          if (!P.list.includes("e" + R)) { const sr = await showRow("s" + s); if (sr) { sr.click(); opened = s; await settle(); } }
+          row = await showRow("e" + R);
+        }
+        ok("…and its picker row says ready where its % sits", !!row && row.querySelector(".r .rdy")?.textContent === "ready" && !row.querySelector(".r .pc"), row ? "" : "no ready row");
+        /* READY-LEARNED: its own class, never the word rail's row (.rw: a 34 px flex row) */
+        const sp = row && row.querySelector(".r .rdy");
+        ok("…in its own style, not a word row's", !!sp && !row.querySelector(".rw") && getComputedStyle(sp).display !== "flex" && sp.getBoundingClientRect().height < 30, sp ? getComputedStyle(sp).display + " · " + Math.round(sp.getBoundingClientRect().height) + " px" : "none");
+        if (opened >= 0) { const sr = await showRow("s" + opened); if (sr) { sr.click(); await settle(); } }
+        sc.scrollTop = top0; sc.dispatchEvent(new Event("scroll")); await frame(); await settle();
       }
       const tgt = big.find((i) => i !== E && page.ep(i).show === page.ep(E).show && !page.ep(i).pre.on && page.canPre(i) && rail._p.rows.has("e" + i));
       if (tgt != null) {

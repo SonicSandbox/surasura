@@ -109,6 +109,10 @@ def test_a_waiting_swap_reads_back_needs_yous_reason_and_a_dropped_undone_or_els
         (f"{word}waits", "pwaits", "waits"), (f"{word}made", "b9", "made")]   # an ask from before: its own line id
     assert out[0]["why"] == door_routes.ASK_NONE.format(needs.STRINGS["swap_why"]["tried"])
     assert needs._swap_wait_why(swap.TRIED) in out[0]["why"]
+    # a render stamp past any date the ledger can hold (the page's `since` is any whole ms below 2**53): none made since,
+    # never an error that would leave every ask out
+    far = door_routes.swaps_state(lang, (2 ** 53 - 1) * 1_000_000, journey_door.App())
+    assert [(a["word"], a["state"]) for a in far] == [(f"{word}waits", "waits")]
     other_lang = "zh" if lang == "ja" else "ja"
     assert door_routes.swaps_state(other_lang, None, journey_door.App()) == []      # one language's asks (D31)
 

@@ -783,6 +783,8 @@
         ok("(a look is set while it waits)", landNow(J.ASK_POLL_MS));
         await settle(6);
         ok("while it waits the page looks again (`swaps` alone, on its timer)", CALLS.slice(n2).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), CALLS.slice(n2).map((c) => c[1]).join());
+        ok("…nothing changed at the next look: it looks again later (twice the wait), never faster", landNow(J.ASK_POLL_MS) && (await settle(6), landNow(2 * J.ASK_POLL_MS)));
+        await settle(6);
         ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Connect is making its card now.", JSON.stringify(tag(0)));
         rec = [{ state: "made", why: "" }];
         const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
@@ -801,6 +803,26 @@
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: false, kind: "known", error: `「${w[0]}」 is known now: no card is made.` } : null);
         await J.pickLine(k); await settle(6);
         ok("refused: no mark left, the toast says why", !tag(0) && /is known now/.test($("#toast").textContent), $("#toast").textContent);
+        // a read sent before a press was answered (a look on its way) can't know of it: it never takes the mark away
+        let slow = false;
+        window.__J_DOOR_HOOK = async (rt, body) => {
+          if (rt !== "state") return null;
+          const out = swaps(body);
+          if (slow) { slow = false; await new Promise((res) => setTimeout(res, 80)); }
+          return out;
+        };
+        rec = []; slow = true;
+        const stale = J.readSwaps();                    // answers "nothing asked", after the press below
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes." }];
+        await J.pickLine(k); await settle(6);
+        await stale; await settle();
+        ok("a read sent before the press, answered after it, leaves the press's mark", tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify(tag(0)));
+        J.setAsks([]); await settle();
+        // already: the word's card was asked before (from another line): that ask stands; this line gets no mark
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: true, queued: true, asked: true, already: true } : null);
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes.", line: "p00000000" }];
+        await J.pickLine(k); await settle(6);
+        ok("already asked from another line: the toast says so, the line pressed keeps no mark", /Already asked/.test($("#toast").textContent) && !tag(0), JSON.stringify([$("#toast").textContent, tag(0)]));
         // the press's redraw: the asked line's part (and the toast), nothing else
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
         rec = [{ state: "pending", why: "Card asked: Connect makes it at its next start." }];

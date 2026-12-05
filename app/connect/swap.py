@@ -204,8 +204,9 @@ def journey_asks(language, since_ns=None, db_path=None):
     [{"id", "word" (the card's word as the page sent it: `card_word` once Swap asks by another key), "line" (the key
     the page sent, `page_line`; an ask from before it: its `line_id`), "line_id", "item_id", "state", "why",
     "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words)}], oldest
-    first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns;
-    None: the newest `MADE_READ`). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
+    first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns,
+    to the ledger's whole second — one made in the render's own second is read too, its card's line the same; None:
+    the newest `MADE_READ`; a later write to a made ask, its tag, reads it again: still the line it was made from). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
     one from a newer Surasura or before any swap was asked; raises sqlite3.Error when it can't be read just now."""
     import sqlite3
     from pathlib import Path
@@ -228,8 +229,11 @@ def journey_asks(language, since_ns=None, db_path=None):
                 "LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND s.by IN (?, ?) AND s.line_id IS NOT NULL")
         rows = conn.execute(cols + " AND s.state IN (?, ?, ?) ORDER BY s.id",
                             (language, BY_JOURNEY, BY_ADD_NOW, ASKED, QUEUED, WAITS)).fetchall()
-        since = "" if since_ns is None else datetime.datetime.fromtimestamp(
-            since_ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # (the ledger's UTC seconds)
+        try:                            # (the ledger's UTC seconds; a time past what a date holds: none made since)
+            since = "" if since_ns is None else datetime.datetime.fromtimestamp(
+                since_ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, OverflowError, OSError):
+            since = "~"
         made = conn.execute(cols + " AND s.state = ? AND s.updated_at >= ? ORDER BY s.id DESC LIMIT ?",
                             (language, BY_JOURNEY, BY_ADD_NOW, MADE, since, MADE_READ)).fetchall()
     finally:

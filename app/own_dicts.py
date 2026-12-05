@@ -6,9 +6,12 @@ doesn't know.
 
 - **Read-only, always.** Each index is opened `mode=ro` (Charter S2) with `query_only`; nothing here writes into
   Anki Miner's folder.
-- **A private format** (its `schema_version` 6: `entries(term, reading, content, score, sequence)`, `content` HTML).
-  Any read that fails — no folder, another schema, a locked or damaged file — is no hit, quietly: the page falls back
-  to English. Never raises.
+- **A private format** (its `schema_version` 6: `entries(term, reading, content, score, sequence)`, `content` HTML;
+  from Anki Miner 3.14.0 `schema_version` 7: `content` the same HTML raw-deflated against the index's own preset,
+  table `content_dict` — its `storage.py` ContentCodec — inflated here with the standard library's zlib, as Anki
+  Miner's reader does; 2026-12-04, a tester's journey lost every definition after *Reimport All*). Any read that
+  fails — no folder, another schema, a locked or damaged file, a row that won't inflate — is no hit, quietly: the
+  page falls back to English. Never raises.
 - **The text never leaves the PC.** It goes into the learner's own page only, as plain text (never HTML: the page sets
   it as text, so a dictionary's markup never runs beside the door's token); Send report never carries it (SPEC §4).
 - **Memoised** for the process by the chain and each dictionary's file stamp (`stamp`): a second render in one process
@@ -20,10 +23,13 @@ import json
 import os
 import pathlib
 import sqlite3
+import zlib
 
 TEXT_MAX = 1200                 # characters a definition keeps on the page
 ROWS_MAX = 6                    # an entry's rows (its senses) read at most
-FORMAT = 1                      # in `Memo`'s keys: bump when a definition's text or a Kanjium entry is read another way
+# in `Memo`'s keys: bump when a definition's text or a Kanjium entry is read another way. 2: schema 7 read (a 3.0.22
+# memo kept a reimported dictionary's every word as a clean miss under its new stamp: never served again)
+FORMAT = 2
 MEMO_DIR = "journey"            # `Memo`'s folder in the local data folder: own-<language>.json
 REDIRECT = "⟶"                  # Anki Miner's redirect row: a negative sequence whose content holds the arrow
 _BREAKS = frozenset(("br", "div", "li", "p", "tr", "ol", "ul", "dd", "dt"))
@@ -125,29 +131,60 @@ def _title(conn, dict_id, strict=False):
         return dict_id
 
 
+class _Index(sqlite3.Connection):
+    """A dictionary's read-only connection, carrying its schema-7 preset (`preset`: None for a schema-6 index)."""
+    preset = None
+
+
 def _open(path):
-    conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=0.5)
-    conn.execute("PRAGMA query_only=1")
+    """The index opened read-only, its preset read once (schema 7's `content_dict`; none there: a schema-6 index)."""
+    conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=0.5, factory=_Index)
+    try:
+        conn.execute("PRAGMA query_only=1")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'content_dict'").fetchone():
+            row = conn.execute("SELECT data FROM content_dict").fetchone()
+            data = row[0] if row is not None else None
+            conn.preset = bytes(data) if isinstance(data, (bytes, memoryview)) else b""    # (a BLOB, as 3.14 writes it)
+    except BaseException:
+        conn.close()
+        raise
     return conn
+
+
+def _content(conn, value):
+    """A stored definition as text: schema 6's as it is, schema 7's inflated against the index's preset (raw deflate,
+    as Anki Miner's ContentCodec); anything else is no text. Raises zlib.error / UnicodeDecodeError on a row that won't
+    inflate (a failed read)."""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, (bytes, memoryview)):
+        return ""
+    inflate = zlib.decompressobj(-15, conn.preset or b"")
+    text = inflate.decompress(bytes(value)) + inflate.flush()
+    if not inflate.eof:             # cut short: zlib hands back what it could, never an error by itself
+        raise zlib.error("a definition's stored bytes end before their stream does")
+    return text.decode("utf-8")
 
 
 def _entry(conn, word, reading):
     """The definition of `word` in one dictionary: the rows of its best entry (its term, the reading first, then
-    Anki Miner's score and sequence), a redirect row followed one hop; "" when it has none."""
+    Anki Miner's score and sequence), a redirect row followed one hop; "" when it has none. Schema 7 (`_content`): the
+    first row is inflated before the redirect check (its arrow is inside), then only the rows kept — a sense never
+    shown neither costs an inflate nor, damaged, hides the word."""
     rows = conn.execute("SELECT content, sequence, reading FROM entries WHERE term = ? "
                         "ORDER BY (reading = ?) DESC, score DESC, sequence, id LIMIT ?",
                         (word, reading, ROWS_MAX)).fetchall()
     if not rows:
         return ""
     first = rows[0]
-    if first[1] is not None and first[1] < 0 and REDIRECT in (first[0] or ""):
+    if first[1] is not None and first[1] < 0 and REDIRECT in _content(conn, first[0]):
         rows = conn.execute("SELECT content, sequence, reading FROM entries WHERE sequence = ? "
                             "ORDER BY score DESC, id LIMIT ?", (-first[1], ROWS_MAX)).fetchall()
         if not rows:
             return ""
         first = rows[0]
     kept = [r[0] for r in rows if r[1] == first[1] and r[2] == first[2]]
-    text = "\n".join(t for t in (to_text(c) for c in kept) if t)
+    text = "\n".join(t for t in (to_text(_content(conn, c)) for c in kept) if t)
     return text if len(text) <= TEXT_MAX else text[:TEXT_MAX].rstrip() + "…"
 
 
@@ -276,7 +313,7 @@ def lookup(words, root=None, memo=None):
                     continue
                 try:
                     text = _entry(conn, word, _hira(reading))
-                except sqlite3.Error:
+                except (sqlite3.Error, zlib.error, UnicodeDecodeError):  # a row that won't inflate: a failed read
                     clean = False
                     continue
                 if text:

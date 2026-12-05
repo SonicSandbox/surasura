@@ -1259,10 +1259,13 @@ def read_result(run_dir, run_id, name=None, before=()):
         raise AnkiMinerError("crashed", f"Anki Miner's result couldn't be read: {e}") from None
 
 
-def outcomes(words, rows, run_failed=False, features=()):
+def outcomes(words, rows, run_failed=False, features=(), stored=0):
     """Surasura's outcome for each picked word (pick's `words`), from one run's result rows — one row per entry
     (`runfile.entries` under these `features`), in the run file's order: [{word, reading, outcome, note_id, mined_form,
-    line_start, returned_start, other_line, from_line, filter, statuses, unit_index, location}]. A word sent as two
+    line_start, returned_start, other_line, from_line, filter, statuses, unit_index, location, media_missing,
+    media_unsure}]. MEDIA-EXPECTED: `media_missing`, the media its card came without (Anki Miner 3.14's row: `audio`,
+    `picture`; None from an older one: trusted as made); `media_unsure`, the run's result said Anki didn't store
+    `stored` files (`media_store_failures`: which cards they were, no row says). A word sent as two
     entries takes the better one. A book's or a text's row (Z-9) has no time: `unit_index` and `location` say where
     its sentence is (`connect.reading.place` puts it on its part). `from_line`: made from its line (Z-2, counted as made); `filter`: why Anki Miner dropped it, where it says
     (Z-6, `duplicate-expression`). No rows at all (the run wrote no result) is `uncertain` when the run failed (it may
@@ -1284,7 +1287,8 @@ def outcomes(words, rows, run_failed=False, features=()):
                     "line_start": word["line_start"], "returned_start": returned, "other_line": other,
                     "from_line": row.get("from_line") is True, "filter": row.get("filter"),
                     "statuses": {r.get("word"): r.get("status") for r in mine},
-                    "unit_index": row.get("unit_index"), "location": row.get("location")})
+                    "unit_index": row.get("unit_index"), "location": row.get("location"),
+                    "media_missing": row.get("media_missing"), "media_unsure": bool(stored)})
     return out
 
 
@@ -1642,7 +1646,8 @@ def _mine_call(path, run_dir, run_id, run_path, data, done, words, named, timeou
         result = read_result(run_dir, run_id, before=before)
         if result is None:
             raise
-        done.update(result=result, error=e.kind, outcomes=outcomes(words, result.get("words"), True, named)
+        done.update(result=result, error=e.kind, outcomes=outcomes(words, result.get("words"), True, named,
+                                                                     _stored(result))
                     + _others(run_dir, others, None, named), stopped=bool(cancelled))
         return done
     run = next((r for r in verdict.get("runs") or [] if r.get("run_id") == run_id), None)
@@ -1650,7 +1655,8 @@ def _mine_call(path, run_dir, run_id, run_path, data, done, words, named, timeou
         result = read_result(run_dir, run_id, before=before) if verdict.get("error") == "INTERNAL" else None
         if result is None:
             _result(verdict)                # a refusal of the whole call: busy, anki-closed, refused, setup …
-        done.update(result=result, error="crashed", outcomes=outcomes(words, result.get("words"), True, named)
+        done.update(result=result, error="crashed", outcomes=outcomes(words, result.get("words"), True, named,
+                                                                     _stored(result))
                     + _others(run_dir, others, None, named), stopped=bool(cancelled))
         return done
     if run is not None and not run.get("ok") and not run.get("file") and run.get("error") in BEFORE_ANKI:
@@ -1669,9 +1675,17 @@ def _mine_call(path, run_dir, run_id, run_path, data, done, words, named, timeou
         return done
     result = read_result(run_dir, run_id, run["file"]) if run is not None and run.get("file") else None
     done.update(run=run, result=result,
-                outcomes=outcomes(words, (result or {}).get("words"), run is None or not run.get("ok"), named)
+                outcomes=outcomes(words, (result or {}).get("words"), run is None or not run.get("ok"), named,
+                         _stored(result))
                 + _others(run_dir, others, verdict, named), stopped=bool(cancelled))
     return done
+
+
+def _stored(result):
+    """MEDIA-EXPECTED: the files Anki didn't store in a run (its result's `media_store_failures`), 0 when none or
+    unsaid."""
+    got = (result or {}).get("media_store_failures")
+    return got if isinstance(got, int) and not isinstance(got, bool) and got > 0 else 0
 
 
 def _others(run_dir, others, verdict, named):
@@ -1691,7 +1705,8 @@ def _others(run_dir, others, verdict, named):
                       else read_result(run_dir, run_id, before=before))
         except AnkiMinerError:
             result = None
-        out.extend(outcomes(words, (result or {}).get("words"), run is None or not run.get("ok"), named))
+        out.extend(outcomes(words, (result or {}).get("words"), run is None or not run.get("ok"), named,
+                                    _stored(result)))
     return out
 
 

@@ -279,3 +279,117 @@ def test_a_failed_write_leaves_the_known_words_as_they_were_and_no_temp_file(tmp
     assert convert_db_to_json(str(db), str(known), language="ja") is False
     assert known.read_bytes() == before
     assert not [n for n in os.listdir(known.parent) if n.endswith(".tmp")]
+
+
+# --- MIGAKU-KNOWN: a Migaku word counts known only when Migaku says Known (Sonic's ruling, 2026-12-04) ------------- #
+# A tester's Chinese export: 3,756 Known, 9,215 Unknown words with a Migaku card. Every reader's rule is "KNOWN or
+# hasCard" (anki_sync._is_known = analyzer.load_known_words, kept for Anki-made entries), so the import read 13,105 known
+# words. The converter now writes a non-Known row with hasCard 0 and skips a row Migaku deleted (`del` = 1).
+# tests/Test Resources/zh/MigakuDb.db: 16 Known (4 with a card) · 10 Unknown with a card · 3 Learning with a card,
+# 2 without · 4 Unknown · 2 Ignored · 2 deleted (a Known one, a carded one) · 2 Japanese rows.
+ZH_KNOWN = {"你好", "谢谢", "朋友", "学校", "吃饭", "喜欢", "今天", "明天", "老师", "电影", "中国", "台湾",
+            "纪念馆", "首页", "文化", "财经"}
+
+
+def test_a_chinese_migaku_card_alone_never_makes_a_word_known(zh_resources_dir):
+    from app import anki_sync, migaku_converter
+    words = migaku_converter.read_words(os.path.join(zh_resources_dir, "MigakuDb.db"), "zh")
+    assert anki_sync._known_keys(words) == ZH_KNOWN
+    carded = {w["dictForm"]: w for w in words}
+    assert carded["诞辰"]["knownStatus"] == "UNKNOWN" and carded["诞辰"]["hasCard"] == 0   # a card, still unknown
+    assert carded["来源"]["knownStatus"] == "LEARNING" and carded["来源"]["hasCard"] == 0  # a card, still learning
+    assert carded["纪念馆"]["hasCard"] == 1                    # a Known word keeps its card
+    assert not {w["language"] for w in words} - {"zh"}         # the Japanese rows stay out
+
+
+def test_a_row_migaku_deleted_is_never_read(zh_resources_dir):
+    """`del` = 1 is Migaku's own deletion (its sync tombstone): a deleted Known word is not a known word."""
+    from app import migaku_converter
+    words = migaku_converter.read_words(os.path.join(zh_resources_dir, "MigakuDb.db"), "zh")
+    assert not {"城南", "纪念"} & {w["dictForm"] for w in words}
+    assert len(words) == 37
+
+
+def test_the_split_counts_known_still_learning_or_on_a_card_and_deleted(zh_resources_dir, ja_resources_dir):
+    from app import migaku_converter
+    words, split = migaku_converter.read_export(os.path.join(zh_resources_dir, "MigakuDb.db"), "zh")
+    assert split == migaku_converter.Split(known=16, learning=15, deleted=2)
+    # The real Japanese export: 10,098 Known (100 with a card) · 6 Learning words with a card, read as known before.
+    words, split = migaku_converter.read_export(os.path.join(ja_resources_dir, "MigakuDb.db"), "ja")
+    assert split.known == 10098 and split.deleted == 0 and split.learning == 235
+    from app import anki_sync
+    assert anki_sync._known_keys(words) == {anki_sync._norm(w["dictForm"]) for w in words if w["knownStatus"] == "KNOWN"}
+
+
+def test_importing_again_corrects_a_list_an_earlier_import_made(zh_resources_dir):
+    """A learner who imported before the fix holds every carded word as known: the same export imported again
+    replaces the list with Migaku's Known words only, and the confirmation's numbers are the write's."""
+    from app import anki_sync, importers_view
+    from app.path_utils import get_user_files_path
+    db = os.path.join(zh_resources_dir, "MigakuDb.db")
+    conn = sqlite3.connect(db)
+    old = [{"dictForm": f, "knownStatus": s, "hasCard": c, "language": "zh"}
+           for f, s, c in conn.execute("SELECT dictForm, knownStatus, hasCard FROM WordList WHERE language='zh'")]
+    conn.close()
+    os.makedirs(get_user_files_path("zh"), exist_ok=True)
+    known = os.path.join(get_user_files_path("zh"), "KnownWord.json")
+    with open(known, "w", encoding="utf-8") as f:
+        json.dump({"words": old}, f, ensure_ascii=False)
+    assert anki_sync.count_known("zh") == 31                  # the old rule: 17 Known + 14 more with a card
+    plan = importers_view.migaku_plan(db, "zh")
+    assert (plan.now, plan.after) == (31, 16) and plan.split.learning == 15
+    assert convert_db_to_json(db, language="zh") is True
+    assert anki_sync.count_known("zh") == plan.after == 16
+
+
+def test_an_export_without_a_del_column_reads_every_row(tmp_path, temp_json_file):
+    """An older export (no `del` column, schema drift) still converts: nothing is taken for deleted."""
+    db = tmp_path / "old.db"
+    _make_wordlist_db(db, _FULL_COLS, [("认真", "rèn zhēn", "", "zh", "KNOWN", 0, 0, 0, 0, 1),
+                                       ("努力", "nǔ lì", "", "zh", "UNKNOWN", 1, 0, 0, 0, 1)])
+    from app import migaku_converter
+    words, split = migaku_converter.read_export(str(db), "zh")
+    assert [w["dictForm"] for w in words] == ["认真", "努力"] and split == migaku_converter.Split(1, 1, 0)
+    assert convert_db_to_json(str(db), temp_json_file, language="zh") is True
+    with open(temp_json_file, encoding="utf-8") as f:
+        data = json.load(f)
+    assert data["statistics"]["knownWords"] == 1 and data["statistics"]["deletedWords"] == 0
+    assert data["words"][1]["hasCard"] == 0                   # 努力: a card, still unknown
+
+
+def test_an_export_with_only_cards_still_learning_counts_no_known_words(tmp_path):
+    """Empty state: every row a Migaku card still unknown — the import counts 0 known words, never every card."""
+    from app import anki_sync, migaku_converter
+    db = tmp_path / "cards.db"
+    _make_wordlist_db(db, _FULL_COLS, [("认真", "rèn zhēn", "", "zh", "UNKNOWN", 1, 0, 0, 0, 1),
+                                       ("努力", "nǔ lì", "", "zh", "LEARNING", 1, 0, 0, 0, 1)])
+    words, split = migaku_converter.read_export(str(db), "zh")
+    assert anki_sync._known_keys(words) == set() and split == migaku_converter.Split(0, 2, 0)
+
+
+def test_a_hand_made_export_with_text_flags_reads_them_as_numbers(tmp_path):
+    """A 0/1 column stored as text (a hand-made or re-saved export): "0" is not set, "1" is — never "any text"."""
+    from app import anki_sync, migaku_converter
+    db = tmp_path / "text_flags.db"
+    _make_wordlist_db(db, _FULL_COLS + ["del"], [("认真", "rèn zhēn", "", "zh", "KNOWN", "0", 0, 0, 0, 1, "0"),
+                                                 ("努力", "nǔ lì", "", "zh", "UNKNOWN", "0", 0, 0, 0, 1, "0"),
+                                                 ("城南", "chéng nán", "", "zh", "KNOWN", "0", 0, 0, 0, 1, "1")])
+    words, split = migaku_converter.read_export(str(db), "zh")
+    assert [w["dictForm"] for w in words] == ["认真", "努力"]
+    assert split == migaku_converter.Split(known=1, learning=0, deleted=1)
+    assert anki_sync._known_keys(words) == {"认真"}
+
+
+def test_an_export_whose_rows_were_all_deleted_never_empties_the_known_words(tmp_path):
+    """Every row deleted in Migaku: no live word, so the "no words for this language" refusal keeps the list whole."""
+    from app import migaku_converter
+    db = tmp_path / "deleted.db"
+    _make_wordlist_db(db, _FULL_COLS + ["del"], [("认真", "rèn zhēn", "", "zh", "KNOWN", 0, 0, 0, 0, 1, 1)])
+    assert migaku_converter.read_export(str(db), "zh") == ([], migaku_converter.Split(0, 0, 1))
+    known = tmp_path / "User Files" / "zh" / "KnownWord.json"
+    known.parent.mkdir(parents=True)
+    known.write_text(json.dumps({"words": [{"dictForm": "你好", "knownStatus": "KNOWN"}]}, ensure_ascii=False),
+                     encoding="utf-8")
+    before = known.read_bytes()
+    assert convert_db_to_json(str(db), str(known), language="zh") is False
+    assert known.read_bytes() == before

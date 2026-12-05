@@ -393,18 +393,19 @@ def _end(proc):
 
 
 def test_another_surasura_program_alive_is_waited_for_then_refused_by_name_even_where_renames_never_refuse(tmp_path):
-    """P5 / P13 / S17: Connect running (its mark held) → the gate waits (`on_wait` once), then refuses naming it;
-    nothing renamed — with a rename that never refuses (Linux, macOS), the mark alone caught it. Once it ends, the
-    same request runs."""
+    """P5 / P13 / S17: another Surasura program running (its mark held: the command line's) → the gate waits
+    (`on_wait` once), then refuses naming it; nothing renamed — with a rename that never refuses (Linux, macOS), the
+    mark alone caught it. Once it ends, the same request runs. (Connect is stopped first instead:
+    tests/test_start_over_connect.py.)"""
     _profile()
     before = _snapshot()
-    proc = _child(tmp_path, 'locks.hold_running("connect")', "connect")
+    proc = _child(tmp_path, 'locks.hold_running("cli")', "cli")
     try:
         renamed, told = [], []
         profile_reset.request(profile_reset.START_OVER)
         answer = profile_reset.run(wait=0.6, on_wait=told.append, _rename=lambda a, b: renamed.append(a))
         assert answer["status"] == "refused" and answer["reason"] == "running"
-        assert "Connect" in answer["words"] and answer["holder"]["kind"] == "connect"
+        assert "Surasura's command line" in answer["words"] and answer["holder"]["kind"] == "cli"
         assert len(told) == 1 and told[0][0]["pid"] == proc.pid
         assert renamed == [] and _snapshot() == before
         assert profile_reset.pending()["status"] == profile_reset.ASKED      # kept for *Try again*

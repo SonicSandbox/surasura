@@ -21,8 +21,8 @@ dictionary, and the app ships only the result:
                好得多 — never after a noun, never last (种瓜得瓜, 录得 'record (a figure)', 募得 stay whole);
              a sentence-final particle after a verb, an adjective, a noun or a pronoun: 电影吧, 走吧 — never after an
                adverb (甚么 'what' stays whole);
-             the degree adverb 很 before a word: 很多, 很着急; 十分 非常 特别 相当 比较 有点 before an adjective (jieba's
-               a, ad, an or b tags): 十分高兴, 比较简单 — never before another word (十分钟 'ten minutes', 非常规
+             the degree adverb 很 before a word: 很多, 很着急; 十分 非常 特别 相当 比较 有点 before an adjective (a tag of
+               jieba's starting a or b: a, ad, an, b): 十分高兴, 比较简单 — never before another word (十分钟 'ten minutes', 非常规
                'unconventional', 比较法 'comparative law' stay whole);
              a number, or a one-character pronoun (这, 那, 每), before a measure word: 一碗, 这次, 两杯.
            A name jieba tags as one (王小明), and a doubled word whose single form CC-CEDICT lists (开开心心, 休息休息),
@@ -578,13 +578,6 @@ Revision: {revision}   CC-CEDICT: {cedict_date}   jieba: {jieba}
   SOUNDS  the {n_sounds} sounds and laughs a longer run of their character is read as (哈哈哈哈哈 is 哈哈): {sounds}.
   INTERJECTIONS  the {n_interjections} words that are only said — interjections, laughs, a modal particle said alone
           (啊, 嗯, 哦, 呃, 哈哈): standing on their own (between marks, spaces or a line's edges) they are no word.
-  MEASURE_NOUNS  jieba's entries of 2-3 characters CC-CEDICT doesn't list that are a measure word (a single
-           character CC-CEDICT gives a classifier sense) + a word CC-CEDICT lists — 本书, 段时间, 首歌: right after a
-           number or 这 / 那 / 哪 / 几 / 每 / 某 the app cuts the measure word off (三本书 is 三 + 本 + 书), and elsewhere
-           leaves them whole (本书 'this book'; app/analyzer.py chinese_cut).
-  MEASURE_CHARS  the measure words of one character: a CC-CEDICT classifier sense or jieba's measure tag (碗). One
-           right after a number or a demonstrative never stands in a show's name or term (十九个钱's 个钱, 一碗酒's 碗酒:
-           app/names.py § Chinese).
   MEASURE_NOUNS  {n_measure_nouns:,} entries of jieba's dictionary that are a measure word + a word (本书, 段时间):
           right after a number or 这 / 那 / 哪 / 几 / 每 / 某 the measure word is cut off (三本书 is 三 + 本 + 书).
   MEASURE_CHARS  the {n_measure_chars} measure words of one character — a CC-CEDICT classifier sense or jieba's

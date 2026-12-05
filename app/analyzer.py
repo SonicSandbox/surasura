@@ -2982,8 +2982,13 @@ _COUNTERS_AFTER = frozenset("这那哪几每某")
 
 def _counts(piece):
     """Does a measure word right after `piece` count something — `piece` a number (numerals or digits) or 这 / 那 /
-    哪 / 几 / 每 / 某?"""
-    return bool(piece) and (piece in _COUNTERS_AFTER or not piece.strip(_ZH_NUMERALS) or piece.isdecimal())
+    哪 / 几 / 每 / 某? A word made of numerals that counts nothing is none (万一本书 is 万一 'just in case' + 本书 'this
+    book': NOT_COUNTS, as `chinese_word` reads it)."""
+    if not piece:
+        return False
+    if piece in _COUNTERS_AFTER or piece.isdecimal():
+        return True
+    return not piece.strip(_ZH_NUMERALS) and piece not in _cedict_table("not_counts")
 
 
 def _zh_counted(before, piece):

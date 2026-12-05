@@ -96,6 +96,7 @@ def test_a_measure_word_after_a_number_or_a_demonstrative_is_cut_off_its_noun(se
     ("本书共分三章。", "本书"),            # first in the line: 'this book', CC-CEDICT's word
     ("我读了本书的第一章。", "本书"),      # after a verb: no count
     ("他对此很满意。", "对此"),
+    ("万一本书丢了怎么办？", "本书"),      # 万一 'just in case' is made of numerals but counts nothing (NOT_COUNTS)
 ])
 def test_a_measure_word_entry_elsewhere_stays_whole(sentence, word):
     assert word in _cut(sentence)

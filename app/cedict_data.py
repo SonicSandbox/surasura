@@ -15,13 +15,6 @@ Revision: 2026-12-05   CC-CEDICT: 2026-09-23   jieba: 0.42.1
   SOUNDS  the 54 sounds and laughs a longer run of their character is read as (哈哈哈哈哈 is 哈哈): 丁丁, 么么, 叮叮, 吃吃, 吭吭, 呜呜, 呦呦, 呱呱, 呵呵, 呷呷, 呼呼, 咚咚, 咪咪, 咯咯, 哇哇, 哈哈, 哕哕, 哗哗, 唉唉, 唧唧, 啵啵, 喁喁, 喃喃, 喳喳, 嗖嗖, 嗡嗡, 嘎嘎, 嘻嘻, 嘿嘿, 噔噔, 噶噶, 嚓嚓, 当当, 怦怦, 扎扎, 橐橐, 汩汩, 汪汪, 渊渊, 潺潺, 玲玲, 砰砰, 磕磕, 突突, 簌簌, 肸肸, 蓬蓬, 轧轧, 辘辘, 铛铛, 霍霍, 霎霎, 飒飒, 飕飕.
   INTERJECTIONS  the 164 words that are only said — interjections, laughs, a modal particle said alone
           (啊, 嗯, 哦, 呃, 哈哈): standing on their own (between marks, spaces or a line's edges) they are no word.
-  MEASURE_NOUNS  jieba's entries of 2-3 characters CC-CEDICT doesn't list that are a measure word (a single
-           character CC-CEDICT gives a classifier sense) + a word CC-CEDICT lists — 本书, 段时间, 首歌: right after a
-           number or 这 / 那 / 哪 / 几 / 每 / 某 the app cuts the measure word off (三本书 is 三 + 本 + 书), and elsewhere
-           leaves them whole (本书 'this book'; app/analyzer.py chinese_cut).
-  MEASURE_CHARS  the measure words of one character: a CC-CEDICT classifier sense or jieba's measure tag (碗). One
-           right after a number or a demonstrative never stands in a show's name or term (十九个钱's 个钱, 一碗酒's 碗酒:
-           app/names.py § Chinese).
   MEASURE_NOUNS  6,877 entries of jieba's dictionary that are a measure word + a word (本书, 段时间):
           right after a number or 这 / 那 / 哪 / 几 / 每 / 某 the measure word is cut off (三本书 is 三 + 本 + 书).
   MEASURE_CHARS  the 250 measure words of one character — a CC-CEDICT classifier sense or jieba's

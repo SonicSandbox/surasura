@@ -257,6 +257,17 @@ def test_migakus_question_leaves_out_the_split_lines_it_has_nothing_for(main, ru
     assert "deleted" not in body
 
 
+def test_the_split_line_says_only_what_the_export_has():
+    """No word still learning: no learning part and no "importing again" line; Jiten's plan has no split: no line."""
+    from app import importers_view, migaku_converter
+    plan = importers_view.Plan("p", 5, 0, 5, 0, 0, None, migaku_converter.Split(known=5, learning=0, deleted=0))
+    assert importers._split(plan) == "\nIn Migaku: 5 known."
+    assert importers._split(importers_view.Plan("p", 5, 0, 5, 0, 0, None)) == ""
+    plan = importers_view.Plan("p", 9, 0, 5, 0, 0, None, migaku_converter.Split(known=5, learning=1, deleted=3))
+    assert importers._split(plan) == ("\nIn Migaku: 5 known · 1 still learning or on a card (not counted) · 3 deleted "
+                                      "(skipped).\n" + strings.MIGAKU_KNOWN_ONLY)
+
+
 def test_a_replace_with_no_dismissed_words_says_no_ignored_line(main, runs):
     """IK-44: the "N words you ignored come back" line only when there are some — never "0 … come back"."""
     _known([w for w in CURRENT if w["knownStatus"] != "IGNORED"])

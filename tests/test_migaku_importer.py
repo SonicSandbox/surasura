@@ -365,3 +365,31 @@ def test_an_export_with_only_cards_still_learning_counts_no_known_words(tmp_path
                                        ("努力", "nǔ lì", "", "zh", "LEARNING", 1, 0, 0, 0, 1)])
     words, split = migaku_converter.read_export(str(db), "zh")
     assert anki_sync._known_keys(words) == set() and split == migaku_converter.Split(0, 2, 0)
+
+
+def test_a_hand_made_export_with_text_flags_reads_them_as_numbers(tmp_path):
+    """A 0/1 column stored as text (a hand-made or re-saved export): "0" is not set, "1" is — never "any text"."""
+    from app import anki_sync, migaku_converter
+    db = tmp_path / "text_flags.db"
+    _make_wordlist_db(db, _FULL_COLS + ["del"], [("认真", "rèn zhēn", "", "zh", "KNOWN", "0", 0, 0, 0, 1, "0"),
+                                                 ("努力", "nǔ lì", "", "zh", "UNKNOWN", "0", 0, 0, 0, 1, "0"),
+                                                 ("城南", "chéng nán", "", "zh", "KNOWN", "0", 0, 0, 0, 1, "1")])
+    words, split = migaku_converter.read_export(str(db), "zh")
+    assert [w["dictForm"] for w in words] == ["认真", "努力"]
+    assert split == migaku_converter.Split(known=1, learning=0, deleted=1)
+    assert anki_sync._known_keys(words) == {"认真"}
+
+
+def test_an_export_whose_rows_were_all_deleted_never_empties_the_known_words(tmp_path):
+    """Every row deleted in Migaku: no live word, so the "no words for this language" refusal keeps the list whole."""
+    from app import migaku_converter
+    db = tmp_path / "deleted.db"
+    _make_wordlist_db(db, _FULL_COLS + ["del"], [("认真", "rèn zhēn", "", "zh", "KNOWN", 0, 0, 0, 0, 1, 1)])
+    assert migaku_converter.read_export(str(db), "zh") == ([], migaku_converter.Split(0, 0, 1))
+    known = tmp_path / "User Files" / "zh" / "KnownWord.json"
+    known.parent.mkdir(parents=True)
+    known.write_text(json.dumps({"words": [{"dictForm": "你好", "knownStatus": "KNOWN"}]}, ensure_ascii=False),
+                     encoding="utf-8")
+    before = known.read_bytes()
+    assert convert_db_to_json(str(db), str(known), language="zh") is False
+    assert known.read_bytes() == before

@@ -29,7 +29,7 @@ def _set(value):
     """A Migaku 0/1 column's value is 1 (an INTEGER in Migaku's export; text in an older or hand-made one)."""
     try:
         return int(value) == 1
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
 
 
@@ -93,13 +93,14 @@ def read_export(db_path, language=None):
 
         words = []
         known = learning = deleted = 0
+        has_del = bool(rows) and 'del' in rows[0].keys()  # an older export has no `del` column
         for row in rows:
+            if has_del and _set(row['del']):
+                deleted += 1                              # Migaku's own deletion: not a word of the list
+                continue
             # Tolerate schema drift between Migaku export versions: a plain dict lets a missing
             # column default to None instead of raising IndexError on row['<missing>'].
             rowd = {k: row[k] for k in row.keys()}
-            if _set(rowd.get('del')):
-                deleted += 1                              # Migaku's own deletion: not a word of the list
-                continue
             # Map Migaku internal status to simple KNOWN/UNKNOWN/IGNORED/LEARNING
             status = rowd.get('knownStatus')
             final_status = "UNKNOWN"

@@ -19,7 +19,8 @@ WORD_LISTS_COUNT_ONE = "1 word"
 WORD_LISTS_COUNT_SHOWN = "{shown} of {n} words"
 WORD_LISTS_LIST_NAME = "The words on this list"
 WORD_LISTS_LIST_TIP = "These words stay off your list, never counted unknown.\n• ✕ or Delete removes."
-WORD_LISTS_LIST_TIPS = {"known": "The words you know, newest first.\n• Click ✓ or Delete: still learning.",
+WORD_LISTS_LIST_TIPS = {"known": "The words you know, newest first.\n• Click ✓ or Delete: still learning.\n"
+                                  "• Ctrl / Shift click or Ctrl+A: pick many.",
                         "ignore": WORD_LISTS_LIST_TIP}
 # a Known tab's row: the word, its reading (none for a word written in kana), where it came from; its ✓ or ○
 WORD_LISTS_KNOWN_ROW = "{word}   {reading}   · {origin}"
@@ -33,6 +34,17 @@ WORD_LISTS_ROW_LEARNING = "{word}: still learning\n• Click ○: known again"
 WORD_LISTS_STILL_LEARNING = "{word}: still learning · its ○ puts it back"
 WORD_LISTS_KNOWN_AGAIN = "{word}: known again"
 WORD_LISTS_UNCHANGED = "{word} was already that way"
+# KNOWN-UNMARK (words PROVISIONAL): the picked rows' one action — the current row's word decides which — and one Undo
+# for a write of many words
+WORD_LISTS_PICKED_LEARNING = "Still learning · {n}"
+WORD_LISTS_PICKED_KNOWN = "Known · {n}"
+WORD_LISTS_PICKED_TIP = ("The words picked: still learning, or known again\n"
+                         "• Ctrl / Shift click or Ctrl+A on the list picks them.")
+WORD_LISTS_N_LEARNING = "{n} words: still learning"
+WORD_LISTS_N_KNOWN = "{n} words: known again"
+WORD_LISTS_N_WORDS = "{n} words"
+WORD_LISTS_UNDO = "Undo"
+WORD_LISTS_UNDO_TIP = "Put back the {n} words just marked"
 WORD_LISTS_ROW_LIST = "{word}\n• ✕ takes it off the list"
 WORD_LISTS_ROW_KNOWN = ("{word}: ignored in your known words file (KnownWord.json)\n"
                         "• ✕ takes it off there, after asking")

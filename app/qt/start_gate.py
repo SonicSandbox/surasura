@@ -457,8 +457,6 @@ class Gate(QWidget):
         if value and value[0] == "lib-move":
             _kind, done, total = value
             if not self.ended and self.screen == "lib-moving" and not self._cancel.is_set():
-                self._set(self.heading, LIB_MOVING)       # (the wait for the other programs over)
-                self._set(self.line, None)
                 self._set(self.stage, LIB_COUNT.format(done=done, total=total))
                 if self.bar.maximum() != max(1, total):
                     self.bar.setRange(0, max(1, total))
@@ -703,9 +701,14 @@ class Gate(QWidget):
 
     def _lib_waiting(self, holders):
         """MOVE-STOPS: *Move my library* waits for another program (`library_move.move`'s `on_wait`) — `_waiting`'s
-        rule: one the learner closes is named first; Connect alone is being stopped. *Cancel* stays."""
+        rule: one the learner closes is named first; Connect alone is being stopped. *Cancel* stays. None left (the
+        wait over): *Moving your library…* again."""
         from app import profile_reset
-        first = next((h for h in holders or [{}] if h.get("kind") != profile_reset.CONNECT), None)
+        if not holders:
+            self._set(self.heading, LIB_MOVING)
+            self._set(self.line, None)
+            return
+        first = next((h for h in holders if h.get("kind") != profile_reset.CONNECT), None)
         if first is None:
             self._set(self.heading, MOVE_STOPPING)
             self._set(self.line, LIB_STOPPING_LINE)

@@ -370,8 +370,8 @@ def _store_locks():
 def _held(run, cancel=None, wait=WAIT, on_wait=None):
     """`run()` with the library to itself: no update staged, PROFILE_MOVE taken (a starting program waits for it), no
     other Surasura program running (waited for `wait` s; a running Connect stopped first and waited for while it
-    stops, START-OVER's wait: `on_wait(holders)` as it goes; `cancel()` ends it), Connect's lock and each store's
-    maintenance lock held."""
+    stops, START-OVER's wait: `on_wait(holders)` as it goes, `on_wait([])` once none is left; `cancel()` ends it),
+    Connect's lock and each store's maintenance lock held."""
     from app import library_store, profile_reset
     if library_store.update_staged():
         return _result("refused", "update", REFUSED_UPDATE)
@@ -389,6 +389,8 @@ def _held(run, cancel=None, wait=WAIT, on_wait=None):
                 return _result("refused", "running", profile_reset.REFUSED_CONNECT)
             who = WHO.get(first.get("kind"), "Another Surasura program")
             return _result("refused", "running", REFUSED_RUNNING.format(who=who))
+        if on_wait is not None:
+            on_wait([])                                             # the wait is over (the gate: *Moving…* again)
         try:
             connect = locks.take("connect", VERB)
         except locks.Busy:

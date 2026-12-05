@@ -661,7 +661,9 @@ def test_move_my_library_through_the_gate_stops_a_connect_waiting_beside_it_and_
             _kill(connect)
         while locks._mark:
             locks.release_running()
-    assert ("lib-moving", start_gate.MOVE_STOPPING, start_gate.LIB_STOPPING_LINE) in seen, "said while it stops"
+    stopping = ("lib-moving", start_gate.MOVE_STOPPING, start_gate.LIB_STOPPING_LINE)
+    assert stopping in seen, "said while it stops"
+    assert ("lib-moving", start_gate.LIB_MOVING, "") in seen[seen.index(stopping):], "then *Moving…* again"
     new = os.path.join(os.environ["USERPROFILE"], "Surasura")
     assert path_utils.installed_library() == new and _tree(new) == before and _tree(old) == before
     assert got["summary"].get("stopped") == stopped

@@ -335,20 +335,18 @@ def stopping_connect():
     profile-move lock's holder record names `library_move.VERB`) — while PROFILE_MOVE is held by another program (the
     mover's wait) — else False. Connect stops at its next step boundary for it (`runner._stop`, `_cut_now`, its pause's
     look). Never the journal alone (*Not now* keeps it `asked` for the next start), nor the lock for anything else, nor
-    a record a killed mover left (its lock free). The journal and the record are looked at first (a stat, a failed
-    open), the lock only while one is there. A look that fails says no. Never raises."""
+    a record a killed mover left (its lock free). The record is read first (a library move's verb wins over an `asked`
+    journal *Not now* kept), then the journal (a stat); the lock is probed only when one names a move. A look that
+    fails says no. Never raises."""
     try:
-        if os.path.exists(journal_path()):
+        holder = locks.read_holder(locks.PROFILE_MOVE)         # (a failed open while no move holds the lock)
+        which = None
+        if holder:
+            from app.library_move import VERB  # (imported once a process, only while a record is there)
+            which = LIBRARY_MOVE if holder.get("verb") == VERB else None
+        if which is None and os.path.exists(journal_path()):
             which = START_OVER
-        else:
-            holder = locks.read_holder(locks.PROFILE_MOVE)
-            if not holder:
-                return False
-            from app.library_move import VERB      # (light; only while a record is there)
-            if holder.get("verb") != VERB:
-                return False
-            which = LIBRARY_MOVE
-        return which if locks.in_use(locks.PROFILE_MOVE) else False
+        return which if which and locks.in_use(locks.PROFILE_MOVE) else False
     except Exception:
         return False
 

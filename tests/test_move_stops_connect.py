@@ -69,6 +69,7 @@ def test_move_my_library_stops_a_connect_waiting_beside_the_window_and_then_move
         took = time.monotonic() - started
         assert result["status"] == "done", result
         assert told and told[0][0]["kind"] == "connect" and told[0][0]["pid"] == connect.pid, "the wait was told"
+        assert told[-1] == [], "and told when it was over"
         assert took < 20, "within seconds of the press, never Connect's 10-minute look"
         got = _answer(connect, within=30)
     finally:
@@ -157,6 +158,18 @@ def test_connect_is_asked_to_stop_while_a_library_move_waits_and_only_then(tmp_p
     killed.wait(timeout=30)
     assert (locks.read_holder(locks.PROFILE_MOVE) or {}).get("verb") == library_move.VERB, "its record left behind"
     assert not look(), "a record with no holder"
+
+
+def test_a_library_move_is_named_even_with_a_start_over_request_kept_for_the_next_start(tmp_path):
+    # why: *Not now* keeps a Start over's request `asked`; a *Move my library* pressed meanwhile is the move waiting,
+    # and Connect's job must say so — never "Stopped for Start over"
+    profile_reset.request(profile_reset.START_OVER)
+    mover = _child(tmp_path, f"held = locks.take(locks.PROFILE_MOVE, {library_move.VERB!r})", "mover")
+    try:
+        assert profile_reset.stopping_connect() == LIBRARY_MOVE
+    finally:
+        _end(mover)
+        profile_reset.cancel_request()
 
 
 def test_a_start_over_still_names_itself(tmp_path):

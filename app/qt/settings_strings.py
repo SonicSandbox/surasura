@@ -196,7 +196,7 @@ GROUPS = {
 # --- the doors (a window, or an action, a row opens) ---------------------------------------------------------------- #
 DOORS = {
     "anki": ("Anki…", "Choose your decks and the field each card's word is in"),
-    "migaku": ("Migaku", "Import from Migaku"),
+    "migaku": ("Migaku or a list", "Import from Migaku or a list of words"),
     "jiten": ("Jiten", "Import from Jiten"),
     "apkg_known": (".apkg", "Import an Anki deck file"),
     "word-lists": ("Known · Ignore…", "Opens the words you know and the words you ignore"),
@@ -240,7 +240,7 @@ ROWS = {
     "anki_auto_generate": ("Re-generate when new words come in", "In the background, at most every 10 minutes",
                            "Re-generates by itself after new known words arrive.",
                            "generate automatically new known words"),
-    "known_import": ("Import from", "Replaces your known words — a backup is kept",
+    "known_import": ("Import from", "Asks before it adds or replaces — a backup is kept",
                      "Import your known words from Migaku, Jiten or an Anki deck file", "import migaku jiten apkg"),
     # Kotoba-WS2 (Sonic 2026-11-19, one word standard: Known · Ignore; the Blacklist merged into the Ignore list) — the
     # old names stay search words (criteria 10)

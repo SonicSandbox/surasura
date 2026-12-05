@@ -61,6 +61,9 @@ EVERY_SUITE = ("_guard_real_local_data", "_guard_anki_port", "pytest_collection"
 # hand outside pytest.
 ORIGINAL_BASES = {name: os.environ.get(name) for name in BASE_NAMES}     # as the run was started: None = unset
 _redirect_user_bases = user_bases.redirect
+# A run started by hand in a lane copy with the real bases is refused at configure_guards (TOOLS-1205), read here,
+# before the move below hides them.
+_REFUSAL = user_bases.lane_copy_refusal(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _real_local_data_folder():
@@ -997,6 +1000,8 @@ def pytest_configure(config):
 
 
 def configure_guards(config):
+    if _REFUSAL:                                            # before any test: pytest prints it, exit 4
+        raise pytest.UsageError(_REFUSAL)
     config.addinivalue_line("markers", f"{ANKI_PORT_MARK}: the test may reach the AnkiConnect port (a real Anki: the "
                             "live drills only); refused, and the test failed, for every other test")
 

@@ -1540,9 +1540,13 @@ def main():
     project_root = os.path.dirname(os.path.abspath(__file__))
     # this user's own packages stay importable for every child run when the lane's APPDATA names its throwaway
     # folder (with-lock.sh's rule): PYTHONUSERBASE set to the real profile's, unless set already (TOOLS-TIDY)
-    from tests.user_bases import keep_user_site
+    from tests.user_bases import keep_user_site, lane_copy_refusal
     keep_user_site(os.environ)
     listing = "--list" in args
+    refusal = None if listing or "--save-times" in args else lane_copy_refusal(project_root)
+    if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
+        print(refusal)
+        sys.exit(4)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "

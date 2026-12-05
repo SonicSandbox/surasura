@@ -440,6 +440,68 @@ def test_the_shared_test_data_moves_only_bases_that_name_the_real_profile(tmp_pa
         assert not user_bases.names_the_real_profile()
 
 
+# --- a pytest started by hand in a lane copy with the real per-user bases is refused (TOOLS-1205) ------------------- #
+
+def test_a_hand_run_in_a_lane_copy_with_the_real_bases_is_refused_naming_env_sh_and_nothing_else_is(tmp_path,
+                                                                                                      monkeypatch):
+    # 2026-12-05: a lane ran its short runs and mutants with plain pytest (no with-lock.sh, the real %APPDATA%) beside
+    # a train's reservation, and only said so. A lane copy (its private repo beside it, `<copy>.priv.git`) refuses such
+    # a run before anything starts, naming the env.sh to source. Never refused: a with-lock.sh ticket's run (GITBASH
+    # set for every command it runs: a train's too), bases an env.sh moved, and a checkout with no private repo beside
+    # it (GitHub's runner, a contributor's clone).
+    from tests import user_bases
+    home, copy, clone = tmp_path / "home", tmp_path / "copies" / "lane", tmp_path / "clone"
+    copy.mkdir(parents=True)
+    (tmp_path / "copies" / "lane.priv.git").mkdir()
+    clone.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    real = {"APPDATA": str(home / "AppData" / "Roaming"), "LOCALAPPDATA": str(home / "AppData" / "Local"),
+            "XDG_DATA_HOME": str(home / ".local" / "share")}
+    moved = {name: str(tmp_path / "lane-env" / name) for name in real}
+    said = user_bases.lane_copy_refusal(str(copy), real)
+    assert said and "env.sh" in said and "with-lock.sh" in said and str(copy) in said, said
+    assert user_bases.lane_copy_refusal(str(copy) + os.sep, real) == said.replace(str(copy), str(copy) + os.sep)
+    assert user_bases.lane_copy_refusal(str(copy), {}), "unset bases are the profile's (path_utils falls back)"
+    assert user_bases.lane_copy_refusal(str(copy), dict(real, GITBASH=r"C:\Program Files\Git\bin\bash.exe")) is None
+    assert user_bases.lane_copy_refusal(str(copy), moved) is None
+    assert user_bases.lane_copy_refusal(str(clone), real) is None
+    if sys.platform == "win32":                                         # one of the two still the user's own: refused
+        assert user_bases.lane_copy_refusal(str(copy), dict(moved, LOCALAPPDATA=real["LOCALAPPDATA"]))
+        assert user_bases.lane_copy_refusal(str(copy), dict(moved, APPDATA=real["APPDATA"]))
+
+
+def test_the_refusal_stops_the_run_at_its_configure_before_any_test(monkeypatch):
+    # Every suite's conftest calls configure_guards (tests/conftest.py, and each module suite's through the harness's
+    # own pytest_configure): a refusal found at the harness's import stops the run there, with its text.
+    monkeypatch.setattr(harness_guards, "_REFUSAL", "refused: the reason")
+    with pytest.raises(pytest.UsageError, match="the reason"):
+        harness_guards.configure_guards(None)
+
+
+@pytest.mark.skipif(not os.path.isdir(PROJECT + ".priv.git"), reason="a lane copy of this PC only (its private repo "
+                    "beside it): elsewhere the refusal never applies")
+def test_a_plain_pytest_and_run_tests_in_this_lane_copy_with_the_real_bases_refuse_before_any_test(tmp_path):
+    # The whole path, as a lane would meet it: `python -m pytest <file>` and `python run_tests.py --guards` started
+    # with the profile's own bases (stood in for by `home`) and outside with-lock.sh (no GITBASH) end at once, naming
+    # env.sh; no test ran.
+    import site
+    home = tmp_path / "home"
+    env = dict(os.environ, USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), XDG_DATA_HOME=str(home / ".local" / "share"),
+               PYTHONIOENCODING="utf-8", PYTHONUSERBASE=os.environ.get("PYTHONUSERBASE") or site.getuserbase())
+    for name in ("GITBASH", "PYTEST_CURRENT_TEST", "PYTEST_ADDOPTS", "SURASURA_TEST_ROOT"):
+        env.pop(name, None)
+    for command in ([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q",
+                     "tests/test_harness_guards.py::test_the_refusal_stops_the_run_at_its_configure_before_any_test"],
+                    [sys.executable, "run_tests.py", "--guards"]):
+        out = subprocess.run(command, cwd=PROJECT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=300)
+        text = out.stdout.decode("utf-8", "replace")
+        assert out.returncode == 4 and "env.sh" in text and "passed" not in text and "PASS" not in text, text
+    assert not home.exists()                                            # nothing reached the stood-in profile
+
+
 def test_the_root_guard_excuses_only_an_empty_folder_removed(tmp_path):
     # 2026-10-31: the lead removing two empty leaked folders by hand failed every run then live. An empty folder gone
     # is no loss; a populated one gone, or the root with one, still fails — as does anything made.

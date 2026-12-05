@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxL
 
 from app import theme
 from app.qt import freeze, motion, shell
+from tests.flake_lints import ROOT, _parse, _text
 
 JA = "今日は新しいエピソードを見た"
 
@@ -203,11 +204,16 @@ NOT_A_LOOK = {
 }
 
 
+def _rel(path):
+    """`path` from the top, with "/": flake_lints' key, so each file is read and parsed once a run (TOOLS-1205)."""
+    return os.path.relpath(path, ROOT).replace(os.sep, "/")
+
+
 def _frame_paced_timers(path):
     """(timer name or None, line) for each timer started with a literal interval of 1-99 ms in `path`."""
     import ast
     out = []
-    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+    for node in ast.walk(_parse(ROOT, _rel(path))):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("setInterval", "start", "singleShot") and node.args):
             continue
@@ -231,7 +237,7 @@ def test_no_other_animation_engine_and_no_motion_literals_under_app_qt():
     assert any(p.endswith(os.path.join("qt", "drag.py")) for p in paths)
     for path in paths:
         name = os.path.basename(path)
-        text = open(path, encoding="utf-8").read()
+        text = _text(ROOT, _rel(path))
         code = re.sub(r'"""[\s\S]*?"""', "", text)           # docstrings may name what's banned
         code = re.sub(r"#.*", "", code)
         assert not banned.search(code), name

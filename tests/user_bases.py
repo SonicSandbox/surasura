@@ -56,20 +56,37 @@ def _same_folder(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
-def names_the_real_profile():
+def names_the_real_profile(environ=None):
     """True when a base is unset, empty or this user's own (path_utils then reaches the real Houseki roots): Windows
     %APPDATA% / %LOCALAPPDATA% against ~\\AppData\\Roaming / ~\\AppData\\Local, elsewhere XDG_DATA_HOME against
-    ~/.local/share — as `with-lock.sh` decides it."""
+    ~/.local/share — as `with-lock.sh` decides it. `environ`: os.environ when None."""
+    environ = os.environ if environ is None else environ
     home = os.path.expanduser("~")
     if sys.platform == "win32":
         pairs = (("APPDATA", ("AppData", "Roaming")), ("LOCALAPPDATA", ("AppData", "Local")))
     else:
         pairs = (("XDG_DATA_HOME", (".local", "share")),)
     for name, parts in pairs:
-        value = os.environ.get(name)
+        value = environ.get(name)
         if not value or _same_folder(value, os.path.join(home, *parts)):
             return True
     return False
+
+
+def lane_copy_refusal(project_root, environ=None):
+    """The text a test run is refused with when it was started by hand in a lane copy with the real per-user bases,
+    else None (TOOLS-1205, 2026-12-05: a lane ran its short runs and mutants with plain pytest, outside with-lock.sh
+    and with the real %APPDATA%, beside a train's reservation). A lane copy: a checkout with its private repo beside it
+    (`<copy>.priv.git`, `git priv`), this PC's two-repo layout — never GitHub's runner or a contributor's clone. A
+    with-lock.sh ticket's run (a train's too) is never refused: the wrapper sets GITBASH for every command it runs.
+    `environ`: os.environ when None — the bases as the run was started, read before the harness moves them."""
+    environ = os.environ if environ is None else environ
+    if (environ.get("GITBASH") or not os.path.isdir(os.path.normpath(project_root) + ".priv.git")
+            or not names_the_real_profile(environ)):
+        return None
+    return (f"refused: a test run started by hand in the lane copy {project_root} with the real %APPDATA% / "
+            "%LOCALAPPDATA%. Run it through with-lock.sh, or first `source` the mutants env.sh (the amn one: "
+            "train-rule.md, Hand-run commands), which points them at a throwaway folder.")
 
 
 def real_user_base():

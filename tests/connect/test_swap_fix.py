@@ -145,3 +145,15 @@ def test_a_chinese_card_word_is_read_as_the_lists_word_and_found_known_or_not(mo
     assert _other_line("zh", ("夜市", ""), "")              # a word with no reading: found
     assert sentences.why_none("zh", ("火车站", ""), [old]) == sentences.NOT_LISTED
     assert sentences.swap_key("zh", "夜市", "", []) == ("夜市", "")
+
+
+def test_a_lemma_listed_twice_is_read_by_its_old_line_and_a_key_with_its_reading_is_kept(monkeypatch):
+    # Why: a lemma on two rows of the list (方: ほう and かた) is read by the card's old sentence, never the first row's
+    # reading; a key that already carries its reading (Connect's own, a *Bad card*'s) is never re-read by the list;
+    # a word asked with no reading is on the list by its lemma (why_none's NONE_NOW, never NOT_LISTED)
+    rows = {("方", "ホウ"): 3, ("方", "カタ"): 9, ("投げ付ける", "ナゲツケル"): 12}
+    monkeypatch.setattr(sentences, "_list_rows", lambda language: rows)
+    assert sentences.swap_key("ja", "方", "", ["この方はどなたですか。"]) == ("方", "カタ")
+    assert sentences.swap_key("ja", "投げ付ける", "なげつける", []) == ("投げ付ける", "なげつける")
+    assert sentences._on_list("ja", rows, ("投げ付ける", ""))
+    assert not sentences._on_list("ja", rows, ("固まり", ""))

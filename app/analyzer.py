@@ -3299,20 +3299,26 @@ _KANJI_RE = re.compile(f'[{HAN}]')   # app/unicode_ranges.py
 
 def _kana_lines_read(lines):
     """The kanji-spelled words the hiragana `lines` are typed for (する -> 為る; see above)."""
+    return set(_kana_line_words(lines).values())
+
+
+def _kana_line_words(lines):
+    """{hiragana line: the kanji-spelled word it is typed for} over `lines` (`_kana_lines_read`'s rule, each line's
+    own word: *Your word list* counts a line once, `app/word_list.py`)."""
     lines = [line for line in lines if _HIRAGANA_LINE_RE.match(line)]
     if not lines:
-        return set()                                   # no tokenizer is built for a list without one
+        return {}                                      # no tokenizer is built for a list without one
     try:
         tokenizer = JapaneseTokenizer()
-        words = set()
+        words = {}
         for line in lines:
             tokens = tokenizer.tokenize(line)
             sound = "".join(chr(ord(ch) + 0x60) for ch in line)   # the line in katakana, as lForm writes it
             if len(tokens) == 1 and _KANJI_RE.search(tokens[0][0]) and tokens[0][1] == sound:
-                words.add(tokens[0][0])
+                words[line] = tokens[0][0]
         return words
     except Exception:
-        return set()                                   # no tokenizer: the lines as they are, as before
+        return {}                                      # no tokenizer: the lines as they are, as before
 
 
 def load_simple_list(file_path, script="asis", language=None):
@@ -3324,12 +3330,19 @@ def load_simple_list(file_path, script="asis", language=None):
     return _list_words(read_text(file_path, language).splitlines(), script)
 
 
-def _list_words(lines, script="asis"):
-    """The words a list's `lines` name, as every ignore set holds them (`load_simple_list`)."""
+def _list_entries(lines, script="asis", sanitize=None):
+    """Each word a list's `lines` name as typed, once (`_list_words` without the kana lines' kanji words).
+    `sanitize`: each line cut as a Japanese run cuts a term (`_sanitize_term`); None = the run's switch, SANITIZE_JA."""
+    sanitize = SANITIZE_JA if sanitize is None else sanitize
     # Ignore comments starting with # and empty lines. Chinese entries are read in the library's
     # script (`zh_script`) so they still match converted tokens; the file itself is never touched.
-    entries = set(zh_script.convert(_sanitize_term(line.strip()) if SANITIZE_JA else line.strip(), script)
-                  for line in lines if line.strip() and not line.strip().startswith("#"))
+    return set(zh_script.convert(_sanitize_term(line.strip()) if sanitize else line.strip(), script)
+               for line in lines if line.strip() and not line.strip().startswith("#"))
+
+
+def _list_words(lines, script="asis"):
+    """The words a list's `lines` name, as every ignore set holds them (`load_simple_list`)."""
+    entries = _list_entries(lines, script)
     # Japanese: a hiragana line also names the word it is typed for (する -> 為る; `_kana_lines_read`).
     return (entries | _kana_lines_read(entries)) if SANITIZE_JA else entries
 

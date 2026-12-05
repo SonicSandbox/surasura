@@ -18,6 +18,8 @@ import importlib.util
 # (J-RETIRE): a saved Zen look is one more look.
 PLACED = {
     "exclude_single": "analysis:ja", "open_app_mode": "neither", "theme": "neither", "strategy": "analysis",
+    "strategy_by_language": "analysis",      # *Choose words by*, a language's own (WHITELIST Q7): the args carry it
+    "target_coverage_by_language": "analysis",      # Coverage %'s target, a language's own (Q7): the args carry it
     "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",

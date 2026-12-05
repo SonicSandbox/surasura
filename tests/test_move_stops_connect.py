@@ -136,6 +136,18 @@ def test_another_program_beside_connect_is_still_named_after_connect_has_stopped
         _end(window)
 
 
+def test_a_program_to_close_is_named_even_when_connects_mark_is_listed_first(tmp_path, monkeypatch):
+    # why: the marks' order is their file names' (pids), not who started first — the refusal must still name the
+    # program the learner can close, never Connect's *didn't stop in time*
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 0.05, raising=False)
+    old = _real_library()
+    installed(monkeypatch, old, tmp_path)
+    monkeypatch.setattr(locks, "running_others", lambda: [{"kind": "connect", "pid": 4242}, {"kind": "mcp", "pid": 4343}])
+    result = library_move.move(_new(tmp_path), wait=0.05)
+    assert result["status"] == "refused"
+    assert result["words"] == library_move.REFUSED_RUNNING.format(who=library_move.WHO["mcp"])
+
+
 def test_connect_is_asked_to_stop_while_a_library_move_waits_and_only_then(tmp_path):
     # why: the look Connect reads — yes, naming the library move, while *Move my library* (or its Undo) holds the
     # profile-move lock; no once it has let go, no for the lock taken for anything else, no for a holder record a

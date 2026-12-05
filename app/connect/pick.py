@@ -698,8 +698,9 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     from again — a word with no other line is not sent (`only-line`).
 
     `swap` (Kantan-SL, Swap's simple version: `app/connect/swap.py`): {"word", "reading" ("" for any), "avoid": [line
-    texts], "line": a line text or None} — only that word is sent, whatever the mode, the list or its old card (it has
-    one: that's the card being swapped); its `avoid` lines join `never` for it (the picker's one rule,
+    texts], "line": a line text or None, "known": send it though known (`swap.swaps_known`)} — only that word is sent,
+    whatever the mode, the list or its old card (it has one: that's the card being swapped), never a known one unless
+    `known`; its `avoid` lines join `never` for it (the picker's one rule,
     `sentences.same_line`); from `line` when the episode says it there (the learner's pick), else as any word.
 
     `ranked` (the sentence choice at `plan_rules.SENTENCE_TABLE` >= 1: `sentences.lines_in` for this file): called once
@@ -821,7 +822,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     candidates = []
     for key, uses in by_key.items():
         if swap:
-            if key[0] == swap["word"] and (not swap.get("reading") or key[1] == swap["reading"]) and not is_known(key):
+            if key[0] == swap["word"] and (not swap.get("reading") or key[1] == swap["reading"]) and (
+                    swap.get("known") or not is_known(key)):    # SWAP-FIX: a ⇄ Swap kept though known (`swaps_known`)
                 candidates.append(key)
                 if swap.get("avoid"):
                     never[key] = set(never.get(key) or ()) | set(swap["avoid"])

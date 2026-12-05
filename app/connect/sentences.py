@@ -326,15 +326,34 @@ def _row_of(language, kept, rows, key, old=None):
 
 
 def _lemmas(language, rows):
-    """({lemma: its row numbers}, {lemma: its first row number}) of the list's `rows` (`_listed`), built once per
-    version of the plan file."""
+    """({lemma: its row numbers}, {lemma: its first row number}, {lemma: its rows' readings}) of the list's `rows`
+    (`_list_rows`), built once per version of the plan file or the table."""
     hit = _LEMMAS.get(language)
     if hit is None or hit[0] is not rows:
-        index = {}
-        for (lemma, _reading), n in rows.items():
+        index, readings = {}, {}
+        for (lemma, reading), n in rows.items():
             index.setdefault(lemma, []).append(n)
-        hit = _LEMMAS[language] = (rows, index, {lemma: min(ns) for lemma, ns in index.items()})
-    return hit[1], hit[2]
+            readings.setdefault(lemma, []).append(reading or "")
+        hit = _LEMMAS[language] = (rows, index, {lemma: min(ns) for lemma, ns in index.items()}, readings)
+    return hit[1], hit[2], hit[3]
+
+
+def _list_rows(language):
+    """The list's rows -> {(word, reading): its row}: the plan's candidates (`_listed`: formats 3 and 4), else the
+    rows of the sentence table the same Generate wrote (`sentence_score._table`: every plan since level 2 is format 5,
+    which `plan_engine.candidates` reads none of — SWAP-FIX), its index built once a table and shared with the score
+    (`sentence_score._table_rows`); None with neither readable (no Generate yet, a read that failed)."""
+    kept, rows = _listed(language)
+    if kept is not None:
+        return rows
+    from app import sentence_score
+    tab = sentence_score._table(language)
+    return None if tab is None else sentence_score._table_rows(tab)[0][0]
+
+
+def _on_list(language, rows, key):
+    """Is `key` a row of the list `rows` (`_list_rows`) — the exact key, or, with no reading, any row of its lemma?"""
+    return key in rows or (not key[1] and key[0] in _lemmas(language, rows)[0])
 
 
 def list_word(language, word):
@@ -343,10 +362,10 @@ def list_word(language, word):
     认真地 认真); else `word` as it is — the list holds it, places it nowhere, or there is no readable list. Swap asks the
     picker by it (`swap.choose_line`): a swap from Anki's ⇄ carries the card's spelling, and an ask spelled so found
     no row and no line (the token store keys the list's spelling too)."""
-    _kept, rows = _listed(language)
+    rows = _list_rows(language)
     if not rows or not isinstance(word, str) or not word:
         return word
-    index, rank_of = _lemmas(language, rows)
+    index, rank_of, _readings = _lemmas(language, rows)
     if word in index:
         return word
     try:
@@ -358,6 +377,137 @@ def list_word(language, word):
         log.info("Swap: a card's word couldn't be placed on the list; asked as it is", exc_info=True)
         return word
     return key or word
+
+
+_PHRASES = []               # the set phrases (`phrases.load`), read once a process: `phrase_set`
+
+
+def phrase_set():
+    """The set phrases (`app/phrases.py`'s PhraseSet), read once a process — None when they can't be read."""
+    if not _PHRASES:
+        try:
+            from app import phrases
+            _PHRASES.append(phrases.load())
+        except Exception:
+            log.info("Swap: the set phrases couldn't be read", exc_info=True)
+            _PHRASES.append(None)
+    return _PHRASES[0]
+
+
+def phrase_runs(language, keys):
+    """{key: its lemmas} for each of `keys` that is a set phrase's row (`PhraseSet.of_word`: its lemmas joined, 振りを為る)
+    — the run of words the library search finds it as (`choose`'s `runs`); {} for Chinese or with no phrases."""
+    if language != "ja":
+        return {}
+    found = phrase_set()
+    if found is None:
+        return {}
+    out = {}
+    for key in keys:
+        index = found.of_word(key[0])
+        if index is not None and found.entry(index).reading == key[1]:
+            out[tuple(key)] = tuple(found.entry(index).key)
+    return out
+
+
+def swap_key(language, word, reading="", lines=()):
+    """SWAP-FIX: the one key Swap asks the picker by for a card's word -> (lemma, reading). Anki's ⇄ and the journey's
+    carry the card's spelling and no reading (塊), which no row of the list and no file's counts hold (the token store
+    keys 固まり|カタマリ), so the swap never got a line. A key with a reading (Connect's own, a *Bad card*'s) is kept.
+    Else, in order:
+
+    1. a row of the list as written (`_list_rows`: the exact key; with no reading, its lemma's one row);
+    2. Japanese: the word as the old card's sentence reads it (`lines`, the first that places it) — the Generate's own
+       reading of that line, the one rule Junban's known test reads (`anki_match.card_word_in_sentence` for a card in
+       kana, `card_written_in_sentence` else: 塊 is 固まり, やたら 矢鱈, 今日 by its line), else the set phrase that
+       sentence says it as (`phrases.PhraseSet.find`: そのうえ 其の上);
+    3. the word read alone: placed on the list (`list_word`: 投げつける 投げ付ける, 认真地 认真), else as one word with an
+       ending on it (`anki_match.one_word`: 就職する 就職) — never the tagger's guess for a word in kana alone (まく 膜);
+    4. Japanese, several words: the set phrase they are (`phrase_runs`: フリをする 振りを為る);
+
+    else the word as it is (the picker then finds nothing: NOT_LISTED). One tokenize of each old line and one of the
+    word at most; never the library."""
+    key = (word, reading or "")
+    if not isinstance(word, str) or not word or key[1]:
+        return key
+    try:
+        rows = _list_rows(language) or {}
+        readings = _lemmas(language, rows)[2].get(word) if rows else None
+        if readings and len(readings) == 1:
+            return word, readings[0]
+        tokenize = card_tokenize(language)
+        if tokenize is None:
+            return key
+        from app import anki_match
+        for line in (lines or ()) if language == "ja" else ():
+            try:                            # (one line that can't be read: the next, then the steps after)
+                token = (anki_match.card_word_in_sentence(word, line, tokenize)
+                         or anki_match.card_written_in_sentence(word, line, tokenize))
+                if token is not None:
+                    return token[0], token[1] or ""
+                said = _phrase_in(word, line, tokenize)
+                if said is not None:
+                    return said
+            except Exception:
+                log.info("Swap: an old card's line couldn't be read for its word", exc_info=True)
+        placed = list_word(language, word)
+        if placed != word:
+            readings = _lemmas(language, rows)[2].get(placed) if rows else None
+            return placed, readings[0] if readings and len(readings) == 1 else ""
+        alone = _alone(language, word, tokenize)
+        if alone is not None:
+            return alone
+        found = phrase_set() if language == "ja" else None
+        if found is not None:
+            index = found.of_word(word)             # (a set phrase's row already: a swap asked by it before)
+            if index is None:
+                lemmas = tuple(t[0] for t in tokenize(word))
+                index = found.of_word("".join(lemmas)) if len(lemmas) >= 2 else None
+            if index is not None:
+                return found.entry(index).word, found.entry(index).reading
+    except Exception:
+        log.info("Swap: a card's word couldn't be read; asked as it is", exc_info=True)
+    return key
+
+
+def _phrase_in(word, line, tokenize):
+    """The set phrase the sentence `line` says the card's `word` as -> (its row, its reading), or None: the phrase
+    whose words there are spelled as the card (`phrases.spellings`, kana folded)."""
+    from app import anki_match, phrases
+    found = phrase_set()
+    text = anki_match.normalize_word(line) if found is not None else ""
+    if not text:
+        return None
+    tokens = [t[:4] for t in tokenize(text)]
+    wanted = anki_match.fold_kana(word)
+    for start, end, index in found.find(tokens, text):
+        phrase = found.entry(index)
+        if wanted in {anki_match.fold_kana(s or "") for s in (*phrases.spellings(tokens, start, end, phrase),
+                                                               "".join(t[2] for t in tokens[start:end]),
+                                                               phrase.display, phrase.word)}:
+            return phrase.word, phrase.reading
+    return None
+
+
+def _alone(language, word, tokenize):
+    """The card's word read alone as ONE word (`anki_match.card_key`'s L6 and L7 without a list): one word with an
+    ending on it (就職する 就職; Chinese: 认真地 认真, 吃了 吃), or a word of more than one character with a kanji that is
+    its one token (`whole_word_alone`: 逃げだす 逃げ出す) -> (lemma, reading), or None — several words, a word the
+    dictionary keeps apart from the one it is read as (`word_of_its_own`), a one-character word alone (見 is 見る's
+    as often), or a Japanese word in kana alone (the tagger's guess: まく is 膜 alone)."""
+    from app import anki_match
+    if language == "zh":
+        from app import analyzer
+        token = anki_match.one_word(tokenize(word), "zh", analyzer.chinese_verb)
+        return (token[0], "") if token else None
+    if anki_match._KANA_ONLY_RE.match(word):
+        return None
+    tokens = anki_match.ending_apart(tokenize(word))
+    token = anki_match.one_word(tokens) if len(tokens) >= 2 else (
+        tokens[0] if anki_match.whole_word_alone(word, tokens) else None)   # (`card_key`'s own two: L7, then L6)
+    if token is None or anki_match.word_of_its_own(word, tokens, token):
+        return None
+    return token[0], token[1] or ""
 
 
 def card_tokenize(language):
@@ -392,12 +542,12 @@ def files_saying(language, words):
     reading, line) of `words` that is a row of the list (`_listed`, `_row_of`): the files of the row's kept pool, the
     file holding `line` (`same_line`) left out — the files other than that one line's. A word with no row, or no
     readable plan, is left out. Reads the plan's candidates only (as `choose`), never the library (Kyou-DW 3: which
-    answer a deleted card's follow-up offers first)."""
+    answer a deleted card's follow-up offers first); a format-5 plan's, the table's (`_files_in_table`)."""
     from app import plan_rules
     kept, rows = _listed(language)
     out = {}
     if kept is None:
-        return out
+        return _files_in_table(language, words)
     for lemma, reading, line in words:
         key = (lemma, reading or "")
         k = _row_of(language, kept, rows, key, {line} if line else None)
@@ -408,6 +558,39 @@ def files_saying(language, words):
                 if 0 <= s < len(kept.sentences)]
         own = {row[plan_rules.SRC] for row in said if line and same_line(row[plan_rules.TEXT], {line})}
         out[key] = len({row[plan_rules.SRC] for row in said} - own)
+    return out
+
+
+def _files_in_table(language, words):
+    """`files_saying` from the sentence table (SWAP-FIX: a format-5 plan keeps no candidates): each row's files, its
+    block's distinct sources, read for every asked row at once (`Table.blocks`) — one fewer for the file of the word's
+    `line`, taken to be one of them (the table keeps no text: a line Connect cut is from a file the Generate read). The
+    row is `sentence_score._row_of`'s (the exact key; with no reading, the lemma's one row). {} with no table."""
+    try:
+        return _table_files(language, words)
+    except Exception:                       # (a damaged table: nothing said, never raises — `files_saying`'s)
+        log.info("Kyou-DW: the table's files of a word weren't read (%s)", language, exc_info=True)
+        return {}
+
+
+def _table_files(language, words):
+    from app import sentence_score
+    tab = sentence_score._table(language)
+    if tab is None:
+        return {}
+    (exact, by_lemma), _with_lines = sentence_score._table_rows(tab)
+    asked = {}
+    for lemma, reading, line in words:
+        key = (lemma, reading or "")
+        k = sentence_score._row_of(key, exact, by_lemma)
+        if k is not None:
+            asked[key] = (k, bool(line))
+    blocks = tab.blocks(sorted({k for k, _line in asked.values()})) if asked else {}
+    out = {}
+    for key, (k, has_line) in asked.items():
+        block = blocks.get(k)
+        n = len(set(block[0]["src"].tolist())) if block is not None else 0
+        out[key] = max(0, n - 1) if has_line and n else n
     return out
 
 
@@ -898,7 +1081,7 @@ def lines_in(language, keys, path, *, young=None):
 
 
 def choose(language, keys, *, here=None, dial=None, never=None, young=None, files=None, reach=None, store=None,
-           books=True, top=TOP):
+           books=True, top=TOP, runs=None):
     """The sentences each word's card can be cut from -> {(lemma, reading): [Choice, …]}, best first by the dial
     (the module's docstring); a word with no sentence: []. `keys`: [(lemma, reading)]; `here`: the episode's subtitle
     (Nearest: its lines first; Best: one candidate, kept on a tie); `dial`: NEAREST / BEST, None = the learner's
@@ -920,7 +1103,9 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     instead (`_scored`: every line of the word, one cost, `Choice.cost` set) — Nearest inside the mined episode alone;
     with no table (never generated since, another engine, damaged) everything above, as today. `top`: how many of the
     score's lines a word gets back at most (the card reads its first and the mined episode's own, Swap the first it can
-    use: each asks for 1 — every line returned is read from the token store); the score's lines only."""
+    use: each asks for 1 — every line returned is read from the token store); the score's lines only. `runs`: {key:
+    its lemmas} for keys that are several words (Swap's set phrase, `phrase_runs`) — the library search finds such a
+    key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`)."""
     from app import settings_manager, sentence_corpus, analyzer, token_index
     keys = list(dict.fromkeys(tuple(k) for k in keys or ()))
     if not keys:
@@ -982,10 +1167,12 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     # so a word's eight kept sentences are the best-placed ones (`collect` keeps at most 8 a word, 2 a file)
     order = sorted(range(len(norm)), key=lambda n: (-info[norm[n]][1], norm[n] != here_key, n))
     ordered = [norm[n] for n in order]
+    left = set(keys)
+    runs = {tuple(key): tuple(run) for key, run in (runs or {}).items() if tuple(key) in left and run}
     if dial == NEAREST and here_key:
         holding = [here_key]
     else:
-        holding = sentence_corpus.files_holding(language, ordered, keys, most=MOST_FILES)
+        holding = sentence_corpus.files_holding(language, ordered, keys, runs=list(runs.values()), most=MOST_FILES)
         if here_key and here_key not in holding:
             holding = [here_key] + holding
     if not holding:
@@ -996,6 +1183,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         words = sentence_corpus.collect(holding, tokens.file_tokens, language,
                                         sentence_corpus.known_sets(language, tokens, settings),
                                         sentence_corpus.length_range(settings), wanted=set(keys), young=young,
+                                        phrases=runs or None,
                                         library=sentence_corpus.library_counts(language),
                                         singles=bool(settings.get("exclude_single", True)))
     finally:
@@ -1044,20 +1232,22 @@ def why_none(language, key, never=(), tried=()):
     those lines) · TRIED (its other lines are all in `tried`) · IN_BOOKS (its other lines are all in books or texts) ·
     NO_VIDEO (some are in videos whose media can't be cut: the file or its video not found) · NOT_LISTED (no line
     anywhere, and the list has no row for it as written: a phrase, another spelling) · NONE_NOW (its lines can't be
-    read now: no list or one that can't be read, changed since the Generate, or the picker failed). The one picker
+    read now: no list or one that can't be read, a row of the list whose lines changed since the Generate, or the
+    picker failed). A set phrase (`phrase_runs`) is looked for as its run of words. The one picker
     asked once more for every line it can read (no `reach`, no `never`) — only after an ask gave nothing, never on a
     word's way to its card."""
     key = (key[0], key[1] or "")
     try:
-        lines = choose(language, [key], top=TOP).get(key) or []
+        runs = phrase_runs(language, [key])
+        lines = choose(language, [key], top=TOP, **({"runs": runs} if runs else {})).get(key) or []
         others = [c for c in lines if not same_line(c.text, never)]
         if lines and not others:
             return ONE_LINE
         if not others:
-            kept, rows = _listed(language)
-            if kept is None:
+            rows = _list_rows(language)     # (the plan's candidates, else the table: SWAP-FIX)
+            if rows is None:
                 return NONE_NOW             # (no list, or one not read now: never "not in your list")
-            return NONE_NOW if _row_of(language, kept, rows, key, never) is not None else NOT_LISTED
+            return NONE_NOW if _on_list(language, rows, key) else NOT_LISTED
         tried = set(tried or ())
         others = [c for c in others if c.item_id is None or c.item_id not in tried]
         if not others:

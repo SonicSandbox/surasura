@@ -203,6 +203,15 @@ COMPOUND_REPORT = os.path.join(ROOT, "debug", "compound_joins.md")
 SAMPLE = 50
 
 
+def _shown(path):
+    """A file's path as a message shows it: from the repository, or whole when it is on another drive (Windows'
+    relpath raises then)."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+
+
 def pin_parsing_defaults():
     """Every parsing setting at its default — the switches the joins read, the readings in ( ), the sentence ends and
     any setting added later: the whole logic block, copied (shared data never follows the builder's own settings.json,
@@ -681,7 +690,7 @@ def jmdict_counts(test, clauses, headwords):
         print("  (scripts/jmdict_flags.py is not here: no word holding a number checked against JMdict)")
         return {}
     if not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no word holding a number checked against JMdict)")
+        print(f"  ({_shown(JMDICT)} is not here: no word holding a number checked against JMdict)")
         return {}
     by_kanji, by_kana = index = _jmdict()[1]
     hiragana, out = jmdict_flags.hiragana, {}
@@ -1003,7 +1012,7 @@ def in_text_words(tagger, headwords, affix, alone, workers=WORKERS):
         jmdict_flags = None
         print("  (scripts/jmdict_flags.py is not here: no verb's stem stands in any word)")
     if jmdict_flags is not None and not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no verb's stem stands in any word)")
+        print(f"  ({_shown(JMDICT)} is not here: no verb's stem stands in any word)")
     elif jmdict_flags is not None:
         index = _jmdict()[1]
 
@@ -1187,7 +1196,7 @@ def kana_non_verbs(table):
         print("  (scripts/jmdict_flags.py is not here: no kana verb checked against JMdict)")
         return []
     if not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no kana verb checked against JMdict)")
+        print(f"  ({_shown(JMDICT)} is not here: no kana verb checked against JMdict)")
         return []
     index = _jmdict()[1]
     out = []
@@ -1304,7 +1313,7 @@ def said_parts(table):
     compounds hold one."""
     import jmdict_flags
     if not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: every part counted as said)")
+        print(f"  ({_shown(JMDICT)} is not here: every part counted as said)")
         return 0
     index = _jmdict()[1]
     held = 0
@@ -1562,7 +1571,7 @@ def titles(compounds):
     loanword spelled in katakana alone (ソフトバンク): it stays one word with the switch off too. Where JMdict is here,
     a title it also lists as a word is left out (`dictionary_flags`)."""
     if not os.path.isfile(TITLES):
-        print(f"  ({os.path.relpath(TITLES, ROOT)} is not here: no titles flagged)")
+        print(f"  ({_shown(TITLES)} is not here: no titles flagged)")
         return {}
     with open(TITLES, encoding="utf-8") as f:
         names = {line.strip() for line in f if line.strip() and not line.startswith("#")}
@@ -1581,7 +1590,7 @@ def dictionary_flags(compounds, ogo_split, stems=()):
         jmdict_flags = None
         skipped.append("scripts/jmdict_flags.py is not here")
     if not os.path.isfile(JMDICT):
-        skipped.append(f"{os.path.relpath(JMDICT, ROOT)} is not here")
+        skipped.append(f"{_shown(JMDICT)} is not here")
     if skipped:
         print("  JMdict skipped (" + "; ".join(skipped) + "): the switch hides titles only, and no お / ご word "
               "joins by JMdict")
@@ -1769,7 +1778,7 @@ def own_verb_table():
         print("  (scripts/jmdict_flags.py is not here: no potential is read as a verb of its own)")
         return {}
     if not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no potential is read as a verb of its own)")
+        print(f"  ({_shown(JMDICT)} is not here: no potential is read as a verb of its own)")
         return {}
     entries, index = _jmdict()
 
@@ -1997,7 +2006,7 @@ def cut_word_tables(tagger, joins, compounds, counters, lists, workers=WORKERS):
         print("  (scripts/jmdict_flags.py is not here: no words cut at their grammar are joined)")
         return out
     if not os.path.isfile(JMDICT):
-        print(f"  ({os.path.relpath(JMDICT, ROOT)} is not here: no words cut at their grammar are joined)")
+        print(f"  ({_shown(JMDICT)} is not here: no words cut at their grammar are joined)")
         return out
     t0 = time.time()
     entries = _jmdict()[0]

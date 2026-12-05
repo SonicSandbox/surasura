@@ -8834,7 +8834,7 @@ def list_place(record):
 
 def media_type_guess(counts, anilist_id=None, tmdb_id=None):
     """A title's type when nobody said (05 §5.4), from its items' source types ({type: count}) and its ids: YouTube
-    or bilibili → youtube; an epub → book; text → text; subtitles → anime with an AniList id, drama with a TMDB `tv:`
+    or bilibili → youtube; an epub → book; a manga → manga; text → text; subtitles → anime with an AniList id, drama with a TMDB `tv:`
     id, movie with `movie:`; anything else None (*Video*, G2.2-5). Computed on read, never stored."""
     if not counts:
         return None
@@ -8843,6 +8843,8 @@ def media_type_guess(counts, anilist_id=None, tmdb_id=None):
         return "youtube"
     if kind == "epub":
         return "book"
+    if kind == "manga":
+        return "manga"
     if kind == "text":
         return "text"
     if kind == "audio":                                  # an audiobook alone (Hon, H-7): `view_rows`' rule too
@@ -11352,7 +11354,8 @@ SKIP_DIRS = ("$recycle.bin", "#recycle", "@eadir", ".stversions", ".trash", "sys
 PLACEHOLDER_ATTRS = 0x1000 | 0x40000 | 0x400000   # OFFLINE · RECALL_ON_OPEN · RECALL_ON_DATA_ACCESS (Connect's `_on_disk`)
 _LINK_TAGS = (0xA000000C, 0xA0000003)              # IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT (a junction)
 _DIGITS = re.compile(r"(\d+)")
-_EPUB_PART = re.compile(r"\.epub#\d+$", re.I)    # an EPUB's part's origin (`<book>.epub#3`)
+_EPUB_PART = re.compile(r"\.epub#\d+$", re.I)    # an EPUB's part's origin (`<book>.epub#3`): its file, its audiobook
+_BOOK_PART = re.compile(r"\.(?:epub|mokuro)#\d+$", re.I)   # any book's part's origin (a manga volume's `<vol>.mokuro#3`)
 Origin = namedtuple("Origin", "item_id root origin size mtime_ns sha256 rel_path availability paired_at version "
                               "video_path video_size video_key declined thin moved_to chapter", defaults=(None,) * 8)
 
@@ -12826,8 +12829,8 @@ def _store_take_in(self, root_id, found, first=False, rules=None):
                     spare[p[1]] = p[2]
                 continue
             record = _origin_record(root_id, origin, f)
-            # an EPUB's part records its book's sha256 (K1b, K4): two parts of one book are never "the same bytes"
-            same = None if _EPUB_PART.search(origin) else f.get("sha256")
+            # a book's part records its book's sha256 (K1b, K4): two parts of one book are never "the same bytes"
+            same = None if _BOOK_PART.search(origin) else f.get("sha256")
             item_id = f.get("item_id")
             if item_id is not None and is_content_name(os.path.basename(origin)) and                     item_id in self._track_items(tracked).values():
                 # Michi-ST: a subtitle file of an episode whose text is its video's own track (`fill_track`) is another
@@ -13439,7 +13442,7 @@ def _group_copies(self, item_id):
         return "hato"                                # hato's text: not a folder's pick (LM3)
     picks = {k: t for k, t, o, version in rows if o and not version}
     records = {k: _json_dict(t) or {} for k, t, o, _v in rows if o}
-    if not picks or any(_EPUB_PART.search(str(records[k].get("origin") or "")) for k in picks):
+    if not picks or any(_BOOK_PART.search(str(records[k].get("origin") or "")) for k in picks):
         return None
     mine, rank, best = sources.group_copies([(k, records[k]) for k in picks],
                                             [(k, records[k]) for k, _t, o, version in rows if o and version],

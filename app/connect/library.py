@@ -66,7 +66,7 @@ def text_only(item):
     from app.path_utils import infer_source_type
     if not item:
         return False
-    return infer_source_type(item.get("rel_path") or "", declared=item.get("source_type")) in ("epub", "text")
+    return infer_source_type(item.get("rel_path") or "", declared=item.get("source_type")) in ("epub", "manga", "text")
 
 
 # A4M1-3 (lean taken, PROVISIONAL): a title's types whose items are listened to — audio, no video (the window's

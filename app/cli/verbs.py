@@ -1542,7 +1542,7 @@ def pick(args):
     is_known, phrase_set = kept["known"]
 
     out = {"language": lang, "file": os.path.abspath(args.file), "subtitle": subtitle and os.path.abspath(subtitle),
-           "mode": "word_list" if allowed is not None else mode, "job": job, "run_file": None}
+           "mode": "word_list" if allowed is not None and mode == "unknown" else mode, "job": job, "run_file": None}
     setup = None
     if args.video is not None or book:
         contract.emit_progress("asking Anki Miner", 1, 3)

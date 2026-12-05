@@ -251,3 +251,50 @@ def test_with_the_list_off_the_cap_counts_as_before(monkeypatch, ja_resources_di
     assert steps._listed_keys("ja", steps.loaded).get("頑張る") is True
     steps = _steps(monkeypatch, [1, 2, 3, 4], made, [RENSHUU, GANBARU], strategy="freq", connect_every_word=True)
     assert steps.waiting_count("ja") == 4
+
+
+def test_an_emptied_list_leaves_the_cap_to_the_plans_words(monkeypatch, ja_resources_dir, tmp_path):
+    # why: every word taken off: the pick sends nothing, and the cap counts as before WL-3 (the plan's 頑張る, 練習) —
+    # never every waiting note, your backlog from before Connect included, as when there is no list at all
+    _map(ja_resources_dir, "ja")
+    _list(tmp_path, "ja", "# アイドルの単語\n")
+    made = {1: (7, "事務所"), 2: (7, "頑張る"), 3: (7, "先輩"), 4: (7, "練習")}
+    steps = _steps(monkeypatch, [1, 2, 3, 4], made, [RENSHUU, GANBARU], strategy="list")
+    assert steps.waiting_count("ja") == 2
+
+
+def test_a_list_that_cant_be_read_mines_the_plans_rows(monkeypatch, verb, ja_episode, ja_resources_dir, tmp_path):
+    # why: the list gone mid-pick or over 50 MB (`word_list.read` raises): the list as the last Generate read it —
+    # never every new word of the episode
+    _map(ja_resources_dir, "ja")
+    _list(tmp_path, "ja", JA_LIST)
+
+    def unreadable(*_a, **_k):
+        raise OSError("held by another program")
+    monkeypatch.setattr(word_list, "read", unreadable)
+    new = {RENSHUU, JIMUSHO, OUEN, GANBARU, STAGE, SENPAI, ISHOU}
+    out = verb(ja_episode, {RENSHUU: 0, GANBARU: 1}, new, {"strategy": "list"})
+    assert _words(out) == [RENSHUU, GANBARU] and out["mode"] == "list"
+
+
+def test_a_level_job_keeps_to_the_list_and_says_list(monkeypatch, verb, ja_episode, ja_resources_dir, tmp_path):
+    # why: a level job (Top-up) names its newly listed words; one taken off the list since is not sent, and the
+    # pick says the mode it ran (`list`, the job's own)
+    _map(ja_resources_dir, "ja")
+    _list(tmp_path, "ja", JA_LIST)
+    monkeypatch.setattr(verbs, "_level_job", lambda job, lang: {"kind": "level", "words": [GANBARU, RENSHUU]})
+    new = {RENSHUU, JIMUSHO, OUEN, GANBARU, STAGE, SENPAI, ISHOU}
+    out = verb(ja_episode, {RENSHUU: 0, GANBARU: 1, STAGE: 2}, new, {"strategy": "list"})
+    assert _words(out) == [RENSHUU] and out["mode"] == "list"
+
+
+def test_the_cap_keeps_the_plans_keys_when_the_list_cant_be_read(monkeypatch, ja_resources_dir, tmp_path):
+    _map(ja_resources_dir, "ja")
+    _list(tmp_path, "ja", JA_LIST)
+
+    def unreadable(*_a, **_k):
+        raise ValueError("over 50 MB")
+    monkeypatch.setattr(word_list, "read", unreadable)
+    made = {1: (7, "事務所"), 2: (7, "頑張る"), 3: (7, "先輩"), 4: (7, "練習")}
+    steps = _steps(monkeypatch, [1, 2, 3, 4], made, [RENSHUU, GANBARU], strategy="list")
+    assert steps.waiting_count("ja") == 2 and steps._listed_keys("ja", steps.loaded).get("頑張る") is True

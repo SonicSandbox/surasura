@@ -4470,8 +4470,9 @@ class Steps:
     def _listed_keys(self, lang, loaded=None):
         """The cap's keys (Kantan-MO) -> {spelling: True} or a set of spellings, for `anki_match.lookup`: with *Your
         word list* choosing `lang`'s words (WHITELIST WL-3), the list's spellings read live (`word_list.live`: a word
-        added counts at once, a word taken off stops at once), else — or while it can't be matched — the list Connect
-        serves (`_plan_keys`), worked out either way (`_places` ranks by its tag). `loaded`: the caller's settings."""
+        added counts at once, a word taken off stops at once), else — or while it can't be matched, or holds no word —
+        the list Connect serves (`_plan_keys`), worked out either way (`_places` ranks by its tag). `loaded`: the
+        caller's settings."""
         from app import settings_manager, word_list
         keys = self._plan_keys(lang)
         loaded = loaded if loaded is not None else (self._settings(lang) if self.live else self.loaded)
@@ -4479,10 +4480,11 @@ class Steps:
             return keys
         try:
             got = word_list.live(lang, loaded)
-        except (OSError, ValueError):
-            log.exception("Connect's cap: the word list couldn't be read; the list's rows count")
+        except (OSError, ValueError) as e:     # (asked again at the next look: one line, no traceback)
+            log.warning("Connect's cap: the word list couldn't be read (%s); the list's rows count", e)
             return keys
-        return got.spellings if got is not None else keys
+        # (an emptied list: the plan's keys, as before WL-3 — its pick sends nothing)
+        return (got.spellings if got is not None else None) or keys
 
     def _plan_keys(self, lang):
         """Junban's keys for the list Connect serves (`_list_order`: the re-plan's, else the last Generate's), each

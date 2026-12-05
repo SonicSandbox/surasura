@@ -870,6 +870,25 @@ DATA_FOLDER_TIP = "Opens the folder your library's data is kept in"
 VERSION_COPY = "Copy"
 VERSION_COPIED = "Copied"
 VERSION_COPIED_LINE = "Surasura {version} is copied"
+# UPDATE-SAYS (3.0.25): the version row when the last update check couldn't check (`updates.State.check_failed`) — its
+# words, the line behind its ? (why, in plain words, and when it tried), *Check again*, and the bar's line after a
+# press that found nothing new (one that found a release opens the update's sheet). PROVISIONAL: every word here
+UPDATE_CHECK_FAILED = "Couldn't check for updates"
+UPDATE_CHECK_WHY = {
+    "busy": "GitHub was busy and turned the check away. Tried at {at}.",
+    "offline": "Couldn't reach GitHub: are you offline? Tried at {at}.",
+    "error": "GitHub's answer couldn't be read. Tried at {at}.",
+}
+UPDATE_CHECK_WHY_RESET = " It takes checks again from {reset}."
+UPDATE_CHECK_WHY_NAME = "Why the update check failed"
+UPDATE_CHECK_AGAIN = "Check again"
+UPDATE_CHECK_AGAIN_TIP = "Asks GitHub now whether a newer Surasura is out"
+UPDATE_CHECK_LINES = {
+    "none": "Surasura is up to date",
+    "failed": "Still couldn't check for updates: the ? says why",
+    "off": "Check for updates is off",
+    "waiting": "Still checking for updates: GitHub hasn't answered yet",
+}
 CREDITS_VIEW = "View"
 CREDITS_TITLE = "Data credits"
 CREDITS_NAME = "Data credits: every source, with its licence"

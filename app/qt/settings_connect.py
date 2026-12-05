@@ -127,6 +127,11 @@ def _saved_off(answer):
     return answer[0] == "off" and answer[1]
 
 
+def _miner_ended(views):
+    """The ids of the Anki Miner installs and setups among `views` (the registry's snapshot) that have ended."""
+    return {v.id for v in views if v.kind in MINER_JOBS and v.state not in jobs.LIVE}
+
+
 def _miner_look(settings, language):
     """(A worker.) -> (`setup.checks`, the star answered, the whitelist file's path, the update notice or None, the
     two decks' line or "")."""
@@ -227,7 +232,7 @@ class ConnectRows(QObject):
         self.new_cards = NewCardsRow(self, page.custom_row("new_cards_a_day"))
         page.bridge.settings_written.connect(self._written)
         registry = getattr(getattr(page.shell, "services", None), "registry", None)
-        self._miner_live = {v.id for v in registry.live() if v.kind in MINER_JOBS} if registry is not None else set()
+        self._miner_ended = _miner_ended(registry.snapshot()) if registry is not None else set()   # before it opened
         page.bridge.jobs_changed.connect(self._jobs)
         switched = getattr(page, "language_set", None)        # P4's signal: Anki Miner's checks are per language
         if switched is not None:
@@ -282,12 +287,14 @@ class ConnectRows(QObject):
 
     def _jobs(self, views):
         """The window's jobs moved: an Anki Miner install or setup that ended (the wizard's, opened from the card's
-        *Install…* / *Finish its setup…*) has the card look again at once — once per ending, never per progress step."""
+        *Install…* / *Finish its setup…*) has the card look again at once — once per ending, never per progress step.
+        Endings, not starts, are counted: the registry hands over only its newest snapshot, so a short job may never be
+        seen running. Not built yet: `_ready`'s own check comes after."""
         if not self.alive():
             return
-        live = {v.id for v in views if v.kind in MINER_JOBS and v.state in jobs.LIVE}
-        ended, self._miner_live = self._miner_live - live, live
-        if ended:
+        ended = _miner_ended(views) - self._miner_ended
+        self._miner_ended |= ended                  # (a handful a session: one id per install or setup)
+        if ended and self.page.built:
             self.miner.check()
 
 

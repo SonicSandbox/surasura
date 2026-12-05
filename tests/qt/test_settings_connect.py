@@ -964,6 +964,9 @@ def test_the_wizards_finish_its_setup_ending_repaints_the_card_at_once(world, mo
     assert wait_until(lambda: len(world.checked) == 2 and not card.checking, 5), "the card never looked again"
     assert world.checked[1][2] == language
     assert "needs setup" not in card.words.text() and not card.steps.isVisibleTo(page)
+    other = registry.record("anki-sync", "Syncing with Anki")       # the window's jobs move on: the ended setup
+    other.progress("Reading your cards", 1, 2)                       # ... stays in each snapshot, no cue again
+    other.finish(ok=True)
     QApplication.processEvents()
     assert len(world.checked) == 2, "one look per ending"
     page.close()
@@ -984,6 +987,22 @@ def test_a_setup_already_running_as_settings_opens_repaints_the_card_when_it_end
     assert len(world.checked) == 1, "an ended setup, or another job, is no cue"
     world.miner = miner_result("ready")
     live.finish(ok=True)
+    assert wait_until(lambda: len(world.checked) == 2 and not rows.miner.checking, 5)
+    assert "needs setup" not in rows.miner.words.text()
+    page.close()
+
+
+def test_a_setup_first_seen_already_ended_still_repaints_the_card(world):
+    # The registry hands its listeners only its newest snapshot (`JobRegistry._notify`): a setup that started and
+    # ended between two deliveries is never seen running. Its end is still the card's cue (review: endings counted).
+    from app.services import anki_miner_setup as ams
+    world.miner = miner_result("setup")
+    page, rows, registry = _make_heard(world, "ja")
+    page.bridge.blockSignals(True)                       # its running snapshot never delivered
+    job = registry.record(ams.SETUP_JOB_KIND, ams.SETUP_JOB_LABEL, on_quit="detach")
+    page.bridge.blockSignals(False)
+    world.miner = miner_result("ready")
+    job.finish(ok=True)
     assert wait_until(lambda: len(world.checked) == 2 and not rows.miner.checking, 5)
     assert "needs setup" not in rows.miner.words.text()
     page.close()

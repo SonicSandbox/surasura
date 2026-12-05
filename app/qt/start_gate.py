@@ -118,6 +118,10 @@ START_HERE_TIP = ("Make your library in this folder and start setting up.\n"
 MOVE_WORKING = {"start-over": "Setting your old Surasura aside…", "put-back": "Putting your Surasura back…"}
 MOVE_WAITING = "Waiting for {who} to close…"
 MOVE_WAITING_LINE = "Surasura goes on by itself once it has closed."
+# START-OVER (3.0.24): Connect is stopped first, never waited out (the press is the learner's yes; PROVISIONAL)
+MOVE_STOPPING = "Stopping card making first…"
+MOVE_STOPPING_LINE = {"start-over": "Start over goes on by itself once it has stopped.",
+                      "put-back": "Put back goes on by itself once it has stopped."}
 MOVE_ASK_HEADING = {"start-over": "Start over is waiting", "put-back": "Put back is waiting"}
 MOVE_ASK_LINE = {"start-over": "You asked to start Surasura over, but it didn't restart then. Start over now?",
                  "put-back": "You asked to put back what you had, but Surasura didn't restart then. Put it back now?"}
@@ -313,7 +317,7 @@ class Gate(QWidget):
         act = self._action()
         heading, line = {
             "move-moving": (MOVE_WORKING[act], None),
-            "move-waiting": (message, MOVE_WAITING_LINE),
+            "move-waiting": (message, MOVE_STOPPING_LINE[act] if message == MOVE_STOPPING else MOVE_WAITING_LINE),
             "move-ask": (MOVE_ASK_HEADING[act], MOVE_ASK_LINE[act]),
             "move-didnt": (MOVE_DIDNT_HEADING[act], message),
             "move-rolled": (MOVE_ROLLED_HEADING[act], MOVE_ROLLED_LINE),
@@ -532,8 +536,13 @@ class Gate(QWidget):
             self.show_screen("move-moving")
 
     def _waiting(self, holders):
+        """Another program waited for: one the learner closes is named first; Connect alone is being stopped."""
         from app import profile_reset
-        first = (holders or [{}])[0]
+        holders = holders or [{}]
+        first = next((h for h in holders if h.get("kind") != profile_reset.CONNECT), None)
+        if first is None:
+            self.show_screen("move-waiting", MOVE_STOPPING)
+            return
         who = profile_reset.WHO.get(first.get("kind"), "another Surasura program")
         self.show_screen("move-waiting", MOVE_WAITING.format(who=who))
 

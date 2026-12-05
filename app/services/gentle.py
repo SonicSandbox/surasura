@@ -29,7 +29,11 @@ again every BATTERY_EVERY_S): on a **gentle** PC (a laptop, a small or unplugged
   Anki, the sentence dictionary) — one heavy job at a time;
 - an automatic Generate waits while Connect makes cards (`mine`: one batch's
   episode) — Connect's next step in turn waits while a Generate runs (`runner.Steps.blocked`, GENERATE_FIRST), so
-  the Generate goes in at Connect's next step boundary.
+  the Generate goes in at Connect's next step boundary;
+- and the one held so is marked for Connect (GEN-YIELD, Sonic's A 2026-12-04: before, it waited for Connect's whole
+  queue — after a remake, hours): GENERATE_WAITS held while a Generate waits for Connect's turn or runs, so Connect
+  lets it in between two episodes (`runner.Steps.generate_waits`; never mid-episode, never mid-write) and goes on
+  once it is through.
 On **every** PC (a strong desktop runs the rest side by side as before):
 - the rest waits while the system's CPU is busy (`power.CpuLoad` over LOAD_WINDOW_S at or over `power.BUSY`, until it is under
   `power.QUIET`) — a hold for load alone lasts at most HOLD_MAX_S a kind (a PC always busy still gets its estimates).
@@ -63,6 +67,8 @@ START_HOLD_MAX_S = 60.0         # the boot never told (a window that never drew 
 #                                 the services were made all the same (the window's own limit, BOOT_MAX_S, comes first)
 HOLD_MAX_S = 300.0              # a kind held for load alone goes after this long (still below normal priority)
 STEP_LOOK_S = 1.0               # how often a step held outside the registry asks again (`wait_turn`)
+GENERATE_WAITS = "generate-waits"   # GEN-YIELD: the mark Connect reads between two episodes (an `app.locks` name:
+#                                     the OS lets it go with the window, so a crash never leaves Connect held)
 
 WINDOW_FIRST = "Waits for the window to finish opening"
 BOOT_MAX_S = 30.0               # the window's limit after its first frame: booted all the same (`ShellWindow`)
@@ -150,6 +156,8 @@ class Gentle:
         self._open = None               # the last state the rules read (a change reschedules)
         self._late = False              # the boot never told by START_HOLD_MAX_S (the watcher says so once)
         self._pressing = set()          # kinds a press waits on now (`press`): never held
+        self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
+        self._mark_failed = False       # its take failed (said once, until one goes through)
 
     # --- the window's calls ---------------------------------------------------------------------------------------- #
     def attach(self, watch=True):
@@ -187,6 +195,10 @@ class Gentle:
         self._stop.set()
         if _current[0] is self:
             _current[0] = None
+        with self._lock:
+            mark, self._mark = self._mark, None
+        if mark is not None:
+            mark.release()              # GEN-YIELD: a closed window never holds Connect
 
     # --- the rules ---------------------------------------------------------------------------------------------- #
     def check(self, kind):
@@ -272,6 +284,40 @@ class Gentle:
         if now - self._battery_looked >= BATTERY_EVERY_S:
             self._read_machine()
         self._reconsider()
+        self._mark_generate()
+
+    def _mark_generate(self):
+        """GEN-YIELD (RR-48HWFH cause 2; Sonic's A, 2026-12-04): on a gentle PC, a Generate held for Connect's turn
+        (`_turn` against its mining job: the hold `_reason` gives) or one running is marked for Connect —
+        GENERATE_WAITS held — so Connect lets it in at its next episode boundary; the mark goes when none waits for
+        Connect or runs. The watcher's (never under the registry's lock: the jobs read first, then the lock taken or
+        let go, only when the answer changed); a mark that can't be taken is logged once and asked again at the next
+        look (Connect then mines on as before: the Generate waits for its queue)."""
+        live = self.registry.live()
+        with self._lock:
+            gentle = self.gentle and not self._stop.is_set()
+        turn = self._turn(GENERATE, live, (MINE,)) if gentle else None
+        want = gentle and any(job.kind == GENERATE and (job.state in (jobs_module.RUNNING, jobs_module.CANCELLING)
+                                                        or (turn is not None and job.reason == turn))
+                              for job in live)
+        with self._lock:
+            if want == (self._mark is not None) or (want and self._stop.is_set()):
+                return
+            try:
+                if want:
+                    from app import locks
+                    self._mark = locks.take(GENERATE_WAITS, "Generate waiting for Connect", owner=self)
+                else:
+                    mark, self._mark = self._mark, None
+                    mark.release()
+            except Exception as e:
+                said, self._mark_failed = self._mark_failed, True
+                if not said:
+                    self._log(f"the Generate's mark for Connect couldn't be set: {e!r}")
+                return
+            self._mark_failed = False
+        self._log("a Generate waits or runs: Connect lets it in between two episodes" if want
+                  else "no Generate waits or runs: Connect goes on")
 
     def _read_machine(self, first=False):
         self._battery_looked = self._clock()

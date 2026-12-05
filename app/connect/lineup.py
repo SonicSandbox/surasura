@@ -348,6 +348,18 @@ def _seconds(h, m, s, ms):
     return int(h) * 3600 + int(m) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000.0
 
 
+def _blocks(text):
+    """Each cue block of an SRT's text -> (its rows from its timing row on, the timing's match): the one block rule
+    `srt_cues` and `lines_only` read by."""
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
+        lines = block.strip().split("\n")
+        for i, line in enumerate(lines):
+            m = _TIME.search(line)
+            if m:
+                yield lines[i:], m
+                break
+
+
 def srt_cues(path):
     """[(start, end, text)] of an SRT (Anki Miner's: UTF-8), in order; [] when it can't be read."""
     try:
@@ -355,15 +367,47 @@ def srt_cues(path):
             text = f.read()
     except OSError:
         return []
-    out = []
-    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
-        lines = block.strip().split("\n")
-        for i, line in enumerate(lines):
-            m = _TIME.search(line)
-            if m:
-                out.append((_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), "".join(lines[i + 1:]).strip()))
-                break
-    return out
+    return [(_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), "".join(rows[1:]).strip())
+            for rows, m in _blocks(text)]
+
+
+def lines_only(subtitle, words, folder):
+    """RR-48HWFH: a copy of `subtitle` in `folder` (its own name, UTF-8) holding only the cues `words` start at — their
+    `line_start`, which `split` took from this file's cues — each block's timing and rows as the file writes them,
+    numbered again -> its path. Anki Miner parses every cue of the subtitle it is handed before it looks for a word
+    (its first stage): a one-file audiobook's .srt is the whole book's, so every part's run parsed the whole book (the
+    report: 4 words in 662 s). The same lines at the same times: the same cards and clips. No word's cue in it, a file
+    that isn't UTF-8, or a copy that can't be written: `subtitle` itself (sent whole, as before: slower, never wrong)."""
+    starts = {round(float(w["line_start"]), 3) for w in words if w.get("line_start") is not None}
+    if not starts:
+        return subtitle
+    try:
+        with open(subtitle, encoding="utf-8-sig") as f:
+            text = f.read()
+    except (OSError, UnicodeError):
+        return subtitle
+    kept, found = [], set()
+    for rows, m in _blocks(text):
+        start = round(_seconds(*m.groups()[:4]), 3)
+        if start in starts:
+            kept.append("\n".join(rows))
+            found.add(start)
+    dest = os.path.join(folder, os.path.basename(subtitle))
+    if found != starts or os.path.abspath(dest) == os.path.abspath(subtitle):
+        return subtitle                     # (a word whose line isn't in it: never a copy missing a word's line)
+    from app.connect import runfile
+    tmp = f"{dest}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(f"{n}\n{block}\n\n" for n, block in enumerate(kept, 1)))
+        return runfile.replace_held(tmp, dest)
+    except (OSError, ValueError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return subtitle
 
 
 def clean(text):

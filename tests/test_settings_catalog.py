@@ -336,7 +336,7 @@ def test_toggles_choices_numbers_and_text_write_their_value():
     assert catalog.change(catalog.ROW["sentences_per_word"], settings, "ja", 5)[0] == {"logic.context.max_contexts": 5}
     assert catalog.change(catalog.ROW["sentences_per_word"], settings, "ja", 0)[0] == {"logic.context.max_contexts": 0}
     # a number past its bounds is held to them (2.4's spinbox: a coverage of at most 100 %)
-    assert catalog.change(catalog.ROW["target_coverage"], settings, "ja", "95")[0] == {"target_coverage": 95}
+    assert catalog.change(catalog.ROW["target_coverage"], settings, "ja", "95")[0] ==         {"target_coverage_by_language": {"ja": 95}}             # WL-4: the language's own (Q7)
     # typed text is kept without the spaces around it (Junban's own windows strip it too)
     assert catalog.change(catalog.ROW["junban_own_tag"], settings, "ja", "  immersion ")[0] == \
         {"junban_own_tag": "immersion"}

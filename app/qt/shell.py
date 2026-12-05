@@ -807,9 +807,12 @@ class Services:
             self.closing.wait(0.1)
 
     def level(self):
-        """(A worker.) The level chip's (band, automatic, its list's words) (`automation.level`, Kantan-B1)."""
+        """(A worker.) The level chip's (band, automatic, its list's words) (`automation.level`, Kantan-B1), then what
+        picks the words and its number (`automation.choice`, WL-4: the language's own choice)."""
         from app.services import automation as automation_module
-        return automation_module.level(settings_service.thaw(self.settings.get()), self.language, words=True)
+        settings = settings_service.thaw(self.settings.get())
+        return (tuple(automation_module.level(settings, self.language, words=True))
+                + automation_module.choice(settings, self.language))
 
     def _close_duties(self):
         """The duties' close but the store's trigger (`_close_store`): their timers and workers, Koe, Connect's
@@ -1493,17 +1496,25 @@ def _import_settings():
         settings_page._warmed()
 
 
+def _choice_keys():
+    """The keys `automation.choice` reads (WL-4): a write of one reads the chip and the menu again."""
+    from app.services.automation import CHOICE_KEYS
+    return CHOICE_KEYS
+
+
 def settings_attaches():
     """The packages that fill Settings' slots, each with the rows whose slots it fills (`SettingsPage.attach_later`:
     run just before the first row of those rows' sections is built) -> [(attach, rows)], in this order: Connect's three
     rows, the placing rules, the store's lines and *Set up again*, *Library folders* (SRC W1b), *Your settings* (a6),
     the AI voice's beta row (Iro-AA, when its module is here). A test runs each on a page and holds it to its rows."""
     from app.qt import settings_connect, settings_io, settings_rules, settings_sources, settings_store
+    from app.qt import settings_word_list
     attaches = [(settings_connect.attach, ("connect_enabled", "anki_miner", "new_cards_a_day")),
                 (settings_rules.attach, (settings_rules.ROW_ID,)),
                 (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from", "set_up_again")),
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
-                (settings_io.attach, (settings_io.ROW_ID,))]
+                (settings_io.attach, (settings_io.ROW_ID,)),
+                (settings_word_list.attach, (settings_word_list.ROW_ID,))]      # WL-4: *Your word list*
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))
@@ -3814,8 +3825,8 @@ class ShellWindow(QMainWindow):
             self._read_level()
             if s.replan is not None:
                 s.replan.level_changed()                    # W3.3 S3: the journey keeper hears a level key
-        elif "strategy" in keys or "target_coverage" in keys:
-            self._read_level()                              # W3.1b: the pop greys its slider in coverage mode
+        elif set(keys) & set(_choice_keys()):
+            self._read_level()                              # W3.1b / WL-4: the pop greys its slider, the chip names it
         read = set(keys) - {"logic.selection.band", "logic.selection.auto", "logic.selection.auto_max_words"}
         if read and (s.level_moved(read) or "exclude_single" in read or "logic.phrase_rows" in read):
             self._previews_moved()                          # W3.1b: a key the bands' numbers read (Settings' set)
@@ -4130,9 +4141,12 @@ class ShellWindow(QMainWindow):
 
     def _show_level(self, level):
         from app import word_selection
-        band, automatic, words = (tuple(level) + (None,))[:3]
+        band, automatic, words, mode, n = (tuple(level) + (None,) * 3)[:5]
         name = word_selection.band_label(band) if band else ""
-        if automatic and name and words is not None:       # Kantan-B1 (B1): its list's size, the band in the menu
+        if mode == "list":                                  # WL-4 (his 8): the chip names the list, its tip the count
+            text = strings.BAR_LEVEL_LIST
+            tip = (strings.BAR_LEVEL_LIST_TIP.format(n=n) if n is not None else strings.BAR_LEVEL_LIST_NONE_TIP)
+        elif automatic and name and words is not None:     # Kantan-B1 (B1): its list's size, the band in the menu
             text = strings.BAR_LEVEL_AUTO_WORDS.format(words=words)
             tip = strings.BAR_LEVEL_AUTO_WORDS_TIP.format(words=words, band=name)
         elif automatic:
@@ -4147,8 +4161,9 @@ class ShellWindow(QMainWindow):
         waiting = bool(automatic and not band)             # Automatic with no numbers yet: no band to show (S16)
         if waiting:
             band = (((settings.get("logic") or {}).get("selection") or {}).get("band"))
-        coverage = settings.get("target_coverage") if settings.get("strategy") == "coverage" else None
-        d.pop.set_level(band, automatic, waiting=waiting, coverage=coverage)
+        coverage = n if mode == "coverage" else None       # WL-4: the language's own choice, read on the worker
+        word_list = (-1 if n is None else n) if mode == "list" else None
+        d.pop.set_level(band, automatic, waiting=waiting, coverage=coverage, word_list=word_list)
         self._paint_level()
 
     # W3.1b: the Level menu's slider, Automatic and readout

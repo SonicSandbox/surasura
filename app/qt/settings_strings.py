@@ -489,11 +489,16 @@ ROWS = {
     "study_order": ("Study order", "The order your cards are made in, 順 sorts them by, and your journey opens on.",
                     "As you'll meet the words in your content, or by leverage first",
                     "study order leverage meet content priority junban order reorder cards order"),
-    "strategy": ("Or aim for a coverage %",
-                 "Instead of a level: include words until your content reaches this share",
-                 "Level, or a target coverage of your content", "coverage mode strategy"),
+    # WL-4 (WHITELIST § 3.1; the label Sonic's Q1, the rest PROVISIONAL): one choice a language
+    "strategy": ("Choose words by", "Your level, a coverage target, or a list you bring",
+                 "Your level, a coverage target, or a list you bring",
+                 "coverage mode strategy whitelist white list word list my list only these words import list tmw "
+                 "jlpt"),
     "target_coverage": ("Coverage", "The share of your content you aim to know", "Target coverage, in percent",
                         "coverage percent target"),
+    # WL-4 (PROVISIONAL): the list's own row under the choice — drawn by `settings_word_list`
+    "word_list": ("Your word list", "Only the words on your list are picked: those in your library you don't know yet",
+                  "Your own list of words, for this language", "whitelist white list word list my list only these words import list tmw jlpt change remove"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
     # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
@@ -788,7 +793,7 @@ OPTIONS = {
     "backfill_patterns": {"patterns": FILLS["patterns"]}, "backfill_sentence": {"sentence": FILLS["sentence"]},
     "backfill_furigana": {"furigana": FILLS["furigana"]}, "backfill_pitch": {"pitch": FILLS["pitch"]},
     "junban_backfill_cards": {"all": "All", "new": "New only"},
-    "strategy": {"freq": "Level", "coverage": "Coverage %"},
+    "strategy": {"freq": "Level", "coverage": "Coverage %", "list": "Word list"},
     "zh_script": {"asis": "As written", "s": "Simplified", "t": "Traditional"},
     "paren_readings": {"hiragana": "Hiragana", "any": "Any kana", "off": "Off"},
     "target_language": {"ja": "日本語", "zh": "中文"},
@@ -832,10 +837,14 @@ SETUP_KNOWN = "{n:,} known"
 SETUP_FROM_ANKI = "from Anki ({decks})"
 SETUP_IMPORTED = "from an imported list"
 SETUP_CONNECT_OFF = "Off: you make your cards yourself"
-SETUP_MINE_WORDS = {False: "Your list", True: "Every new word"}     # Kantan-MO: *Cards for every new word* off / on
+SETUP_MINE_WORDS = {False: "Your list", True: "Every new word",     # Kantan-MO: *Cards for every new word* off / on
+                    "list": "Your word list"}                       # WL-4 (PROVISIONAL): the list picks (§ 3.2)
 SETUP_AUTOMATIC = "Automatic"
 SETUP_WORDS = "≈{words:,} words"
 SETUP_COVERAGE = "{coverage}% of your content"                                  # S4: never "% known"
+# WL-4 (PROVISIONAL): Your setup › Level while Coverage % or your word list picks (in place of the band and ≈ words)
+SETUP_BY = {"coverage": "Coverage % · {n}%", "list": "Your word list · {n:,} to learn"}
+SETUP_BY_LIST = "Your word list"                                # its count not read yet (no Generate of this language)
 SETUP_ORDER = {"content": "ordered as you’ll meet them", "priority": "ordered by leverage"}
 SETUP_NOT_ORDERED = "not reordered"
 SETUP_ORDER_OFF = "kept in order by itself: off"                # Fresh-U row 2: 順 on, its automatic order off
@@ -1111,6 +1120,53 @@ SETTINGS_IMPORT = "Import settings…"
 SETTINGS_IMPORT_TIP = "Replace all settings with an exported file. Yours are backed up first."
 SETTINGS_IMPORT_TITLE = "Import settings"
 SETTINGS_FILES = "Surasura settings (*.json)"
+
+# --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
+# A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
+QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words"}
+# The level's readout while another choice picks (§ 3.2), and the link to its sub-row
+READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
+READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet
+READOUT_CHANGE = "Change ›"
+WL_WORDS = "{n:,} words"
+WL_CHANGE = "Change…"
+WL_CHANGE_TIP = "Choose another list. This one goes to the trash, kept"
+WL_REMOVE = "Remove…"
+WL_REMOVE_TIP = "Stop using this list: your level picks your words again"
+WL_CHOOSE = "Choose a list…"
+WL_CHOOSE_TIP = "Choose a .txt or .csv list of words: one word a line, or the first column"
+WL_GONE = "Your word list isn't there any more: your level picks your words."
+WL_CAUTION = "⚠ Are you sure? A general list may not match what you watch."
+WL_CAUTION_ABOUT = ("A general list, not your immersion: if its words aren't in what you watch and read, you'll review "
+                    "cards you won't meet much, instead of words that are more useful to you.")
+WL_READING = "Reading your list…"
+WL_NO_NUMBERS = "Its numbers come with your next Generate."
+WL_CELLS = {"learn": "to learn here", "known": "you know", "missing": "not in your library",
+            "inside": "only in longer words"}
+WL_CELL_TIPS = {"learn": "On your list, in your library, not known yet: the words Surasura picks",
+                "known": "On your list and already known or ignored",
+                "missing": "On your list but never met in your library",
+                "inside": "Met only inside a longer word (一回 in 一回戦): not picked on its own"}
+WL_SHARE = "{p}%"
+WL_COPY = "Copy"
+WL_COPY_TIP = "Copy the words not in your library, one a line"
+WL_COPIED = "{n:,} words copied"
+WL_SEE = "See ›"
+WL_SEE_TIP = "The words met only inside longer ones"
+WL_INSIDE_TITLE = "Only in longer words"
+WL_INSIDE_LINE = "{word}  →  {longer}"
+WL_INSIDE_CLOSE = "Close"
+WL_INSIDE_CLOSE_TIP = "Close this list"
+WL_PICK_TITLE = "Choose your word list"
+WL_PICK_FILTER = "Word lists (*.txt *.csv)"
+WL_CANT_READ = "That list can't be read: {why}"
+WL_ADDED = "Your word list: {name}"
+WL_REMOVE_TITLE = "Remove your word list?"
+WL_REMOVE_BODY = "“{name}” goes to the trash, kept. Your level picks your words again."
+WL_REMOVE_YES = "Remove"
+WL_REMOVE_YES_TIP = "Put the list in the trash and choose words by your level"
+WL_REMOVED = "Your word list is in the trash. Your level picks your words."
+WL_FAILED = "Your word list: {why}"
 SETTINGS_IMPORT_YES_TIP = "Replace your settings, keep a dated copy, then restart."
 SETTINGS_IMPORT_NO = "Cancel"
 SETTINGS_IMPORT_NO_TIP = "Keep your settings as they are"

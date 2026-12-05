@@ -50,7 +50,10 @@ Row = namedtuple("Row",
 
 MODULES = ("modules.junban", "modules.koe", "modules.youtube_downloader", "modules.irodori")
 LANGUAGES = ("ja", "zh")
-PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders")
+PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "target_coverage_by_language")
+# WL-4 (WHITELIST Q7): *Choose words by* and Coverage %'s target, each language's own — {language: value}, a language
+# not named reading the top-level key (`settings_manager.picks` / `coverage_target`; an older build reads only that)
+BY_LANGUAGE = {"strategy_by_language": "strategy", "target_coverage_by_language": "target_coverage"}
 CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside its pick (`change`)
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
 
@@ -102,6 +105,7 @@ FILLED_BY = {
     "ai_audio": "modules.irodori.qt_settings",  # --- Iro-AA: the AI voice's beta (its switch, Install, Remove)
     "card_sound_add": _LIVE,                    # --- AUDIO-FILL: *Add sound* (+ its count)
     "card_sound_remove_ai": _LIVE,              # --- AUDIO-FILL: *Remove all AI audio…*
+    "word_list": "app.qt.settings_word_list",   # --- WL-4: *Your word list* (its name, Change / Remove, its numbers)
 }
 
 
@@ -160,8 +164,40 @@ def _anki_set_up(settings, language, ctx):
     return isinstance(decks, Mapping) and any(bool(chosen) for chosen in decks.values())
 
 
+def chosen(settings, language, ctx=None):
+    """*Choose words by* for `language` as the page shows it (WL-4): "freq" · "coverage" · "list" — the language's own
+    value, else the top-level one (`settings_manager.picks`' rule; a value no choice names reads the level). "list" only
+    while the page's look found this language's list (`ctx` holds "list:<language>"): a list chosen whose file is gone
+    reads the level, as a run reads it. Before the look answers (no "looked"), as saved: the page reads no disk."""
+    value = _one(settings, "strategy_by_language", language)
+    if value == "list" and ctx is not None and "looked" in ctx and f"list:{language}" not in ctx:
+        return "freq"
+    return value
+
+
 def _coverage(settings, language, ctx):
-    return value_of(settings, "strategy") == "coverage"
+    return chosen(settings, language, ctx) == "coverage"
+
+
+def _list(settings, language, ctx):
+    return chosen(settings, language, ctx) == "list"
+
+
+# WL-4 (WHITELIST § 3.3, his 2): the rows a choice overrides go quiet — greyed in place, values kept, never written,
+# their line *Off while … picks your words*: row id -> the choices that silence it
+QUIET = {"level": ("coverage", "list"),             # the band picks nothing
+         "auto_max_words": ("coverage", "list"),    # Automatic's floor
+         "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
+         "connect_every_word": ("list",)}           # the list beats it
+
+
+def quiet(row, settings, language, ctx=None):
+    """The choice silencing `row` now ("coverage" / "list"), or None: it is lit (`QUIET`)."""
+    modes = QUIET.get(row.id)
+    if not modes:
+        return None
+    mode = chosen(settings, language, ctx)
+    return mode if mode in modes else None
 
 
 _JUNBAN = _module("modules.junban")
@@ -390,8 +426,12 @@ ROWS = (
     _row("level", "level", "slider", ("logic.selection.band", "logic.selection.auto")),
     # Kantan-MO (ROLES.md: the list's): one study order for Connect, 順 and the journey (順's *Order* moved here)
     _row("study_order", "level", "choice", ("study_order",), options=("content", "priority")),
-    _row("strategy", "level", "choice", ("strategy",), options=("freq", "coverage")),
-    _row("target_coverage", "level", "number", ("target_coverage",), sub=True, when=_coverage, bounds=(1, 100)),
+    # WL-4 (WHITELIST § 3.1, Q7): *Choose words by* Level · Coverage % · Word list, each language its own; one sub-row
+    # shows for the choice — Coverage %'s target, or the list's own row (drawn by `settings_word_list`)
+    _row("strategy", "level", "choice", ("strategy_by_language",), options=settings_manager.STRATEGIES),
+    _row("target_coverage", "level", "number", ("target_coverage_by_language",), sub=True, when=_coverage,
+         bounds=(1, 100)),
+    _row("word_list", "level", "custom", sub=True, when=_list),
     _row("min_count", "level", "number", ("logic.selection.min_count",), adv=True, bounds=(1, None)),
     # HOURS-REAL (PROVISIONAL words): books count at the learner's reading speed in the readout's hours
     _row("chars_per_minute", "level", "number", ("logic.selection.chars_per_minute",), adv=True, bounds=(30, 3000)),
@@ -501,7 +541,7 @@ ROWS = (
 )
 ROW = {row.id: row for row in ROWS}
 # A row that stands stacked always (Sonic 2026-11-05: "One for the term and then a row or 2 for the buttons")
-STACKED = ("open_video", "open_book", "finish_cards")
+STACKED = ("open_video", "open_book", "finish_cards", "word_list")
 # A choice row whose "program" choice opens a program kept in another key: row id -> that key (its path; the page's
 # picker writes it, *Change…* picks again)
 PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_program"}
@@ -509,10 +549,9 @@ PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_prog
 # Every setting no row shows, and why (the test holds it to PLACED).
 NOT_SHOWN = {
     "app_theme": "one theme in 3.0 (RS-1): no theme picker",
-    "strategy_by_language": "not yet: *Choose words by* per language (WHITELIST Q7) is WL-4's; read through "
-                            "`settings_manager.picks`",
-    "target_coverage_by_language": "not yet: Coverage %'s target per language (WHITELIST Q7) is WL-4's; read through "
-                                   "`settings_manager.coverage_target`",
+    "strategy": "every language's *Choose words by* until it has its own (`strategy_by_language`, WL-4 writes only "
+                "that): what an older build reads, so a list never reaches it",
+    "target_coverage": "every language's Coverage % until it has its own (`target_coverage_by_language`, WL-4)",
     "onboarding_completed": "state: the first start's",
     "setup_seen": "state: the version whose setup pages were seen (the wizard, WZ-8)",
     "setup_passed": "state: the setup pages saved before setup finished (the wizard)",
@@ -682,6 +721,16 @@ def _one(settings, key, language):
     if key == "connect_video_folders":
         from app.connect import videos
         return videos.configured({key: plain(value_of(settings, key))}, language)
+    if key == "strategy_by_language":           # WL-4: the language's own, else the top-level choice (`picks`' rule)
+        from app import settings_manager            # (a local name in this function: below)
+        own = value_of(settings, key)
+        found = own.get(language) if isinstance(own, Mapping) else None
+        if found not in settings_manager.STRATEGIES:
+            found = value_of(settings, "strategy")
+        return found if found in settings_manager.STRATEGIES else "freq"
+    if key == "target_coverage_by_language":
+        from app import settings_manager
+        return settings_manager.coverage_target(settings, language)
     if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
         from app import settings_manager            # (a local name in this function: below)
         return settings_manager.card_pace(settings)
@@ -699,11 +748,15 @@ def _one(settings, key, language):
     return found
 
 
-def help_line(row, settings, language):
-    """The line under `row`'s label now: its help, except *Count as known in Anki* with two states or more picked —
+def help_line(row, settings, language, ctx=None):
+    """The line under `row`'s label now: its help, except a row the choice silences (`quiet`: *Off while … picks your
+    words*, in sight; WL-4), *Count as known in Anki* with two states or more picked —
     then it names them, all at once (a7, DIAGNOSIS 3: an "and" that catches almost nothing is never silent) — and, while
     the sync's own *Count suspended cards as known* (not on screen with it, a9.1) counts more than the picks, it says so
     (set there before, or in the Anki window)."""
+    mode = quiet(row, settings, language, ctx)
+    if mode is not None:
+        return S.QUIET[mode]
     if row.id == "known_from_anki":
         held = set(value(row, settings, language) or ())
         picked = [t for t in row.options if t in held]                  # in the setting's order (`known_value`)
@@ -925,6 +978,14 @@ def _per_language(row, settings, language, new):
             return {}, None
         def compute(current):
             return settings_values.cap_value(current, language, n)
+    elif key in BY_LANGUAGE:                    # WL-4: {language: value}, only this language's entry written
+        want = _number(row, new) if row.kind == "number" else new
+        if row.kind != "number" and want not in settings_manager.STRATEGIES:
+            raise ValueError(f"{row.id}: {want!r} is no choice")
+        if want == _one(settings, key, language):
+            return {}, None
+        def compute(current):
+            return {**(current if isinstance(current, Mapping) else {}), language: want}
     else:
         folders = [str(f) for f in (new or ()) if str(f).strip()]
         if folders == _one(settings, key, language):

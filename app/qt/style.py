@@ -381,6 +381,8 @@ QLabel#settingslabel:disabled, QLabel#settingssublabel:disabled, QLabel#settings
   color: {t['greyed']}; }}
 QLabel#settingshelp {{ color: {t['help']}; {font('settings-help')} }}
 QLabel#settingsvalue {{ color: {t['value']}; {font('body')} font-weight: 400; }}
+QLabel#settingswarn {{ color: {c['warn']}; {font('settings-help')} }}
+QLabel#settingsnumber {{ color: {t['value']}; {font('settings-label')} font-weight: 700; }}
 QLabel#settingsgroup {{ color: {t['group']}; {font('group-label')}
   padding: {px(sp['settings-group'][0])} {px(sp['settings-group'][1])} {px(sp['settings-group'][2])} {px(sp['settings-group'][1])}; }}
 QLabel#settingshint {{ color: {t['hint']}; {font('body')} font-weight: 400; }}

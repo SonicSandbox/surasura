@@ -913,3 +913,103 @@ def test_the_anki_miner_cards_check_opens_the_switch_only_once_anki_miner_is_ins
     assert shows("connect_enabled") is (state != "missing")
     assert shows("connect_needs_miner") is (state == "missing")
     assert store.calls == [], "the gate saved something"
+
+
+# --- CONNECTIONS-FIXES 2: the card follows Anki Miner's setup and install as they end ---------------------------- #
+def _make_heard(world, language, registry=None):
+    """The page as the window mounts it: the window's bridge hears its job registry (the wizard's *Finish its setup*
+    and its install run as jobs there: `anki_miner_setup.finish_setup_as_job` / `install_as_job`)."""
+    from app.qt.bridge import Bridge
+    from app.services.jobs import JobRegistry
+    registry = registry or JobRegistry()
+    store = Store({"target_language": language, "junban_deck": DECK, "words_per_day": 5}, events=world.events)
+    shell = SimpleNamespace(services=SimpleNamespace(settings=store, registry=registry), bar_line=world.bar,
+                            say=world.bar.say, unsay=world.bar.unsay)
+    shell.bridge = Bridge(settings=store, registry=registry)
+    page = sp.SettingsPage(shell, language, found=EVERYTHING)
+    page.resize(1100, 700)
+    page.show()
+    assert wait_until(lambda: page.built, 20)
+    rows = scn.attach(page)
+    assert wait_until(lambda: world.checked and not rows.miner.checking, 10)
+    return page, rows, registry
+
+
+def _on_a_worker(fn, *args, **kwargs):
+    """`fn` as the wizard runs it: on a thread of its own (the registry tells the bridge from there)."""
+    t = threading.Thread(target=fn, args=args, kwargs=kwargs)
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_wizards_finish_its_setup_ending_repaints_the_card_at_once(world, monkeypatch, language):
+    # The Ukai try: Settings' *Finish its setup…* opens the wizard, whose press ran Anki Miner's setup — and the card
+    # behind it still said *needs setup* until *Check again*. Every press reacts at once: the setup's job ending is the
+    # card's cue to look again (once — never on each of its progress steps), for the page's own language.
+    from app.services import anki_miner_setup as ams
+    world.miner = miner_result("setup")
+    page, rows, registry = _make_heard(world, language)
+    card = rows.miner
+    assert card.words.text() == "Installed 3.7.0 — needs setup" and card.steps.isVisibleTo(page)
+
+    def finish(settings, lang, on_progress=None, chosen=None, save=None):
+        for stage in (1, 2, 3):
+            on_progress(stage, 3, None)
+        world.miner = miner_result("ready")
+        return ams.SET_UP, None
+    monkeypatch.setattr(ams, "finish_setup", finish)
+    _on_a_worker(ams.finish_setup_as_job, registry, {}, language)
+    assert wait_until(lambda: len(world.checked) == 2 and not card.checking, 5), "the card never looked again"
+    assert world.checked[1][2] == language
+    assert "needs setup" not in card.words.text() and not card.steps.isVisibleTo(page)
+    QApplication.processEvents()
+    assert len(world.checked) == 2, "one look per ending"
+    page.close()
+
+
+def test_a_setup_already_running_as_settings_opens_repaints_the_card_when_it_ends(world, monkeypatch):
+    # The wizard's press first, Settings opened after: the job was live before the card heard anything — its end still
+    # counts. One that ended before the page opened, and another job's end, never make it look again.
+    from app.services import anki_miner_setup as ams
+    from app.services.jobs import JobRegistry
+    world.miner = miner_result("setup")
+    registry = JobRegistry()
+    registry.record(ams.SETUP_JOB_KIND, ams.SETUP_JOB_LABEL, on_quit="detach").finish(ok=True)
+    live = registry.record(ams.SETUP_JOB_KIND, ams.SETUP_JOB_LABEL, on_quit="detach")
+    page, rows, registry = _make_heard(world, "ja", registry)
+    registry.record("anki-sync", "Syncing with Anki").finish(ok=True)
+    QApplication.processEvents()
+    assert len(world.checked) == 1, "an ended setup, or another job, is no cue"
+    world.miner = miner_result("ready")
+    live.finish(ok=True)
+    assert wait_until(lambda: len(world.checked) == 2 and not rows.miner.checking, 5)
+    assert "needs setup" not in rows.miner.words.text()
+    page.close()
+
+
+def test_the_wizards_install_ending_repaints_the_card_at_once(world, monkeypatch):
+    # *Install Anki Miner…* opens the same wizard page: its install's end is the same cue (not installed → installed).
+    from app.services import anki_miner_setup as ams
+    page, rows, registry = _make_heard(world, "zh")
+    assert len(world.checked) == 1
+
+    def install(on_progress, cancel, on_end, confirm=None):
+        assert confirm()                                 # the learner's yes: the job starts here
+        on_progress(1, 2)
+        world.miner = miner_result("setup")
+        return ams.INSTALLER_CLOSED
+    monkeypatch.setattr(ams, "install", install)
+    _on_a_worker(ams.install_as_job, registry, lambda d, t: None, threading.Event(), lambda _r: None,
+                 confirm=lambda: True)
+    assert wait_until(lambda: len(world.checked) == 2 and not rows.miner.checking, 5)
+    assert world.checked[1][2] == "zh" and rows.miner.words.text() == "Installed 3.7.0 — needs setup"
+    page.close()
+
+
+def test_the_cards_job_kinds_are_the_setup_services_own():
+    # Settings opens without importing Connect (`test_opening_settings_imports_nothing…`), so the card names the two
+    # kinds itself: they must stay the service's spelling.
+    from app.services import anki_miner_setup as ams
+    assert scn.MINER_JOBS == {ams.JOB_KIND, ams.SETUP_JOB_KIND}

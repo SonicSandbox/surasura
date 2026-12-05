@@ -145,8 +145,11 @@ def test_a_delete_while_you_review_waits_and_is_done_first_at_the_next_look(tmp_
     assert len(steps.anki.words()) == 2, "nothing deleted while you review"
     assert _mines(steps) == [(1, [first, second])], "no batch before the delete"
     steps.plan["drop_wait"] = None
+    before = len(steps.log)
     _run(steps, path, lang)
     assert _mines(steps) == [(1, [first, second]), (2, [first])], "deleted first, then tried once more"
+    look = [e[0] for e in steps.log[before:] if e[0] in ("drop_notes", "mine")]
+    assert look[:2] == ["drop_notes", "mine"], "the short note goes before the next batch (never found by its tag)"
     assert _state(path)[:2] == ("done", {first: "made", second: "made"})
     assert sorted(steps.anki.words()) == sorted([first, second])
 
@@ -294,3 +297,42 @@ def test_a_swaps_card_is_never_judged_nor_deleted():
     made = [{"word": "迷宮", "reading": "メイキュウ", "outcome": "made", "note_id": 1001, "media_missing": ["audio"]}]
     assert runner._short_of_media(Steps(), None, "ja", {"id": 1, "item_id": 1, "kind": runner.SWAP}, {}, made) == []
     assert made[0]["outcome"] == "made" and made[0]["note_id"] == 1001
+
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_kill_before_the_needs_you_line_still_says_it_once_mining_ends(tmp_path, monkeypatch, lang):
+    # why: `media_failed` is settled by the batch's end: a kill before its line was written never meets that word
+    # again, so the line is said once more where mining ends (the same words: nothing written twice)
+    from tests.connect.fake_steps import Killed
+    (first, _r1), (second, _r2) = WORDS[lang]
+    steps = _media_steps(tmp_path, lang, expected_media=BOTH, media_missing={first: [["audio"], ["audio"]]})
+    path = str(tmp_path / "ledger.sqlite")
+    real, calls = runner._no_media_need, []
+
+    def killed_once(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise Killed("after-end-batch")
+        return real(*a)
+    monkeypatch.setattr(runner, "_no_media_need", killed_once)
+    with pytest.raises(Killed):
+        _run(steps, path, lang)
+    _run(steps, path, lang)
+    state, outcomes, needs = _state(path)
+    assert outcomes[first] == "media_failed" and len(needs) == 1 and f"「{first}」" in needs[0][1]
+    assert first not in steps.anki.words(), "its note deleted at the next look"
+
+
+def test_skip_this_word_still_owes_a_word_waiting_to_be_sent_again(tmp_path):
+    # why: a word whose card came short waits to be sent once more: *Skip this word* must not finish the part
+    # without it (the skip's own list of unsettled outcomes)
+    from app.connect import actions
+    from tests.connect.test_rm3_skip_refused import _need, _refused_part
+    _steps_, path = _refused_part(tmp_path)
+    with Ledger(path) as ledger, ledger.transaction():
+        ledger.conn.execute("UPDATE outcomes SET outcome = ?, note_id = NULL WHERE word = ?", (runner.NO_MEDIA, "気配"))
+    [need] = _need(path)
+    assert actions.skip_refused("ja", need["id"], path=path) == actions.SKIPPED_OWES
+    with Ledger(path) as ledger:
+        assert ledger.jobs("ja")[0]["state"] == "failed", "its Try again stands for the word still owed"

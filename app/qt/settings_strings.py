@@ -162,6 +162,28 @@ FOLDED_VALUE = "{label}: {value}"
 FOLDED_SEP = " · "
 VALUE_NONE = "none"
 VALUE_COUNT = "{n} added"
+# *Sentences from* (SOURCE-PREF; Sentences' More options; the presets and the tick Sonic's, 2026-12-05 — every other word
+# PROVISIONAL): a line per kind of content (*What is it?*'s names, `strings.ITEM_TYPES`, then Video) with ▲ — ▼, the
+# presets on the title's line (the lit one worked out from the lines: Custom only then, never picked), the tick
+SOURCE_VIDEO = "Video"
+SOURCE_VIDEO_ABOUT = "Videos Surasura can't tell the kind of. Set one in a title's ⋯ › What is it?"
+SOURCE_LEVELS = {"more": "More: its lines win a close call for a card's sentence", "normal": "Normal",
+                 "less": "Less: its lines lose a close call. Never removed"}
+SOURCE_NORMAL = "Normal"
+SOURCE_PRESETS_NAME = "Presets"
+SOURCE_PRESETS = {"all_normal": "All normal", "real_speech": "Real speech", "anime": "Anime",
+                  "spoken": "Spoken words", "custom": "Custom"}
+SOURCE_PRESET_TIPS = {
+    "all_normal": "All normal: every kind of content as the others",
+    "real_speech": "Real speech: movies, drama, YouTube and podcasts more · anime less",
+    "anime": "Anime: anime more · the rest normal",
+    "spoken": "Spoken words: Real speech, and spoken words count double",
+    "custom": "Custom: the lines as you set them",
+}
+SOURCE_SPOKEN = "Spoken words count double"
+SOURCE_SPOKEN_ABOUT = ("Kana words, set phrases and sound words get twice the pull toward the lines you set. "
+                       "Japanese only.")
+SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 # S1 · Settings say why (Kantan-S1; Kantan-X's EXPERIENCE.md §5, mock 03; every word PROVISIONAL): the sections that
 # hide value say their plain name first, the module's name small beside it, and one line on what you get under it; a
 # needs line only while something is missing, with *Show me* where that is (the page's `reveal`)
@@ -670,6 +692,10 @@ ROWS = {
                              "A word always gets one video example, so you can hear it.", "audio example video"),
     "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
                   "hard cap max chars"),
+    "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
+                         "(fewer new words) still always wins.",
+                         "Which kinds of content a card's sentence leans to",
+                         "sentences from kind source anime drama movie youtube podcast real speech spoken preset"),
 
     # Export
     "sentence_dictionary": ("Sentence dictionary for Yomitan",

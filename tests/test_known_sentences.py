@@ -109,7 +109,8 @@ def test_the_sentence_bands_are_their_own_constant():
 
 def test_the_hover_says_the_score_shown_first_then_the_other_and_one_word_away():
     ep = vr.Episode(id=1, label="Ep 1", number=1, title="t", watched=False, cards=0, mining=False, missing=False,
-                    removed=False, in_top=False, pct=94.2, n_new=3, status=None, mark=None, ks=(100, 61, 22))
+                    removed=False, in_top=False, pct=94.2, n_new=3, status=None, mark=None,
+                    rel_path="HighPriority/雲の上の郵便屋さん 01.srt", play_tip=None, can_play=False, ks=(100, 61, 22))
     assert vr.score_tip(ep, "words") == "94% of its words known · 61% of its sentences known · 22 one word away"
     assert vr.score_tip(ep, "sentences") == "61% of its sentences known · 22 one word away · 94% of its words known"
     assert vr.score_tip(ep._replace(ks=None), "sentences") == "94% of its words known"

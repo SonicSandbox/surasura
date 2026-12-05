@@ -301,7 +301,7 @@ class WordListRow(QObject):
             total = sum(counts) or 1
             for cell, n in zip(CELLS, counts):
                 number, share, button = self.cells[cell]
-                number.setText(f"{n:,}")
+                number.setText(S.WL_COUNT.format(n=n))
                 share.setText(S.WL_SHARE.format(p=round(100 * n / total)))
                 if button is not None:
                     button.setEnabled(n > 0)
@@ -477,7 +477,8 @@ class WordListRow(QObject):
         if self.line is None or self.line.cells is None:
             return
         missing = self.line.cells.missing
-        QGuiApplication.clipboard().setText("\n".join(missing))
+        words = S.WL_COPY_SEP.join(missing)
+        QGuiApplication.clipboard().setText(words)
         self.say(S.WL_COPIED.format(n=len(missing)))
 
     def see_inside(self):

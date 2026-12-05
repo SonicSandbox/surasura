@@ -910,7 +910,7 @@ def _marked_line(error, sent, done):
     parts = []
     for after, many, one in (("learning", s.WORD_LISTS_N_LEARNING, s.WORD_LISTS_STILL_LEARNING),
                              ("known", s.WORD_LISTS_N_KNOWN, s.WORD_LISTS_KNOWN_AGAIN)):
-        words = [word for word in done if sent.get(word, (None,))[0] == after]
+        words = [word for word in done if sent.get(word, (None,))[0] == after]   # vet: ok — two passes, one a mark
         if len(words) == 1:
             parts.append(one.format(word=words[0]))
         elif words:

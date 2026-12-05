@@ -339,6 +339,15 @@ DEFAULT_SETTINGS = {
         # what a run counts: in the run signature (never _NON_ANALYSIS_SETTINGS); not in the token store's build
         # signature — the store keeps every sentence's line either way, so flipping it needs only a Generate.
         "count_song_lyrics": False,
+        # Sentences from (Settings -> Sentences, More options; SOURCE-PREF), both languages: {kind: "more" | "less"}, the
+        # kinds of content a card's sentence leans to (`sentence_score.KINDS`: a title's *What is it?*, "video" for
+        # untyped) — only the lines not Normal are saved, so {} is all Normal and every output is what it was without
+        # it. It changes which lines a level-2 Generate's journey shows: in the run signature only while it holds a
+        # line (`settings_signature`: {} signs as left out), never in the token store's build signature.
+        "sentence_sources": {},
+        # Spoken words count double (the same place), Japanese only, off: a spoken word's lean (`spoken_words`) counts
+        # twice. Signed only while it is on (the page greys it while every line is Normal: it changes nothing then).
+        "sentence_sources_spoken": False,
         "weights": {
             "_comment": "Multipliers for word scores based on folder. Higher = more important.",
             "high": 10,

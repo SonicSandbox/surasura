@@ -193,8 +193,8 @@ def _library(language, store=None, ai=False, only=None, scored=False):
     of a few candidates asks, so its read follows them, not the library. `scored` (the score's moment, `_moment`): each
     value also says whether its date is only its show's — an unwatched episode of a started show, not Finished (the
     score's UNWATCHED) and, a paired book's, (its book's key, its audiobook's record: what `_heard_now` asks
-    `lineup.reach` again) — and an unread chapter of a started book takes no show date: its place alone (the lead's
-    ruling on OPEN 78 a, 2026-11-23)."""
+    `lineup.reach` again) and its title's kind (`_kinds`: *Sentences from*'s) — and an unread chapter of a started
+    book takes no show date: its place alone (the lead's ruling on OPEN 78 a, 2026-11-23)."""
     from app.connect import library, lineup
     from app.path_utils import get_data_path
     from app import library_store
@@ -216,8 +216,8 @@ def _library(language, store=None, ai=False, only=None, scored=False):
         # *parts) for parts that are neither empty nor a drive — the others take os.path.join itself)
         head = os.path.join(root, "x")[:-1] if scored else None
         out = {}
-        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type "
-                 "FROM items i LEFT JOIN works w ON w.id = i.work_id")
+        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
+                 "w.anilist_id, w.tmdb_id FROM items i LEFT JOIN works w ON w.id = i.work_id")
         with store._reading():
             if only is None:
                 rows = store.conn.execute(query).fetchall()
@@ -229,8 +229,9 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                     rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
                                                batch).fetchall()
         now = datetime.now(timezone.utc)
+        kinds = _kinds(rows) if scored else {}
         reach = {}              # a paired book -> its line-up's reach (`lineup.reach`), read once for its parts asked
-        for item_id, rel, tier, watched, work, folder, source_type, media in rows:
+        for item_id, rel, tier, watched, work, folder, source_type, media, _anilist, _tmdb in rows:
             show = shows.get(library_store._show_of(item_id, work, folder)) or {}
             own_date = dated.get(item_id)
             seen = own_date or show.get("watched_at") or show.get("finished_at")
@@ -259,11 +260,34 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                     reach[book[0]] = None
             got = reach.get(book[0]) if book is not None else None
             hear = got if isinstance(got, lineup.Reach) else heard(text, got is not None, ai)
-            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) +                 ((show_only, book[:3:2] if book is not None else None) if scored else ())
+            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) +                 ((show_only, book[:3:2] if book is not None else None, kinds.get(work)) if scored else ())
         return out
     finally:
         if own:
             store.close()
+
+
+def _kinds(rows):
+    """{work id: its kind} for the titles of `_library`'s rows, in one pass over them: a title's stored type (*What is
+    it?*, or hato's), else the store's own guess over its items' source types and its AniList / TMDB id
+    (`library_store.media_type_guess`, read as `Store.media_type` reads it) — None: *Video*. Over the rows read: the
+    whole library's for the score (`_dates`)."""
+    from app.library_store import media_type_guess
+    from app.path_utils import infer_source_type
+    out, counts, ids = {}, {}, {}
+    for _id, rel, _tier, _watched, work, _folder, source_type, media, anilist, tmdb in rows:
+        if work is None or work in out:
+            continue
+        if media is not None:
+            out[work] = media
+            continue
+        ids[work] = (anilist, tmdb)
+        kind = infer_source_type(rel or "", declared=source_type)      # no type stamped (Reset): its extension
+        held = counts.setdefault(work, {})
+        held[kind] = held.get(kind, 0) + 1
+    for work, held in counts.items():
+        out[work] = media_type_guess(held, *ids[work])
+    return out
 
 
 def context_of(language, path, store=None):
@@ -853,9 +877,10 @@ def _seen_of(v, ai):
 
 
 def _seen(v, ai, seen, lineup):
+    kind = v[6] if len(v) > 6 else None
     if isinstance(v[2], lineup.Reach):
-        return seen(v[0], v[1], REAL, v[4], functools.partial(lineup.said, v[2]), heard(True, False, ai))
-    return seen(v[0], v[1], v[2], v[4])
+        return seen(v[0], v[1], REAL, v[4], functools.partial(lineup.said, v[2]), heard(True, False, ai), kind)
+    return seen(v[0], v[1], v[2], v[4], kind=kind)
 
 
 _HEARD = {}                 # ai -> (the kept dates' {path: Seen}, each paired book's answer, `_heard_now`'s answer)
@@ -949,6 +974,22 @@ def read_ahead(language):
 _UNNAMED = {}               # ai -> how a file outside the store is heard (`_unnamed_of`)
 
 
+def source_levels(settings, language):
+    """The learner's *Sentences from* as the score's moment takes it (`Moment.levels`, `Moment.spoken`): the lines not
+    Normal (`logic.sentence_sources`) and, Japanese only, *Spoken words count double*'s test
+    (`logic.sentence_sources_spoken`: `spoken_words.is_spoken`) — (None, None) with every line Normal. Connect's card
+    and the level-2 list (`analyzer.ListSentences`) read it here, so the list shows what a card would get."""
+    logic = (settings or {}).get("logic") or {}
+    levels = logic.get("sentence_sources")
+    if not isinstance(levels, dict) or not levels:
+        return None, None
+    spoken = None
+    if language == "ja" and logic.get("sentence_sources_spoken") is True:
+        from app import spoken_words
+        spoken = spoken_words.is_spoken
+    return dict(levels), spoken
+
+
 def _unnamed_of(ai):
     """How a file outside the store is heard — a book or a text by its own extension -> REAL / AI_VOICE / SILENT: the
     moment's `unnamed`, one function for each `ai` (the score keeps its files' arrays while it is the same object)."""
@@ -983,8 +1024,9 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
     from app.connect import library
     info, seen = _dates(language, ai)
     _lo, _hi, low, high = sentence_corpus.length_range(settings)
+    levels, spoken = source_levels(settings, language)
     moment = sentence_score.Moment(files=seen, young=dict(young or {}), known=known_since(language),
-                                   unnamed=_unnamed_of(ai))
+                                   unnamed=_unnamed_of(ai), levels=levels, spoken=spoken)
     rate = sentence_score.rates()
     hearing = {REAL: rate.heard_real, AI_VOICE: rate.heard_ai, SILENT: rate.heard_silent}
     inside = only

@@ -9,6 +9,7 @@ every piece asks (the card, Swap, *Bad card*, later the list and the journey): `
   − CONTEXT × how well its file is remembered now (× UNWATCHED when only its show was seen)
   + how its file is heard now
   − YOUNG × the youngest word in it you are still learning
+  ± SOURCE × the learner's lean on its title's kind (*Sentences from*: ▲ −1 · — 0 · ▼ +1; × SPOKEN on a spoken word)
 
 Every rate is one named constant in the block below and is read through one door, `rates()`: nothing else in the app
 holds one of these numbers. A changed rate needs no new table — the next call uses it.
@@ -76,15 +77,19 @@ HEARD_AI = 0.15             # the AI voice's
 HEARD_SILENT = 0.4          # no audio at all: weighed, never removed
 YOUNG = 0.3                 # the youngest word in it you are still learning (its weight 0 to 1) is worth this much
 YOUNG_LINES = 4             # the leading lines a word already known at the Generate is looked for in (Connect's reach)
+SOURCE = 0.1                # a line of a kind the learner set ▲ more costs this much less, ▼ less this much more
+SPOKEN = 2.0                # ...times this for a spoken word while *Spoken words count double* is on (SOURCE-PREF § 5)
 
 Rates = namedtuple("Rates", "new_word new_phrase outside few_words few_words_cost late_from late_cost late_habit "
-                            "late_habit_lines context unwatched heard_real heard_ai heard_silent young young_lines")
+                            "late_habit_lines context unwatched heard_real heard_ai heard_silent young young_lines source "
+                            "spoken")
 
 
 def rates():
     """The one door to the rates: the block above, as it is now (a later lane lets a learner's own choice in here)."""
     return Rates(NEW_WORD, NEW_PHRASE, OUTSIDE, FEW_WORDS, FEW_WORDS_COST, LATE_FROM, LATE_COST, LATE_HABIT,
-                 LATE_HABIT_LINES, CONTEXT, UNWATCHED, HEARD_REAL, HEARD_AI, HEARD_SILENT, YOUNG, YOUNG_LINES)
+                 LATE_HABIT_LINES, CONTEXT, UNWATCHED, HEARD_REAL, HEARD_AI, HEARD_SILENT, YOUNG, YOUNG_LINES, SOURCE,
+                 SPOKEN)
 
 
 # --------------------------------------------------------------------------------------------------------------- #
@@ -104,16 +109,29 @@ OVER_WALL = 4               # over *Never longer than*: kept as a file's first s
 # heard, whether its date is only its show's (an unwatched episode of a started show: UNWATCHED applies), and — a book
 # lined up with its audiobook (Kyou-PB) — which of its lines its line-up says (`said`: line text -> bool; None: every
 # line is heard as the file is) and how a line it never says is heard (`unsaid`: the book with no audiobook's)
-Seen = namedtuple("Seen", "item_id context heard show_only said unsaid",
-                  defaults=(None, 0.0, REAL, False, None, SILENT))
+# — and its title's kind (`kind`: one of KINDS, the library's *What is it?* or its guess; None: *Video*, a title no kind
+# is known for)
+Seen = namedtuple("Seen", "item_id context heard show_only said unsaid kind",
+                  defaults=(None, 0.0, REAL, False, None, SILENT, None))
+
+# The kinds a title can be (`library_store.MEDIA_TYPES`: a test keeps them equal) and *Video*: *Sentences from*'s lines,
+# one code each; a kind not here has a code of its own past them, always Normal. ▲ more / ▼ less (the setting's words)
+KINDS = ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book", "lightnovel", "manga", "game", "text",
+         "video")
+_KIND_CODE = {kind: code for code, kind in enumerate(KINDS)}
+_LEVEL = {"more": -1.0, "less": 1.0}
 
 # The moment: `files` {normalised path (os.path.normcase(os.path.abspath(...))): Seen} — a file it does not name is
 # remembered not at all and heard as `unnamed` says · `young` {lemma: weight in (0, 1]} (Connect's `young_weights`) ·
 # `known` the list rows' keys {(lemma, reading)} known since the Generate (a key with no reading: every row of the
 # lemma) · `root` the data folder the table's paths are from (None: the language's own) · `unnamed` (its path) -> how
 # a file `files` does not name is heard, REAL / AI_VOICE / SILENT (Connect's rule for a file outside its library: a
-# book or a text by its extension), so the score's order is the caller's; None, or no answer: by its own clip
-Moment = namedtuple("Moment", "files young known root unnamed", defaults=(None, None, None, None, None))
+# book or a text by its extension), so the score's order is the caller's; None, or no answer: by its own clip ·
+# `levels` {kind: "more" | "less"} the learner's *Sentences from* (`logic.sentence_sources`, only the lines not Normal;
+# None or {}: all Normal — a kind or a value it doesn't know reads Normal) · `spoken` a test lemma -> bool: the list rows
+# whose lean counts SPOKEN times (`spoken_words.is_spoken`, *Spoken words count double*; None: none)
+Moment = namedtuple("Moment", "files young known root unnamed levels spoken",
+                    defaults=(None, None, None, None, None, None, None))
 
 # One line returned: its file's path and item, its text, its cost, how many other new words and set phrases it holds,
 # its characters, the context it was weighed with, how it is heard, and its place among its file's sentences
@@ -125,7 +143,7 @@ _TIE = 10.0 ** -_RANK_DIGITS
 _LATER = object()           # a line's text not known yet (`_choose`'s `peek`): read once the walk is over
 _Later = namedtuple("_Later", "src number")     # (where a line taken so sits in its Line until then)
 _LINE_COLUMNS = ("row", "src", "number", "chars", "flags", "besides", "start", "hash", "ncow", "ncrowd")
-_MOMENT_ARRAYS = ("placed", "placed_now", "known_at", "own", "lemma", "ctx", "show_only", "hear", "young")
+_MOMENT_ARRAYS = ("placed", "placed_now", "known_at", "own", "lemma", "ctx", "show_only", "hear", "young", "kind")
 
 
 # --------------------------------------------------------------------------------------------------------------- #
@@ -172,8 +190,10 @@ def cost(columns, moment, low, high, r=None, kept=None):
     a row's other readings are never its young word); by co-word "known_at"
     (`known_at` over "placed_now"), "own" (its own row, -1: none) and "young" (its weight while you are still learning
     it); by file "ctx" (0 to 1), "show_only" (its date is its show's) and "hear" (0 its own clip, 1 the AI voice, 2
-    none); optionally by line "line_hear" (how that line is heard, as "hear"; -1: its file's — a lined-up book's line
-    its line-up does or doesn't say). `low`, `high`: the learner's Length. `r`: the rates (None: `rates()`). `kept`: a
+    none) and "kind" (its title's code in KINDS); optionally by line "line_hear" (how that line is heard, as "hear";
+    -1: its file's — a lined-up book's line its line-up does or doesn't say), by kind code "level" (the learner's lean:
+    −1 ▲, 0, +1 ▼; left out when every kind is Normal, so the cost is today's to the bit) and by row "spoken" (its
+    lean counts SPOKEN times). `low`, `high`: the learner's Length. `r`: the rates (None: `rates()`). `kept`: a
     dict a caller keeps across asks of the same columns in other orders (*Only i+1*'s rounds): what no order changes
     is worked out at the first and read back at the next (`_cost_free`) — only the order's own parts are worked out
     again, the same values summed in the same order."""
@@ -214,6 +234,9 @@ def cost(columns, moment, low, high, r=None, kept=None):
 
     total = (r.new_word * words + r.new_phrase * phrases + r.outside * outside + r.few_words_cost * few
              + r.late_cost * late_cost - r.context * ctx[src] + heard - r.young * young)
+    lean = free["lean"]
+    if lean is not None:                # (every kind Normal: nothing added, not even 0.0)
+        total = total + lean
     total[~usable] = np.inf
     return total, words + phrases, words, young
 
@@ -224,7 +247,8 @@ def _cost_free(columns, moment, low, high, r, kept):
     phrases' rows, the length rule, how each line is heard — worked out now, or read back from `kept` (a dict) when
     its last were for the same ones (*Only i+1* asked the cost again whole at each of its rounds: E-PICK)."""
     import numpy as np
-    mark = (columns, moment["own"], moment["ctx"], moment["show_only"], moment["hear"], moment.get("line_hear"))
+    mark = (columns, moment["own"], moment["ctx"], moment["show_only"], moment["hear"], moment.get("line_hear"),
+            moment.get("kind"), moment.get("level"), moment.get("spoken"))
     if kept is not None:
         was = kept.get("for")
         # (the columns by identity; the moment's arrays by value too: a round in the table's own order reads them
@@ -274,9 +298,17 @@ def _cost_free(columns, moment, low, high, r, kept):
         line_hear = line_hear.astype(np.int64)
         hear = np.where(line_hear >= 0, line_hear, hear)
     heard = np.asarray((r.heard_real, r.heard_ai, r.heard_silent), np.float64)[hear]
+    # The learner's lean (*Sentences from*): one read a line of its file's kind's level — none at all when every kind is
+    # Normal (`_levels`); a spoken word's (`spoken`, by row) counts SPOKEN times
+    lean, level = None, moment.get("level")
+    if level is not None:
+        lean = r.source * level.astype(np.float64)[moment["kind"].astype(np.int64)[src]]
+        spoken = moment.get("spoken")
+        if spoken is not None:
+            lean = lean * np.where(spoken.astype(bool)[row], r.spoken, 1.0)
     free = {"row": row, "n": n, "src": src, "cow": cow, "cow_x": cow_x, "line_x": line_x, "cow_at": cow_at,
             "crowd": crowd, "crowd_line": crowd_line, "not_own_phrase": not_own_phrase, "outside": outside,
-            "few": few, "usable": usable, "late_cost": late_cost, "ctx": ctx, "heard": heard}
+            "few": few, "usable": usable, "late_cost": late_cost, "ctx": ctx, "heard": heard, "lean": lean}
     if kept is not None:
         kept["for"], kept["free"] = (mark, low, high, r), free
     return free
@@ -424,7 +456,7 @@ def _moment_arrays(tab, moment, order, root, srcs=None, kept=None):
         arrays.update(by_file)
         if kept is not None:
             kept["arrays"], kept["files"] = arrays, placed_files
-    ctx, show_only, hear = arrays["ctx"], arrays["show_only"], arrays["hear"]
+    ctx, show_only, hear, kinds = arrays["ctx"], arrays["show_only"], arrays["hear"], arrays["kind"]
     files = moment.files or {}
     base = os.path.join(root, "")
     for s in (range(len(sources)) if srcs is None else srcs):
@@ -438,8 +470,59 @@ def _moment_arrays(tab, moment, order, root, srcs=None, kept=None):
         ctx[s] = context if math.isfinite(context) else 0.0
         show_only[s] = bool(seen.show_only)
         hear[s] = _HEARD_CODE.get(seen.heard, 2)
+        kinds[s] = _kind_code(seen.kind)
         placed_files[s] = (path, at, rel, kind, digest, seen)     # (last: a placed file's arrays are written)
-    return dict(arrays), placed_files
+    out = dict(arrays)
+    level = _levels(moment)
+    if level is not None:               # (all Normal: no "level", no "spoken" — the cost adds nothing)
+        out["level"] = level
+        if moment.spoken is not None:
+            out["spoken"] = _spoken_rows(tab, moment.spoken)
+    return out, placed_files
+
+
+def _kind_code(kind):
+    """A title's kind -> its code in KINDS (None: *Video*); one it doesn't know: the code past them, always Normal."""
+    return _KIND_CODE.get("video" if kind is None else kind, len(KINDS))
+
+
+def _levels(moment):
+    """The moment's *Sentences from* as the cost's "level", one a kind code (and 0 for the code past them) — None when
+    every kind is Normal (none set, or only kinds and values it doesn't know: an older or hand-edited file)."""
+    import numpy as np
+    got = moment.levels
+    if not got or not hasattr(got, "items"):
+        return None
+    level = np.zeros(len(KINDS) + 1)
+    for kind, said in got.items():
+        code, step = _KIND_CODE.get(kind), _LEVEL.get(said) if isinstance(said, str) else None
+        if code is not None and step is not None:
+            level[code] = step
+    return level if level.any() else None
+
+
+_SPOKEN = []                # [(the table, the test, its rows' marks)]: the last asked
+
+
+def _spoken_rows(tab, test):
+    """By row of the table, whether its lemma is a spoken word (`test`) — worked out once a table and test (a few
+    hundred rows: one test a row, kept as `_table_rows`' index is); a test that fails on a row reads it as not spoken."""
+    import numpy as np
+    hit = _SPOKEN[0] if _SPOKEN else None          # (one read: another thread may replace the entry)
+    if hit is None or hit[0] is not tab or hit[1] is not test:
+        keys = tab.head["keys"]
+        marks = np.fromiter((_is(test, key[0]) for key in keys), bool, len(keys))
+        marks.flags.writeable = False
+        hit = (tab, test, marks)
+        _SPOKEN[:] = [hit]
+    return hit[2]
+
+
+def _is(test, lemma):
+    try:
+        return bool(test(lemma))
+    except Exception:
+        return False
 
 
 def _unnamed(moment, path):
@@ -458,7 +541,7 @@ _FILES = []                 # [((the table, its sources, the moment's files, its
 
 
 def _files_kept(tab, moment, root):
-    """The files' arrays ("ctx", "show_only", "hear") and {file: entry} that `_moment_arrays` fills, kept across picks
+    """The files' arrays ("ctx", "show_only", "hear", "kind") and {file: entry} that `_moment_arrays` fills, kept across picks
     for one table, data folder and moment's `files` and `unnamed` (the same objects: Connect keeps its dates while the
     store is unchanged) — each pick placed every file of its words' lines again. Filled as asks name files; a moment's
     `files` is read as it was handed in (another dict, another moment: placed again)."""
@@ -468,7 +551,8 @@ def _files_kept(tab, moment, root):
     if hit is not None and all(a is b for a, b in zip(hit[0], held)) and hit[1] == root:
         return hit[2]
     n = len(held[1])
-    kept = ({"ctx": np.zeros(n), "show_only": np.zeros(n, bool), "hear": np.zeros(n, np.int8)}, {})
+    kept = ({"ctx": np.zeros(n), "show_only": np.zeros(n, bool), "hear": np.zeros(n, np.int8),
+             "kind": np.zeros(n, np.int8)}, {})
     _FILES[:] = [(held, root, kept)]
     return kept
 

@@ -1194,6 +1194,18 @@ def _listed(args, lang):
     return out
 
 
+def _word_list_live(lang, loaded):
+    """*Your word list* as Connect's pick reads it (`word_list.live`: its keys in the last Generate's library map,
+    kept until a file changes), or None when it can't be matched just now — no map of this language, or the list
+    unreadable (gone mid-pick, over 50 MB: the pick falls back to the list's rows, never to every word)."""
+    from app import word_list
+    try:
+        return word_list.live(lang, loaded)
+    except (OSError, ValueError) as e:
+        contract.log.warning("the word list wasn't read: %s", e)
+        return None
+
+
 _COUNTED = {}      # the last Generate's counts, kept while its library_frequency.json is the same file (`_counted`)
 
 
@@ -1466,7 +1478,14 @@ def pick(args):
     # Kantan-MO: the list (Level) decides, and *Cards for every new word* (`connect_every_word`) adds the rest;
     # `--words` still names any of pick's modes
     from app import settings_manager
-    mode = args.words or settings_manager.mine_mode(loaded)
+    mode = args.words or settings_manager.mine_mode(loaded, lang)
+    allowed = None
+    if mode == "word_list":
+        # WL-3: *Your word list* decides, read live — every new word of the episode that is on the list now, a row of
+        # the last Generate's or not (`pick`'s `allowed`); while the map can't match it (another language's run in
+        # results/, none yet), the list as the last Generate read it: its rows (Generate picks by the list)
+        live = _word_list_live(lang, loaded)
+        mode, allowed = ("unknown", live.keys) if live is not None else ("list", None)
     if mode not in MINE_WORDS:
         raise CliError("bad-data", f"--words is {mode!r}: it must be list, unknown or i1.", need="mine-words-setting")
     if not os.path.isfile(args.file):
@@ -1492,7 +1511,7 @@ def pick(args):
         mode, listed = "list", (level.restrict(listed, level_job) if listed is not None else None)
     swap = None if level_job is not None else _swap_spec(args.job, lang)
     if swap is not None:
-        mode = "unknown"            # Kantan-SL: a swap's one word, whatever the list holds (`pick`'s `swap`)
+        mode, allowed = "unknown", None     # Kantan-SL: a swap's one word, whatever the list holds (`pick`'s `swap`)
     if mode == "list" and listed is None:
         raise CliError("not-set-up", f"There's no {lang} list yet: Generate first, then pick again.", language=lang)
 
@@ -1523,7 +1542,7 @@ def pick(args):
     is_known, phrase_set = kept["known"]
 
     out = {"language": lang, "file": os.path.abspath(args.file), "subtitle": subtitle and os.path.abspath(subtitle),
-           "mode": mode, "job": job, "run_file": None}
+           "mode": "word_list" if allowed is not None and mode == "unknown" else mode, "job": job, "run_file": None}
     setup = None
     if args.video is not None or book:
         contract.emit_progress("asking Anki Miner", 1, 3)
@@ -1548,6 +1567,7 @@ def pick(args):
         kept["view"] = (analyzer.LearningView(*_counted(lang), known=is_known), sentences.young_weights(lang))
     view, young = kept["view"]
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
+                          allowed=allowed,
                           readable=view.readable if lang == "ja" else None,
                           ignore_names=bool((loaded.get("logic") or {}).get("ignore_names", False)),
                           send_grammar=bool(loaded.get("connect_send_grammar", True)),

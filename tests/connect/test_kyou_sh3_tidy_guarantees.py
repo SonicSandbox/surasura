@@ -202,7 +202,7 @@ def test_connects_look_and_tidy_now_take_none_of_the_nevers(ledger, monkeypatch,
     monkeypatch.setattr(shelf, "finished_items", lambda store, made: set())
     steps._places = lambda lang, loaded, keys: (lambda word, item_, ahead_only=False: words.index(word)
                                                 if word in words else runner.OFF_LIST)
-    steps._listed_keys = lambda _l: {w: True for w in words}
+    steps._listed_keys = lambda _l, _loaded=None: {w: True for w in words}
     with c.store("ja") as s:
         made = shelf.made_notes(s)
     notes = list(range(101, 108))

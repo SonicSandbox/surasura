@@ -5,7 +5,11 @@ moved out of the window, its rules called where they live (`update_checker`, `up
 
 - `check()` asks GitHub on a worker (`update_checker.get_update_info` → `classify_update` → `updater.effective_class`
   with the inputs the Tk check passes: the skip, `auto_update_enabled`, `can_auto_apply`, the failed version). Off under
-  `SURASURA_NO_UPDATE_CHECK`, as the Tk dashboard's; offline, or nothing new, it changes nothing and says nothing (E18).
+  `SURASURA_NO_UPDATE_CHECK`, as the Tk dashboard's; nothing new, it changes nothing and says nothing (E18). Every
+  outcome goes to the app log (UPDATE-SAYS: on offer, up to date, skipped, couldn't check — with why); couldn't check
+  (GitHub's answer and the release's download link both failed) is the state's `check_failed`, for Settings' version
+  row and its *Check again* (`check_again`: the check on the press's worker; never a bar line or a dialog). A step on
+  this PC that breaks after the release was read offers a newer one as a manual download (fail closed: FULL).
 - States: `none` · `available` (version, class, the dialog's words, the notes' page; `open_now` once for a critical
   release: the Tk indicator's rule) · `downloading` (done, total, and what already runs) · `waiting` (the programs it
   waits for) · `ready` (handing over: the app quits next) · `failed` (message, the report's path — never a dialog).
@@ -57,7 +61,11 @@ _MB = 1 << 20
 Program = namedtuple("Program", "key name can_stop")
 Failure = namedtuple("Failure", "text at seen version report")
 State = namedtuple("State", "state version cls body notes_url critical open_now done total programs message report "
-                            "needs_you updated seq retry", defaults=(False,))
+                            "needs_you updated seq retry check_failed", defaults=(False, None))
+# A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "error" (update_checker.CheckFailure's), `at`
+# when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
+CheckFailed = namedtuple("CheckFailed", "why at reset detail")
+CHECK_WAIT = 60                             # s: *Check again* while the start's check runs waits for its answer
 # A download the connection let down (`updater.DownloadError`): the offer stays, said plainly, its press *Try again*
 # (a Send report, 2026-11-18; PROVISIONAL, Sonic sees it).
 OFFLINE = ("Couldn't reach GitHub to download the update. Check your connection, then Try again — or download it from "
@@ -142,6 +150,9 @@ class UpdateService:
         self._needs = []                # Failure, newest first
         self._update = None             # the update in flight (or ending)
         self._checking = False
+        self._check_failed = None       # CheckFailed: the last check couldn't check
+        self._outcome = None            # the last check's: "found" · "none" · "failed"
+        self._checked = threading.Condition(self._lock)
         self._quitting = False
         self._held_at_quit = False      # closed while an update waited: the jobs it held stay held
         self._updated = None
@@ -226,11 +237,7 @@ class UpdateService:
     def check(self, now=False):
         """Ask whether a newer release is on offer: on a worker (`now`: on this thread — a worker's). False when the
         test switch is on, *Check for updates* is off (no request at all) or a check is already running."""
-        if os.environ.get("SURASURA_NO_UPDATE_CHECK"):
-            return False
-        from app import settings_manager
-        from app.services.settings import thaw
-        if not settings_manager.update_check_on(thaw(self.settings.get())):
+        if not self._may_check():
             return False
         with self._lock:
             if self._checking:
@@ -242,36 +249,110 @@ class UpdateService:
             threading.Thread(target=self._check, name="update-check", daemon=True).start()
         return True
 
-    def _check(self):
-        try:
-            info = update_checker.get_update_info()
-            cls = update_checker.classify_update(__version__, info)
-            from app.services.settings import thaw
-            current = thaw(self.settings.get())
-            failed = updater.failed_version(current)
-            cls = updater.effective_class(
-                cls, info,
-                skipped_version=current.get("skipped_version", ""),
-                auto_enabled=current.get("auto_update_enabled", True),
-                can_apply=updater.can_auto_apply(info),
-                failed_version=failed,
-            )
-        except Exception as e:                        # offline, a bad answer: nothing to say (E18)
-            print(f"Update check failed: {e}")
-            info, cls, failed = None, "NONE", None
-        snap = None
+    def _may_check(self):
+        if os.environ.get("SURASURA_NO_UPDATE_CHECK"):
+            return False
+        from app import settings_manager
+        from app.services.settings import thaw
+        return settings_manager.update_check_on(thaw(self.settings.get()))
+
+    def check_again(self):
+        """Settings' *Check again* (a worker's call: its press is live until this returns): the check now, on this
+        thread -> "found" (on offer: the usual offer), "none" (up to date), "failed" (couldn't check), "off" (the test
+        switch, or *Check for updates* off: no request) — or, a check already running (the start's), its answer once it
+        ends ("waiting" while it hasn't after CHECK_WAIT): never a second request."""
+        if not self._may_check():
+            return "off"
         with self._lock:
-            self._checking = False
-            if failed is not None:
-                self._failed_version = failed
-            if cls != "NONE" and info is not None and self._update is None:
-                self._info, self._cls = info, cls
-                critical = bool(getattr(info, "critical", False))
-                open_now = critical and info.version not in self._surfaced
-                if critical:
-                    self._surfaced.add(info.version)
-                snap = self._assign(AVAILABLE, open_now=open_now)
-        self._send(snap)
+            if self._checking:
+                ended = self._checked.wait_for(lambda: not self._checking, timeout=CHECK_WAIT)
+                return (self._outcome or "none") if ended else "waiting"
+            self._checking = True
+        return self._check()
+
+    def _check(self):
+        """The check (`_checking` set by its caller), its outcome logged and kept, the state sent when it changed;
+        `_checking` cleared — whatever happens — only after that send, so *Check again*'s wait never answers before the
+        window has the state. -> the outcome."""
+        try:
+            info, cls, failed, gone_wrong, outcome = self._ask()
+        except Exception as e:                        # a fault nobody foresaw never leaves the check stuck (HR-14)
+            path_utils.write_app_log(f"updates: the check broke ({type(e).__name__}: {e})")
+            info, cls, failed, outcome = None, "NONE", None, "failed"
+            gone_wrong = CheckFailed("error", time.time(), None, f"{type(e).__name__}: {e}")
+        snap = None
+        try:
+            with self._lock:
+                if failed is not None:
+                    self._failed_version = failed
+                was, self._check_failed, self._outcome = self._check_failed, gone_wrong, outcome
+                if cls != "NONE" and info is not None and self._update is None:
+                    self._info, self._cls = info, cls
+                    critical = bool(getattr(info, "critical", False))
+                    open_now = critical and info.version not in self._surfaced
+                    if critical:
+                        self._surfaced.add(info.version)
+                    snap = self._assign(AVAILABLE, open_now=open_now)
+                elif was != gone_wrong:               # Settings' version row: failed (again: its time), or no longer
+                    snap = self._assign(self._state.state, keep=True)
+            self._send(snap)
+        finally:
+            with self._lock:
+                self._checking = False
+                self._checked.notify_all()
+        return outcome
+
+    def _ask(self):
+        """GitHub asked and the answer classified -> (info, class, failed version, CheckFailed or None, outcome); the
+        outcome in the app log."""
+        failure, info, cls, failed = [], None, "NONE", None
+        try:
+            info = update_checker.get_update_info(failure=failure)
+        except Exception as e:                        # (it fails soft: never expected)
+            failure.append(update_checker.describe_failure(e))
+        if info is not None:
+            try:
+                cls = update_checker.classify_update(__version__, info)
+                from app.services.settings import thaw
+                current = thaw(self.settings.get())
+                failed = updater.failed_version(current)
+                cls = updater.effective_class(
+                    cls, info,
+                    skipped_version=current.get("skipped_version", ""),
+                    auto_enabled=current.get("auto_update_enabled", True),
+                    can_apply=updater.can_auto_apply(info),
+                    failed_version=failed,
+                )
+            except Exception as e:                    # a step on this PC (a frozen-only one): a newer release is still
+                cls = self._manual(info)              # offered, as a download (fail closed), and the log says where
+                import traceback
+                where = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_tb(e.__traceback__)[-3:]))
+                path_utils.write_app_log(f"updates: a step on this PC failed for v{info.version} "
+                                         f"({type(e).__name__}: {e}; in {where}): {cls}")
+        gone_wrong = None
+        if info is None and failure:
+            f = failure[0]
+            gone_wrong = CheckFailed(f.why, time.time(), f.reset, f.detail)
+            outcome, line = "failed", f"couldn't check for updates ({f.why}: {f.detail})"
+        elif info is None:
+            outcome, line = "none", f"up to date (v{__version__}; no release found)"
+        elif cls != "NONE":
+            outcome, line = "found", f"v{info.version} on offer ({cls})"
+        elif update_checker.parse_version(info.version) > update_checker.parse_version(__version__):
+            outcome, line = "none", f"v{info.version} not offered (skipped; this is v{__version__})"
+        else:
+            outcome, line = "none", f"up to date (v{__version__}; the latest is v{info.version})"
+        path_utils.write_app_log(f"updates: {line}")
+        return info, cls, failed, gone_wrong, outcome
+
+    def _manual(self, info):
+        """FULL for a release newer than this program that the learner hasn't skipped, else NONE."""
+        try:
+            skipped = str(self.settings.get().get("skipped_version", "") or "")
+        except Exception:
+            skipped = ""
+        newer = update_checker.parse_version(info.version) > update_checker.parse_version(__version__)
+        return "FULL" if newer and info.version != skipped else "NONE"
 
     # --- the user's choices ------------------------------------------------------------------------------------- #
     def skip(self, version=None):
@@ -688,7 +769,7 @@ class UpdateService:
         now = self._state
         if keep:
             self._state = now._replace(needs_you=tuple(self._needs), updated=self._updated, open_now=False,
-                                       seq=now.seq + 1)
+                                       seq=now.seq + 1, check_failed=self._check_failed)
             return self._state
         info = self._info
         cls = self._cls if info is not None else "NONE"
@@ -696,7 +777,7 @@ class UpdateService:
             state, version if version is not None else getattr(info, "version", ""), cls,
             body(cls, info, self._failed_version) if info is not None else "", getattr(info, "notes_url", "") or "",
             bool(getattr(info, "critical", False)), open_now, done, total, tuple(programs), message, report,
-            tuple(self._needs), self._updated, now.seq + 1, retry)
+            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed)
         return self._state
 
     def _send(self, snap):

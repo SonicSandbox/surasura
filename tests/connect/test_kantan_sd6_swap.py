@@ -19,7 +19,7 @@ from collections import namedtuple
 
 import pytest
 
-from app.connect import library, runner, runfile, swap, swap_queue
+from app.connect import library, runner, runfile, sentences, swap, swap_queue
 from app.connect.ledger import SWAP, Ledger
 from tests import connect_helpers as c
 from tests.connect.fake_steps import FakeSteps
@@ -107,7 +107,8 @@ def test_a_best_card_from_another_episodes_line_swapped_avoids_that_line_and_und
             assert swap.make_card(lang, word, old_note=note, by=by, ledger=ledger, wake=False)["state"] == swap.ASKED
         swap.look(Steps(), ledger, lang, store_id="s1", anki=anki, files=5)
         row = swap._rows(ledger, "language = ?", (lang,))[0]
-        assert asked == [{(word, ""): {old}}], "the line avoided is the one the Best card holds, from its episode"
+        key = sentences.swap_key(lang, word, "", [old])            # SWAP-FIX: the word as its old line reads it
+        assert asked == [{key: {old}}], "the line avoided is the one the Best card holds, from its episode"
         assert (row["state"], row["item_id"], row["line"]) == (swap.QUEUED, mined, other)
         job = ledger.job_by_id(row["job_id"])
         assert (job["kind"], job["item_id"]) == (SWAP, mined), "the new card is cut where its new line is"

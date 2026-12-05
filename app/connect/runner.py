@@ -4398,7 +4398,7 @@ class Steps:
             notes |= set(anki_connect.find_notes(self.url, anki_sync.backlog_query([], connect=True))) & set(made)
         except anki_connect.AnkiError as e:
             raise _anki_wait(self.url, "mining", e) from None
-        keys = self._listed_keys(lang)
+        keys = self._listed_keys(lang, loaded)
         if not keys:
             self._seen_waiting(lang, notes, made, pinned, notes)
             return len(notes)
@@ -4409,7 +4409,7 @@ class Steps:
         except anki_connect.AnkiError as e:
             raise _anki_wait(self.url, "mining", e) from None
         own = str(loaded.get("junban_own_tag") or "").strip().lower()
-        every = settings_manager.connect_every_word(loaded)
+        every = settings_manager.mine_mode(loaded, lang) == "unknown"     # (never while the word list decides)
         counted = []                    # (word, its episode | YOURS | PINNED): placed only at the cap (`slides_in`)
         ids = {}                        # Kyou-SH2: {note: (word, its place's item)} of the counted, for Tidy's look
         for n in notes:
@@ -4443,7 +4443,7 @@ class Steps:
             return False
         loaded = self._settings(lang) if self.live else self.loaded
         try:
-            place = self._places(lang, loaded, self._listed_keys(lang))
+            place = self._places(lang, loaded, self._listed_keys(lang, loaded))
             rank = self._job_rank(lang, job, loaded, place)
         except Exception as e:          # a busy store, an unreadable list: it waits, as before (never a failed run)
             log.info("Connect's cap: the window couldn't place job %s (%s): %s", job.get("id"), lang, e)
@@ -4508,7 +4508,7 @@ class Steps:
         tag = (getattr(self, "_keys_of", {}).get(lang) or (None,))[0]
         cached = getattr(self, "_ranks_of", {}).get(lang)
         if tag is not None and cached is not None and cached[0] == tag:
-            ranks = cached[1]                   # S19: the list `_listed_keys` keeps, ranked once
+            ranks = cached[1]                   # S19: the list `_plan_keys` keeps, ranked once
         else:
             ranks = {}
             for (word, _reading), n in sorted((self._list_order(lang) or {}).items(), key=lambda kv: kv[1]):
@@ -4586,7 +4586,7 @@ class Steps:
         with self._open(lang) as store:
             finished = shelf.finished_items(store, made)
         loaded = self._settings(lang) if self.live else self.loaded
-        place = self._places(lang, loaded, self._listed_keys(lang))
+        place = self._places(lang, loaded, self._listed_keys(lang, loaded))
         cards = []
         for n in pile:
             item, word = made.get(n, (None, None))
@@ -4628,7 +4628,26 @@ class Steps:
         return tidy.finish_pending(tidy.AnkiConnectTidy(self.url, wait=0.0), ledger, lang, opener,
                                    then=lambda row, done: tidy.requeue(self, ledger, lang, done, self.loaded, opener))
 
-    def _listed_keys(self, lang):
+    def _listed_keys(self, lang, loaded=None):
+        """The cap's keys (Kantan-MO) -> {spelling: True} or a set of spellings, for `anki_match.lookup`: with *Your
+        word list* choosing `lang`'s words (WHITELIST WL-3), the list's spellings read live (`word_list.live`: a word
+        added counts at once, a word taken off stops at once), else — or while it can't be matched, or holds no word —
+        the list Connect serves (`_plan_keys`), worked out either way (`_places` ranks by its tag). `loaded`: the
+        caller's settings."""
+        from app import settings_manager, word_list
+        keys = self._plan_keys(lang)
+        loaded = loaded if loaded is not None else (self._settings(lang) if self.live else self.loaded)
+        if settings_manager.picks(loaded, lang) != "list":
+            return keys
+        try:
+            got = word_list.live(lang, loaded)
+        except (OSError, ValueError) as e:     # (asked again at the next look: one line, no traceback)
+            log.warning("Connect's cap: the word list couldn't be read (%s); the list's rows count", e)
+            return keys
+        # (an emptied list: the plan's keys, as before WL-3 — its pick sends nothing)
+        return (got.spellings if got is not None else None) or keys
+
+    def _plan_keys(self, lang):
         """Junban's keys for the list Connect serves (`_list_order`: the re-plan's, else the last Generate's), each
         word and, for Japanese, its kana folded (`anki_match.build_index`'s fold), plus the last Generate's own index
         (`Orth`, `Forms`) when results/ hold this language -> {key: True}, or {} with no list to read. Built again

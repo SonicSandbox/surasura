@@ -1139,8 +1139,8 @@ BACKFILL_DOOR_TIP = "Fill fields on your Anki cards from Surasura: パターン 
 # --- W3.4 row 2: the known-word importers (.apkg, Migaku, Jiten) and Extract (app/qt/importers.py) ---------------- #
 IMPORTERS_LAUNCH_APKG = "Known words from a deck…"
 IMPORTERS_LAUNCH_APKG_TIP = "Words in one field of an .apkg become known.\n• Offline: every note."
-IMPORTERS_LAUNCH_MIGAKU = "Migaku…"
-IMPORTERS_LAUNCH_MIGAKU_TIP = "Replace your known words with Migaku's, from its database export"
+IMPORTERS_LAUNCH_MIGAKU = "Migaku or a list…"
+IMPORTERS_LAUNCH_MIGAKU_TIP = "Add or replace your known words from Migaku's export or a list of words"
 IMPORTERS_LAUNCH_JITEN = "Jiten…"
 IMPORTERS_LAUNCH_JITEN_TIP = "Replace your known words with your Jiten account's (Japanese only)"
 IMPORTERS_LAUNCH_EXTRACT = "Extract…"
@@ -1153,7 +1153,7 @@ IMPORTERS_WAITING = "Waiting to start: {reason}"
 IMPORTERS_FAILED = "That didn't work: {why}"
 IMPORTERS_FAILED_PLAIN = "That didn't work. Open the log to see why"
 IMPORTERS_READ_FAILED = "That file couldn't be read: {why}"
-KNOWN_CHANGED = "Your known words changed since you said yes, so nothing was replaced: here are the numbers now"
+KNOWN_CHANGED = "Your known words changed since you said yes, so nothing was changed: here are the numbers now"
 KNOWN_UNREADABLE = ("Your known words file can't be read, so nothing is replaced: fix it, or put a backup from its "
                     "trash folder back first")
 
@@ -1183,32 +1183,28 @@ APKG_ASK_YES_TIP = "Read the deck and add its words to your known words"
 APKG_DONE = "Added {added:,} new words and marked {raised:,} known · {total:,} words in your list"
 APKG_NOTHING = "No new words: your known words are as they were"
 
-# Migaku
-MIGAKU_NAME = "Known words from Migaku"
+# Migaku or a list (MIGAKU-LIST, 2026-12-04: one import reads either; every word below the console line PROVISIONAL)
+MIGAKU_NAME = "Known words from Migaku or a list"
 MIGAKU_STEP1 = "1  In Migaku's browser, open the console (F12), paste this and press Enter:"
 MIGAKU_CODE_NAME = "The line that downloads Migaku's database"
 MIGAKU_COPY = "Copy"
 MIGAKU_COPY_TIP = "Copy the line, paste it in the browser console (F12), press Enter."
 MIGAKU_COPIED = "Copied: paste it into the console (F12) and press Enter"
-MIGAKU_STEP2 = "2  Import the downloaded .db file:"
+MIGAKU_STEP2 = "2  Import the downloaded .db file, or a list of words (.txt, .csv):"
 MIGAKU_FIND = "Find it for me"
 MIGAKU_FIND_TIP = "Look for Migaku's export among the 3 newest .db files in Downloads."
 MIGAKU_CHOOSE = "Choose a file…"
-MIGAKU_CHOOSE_TIP = "Choose Migaku's database export (.db) yourself"
-MIGAKU_PICK_TITLE = "Choose Migaku's database file"
-MIGAKU_PICK_FILTER = "Databases (*.db);;All files (*.*)"
+MIGAKU_CHOOSE_TIP = "Choose Migaku's export (.db) or a list: one word a line, or a CSV column"
+MIGAKU_PICK_TITLE = "Choose Migaku's export or a list of words"
+MIGAKU_PICK_FILTER = "Migaku exports and word lists (*.db *.txt *.csv *.tsv);;All files (*.*)"
 MIGAKU_LOOKING = "Looking in Downloads…"
 MIGAKU_NO_DB = "No .db files in your Downloads folder"
 MIGAKU_NOT_MIGAKU = "Found .db files, but none is a Migaku export (no word list in it)"
 MIGAKU_NOT_A_DB = "That file isn't a Migaku export (no word list in it)"
 MIGAKU_EMPTY = "That export has no words for this language: nothing to import"
-MIGAKU_ASK_TITLE = "Replace your known words ({language}) with Migaku's?"
+LIST_EMPTY = "No words for this language in that file: nothing to import"
 MIGAKU_SAVED = "%Y-%m-%d %H:%M"                 # the export's time, as its question shows it
 MIGAKU_SAVED_UNKNOWN = "?"
-MIGAKU_ASK_BODY = ("{file} · saved {time}{split}\n"
-                   "Known words: {now:,} → {after:,}.{kept}\n"
-                   "Words from Anki, Jiten or earlier imports that Migaku doesn't have are removed. Your current "
-                   "list is backed up first.")
 # A replace's lines (one, many), each said only when there are any: past Graduates' words kept; the words ignored in
 # Migaku it drops (every replace is a clean slate from its source; only Migaku writes ignored words, the Ignore list
 # file is never touched). IGNORED_BACK is the one wording of all three replaces: Anki's lines below are made from it.
@@ -1221,10 +1217,33 @@ IGNORED_BACK = ("{n:,} word you ignored in Migaku is no longer ignored (the back
 MIGAKU_SPLIT = "In Migaku: {known:,} known"
 MIGAKU_SPLIT_LEARNING = " · {n:,} still learning or on a card (not counted)"
 MIGAKU_SPLIT_DELETED = " · {n:,} deleted (skipped)"
+MIGAKU_SPLIT_LEFT_OUT = (" · {n:,} sentence (left out)", " · {n:,} sentences (left out)")
 MIGAKU_KNOWN_ONLY = "Only Migaku's Known words count as known: importing again corrects a list an earlier import made."
+MIGAKU_KNOWN_ONLY_CHOICE = "Only Migaku's Known words count as known: a replace corrects a list an earlier import made."
+# A list's split: its words, and the lines left out (a sentence, or no Japanese / Chinese word: a list's notes)
+LIST_SPLIT = ("In the list: {known:,} word", "In the list: {known:,} words")
+LIST_SPLIT_LEFT_OUT = (" · {n:,} line left out (a sentence, or not a word)",
+                       " · {n:,} lines left out (sentences, or not words)")
+# No known words yet: nothing to choose, it imports (Sonic 2026-12-04)
+IMPORT_FIRST_TITLE = "Import {n:,} known words ({language})?"
+IMPORT_FIRST_BODY = "{file} · saved {time}{split}\nKnown words: {now:,} → {after:,}.{kept}"
+IMPORT_FIRST_YES = "Import"
+IMPORT_FIRST_YES_TIP = "Make these your known words."
+# Known words already there: add (the default) or replace, the tick choosing replace (Sonic 2026-12-04: ask only then)
+KNOWN_ASK_TITLE = "Add to your known words ({language}), or replace them?"
+KNOWN_ASK_BODY = ("{file} · saved {time}{split}\n"
+                  "Add: known words {now:,} → {added:,}. Every word you know stays.\n"
+                  "Replace: known words {now:,} → {after:,}: words from Anki, Jiten or earlier imports that this file "
+                  "doesn't have are removed.{kept}\n"
+                  "Your current list is backed up first.")
+KNOWN_ASK_ADD = "Add to known words"
+KNOWN_ASK_ADD_TIP = "Add these words to your known words; your list is backed up."
+KNOWN_ASK_REPLACE = "Replace my known words instead"
+KNOWN_ASK_REPLACE_TIP = "Your known words become this file's alone; your list is backed up first."
+KNOWN_ADDED = "Words added to your known words · the old list is backed up in the trash folder"
 MIGAKU_ASK_YES = "Replace known words"
-MIGAKU_ASK_YES_TIP = "Replace your known words with Migaku's; your list is backed up."
-MIGAKU_DONE = "Known words replaced with Migaku's · the old list is backed up in the trash folder"
+MIGAKU_ASK_YES_TIP = "Replace your known words with this file's; your list is backed up."
+MIGAKU_DONE = "Known words replaced · the old list is backed up in the trash folder"
 
 # Jiten
 JITEN_NAME = "Known words from Jiten"

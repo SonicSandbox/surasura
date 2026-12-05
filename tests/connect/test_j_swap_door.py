@@ -272,6 +272,27 @@ def test_a_second_press_while_the_first_ask_is_open_answers_the_first_never_a_se
     assert (again["id"], again["already"]) == (first["id"], True) and len(_asks(ledger)) == 1
 
 
+@pytest.mark.parametrize("route", ["card/make", "swap/queue"])
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_two_presses_of_one_word_at_the_same_moment_record_one_ask(ledger, lang, route, monkeypatch):
+    # A double click or two tabs: both presses must end on one ask, or Connect makes two cards of one word.
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    line_id = _line(lang, item, other)[0]
+    real, seen = swap.word_state, []
+
+    def second_press_lands_between_the_look_and_the_write(language, w, reading=None):
+        if not seen:
+            seen.append(None)
+            seen[0] = _press(route, lang, word, line_id)   # the other tab's press, whole, right now
+        return real(language, w, reading)
+
+    monkeypatch.setattr(swap, "word_state", second_press_lands_between_the_look_and_the_write)
+    first = _press(route, lang, word, line_id)
+    assert len(_asks(ledger)) == 1 and first["id"] == seen[0]["id"]
+    assert (first["already"], seen[0]["already"]) == (True, False)        # the later write answers the one recorded
+
+
 def test_a_body_the_page_never_sends_is_refused_and_writes_nothing(ledger):
     item = _library("ja")
     line_id = _line("ja", item, CASES["ja"][2])[0]

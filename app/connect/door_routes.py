@@ -165,7 +165,8 @@ def _asked(lang, word, line_id, picked, journey):
                     raise door.RouteError(SAME, "refused")
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
                                  by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW,
-                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None)
+                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None,
+                                 open_ask=True)
             return dict(got, swapped=True) if swapped else got
     except door.RouteError:
         raise

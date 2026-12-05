@@ -1514,21 +1514,22 @@ def zh_name_words(lemmas, tables=None):
     (`lemmas`), the ones that are people's names, sorted — a word of 2+ characters that jieba's dictionary tags as a
     person (nr, nrfg, nrt) or doesn't hold at all (a name its model guessed: 李明, 班森; one the address term showed:
     阿兹克), that CC-CEDICT lists as no common word (谢谢 and 小姐 are tagged nr, and are words), that holds no common word
-    of 2+ characters (a phrase), and that ends in no grammar character. Never a part the library's table joins
+    of 2+ characters (a phrase), and that ends in no grammar character (`analyzer._zh_grammar_char`: a
+    name may end in 克 or 特, which jieba tags a numeral and an adverb). Never a part the library's table joins
     (`tables`: as often a term as a person — 魔药), nor a common word a show uses as a name (愚者): ignoring a lemma hides
     it everywhere. One pass over the words with set lookups; CC-CEDICT is asked only of the person-tagged and unknown
     ones."""
     from app import analyzer, zh_script
     import jieba
     jieba.initialize()
-    freq, tags, grammar = jieba.dt.FREQ, analyzer._zh_tags(), analyzer._cedict_table("grammar_chars")
+    freq, tags = jieba.dt.FREQ, analyzer._zh_tags()
     joined = set(((tables or {}).get("w") or {}))
     persons = {}
     for lemma in lemmas:
         if len(lemma) < 2 or lemma in joined or not analyzer.chinese_word(lemma):
             continue
         simple = zh_script.to_simplified(lemma)
-        if simple[-1] in grammar:
+        if analyzer._zh_grammar_char(simple[-1]):
             continue
         if not freq.get(simple) or str(tags.get(simple) or "") in ("nr", "nrfg", "nrt"):
             persons[lemma] = simple

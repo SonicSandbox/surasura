@@ -2967,16 +2967,25 @@ def _guessed_names(pieces, splits):
 
 # The address terms a name stands right before (NAMES-ZH-1, Sonic 2026-12-04): 阿兹克先生, 正义小姐.
 _ADDRESS = frozenset(("先生", "小姐", "女士", "太太", "夫人"))
-# What comes off the left of a run before one: jieba's pronoun, preposition, conjunction, particle, modal and
-# interjection characters (its tags r p c u y e) and the copula 是 — never a verb's or an adverb's: 凡, 莫 and 倒 start
-# names (凡森特, 莫雷蒂, 倒吊人), and trimming those cut 3 of the 4 names the cue was measured on.
+# What a name never holds (the name before one starts after the last of them): jieba's pronoun, preposition,
+# conjunction, particle, modal and interjection characters (its tags r p c u y e) and the copula 是 — never a verb's or
+# an adverb's: 凡, 莫 and 倒 start names (凡森特, 莫雷蒂, 倒吊人), and trimming those cut 3 of the 4 names the cue was
+# measured on. A verb right before a name stays in it (让凡森特: a known wrong).
 _ADDRESS_TRIM = ("r", "p", "c", "u", "y", "e")
+
+
+def _zh_grammar_char(char):
+    """Is one character grammar beside a name — tagged by jieba as `_ADDRESS_TRIM` says? Not 兹: its tag rg is a
+    classical pronoun morpheme that modern text writes in names (阿兹克), never as a pronoun standing beside one."""
+    tag = str(_zh_tags().get(char) or "")
+    return tag.startswith(_ADDRESS_TRIM) and tag != "rg"
 
 
 def _address_names(pieces):
     """`pieces` with each name the cut broke into single characters, right before an address term, one piece: the run of
-    2+ Chinese characters cut one by one (no number) that ends at 先生 / 小姐 / 女士 / 太太 / 夫人, less what
-    `_ADDRESS_TRIM` takes off its left (谢谢 + 阿 / 兹 / 克 + 先生 is 阿兹克; 是 + 凡 / 森 / 特 + 先生 is 是 + 凡森特). A
+    2+ Chinese characters cut one by one (no number) that ends at 先生 / 小姐 / 女士 / 太太 / 夫人, from after its last
+    grammar character (`_zh_grammar_char`) or 是 (谢谢 + 阿 / 兹 / 克 + 先生 is 阿兹克; 是 + 凡 / 森 / 特 + 先生 is
+    是 + 凡森特; 见 / 过 / 凯 / 茜 + 太太 is 见 / 过 / 凯茜). A
     whole word there stays the word (正义小姐: per-use names are not built), and so does a run of one (王 + 先生). Only a
     cut holding an address term is looked at (one isdisjoint, in C); jieba's tag table is read on the first such run."""
     if _ADDRESS.isdisjoint(pieces):
@@ -2988,9 +2997,10 @@ def _address_names(pieces):
             while j and len(out[j - 1]) == 1 and chinese_word(out[j - 1]):
                 j -= 1
             if len(out) - j >= 2:
-                tags = _zh_tags()
-                while j < len(out) and (out[j] == "是" or str(tags.get(out[j]) or "").startswith(_ADDRESS_TRIM)):
-                    j += 1
+                for k in range(len(out) - 1, j - 1, -1):     # the name starts after the run's last grammar
+                    if out[k] == "是" or _zh_grammar_char(out[k]):     # character: 见过凯茜 is 见 / 过 / 凯茜
+                        j = k + 1
+                        break
                 if len(out) - j >= 2:
                     out[j:] = ["".join(out[j:])]
         out.append(piece)
@@ -3010,7 +3020,7 @@ def _zh_run_piece(piece):
     if found is None:
         found = _ZH_RUN[piece] = bool(
             chinese_word(piece) and piece != "是" and piece not in _cedict_table("interjections")
-            and not str(_zh_tags().get(piece) or "").startswith(_ADDRESS_TRIM))
+            and not _zh_grammar_char(piece))
     return found
 
 

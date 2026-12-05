@@ -2104,7 +2104,8 @@ class Store:
 
     def _names_entry(self):
         """What the name tables change with the switches set now (`_names_adjust`, one switch combination) — {} when all
-        are off, before the first index, or for Chinese. Parsed once while the stored value stays the same: a slider
+        are off or before the first index (Chinese's one table sits in the terms place). Parsed once while the stored
+        value stays the same: a slider
         refresh reads it twice (`word_counts`, `bound_counts`)."""
         combo = "".join("1" if on else "0" for on in _library_switches(self.language))
         if "1" not in combo:
@@ -2119,7 +2120,7 @@ class Store:
 
     def _names_adjustment(self):
         """({(lemma, reading): delta}, total delta) that the name tables make with the switches set now — ({}, 0) when
-        all are off, before the first index, or for Chinese."""
+        all are off or before the first index."""
         try:
             entry = self._names_entry()
             return {(l, r): n for l, r, n in entry.get("counts", ())}, int(entry.get("total", 0))
@@ -2152,7 +2153,8 @@ class Store:
         switches (a known 予想通り or 何様 is one word or two) — so any change reads the known words again. The switches
         are read fresh, as the build signature's are: the dashboard's check must see a change as the indexer it
         launches will. Each call reads settings.json and parses the name tables' blob, so a miss works it out once and
-        hands it to every step (`suffix=`: the lookup, the per-term cache, the write — STORE-KEY). "" for Chinese.
+        hands it to every step (`suffix=`: the lookup, the per-term cache, the write — STORE-KEY). Chinese: the
+        names layer's table stamp while logic.names_zh_terms is on, else "".
         `settings`: the caller's fresh read (a run's one, Connect's and Junban's at their start: ONE-READ), read
         instead of the file."""
         if self.language not in ("ja", "zh"):

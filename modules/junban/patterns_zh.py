@@ -34,7 +34,8 @@ from app.unicode_ranges import HAN, KANA_LETTERS
 #    ；no longer end a sentence.
 # (NAMES-ZH-1, 2026-12-04: the cut's address-term cue — a run of single characters before 先生 / 小姐 / 女士 / 太太 /
 #  夫人 is one name — moves few words; left at 3 so the pinned shared set stays readable, as the sounds were:
-#  the next data build takes it in. PROVISIONAL. The library's names layer never reaches this builder.)
+#  the lead's call, 2026-12-04 — the bump and the shared set's republish happen once, with the next Chinese data
+#  build. The library's names layer never reaches this builder.)
 BUILDER_VERSION = 3
 
 # One token of a sentence. `text` is its Simplified form, `orig` the same stretch of the text as written

@@ -1455,11 +1455,13 @@ def zh_tables(records, previous=None):
     if passed:
         from app import zh_script
         import jieba
+        jieba.initialize()          # its dictionary (FREQ) is empty until loaded: a reconcile may tokenize nothing
         freq = jieba.dt.FREQ
         simple = {spelling: zh_script.to_simplified(spelling) for spelling in passed}
         listed = cedict_kinds(simple.values())
-        passed = {spelling: stick for spelling, stick in passed.items()
-                  if not freq.get(simple[spelling]) and simple[spelling] not in listed}
+        passed = {} if listed is None else {      # CC-CEDICT unreadable: no spelling can be shown to be no word
+            spelling: stick for spelling, stick in passed.items()
+            if not freq.get(simple[spelling]) and simple[spelling] not in listed}
     tables = {"w": {spelling: [round(stick, 3), spelling, "", spelling] for spelling, stick in sorted(passed.items())},
               "lang": "zh"}
     tables["stamp"] = stamp_of(tables)
@@ -1539,6 +1541,8 @@ def zh_name_words(lemmas, tables=None):
     for simple in persons.values():
         asked.update(simple[a:b] for a in range(len(simple) - 1) for b in range(a + 2, len(simple) + 1))
     kinds = cedict_kinds(asked)
+    if kinds is None:               # CC-CEDICT unreadable: no word can be shown to be no common word
+        return []
     common = {spelling for spelling, (word, _proper) in kinds.items() if word}
     return sorted(lemma for lemma, simple in persons.items()
                   if not any(simple[a:b] in common for a in range(len(simple) - 1)
@@ -1548,7 +1552,8 @@ def zh_name_words(lemmas, tables=None):
 def cedict_kinds(spellings):
     """{spelling (Simplified): (a common word, a proper noun)} of each of `spellings` CC-CEDICT lists — read from the
     shipped meanings table (app/gloss_zh_data.py, all 125k entries with their pinyin: a proper noun's is capitalised),
-    only the blocks that may hold them. {} when the table can't be read."""
+    only the blocks that may hold them. None when the table can't be read: the callers then join and ignore
+    nothing, never treating every spelling as no word."""
     wanted = {spelling.encode("utf-8") for spelling in spellings}
     if not wanted:
         return {}
@@ -1568,5 +1573,5 @@ def cedict_kinds(spellings):
                 word = True
             out[key] = (word, proper)
     except Exception:
-        return {}
+        return None
     return out

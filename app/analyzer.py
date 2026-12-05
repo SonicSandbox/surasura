@@ -3251,9 +3251,11 @@ class ChineseTokenizer(Tokenizer):
         run = []                                # the run of single characters being read: [(word, surface), ...]
         run_at = 0                              # where it starts among its sentence's counted tokens
 
+        if names is not None:
+            from app.names import Candidate
+
         def close_run():
             if len(run) >= 2:
-                from app.names import Candidate
                 spelling = "".join(w for w, _s in run)
                 # Placed by its counted tokens: a sentence's runs are chosen and joined in that order.
                 names.span(yielded, Candidate(run_at, run_at + len(run), "w", spelling, "c" * len(run)), run_at,

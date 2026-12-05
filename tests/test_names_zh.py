@@ -177,9 +177,10 @@ def test_a_part_nearly_always_inside_a_longer_one_is_left_to_it():
 
 
 def test_a_dictionary_word_never_joins_this_way():
-    """A spelling jieba's dictionary holds (面包) is never the library's own, however sticky."""
-    tables = names.zh_tables([_record("面包", "莫雷蒂")] * 3)
-    assert "面包" not in tables["w"] and "莫雷蒂" in tables["w"]
+    """A spelling jieba's dictionary holds is never the library's own, however sticky: 很大 (jieba's, not
+    CC-CEDICT's), 面包 (both)."""
+    tables = names.zh_tables([_record("很大", "面包", "莫雷蒂")] * 3)
+    assert set(tables["w"]) == {"莫雷蒂"}
 
 
 def test_auto_captions_count_toward_nothing_and_no_records_is_an_empty_table():
@@ -201,6 +202,13 @@ def _join(text, table=TABLE, starts=None):
 def test_join_takes_the_tables_part_inside_a_longer_run():
     """A run holds the words around a name (叫 + 阿 / 兹 / 克): the part the table holds joins, the rest stays."""
     assert _join("他叫阿兹克。") == ["他", "叫", "阿兹克", "。"]
+
+
+def test_join_takes_the_longest_part_the_table_holds():
+    """阿兹 and 阿兹克 both in a table (a library that grew): the longest from the left joins."""
+    table = {"阿兹": [1.0, "阿兹", "", "阿兹"], "阿兹克": [1.0, "阿兹克", "", "阿兹克"]}
+    assert _join("他叫阿兹克。", table) == ["他", "叫", "阿兹克", "。"]
+    assert names._inside("叫阿兹克阿兹", 0, 6, table) == [(1, 4), (4, 6)]
 
 
 def test_join_two_runs_in_one_sentence_and_a_term():
@@ -249,6 +257,8 @@ def test_a_japanese_text_never_reads_the_chinese_table(ja_resources_dir, monkeyp
     ("班森", "likewise"),
     ("阿兹克", "a name the address term showed, though it ends in 克 (tagged a numeral, 'gram')"),
     ("李明", "a name jieba's model would guess: a surname and no word"),
+    ("刘备", "a person jieba's dictionary tags nrfg (CC-CEDICT's proper noun only)"),
+    ("慈禧", "a person jieba's dictionary tags nrt"),
 ])
 def test_what_is_a_name(lemma, why):
     assert names.zh_name_words([lemma]) == [lemma], why
@@ -266,6 +276,14 @@ def test_what_is_a_name(lemma, why):
 ])
 def test_what_is_not_a_name(lemma, why):
     assert names.zh_name_words([lemma]) == [], why
+
+
+def test_without_cc_cedict_nothing_joins_and_nothing_is_ignored(monkeypatch):
+    """CC-CEDICT can't be read (a damaged install): no spelling can be shown to be no word, so the table joins none
+    and Ignore names hides none — never every word jieba tags a name (谢谢, 小姐)."""
+    monkeypatch.setattr(names, "cedict_kinds", lambda spellings: None)
+    assert names.zh_tables([_record("莫雷蒂")] * 3)["w"] == {}
+    assert names.zh_name_words(["谢谢", "小姐", "克莱恩"]) == []
 
 
 def test_a_spelling_the_library_joins_is_never_ignored_and_none_is_none():

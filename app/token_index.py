@@ -2019,6 +2019,8 @@ class Store:
         terms = spellings.get("w", ())
         combos = [(f"{r:d}{k:d}{t:d}", (bool(r), bool(k), bool(t)))
                   for r in (1, 0) for k in (1, 0) for t in (1, 0) if r or k or t]
+        if self.language == "zh":       # Chinese's one table sits in the terms place (`_library_switches`)
+            combos = [(combo, switches) for combo, switches in combos if combo == "001"]
         deltas = {combo: [Counter(), 0, Counter()] for combo, _switches in combos}
         if build_signature is None:
             row = cur.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()

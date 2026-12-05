@@ -252,6 +252,30 @@ class TestScorerEndToEnd(unittest.TestCase):
         self.assertNotIn("スドウ", seen[True], "on: the video's own name is ignored")
         self.assertIn("公園", seen[True])
 
+    def test_with_ignore_names_on_a_chinese_videos_names_are_no_unknowns_in_the_librarys_script(self):
+        """Chinese too (NAMES-ZH-1): a video written in Traditional, a library read in Simplified (zh_script "s") —
+        the video's names are found by the preview's own tokenizer, so they are spelled as its words are (克莱恩)."""
+        path = os.path.join(tempfile.mkdtemp(), "vid [abc].txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("克萊恩和班森去買麵包。克萊恩笑了。")
+        lib = ({}, {"min_freq": 0, "weights": {"high": 10, "low": 5, "goal": 2}})
+        seen = {}
+        for on in (False, True):
+            settings = self._settings()
+            settings["zh_script"] = "s"
+            settings["logic"] = dict(settings["logic"], ignore_names=on)
+            with patch.object(pv, "load_library_index", return_value=lib), \
+                 patch.object(pv, "load_library_contexts", return_value=({}, {})), \
+                 patch.object(pv.settings_manager, "load_settings", return_value=settings), \
+                 patch.object(pv.az, "load_known_words", return_value=(set(), set())), \
+                 patch.object(pv.az, "load_simple_list", return_value=set()), \
+                 patch.object(pv.az, "load_ignored_entries", return_value=set()):
+                words, _stats = pv.analyze_transcript(path, "zh")
+            seen[on] = {w["Word"] for w in words}
+        self.assertTrue({"克莱恩", "班森"} <= seen[False], "off: a name counts like any word")
+        self.assertFalse({"克莱恩", "班森"} & seen[True], "on: the video's own names are ignored")
+        self.assertIn("面包", seen[True])
+
     def test_threshold_excludes_video_only_words_when_minfreq_set(self):
         path = os.path.join(tempfile.mkdtemp(), "vid [abc].txt")
         with open(path, "w", encoding="utf-8") as f:

@@ -194,12 +194,17 @@ def library_id(lang):
 
 def state(body, app):
     """What changed since the page's render (`since`, its render stamp in ms): each reader's answer under its key,
-    readers not built or failing left out, and `at`, the time it was read (ms)."""
+    readers not built or failing left out, and `at`, the time it was read (ms). `only` (a list of keys): just those
+    readers (the page's pending card marks read `swaps` alone while one waits: JOURNEY-PENDING)."""
     lang = _lang(body)
     since = body.get("since")
     since_ns = int(since * 1_000_000) if _ms_time(since) else None
+    only = body.get("only")
+    only = set(k for k in only if isinstance(k, str)) if isinstance(only, list) else None
     out = {"at": time.time_ns() // 1_000_000}
     for key, spec in READERS.items():
+        if only is not None and key not in only:
+            continue
         try:
             fn = resolve(spec)
             value = fn(lang, since_ns, app) if fn is not None else None

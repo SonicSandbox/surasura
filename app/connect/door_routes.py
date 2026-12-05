@@ -101,6 +101,7 @@ def _ask(body, journey):
         raise door.RouteError(NOT_READ, "refused")
     if not isinstance(line_id, str) or len(line_id) > LINE_MAX:
         raise door.RouteError(NO_LINE, "refused")
+    page_line = line_id                                 # the page's own key: its pending mark's (`swaps_state`)
     timed = swap._parse_line_id(line_id) is not None
     item, text = body.get("item"), body.get("line")
     pressed = type(item) is int and item >= 0 and isinstance(text, str) and bool(text.strip()) and len(text) <= TEXT_MAX
@@ -119,7 +120,7 @@ def _ask(body, journey):
         picked = _line(steps, lang, line_id, word)
     if picked is None:
         raise door.RouteError(GONE, "gone")
-    got = _asked(lang, word, line_id, picked, journey)
+    got = _asked(lang, word, line_id, picked, journey, page_line)
     if got["state"] == swap.DROPPED:
         raise door.RouteError((IGNORED if got["why"] == "ignored" else KNOWN).format(word), got["why"] or "refused")
     book = swap._parse_book_id(line_id) is not None
@@ -141,8 +142,9 @@ def _start_connect(settings):
         log.info("Door: Connect wasn't started for the ask (its next start reads it)", exc_info=True)
 
 
-def _asked(lang, word, line_id, picked, journey):
-    """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False)."""
+def _asked(lang, word, line_id, picked, journey, page_line=None):
+    """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False).
+    `page_line`: the line's key as the page sent it, kept on the ask for its pending mark."""
     from app import anki_sync, door
     from app.connect import deleted, ledger as ledger_mod, sentences, swap
     try:
@@ -165,7 +167,8 @@ def _asked(lang, word, line_id, picked, journey):
                     raise door.RouteError(SAME, "refused")
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
                                  by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW,
-                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None)
+                                 line=picked[1] if swap._parse_book_id(line_id) is not None else None,
+                                 page_line=page_line)
             return dict(got, swapped=True) if swapped else got
     except door.RouteError:
         raise
@@ -273,6 +276,55 @@ def _watch(steps):
             raise
     steps.subtitle = subtitle
     return busy
+
+
+# JOURNEY-PENDING (PROVISIONAL words): what an asked line's mark says while its card waits
+ASK_SOON = "Card asked: Connect makes it within 2 minutes."
+ASK_NEXT_START = "Card asked: Connect makes it at its next start."
+ASK_WAITING = "Card asked. {}"                  # the job's wait, in Connect's own words (Anki closed, no video …)
+ASK_MAKING = "Connect is making its card now."
+ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
+
+
+def swaps_state(lang, since_ns, app):
+    """`state`'s `swaps` (SPEC §3.4, JOURNEY-PENDING): the page's ⇄ / *Add now* asks read back from Swap's own record
+    (`swap.journey_asks`: no second store) -> [{"id", "word", "line" (the key the page sent), "state", "why"}]:
+    `pending` (asked, or its job waiting: `why` says for what), `running` (Connect making its card now), `waits` (no
+    line can make it: Needs you's reason and words) or `made` (made since the page's render from the line pressed: the
+    page marks that line its card's). [] when there are none; raises when the record can't be read now (left out:
+    the page keeps what it shows)."""
+    from app.connect import ledger as ledger_mod, swap
+    out, running = [], None
+    for r in swap.journey_asks(lang, since_ns):
+        state, why = "pending", ""
+        if r["state"] == swap.MADE:
+            pressed = swap._parse_line_id(r["line_id"])
+            item = pressed[0] if pressed else swap._parse_book_id(r["line_id"])
+            if item is None or r["item_id"] != item:
+                continue                        # made from another line: the next render shows its card
+            state = "made"
+        elif r["state"] == swap.WAITS:
+            from app.services import needs
+            state, why = "waits", ASK_NONE.format(needs._swap_wait_why(r["why"]))
+        elif r["job_reason"] and r["job_state"] in ledger_mod.OPEN:
+            why = ASK_WAITING.format(r["job_reason"])
+        else:
+            if running is None:
+                running = _connect_running()
+            if running and r["job_state"] in ledger_mod.IN_FLIGHT:
+                state, why = "running", ASK_MAKING
+            else:
+                why = ASK_SOON if running else ASK_NEXT_START
+        out.append({"id": r["id"], "word": r["word"], "line": r["line"], "state": state, "why": why})
+    return out
+
+
+def _connect_running():
+    try:
+        from app.connect import status
+        return status.running()
+    except Exception:
+        return False
 
 
 def clip_route(body, app):

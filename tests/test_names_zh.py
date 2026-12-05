@@ -89,6 +89,7 @@ def _save(**logic):
     ("谢谢阿兹克先生。", ["谢谢", "阿兹克", "先生", "。"], "a name cut into single characters before 先生 is one"),
     ("是凡森特先生吗？", ["是", "凡森特", "先生", "吗", "？"], "the copula 是 comes off the run's left"),
     ("谢谢凯茜女士。", ["谢谢", "凯茜", "女士", "。"], "女士 is an address term too"),
+    ("谢谢兹克先生。", ["谢谢", "兹克", "先生", "。"], "a name of two characters; 兹 (rg) never comes off its left"),
     ("我见过凯茜太太。", ["我", "见", "过", "凯茜", "太太", "。"], "the name starts after the run's last grammar character"),
     ("正义小姐来了。", ["正义", "小姐", "来", "了", "。"], "a whole word before one stays the word (per-use names: not built)"),
     ("王先生好。", ["王先生", "好", "。"], "a word jieba's dictionary holds with its address term stays as cut"),
@@ -209,6 +210,7 @@ def test_join_takes_the_longest_part_the_table_holds():
     table = {"阿兹": [1.0, "阿兹", "", "阿兹"], "阿兹克": [1.0, "阿兹克", "", "阿兹克"]}
     assert _join("他叫阿兹克。", table) == ["他", "叫", "阿兹克", "。"]
     assert names._inside("叫阿兹克阿兹", 0, 6, table) == [(1, 4), (4, 6)]
+    assert names._inside("阿兹克莱", 0, 4, {"阿兹克": 0, "克莱": 0}) == [(0, 3)], "parts never overlap"
 
 
 def test_join_two_runs_in_one_sentence_and_a_term():

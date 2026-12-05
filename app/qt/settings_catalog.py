@@ -398,7 +398,8 @@ ROWS = (
     _row("minutes_per_file", "level", "number", ("logic.selection.minutes_per_file",), adv=True, bounds=(1, None)),
     _row("auto_max_words", "level", "number", ("logic.selection.auto_max_words",), adv=True, bounds=(1, None)),
 
-    # Language & Parsing (05 §5.7): the script for Chinese, the rest Japanese only
+    # Language & Parsing (05 §5.7): the script and a show's own names for Chinese, Ignore names and the songs for
+    # both, the rest Japanese only
     _row("zh_script", "parsing", "choice", ("zh_script",), options=("asis", "s", "t"), when=_zh),
     _row("paren_readings", "parsing", "choice", ("logic.paren_readings",), options=("hiragana", "any", "off"),
          when=_ja),
@@ -406,7 +407,8 @@ ROWS = (
     _row("names_recurring", "parsing", "toggle", ("logic.names_recurring",), when=_ja),
     _row("names_kanji", "parsing", "toggle", ("logic.names_kanji",), when=_ja),
     _row("names_work_terms", "parsing", "toggle", ("logic.names_work_terms",), when=_ja),
-    _row("ignore_names", "parsing", "toggle", ("logic.ignore_names",), when=_ja),
+    _row("names_zh_terms", "parsing", "toggle", ("logic.names_zh_terms",), group="names", when=_zh),   # NAMES-ZH-1
+    _row("ignore_names", "parsing", "toggle", ("logic.ignore_names",)),       # both languages since NAMES-ZH-1
     _row("phrases_and_titles", "parsing", "toggle", ("logic.phrases_and_titles",), group="words_phrases", when=_ja),
     _row("pronoun_bases", "parsing", "toggle", ("logic.pronoun_bases",), when=_ja),
     _row("phrase_rows", "parsing", "toggle", ("logic.phrase_rows",), when=_ja),

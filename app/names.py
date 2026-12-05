@@ -114,6 +114,8 @@ _BREAKS = ("補助記号", "空白")
 _NO_START = frozenset(_BREAKS) | _NOT_IN_A_NAME | {"接尾辞"}     # what no name starts with (kanji_name's guards)
 _HIRAGANA = re.compile(r"^[ぁ-ゖー]+$")
 _library = {"tables": None, "at": None, "pinned": False, "stamp": None}
+# Each language's tables apart (§ Chinese below): a process reading both never applies one's to the other's text.
+_libraries = {"ja": _library, "zh": {"tables": None, "at": None, "pinned": False, "stamp": None}}
 
 # A work's own kanji terms.
 _TERM_LAST = frozenset("君様殿氏達等共方内中外上下前後間")   # an honorific, a plural or a position word ends no term
@@ -635,14 +637,34 @@ def _stretches(i, j, taken):
     return out
 
 
-def _terms(runs, taken, table):
+def _terms(runs, taken, table, inside=False):
     """The work's terms in `runs` (kind "w" candidates): each stretch of 2+ pieces the joins in `taken` ((start, end)
-    pairs) leave that `table` holds, as a candidate whose pieces are (the run, start, end)."""
+    pairs) leave that `table` holds, as a candidate whose pieces are (the run, start, end). `inside` (a Chinese table:
+    § Chinese): every part of a stretch the table holds, the longest from the left — a Chinese run holds the words
+    around a name too (是 + 阿 / 兹 / 克)."""
     out = []
     for c in runs:
         for start, end in _stretches(c.i, c.j, taken):
-            if end - start >= 2 and c.spelling[start:end] in table:
+            if inside:
+                for a, b in _inside(c.spelling, start, end, table):
+                    out.append(Candidate(c.i + a, c.i + b, "w", c.spelling[a:b], (c, a, b)))
+            elif end - start >= 2 and c.spelling[start:end] in table:
                 out.append(Candidate(c.i + start, c.i + end, "w", c.spelling[start:end], (c, start, end)))
+    return out
+
+
+def _inside(spelling, start, end, table):
+    """(a, b) of each part of spelling[start:end] that `table` holds, 2..ZH_LONGEST characters, the longest from the
+    left, none overlapping."""
+    out, a = [], start
+    while a < end - 1:
+        for b in range(min(end, a + ZH_LONGEST), a + 1, -1):
+            if spelling[a:b] in table:
+                out.append((a, b))
+                a = b
+                break
+        else:
+            a += 1
     return out
 
 
@@ -668,7 +690,8 @@ def choose(cands, tables, recurring=True, kanji=True, terms=True):
         chosen += _longest_from_left([c for c in cands if c.kind == "j" and c.spelling in tables["j"]],
                                      [(c.i, c.j) for c in chosen])
     if terms and tables.get("w"):
-        chosen += _terms([c for c in cands if c.kind == "w"], [(c.i, c.j) for c in chosen], tables["w"])
+        chosen += _terms([c for c in cands if c.kind == "w"], [(c.i, c.j) for c in chosen], tables["w"],
+                         tables.get("lang") == "zh")
     return sorted(chosen, key=lambda c: (c.i, c.j))
 
 
@@ -758,7 +781,7 @@ class Record:
     def __init__(self):
         self.spans, self.ks, self.k1, self.p = [], {}, Counter(), Counter()
         self.jc, self.jb, self.q, self.auto = Counter(), {}, Counter(), False
-        self.n = Counter()
+        self.n, self.c = Counter(), Counter()
         self.clues = None           # the file's own name clues (file_clues), kept with its record ("w")
 
     def read_line(self, words):
@@ -808,6 +831,8 @@ class Record:
                 "n": self.n, "q": self.q}
         if self.auto:
             data["a"] = 1
+        if self.c:
+            data["c"] = self.c          # Chinese: the names the address cue joined (§ Chinese)
         if self.clues:
             data["w"] = self.clues      # the file's own name clues: a file read back from its sentences reads with them
         return data
@@ -1103,25 +1128,26 @@ def apply_spans(sentences, spans, tables, recurring=True, kanji=True, terms=True
     return sentences
 
 
-def library_tables():
-    """The library's tables this process applies: those the last index stored in the Japanese token store (looked
-    for again every REFRESH seconds, so a window open across a Generate picks up the new ones), or those a caller set
-    (`use_library_tables`). None before the first index. The look is two stats (`_store_stamp`): the store is read
-    again only when its files moved since the tables were read from it (ONE-READ 3: a connection and a parse every
-    30 s a process, the tables unchanged almost always)."""
-    if not _library["pinned"]:
+def library_tables(language="ja"):
+    """The library's tables this process applies to `language`'s text: those the last index stored in that language's
+    token store (looked for again every REFRESH seconds, so a window open across a Generate picks up the new ones), or
+    those a caller set (`use_library_tables`). None before the first index. The look is two stats (`_store_stamp`):
+    the store is read again only when its files moved since the tables were read from it (ONE-READ 3: a connection and
+    a parse every 30 s a process, the tables unchanged almost always)."""
+    library = _libraries[language]
+    if not library["pinned"]:
         now = time.monotonic()
-        if _library["at"] is None or now - _library["at"] > REFRESH:
-            _library["at"] = now
+        if library["at"] is None or now - library["at"] > REFRESH:
+            library["at"] = now
             try:
                 from app import token_index
-                stamp = _store_stamp(token_index.store_path_for("ja"))
-                if stamp is None or stamp != _library["stamp"]:     # (taken before the read: a write between the
-                    tables = token_index.read_names_tables("ja")        # two is read again next time; so is a
-                    _library.update(tables=tables, stamp=stamp if tables is not None else None)   # failed read)
+                stamp = _store_stamp(token_index.store_path_for(language))
+                if stamp is None or stamp != library["stamp"]:      # (taken before the read: a write between the
+                    tables = token_index.read_names_tables(language)    # two is read again next time; so is a
+                    library.update(tables=tables, stamp=stamp if tables is not None else None)   # failed read)
             except Exception:
-                _library.update(tables=None, stamp=None)
-    return _library["tables"]
+                library.update(tables=None, stamp=None)
+    return library["tables"]
 
 
 def _store_stamp(path):
@@ -1139,22 +1165,25 @@ def _store_stamp(path):
     return tuple(out) if out[0] is not None or out[1] is not None else None
 
 
-def use_library_tables(tables, pin=False):
-    """Apply `tables` in this process from now on — the ones an index just computed; `pin`: never read the store for
-    newer ones (a measurement that must not move). Not the store's read: the next look reads the store."""
-    _library.update(tables=tables, at=time.monotonic(), pinned=pin, stamp=None)
+def use_library_tables(tables, pin=False, language="ja"):
+    """Apply `tables` to `language`'s text in this process from now on — the ones an index just computed; `pin`: never
+    read the store for newer ones (a measurement that must not move). Not the store's read: the next look reads the
+    store."""
+    _libraries[language].update(tables=tables, at=time.monotonic(), pinned=pin, stamp=None)
 
 
 def let_go_library_tables():
     """A pin let go (`use_library_tables(…, pin=True)`: a run's own tables, ONE-READ 5): the tables stay the ones
     applied, and the store is looked at again after REFRESH, as for tables set unpinned. Nothing when none is pinned."""
-    if _library["pinned"]:
-        use_library_tables(_library["tables"])
+    for language, library in _libraries.items():
+        if library["pinned"]:
+            use_library_tables(library["tables"], language=language)
 
 
 def forget_library_tables():
-    """Back to reading the tables from the token store on next use."""
-    _library.update(tables=None, at=None, pinned=False, stamp=None)
+    """Back to reading the tables from the token stores on next use."""
+    for library in _libraries.values():
+        library.update(tables=None, at=None, pinned=False, stamp=None)
 
 
 # --- A show's own name clues ---------------------------------------------------------------------------------------- #
@@ -1367,3 +1396,197 @@ class WorkNames:
         base = _joined(run, spelled, "名詞", (key, reading))
         return WorkName(base.surface, base.feature._replace(pos2=_PROPER, pos3="人名", pos4="名"), base.parts,
                         base.white_space)
+
+
+# --- Chinese: a show's own names and terms (NAMES-ZH-1) ----------------------------------------------------------- #
+# (Sonic, 2026-12-04: "2 yes, on".) jieba's dictionary cuts a name it lacks into single characters that count as words
+# (阿兹克 is 阿 / 兹 / 克 'gram'; 莫雷蒂 holds 雷 'thunder'), and a show's own terms too (魔药 is 魔 / 药). The Chinese twin
+# of the work's own terms above (logic.names_zh_terms, on): a run of single characters the library keeps using together
+# is ONE word in its files — its uses at least STICKY of the lone uses of its least-used character, FLOOR uses, KEEP to
+# stay — when no dictionary spells it (jieba's, CC-CEDICT). Unlike a Japanese run, a Chinese one holds the words around
+# a name (是 + 阿 / 兹 / 克), so every part of a run, 2..ZH_LONGEST characters, is weighed, and the longest the table
+# holds is joined from the left (`_inside`). A run is cut one character at a time by jieba's dictionary and never holds
+# a number, a sound or a pronoun / preposition / conjunction / particle character (`analyzer._zh_run_piece`).
+# The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w"; "c": each name the
+# address cue joined, analyzer._address_names, counted as a run — a name met only before 先生 joins without it too;
+# "q": each of their characters' uses) as it indexes it, computes the table after indexing (`zh_tables`), applies it
+# as its cache is read (`apply_spans`), and live text joins through `join_zh` (analyzer.ChineseTokenizer). Shared data
+# never sees it.
+# Ignore names (logic.ignore_names, off by default) reads Chinese too: `zh_name_words`.
+ZH_LONGEST = 6          # characters: the longest part of a run weighed as a name or a term
+
+
+def zh_tables(records, previous=None):
+    """The Chinese library's table from every file's `Record` data: {"w": {spelling: [stickiness, spelling, "",
+    spelling]}, "lang": "zh", "stamp": …} — each part of a recorded run, 2..ZH_LONGEST characters, joins at STICKY with
+    FLOOR uses, or stays while KEEP when `previous` holds it; a part nearly always used inside a longer one that joins
+    (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds. A name
+    the address cue joined ("c") counts as its run, and one that joins is listed a person's ("p": `zh_name_words`). A
+    record of auto-generated captions ("a") counts toward nothing.
+    One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST)."""
+    uses, lone, cued = Counter(), Counter(), set()
+    for data in records:
+        if data.get("a"):
+            continue
+        for c, n in data.get("q", {}).items():
+            lone[c] += n
+        for span in data.get("s", ()):
+            if span[5] != "w":
+                continue
+            spelling = span[6]
+            size = len(spelling)
+            for a in range(size - 1):
+                for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
+                    uses[spelling[a:b]] += 1
+        for spelling, n in data.get("c", {}).items():       # a name the address cue joined: its run, n times
+            cued.add(spelling)
+            size = len(spelling)
+            for a in range(size - 1):
+                for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
+                    uses[spelling[a:b]] += n
+    before = (previous or {}).get("w", {})
+    passed = {}
+    for spelling, n in uses.items():
+        if n < FLOOR and spelling not in before:
+            continue
+        least = min(lone[c] for c in spelling)
+        if least <= 0:
+            continue
+        stick = min(1.0, n / least)
+        if (stick >= STICKY and n >= FLOOR) or (spelling in before and stick >= KEEP):
+            passed[spelling] = stick
+    if passed:
+        holders = {}                                # a part -> the longer passed spellings holding it
+        for longer in passed:
+            for a in range(len(longer) - 1):
+                for b in range(a + 2, len(longer) + 1):
+                    if b - a < len(longer):
+                        holders.setdefault(longer[a:b], []).append(longer)
+        passed = {spelling: stick for spelling, stick in passed.items()
+                  if not any(uses[longer] >= STICKY * uses[spelling] for longer in holders.get(spelling, ()))}
+    if passed:
+        from app import zh_script
+        import jieba
+        jieba.initialize()          # its dictionary (FREQ) is empty until loaded: a reconcile may tokenize nothing
+        freq = jieba.dt.FREQ
+        simple = {spelling: zh_script.to_simplified(spelling) for spelling in passed}
+        listed = cedict_kinds(simple.values())
+        passed = {} if listed is None else {      # CC-CEDICT unreadable: no spelling can be shown to be no word
+            spelling: stick for spelling, stick in passed.items()
+            if not freq.get(simple[spelling]) and simple[spelling] not in listed}
+    tables = {"w": {spelling: [round(stick, 3), spelling, "", spelling] for spelling, stick in sorted(passed.items())},
+              "lang": "zh"}
+    people = sorted(cued.intersection(passed))
+    if people:
+        tables["p"] = people        # the ones the address cue joined: people's names, which Ignore names may hide
+    tables["stamp"] = stamp_of(tables)
+    return tables
+
+
+def join_zh(pieces, words, table, starts=None):
+    """`pieces` (analyzer.chinese_cut's, in Simplified) with each part of a run of single characters that `table` (the
+    Chinese library's "w") holds made one piece, the longest from the left — `words`, the text the pieces spell as the
+    tokenizer keys it (its script), is what the table is keyed by. `starts`, a pattern of the table's spellings' first
+    two characters: a line holding none is passed over."""
+    from app.analyzer import _zh_run_piece
+    if starts is not None and starts.search(words) is None:
+        return pieces
+    out, run, pos, at = [], [], 0, 0
+
+    def close():
+        if len(run) >= 2:
+            spelling = words[at:at + len(run)]
+            last = 0
+            for a, b in _inside(spelling, 0, len(spelling), table):
+                out.extend(run[last:a])
+                out.append("".join(run[a:b]))
+                last = b
+            out.extend(run[last:])
+        else:
+            out.extend(run)
+        run.clear()
+
+    for piece in pieces:
+        if _zh_run_piece(piece):
+            if not run:
+                at = pos
+            run.append(piece)
+        else:
+            if run:
+                close()
+            out.append(piece)
+        pos += len(piece)
+    if run:
+        close()
+    return out
+
+
+def zh_starts(tables):
+    """The Chinese table's first-two-characters pattern (`_term_starts_of`), or None without a table."""
+    return _term_starts_of(tables)[0] if tables and tables.get("w") else None
+
+
+def zh_name_words(lemmas, tables=None):
+    """Ignore names for Chinese (§ Ignore names; NAMES-ZH-1, Sonic 2026-12-04 "1 yes"): of the store's words
+    (`lemmas`), the ones that are people's names, sorted — a word of 2+ characters that jieba's dictionary tags as a
+    person (nr, nrfg, nrt) or doesn't hold at all (a name its model guessed: 李明, 班森; one the address term showed:
+    阿兹克), that CC-CEDICT lists as no common word (谢谢 and 小姐 are tagged nr, and are words), that holds no common word
+    of 2+ characters (a phrase), and that ends in no grammar character (`analyzer._zh_grammar_char`: a
+    name may end in 克 or 特, which jieba tags a numeral and an adverb). Never a part the library's table joins
+    (`tables`: as often a term as a person — 魔药) unless the address cue joined it ("p": 阿兹克先生), nor a common word a
+    show uses as a name (愚者): ignoring a lemma hides it everywhere. One pass over the words with set lookups; CC-CEDICT is asked only of the person-tagged and unknown
+    ones."""
+    from app import analyzer, zh_script
+    import jieba
+    jieba.initialize()
+    freq, tags = jieba.dt.FREQ, analyzer._zh_tags()
+    joined = set(((tables or {}).get("w") or {})).difference((tables or {}).get("p") or ())
+    persons = {}
+    for lemma in lemmas:
+        if len(lemma) < 2 or lemma in joined or not analyzer.chinese_word(lemma):
+            continue
+        simple = zh_script.to_simplified(lemma)
+        if analyzer._zh_grammar_char(simple[-1]):
+            continue
+        if not freq.get(simple) or str(tags.get(simple) or "") in ("nr", "nrfg", "nrt"):
+            persons[lemma] = simple
+    if not persons:
+        return []
+    asked = set()
+    for simple in persons.values():
+        asked.update(simple[a:b] for a in range(len(simple) - 1) for b in range(a + 2, len(simple) + 1))
+    kinds = cedict_kinds(asked)
+    if kinds is None:               # CC-CEDICT unreadable: no word can be shown to be no common word
+        return []
+    common = {spelling for spelling, (word, _proper) in kinds.items() if word}
+    return sorted(lemma for lemma, simple in persons.items()
+                  if not any(simple[a:b] in common for a in range(len(simple) - 1)
+                             for b in range(a + 2, len(simple) + 1)))
+
+
+def cedict_kinds(spellings):
+    """{spelling (Simplified): (a common word, a proper noun)} of each of `spellings` CC-CEDICT lists — read from the
+    shipped meanings table (app/gloss_zh_data.py, all 125k entries with their pinyin: a proper noun's is capitalised),
+    only the blocks that may hold them. None when the table can't be read: the callers then join and ignore
+    nothing, never treating every spelling as no word."""
+    wanted = {spelling.encode("utf-8") for spelling in spellings}
+    if not wanted:
+        return {}
+    out = {}
+    try:
+        from app import gloss_zh_data
+        from app.journey_render import _gloss_lines
+        for line in _gloss_lines(gloss_zh_data, wanted):
+            fields = line.split(b"\t", 3)
+            if len(fields) < 3 or fields[0] not in wanted:
+                continue
+            key = fields[0].decode("utf-8")
+            word, proper = out.get(key, (False, False))
+            if fields[2][:1].isupper():
+                proper = True
+            else:
+                word = True
+            out[key] = (word, proper)
+    except Exception:
+        return None
+    return out

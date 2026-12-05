@@ -81,7 +81,7 @@ def test_each_known_words_miss_reads_settings_once_parses_the_tables_once_and_co
     # read of its own.
     resources = ja_resources_dir if language == "ja" else zh_resources_dir
     monkeypatch.setattr(analyzer, "SANITIZE_JA", language == "ja")
-    keys = 1 if language == "ja" else 0
+    keys = 1           # the names' stamp in the key: Chinese too since NAMES-ZH-1
     reads = 0
     known_file(language, resources)
     settings = settings_manager.load_settings()         # as Connect loads them, before its read

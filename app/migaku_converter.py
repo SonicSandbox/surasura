@@ -2,6 +2,7 @@ import glob
 import os
 import sqlite3
 import json
+from collections import namedtuple
 from datetime import datetime
 import sys
 
@@ -16,6 +17,20 @@ from app.path_utils import get_user_file, get_user_files_path, backup_to_trash
 CONSOLE_CODE = "await coreApi.Database_downloadAsFile({})"
 # "Find it for me" looks at this many of the newest .db files in Downloads.
 DOWNLOADS_LOOK = 3
+
+
+# How an export splits, as its confirmation states it (MIGAKU-KNOWN; Sonic, 2026-12-04: Known only): the words Migaku
+# calls Known (the only ones read as known), the words it is still learning or holds a card for (not known: a Migaku card
+# is Migaku's learning, unlike the app's own Anki cards), and the rows Migaku deleted (skipped).
+Split = namedtuple("Split", "known learning deleted")
+
+
+def _set(value):
+    """A Migaku 0/1 column's value is 1 (an INTEGER in Migaku's export; text in an older or hand-made one)."""
+    try:
+        return int(value) == 1
+    except (TypeError, ValueError):
+        return False
 
 
 class NotMigaku(Exception):
@@ -51,8 +66,15 @@ def find_export(folder=None, look=DOWNLOADS_LOOK):
 
 
 def read_words(db_path, language=None):
-    """The WordList's rows (only `language`'s when given) as KnownWord.json entries. Raises NotMigaku when the
-    file has no WordList table, sqlite3.Error when it can't be read. The connection is always closed."""
+    """The WordList's rows (only `language`'s when given) as KnownWord.json entries (`read_export`'s words)."""
+    return read_export(db_path, language)[0]
+
+
+def read_export(db_path, language=None):
+    """The WordList's rows (only `language`'s when given) as KnownWord.json entries, and their Split -> (words, Split).
+    A row Migaku deleted (`del` 1) is skipped; a row that isn't Known is written with `hasCard` 0, so a Migaku card
+    alone never reads known (every reader's rule is "KNOWN or hasCard", kept for Anki-made entries). Raises NotMigaku
+    when the file has no WordList table, sqlite3.Error when it can't be read. The connection is always closed."""
     conn = sqlite3.connect(db_path)
     try:
         conn.row_factory = sqlite3.Row
@@ -70,10 +92,14 @@ def read_words(db_path, language=None):
         rows = cursor.fetchall()
 
         words = []
+        known = learning = deleted = 0
         for row in rows:
             # Tolerate schema drift between Migaku export versions: a plain dict lets a missing
             # column default to None instead of raising IndexError on row['<missing>'].
             rowd = {k: row[k] for k in row.keys()}
+            if _set(rowd.get('del')):
+                deleted += 1                              # Migaku's own deletion: not a word of the list
+                continue
             # Map Migaku internal status to simple KNOWN/UNKNOWN/IGNORED/LEARNING
             status = rowd.get('knownStatus')
             final_status = "UNKNOWN"
@@ -84,6 +110,11 @@ def read_words(db_path, language=None):
                 final_status = "LEARNING"
             elif status == "IGNORED":
                 final_status = "IGNORED"
+            has_card = rowd.get('hasCard')
+            known += final_status == "KNOWN"
+            if final_status != "KNOWN":
+                learning += final_status == "LEARNING" or _set(has_card)
+                has_card = 0                              # Known only: a card still learning is not a known word
 
             words.append({
                 'dictForm': rowd.get('dictForm'),
@@ -91,13 +122,13 @@ def read_words(db_path, language=None):
                 'partOfSpeech': rowd.get('partOfSpeech'),
                 'language': rowd.get('language'),
                 'knownStatus': final_status,
-                'hasCard': rowd.get('hasCard'),
+                'hasCard': has_card,
                 'tracked': rowd.get('tracked'),
                 'created': rowd.get('created'),
                 'mod': rowd.get('mod'),
                 'isModern': rowd.get('isModern')
             })
-        return words
+        return words, Split(known, learning, deleted)
     finally:
         conn.close()
 
@@ -118,7 +149,7 @@ def convert_db_to_json(db_path, output_json=None, language=None, expect=None):
         if language:
             print(f"Filtering words for language: {language}")
         try:
-            words = read_words(db_path, language)
+            words, split = read_export(db_path, language)
         except NotMigaku as e:
             print(f"Error: {e}")
             return False
@@ -132,6 +163,7 @@ def convert_db_to_json(db_path, output_json=None, language=None, expect=None):
             'unknownWords': sum(1 for w in words if w['knownStatus'] == "UNKNOWN"),
             'ignoredWords': sum(1 for w in words if w['knownStatus'] == "IGNORED"),
             'learningWords': sum(1 for w in words if w['knownStatus'] == "LEARNING"),
+            'deletedWords': split.deleted,
             'languages': sorted(list(set(w['language'] for w in words)))
         }
 
@@ -141,6 +173,7 @@ def convert_db_to_json(db_path, output_json=None, language=None, expect=None):
         print(f"  Learning Words: {stats['learningWords']}")
         print(f"  Unknown Words: {stats['unknownWords']}")
         print(f"  Ignored Words: {stats['ignoredWords']}")
+        print(f"  Deleted in Migaku (skipped): {stats['deletedWords']}")
 
         languages_list = stats.get('languages', [])
         languages_str = ", ".join([str(l) for l in languages_list])

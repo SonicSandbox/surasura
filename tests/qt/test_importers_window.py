@@ -231,6 +231,32 @@ def test_a_migaku_file_is_read_first_then_one_confirmation_with_both_numbers_can
     assert w.status.text() == strings.MIGAKU_DONE
 
 
+def test_migakus_question_shows_the_split_and_counts_its_known_words_only(main, runs):
+    """MIGAKU-KNOWN (Sonic, 2026-12-04): a Migaku card still learning never counts known. The question says how the
+    export splits (Known · still learning or on a card · deleted) and that importing again corrects an earlier
+    import's list; the Chinese sample: 16 Known, 15 learning or carded, 2 deleted."""
+    main.services.settings.set({"target_language": "zh"})
+    w = importers.open_migaku(main)
+    assert wait_until(lambda: w.language == "zh")
+    w.read(os.path.join(RES, "zh", "MigakuDb.db"))
+    assert wait_until(lambda: _card(w) is not None)
+    body = _card(w).body.text()
+    assert "In Migaku: 16 known · 15 still learning or on a card (not counted) · 2 deleted (skipped)." in body
+    assert strings.MIGAKU_KNOWN_ONLY in body
+    assert "Known words: 0 → 16." in body
+
+
+def test_migakus_question_leaves_out_the_split_lines_it_has_nothing_for(main, runs):
+    """The real Japanese export has no deleted rows: no "0 deleted" line (IK-44's rule for every count line)."""
+    _known(CURRENT)
+    w = importers.open_migaku(main)
+    w.read(MIGAKU)
+    assert wait_until(lambda: _card(w) is not None)
+    body = _card(w).body.text()
+    assert "In Migaku: 10,098 known · 235 still learning or on a card (not counted)." in body
+    assert "deleted" not in body
+
+
 def test_a_replace_with_no_dismissed_words_says_no_ignored_line(main, runs):
     """IK-44: the "N words you ignored come back" line only when there are some — never "0 … come back"."""
     _known([w for w in CURRENT if w["knownStatus"] != "IGNORED"])

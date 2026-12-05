@@ -30,7 +30,7 @@ library store, on a plain thread of its own — never the window's thread.
   (`pause_gc` / `resume_gc`: a count — off at the first pause, on again at the last — so a look and a load that cross
   never turn it on under each other).
 - **The numbers** (*% known*, *N new*) come from a provider (the plan engine from W3.1; the seed's plan here):
-  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new)}); a new version rebuilds the rows holding the
+  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new, ks)}); a new version rebuilds rows holding the
   items it changed when the provider says which (`numbers.changed(since)`, W3.1a's `moves.Numbers`: a drop moves *N new*
   on a few rows), else every row. *Mining now* comes from Connect's status (`mining()` → item ids; none until Connect's
   record exists, 04 §4.4 gap 9).

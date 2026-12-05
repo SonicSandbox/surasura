@@ -8,7 +8,11 @@ any other start is asked about first, never run unasked (the gate's, with `pendi
 
 **The move** (`run`): refused, nothing moved, while an update is staged, another move runs (PROFILE_MOVE), another
 install shares this data name's places (`installs.json`, P14), or another Surasura program is alive (its running mark,
-waited for up to `wait` s first: Connect, the command line, Piyo's server, another sign-in's window — P5, P13). Then it
+waited for up to `wait` s first: Connect, the command line, Piyo's server, another sign-in's window — P5, P13).
+**Connect is stopped first** (START-OVER, 3.0.24; the press is the learner's yes): while the mover holds PROFILE_MOVE and
+waits with this journal there, a running Connect stops at its next step boundary (`stopping_connect`, read by
+`runner._stop`), and its mark ("connect") is waited for up to CONNECT_WAIT; one that doesn't stop in time is refused
+in words that say so (REFUSED_CONNECT), the request kept for *Try again*. Then it
 takes PROFILE_MOVE, `connect` and each store's maintenance lock and holds them to the end. Every entry
 `path_utils.profile_parts()` marks MOVES is renamed into a `Backups/start-over-<stamp>/` folder inside its own place
 (P1): never copied, never deleted (P2). The record (`start-over.json`, in the library folder's backup) and the journal
@@ -45,7 +49,9 @@ ASKED, MOVING, DONE, UNDONE = "asked", "moving", "done", "undone"
 KIND_START_OVER, KIND_PUT_BACK_OVER = "start-over", "put-back-over"     # a record's kind
 STARTED, PUT_BACK_DONE = "started", "put-back"                  # a record's statuses (with DONE, UNDONE)
 SORTED_AGAIN, STARTED_OVER, PUT_BACK_OVER = "sorted-again", "started-over", "put-back-over"   # the sheet's kinds
-WAIT = 30.0             # s: the gate waits this long for another Surasura program (Connect…) to end (P5)
+WAIT = 30.0             # s: the gate waits this long for another Surasura program to end (P5)
+CONNECT_WAIT = 120.0    # s: and this long for Connect, which stops by itself at its next step (START-OVER, PROVISIONAL)
+CONNECT = "connect"     # Connect's running mark (`surasura-cli connect`'s; every other call's is "cli")
 NETWORK_OPT_OUTS = ("telemetry_enabled", "update_check_enabled", "auto_update_enabled")   # carried when off (P7, F1)
 LANGUAGES = ("ja", "zh")
 
@@ -53,6 +59,7 @@ LANGUAGES = ("ja", "zh")
 REFUSED_UPDATE = "An update is being installed: try again once it has finished. Nothing was changed."
 REFUSED_BUSY = "Another Start over or Put back is running. Nothing was changed."
 REFUSED_RUNNING = "{who} is still running: close it, then try again. Nothing was changed."
+REFUSED_CONNECT = "Card making didn't stop in time: try again in a moment. Nothing was changed."    # PROVISIONAL
 REFUSED_INSTALL = ("Another Surasura on this PC keeps its files in the same place ({path}): Start over would take its "
                    "files too. Nothing was changed.")
 REFUSED_HELD = "Start over didn't run: {what} had a file open. Nothing was changed."
@@ -295,18 +302,37 @@ def other_install():
 
 
 def _wait_others(wait, on_wait, cancel):
-    """Every other Surasura program's running mark, waited for up to `wait` s -> [] once none is held, else the
-    holders still there."""
-    deadline = time.monotonic() + max(0.0, float(wait))
-    told = False
+    """Every other Surasura program's running mark, waited for up to `wait` s (up to CONNECT_WAIT while Connect's is
+    one of them: it is stopping, `stopping_connect`) -> [] once none is held, else the holders still there.
+    `on_wait(holders)` once, and again whenever the kinds waited for change (Connect gone, a window left)."""
+    began = time.monotonic()
+    told = None
     while True:
         others = locks.running_others()
-        if not others or time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
+        limit = float(wait)
+        if any(o.get("kind") == CONNECT for o in others):
+            limit = max(limit, float(CONNECT_WAIT))
+        if not others or time.monotonic() - began >= limit or (cancel is not None and cancel.is_set()):
             return others
-        if not told and on_wait is not None:
-            told = True
+        kinds = [o.get("kind") for o in others]
+        if kinds != told and on_wait is not None:
+            told = kinds
             on_wait(others)
         time.sleep(locks.POLL)
+
+
+def stopping_connect():
+    """START-OVER (3.0.24): is a Start over or Put back waiting for the other programs to end — this install's journal
+    there and PROFILE_MOVE held by another program (the mover's wait)? Connect stops at its next step boundary for it
+    (`runner._stop`, `_cut_now`, its pause's look). Never the journal alone (*Not now* keeps it `asked` for the next
+    start) nor the lock alone (*Move my library* writes no journal). The journal is looked at first (one stat), the
+    lock only while one is there. A look that fails says no. Never raises."""
+    try:
+        if not os.path.exists(journal_path()):
+            return False
+        return bool(locks.in_use(locks.PROFILE_MOVE))
+    except Exception:
+        return False
 
 
 def _store_locks(token):
@@ -378,8 +404,11 @@ def _run(journal, wait, on_wait, cancel, step, rename):
             raise MoveRefused("install", REFUSED_INSTALL.format(path=other))
         others = _wait_others(wait, on_wait, cancel)
         if others:
-            who = WHO.get(others[0].get("kind"), "Another Surasura program")
-            raise MoveRefused("running", REFUSED_RUNNING.format(who=who), holder=others[0])
+            first = next((o for o in others if o.get("kind") != CONNECT), others[0])     # one to close, if any
+            if first.get("kind") == CONNECT:
+                raise MoveRefused("running", REFUSED_CONNECT, holder=first)
+            who = WHO.get(first.get("kind"), "Another Surasura program")
+            raise MoveRefused("running", REFUSED_RUNNING.format(who=who), holder=first)
         try:
             held.append(locks.take("connect", "Setting your old Surasura aside", owner=token))
         except locks.Busy as e:

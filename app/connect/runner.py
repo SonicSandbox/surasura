@@ -273,6 +273,12 @@ REPLACED = "Surasura was updated: the new version makes the cards from here."
 # next start (the window's start kicks Connect). One started with no window open (hato's hand-over) never saw one: it
 # does the work it can do now, then ends (3.0.3's lean)
 WINDOW_CLOSED = "Surasura was closed: this goes on from here when you open it again."
+# START-OVER (3.0.24; the 3.0.23 cut's 323f: Start over refused while a Connect waited beside its gate's window, and
+# *Try again* never ran): a Start over or Put back waiting for the other programs (`profile_reset.stopping_connect`)
+# stops the run at its next step boundary — in its pause within UPDATE_LOOK_S — and cuts a job under way as a pause
+# cuts it (its cards so far kept, never your Stop). A Start over that runs sets the ledger aside; one that doesn't
+# (*Not now*, refused) leaves the job to go on from its step at the next start. Words PROVISIONAL
+STOPPED_FOR_START_OVER = "Stopped for Start over: if it doesn't run, this goes on from here at the next start."
 WINDOW_LOOK_S = 2               # while a program runs, the window is looked for at most this often (a few file reads)
 MINER_ABSENT = "Anki Miner isn't installed"
 # ASK-SONIC P2.4-8 ⭐ (a): with your list in another language, Connect waits rather than replace it with its own
@@ -400,7 +406,8 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     summary["stopped"] = stop
                     return summary
                 if not _pause(LOOK_EVERY_S, sleep, cancel,     # (a window gone is `_stop`'s, at the next try)
-                              lambda: steps.update_staged() or _replaced(steps) or not _mining_in_use()):
+                              lambda: steps.update_staged() or _start_over(steps) or _replaced(steps)
+                              or not _mining_in_use()):
                     summary["stopped"] = "cancelled"
                     break
                 continue
@@ -462,8 +469,9 @@ def run(loaded, languages, steps=None, ledger=None, sleep=None, cancel=None, loo
                     summary["inbox_unread"] = True      # `connect_verbs._loop`: no start again for its pending inbox
                 log.info("Connect: what is left waits and no Surasura window is open: it stops until the next start")
                 break
-            if not _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _plugged_in(steps, battery)
-                          or _woken(steps, ledger, parked) or _replaced(steps) or not _window_open(steps)):
+            if not _pause(LOOK_EVERY_S, sleep, cancel, lambda: steps.update_staged() or _start_over(steps)
+                          or _plugged_in(steps, battery) or _woken(steps, ledger, parked) or _replaced(steps)
+                          or not _window_open(steps)):
                 summary["stopped"] = "cancelled"
                 break
         return summary
@@ -543,10 +551,12 @@ def _said(steps, lang, out):
 
 
 def _stop(steps):
-    """Why the run stops at this step boundary, or None: an update staged (E26), Connect switched off (S16, D29: read
-    again at every look and before each job, adversary P2.4-A #3)."""
+    """Why the run stops at this step boundary, or None: an update staged (E26), a Start over waiting (START-OVER),
+    Connect switched off (S16, D29: read again at every look and before each job, adversary P2.4-A #3)."""
     if steps.update_staged():
         return STOPPED_FOR_UPDATE
+    if _start_over(steps):
+        return STOPPED_FOR_START_OVER
     if not steps.enabled():
         return SWITCHED_OFF
     paused = getattr(steps, "paused", None)
@@ -557,6 +567,19 @@ def _stop(steps):
     if _window_gone(steps):
         return WINDOW_CLOSED
     return None
+
+
+def _start_over(steps):
+    """START-OVER: is a Start over or Put back waiting for Connect to end (`Steps.start_over`)? A stand-in without the
+    look, or a look that fails, says no (logged): the run goes on."""
+    start_over = getattr(steps, "start_over", None)
+    if start_over is None:
+        return False
+    try:
+        return bool(start_over())
+    except Exception:
+        log.warning("Connect couldn't look for a Start over; it goes on", exc_info=True)
+        return False
 
 
 def _replaced(steps):
@@ -1460,7 +1483,8 @@ def _stopped(steps, ledger, lang, job, step, record):
         _cut_by_pause(steps, None)
         made = _keep_made(steps, ledger, lang, job, record)
         log.info("Connect: job %s %s before %s (%d words made so far)", job["id"],
-                 "paused" if why == PAUSED else "cut as the window closed", step or "its pick", len(made))
+                 {PAUSED: "paused", STOPPED_FOR_START_OVER: "cut for Start over"}.get(why, "cut as the window closed"),
+                 step or "its pick", len(made))
         raise Wait(why, look=False, resume=step)
     made = _keep_made(steps, ledger, lang, job, record)
     now = ledger.job_by_id(job["id"]) or {}
@@ -2880,9 +2904,12 @@ def _cut_by_pause(steps, jid, why=PAUSED):
 
 def _cut_now(steps):
     """Is the job under way cut now, not by your Stop -> its wait: PAUSED (Anki Miner's circle paused at the bar,
-    Mado-PZ), WINDOW_CLOSED (the window Connect worked beside closed, Haya-CL 3.0.17) — or None."""
+    Mado-PZ), STOPPED_FOR_START_OVER (a Start over waits for Connect, START-OVER), WINDOW_CLOSED (the window Connect
+    worked beside closed, Haya-CL 3.0.17) — or None."""
     if _paused_now(steps):
         return PAUSED
+    if _start_over(steps):
+        return STOPPED_FOR_START_OVER
     if _window_gone(steps):
         return WINDOW_CLOSED
     return None
@@ -3357,6 +3384,12 @@ class Steps:
         of kind "window"; a mark whose record can't be read yet, a window just starting, counts as one)?"""
         from app import locks
         return any(_a_window(r.get("kind")) for r in locks.running_others())
+
+    def start_over(self):
+        """START-OVER: is a Start over or Put back waiting for this Connect to end (`profile_reset.stopping_connect`:
+        its journal there, its mover holding the profile-move lock)? One stat while there is none."""
+        from app import profile_reset
+        return profile_reset.stopping_connect()
 
     def replaced(self):
         """Haya-CL: does the program folder hold another build than this running program (`build_info.stamp_skew`:

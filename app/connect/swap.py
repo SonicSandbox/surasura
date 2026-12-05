@@ -361,7 +361,7 @@ def word_state(language, word, reading=None):
 # The one maker
 # --------------------------------------------------------------------------- #
 def make_card(language, word, reading=None, old_note=None, old_card=None, line_id=None, by=BY_SWAP, ref=None,
-              ledger=None, wake=True, state_of=None, line=None, page_line=None):
+              ledger=None, wake=True, state_of=None, line=None, page_line=None, open_ask=False):
     """**A new card for this word from another line** — the one function the swap queue (`look`) and Kyou-DW's *Bad
     card* call. `old_note` / `old_card`: the card it replaces (its line is never used; a deleted one's line too, from
     Connect's record); `line_id`: the line the learner picked (`line_id()`'s form), else Swap picks; `ref`: the swap
@@ -371,7 +371,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
     False). `state_of`: `states`' tester.
     `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both).
     `page_line`: the line's key as the journey page sent it (JOURNEY-PENDING: `journey_asks` hands it back, so the
-    page finds the line it marked pending even where the door turned its key into a time or a book's id)."""
+    page finds the line it marked pending even where the door turned its key into a time or a book's id).
+    `open_ask` (the journey's presses): the word's ask still open, looked for in the write's own transaction, is the
+    answer (`new` False) and nothing is recorded: two presses at once (a double click, two tabs) end on one ask."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -390,6 +392,11 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
                        by)
         now = _now()
         with ledger.transaction():
+            if open_ask:
+                open_ = _rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
+                              (language, str(word), str(word), ASKED, QUEUED, WAITS))    # (`_asked`'s look: renamed too)
+                if open_:
+                    return {"id": open_[-1]["id"], "state": open_[-1]["state"], "why": None, "new": False}
             cur = ledger.conn.execute(
                 "INSERT INTO swaps (language, word, reading, old_note, old_card, line_id, ref, by, state, why, at, "
                 "updated_at, line, page_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

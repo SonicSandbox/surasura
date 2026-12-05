@@ -359,10 +359,10 @@ function kindIcon(kind, gem) {
 const LEARNED_AT = 97, HEADS_UP_BELOW = 93;
 /* COMPREHENSION-1: *Known sentences* (EPS[i][13]: [its %, its sentences one word away]) shows instead of the words' % while
    Settings' known_score says so (the head at the render, the door's state answer after it); its bands are view_rows'
-   SENTENCE_BANDS (80 / 60) */
+   SENTENCE_BANDS (80 / 60); pcClass(p, true) bands a words' figure in either mode (the growth line stays words) */
 const SENTENCE_BANDS = [80, 60];
 let SCORE = HEAD.settings && HEAD.settings.known_score === "sentences" ? "sentences" : "words";
-const pcClass = (p) => { if (p == null) return ""; const r = Math.round(p), [ok, warn] = SCORE === "sentences" ? SENTENCE_BANDS : [LEARNED_AT, HEADS_UP_BELOW]; return r < warn ? "warn" : r >= ok ? "ok" : ""; };
+const pcClass = (p, words) => { if (p == null) return ""; const r = Math.round(p), [ok, warn] = SCORE === "sentences" && !words ? SENTENCE_BANDS : [LEARNED_AT, HEADS_UP_BELOW]; return r < warn ? "warn" : r >= ok ? "ok" : ""; };
 const fmtPct = (p) => p == null ? "" : `${Math.round(p)}%`;
 const epPct = (i) => SCORE === "sentences" ? (EPS[i][13] ? EPS[i][13][0] : null) : EPS[i][6];
 const epScoreTip = (i) => {                               // the other score and *N one word away* (Sonic 12-04 Q4)
@@ -1154,7 +1154,7 @@ function growthHtml(i, big) {
   const since = g[3] ? "since snapshots began" : "since you added it";
   const bar = `<span class="gb" style="${big ? "width:120px;height:6px" : ""}"><i class="n" style="width:${Math.max(0, Math.min(100, to))}%"></i><i class="a" style="width:${Math.max(0, Math.min(100, g[0]))}%"></i></span>`;
   if (!big) return bar;
-  return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
+  return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
 }
 function stoneBtn(i, ring) {
   const e = EPS[i], p = preOf(i), press = canPre(i);

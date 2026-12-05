@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 _USER_AGENT = "Surasura-Readability-Analyzer"
 _LATEST_RELEASE_API = "https://api.github.com/repos/{repo}/releases/latest"
 _RELEASES_PAGE = "https://github.com/{repo}/releases/latest"
+# When the API's answer fails (its hourly limit per address, a 5xx, the network, a bad answer): ONCE, the latest
+# release's own download link for update.json (not under the API's limit; same host, same moment), then the release's
+# assets by their tag — the signature included, so the manifest and its .sig are the same release's (UPDATE-SAYS).
+_LATEST_DOWNLOAD = "https://github.com/{repo}/releases/latest/download/{name}"
+_RELEASE_ASSET = "https://github.com/{repo}/releases/download/v{version}/{name}"
+_RELEASE_TAG_PAGE = "https://github.com/{repo}/releases/tag/v{version}"
 
 # A test release's rehearsal points the check at a LOCAL folder holding update.json and the release's assets, read
 # only by a build that is not a release build (`build_info.RELEASE_BUILD`): no test release is ever published.
@@ -40,6 +46,64 @@ _SIGNATURE_LIMIT = 1024
 # rehearsal's local folder (UPDATE_SOURCE_ENV).
 TELEMETRY_URL_KEY = "telemetry_url"
 _TELEMETRY_URL_LIMIT = 300
+
+
+@dataclass
+class CheckFailure:
+    """Why a check found nothing: `why` "busy" (GitHub refused or failed: its hourly limit, a 5xx), "offline" (no
+    answer: the network, a timeout) or "error" (an answer that couldn't be read); `detail` the error in full, for the
+    app log; `reset` when GitHub says it answers again (epoch seconds), or None."""
+    why: str
+    detail: str
+    reset: Optional[float] = None
+
+
+def _log_error(msg):
+    """An error of the check: `logging`'s line, and the app log's (`path_utils.write_app_log`), so a Send report shows it."""
+    logger.error(msg)
+    _app_log(msg)
+
+
+def _app_log(msg):
+    from app import path_utils
+    path_utils.write_app_log(f"update check: {msg}")
+
+
+def _clock(epoch):
+    import time
+    return time.strftime("%H:%M", time.localtime(epoch))
+
+
+def _reset_at(value):
+    """GitHub's reset time (epoch seconds) when it is one this PC's clock can show, else None."""
+    import math
+    return value if math.isfinite(value) and 0 < value < 32503680000 else None    # (before the year 3000)
+
+
+def describe_failure(error) -> CheckFailure:
+    """`error` (from the API's answer or the download link's) as a CheckFailure: an HTTP refusal names its status and,
+    from GitHub's headers, its limit and when it resets (X-RateLimit-Reset, else Retry-After)."""
+    import time
+    if isinstance(error, urllib.error.HTTPError):
+        headers = error.headers if error.headers is not None else {}
+        reset = None
+        try:
+            if str(headers.get("X-RateLimit-Remaining", "")).strip() == "0" and headers.get("X-RateLimit-Reset"):
+                reset = float(headers.get("X-RateLimit-Reset"))
+            elif headers.get("Retry-After"):
+                reset = time.time() + float(headers.get("Retry-After"))
+        except (TypeError, ValueError):
+            reset = None
+        reset = _reset_at(reset) if reset is not None else None
+        detail = f"HTTP {error.code} {error.reason}"
+        if headers.get("X-RateLimit-Remaining") is not None:
+            detail += f", {headers.get('X-RateLimit-Remaining')} of {headers.get('X-RateLimit-Limit', '?')} calls left"
+        if reset is not None:
+            detail += f", resets at {_clock(reset)}"
+        return CheckFailure("busy", detail, reset)
+    if isinstance(error, (urllib.error.URLError, OSError)):        # no answer: the network, a timeout (an OSError)
+        return CheckFailure("offline", f"{type(error).__name__}: {getattr(error, 'reason', None) or error}")
+    return CheckFailure("error", f"{type(error).__name__}: {error}")
 
 
 def parse_version(version_str: str) -> Tuple[int, ...]:
@@ -141,13 +205,13 @@ def check_for_updates(current_version: str, repo: str = "SonicSandbox/surasura")
             return latest_tag, html_url
     except urllib.error.HTTPError as e:
         if e.code != 404:  # 404 == no releases yet, which is expected/quiet
-            logger.error(f"HTTP Error checking for updates: {e}")
+            _log_error(f"HTTP Error checking for updates: {e}")
     except Exception as e:
-        logger.error(f"Unexpected error checking for updates: {e}")
+        _log_error(f"Unexpected error checking for updates: {e}")
     return None
 
 
-def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10) -> Optional[UpdateInfo]:
+def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10, failure=None) -> Optional[UpdateInfo]:
     """
     Fetch the latest release and resolve it into an UpdateInfo.
 
@@ -156,17 +220,36 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10) -> O
     absent or unparseable, the update is reported as "full" (fail closed) so the user is
     still notified but nothing is ever auto-applied on bad metadata. Returns None on no
     release / network error.
+
+    The API's answer failing (not a 404: no release) is tried once more by the release's download link
+    (`_download_link_release`); both failing, None — and `failure` (a list, when given) gets the CheckFailure.
     """
     local = _local_source()
+    raw = None
     try:
         data = _local_release(local) if local else _http_json(_LATEST_RELEASE_API.format(repo=repo), timeout=timeout)
+        if data is not None and not (isinstance(data, dict) and version_string(str(data.get("tag_name") or ""))):
+            raise ValueError("the release's answer names no version")
+        error = None
     except urllib.error.HTTPError as e:
-        if e.code != 404:
-            logger.error(f"HTTP Error fetching release: {e}")
-        return None
+        if e.code == 404:                             # no release yet: expected, quiet
+            return None
+        error = e
     except Exception as e:
-        logger.error(f"Error fetching release: {e}")
-        return None
+        error = e
+    if error is not None:
+        said = describe_failure(error)
+        _log_error(f"GitHub's release answer failed ({said.detail}): trying the release's download link")
+        try:
+            data, raw = _download_link_release(repo, local, timeout)
+        except Exception as e:
+            again = describe_failure(e)
+            _log_error(f"the release's download link failed too ({again.detail})")
+            if failure is not None:
+                said.detail += f"; the download link: {again.detail}"
+                failure.append(said)
+            return None
+        _app_log(f"found v{version_string(data['tag_name'])} by the release's download link")
 
     if not data:
         return None
@@ -207,7 +290,8 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10) -> O
 
     if manifest_url:
         try:
-            raw = _read_local(manifest_url) if local else _http_text(manifest_url, timeout=timeout)
+            if raw is None:                           # (the download link's answer is the manifest already)
+                raw = _read_local(manifest_url) if local else _http_text(manifest_url, timeout=timeout)
             manifest = json.loads(raw) if raw else {}
             if isinstance(manifest, dict):
                 info.update_type = str(manifest.get("update_type", "full")).lower()
@@ -239,7 +323,7 @@ def get_update_info(repo: str = "SonicSandbox/surasura", timeout: int = 10) -> O
                     _keep_telemetry_url(manifest.get(TELEMETRY_URL_KEY))
         except Exception as e:
             # Fail closed: unreadable manifest => manual full update only.
-            logger.error(f"Could not parse update manifest: {e}")
+            _log_error(f"Could not parse update manifest: {e}")
             info.update_type = "full"
 
     return info
@@ -271,7 +355,7 @@ def _keep_telemetry_url(value):
         from app import telemetry
         telemetry.remember_url(url)
     except Exception as e:
-        logger.error(f"Could not keep the telemetry address: {e}")
+        _log_error(f"Could not keep the telemetry address: {e}")
 
 
 def _local_source():
@@ -290,6 +374,41 @@ def _local_release(folder):
     assets = [{"name": name, "browser_download_url": Path(os.path.abspath(os.path.join(folder, name))).as_uri()}
               for name in sorted(os.listdir(folder)) if os.path.isfile(os.path.join(folder, name))]
     return {"tag_name": f"v{version}", "html_url": Path(os.path.abspath(folder)).as_uri(), "assets": assets}
+
+
+def _download_link_release(repo, local, timeout=10):
+    """The latest release by its download link, when the API's answer failed -> (the release's answer as
+    `_local_release` gives it, update.json's text). update.json from `releases/latest/download/`; its `version` names
+    the tag; the assets it names (the signature, `package`'s parts, the installer) by `releases/download/v{version}/`.
+    Nothing here is trusted: the signature and the package are checked as the API's way checks them (fail closed). A
+    rehearsal (`local`, never a release build) reads its own folder the same way, never GitHub. Raises on no answer,
+    a bad one, or no version."""
+    if local:
+        base = Path(os.path.abspath(local)).as_uri()
+        raw = _read_local(f"{base}/update.json")
+    else:
+        raw = _http_text(_LATEST_DOWNLOAD.format(repo=repo, name="update.json"), timeout=timeout)
+    manifest = json.loads(raw) if raw else None
+    if not isinstance(manifest, dict):
+        raise ValueError("the download link's update.json is not a manifest")
+    version = version_string(str(manifest.get("version", "")))
+    if not version:
+        raise ValueError("the download link's update.json names no version")
+    names = {"update.json", SIGNATURE_ASSET}
+    package = manifest.get("package")
+    for part in (package.get("parts") if isinstance(package, dict) else None) or ():
+        if isinstance(part, dict) and isinstance(part.get("asset"), str) and part["asset"]:
+            names.add(part["asset"])
+    installer = manifest.get("installer")
+    if isinstance(installer, dict) and isinstance(installer.get("asset"), str) and installer["asset"]:
+        names.add(installer["asset"])
+
+    def url(name):
+        quoted = urllib.parse.quote(name, safe="")     # one path segment: never another folder of the host
+        return f"{base}/{quoted}" if local else _RELEASE_ASSET.format(repo=repo, version=version, name=quoted)
+    assets = [{"name": name, "browser_download_url": url(name)} for name in sorted(names)]
+    page = base if local else _RELEASE_TAG_PAGE.format(repo=repo, version=version)
+    return {"tag_name": f"v{version}", "html_url": page, "assets": assets}, raw
 
 
 def _read_local(url):
@@ -319,7 +438,7 @@ def _signature_ok(data, sig_url, local, timeout=10):
     try:
         signature = _read_bytes(sig_url, timeout=timeout)
     except Exception as e:
-        logger.error(f"Could not read the update signature: {e}")
+        _log_error(f"Could not read the update signature: {e}")
         return False
     if not signature or len(signature) != 64:
         return False

@@ -79,7 +79,7 @@ from collections import namedtuple
 from app import audiobooks
 from app import episode_names as en
 from app import library_store as ls
-from app.path_utils import BOOK_EXTENSIONS, decode_text, restart_trash_clock, write_source_marker
+from app.path_utils import BOOK_EXTENSIONS, MANGA_EXTENSIONS, decode_text, restart_trash_clock, write_source_marker
 from app.unicode_ranges import HAN, KANA_LETTERS
 
 log = logging.getLogger("surasura-cli")
@@ -1131,7 +1131,7 @@ def _listing(folder, links=None, audio=None):
                     if links is not None and low.endswith(".lnk"):
                         links.append((entry.path, NOT_READ_SHORTCUT))
                         continue
-                    kind = "text" if ls.is_content_name(low) else "epub" if low.endswith(EPUB) else \
+                    kind = "text" if ls.is_content_name(low) else "epub" if low.endswith(BOOK_EXTENSIONS) else \
                         "video" if runner.video_name(entry.name) else None
                     if kind is None:
                         if audio is not None and audiobooks.is_audio(entry.name):
@@ -2689,7 +2689,7 @@ class _Look:
         picks = [record(o) for o in found if not o.version]
         versions = [record(o) for o in found if o.version]
         if not picks or not versions or found[0].availability != "available" or \
-                ls._EPUB_PART.search(str(picks[0][0] or "")) or \
+                ls._BOOK_PART.search(str(picks[0][0] or "")) or \
                 any(audiobooks.is_audio(str(p[0] or "")) for p in picks):   # a6: an audiobook's text is its transcript
             return False
         mine, rank, best = group_copies(picks, versions, self.language)
@@ -3639,7 +3639,8 @@ class _Look:
         for i in todo:                                       # K5: its bytes are known — check (b) never reads it again
             self.hashes[rels[i]] = shas[i]
         if todo:
-            write_source_marker(os.path.join(self.data_dir, ls.CONTENT_FOLDER, book), "epub", origin=name)
+            write_source_marker(os.path.join(self.data_dir, ls.CONTENT_FOLDER, book),
+                                "manga" if name.lower().endswith(MANGA_EXTENSIONS) else "epub", origin=name)
         found, older = [], self._older_version(path)
         for i, (rel, item) in enumerate(zip(rels, held), 1):
             f = {"origin": f"{origin}#{i}", "size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": sha,
@@ -3695,7 +3696,9 @@ class _Look:
         return {unicodedata.normalize("NFKC", row[0]).strip().casefold()} if row and row[0] else set()
 
     def _dc_titles(self, path):
-        """An EPUB's package titles (`dc:title`), NFKC and case-folded, read once a look."""
+        """An EPUB's package titles (`dc:title`), NFKC and case-folded, read once a look (a manga volume: none)."""
+        if not path.lower().endswith(EPUB):
+            return set()
         key = _key(path)
         if key not in self.dc_titles:
             titles, _creators = audiobooks.epub_meta(path)
@@ -3942,7 +3945,7 @@ class _Look:
         out = [] if table else [("item", o.item_id), ("show", self._folder_key((o.rel_path or "").rpartition("/")[0]))]
         if head:
             out.append(("head", head))                       # `_book_keys`
-        if head and number.isdigit() and ls._EPUB_PART.search(str(o.origin or "")):
+        if head and number.isdigit() and ls._BOOK_PART.search(str(o.origin or "")):
             out.append(("book", head))                       # `_book_origins`
         own, _sep, n = (o.origin or "").rpartition("#")
         if own and n.isdigit() and o.sha256:

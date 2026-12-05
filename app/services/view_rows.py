@@ -805,6 +805,8 @@ def media_type_guess(counts, anilist_id=None, tmdb_id=None):
         return "youtube"
     if kind == "epub":
         return "book"
+    if kind == "manga":
+        return "manga"
     if kind == "text":
         return "text"
     if kind == "audio":                                  # an audiobook alone (Hon, H-7): its title is one

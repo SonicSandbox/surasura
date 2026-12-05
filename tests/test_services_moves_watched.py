@@ -157,7 +157,7 @@ def _loaded(seed, plan_file):
 def _matches_referee(numbers, plan_file, seed):
     referee = _engine_from_scratch(plan_file, seed)
     _v, table = numbers()
-    for item, (_k, _c, n_new) in table.items():
+    for item, (_k, _c, n_new, *_) in table.items():
         f = referee._f_of.get(item)
         if f is not None and referee._pos[f] is not None:
             assert n_new == referee._n_new[f], item

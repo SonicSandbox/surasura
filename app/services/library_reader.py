@@ -154,8 +154,9 @@ def _faded(view):
 
 
 def _cached_figures(view, numbers, rows):
-    """[item id, known, counted, n_new, ks] for each episode of the first `rows` rows (ks: COMPREHENSION-1's, or None) — the figures those rows were built
-    with (a row's are its episodes' summed), kept beside them for the start's live rows (`_seed_figures`)."""
+    """[item id, known, counted, n_new, ks] for each episode of the first `rows` rows (ks: COMPREHENSION-1's, or None;
+    an older Surasura reads the first four) — the figures those rows were built with (a row's are its episodes'
+    summed), kept beside them for the start's live rows (`_seed_figures`)."""
     if not numbers:
         return []
     return [[e.id, *numbers[e.id]] for r in view.rows[:rows] for e in r.episodes if e.id in numbers]

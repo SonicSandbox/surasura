@@ -148,8 +148,8 @@ def _asked(lang, word, line_id, picked, journey):
     try:
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
-            open_ = swap._rows(ledger, "language = ? AND word = ? AND state IN (?, ?, ?)",
-                               (lang, word, swap.ASKED, swap.QUEUED, swap.WAITS))
+            open_ = swap._rows(ledger, "language = ? AND (word = ? OR card_word = ?) AND state IN (?, ?, ?)",
+                               (lang, word, word, swap.ASKED, swap.QUEUED, swap.WAITS))   # (Swap renamed it: 塊 -> 固まり)
             if open_:
                 return {"id": open_[-1]["id"], "state": open_[-1]["state"], "new": False}
             # the card's word now, as the last sync read it: a card the learner edited to another word is that

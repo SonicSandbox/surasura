@@ -135,10 +135,20 @@ def test_get_update_info_none_on_no_release(monkeypatch):
 
 
 def test_get_update_info_none_when_offline(monkeypatch):
+    """Offline: the API and the release's download link (UPDATE-SAYS's fallback, tried once) both fail -> None, and the
+    failure says "offline"."""
+    asked = []
+
     def _boom(url, timeout=10):
+        asked.append(url)
         raise OSError("network unreachable")
     monkeypatch.setattr(uc, "_http_json", _boom)
-    assert uc.get_update_info() is None
+    monkeypatch.setattr(uc, "_http_text", _boom)
+    failure = []
+    assert uc.get_update_info(failure=failure) is None
+    assert [f.why for f in failure] == ["offline"]
+    assert asked == ["https://api.github.com/repos/SonicSandbox/surasura/releases/latest",
+                     "https://github.com/SonicSandbox/surasura/releases/latest/download/update.json"]
 
 
 # --- K99: an install older than 2.5 gets the full download (P3.1 row 3.1.8 (c)) ----------------------------------------

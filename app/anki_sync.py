@@ -1570,6 +1570,56 @@ def replace_numbers(language, words, path=None):
     return count_known(language, path), len(_known_keys(final)), graduated, ignored
 
 
+def _added(current, words):
+    """`added_words`' rule over the file's parsed `current` words -> (current + the words added, how many)."""
+    known = _known_keys(current)
+    turned = {_norm(w.get("dictForm")) for w in current if _turned(w)}
+    ignored = {_norm(w.get("dictForm")) for w in current if isinstance(w, dict) and w.get("knownStatus") == "IGNORED"}
+    added = []
+    for w in words:
+        if not isinstance(w, dict):
+            continue
+        key = _norm(w.get("dictForm"))
+        if not key:
+            continue
+        if _is_known(w):
+            if key in known or key in turned:
+                continue
+            known.add(key)
+        elif w.get("knownStatus") == "IGNORED":
+            if key in known or key in ignored:
+                continue
+            ignored.add(key)
+        else:
+            continue                                    # not known, not ignored: it changes nothing
+        added.append(w)
+    return current + added, len(added)
+
+
+def added_words(path, language, words):
+    """What an import that ADDS writes over the KnownWord.json at `path` (MIGAKU-LIST; Sonic 2026-12-04: Migaku's or a
+    list's import asks add or replace once known words exist): every entry the file holds, kept as it is, then each of
+    `words` that changes something — a known entry for a word the file holds neither known nor Still learning (`_turned`:
+    the learner's own mark wins), an IGNORED entry (Migaku's) for a word the file holds neither known nor ignored; each
+    word once. Nothing is dropped, so no past Graduate's word needs keeping. -> (the file's parsed data — None when
+    there is no file —, those words, how many were added). Raises _KnownFileError when the file can't be used."""
+    data, current = _read_known_file(language, path)
+    final, added = _added(list(current or []), words)
+    return data, final, added
+
+
+def add_numbers(language, words, path=None):
+    """What an adding import's confirmation states, before it runs: (known words now, known words after) — one read
+    of the language's KnownWord.json (or the one at `path`). Reads only. A file that can't be read: (0, 0)."""
+    try:
+        _data, current = _read_known_file(language, path or _known_path(language))
+    except _KnownFileError:
+        return 0, 0
+    current = list(current or [])
+    final, _added_n = _added(current, words)
+    return len(_known_keys(current)), len(_known_keys(final))
+
+
 # A replacing import's child (Migaku's, Jiten's) given the numbers its confirmation stated (`--expect now,after,
 # graduated,ignored`) counts them again holding the lock; moved meanwhile (a sync appended words), it writes nothing and
 # exits EXIT_CHANGED, and the window reads again and asks again — the rule Anki's Replace follows (`expect=`).
@@ -1587,11 +1637,16 @@ def parse_expect(text):
     return tuple(int(n) for n in str(text).split(","))
 
 
-def check_numbers(language, words, path, expect):
-    """Raises NumbersChanged when `replace_numbers` for `words` over the file at `path` is no longer `expect` (the
-    numbers the user confirmed). The caller holds KnownWord.json's lock. `expect` None: nothing checked."""
-    if expect is not None and tuple(replace_numbers(language, words, path)) != tuple(expect):
-        raise NumbersChanged("Your known words changed since you confirmed, so nothing was replaced.")
+def check_numbers(language, words, path, expect, add=False):
+    """Raises NumbersChanged when `replace_numbers` (`add_numbers` when `add`) for `words` over the file at `path` is no
+    longer `expect` (the numbers the user confirmed). The caller holds KnownWord.json's lock. `expect` None: nothing
+    checked."""
+    if expect is None:
+        return
+    numbers = add_numbers(language, words, path) if add else replace_numbers(language, words, path)
+    if tuple(numbers) != tuple(expect):
+        raise NumbersChanged("Your known words changed since you confirmed, so nothing was "
+                             + ("added." if add else "replaced."))
 
 
 def restore_previous(language, expect=None, now=None):

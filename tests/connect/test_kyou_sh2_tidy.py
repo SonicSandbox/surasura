@@ -522,7 +522,7 @@ def test_steps_tidy_takes_connects_lowest_and_never_yours_a_pinned_shows_or_an_a
     steps._open = lambda _l: contextlib.nullcontext(object())
     monkeypatch.setattr(shelf, "finished_items", lambda store, made: set())
     steps._places = _by_list(words)
-    steps._listed_keys = lambda _l: {w: True for w in words}
+    steps._listed_keys = lambda _l, _loaded=None: {w: True for w in words}
     made = {101: (1, words[0]), 102: (1, words[1]), 103: (2, words[2]), 104: (3, words[3]), 105: (1, words[5])}
     # 101..105 Connect's (item 2 pinned, item 3 asked); 900, 901 yours; 105's word listed last
     _seen(steps, lang, [101, 102, 103, 104, 105, 900, 901], made, pinned={2})
@@ -543,7 +543,7 @@ def test_steps_tidy_counts_the_old_shelf_and_connects_off_list_cards_without_ask
     steps._open = lambda _l: contextlib.nullcontext(object())
     monkeypatch.setattr(shelf, "finished_items", lambda store, made: set())
     steps._places = _by_list(words[:2])
-    steps._listed_keys = lambda _l: {w: True for w in words[:2]}
+    steps._listed_keys = lambda _l, _loaded=None: {w: True for w in words[:2]}
     made = {101: (1, words[0]), 102: (1, words[1]), 103: (1, words[2]), 104: (1, words[3]), 105: (1, words[4])}
     _seen(steps, "ja", [101, 102, 103], made, counted=[101, 102])          # 103 off the list
     with ledger.transaction():

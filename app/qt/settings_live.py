@@ -22,7 +22,10 @@ functions at the top, Qt-free); the GUI thread only paints the answer, and repai
   (`LIVE_TEXT_SIZE` on: the shell's `set_text_size` or `set_look` — it saves — then `page.restyle()`). *Motion* saved
   by the page and set on the motion clock at once.
   *Offer {version} again* beside *Update automatically* while `updates.skipped()` names a newer version. *Folders*'
-  *Data folder* and *Logs* open theirs; *Version*'s *Copy* puts the version on the clipboard (a9.1); **Data
+  *Data folder* and *Logs* open theirs; *Version*'s *Copy* puts the version on the clipboard (a9.1) — and, while the
+  last update check couldn't check (UPDATE-SAYS: the update state's `check_failed`, *Check for updates* on), *Couldn't
+  check for updates*, its ? (why, and when it tried) and *Check again* (`updates.check_again` on the press's worker: its
+  arc turns until the check answers; a release found opens the update's sheet, else the bar says how it went); **Data
   credits** opens a layer-3 card (Esc, the mouse's Back, a click outside or *Done* close it; never modal: N6) with `credits.data_credits()` in read-only text, README's names it lacks
   (S11), and the licence line; the licence line also stands under the row (none → nothing).
 - **Export:** each row asks what `exports.NEEDS` names — the format in a small layer-2 pop under its button, 2.4's
@@ -47,6 +50,7 @@ from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_strings as S
+from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
 
 SETUP = ("setup_known", "setup_anki", "setup_mining", "setup_level", "setup_cards")
@@ -233,6 +237,10 @@ def read_skipped(updates):
     return updates.skipped()
 
 
+def read_update_state(updates):
+    return updates.state()
+
+
 def read_licence():
     from app import credits
     return credits.licence_line()
@@ -257,6 +265,10 @@ def read_credits():
 def _version():
     from app import __version__
     return __version__
+
+
+def _clock(epoch):
+    return time.strftime("%H:%M", time.localtime(epoch))
 
 
 def logs_folder():
@@ -664,7 +676,7 @@ class Live(QObject):
         b.indexed.connect(lambda _language: self._level_moved())            # new or changed files in the token store
         b.words_marked.connect(self._words_marked)                          # BRIDGE-2: Known, Ignore, Still learning
         b.generate_changed.connect(self._generated)                         # BRIDGE-2: a Generate's remembered band
-        b.update_changed.connect(lambda _state: self._read_skipped())
+        b.update_changed.connect(self._update_changed)
         page.installEventFilter(self)               # Kantan-B2: Piyo's last round read again as Settings shows
         page.takes["text_size"] = self._text_size
         page.takes["app_motion"] = self._motion
@@ -674,6 +686,9 @@ class Live(QObject):
         self._run(read_hato, then=self._hato)
         self._run(read_licence, then=self._show_licence)
         self._read_skipped()
+        updates = getattr(self.services, "updates", None)
+        if updates is not None and hasattr(updates, "state"):
+            self._run(read_update_state, updates, then=self._update_changed)
         status = getattr(self.services, "status", None)
         if status is not None and hasattr(status, "snapshot"):
             self._run(read_status, status, then=self._status)
@@ -832,8 +847,18 @@ class Live(QObject):
         elif row_id == "version":                       # a9.1: the version, copied (the data folder went to *Folders*)
             door = sc.Door(S.VERSION_COPY, tooltip=row.tip, name=f"{S.VERSION_COPY}: {_version()}")
             door.clicked.connect(lambda _c=False: self.copy_version())
-            self._slot(row_id).layout().addWidget(door)
-            self.parts[row_id] = {"copy": door}
+            # UPDATE-SAYS: the last update check couldn't check — its words, its ? and *Check again* (hidden otherwise)
+            failed = sc.StatusMark(False, S.UPDATE_CHECK_FAILED, name=row.label)
+            why = AboutMark(S.HELP_MARK)
+            again = qpress.room(sc.Door(S.UPDATE_CHECK_AGAIN, tooltip=S.UPDATE_CHECK_AGAIN_TIP))
+            again.clicked.connect(lambda _c=False: self.check_updates_again())
+            failed.setVisible(False)
+            again.setVisible(False)
+            slot = self._slot(row_id).layout()
+            for part in (failed, why, again, door):
+                slot.addWidget(part)
+            self.parts[row_id] = {"copy": door, "failed": failed, "why": why, "again": again}
+            self._paint_check(keep=False)
         elif row_id == "data_credits":
             door = qpress.room(sc.Door(S.CREDITS_VIEW, tooltip=row.tip, name=row.label))
             door.clicked.connect(lambda _c=False: self.open_credits())
@@ -947,6 +972,8 @@ class Live(QObject):
             self._read_level()                # (WL-4: the choice's mode and number come with the level's read)
         if "skipped_version" in keys:
             self._read_skipped()
+        if "update_check_enabled" in keys:
+            self._paint_check()
         self._paint_level()                   # the page put the settings' band back: Automatic's shown again (S2)
         self._paint_setup()
         if "enable_junban" in keys:
@@ -1487,6 +1514,58 @@ class Live(QObject):
         if offer.isHidden() == bool(version):
             with self.page._keeping(self.page._last):
                 offer.setVisible(bool(version))
+
+    def _update_changed(self, state):
+        if not self._alive():
+            return
+        self.facts["update_state"] = state
+        self._read_skipped()
+        self._paint_check()
+
+    def _paint_check(self, keep=True):
+        """The version row's *Couldn't check for updates*, its ? and *Check again*: shown while the last check couldn't
+        check and *Check for updates* is on; only what changed is redone (S19)."""
+        parts = self.parts.get("version")
+        if not parts:
+            return
+        failed = getattr(self.facts.get("update_state"), "check_failed", None)
+        show = failed is not None and settings_manager.update_check_on(self._settings())
+        line = ""
+        if show:
+            line = S.UPDATE_CHECK_WHY.get(failed.why, S.UPDATE_CHECK_WHY["error"]).format(at=_clock(failed.at))
+            if failed.reset:
+                line += S.UPDATE_CHECK_WHY_RESET.format(reset=_clock(failed.reset))
+        changing = [w for w in (parts["failed"], parts["again"]) if w.isHidden() == show]
+        if not changing and parts["why"].toolTip() == line:
+            return
+        if keep:
+            with self.page._keeping(self.page._last):
+                self._show_check(parts, changing, show, line)
+        else:
+            self._show_check(parts, changing, show, line)
+
+    @staticmethod
+    def _show_check(parts, changing, show, line):
+        parts["why"].set_about(S.UPDATE_CHECK_WHY_NAME, line)
+        for widget in changing:
+            widget.setVisible(show)
+
+    def check_updates_again(self):
+        """*Check again* (UPDATE-SAYS): the update check on a worker, the press's arc turning until it answers — a
+        release found opens the update's sheet (the usual offer), else the bar says how it went."""
+        updates = getattr(self.services, "updates", None)
+        if updates is None or not hasattr(updates, "check_again"):
+            return
+        self._press("version", "again", updates.check_again, then=self._checked_again, key="settings:update-check")
+
+    def _checked_again(self, outcome):
+        opener = getattr(self.shell, "open_update_sheet", None)
+        if outcome == "found" and opener is not None:
+            opener()
+            return
+        line = S.UPDATE_CHECK_LINES.get(outcome)
+        if line:
+            self.say(line, "version")
 
     def offer_again(self):
         updates = getattr(self.services, "updates", None)

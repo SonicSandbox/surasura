@@ -309,7 +309,7 @@ def test_steps_tidy_hands_tidy_the_deck_surasura_shows(ledger, monkeypatch):
         steps.cap = lambda _l: 1
         steps._open = lambda _l: contextlib.nullcontext(object())
         steps._places = _by_list(words)
-        steps._listed_keys = lambda _l: {w: True for w in words}
+        steps._listed_keys = lambda _l, _loaded=None: {w: True for w in words}
         _seen(steps, lang, [101, 102, 103], {101: (1, words[0]), 102: (1, words[1]), 103: (1, words[2])})
         steps.tidy(lang, ledger)
         assert took[-1] == ours, "Chinese never takes the deck recorded for Japanese (AD-1)"

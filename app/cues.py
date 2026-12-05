@@ -44,8 +44,9 @@ from app.path_utils import SIDECAR_SUFFIX, read_text
 # writes them (no offset), `text` the line as speech, `caption` the caption window it belongs to, `sung` a line no
 # card is cut from, `counted` whether a Generate reads it (an event in karaoke timing, a line with none of the
 # language's script, a line shown again: it reads none), `repeats` the index of the cue a line shown again copies
-# (None for every other cue).
-Cue = namedtuple("Cue", "index start end text caption sung counted repeats", defaults=(None,))
+# (None for every other cue), `speakers` its lines when they are two speakers' (`analyzer.speaker_lines`: each line
+# opens with a dash) — the text a Generate reads closes each one (`analyzer.close_caption`) — else None.
+Cue = namedtuple("Cue", "index start end text caption sung counted repeats speakers", defaults=(None, None))
 
 
 class Cues(list):
@@ -86,8 +87,8 @@ def _sung(text):
 
 
 def _srt(content, language):
-    """[(start, end, text, sung, colour)] of an .srt: each cue's lines holding the language's script, cleaned and
-    joined as extract_text joins them."""
+    """[(start, end, text, sung, colour, counted, speakers)] of an .srt: each cue's lines holding the language's
+    script, cleaned and joined as extract_text joins them (and kept apart in `speakers` when they are two speakers')."""
     out = []
     for block in re.split(r"\n\s*\n", content.strip()):
         lines = block.split("\n")
@@ -100,13 +101,15 @@ def _srt(content, language):
         g = timing.groups()
         kept = [analyzer.clean_subtitle_text(line, language) for line in lines[at + 1:]
                 if analyzer.has_target_language(line, language)]
-        text = analyzer._join_lines([line for line in kept if line], language)
+        kept = [line for line in kept if line]
+        text = analyzer._join_lines(kept, language)
         if text:
-            out.append((_ms(*g[:4]), _ms(*g[4:]), text, _sung(text), None, True))
+            speakers = kept if len(kept) >= 2 and analyzer.speaker_lines(lines[at + 1:]) else None
+            out.append((_ms(*g[:4]), _ms(*g[4:]), text, _sung(text), None, True, speakers))
         else:                   # a line in another script (English, ♪～): no words, but one of the file's lines
             other = " ".join(t for t in (analyzer.clean_subtitle_text(line, language) for line in lines[at + 1:]) if t)
             if other:
-                out.append((_ms(*g[:4]), _ms(*g[4:]), other, _sung(other), None, False))
+                out.append((_ms(*g[:4]), _ms(*g[4:]), other, _sung(other), None, False, None))
     return out
 
 
@@ -118,8 +121,8 @@ def _ass_time(value):
 
 
 def _ass(content, language):
-    """[(start, end, text, sung, colour)] of an .ass / .ssa file's Dialogue events, read as parse_ass reads them; a
-    karaoke event (which a Generate drops) is kept, cleaned of its timing, and marked sung."""
+    """[(start, end, text, sung, colour, counted, speakers)] of an .ass / .ssa file's Dialogue events, read as
+    parse_ass reads them; a karaoke event (which a Generate drops) is kept, cleaned of its timing, and marked sung."""
     out, events, fields = [], False, None
     colours, colour_index = {}, 3
     text_index, start_index, end_index, style_index = 9, 1, 2, 3
@@ -162,7 +165,9 @@ def _ass(content, language):
         if start is None or end is None:
             continue
         karaoke = bool(analyzer._ASS_KARAOKE_RE.search(raw))
-        text = analyzer.ass_dialogue_text(analyzer._ASS_BLOCK_RE.sub("", raw) if karaoke else raw, language)
+        kept, speakers = analyzer.ass_dialogue_lines(analyzer._ASS_BLOCK_RE.sub("", raw) if karaoke else raw,
+                                                     language)
+        text = analyzer._join_lines(kept, language)
         counted = not karaoke
         if not text:            # a line in another script (a sign in English, ♪～): one of the file's lines all the same
             text = " ".join(analyzer._ASS_BREAK_RE.sub(" ", analyzer._ass_event_text(raw)).replace("\\h", " ").split())
@@ -170,7 +175,7 @@ def _ass(content, language):
         if text:
             colour = analyzer._ass_colour(raw, colours.get(style, ""), colours)
             out.append((start, end, text, karaoke or song_lines.song_style(style) or _sung(text), colour,
-                        counted))
+                        counted, speakers if counted else None))
     return out
 
 
@@ -196,8 +201,8 @@ def read(path, language="ja", clues=True):
     lines = (_srt if srt else _ass)(content, language)
     # A line shown again: kept, as a Generate never reads it (shown_again — the rule extract_text and parse_ass read by)
     again = analyzer.shown_again([(start, end, text) if counted else None
-                                  for start, end, text, _sung, _colour, counted in lines])
-    for (start, end, text, sung, colour, counted), first in zip(lines, again):
+                                  for start, end, text, _sung, _colour, counted, _speakers in lines])
+    for (start, end, text, sung, colour, counted, speakers), first in zip(lines, again):
         counted = counted and first is None
         # .srt: every cue is its own caption. .ass: the events a Generate reads that are on screen together (one
         # timing) are one caption per colour, in the order each colour first shows (analyzer._captions); an event it
@@ -210,7 +215,7 @@ def read(path, language="ja", clues=True):
             if colour not in screen:
                 screen[colour], captions = captions, captions + 1
             caption = screen[colour]
-        cues.append(Cue(len(cues), start, end, text, caption, sung, counted, first))
+        cues.append(Cue(len(cues), start, end, text, caption, sung, counted, first, speakers))
     return cues
 
 
@@ -260,7 +265,7 @@ def _text(cues, language):
     parts, starts, at = [], [], 0
     for caption in sorted(by_caption):
         members = by_caption[caption]
-        closed = analyzer.close_cue(analyzer._join_lines([cue.text for cue in members], language))
+        closed = analyzer.close_caption([(cue.text, cue.speakers) for cue in members], language)
         if not closed:
             continue
         if parts and joiner:
@@ -268,9 +273,10 @@ def _text(cues, language):
             at += len(joiner)
         inner = 0
         for cue in members:
-            found = closed.find(cue.text, inner)
+            said = cue.speakers[0] if cue.speakers else cue.text       # two speakers: the first one's line
+            found = closed.find(said, inner)
             if found < 0:       # its end changed in closing (an arrow taken off): find what is left of it
-                found = closed.find(cue.text.rstrip(analyzer._CUE_CONTINUATIONS).rstrip(), inner)
+                found = closed.find(said.rstrip(analyzer._CUE_CONTINUATIONS).rstrip(), inner)
             found = inner if found < 0 else found
             starts.append((at + found, cue.index))
             inner = found

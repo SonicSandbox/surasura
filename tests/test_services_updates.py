@@ -261,15 +261,20 @@ def test_auto_update_off_offers_a_download_and_update_now_does_nothing(world):
 
 @pytest.mark.parametrize("answer", [None, OSError("getaddrinfo failed")])
 def test_offline_or_no_release_is_silent(world, answer):
-    """check_updates_thread: offline, a timeout, no release — no state, no listener call, no failure entry (E18); the
-    next check still runs."""
+    """check_updates_thread: offline, a timeout, no release — no bar state and no failure entry (E18); the next check
+    still runs. Since UPDATE-SAYS a check that couldn't check is told once, for Settings' version row alone: the state
+    stays `none`, with its `check_failed` (no release at all is not a failure: nothing is sent)."""
     world.release = answer
     svc = world.service()
     seen = _states(svc)
     assert svc.check(now=True)
-    assert svc.state().state == U.NONE and seen == [] and svc.state().needs_you == ()
+    assert svc.state().state == U.NONE and svc.state().needs_you == ()
+    if answer is None:
+        assert seen == [] and svc.state().check_failed is None
+    else:
+        assert [(s.state, s.check_failed.why) for s in seen] == [(U.NONE, "offline")]
     world.release = _app_release()
-    assert svc.check(now=True) and svc.state().state == U.AVAILABLE
+    assert svc.check(now=True) and svc.state().state == U.AVAILABLE and svc.state().check_failed is None
 
 
 def test_the_test_switch_keeps_the_check_off(world, monkeypatch):

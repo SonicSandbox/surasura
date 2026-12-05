@@ -80,6 +80,13 @@ def test_the_counts_table_keeps_each_files_known_sentences_and_says_none_for_a_f
     with open(path, "wb") as f:
         f.write(json.dumps(old).encode() + b"\n" + body)
     assert plan_engine.read_counts(path, "sig-1") is None
+    # a damaged file's figures (its clear and one word away past its sentences) are no table either, as a damaged
+    # plan line is (ks_valid): never a % over 100 painted
+    bad = plan_engine.CountsTable()
+    bad.start([["天気", "テンキ", 0, 0, 3]], [0], ["HighPriority/星降る街 - 01.srt"])
+    bad.add([0, 2], [], [40, 31], [12, 9, 4])
+    assert bad.write(str(tmp_path), "sig-2")
+    assert plan_engine.read_counts(path, "sig-2") is None
 
 
 # --- the window: the sums, the bands, the shown score and its hover ------------------------------------------------ #

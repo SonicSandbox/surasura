@@ -546,13 +546,40 @@ def load_library(path, language=None):
     `{}` for a missing or unreadable file, or one written before revision 11 (its entries stop at
     the four counts): there is then no journey to place by, and the caller says so.
     """
+    return _library_names(_library_words(path), language)
+
+
+def library_keys(path, language=None):
+    """`{name: ((lemma, reading), …)}`: every word of the library each name reaches, `load_library`'s
+    names by its one walk (so the two can't drift), keeping EVERY reading a name has (流行 reaches
+    リュウコウ and ハヤリ) where `load_library` keeps the higher-scoring one. A key is the run's own
+    `(lemma, reading)`. *Your word list* reads it (`app/word_list.py`, WL-1).
+
+    `{}` for a missing or unreadable file, or one another language's run wrote (results/ holds one
+    language's run at a time: `analyzer.library_counts`'s rule)."""
+    words = _library_words(path, language)
+    keys = {}
+    _library_names(words, language, keys)
+    return keys
+
+
+def _library_words(path, language=None):
+    """The `words` of `library_frequency.json` at `path`, or {} (missing, unreadable, not a dict — or, with
+    `language`, another language's map)."""
     try:
         with open(path, encoding="utf-8") as handle:
-            words = json.load(handle).get("words") or {}
+            data = json.load(handle)
+        words = data.get("words") or {}
+        if language is not None and (data.get("settings") or {}).get("language", language) != language:
+            return {}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
-    if not isinstance(words, dict):
-        return {}
+    return words if isinstance(words, dict) else {}
+
+
+def _library_names(words, language, keys=None):
+    """`load_library`'s one walk over the map's `words`: {name: numbers}; with `keys` (a dict), it also fills
+    {name: (key, …)} — every word each name reaches, by the same names and the same Japanese rules."""
     japanese = language == "ja"
     out = {}
     # The names are the analyzer's own lemma and spelling, never a card field, so NFC is all the
@@ -568,17 +595,27 @@ def load_library(path, language=None):
         lemma = nfc("NFC", key.split("|")[0]).strip()
         numbers = (number(entry[4]), number(entry[5]), number(entry[0]))
         spelling = nfc("NFC", entry[6]).strip() if isinstance(entry[6], str) else ""
+        word = tuple(key.split("|", 1)) if "|" in key else (key, "")      # the run's (lemma, reading)
         for name in (spelling, lemma):
             if not name or (japanese and len(name) == 1 and name != lemma):
                 continue
             held = out.get(name)
             if held is None or numbers[1] > held[1]:
                 out[name] = numbers
+            if keys is not None:
+                reached = keys.setdefault(name, [])
+                if not reached or reached[-1] != word:      # a spelling that is the lemma: one key, not two
+                    reached.append(word)
     if japanese:
         for name in [name for name in out if _KANA_ONLY_RE.match(name)]:
             folded = fold_kana(name)
             if folded != name and folded not in out:
                 out[folded] = out[name]
+                if keys is not None:
+                    keys[folded] = keys[name]
+    if keys is not None:
+        for name, reached in keys.items():
+            keys[name] = tuple(reached)
     return out
 
 

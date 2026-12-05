@@ -5,7 +5,7 @@ cue they were one sentence. When EVERY line of a cue opens with a dialogue dash 
 of its own; a lone dash, or a dash on a later line alone, reads as before. Connect's cue reader (app/cues.py) closes
 the same text the same way, so its sentences stay a Generate's, and keeps the cue whole (its text is Anki Miner's line).
 
-two_speakers.ja.srt / two_speakers.zh.srt are written for these tests in the shape streaming subtitles take.
+sentences/two_speakers.ja.srt / sentences/two_speakers.zh.srt are written for these tests in the shape streaming subtitles take.
 """
 import os
 
@@ -34,14 +34,14 @@ def _connect(path, language):
 
 
 def test_each_speakers_line_is_a_sentence_of_its_own(ja_resources_dir):
-    assert _generate(os.path.join(ja_resources_dir, "two_speakers.ja.srt"), "ja") == [
+    assert _generate(os.path.join(ja_resources_dir, "sentences", "two_speakers.ja.srt"), "ja") == [
         "いらっしゃいませ。", "二人です。", "こちらへどうぞ。", "じゃあこれを。", "かしこまりました。",
         "すみません、", "はい。", "お水をもう一杯。"]
 
 
 def test_a_lone_dash_and_a_dash_on_a_later_line_alone_read_as_before(ja_resources_dir):
     # cue 4 is a lone "-" (no words); cue 6 dashes only its second line: one sentence, as before
-    sentences = _generate(os.path.join(ja_resources_dir, "two_speakers.ja.srt"), "ja")
+    sentences = _generate(os.path.join(ja_resources_dir, "sentences", "two_speakers.ja.srt"), "ja")
     assert "お水をもう一杯。" in sentences and "-" not in "".join(sentences)
 
 
@@ -58,18 +58,18 @@ def test_the_dash_test_needs_every_line_and_reads_past_markup():
 
 
 def test_chinese_two_speakers_split_the_same_way(zh_resources_dir):
-    assert _generate(os.path.join(zh_resources_dir, "two_speakers.zh.srt"), "zh") == [
+    assert _generate(os.path.join(zh_resources_dir, "sentences", "two_speakers.zh.srt"), "zh") == [
         "走吧。", "等一下。", "我还没准备好。", "你去哪儿。", "回家。"]
 
 
 @pytest.mark.parametrize("language,name", [("ja", "two_speakers.ja.srt"), ("zh", "two_speakers.zh.srt")])
 def test_connects_sentences_are_a_generates(language, name, test_resources_dir):
-    path = os.path.join(test_resources_dir, language, name)
+    path = os.path.join(test_resources_dir, language, "sentences", name)
     assert _connect(path, language) == _generate(path, language)
 
 
 def test_the_cue_stays_whole_its_text_anki_miners_line(ja_resources_dir):
-    read = cues.read(os.path.join(ja_resources_dir, "two_speakers.ja.srt"), "ja")
+    read = cues.read(os.path.join(ja_resources_dir, "sentences", "two_speakers.ja.srt"), "ja")
     assert read[0].text == "いらっしゃいませ 二人です" and read[0].speakers == ["いらっしゃいませ", "二人です"]
     assert read[1].speakers is None
 

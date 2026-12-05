@@ -8,7 +8,7 @@ longer than 100 characters where its sentences end: Japanese auto captions by gr
 other kind (and Chinese) at each caption join as a subtitle's cue is closed (a comma runs on). Everything else — a
 punctuated transcript, a short stretch, a text that is no transcript, the timestamped format — reads as before.
 
-The transcripts in Test Resources are written for these tests in the shape the downloader writes (auto_captions_*.txt,
+The transcripts in Test Resources (ja/zh `sentences/`: outside the top level the store tests' names are read from) are written for these tests in the shape the downloader writes (auto_captions_*.txt,
 creator_captions_transcript.txt).
 """
 import os
@@ -44,25 +44,25 @@ def _write(tmp_path, text, name="動画 [Xk3Tq9Lm2Pz].txt", newline="\n"):
 # --- Japanese auto captions: grammar + the caption joins ---------------------------------------------------------- #
 def test_unpunctuated_japanese_auto_captions_read_as_many_sentences_cut_by_their_grammar(ja_resources_dir):
     # One sentence of ~290 characters before; now each polite ending (思います, します, ですよね) closes one
-    sentences = _sentences(os.path.join(ja_resources_dir, "auto_captions_transcript.txt"))
+    sentences = _sentences(os.path.join(ja_resources_dir, "sentences", "auto_captions_transcript.txt"))
     assert len(sentences) >= 10
     for whole in ("親子丼の作り方を紹介したいと思います", "玉ねぎは薄切りにします", "ここで鶏肉を入れます",
                   "卵は半熟ぐらいが一番おいしいですよね", "うんいい匂いがしてきました"):
         assert whole in sentences
     assert max(map(len, sentences)) < 60              # every one short enough to be an example (≤ 150)
     assert "".join(sentences) == "".join(analyzer.strip_text_conventions(
-        open(os.path.join(ja_resources_dir, "auto_captions_transcript.txt"), encoding="utf-8").read()).split())
+        open(os.path.join(ja_resources_dir, "sentences", "auto_captions_transcript.txt"), encoding="utf-8").read()).split())
 
 
 def test_the_old_reading_was_one_sentence_so_the_rule_is_what_cuts_it(ja_resources_dir, monkeypatch):
     # Why the rule exists: with it off the whole video is one sentence
     monkeypatch.setattr(analyzer, "transcript_sentences", lambda text, kind, language="ja": text)
-    assert len(_sentences(os.path.join(ja_resources_dir, "auto_captions_transcript.txt"))) == 1
+    assert len(_sentences(os.path.join(ja_resources_dir, "sentences", "auto_captions_transcript.txt"))) == 1
 
 
 def test_a_punctuated_auto_transcript_reads_exactly_as_before(ja_resources_dir, monkeypatch):
     # YouTube punctuates auto captions uploaded since 2025: every stretch is under the gate, nothing moves
-    path = os.path.join(ja_resources_dir, "auto_captions_punctuated.txt")
+    path = os.path.join(ja_resources_dir, "sentences", "auto_captions_punctuated.txt")
     now = _sentences(path)
     monkeypatch.setattr(analyzer, "transcript_sentences", lambda text, kind, language="ja": text)
     assert now == _sentences(path)
@@ -104,7 +104,7 @@ def test_an_interjection_after_a_caption_join_opens_a_new_sentence():
 
 # --- other kinds and Chinese: every caption join closes --------------------------------------------------------- #
 def test_chinese_creator_captions_close_at_each_caption_and_a_comma_runs_on(zh_resources_dir):
-    sentences = _sentences(os.path.join(zh_resources_dir, "creator_captions_transcript.txt"), "zh")
+    sentences = _sentences(os.path.join(zh_resources_dir, "sentences", "creator_captions_transcript.txt"), "zh")
     assert sentences[:4] == ["大家好", "欢迎回到我的频道", "今天我想跟大家聊一聊", "我是怎么开始学做饭的"]
     assert "其实一开始我什么都不会， 连鸡蛋都煎不好" in sentences      # the creator's comma: the caption runs on
     assert sentences[-1] == "我们下期再见"
@@ -148,7 +148,7 @@ def test_the_timestamped_format_one_caption_a_line_is_untouched(tmp_path):
 
 
 def test_crlf_and_lf_transcripts_read_the_same_sentences(tmp_path, ja_resources_dir):
-    text = open(os.path.join(ja_resources_dir, "auto_captions_transcript.txt"), encoding="utf-8").read()
+    text = open(os.path.join(ja_resources_dir, "sentences", "auto_captions_transcript.txt"), encoding="utf-8").read()
     lf = _sentences(_write(tmp_path, text, name="lf [Xk3Tq9Lm2Pz].txt"))
     crlf = _sentences(_write(tmp_path, text, name="crlf [Xk3Tq9Lm2Pz].txt", newline="\r\n"))
     assert lf == crlf and len(lf) >= 10
@@ -156,7 +156,7 @@ def test_crlf_and_lf_transcripts_read_the_same_sentences(tmp_path, ja_resources_
 
 def test_the_token_store_reads_the_same_sentences_as_a_generate(ja_resources_dir):
     # One reader for every caller: the store reads extract_text with its facts ("captions" kept)
-    path = os.path.join(ja_resources_dir, "auto_captions_transcript.txt")
+    path = os.path.join(ja_resources_dir, "sentences", "auto_captions_transcript.txt")
     facts = {}
     text = analyzer.extract_text(path, "ja", facts)
     assert facts["captions"] == "native auto"

@@ -2,9 +2,10 @@
 
 Every button and toggle carries a tooltip (D17); this is how it shows: after 380 ms, or 60 ms when another showed
 within the last 500 ms; above its control and centred on it, 8 px away, flipped below at the top of the screen and
-kept inside it; on keyboard focus too; hidden on a press, a scroll, a key, leaving the control or the window. Its text
-is the control's `toolTip()` (rich text allowed), at the tooltip type size × the text size, at most 300 px × the text
-size wide. Qt's own `QToolTip` is suppressed for any widget the bubble serves.
+kept inside it; on keyboard focus too; hidden on a press, a scroll, a key, leaving the control or the window, or the
+control deleted while its bubble waits (CONNECTIONS-FIXES 1). Its text is the control's `toolTip()` (rich text
+allowed), at the tooltip type size × the text size, at most 300 px × the text size wide. Qt's own `QToolTip` is
+suppressed for any widget the bubble serves.
 
 With the freeze switch on (tests, captures) it shows at once.
 
@@ -15,6 +16,7 @@ or Enter / Space. A visible line under a title stays only where it is a concrete
 """
 import time
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PyQt6.QtGui import QFont, QFontMetricsF, QGuiApplication, QPainter, QTextDocument
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
@@ -175,6 +177,9 @@ class Tooltips(QObject):
 
     def _show_now(self):
         w = self._target
+        if w is not None and sip.isdeleted(w):          # gone while its bubble waited: Qt asks a hidden control too
+            self.hide()                                  # (a card's button, deleted with the card: no event of its own)
+            return
         if w is None or not w.isVisible():
             return
         rect, text = self._part

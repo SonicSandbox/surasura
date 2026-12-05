@@ -161,3 +161,34 @@ def test_the_token_store_reads_the_same_sentences_as_a_generate(ja_resources_dir
     text = analyzer.extract_text(path, "ja", facts)
     assert facts["captions"] == "native auto"
     assert text.count("\n") >= 9
+
+
+# --- the rule's edges, read straight off transcript_sentences ---------------------------------------------------- #
+def test_a_manual_caption_ending_in_an_arrow_runs_on_into_the_next():
+    # A creator's caption ending in → goes on in the next one, as a subtitle's cue does (close_cue): no end there,
+    # while the other joins of the same stretch still close
+    body = ("今日は皆さんと一緒に→ 京都の古いお寺を回っていきたいと思います 最初に来たのは清水寺です "
+            "ここは観光客でいつもにぎやかな場所なんですが 朝早く来るととても静かです "
+            "本堂からの景色を見てください 町全体が見渡せます 次は坂を下りて三年坂の方へ行ってみましょう")
+    out = analyzer.transcript_sentences(body, "manual", "ja")
+    assert "一緒に→ 京都の古いお寺" in out
+    assert "最初に来たのは清水寺です\nここは観光客で" in out
+
+
+def test_desu_kara_opens_a_sentence_after_a_polite_end():
+    # です + から is a sentence opener (ですから: "so"): the polite end before it closes, though です is an auxiliary
+    body = ("私はこの町で生まれて この町で育ったんです ですから町の人はみんな昔からの知り合いなんですよ "
+            "商店街の八百屋さんも魚屋さんも 小さい頃からずっと私のことを知っています 今日はそんな町を案内していきます "
+            "まずは駅前の古い喫茶店から行ってみましょう")
+    out = analyzer.transcript_sentences(body, "native auto", "ja")
+    assert "育ったんです\nですから町の人は" in out
+
+
+def test_an_interjection_the_tagger_files_as_an_adverb_still_opens_a_sentence():
+    # まあ after a noun at a caption join: UniDic reads it as an adverb (副詞), not an interjection — the rule's list
+    # of interjections (by lemma) still opens a sentence there
+    body = ("この店は駅の近くにある小さな定食屋さんで 看板に大きく書いてあるのはお店の名前 まあ そうなんだけど "
+            "今日は焼き魚の定食を頼んでみることにしました ご飯と味噌汁はおかわりが自由なのもうれしいポイントです "
+            "お店の中はお昼時なのでかなり混んでいます")
+    out = analyzer.transcript_sentences(body, "native auto", "ja")
+    assert "お店の名前\nまあ" in out

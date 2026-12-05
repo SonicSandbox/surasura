@@ -2889,7 +2889,7 @@ def _cedict_table(name):
     return table
 
 
-def chinese_cut(text):
+def chinese_cut(text, cued=None):
     """The pieces of `text` — read already (tagger_text) and in Simplified, the only script jieba's dictionary
     holds — in order: together they spell the text.
 
@@ -2898,13 +2898,14 @@ def chinese_cut(text):
     lists as words (吃了饭, 一碗, 电影吧, 很多): an entry CC-CEDICT doesn't list whose words hold grammar is read as
     those words, and a count CC-CEDICT lists is read as its number and its measure word (一个 is 一 + 个) — the table
     scripts/build_cedict_data.py builds (app/cedict_data.py). Pieces that say one word doubled are one piece
-    (_join_doubled); chinese_base reads its word."""
+    (_join_doubled); chinese_base reads its word. `cued`, a set: receives the place of each name the address cue
+    joined (`_address_names`)."""
     import jieba   # lazy (cached after first use): only a Chinese run loads jieba
     pieces = list(jieba.cut(text, cut_all=False, HMM=False))
     splits = _cedict_table("splits")
     if not splits:
         return pieces
-    return _address_names(_join_doubled(_guessed_names(pieces, splits), text))
+    return _address_names(_join_doubled(_guessed_names(pieces, splits), text), cued)
 
 
 _CHINESE_CHAR = {}      # one character -> whether it is Chinese (_ZH_TARGET_RE, asked once per character)
@@ -2981,13 +2982,15 @@ def _zh_grammar_char(char):
     return tag.startswith(_ADDRESS_TRIM) and tag != "rg"
 
 
-def _address_names(pieces):
+def _address_names(pieces, cued=None):
     """`pieces` with each name the cut broke into single characters, right before an address term, one piece: the run of
     2+ Chinese characters cut one by one (no number) that ends at 先生 / 小姐 / 女士 / 太太 / 夫人, from after its last
     grammar character (`_zh_grammar_char`) or 是 (谢谢 + 阿 / 兹 / 克 + 先生 is 阿兹克; 是 + 凡 / 森 / 特 + 先生 is
     是 + 凡森特; 见 / 过 / 凯 / 茜 + 太太 is 见 / 过 / 凯茜). A
     whole word there stays the word (正义小姐: per-use names are not built), and so does a run of one (王 + 先生). Only a
-    cut holding an address term is looked at (one isdisjoint, in C); jieba's tag table is read on the first such run."""
+    cut holding an address term is looked at (one isdisjoint, in C); jieba's tag table is read on the first such run.
+    `cued`, a set: receives each joined name's place among the pieces returned (the token store records it for the
+    library's names table: app/names.py § Chinese)."""
     if _ADDRESS.isdisjoint(pieces):
         return pieces
     out = []
@@ -3003,6 +3006,8 @@ def _address_names(pieces):
                         break
                 if len(out) - j >= 2:
                     out[j:] = ["".join(out[j:])]
+                    if cued is not None:
+                        cued.add(j)
         out.append(piece)
     return out
 
@@ -3209,8 +3214,9 @@ class ChineseTokenizer(Tokenizer):
         """Yields (sentence_string, list_of_filtered_tokens).
 
         `names`, an app.names.Record, receives every run of single characters the library's table could join (its
-        sentence as yielded and the counted tokens it covers) and each run character's uses — how the token store
-        keeps them for later (app/names.py § Chinese)."""
+        sentence as yielded and the counted tokens it covers), each name the address cue joined ("c": 阿兹克先生 teaches
+        the table 阿兹克) and each of their characters' uses — how the token store keeps them for later (app/names.py
+        § Chinese)."""
         # The text is cut by chinese_cut, the one Chinese cut every caller reads
         # We need to manually handle sentence splitting because jieba just streams tokens
         
@@ -3243,7 +3249,8 @@ class ChineseTokenizer(Tokenizer):
                 yield w, words[pos:end], (shown[pos:end] if at is None else shown[at[pos]:at[end]])
                 pos = end
 
-        pieces = chinese_cut(cut)
+        cued = set() if names is not None else None     # the places of the names the address cue joined
+        pieces = chinese_cut(cut, cued)
         if self.library and names is None:
             pieces = _zh_library_join(pieces, words)
         sounds = set(chinese_sounds(pieces))    # sounds standing on their own: no word (§ Sounds are no words)
@@ -3309,7 +3316,15 @@ class ChineseTokenizer(Tokenizer):
             
             current_sentence_surface.append(surface)
             if names is not None:
-                if not is_skippable and _zh_run_piece(piece):
+                if k in cued and not is_skippable:
+                    # A name the cue joined is the run the cut broke (阿 / 兹 / 克 + 先生): counted as one, so a name
+                    # the library only meets before 先生 joins without it too (阿兹克喝了魔药). One append a join.
+                    if run:
+                        close_run()
+                    names.c[word] += 1
+                    for char in word:
+                        names.q[char] += 1
+                elif not is_skippable and _zh_run_piece(piece):
                     if not run:
                         run_at = len(current_sentence_tokens)
                     run.append((word, surface))

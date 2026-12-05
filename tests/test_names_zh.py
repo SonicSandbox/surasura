@@ -141,6 +141,25 @@ def test_the_index_records_each_run_and_its_characters_uses():
     assert data["q"]["兹"] == 1 and "和" not in data["q"]
 
 
+def test_the_index_records_each_name_the_cue_joined_as_its_run():
+    """A name the address cue joins (谢谢阿兹克先生) reaches the index as one piece, no run of single characters: it is
+    recorded apart ("c") with its characters' uses, so the table can learn it; a whole word before 先生 (王 alone) and
+    a text with no address term record none — and a Japanese record never carries the key (its data unchanged)."""
+    cued = set()
+    assert analyzer.chinese_cut("谢谢阿兹克先生", cued) == ["谢谢", "阿兹克", "先生"] and cued == {1}
+    record = names.Record()
+    tok = analyzer.ChineseTokenizer(library=False)
+    list(tok.tokenize_sentences("谢谢阿兹克先生。\n是凡森特先生吗？\n王先生来了。\n", names=record))
+    data = record.data()
+    assert data["c"] == {"阿兹克": 1, "凡森特": 1}
+    assert not [span for span in data["s"] if span[6] in ("阿兹克", "凡森特")], "never a run span: nothing to join"
+    assert data["q"]["阿"] == 1 and data["q"]["特"] == 1 and "王" not in data["q"]
+    plain = names.Record()
+    list(tok.tokenize_sentences("莫雷蒂和阿兹克一起去。\n", names=plain))
+    assert "c" not in plain.data()
+    assert "c" not in names.Record().data()
+
+
 # --- the library's table -------------------------------------------------------------------------------------------- #
 def _record(*runs, q=None, auto=False):
     """One file's record as the index writes it: each run (a spelling) once, and each character's run uses."""
@@ -188,6 +207,31 @@ def test_auto_captions_count_toward_nothing_and_no_records_is_an_empty_table():
     assert names.zh_tables([_record("莫雷蒂", auto=True)] * 5)["w"] == {}
     empty = names.zh_tables([])
     assert empty["w"] == {} and empty["lang"] == "zh"
+
+
+def _cued(name, times, q=None):
+    """One file's record holding a name the address cue joined `times` times, as the index writes it."""
+    return {"s": [], "q": Counter(q if q is not None else name * times), "c": {name: times}}
+
+
+def test_a_name_met_only_before_an_address_term_joins_and_is_a_person():
+    """阿兹克 met only as 阿兹克先生, three times over two files: the table learns it as it would the run (its parts
+    阿兹 / 兹克 left to it) and lists it a person's ("p"); twice is below FLOOR; the term 魔药 is in no "p"; a file of
+    auto-generated captions teaches nothing."""
+    tables = names.zh_tables([_cued("阿兹克", 2), _cued("阿兹克", 1), _record("魔药")] + [_record("魔药")] * 2)
+    assert set(tables["w"]) == {"阿兹克", "魔药"} and tables["p"] == ["阿兹克"]
+    assert tables["stamp"] == names.stamp_of({k: v for k, v in tables.items() if k != "stamp"})
+    assert "阿兹克" not in names.zh_tables([_cued("阿兹克", 2)])["w"]
+    assert "p" not in names.zh_tables([_record("魔药")] * 3)
+    assert names.zh_tables([dict(_cued("阿兹克", 3), a=1)])["w"] == {}
+
+
+def test_a_name_the_cue_joins_and_runs_both_count_toward_one_stickiness():
+    """凡森特 once in a run and twice before 先生: three uses, each character's uses three — it joins; with its
+    characters used nine times in runs (3/9) it doesn't, cue or not."""
+    tables = names.zh_tables([_record("凡森特"), _cued("凡森特", 2)])
+    assert set(tables["w"]) == {"凡森特"} and tables["p"] == ["凡森特"]
+    assert names.zh_tables([_record("凡森特", q="凡森特" * 7), _cued("凡森特", 2)])["w"] == {}
 
 
 # --- joining live text ---------------------------------------------------------------------------------------------- #
@@ -294,6 +338,13 @@ def test_a_spelling_the_library_joins_is_never_ignored_and_none_is_none():
     assert names.zh_name_words([]) == []
 
 
+def test_a_spelling_the_library_joins_is_ignored_when_the_cue_named_it_a_person():
+    """阿兹克 is in the table and in its people ("p": the address cue joined it), so Ignore names hides it; 魔药 and
+    莫雷蒂, table spellings no cue named, stay counted."""
+    tables = {"w": TABLE, "p": ["阿兹克"]}
+    assert names.zh_name_words(["魔药", "莫雷蒂", "阿兹克", "克莱恩"], tables) == ["克莱恩", "阿兹克"]
+
+
 # --- the token store ------------------------------------------------------------------------------------------------ #
 def test_the_store_keeps_the_shows_table_and_its_names(tmp_path):
     """After indexing, the store holds the show's table (莫雷蒂, 魔药) and the names Ignore names hides — the people
@@ -304,6 +355,21 @@ def test_the_store_keeps_the_shows_table_and_its_names(tmp_path):
         assert {"莫雷蒂", "魔药"} <= set(tables["w"]) and tables["lang"] == "zh"
         words = json.loads(store.get_meta("names_words"))
         assert {"克莱恩", "班森", "阿兹克"} <= set(words) and not {"莫雷蒂", "魔药"} & set(words)
+    finally:
+        store.close()
+
+
+def test_a_name_the_library_meets_before_an_address_term_joins_everywhere(tmp_path, monkeypatch):
+    """阿兹克 three times before 先生 and once alone (阿兹克喝了药): the store's table learns it from the cue's joins,
+    so the cached line without 先生 reads it as one word too, and Ignore names may hide it (a person: "p")."""
+    files = {"show/ep1.txt": "谢谢阿兹克先生。\n阿兹克先生在家。\n", "show/ep2.txt": "是阿兹克先生吗？\n阿兹克喝了药。\n"}
+    store, paths = _store(tmp_path, files)
+    try:
+        tables = store.names_tables()
+        assert "阿兹克" in tables["w"] and tables["p"] == ["阿兹克"]
+        assert "阿兹克" in json.loads(store.get_meta("names_words"))
+        monkeypatch.setitem(analyzer.LOGIC, "names_zh_terms", True)
+        assert ["阿兹克", "喝", "了", "药"] in _surfaces(store.file_tokens(paths[1]))
     finally:
         store.close()
 

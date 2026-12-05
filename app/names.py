@@ -781,7 +781,7 @@ class Record:
     def __init__(self):
         self.spans, self.ks, self.k1, self.p = [], {}, Counter(), Counter()
         self.jc, self.jb, self.q, self.auto = Counter(), {}, Counter(), False
-        self.n = Counter()
+        self.n, self.c = Counter(), Counter()
         self.clues = None           # the file's own name clues (file_clues), kept with its record ("w")
 
     def read_line(self, words):
@@ -831,6 +831,8 @@ class Record:
                 "n": self.n, "q": self.q}
         if self.auto:
             data["a"] = 1
+        if self.c:
+            data["c"] = self.c          # Chinese: the names the address cue joined (§ Chinese)
         if self.clues:
             data["w"] = self.clues      # the file's own name clues: a file read back from its sentences reads with them
         return data
@@ -1405,9 +1407,11 @@ class WorkNames:
 # a name (是 + 阿 / 兹 / 克), so every part of a run, 2..ZH_LONGEST characters, is weighed, and the longest the table
 # holds is joined from the left (`_inside`). A run is cut one character at a time by jieba's dictionary and never holds
 # a number, a sound or a pronoun / preposition / conjunction / particle character (`analyzer._zh_run_piece`).
-# The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w", and "q": each run
-# character's uses) as it indexes it, computes the table after indexing (`zh_tables`), applies it as its cache is read
-# (`apply_spans`), and live text joins through `join_zh` (analyzer.ChineseTokenizer). Shared data never sees it.
+# The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w"; "c": each name the
+# address cue joined, analyzer._address_names, counted as a run — a name met only before 先生 joins without it too;
+# "q": each of their characters' uses) as it indexes it, computes the table after indexing (`zh_tables`), applies it
+# as its cache is read (`apply_spans`), and live text joins through `join_zh` (analyzer.ChineseTokenizer). Shared data
+# never sees it.
 # Ignore names (logic.ignore_names, off by default) reads Chinese too: `zh_name_words`.
 ZH_LONGEST = 6          # characters: the longest part of a run weighed as a name or a term
 
@@ -1416,9 +1420,11 @@ def zh_tables(records, previous=None):
     """The Chinese library's table from every file's `Record` data: {"w": {spelling: [stickiness, spelling, "",
     spelling]}, "lang": "zh", "stamp": …} — each part of a recorded run, 2..ZH_LONGEST characters, joins at STICKY with
     FLOOR uses, or stays while KEEP when `previous` holds it; a part nearly always used inside a longer one that joins
-    (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds. A record
-    of auto-generated captions ("a") counts toward nothing. One pass over the records' runs: O(runs × ZH_LONGEST)."""
-    uses, lone = Counter(), Counter()
+    (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds. A name
+    the address cue joined ("c") counts as its run, and one that joins is listed a person's ("p": `zh_name_words`). A
+    record of auto-generated captions ("a") counts toward nothing.
+    One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST)."""
+    uses, lone, cued = Counter(), Counter(), set()
     for data in records:
         if data.get("a"):
             continue
@@ -1432,6 +1438,12 @@ def zh_tables(records, previous=None):
             for a in range(size - 1):
                 for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
                     uses[spelling[a:b]] += 1
+        for spelling, n in data.get("c", {}).items():       # a name the address cue joined: its run, n times
+            cued.add(spelling)
+            size = len(spelling)
+            for a in range(size - 1):
+                for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
+                    uses[spelling[a:b]] += n
     before = (previous or {}).get("w", {})
     passed = {}
     for spelling, n in uses.items():
@@ -1464,6 +1476,9 @@ def zh_tables(records, previous=None):
             if not freq.get(simple[spelling]) and simple[spelling] not in listed}
     tables = {"w": {spelling: [round(stick, 3), spelling, "", spelling] for spelling, stick in sorted(passed.items())},
               "lang": "zh"}
+    people = sorted(cued.intersection(passed))
+    if people:
+        tables["p"] = people        # the ones the address cue joined: people's names, which Ignore names may hide
     tables["stamp"] = stamp_of(tables)
     return tables
 
@@ -1518,14 +1533,14 @@ def zh_name_words(lemmas, tables=None):
     阿兹克), that CC-CEDICT lists as no common word (谢谢 and 小姐 are tagged nr, and are words), that holds no common word
     of 2+ characters (a phrase), and that ends in no grammar character (`analyzer._zh_grammar_char`: a
     name may end in 克 or 特, which jieba tags a numeral and an adverb). Never a part the library's table joins
-    (`tables`: as often a term as a person — 魔药), nor a common word a show uses as a name (愚者): ignoring a lemma hides
-    it everywhere. One pass over the words with set lookups; CC-CEDICT is asked only of the person-tagged and unknown
+    (`tables`: as often a term as a person — 魔药) unless the address cue joined it ("p": 阿兹克先生), nor a common word a
+    show uses as a name (愚者): ignoring a lemma hides it everywhere. One pass over the words with set lookups; CC-CEDICT is asked only of the person-tagged and unknown
     ones."""
     from app import analyzer, zh_script
     import jieba
     jieba.initialize()
     freq, tags = jieba.dt.FREQ, analyzer._zh_tags()
-    joined = set(((tables or {}).get("w") or {}))
+    joined = set(((tables or {}).get("w") or {})).difference((tables or {}).get("p") or ())
     persons = {}
     for lemma in lemmas:
         if len(lemma) < 2 or lemma in joined or not analyzer.chinese_word(lemma):

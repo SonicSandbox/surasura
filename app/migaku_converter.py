@@ -41,7 +41,7 @@ SQLITE_NAMES = (".db", ".sqlite", ".sqlite3")  # a file named so is read as a da
 LIST_SOURCE = "List"                  # a list's entries' `source` (the word lists show it as "imported")
 WORD_MAX = 64                         # a line longer than this is no word (word_marks.WORD_MAX)
 LIST_SAMPLE = 20                      # the lines the delimiter is judged on
-DELIMITERS = ("\t", ",", ";")        # a CSV / TSV's, the first that every sampled line holds
+DELIMITERS = ("\t", ",", ";")        # a CSV / TSV's: the one most sampled lines hold (ties: this order)
 # a header cell naming the word's column (NFKC, lowercased); a first line naming none is still skipped when it holds no
 # Japanese / Chinese (`Word,Reading` in another word)
 HEADER_NAMES = frozenset(("word", "words", "term", "expression", "dictform", "vocab", "vocabulary", "kanji", "hanzi",
@@ -122,9 +122,11 @@ def read_list(path, language=None):
     (counted); each word once, as first written. One pass over the lines."""
     lines = [line for line in read_text(path, language).splitlines()
              if line.strip() and not line.lstrip().startswith("#")]
-    sample = lines[:LIST_SAMPLE]
-    delimiter = next((d for d in DELIMITERS if sample and all(d in line for line in sample)), None)
-    rows = csv.reader(lines, delimiter=delimiter) if delimiter else ([line] for line in lines)
+    sample = lines[1:LIST_SAMPLE + 1] or lines           # the lines under a header (which may hold no delimiter)
+    held, _first, delimiter = max((sum(d in line for line in sample), -i, d) for i, d in enumerate(DELIMITERS))
+    delimiter = delimiter if held else None
+    # each line its own row: a stray quote never swallows the lines after it
+    rows = (next(csv.reader([line], delimiter=delimiter)) for line in lines) if delimiter else ([line] for line in lines)
     marks = sentence_marks(language)
     letter = WORD_LETTER.get(language, WORD_LETTER["ja"])
     column, first = 0, True
@@ -135,12 +137,15 @@ def read_list(path, language=None):
             first = False
             names = [_key(cell).lower() for cell in row]
             named = next((i for i, name in enumerate(names) if name in HEADER_NAMES), None)
-            if named is not None:
+            if named is not None and (len(row) > 1 or names[named].isascii()):    # 言葉 alone: a word, kept
                 column = named
                 continue
             if not any(letter.search(_key(cell)) for cell in row) and len(lines) > 1:
                 continue                                  # a header of other words (no Japanese / Chinese in it)
-        term = row[column].strip() if column < len(row) else ""
+        if column >= len(row):
+            left_out += 1                                 # a line short of the word's column
+            continue
+        term = row[column].strip()
         if not term:
             continue
         key = _key(term)
@@ -332,8 +337,8 @@ def convert_db_to_json(db_path, output_json=None, language=None, expect=None, ad
                 from app.anki_sync import added_words
                 current, words, added = added_words(output_json, lock_language, words)
                 print(f"Adding {added} words")
-                if isinstance(current, dict):
-                    json_data = dict(current, words=words)
+                if isinstance(current, dict):             # its own keys kept; dated and counted as the .apkg add does
+                    json_data = dict(current, words=words, exportDate=datetime.now().isoformat(), statistics=stats)
                 elif current is not None:
                     json_data = words
             else:

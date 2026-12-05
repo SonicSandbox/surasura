@@ -32,7 +32,7 @@ def _write_known(language, words):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "KnownWord.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"exportDate": "2026-12-01T10:00:00", "words": words}, f, ensure_ascii=False)
+        json.dump({"exportDate": "2026-12-01T10:00:00", "source": "AnkiConnect", "words": words}, f, ensure_ascii=False)
     return path
 
 
@@ -91,6 +91,60 @@ def test_a_header_of_other_words_is_skipped_without_counting_it(tmp_path):
     p.write_text("Front,Back\n猫,ねこ\n犬,いぬ\n", encoding="utf-8")
     words, split, _kind = read_any(str(p), "ja")
     assert _forms(words) == ["猫", "犬"] and split.left_out == 0
+
+
+def test_a_header_with_no_delimiter_over_tab_separated_rows_still_splits_them(tmp_path):
+    """The delimiter is judged on the lines under the first: a lone `word` header over TSV rows."""
+    p = tmp_path / "deck.tsv"
+    p.write_text("word\n猫\tねこ\n犬\tいぬ\n", encoding="utf-8")
+    words, split, _kind = read_any(str(p), "ja")
+    assert _forms(words) == ["猫", "犬"] and split.left_out == 0
+
+
+def test_the_delimiter_is_the_one_most_lines_hold_and_a_lone_csv_line_still_splits(tmp_path):
+    """A plain list with one `word,reading` line takes its word; a CSV with one tab-holding line stays a CSV."""
+    p = tmp_path / "mixed.txt"
+    p.write_text("猫\n犬\n一石二鳥,いっせきにちょう\n", encoding="utf-8")
+    assert _forms(read_any(str(p), "ja")[0]) == ["猫", "犬", "一石二鳥"]
+    p.write_text("猫,ねこ\n犬,いぬ\n鳥,とり\t(bird)\n", encoding="utf-8")
+    assert _forms(read_any(str(p), "ja")[0]) == ["猫", "犬", "鳥"]
+
+
+def test_an_add_writes_each_new_word_once_and_never_ignores_a_word_the_learner_knows(tmp_path):
+    """Migaku holds 夜市 twice (two readings) and ignores 认真, which the learner knows: one 夜市 added, 认真 left
+    known and not ignored."""
+    db = tmp_path / "MigakuDb.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE WordList (dictForm TEXT, secondary TEXT, knownStatus TEXT, hasCard INTEGER, "
+                 "language TEXT)")
+    conn.executemany("INSERT INTO WordList VALUES (?, ?, ?, ?, ?)",
+                     [("夜市", "yèshì", "KNOWN", 0, "zh"), ("夜市", "yè shì", "KNOWN", 0, "zh"),
+                      ("认真", "rènzhēn", "IGNORED", 0, "zh"), ("小吃", "xiǎochī", "IGNORED", 0, "zh")])
+    conn.commit()
+    conn.close()
+    _write_known("zh", [{"dictForm": "认真", "knownStatus": "KNOWN", "hasCard": 1, "source": "AnkiConnect"}])
+    assert convert_db_to_json(str(db), language="zh", add=True, expect=(1, 2)) is True
+    added = [(w["dictForm"], w["knownStatus"]) for w in _read_known("zh")["words"][1:]]
+    assert added == [("夜市", "KNOWN"), ("小吃", "IGNORED")]
+
+
+def test_a_list_starting_with_a_word_that_names_a_column_keeps_it(tmp_path):
+    """言葉 alone on the first line is a word of the list, never a header (a header word skips only beside other cells,
+    or in English)."""
+    p = tmp_path / "list.txt"
+    p.write_text("言葉\n約束\n", encoding="utf-8")
+    assert _forms(read_any(str(p), "ja")[0]) == ["言葉", "約束"]
+    p.write_text("Word\n言葉\n", encoding="utf-8")
+    assert _forms(read_any(str(p), "ja")[0]) == ["言葉"]
+
+
+def test_a_stray_quote_spoils_only_its_own_line_and_a_short_row_is_counted(tmp_path):
+    """csv would read an unclosed quote on through the next lines: each line is its own row. A row without the word's
+    column (the header named the second) is counted left out, never dropped unsaid."""
+    p = tmp_path / "vocab.csv"
+    p.write_text('拼音,词语\n"xiǎo,小吃\nyèshì,夜市\nrènzhēn\n', encoding="utf-8")
+    words, split, _kind = read_any(str(p), "zh")
+    assert _forms(words) == ["夜市"] and split.left_out == 2      # the quoted line and the short one, counted
 
 
 def test_crlf_and_a_shift_jis_list_read_as_the_same_words(tmp_path, ja_resources_dir):
@@ -158,7 +212,8 @@ def test_adding_a_list_keeps_every_word_the_learner_has_and_adds_only_new_ones(j
     assert (now, after) == (2, 8)                              # + 食べる 冒険 約束 勇者 ｶﾀｶﾅ 旅
     assert convert_db_to_json(lst, language="ja", add=True, expect=(now, after)) is True
     data = _read_known("ja")
-    assert data["exportDate"] == "2026-12-01T10:00:00"         # the file's own keys kept: only words were added
+    assert data["source"] == "AnkiConnect"                     # the file's own keys kept; dated now, as the .apkg add
+    assert data["exportDate"] != "2026-12-01T10:00:00"
     assert data["words"][:4] == JA_CURRENT
     assert _forms(data["words"][4:]) == ["食べる", "冒険", "約束", "勇者", "ｶﾀｶﾅ", "旅"]
     assert anki_sync.count_known("ja") == after

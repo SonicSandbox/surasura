@@ -525,10 +525,12 @@ def _loop(loaded, languages, looks=None):
 def _release_finish(summary, runner):
     """P3.2-AMN: outside the lock, a check still running gets what is left of its wait (`am_release.finish`) — after
     a run that ended or raised alike, never when the run stopped for an update or one is staged by now (looked at
-    `PROBE_LOOKS` times, as the command line does): the updater waits on this exit. Its attempt was saved before
-    GitHub was asked, so a check cut off still counts."""
+    `PROBE_LOOKS` times, as the command line does): the updater waits on this exit. Nor after a run stopped for a
+    Start over (START-OVER): its mover waits on this exit too. Its attempt was saved before GitHub was asked, so a
+    check cut off still counts."""
     try:
-        if summary is not None and summary.get("stopped") == runner.STOPPED_FOR_UPDATE:
+        if summary is not None and summary.get("stopped") in (runner.STOPPED_FOR_UPDATE,
+                                                              runner.STOPPED_FOR_START_OVER):
             return
         from app.connect import am_release
         if not am_release.running():

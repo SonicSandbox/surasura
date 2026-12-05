@@ -328,6 +328,8 @@ ANKI_WRITERS = {
     ("app/connect/shelf.py", "AnkiConnectAnki.remove_tag"): ("Connect", _CONNECT, "the shelf's Anki adapter: the "
                                                              "shelf's own tag off"),
     ("app/connect/undo.py", "AnkiConnectUndo.delete_notes"): ("Connect", _CONNECT, "Undo this batch's adapter"),
+    ("app/connect/runner.py", "Steps.drop_notes"): ("Connect", _CONNECT, "MEDIA-EXPECTED: its own just-made notes "
+                                                    "that came without the media they were set to have"),
     ("app/connect/tidy.py", "AnkiConnectTidy.change_deck"): ("Tidy", _TIDY, "Tidy's adapter: the cards it tidies "
                                                              "into a deck of their own for the package backup, and "
                                                              "back to their decks (a failed backup, a card that "

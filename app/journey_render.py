@@ -1149,18 +1149,22 @@ def _ready(plan, names, eps, kw, by_name):
     """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
     there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
     — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
-    Both are off the list at the run the page is drawn from, so every page word is one not learned yet: a card made but
-    never studied still counts against it. The plan's per-file counts hold each file's uses of every listed row, so an
-    episode with no new words of its own that still holds an earlier episode's word is never ready. `kw`
-    `_plan_words`', `names` / `by_name` as `_ahead`'s. An episode with a new word of its own is never read; no plan, or
-    no line for an episode: not ready (today's look)."""
+    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
+    but never studied counts against it. The counts table holds each file's uses of the listed rows only, so an episode
+    is learned when its line there holds no key — an earlier episode's word as much as its own. The plan's own tables
+    (an older run's, every key, learned or not) are asked for the page words' keys instead, and with none of those (the
+    list unread, or no page word in the plan) nothing is told ready. An episode with a new word of its own is never
+    read; no plan, or no line for an episode: not ready (today's look). `kw` `_plan_words`', `names` / `by_name` as
+    `_ahead`'s."""
     if plan is None or kw is None:
         return []
     try:
-        if not len(kw) and len(plan.keys):      # the plan lists words the page has none of (its list unread): none told
-            return []
-        undone = {k for k in kw if k >= 0}      # every page word's listed key: none of them learned yet
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
+        undone = None
+        if keys_of is None:
+            undone = {k for k in kw if k >= 0}  # the page words' keys: the listed ones, none learned yet
+            if not undone:
+                return []
         out = []
         for e, ep in enumerate(eps):
             name = names[e]
@@ -1171,14 +1175,13 @@ def _ready(plan, names, eps, kw, by_name):
             f = by_name.get(name)
             if f is None:
                 continue
-            if undone:                          # a set's isdisjoint walks the line's keys in C
-                if keys_of is not None:
-                    if not undone.isdisjoint(keys_of(f)):
-                        continue
-                else:
-                    line = plan.per_file[f]
-                    if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
-                        continue
+            if keys_of is not None:
+                if len(keys_of(f)):                             # a listed word in it, wherever first met
+                    continue
+            else:                               # a set's isdisjoint walks the line's keys in C
+                line = plan.per_file[f]
+                if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
+                    continue
             out.append(e)
         return out
     except Exception:

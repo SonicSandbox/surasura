@@ -175,3 +175,42 @@ def test_a_plan_that_lists_words_the_page_lacks_marks_nothing_ready(language, se
     _rows, plan, w = setup(language)
     out = jr.build(language, [], facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
     assert len(out.head["eps"]) == 3 and _ready(out) == [False] * 3
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_listed_word_the_page_does_not_show_still_keeps_its_episode_from_ready(language, tmp_path):
+    # the counts table lists only words not learned, so a listed word counts whether or not the page shows it: here
+    # w0 (first met in ep01, used in ep02) is listed but missing from the page's rows; ep02's own w2 is studied
+    rows, plan, w = _setup(language, tmp_path, learned={2, 3})
+    rows = [r for r in rows if r["Word"] != w[0]]
+    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    assert _ready(out) == [False, False, True]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_with_the_list_unread_the_counts_table_still_tells_a_learned_episode(language, tmp_path):
+    # the list's CSV unreadable (no page words): the counts table alone still says ep03 holds no listed word (its own
+    # w3 studied), so it is ready; ep01 and ep02 hold listed words, so they aren't
+    _rows, plan, w = _setup(language, tmp_path, learned={2, 3})
+    assert _ready(jr.build(language, [], facts=_facts(), plan=plan, pitch=_NoPitch())) == [False, False, True]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_plans_own_tables_tell_nothing_ready_when_no_page_word_is_in_the_plan(language):
+    # an older run's plan (no counts table) keeps every key, learned or not, so only the page words' keys say which
+    # are listed: with the page's words keyed apart from the plan's (another reading) none can be told, so none ready
+    rows, plan, w = _setup(language, learned={2, 3})
+    assert _ready(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())) == [False, False, True]
+    apart = [dict(r, Reading=r["Reading"] + "ー") for r in rows]
+    assert _ready(jr.build(language, apart, facts=_facts(), plan=plan, pitch=_NoPitch())) == [False] * 3
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_plans_own_tables_read_an_earlier_word_met_inside_a_set_phrase(language):
+    # an older plan keeps a file's set-phrase uses apart ("ph"): w0, used in ep02 only inside a phrase, still keeps
+    # ep02 from ready; ep03 holds only learned words
+    rows, plan, w = _setup(language, learned={2, 3})
+    lines = [{"main": [0, 2, 1, 1], "ph": (), "prog": (100, 90)}, {"main": [2, 3, 4, 1], "ph": [0, 1], "prog": (100, 90)},
+             {"main": [3, 1, 4, 5], "ph": (), "prog": (100, 90)}]
+    plan = Counts({}, plan.files, plan.keys, lines)
+    assert _ready(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())) == [False, False, True]

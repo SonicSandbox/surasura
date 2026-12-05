@@ -10,6 +10,9 @@ by `surasura-cli pick --words`):
 - `list`    — the episode's words on your Surasura list (the last Generate's), not known, with no card yet
 - `unknown` — every word Surasura reads in the episode that you don't know (Surasura's reading, ✅ G0.3-6)
 - `i1`      — only words with a line whose other words you all know
+With *Your word list* choosing the language's words (`mine_mode` "word_list", WHITELIST WL-3), Connect's pick runs as
+`unknown` with `allowed` the list's keys read live (`word_list.live`): a word added since the last Generate is sent
+though it has no row yet, a word taken off is not though it has one.
 Names follow Surasura's own setting (G1.3, Sonic: "based on their setting in surasura"): sent unless Ignore names
 (`logic.ignore_names`) is on — a name being whatever `names.name_lemma` says — and each name sent is marked (`name`)
 so its card is tagged `surasura::name` once made (`anki_miner.tag_names`). Grammar words — and a grammar expression's row (かもしれない, として:
@@ -672,12 +675,14 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
 
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
-         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None):
+         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
     `listed` ({(lemma, reading): list position}): the list's rows, for `list` (and the order of every mode: the list's
-    first). `carded`: the card keys (a card's word, its kana fold) of the words with a card. A line's other new words
+    first). `allowed` (a set of keys, WHITELIST WL-3: *Your word list*'s, `word_list.live`): only these may be sent,
+    in any mode — a key outside it never is, on the list's rows or not; None: no such limit. Swap ignores it.
+    `carded`: the card keys (a card's word, its kana fold) of the words with a card. A line's other new words
     are counted over what its card holds — the line and the lines its expansion adds (IS:268). `unsure` ([(lo, hi)]
     seconds, Tsu-U): tsubasa's `undetermined` spans of a subtitle it re-timed in parts — no card holds a line starting
     inside one (it may sit on the wrong side of the cut: Mattias's Tsubasa-sync #2); the word takes another line, or
@@ -830,6 +835,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             continue
         phrase = uses[0].phrase
         if is_known(key) or (phrase and key not in listed):
+            continue
+        if allowed is not None and key not in allowed:
             continue
         if mode == "list" and key not in listed:
             continue

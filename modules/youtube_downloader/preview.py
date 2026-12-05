@@ -258,12 +258,16 @@ def _build_tokenizer_and_known(language, settings):
     return tokenizer, known_tuples, known_lemmas, ignore
 
 
-def _names_in(text):
+def _names_in(text, language="ja"):
     """With Ignore names on, the video's own names — what the token store will record for it once it is in the
     library (app/names.py): read as the store reads a file, so a new episode's new names are ignored here as they will
-    be on the list. The library's names are already in the ignore set (`load_ignored_entries`)."""
+    be on the list. The library's names are already in the ignore set (`load_ignored_entries`). Chinese: its words
+    that are names (`names.zh_name_words`, NAMES-ZH-1)."""
     from app import names
     az = _az()
+    if language == "zh":
+        words = {token[0] for _s, tokens in az.ChineseTokenizer().tokenize_sentences(text) for token in tokens}
+        return set(names.zh_name_words(words, names.library_tables("zh")))
     record = names.Record()
     for _sentence in az.JapaneseTokenizer(library=False).tokenize_sentences(text, names=record):
         pass
@@ -297,8 +301,8 @@ def analyze_transcript(transcript_path, language):
         return (l, r) in known_tuples or l in known_lemmas or l in ignore
 
     text = az.extract_text(transcript_path, language)
-    if language == "ja" and (settings.get("logic") or {}).get("ignore_names"):
-        ignore = ignore | _names_in(text)
+    if language in ("ja", "zh") and (settings.get("logic") or {}).get("ignore_names"):
+        ignore = ignore | _names_in(text, language)
 
     total_instances = 0
     known_instances = 0

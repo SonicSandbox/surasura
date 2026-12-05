@@ -158,7 +158,10 @@ from operator import itemgetter
 #    store's known terms hold a known 毒棘's piece 棘 (とげ) — users rebuild once.
 # v35 a potential that is a verb of its own (analyzer § A potential that is a verb of its own, ENGINE_REVISION 58): a
 #    v34 row holds 近付く for 顔を近づける — users rebuild once.
-SCHEMA_VERSION = 35
+# v37 Chinese names (ENGINE_REVISION 61): a run of single characters before 先生 / 小姐 … is one name, and each
+#    Chinese file records its name candidates (app/names.py § Chinese): a v36 row holds 阿 / 兹 / 克 for 阿兹克先生
+#    and no names column — users rebuild once. (36: SENTENCES-1.)
+SCHEMA_VERSION = 37
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -1702,7 +1705,7 @@ class Store:
         mark = None
         if key is not None:
             state = self._songs_state(settings)
-            names = _digest(_names_reads(self.names_tables())) if self.language == "ja" else None
+            names = _digest(_names_reads(self.names_tables())) if self.language in ("ja", "zh") else None
             mark = json.dumps([key, state, names], ensure_ascii=False, separators=(",", ":"))
             if self.get_meta("songs_key") == mark:
                 paths, counted = [_norm(path) for path, numbers in songs.items() if numbers], set()
@@ -1751,7 +1754,7 @@ class Store:
         rolled back on a failure (a store locked by the indexer) and raised. `settings`: the run's one read."""
         state = self._songs_state_now = self._songs_state(settings)
         reads = switches = names = None
-        if self.language == "ja":
+        if self.language in ("ja", "zh"):
             reads, switches = _names_reads(self.names_tables()), _library_switches(self.language)
             names = _digest(reads)
         try:
@@ -1884,6 +1887,8 @@ class Store:
         ENGINE_REVISION: a share is the store's own counting of the lines (its tokens, `bound` pieces and language test,
         which SCHEMA_VERSION moves with), so a bump for another rule counts no song line again (RARITY-SONGS 2)."""
         state = [_SONG_SHARES, SCHEMA_VERSION, self.get_meta("build_sig")]
+        if self.language == "zh":
+            state += [list(_library_switches(self.language))]     # the Chinese names layer (app/names.py § Chinese)
         if self.language == "ja":
             on = phrase_rows_on(self.language, settings)
             state += [list(_library_switches(self.language)), on]
@@ -1959,7 +1964,7 @@ class Store:
     def _update_names_tables(self, cur, build_signature=None):
         """Compute the library's name tables from every file's recorded candidates (and the last tables, for the
         flip guard) and store them, with the library's names (`names.name_words`, for Ignore names) — after a
-        reconcile changed something. Japanese only. `build_signature`: the tokenizer identity the files were just
+        reconcile changed something. `build_signature`: the tokenizer identity the files were just
         read with (reconcile's), for `_names_adjust`'s per-file memory."""
         from app import analyzer, names
         row = cur.execute("SELECT value FROM meta WHERE key='names_tables'").fetchone()
@@ -1973,12 +1978,20 @@ class Store:
         rows = cur.execute(f"SELECT path, mtime, size, names, counted FROM files WHERE names IS NOT NULL AND "
                            f"{_EVIDENCE} ORDER BY rowid").fetchall()
         records = [_decode_counts(row[3]) for row in rows]
-        tables = names.compute_tables(records, previous, analyzer._sanitize_term)
+        if self.language == "zh":
+            # Chinese (app/names.py § Chinese): the show's names and terms; the names Ignore names hides are read off
+            # the vocabulary (one pass, set lookups), never off the table's joins.
+            tables = names.zh_tables(records, previous)
+            words = names.zh_name_words([row[0] for row in cur.execute("SELECT DISTINCT lemma FROM types")], tables)
+        else:
+            tables = names.compute_tables(records, previous, analyzer._sanitize_term)
+            words = None
         counted = [i for i, row in enumerate(rows) if row[4] == 1]
         adjust = self._names_adjust(cur, tables, [rows[i][:4] for i in counted], [records[i] for i in counted],
                                     build_signature)
-        for key, value in (("names_tables", tables), ("names_adjust", adjust),
-                           ("names_words", names.name_words(records, tables, analyzer._sanitize_term))):
+        if words is None:
+            words = names.name_words(records, tables, analyzer._sanitize_term)
+        for key, value in (("names_tables", tables), ("names_adjust", adjust), ("names_words", words)):
             value = json.dumps(value, ensure_ascii=False)
             cur.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=?",
                         (key, value, value))
@@ -2064,8 +2077,9 @@ class Store:
                         counts[(lemma, reading)] += sign
                         total += sign
             # A join takes its pieces away and gives each word beside it a new neighbour; no other word's place
-            # changes, so only those are asked again (a word's piece-ness is decided by its neighbours).
-            for s, joins in cuts.items():
+            # changes, so only those are asked again (a word's piece-ness is decided by its neighbours). Chinese keeps
+            # every word: no pieces.
+            for s, joins in (cuts.items() if self.language == "ja" else ()):
                 text, tokens = sentences[s]
                 pieces = alone.get(s)
                 if pieces is None:
@@ -2141,13 +2155,17 @@ class Store:
         hands it to every step (`suffix=`: the lookup, the per-term cache, the write — STORE-KEY). "" for Chinese.
         `settings`: the caller's fresh read (a run's one, Connect's and Junban's at their start: ONE-READ), read
         instead of the file."""
-        if self.language != "ja":
+        if self.language not in ("ja", "zh"):
             return ""
         try:
             from app import settings_manager
             logic = settings_manager.loaded(settings)["logic"]
         except Exception:
             return ""
+        if self.language == "zh":
+            # The Chinese names layer (app/names.py § Chinese): a known word is read with the table, while it's on.
+            stamp = (self.names_tables() or {}).get("stamp") if logic.get("names_zh_terms", True) else None
+            return f"|names=1:{stamp}" if stamp is not None else ""
         suffix = ""
         switches = [bool(logic.get(k, True))
                     for k in ("names_katakana", "names_recurring", "names_kanji", "names_work_terms")]
@@ -2621,7 +2639,7 @@ class Store:
             cur.execute("DELETE FROM aggregate WHERE count <= 0")  # prune emptied words
             self._apply(cur, pieces, "bound")
             cur.execute("DELETE FROM bound WHERE count <= 0")
-            if self.language == "ja" and (changed or cur.execute(
+            if self.language in ("ja", "zh") and (changed or cur.execute(
                     "SELECT 1 FROM meta WHERE key='names_tables'").fetchone() is None):
                 self._update_names_tables(cur, build_signature)
             if build_signature is not None and (stored is None or stored[0] != build_signature):   # S19: once
@@ -3264,13 +3282,13 @@ def ignored_names(language, settings=None, store=None):
     learns names too, unless they choose not to): the lemmas the last index found to be people's names
     (app/names.py `name_words`), read without writing anything. Part of `ignored_entries`, so every ignore set holds
     them — the list, the Rarity slider and automatic rarity, Junban, 例文, the sentence dictionary, the YouTube
-    preview. [] with the switch off, for Chinese, and before the first index. The switch is read fresh, as the build
+    preview. [] with the switch off and before the first index. The switch is read fresh, as the build
     signature's are: the dashboard's slider must see a change as the next Generate will. `settings`: the ones a caller
     has just loaded (Connect's known words, `sentence_corpus.known_sets`: STORE-KEY 2; Generate's), read instead of the
     file; one with no `logic` reads the file. `store`: the caller's open token store for this language, read for the
     names (its parse kept: `Store.names_words`) — none, or one that can't be read: a read-only connection of its own,
-    opened fresh (STORE-KEY 3)."""
-    if language != "ja":
+    opened fresh (STORE-KEY 3). Chinese since NAMES-ZH-1 (app/names.py `zh_name_words`)."""
+    if language not in ("ja", "zh"):
         return []
     try:
         logic = settings.get("logic") if isinstance(settings, dict) else None
@@ -3289,12 +3307,14 @@ def ignored_names(language, settings=None, store=None):
 
 
 def _library_switches(language):
-    """(recurring, kanji, terms): which of the library's name tables apply — Japanese only, as the run's settings
-    say."""
-    if language != "ja":
+    """(recurring, kanji, terms): which of the library's name tables apply, as the run's settings say — Chinese's one
+    table in the terms place (logic.names_zh_terms: app/names.py § Chinese)."""
+    if language not in ("ja", "zh"):
         return (False, False, False)
     try:
         from app import analyzer
+        if language == "zh":
+            return (False, False, bool(analyzer.LOGIC.get("names_zh_terms", True)))
         return tuple(bool(analyzer.LOGIC.get(key, True))
                      for key in ("names_recurring", "names_kanji", "names_work_terms"))
     except Exception:
@@ -4035,7 +4055,7 @@ def make_tokenizer(language, reinforce=False, script="asis"):
     analyzer.SANITIZE_JA = (language == "ja")
     # Japanese: each file as it reads alone, its name candidates recorded beside it (app/names.py) — the library's
     # tables are applied as the cache is read (`Store.file_tokens`), so a new table needs no re-tokenizing.
-    tok = analyzer.ChineseTokenizer(reinforce_segmentation=reinforce, script=script) \
+    tok = analyzer.ChineseTokenizer(reinforce_segmentation=reinforce, script=script, library=False) \
         if language == "zh" else analyzer.JapaneseTokenizer(library=False)
     has_lang, extract, bound_uses = analyzer.has_target_language, analyzer.extract_text, analyzer.bound_uses
     lemma_in_language = {}      # lemma -> has_lang(lemma), asked once per word: the count below runs on every token
@@ -4051,14 +4071,15 @@ def make_tokenizer(language, reinforce=False, script="asis"):
         text gives exactly what its file gave."""
         from app import names
         facts = facts or {}
-        record = names.Record() if language == "ja" else None
-        if record is not None:
-            record.auto = bool(facts.get("auto")) or facts.get("captions") in analyzer.AUTO_CAPTIONS
+        record = names.Record()
+        record.auto = bool(facts.get("auto")) or facts.get("captions") in analyzer.AUTO_CAPTIONS
+        if language == "zh":
+            # Chinese: each file's runs of single characters (app/names.py § Chinese), recorded as Japanese's candidates
+            sentences = list(tok.tokenize_sentences(text, names=record))
+        else:
             record.clues = facts.get("clues")      # the file's own name clues, kept with its record
             sentences = list(tok.tokenize_sentences(text, names=record, clues=record.clues) if record.clues
                              else tok.tokenize_sentences(text, names=record))
-        else:
-            sentences = list(tok.tokenize_sentences(text))
         counts, bound = Counter(), Counter()
         for s_text, s_tokens in sentences:
             for lemma, reading, surface, _orth in s_tokens:
@@ -4067,7 +4088,7 @@ def make_tokenizer(language, reinforce=False, script="asis"):
                     in_language = lemma_in_language[lemma] = has_lang(lemma, language)
                 if in_language or has_lang(surface, language):
                     counts[make_key(lemma, reading)] += 1
-            if record is not None:
+            if language == "ja":
                 for i in bound_uses(s_text, s_tokens):
                     bound[make_key(s_tokens[i][0], s_tokens[i][1])] += 1
         result = {"sentences": sentences, "counts": counts,
@@ -4082,8 +4103,8 @@ def make_tokenizer(language, reinforce=False, script="asis"):
                 result["words"] = sentence_table.file_words(sentences, language)
             except Exception:
                 pass
-        if record is not None:
-            result["names"] = record.data()
+        result["names"] = record.data()
+        if language == "ja":
             result["bound"] = bound
         return result
 

@@ -266,7 +266,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     from the reference data build, which also brings 歩きつかれる as 歩き疲れる's spelling); the set phrases whose verb
 #     that reads after を keyed so (手を休める: app/phrase_data.py); kanji 一 + 杯 is one word 一杯, as kana いっぱい is
 #     (§ Kanji 一杯: お腹一杯, 一杯飲む). SCHEMA_VERSION 35. 3.0.23.
-ENGINE_REVISION = 58
+# 61: Chinese names (NAMES-ZH-1): a run of 2+ single characters right before 先生 / 小姐 / 女士 / 太太 / 夫人 is one
+#     name (chinese_cut's `_address_names`: 阿兹克先生); a show's own names and terms the library keeps using
+#     together are one word (app/names.py § Chinese, behind logic.names_zh_terms); Ignore names reads Chinese.
+#     SCHEMA_VERSION 37. (59: SENTENCES-1, 60: COMPREHENSION-1.)
+ENGINE_REVISION = 61
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -2900,7 +2904,7 @@ def chinese_cut(text):
     splits = _cedict_table("splits")
     if not splits:
         return pieces
-    return _join_doubled(_guessed_names(pieces, splits), text)
+    return _address_names(_join_doubled(_guessed_names(pieces, splits), text))
 
 
 _CHINESE_CHAR = {}      # one character -> whether it is Chinese (_ZH_TARGET_RE, asked once per character)
@@ -2959,6 +2963,68 @@ def _guessed_names(pieces, splits):
     if run:
         guessed(run)
     return out
+
+
+# The address terms a name stands right before (NAMES-ZH-1, Sonic 2026-12-04): 阿兹克先生, 正义小姐.
+_ADDRESS = frozenset(("先生", "小姐", "女士", "太太", "夫人"))
+# What comes off the left of a run before one: jieba's pronoun, preposition, conjunction, particle, modal and
+# interjection characters (its tags r p c u y e) and the copula 是 — never a verb's or an adverb's: 凡, 莫 and 倒 start
+# names (凡森特, 莫雷蒂, 倒吊人), and trimming those cut 3 of the 4 names the cue was measured on.
+_ADDRESS_TRIM = ("r", "p", "c", "u", "y", "e")
+
+
+def _address_names(pieces):
+    """`pieces` with each name the cut broke into single characters, right before an address term, one piece: the run of
+    2+ Chinese characters cut one by one (no number) that ends at 先生 / 小姐 / 女士 / 太太 / 夫人, less what
+    `_ADDRESS_TRIM` takes off its left (谢谢 + 阿 / 兹 / 克 + 先生 is 阿兹克; 是 + 凡 / 森 / 特 + 先生 is 是 + 凡森特). A
+    whole word there stays the word (正义小姐: per-use names are not built), and so does a run of one (王 + 先生). Only a
+    cut holding an address term is looked at (one isdisjoint, in C); jieba's tag table is read on the first such run."""
+    if _ADDRESS.isdisjoint(pieces):
+        return pieces
+    out = []
+    for piece in pieces:
+        if piece in _ADDRESS:
+            j = len(out)
+            while j and len(out[j - 1]) == 1 and chinese_word(out[j - 1]):
+                j -= 1
+            if len(out) - j >= 2:
+                tags = _zh_tags()
+                while j < len(out) and (out[j] == "是" or str(tags.get(out[j]) or "").startswith(_ADDRESS_TRIM)):
+                    j += 1
+                if len(out) - j >= 2:
+                    out[j:] = ["".join(out[j:])]
+        out.append(piece)
+    return out
+
+
+_ZH_RUN = {}        # one piece of one character -> whether it may stand in a Chinese run (_zh_run_piece)
+
+
+def _zh_run_piece(piece):
+    """May a piece of the cut stand in a run of single characters — part of a name or a show's term the cut broke
+    (app/names.py § Chinese)? One Chinese character, no number, no interjection, nothing `_ADDRESS_TRIM` takes off a
+    name (a pronoun, a preposition, a conjunction, a particle, 是). Decided once per character."""
+    if len(piece) != 1:
+        return False
+    found = _ZH_RUN.get(piece)
+    if found is None:
+        found = _ZH_RUN[piece] = bool(
+            chinese_word(piece) and piece != "是" and piece not in _cedict_table("interjections")
+            and not str(_zh_tags().get(piece) or "").startswith(_ADDRESS_TRIM))
+    return found
+
+
+def _zh_library_join(pieces, words):
+    """`pieces` with the Chinese library's names and terms joined (app/names.py § Chinese: `join_zh`) while
+    logic.names_zh_terms is on and the last index left a table — live text only: the token store records the runs and
+    joins as it reads its cache."""
+    if not LOGIC.get("names_zh_terms", True):
+        return pieces
+    from app import names
+    tables = names.library_tables("zh")
+    if not tables or not tables.get("w"):
+        return pieces
+    return names.join_zh(pieces, words, tables["w"], names.zh_starts(tables))
 
 
 # Where a word can be said doubled in a text: a run of one character (哈哈哈), or two said twice (休息休息).
@@ -3094,17 +3160,26 @@ def chinese_verb(word):
     """Is `word` (in either script) a verb to jieba's own tag table — v, vn, vd, vi … (jieba.posseg's word_tag_tab,
     read once: about 0.3 s, only when a card asks)? A card's 了 / 过 / 着 comes off only after a verb
     (anki_match.one_word)."""
+    return str(_zh_tags().get(zh_script.to_simplified(word)) or "").startswith("v")
+
+
+def _zh_tags():
+    """jieba's own tag table (jieba.posseg's word_tag_tab: {word: tag}), read once — about 0.3 s — or {} when it can't
+    be read."""
     if not _ZH_TAGS:
         try:
             import jieba.posseg as posseg
             _ZH_TAGS.append(posseg.dt.word_tag_tab)
         except Exception:
             _ZH_TAGS.append({})
-    return str(_ZH_TAGS[0].get(zh_script.to_simplified(word)) or "").startswith("v")
+    return _ZH_TAGS[0]
 
 
 class ChineseTokenizer(Tokenizer):
-    def __init__(self, reinforce_segmentation=False, script="asis"):
+    def __init__(self, reinforce_segmentation=False, script="asis", library=True):
+        # The library's names and terms (app/names.py § Chinese) — off only for the token store, which records their
+        # runs (`tokenize_sentences(names=…)`) and applies the table to its cached tokens as it reads them.
+        self.library = library
         # Which script every token and sentence comes out in (the `zh_script` setting): "asis" is
         # the text as written, "s" Simplified, "t" Traditional. See app/zh_script.py.
         self.script = script if script in ("s", "t") else "asis"
@@ -3120,8 +3195,12 @@ class ChineseTokenizer(Tokenizer):
             all_tokens.extend(tokens)
         return all_tokens
 
-    def tokenize_sentences(self, text):
-        """Yields (sentence_string, list_of_filtered_tokens)"""
+    def tokenize_sentences(self, text, names=None):
+        """Yields (sentence_string, list_of_filtered_tokens).
+
+        `names`, an app.names.Record, receives every run of single characters the library's table could join (its
+        sentence as yielded and the counted tokens it covers) and each run character's uses — how the token store
+        keeps them for later (app/names.py § Chinese)."""
         # The text is cut by chinese_cut, the one Chinese cut every caller reads
         # We need to manually handle sentence splitting because jieba just streams tokens
         
@@ -3155,7 +3234,21 @@ class ChineseTokenizer(Tokenizer):
                 pos = end
 
         pieces = chinese_cut(cut)
+        if self.library and names is None:
+            pieces = _zh_library_join(pieces, words)
         sounds = set(chinese_sounds(pieces))    # sounds standing on their own: no word (§ Sounds are no words)
+        yielded = 0                             # sentences yielded so far: the one being built (a run's place)
+        run = []                                # the run of single characters being read: [(word, surface), ...]
+        run_at = 0                              # where it starts among its sentence's counted tokens
+
+        def close_run():
+            if len(run) >= 2:
+                from app.names import Candidate
+                spelling = "".join(w for w, _s in run)
+                # Placed by its counted tokens: a sentence's runs are chosen and joined in that order.
+                names.span(yielded, Candidate(run_at, run_at + len(run), "w", spelling, "c" * len(run)), run_at,
+                           run_at + len(run), [s for _w, s in run])
+            run.clear()
         seg_list = _aligned(pieces)
         
         current_sentence_tokens = []
@@ -3176,6 +3269,7 @@ class ChineseTokenizer(Tokenizer):
                 # Punctuation-only debris is never a usable example sentence.
                 if s_text and has_target_language(s_text, 'zh'):
                     yield s_text, current_sentence_tokens
+                    yielded += 1
                 current_sentence_tokens = []
                 current_sentence_surface = []
                 ended = False
@@ -3202,7 +3296,15 @@ class ChineseTokenizer(Tokenizer):
             # For Chinese, (Word, "") is fine. Distinct words are distinct characters.
             
             current_sentence_surface.append(surface)
-            
+            if names is not None:
+                if not is_skippable and _zh_run_piece(piece):
+                    if not run:
+                        run_at = len(current_sentence_tokens)
+                    run.append((word, surface))
+                    names.q[word] += 1
+                elif run:
+                    close_run()
+
             if not is_skippable:
                 # Jieba has no lemma/orth distinction — the word as read IS the dictionary form — so the
                 # orth slot simply repeats it, keeping the tuple shape identical across languages.
@@ -3210,6 +3312,8 @@ class ChineseTokenizer(Tokenizer):
             
             ended = ended or is_boundary
 
+        if run:
+            close_run()
         # Flush
         if current_sentence_surface:
             s_text = "".join(current_sentence_surface).strip()
@@ -6250,8 +6354,8 @@ def settings_signature(settings, language):
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).
     _JAPANESE_ONLY_LOGIC = {"paren_readings", "names_katakana", "names_recurring", "names_kanji",
-                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows",
-                            "ignore_names"}
+                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows"}
+    _CHINESE_ONLY_LOGIC = {"names_zh_terms"}       # (NAMES-ZH-1; ignore_names reads both languages since then)
     _sj = dict(settings)
     for _k in _NON_ANALYSIS_SETTINGS:
         _sj.pop(_k, None)
@@ -6272,6 +6376,8 @@ def settings_signature(settings, language):
             _logic.pop(_k, None)
     else:
         _sj.pop("zh_script", None)
+        for _k in _CHINESE_ONLY_LOGIC:
+            _logic.pop(_k, None)
     _sj["logic"] = _logic
     return json.dumps(_without_comments(_sj), sort_keys=True, ensure_ascii=False)
 
@@ -7305,6 +7411,10 @@ def main():
         # long run (lib20k, at the ignore set's kana lines). Let go when the run ends (`_one_library_handle`).
         names.use_library_tables(_store.names_tables() if _store is not None
                                  else _token_index.read_names_tables(language), pin=True)
+    elif language == 'zh':
+        # The Chinese names layer's table (app/names.py § Chinese), pinned for the run as Japanese's.
+        names.use_library_tables(_store.names_tables() if _store is not None
+                                 else _token_index.read_names_tables(language), pin=True, language="zh")
 
     # A show's opening and ending songs out of the counts (§ Songs out of the counts): their sentences read as no words
     # (`_sentences_of`), in their place — a sentence's number is the plan's and the re-pick's. The set-aside files

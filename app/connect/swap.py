@@ -148,6 +148,8 @@ def ensure(ledger):
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN kind_why TEXT")
     if "card_word" not in have:  # SWAP-FIX: the card's word as written, when Swap asks by another key (塊 -> 固まり)
         ledger.conn.execute("ALTER TABLE swaps ADD COLUMN card_word TEXT")
+    if "page_line" not in have:  # JOURNEY-PENDING: the line's key as the journey page sent it (its pending mark)
+        ledger.conn.execute("ALTER TABLE swaps ADD COLUMN page_line TEXT")
 
 
 def _now():
@@ -191,6 +193,49 @@ def asked_first(language, db_path=None):
     finally:
         conn.close()
     return list(dict.fromkeys(int(n) for (n,) in rows))
+
+
+MADE_READ = 50                  # `journey_asks`: the newest made asks read back at most (a page's render is newer
+                                # than the rest: it shows their cards itself)
+
+
+def journey_asks(language, since_ns=None, db_path=None):
+    """The journey page's asks (⇄ `BY_JOURNEY`, *Add now* `BY_ADD_NOW`; JOURNEY-PENDING), read back for its marks ->
+    [{"id", "word" (the card's word as the page sent it: `card_word` once Swap asks by another key), "line" (the key
+    the page sent, `page_line`; an ask from before it: its `line_id`), "line_id", "item_id", "state", "why",
+    "job_state", "job_reason" (Connect's job for it, once queued: its step, its wait in Connect's words)}], oldest
+    first: every one still open (asked · queued · waits) and the newest made since `since_ns` (the page's render, ns;
+    None: the newest `MADE_READ`). Dropped and undone asks are none. Read-only as `asked_first`; [] with no ledger,
+    one from a newer Surasura or before any swap was asked; raises sqlite3.Error when it can't be read just now."""
+    import sqlite3
+    from pathlib import Path
+    from app.connect import ledger as ledger_mod
+    db_path = db_path or ledger_mod.path()
+    if not os.path.exists(db_path):
+        return []
+    conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=2.0)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
+            return []
+        schema = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        if schema and str(schema[0]).isdigit() and int(schema[0]) > ledger_mod.SCHEMA:
+            return []
+        have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
+        word = "COALESCE(s.card_word, s.word)" if "card_word" in have else "s.word"
+        line = "COALESCE(s.page_line, s.line_id)" if "page_line" in have else "s.line_id"
+        cols = (f"SELECT s.id, {word}, {line}, s.line_id, s.item_id, s.state, s.why, j.state, j.reason FROM swaps s "
+                "LEFT JOIN jobs j ON j.id = s.job_id WHERE s.language = ? AND s.by IN (?, ?) AND s.line_id IS NOT NULL")
+        rows = conn.execute(cols + " AND s.state IN (?, ?, ?) ORDER BY s.id",
+                            (language, BY_JOURNEY, BY_ADD_NOW, ASKED, QUEUED, WAITS)).fetchall()
+        since = "" if since_ns is None else datetime.datetime.fromtimestamp(
+            since_ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # (the ledger's UTC seconds)
+        made = conn.execute(cols + " AND s.state = ? AND s.updated_at >= ? ORDER BY s.id DESC LIMIT ?",
+                            (language, BY_JOURNEY, BY_ADD_NOW, MADE, since, MADE_READ)).fetchall()
+    finally:
+        conn.close()
+    names = ("id", "word", "line", "line_id", "item_id", "state", "why", "job_state", "job_reason")
+    return [dict(zip(names, r)) for r in sorted(rows + made)]
 
 
 def _rows(ledger, where, params=()):
@@ -312,7 +357,7 @@ def word_state(language, word, reading=None):
 # The one maker
 # --------------------------------------------------------------------------- #
 def make_card(language, word, reading=None, old_note=None, old_card=None, line_id=None, by=BY_SWAP, ref=None,
-              ledger=None, wake=True, state_of=None, line=None):
+              ledger=None, wake=True, state_of=None, line=None, page_line=None):
     """**A new card for this word from another line** — the one function the swap queue (`look`) and Kyou-DW's *Bad
     card* call. `old_note` / `old_card`: the card it replaces (its line is never used; a deleted one's line too, from
     Connect's record); `line_id`: the line the learner picked (`line_id()`'s form), else Swap picks; `ref`: the swap
@@ -320,7 +365,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
     `asked` (Connect makes it at its next look), `dropped` with why "known" / "ignored" (nothing asked; a queue entry
     dropped with that why; "known" only where `swaps_known` says so), or the ask already recorded for `ref` (`new`
     False). `state_of`: `states`' tester.
-    `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both)."""
+    `line`: a book's line's text, with its `book_line_id` (BOOK-PLAY ⇄: the line is found again by both).
+    `page_line`: the line's key as the journey page sent it (JOURNEY-PENDING: `journey_asks` hands it back, so the
+    page finds the line it marked pending even where the door turned its key into a time or a book's id)."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -341,9 +388,9 @@ def make_card(language, word, reading=None, old_note=None, old_card=None, line_i
         with ledger.transaction():
             cur = ledger.conn.execute(
                 "INSERT INTO swaps (language, word, reading, old_note, old_card, line_id, ref, by, state, why, at, "
-                "updated_at, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "updated_at, line, page_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (language, str(word), str(reading or ""), _int(old_note), _int(old_card), line_id,
-                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line))
+                 None if ref is None else str(ref), by, DROPPED if why else ASKED, why, now, now, line, page_line))
             swap_id = cur.lastrowid
     finally:
         if own:

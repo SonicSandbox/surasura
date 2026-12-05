@@ -4966,6 +4966,10 @@ def plan_lines(run):
         # moved to Finished) from one set aside, brought back or edited.
         "reference": list(run["signature_parts"].get("reference") or ()),
     }
+    if run.get("word_list"):
+        # *Your word list* chose the rows (WL-2), not the cut-off: the arrival gates hold the list's gate for the floor's.
+        # Only then, so a level's plan is the same bytes as before.
+        header["word_list"] = True
     yield _plan_json(header)
     signed = run["signature_parts"]["files"]
     if [entry[0] for entry in signed] != [f[0] for f in found_files]:
@@ -5620,6 +5624,9 @@ def _build_analysis_parser():
     parser.add_argument("--static", action="store_true", help="Generate static HTML after analysis")
     parser.add_argument("--app-mode", action="store_true", help="Open the static report in a dedicated app window")
     parser.add_argument("--target-coverage", type=int, default=0, help="Target cumulative coverage percent (0-100)")
+    parser.add_argument("--word-list", action="store_true",
+                        help="List the words of this language's word list (User Files/<lang>/word_list_*) in place of "
+                             "the level's; without a list file, the level")
     parser.add_argument("--language", type=str, default="ja", help="Target language code (ja, zh)")
     parser.add_argument("--only-i-plus-one", action="store_true", help="Only include words with i+1 sentences")
     parser.add_argument("--ensure-audio-example", action="store_true", help="Give the last example slot to a sentence that has audio, when none of the chosen ones do")
@@ -5642,7 +5649,40 @@ def parse_analysis_args(argv=None):
     the EXACT args namespace the run-signature depends on, from the same argv it would pass to the
     analyzer subprocess — no risk of the two drifting."""
     args, _unknown = _build_analysis_parser().parse_known_args(argv)
+    if args.word_list:
+        args.target_coverage = 0        # one choice (WHITELIST § 3): the list, never a coverage target beside it
     return args
+
+
+def word_list_file(language, args):
+    """The word list a run with `args` selects by (`--word-list`, WHITELIST WL-2): `language`'s list file
+    (`word_list.path`), or None — no flag, or no list file (the run is then the level's, and signs as one)."""
+    if not getattr(args, "word_list", False):
+        return None
+    from app import word_list
+    return word_list.path(language)
+
+
+def _list_superset(pool, reached, language, store=None):
+    """The keys of `pool` (the words a Generate counts) that a word list reaching `reached` (`word_list.reach`) may
+    match: by their lemma, or — Japanese, through the token store — by a spelling the library meets them in (須藤 for
+    スドウ), a kana-only one in either script. A superset of what `word_list.match` gives over the run's names: the rows
+    are matched after the aggregation, within it. Without a store, or one that can't be read now: every key (correct,
+    only slower)."""
+    from app.word_list import _KANA_ONLY_RE, may_match
+    found = {key for key in pool if may_match(key[0], reached, language)}
+    if language == "ja":
+        if store is None:
+            return frozenset(pool)
+        from app.anki_match import _katakana
+        spellings = set(reached)
+        spellings.update([_katakana(name) for name in reached if _KANA_ONLY_RE.match(name)])    # (a hiragana name reached by a katakana spelling)
+        try:
+            found.update(store.keys_spelled(spellings).intersection(pool))
+        except Exception as e:
+            print(f"Warning: could not read the token store's spellings ({e}); keeping every word's examples.")
+            return frozenset(pool)
+    return frozenset(found)
 
 
 def _library_store():
@@ -6239,6 +6279,9 @@ def settings_signature(settings, language):
         # Rarity or coverage: a run reads neither key, only the --target-coverage the dashboard
         # passes in coverage mode — in the args below.
         "strategy", "target_coverage",
+        # A language's own choice and Coverage target (WHITELIST Q7): the same — run_args turns them into the args
+        # (`settings_manager.picks`, `coverage_target`).
+        "strategy_by_language", "target_coverage_by_language",
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",
@@ -6297,6 +6340,9 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
         ignore_list_file = os.path.join(user_files_dir, "IgnoreList.txt")
         black_list_file = os.path.join(user_files_dir, "Blacklist.txt")
         graduated_list_file = os.path.join(user_files_dir, "GraduatedList.txt")
+        # *Your word list* (WL-2): signed only while it selects — beside the lists, and a flag in the args — so a
+        # level or coverage run signs exactly as before; an edit to the list is a new run.
+        selecting_list = word_list_file(language, args)
         # getattr: an args namespace built by hand (a test, an older caller) predates --zh-script,
         # and an AttributeError here would silently return None and disable the skip.
         script = zh_script.effective(language, getattr(args, "zh_script", "asis"))
@@ -6353,14 +6399,16 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
         _sig_parts = {
             "files": [[fp, _fsig(fp), _l, _w, _st] for (fp, _l, _w, _st) in found_files],
             "known": known_sig,
-            "lists": [_fsig(p) for p in (ignore_list_file, black_list_file, graduated_list_file)],
+            "lists": [_fsig(p) for p in (ignore_list_file, black_list_file, graduated_list_file)]
+                     + ([_fsig(selecting_list)] if selecting_list else []),
             "freq": sorted([_fsig(p) for p in available_freq_lists.values()]),
             "settings": _settings_for_sig,
             "args": [args.language, args.min_freq, args.target_coverage, args.only_i_plus_one,
                      args.ensure_audio_example,
                      # The one-character rule is Japanese only (skip_singles in main()).
                      args.include_single_chars and language != "zh", args.exclude_freq_one, args.reinforce,
-                     args.context_min, args.context_max, args.max_contexts, script],
+                     args.context_min, args.context_max, args.max_contexts, script]
+                    + (["word_list"] if selecting_list else []),
             "engine": f"{_app_version}|schema{_token_index.SCHEMA_VERSION}|rev{ENGINE_REVISION}",
             "debug_word_stats": bool(os.environ.get("SURASURA_DEBUG_WORD_STATS")),
         }
@@ -7109,6 +7157,25 @@ def main():
     user_files_dir = get_user_files_path(language)
     known_file = os.path.join(user_files_dir, "KnownWord.json")
 
+    # *Your word list* (WHITELIST WL-2): with --word-list and this language's list file, the list's words are the rows
+    # in place of the level's (`_list_rows`, matched after the aggregation); the floor stays for the word rules alone
+    # (compounds too rare, LearningView), its band the hand-picked one: Automatic doesn't apply.
+    _list_entries = _list_aliases = None
+    _list_path = word_list_file(language, args)
+    if args.word_list and _list_path is None:
+        print(f"Configuration: no word list for '{language}': the level chooses the words.")
+    elif _list_path is not None:
+        from app import word_list as _word_list
+        try:
+            _list_entries = _word_list.read(_list_path, language, script)
+        except (OSError, ValueError, csv.Error) as e:      # (csv.Error: a CSV list's cell over the field limit)
+            # Never the level's list under a word list's signature: nothing is run, and the next Generate tries again.
+            print(f"Error: your word list couldn't be read ({e}). Nothing was run.")
+            return 1
+        _list_aliases = _word_list.kana_words(_list_entries, language)
+        _list_reached = _word_list.reach(_list_entries, language, _list_aliases)
+        print(f"Configuration: words chosen by your word list ({len(_list_entries)} entries).")
+
     # Open the persistent SQLite token store (known-words cache, delta reconcile, run-signature).
     from app import token_index as _token_index
     try:
@@ -7443,7 +7510,7 @@ def main():
         if args.target_coverage > 0:
             return SELECT_MIN_COUNT
         band, why = SELECT_BAND, ""
-        if SELECT_AUTO:
+        if SELECT_AUTO and _list_entries is None:       # (a word list chooses: the level's Automatic doesn't apply)
             # Automatic rarity: the COMMONEST band whose list holds auto_max_words words or more
             # (word_selection.auto_band), decided on the numbers the Rarity slider shows —
             # token_index.preview_frequencies, the dashboard's own recipe, over this run's store — so
@@ -7615,6 +7682,13 @@ def main():
         _phrase_uses = Counter()
         for _sentences, flat in _phrases_found.values():
             _phrase_uses.update(flat[3::4])
+    # A word list in place of the cut-off (WL-2): the phrases it may reach, by their word or their dictionary spelling
+    # (`word_list.may_match`: a superset — the rows are matched exactly after the aggregation, within it). None: the cut-off.
+    _phrase_on = None
+    if _phrase_uses is not None and _list_entries is not None:
+        _phrase_on = frozenset(index for index, entry in ((i, _phrase_set.entry(i)) for i in _phrase_uses)
+                               if any(name and _word_list.may_match(name, _list_reached, language)
+                                      for name in (entry.word, entry.display)))
 
     def _unknown_counts(lrs):
         """The whole library's uses, ascending, of the words in `lrs` not read already — what a candidate example's
@@ -7702,9 +7776,13 @@ def main():
     # The words whose uses can reach the cut-off (above): the only ones that can be rows — so the only ones whose
     # example sentences are kept (F7: the shortlists of every other word were work and memory for nothing).
     _reachable = None
-    if _counts is not None and floor_count is not None:
+    if _counts is not None and floor_count is not None and _list_entries is None:
         _reachable = frozenset(key for key in set(_counts).union(_room)
                                if _counts.get(key, 0) - _pieces.get(key, 0) + _room.get(key, 0) >= floor_count)
+    elif _counts is not None and floor_count is not None:
+        # A word list (WL-2): the words it may reach — by their lemma, or (Japanese) a spelling the token store holds
+        # them in, one statement — a superset of the rows it matches after the aggregation (`_list_rows`, within it).
+        _reachable = _list_superset(set(_counts).union(_room), _list_reached, language, _store)
     if _plan_on and _reachable is not None:
         _plan_keys = _reachable
 
@@ -7952,7 +8030,8 @@ def main():
                     file_phrases[index] += 1
                     # The plan file's spellings, for a phrase met as often as a row needs (`_phrase_uses`, as words'
                     # `_plan_keys` below).
-                    if _plan_on and (_phrase_uses is None or _phrase_uses[index] >= floor_count):
+                    if _plan_on and (_phrase_uses is None or (_phrase_uses[index] >= floor_count if _phrase_on is None
+                                                                  else index in _phrase_on)):
                         met = file_phrase_spelled.get(index)
                         if met is None:
                             file_phrase_spelled[index] = (orth, written)
@@ -8072,7 +8151,8 @@ def main():
                 is_too_long = 1 if len(s_text) > preferred_max_chars else 0
                 is_over_hard_max = len(s_text) > max_chars
                 for start, end, index in found:
-                    if _phrase_known.get(index) or (_phrase_uses is not None and _phrase_uses[index] < floor_count):
+                    if _phrase_known.get(index) or (_phrase_uses is not None and (
+                            _phrase_uses[index] < floor_count if _phrase_on is None else index not in _phrase_on)):
                         continue
                     entry = phrase_stats[index]
                     first_here = entry.get("_fsq") != seq_idx
@@ -8307,6 +8387,20 @@ def main():
             "total_tokens": total_tokens,
             "unknown": [(_token_index.make_key(l, r), e["total_count"]) for (l, r), e in word_stats.items()]})
 
+    # --- Your word list (WHITELIST WL-2): the rows are the list's words the library holds, not known --------------- #
+    # Matched as `word_list.keys` will match this run's library map (each word's lemma and the spelling the content
+    # uses: the map's own names), within the superset the walk kept examples and plan uses for (`_reachable`,
+    # `_phrase_on`). None: the cut-off chooses, as always. Every selection below asks this or the cut-off, one or the other.
+    _list_rows = None
+    if _list_entries is not None:
+        _names = _word_list.run_names({key: _display_orth(key[0], entry.get("orths"))
+                                       for key, entry in word_stats.items()}, language)
+        _list_rows = frozenset(
+            key for key in _word_list.match(_list_entries, _names, language, _list_aliases)
+            if key in word_stats and ((_phrase_on is None or phrase_keys[key] in _phrase_on) if key in phrase_keys
+                                      else (_reachable is None or key in _reachable)))
+        print(f"Configuration: your word list holds {len(_list_rows)} words of the library you don't know yet.")
+
     # --- Finished content: example sentences, never counts (F7; Sonic 2026-11-06) ------------------------------ #
     # A line the learner has already watched or read is a good example ("finished would be more valuable. Then
     # recent."; Sonic, 2026-11-06: a watched episode "as if finished"): each list row keeps up to FINISHED_POOL of its
@@ -8317,7 +8411,8 @@ def main():
     # tier, a first sentence or a plan use.
     # Each sentence's place: (its finish rank — NOT_FINISHED for counted content —, the study place of its file).
     src_place = [(plan_rules.NOT_FINISHED, i + 1) for i in range(len(source_list))]
-    _listed_rows = {key for key, entry in word_stats.items() if entry["total_count"] >= floor_count}
+    _listed_rows = (set(_list_rows) if _list_rows is not None else
+                    {key for key, entry in word_stats.items() if entry["total_count"] >= floor_count})
     _phrase_row_of = {index: key for key, index in phrase_keys.items() if key in _listed_rows}
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
@@ -8513,7 +8608,10 @@ def main():
 
     preliminary_rows = []
     for (lemma, reading), data in word_stats.items():
-        if data["total_count"] < floor_count:
+        if _list_rows is None:
+            if data["total_count"] < floor_count:
+                continue
+        elif (lemma, reading) not in _list_rows:
             continue
 
         # A phrase is looked up in the frequency lists as it is written (気がする), not as its lemmas joined.
@@ -8560,7 +8658,8 @@ def main():
     # unknown co-words as formulas over the list's rows (known from the start, or learned with one of its rows, or —
     # 利用者, 上層部 — read through ones that are: LearningView.known_when), the set phrases on the list in it, its
     # lengths, its source; the plan file carries the same tables, so a re-pick after a move is this pick.
-    row_keys = [key for key, entry in word_stats.items() if entry["total_count"] >= floor_count]
+    row_keys = ([key for key in word_stats if key in _list_rows] if _list_rows is not None else
+                [key for key, entry in word_stats.items() if entry["total_count"] >= floor_count])
     row_of = {key: k for k, key in enumerate(row_keys)}
     rows_of_lemma = defaultdict(list)                   # lemma -> the word rows that teach it (never a phrase row)
     for key, k in row_of.items():
@@ -8863,7 +8962,7 @@ def main():
         stats = word_stats.get(key, _no_stats)
         return stats["score"], stats["total_count"]
 
-    if floor_count > 0:
+    if floor_count > 0 or _list_rows is not None:
         # The pass's `keep` and `rank` (G5), asked once a word not known in each file: the words listed — on the
         # list's rows (`valid_lrs`, made anew each round) and met as often as the cut-off asks — one set, and each
         # one's rank (Score, then Occurrences, highest first) one integer, ties sharing it so the pass's stable sort
@@ -8874,7 +8973,8 @@ def main():
         def _listed(key):
             if _listing[0] is not valid_lrs:
                 listed = frozenset(k for k in (word_stats if valid_lrs is None else valid_lrs)
-                                   if word_stats.get(k, _no_stats)["total_count"] >= floor_count)
+                                   if (word_stats.get(k, _no_stats)["total_count"] >= floor_count if _list_rows is None
+                                       else k in _list_rows))
                 at = {rank: n for n, rank in enumerate(sorted({_rank_of(k) for k in listed}))}
                 _listing[:] = valid_lrs, listed, {k: at[_rank_of(k)] for k in listed}
             return key in _listing[1]
@@ -9391,6 +9491,7 @@ def main():
                                                                                              chunked=False),
                 "signature_parts": _sig_parts,
                 "library": _library, "weights": (WEIGHT_HIGH, WEIGHT_LOW, WEIGHT_GOAL), "floor": floor_count,
+                "word_list": _list_rows is not None,
                 "total_tokens": total_tokens, "phrase_rows": _phrase_set is not None,
                 "target_coverage": args.target_coverage, "only_i_plus_one": bool(ONLY_I_PLUS_ONE),
                 "max_contexts": args.max_contexts, "context_columns": n_columns, "data_dir": data_dir, "found_files": found_files,

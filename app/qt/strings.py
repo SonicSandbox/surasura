@@ -1207,7 +1207,7 @@ MIGAKU_EMPTY = "That export has no words for this language: nothing to import"
 MIGAKU_ASK_TITLE = "Replace your known words ({language}) with Migaku's?"
 MIGAKU_SAVED = "%Y-%m-%d %H:%M"                 # the export's time, as its question shows it
 MIGAKU_SAVED_UNKNOWN = "?"
-MIGAKU_ASK_BODY = ("{file} · saved {time}\n"
+MIGAKU_ASK_BODY = ("{file} · saved {time}{split}\n"
                    "Known words: {now:,} → {after:,}.{kept}\n"
                    "Words from Anki, Jiten or earlier imports that Migaku doesn't have are removed. Your current "
                    "list is backed up first.")
@@ -1217,6 +1217,13 @@ MIGAKU_ASK_BODY = ("{file} · saved {time}\n"
 KEPT_GRADUATED = ("{n:,} word from past Graduates kept", "{n:,} words from past Graduates kept")
 IGNORED_BACK = ("{n:,} word you ignored in Migaku is no longer ignored (the backup keeps it)",
                 "{n:,} words you ignored in Migaku are no longer ignored (the backup keeps them)")
+# How the export splits (MIGAKU-KNOWN, 2026-12-04: only Migaku's Known words count), each part said only when there are
+# any; MIGAKU_KNOWN_ONLY follows when some words are still learning or on a card (an earlier import counted the carded
+# ones known, so importing again corrects that list).
+MIGAKU_SPLIT = "In Migaku: {known:,} known"
+MIGAKU_SPLIT_LEARNING = " · {n:,} still learning or on a card (not counted)"
+MIGAKU_SPLIT_DELETED = " · {n:,} deleted (skipped)"
+MIGAKU_KNOWN_ONLY = "Only Migaku's Known words count as known: importing again corrects a list an earlier import made."
 MIGAKU_ASK_YES = "Replace known words"
 MIGAKU_ASK_YES_TIP = "Replace your known words with Migaku's; your list is backed up."
 MIGAKU_DONE = "Known words replaced with Migaku's · the old list is backed up in the trash folder"

@@ -29,7 +29,15 @@ DEFAULT_SETTINGS = {
     "open_app_mode": False,
     "theme": "Dark Flow",
     "strategy": "freq",
+    # *Choose words by*, one language's own (WHITELIST Q7: "language bound"): {lang: "freq" | "coverage" | "list"}; a
+    # language not named reads `strategy` above, which stays every language's default and the only value an older
+    # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
+    "strategy_by_language": {},
     "target_coverage": 90,
+    # Coverage %'s target, one language's own (WHITELIST Q7: the choice is per language, so its number is too):
+    # {lang: 1-100}; a language not named reads `target_coverage` above (every language's until it has its own, and
+    # the only value an older build reads). Read through `coverage_target()`. Never in a signature (the args carry it).
+    "target_coverage_by_language": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
@@ -955,6 +963,40 @@ def prestudied_only(settings) -> bool:
     (`runner.Steps.prestudied_only`) and the journey's mark (`services.prestudied`: a mark kicks Connect)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     return get("connect_prestudied_only") is True
+
+
+STRATEGIES = ("freq", "coverage", "list")     # *Choose words by*: Level · Coverage % · Word list (WHITELIST)
+
+
+def picks(settings, language) -> str:
+    """How `language`'s words are chosen (WHITELIST § 2.3, Q7): "freq" (the level), "coverage" or "list" — the
+    language's own value in `strategy_by_language`, else the top-level `strategy`. "list" only while the language has
+    a list file (`word_list.path`): without one it reads "freq", the level. A value no choice names reads "freq", as a
+    run reads it. Every reader of the choice asks this, never `strategy` raw. Takes a settings dict, a frozen copy, or
+    None (the level)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("strategy_by_language")
+    value = own.get(language) if hasattr(own, "get") else None
+    if value not in STRATEGIES:
+        value = get("strategy")
+    if value == "list":
+        from app import word_list
+        return "list" if word_list.path(language) else "freq"
+    return value if value in STRATEGIES else "freq"
+
+
+def coverage_target(settings, language):
+    """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
+    (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
+    the top-level `target_coverage` (90 when unset), as a run read it before. Takes a settings dict, a frozen copy, or
+    None (90)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("target_coverage_by_language")
+    value = own.get(language) if hasattr(own, "get") else None
+    if value.__class__ is int and 0 < value <= 100:
+        return value
+    value = get("target_coverage")
+    return 90 if value is None else value
 
 
 def mine_mode(settings) -> str:

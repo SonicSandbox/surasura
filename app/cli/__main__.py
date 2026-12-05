@@ -205,8 +205,8 @@ def main(argv=None, out=None):
         def call():
             if usage is not None:
                 raise usage
-            if not args.version:
-                marked.append(_hold_running("cli"))
+            if not args.version:        # Connect's own kind: Start over stops it first, never waits it out (START-OVER)
+                marked.append(_hold_running("connect" if verb == "connect" else "cli"))
             if verb not in ANSWER_WHILE_UPDATING:
                 contract.check_update()
             contract.check_build(store=not args.version)    # a mixed program folder is refused, --version too

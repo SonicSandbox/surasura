@@ -197,6 +197,14 @@ class AnkiConnectMedia:
         return anki_connect.writer(verb, wait=10.0)
 
 
+def carried(note, fields):
+    """MEDIA-EXPECTED: the media a note's fields hold — of `fields` ({"audio": field, "picture": field}), the roles whose
+    field names a file (`[sound:…]`, `<img src=…>`) -> set."""
+    values = note.get("fields") or {}
+    return {role for role, pattern in (("audio", _SOUND), ("picture", _IMG))
+            if fields.get(role) and _named((values.get(fields[role]) or {}).get("value") or "", pattern)}
+
+
 def rename(media, made, key, audio_field, picture_field, fingerprints=None):
     """Rename one batch's media by the line. `made`: [(note id, line start, line end, line text)] — the notes the
     batch made; `key`: the episode's key; `fingerprints`: {(start, end): the store's fingerprint} where it has one ->

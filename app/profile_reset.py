@@ -12,7 +12,8 @@ waited for up to `wait` s first: Connect, the command line, Piyo's server, anoth
 **Connect is stopped first** (START-OVER, 3.0.24; the press is the learner's yes): while the mover holds PROFILE_MOVE and
 waits with this journal there, a running Connect stops at its next step boundary (`stopping_connect`, read by
 `runner._stop`), and its mark ("connect") is waited for up to CONNECT_WAIT; one that doesn't stop in time is refused
-in words that say so (REFUSED_CONNECT), the request kept for *Try again*. Then it
+in words that say so (REFUSED_CONNECT), the request kept for *Try again*. *Move my library* (`library_move`) stops
+Connect the same way (MOVE-STOPS, 3.0.25): the same look, naming LIBRARY_MOVE, and the same wait. Then it
 takes PROFILE_MOVE, `connect` and each store's maintenance lock and holds them to the end. Every entry
 `path_utils.profile_parts()` marks MOVES is renamed into a `Backups/start-over-<stamp>/` folder inside its own place
 (P1): never copied, never deleted (P2). The record (`start-over.json`, in the library folder's backup) and the journal
@@ -52,6 +53,7 @@ SORTED_AGAIN, STARTED_OVER, PUT_BACK_OVER = "sorted-again", "started-over", "put
 WAIT = 30.0             # s: the gate waits this long for another Surasura program to end (P5)
 CONNECT_WAIT = 120.0    # s: and this long for Connect, which stops by itself at its next step (START-OVER, PROVISIONAL)
 CONNECT = "connect"     # Connect's running mark (`surasura-cli connect`'s; every other call's is "cli")
+LIBRARY_MOVE = "library-move"   # MOVE-STOPS: *Move my library* (or its Undo) waits for Connect (`stopping_connect`)
 NETWORK_OPT_OUTS = ("telemetry_enabled", "update_check_enabled", "auto_update_enabled")   # carried when off (P7, F1)
 LANGUAGES = ("ja", "zh")
 
@@ -305,9 +307,11 @@ def _wait_others(wait, on_wait, cancel):
     """Every other Surasura program's running mark, waited for up to `wait` s (up to CONNECT_WAIT while Connect's is
     one of them: it is stopping, `stopping_connect`) -> [] once none is held, else the holders still there.
     `on_wait(holders)` once, and again whenever the kinds waited for change (Connect gone, a window left). Once
-    Connect has gone, the programs left get the ordinary `wait` from then on, never a wait Connect used up."""
+    Connect has gone, the programs left get the ordinary `wait` from then on, never a wait Connect used up. `cancel`:
+    an Event, or (*Move my library*'s, MOVE-STOPS) a call -> True, ends the wait."""
     began = since = time.monotonic()
     told = None
+    cancelled = getattr(cancel, "is_set", cancel)
     while True:
         others = locks.running_others()
         now = time.monotonic()
@@ -316,7 +320,7 @@ def _wait_others(wait, on_wait, cancel):
             over = now - began >= max(float(wait), float(CONNECT_WAIT))
         else:
             over = now - since >= float(wait)
-        if not others or over or (cancel is not None and cancel.is_set()):
+        if not others or over or (cancelled is not None and cancelled()):
             return others
         kinds = [o.get("kind") for o in others]
         if kinds != told and on_wait is not None:
@@ -326,15 +330,25 @@ def _wait_others(wait, on_wait, cancel):
 
 
 def stopping_connect():
-    """START-OVER (3.0.24): is a Start over or Put back waiting for the other programs to end — this install's journal
-    there and PROFILE_MOVE held by another program (the mover's wait)? Connect stops at its next step boundary for it
-    (`runner._stop`, `_cut_now`, its pause's look). Never the journal alone (*Not now* keeps it `asked` for the next
-    start) nor the lock alone (*Move my library* writes no journal). The journal is looked at first (one stat), the
-    lock only while one is there. A look that fails says no. Never raises."""
+    """START-OVER (3.0.24): is a move waiting for the other programs to end -> which: START_OVER (a Start over or Put
+    back: this install's journal there) or LIBRARY_MOVE (*Move my library* or its Undo, MOVE-STOPS 3.0.25: the
+    profile-move lock's holder record names `library_move.VERB`) — while PROFILE_MOVE is held by another program (the
+    mover's wait) — else False. Connect stops at its next step boundary for it (`runner._stop`, `_cut_now`, its pause's
+    look). Never the journal alone (*Not now* keeps it `asked` for the next start), nor the lock for anything else, nor
+    a record a killed mover left (its lock free). The journal and the record are looked at first (a stat, a failed
+    open), the lock only while one is there. A look that fails says no. Never raises."""
     try:
-        if not os.path.exists(journal_path()):
-            return False
-        return bool(locks.in_use(locks.PROFILE_MOVE))
+        if os.path.exists(journal_path()):
+            which = START_OVER
+        else:
+            holder = locks.read_holder(locks.PROFILE_MOVE)
+            if not holder:
+                return False
+            from app.library_move import VERB      # (light; only while a record is there)
+            if holder.get("verb") != VERB:
+                return False
+            which = LIBRARY_MOVE
+        return which if locks.in_use(locks.PROFILE_MOVE) else False
     except Exception:
         return False
 

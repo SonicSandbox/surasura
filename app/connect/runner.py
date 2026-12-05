@@ -285,6 +285,10 @@ WINDOW_CLOSED = "Surasura was closed: this goes on from here when you open it ag
 # cuts it (its cards so far kept, never your Stop). A Start over that runs sets the ledger aside; one that doesn't
 # (*Not now*, refused) leaves the job to go on from its step at the next start. Words PROVISIONAL
 STOPPED_FOR_START_OVER = "Stopped for Start over: if it doesn't run, this goes on from here at the next start."
+# MOVE-STOPS (3.0.25; Sonic 12-04: *Move my library* stops card making too): the same stop for a library move (or its
+# Undo) waiting (`stopping_connect` names it LIBRARY_MOVE); only its words differ. Words PROVISIONAL
+STOPPED_FOR_LIBRARY_MOVE = "Stopped while your library moved: this goes on from here at the next start."
+STOPPED_FOR_MOVES = (STOPPED_FOR_START_OVER, STOPPED_FOR_LIBRARY_MOVE)
 WINDOW_LOOK_S = 2               # while a program runs, the window is looked for at most this often (a few file reads)
 MINER_ABSENT = "Anki Miner isn't installed"
 # ASK-SONIC P2.4-8 ⭐ (a): with your list in another language, Connect waits rather than replace it with its own
@@ -574,8 +578,9 @@ def _stop(steps):
     Connect switched off (S16, D29: read again at every look and before each job, adversary P2.4-A #3)."""
     if steps.update_staged():
         return STOPPED_FOR_UPDATE
-    if _start_over(steps):
-        return STOPPED_FOR_START_OVER
+    moving = _start_over(steps)
+    if moving:
+        return _stopped_for(moving)
     if not steps.enabled():
         return SWITCHED_OFF
     paused = getattr(steps, "paused", None)
@@ -589,16 +594,24 @@ def _stop(steps):
 
 
 def _start_over(steps):
-    """START-OVER: is a Start over or Put back waiting for Connect to end (`Steps.start_over`)? A stand-in without the
-    look, or a look that fails, says no (logged): the run goes on."""
+    """START-OVER: is a move waiting for Connect to end (`Steps.start_over`: a Start over or Put back, or *Move my
+    library*, MOVE-STOPS) -> its answer (truthy: which move), else False. A stand-in without the look, or a look that
+    fails, says no (logged): the run goes on."""
     start_over = getattr(steps, "start_over", None)
     if start_over is None:
         return False
     try:
-        return bool(start_over())
+        return start_over() or False
     except Exception:
         log.warning("Connect couldn't look for a Start over; it goes on", exc_info=True)
         return False
+
+
+def _stopped_for(moving):
+    """MOVE-STOPS: the stop's words for the move waiting (`_start_over`'s answer): a library move's own, else Start
+    over's (a stand-in's True too)."""
+    from app import profile_reset
+    return STOPPED_FOR_LIBRARY_MOVE if moving == profile_reset.LIBRARY_MOVE else STOPPED_FOR_START_OVER
 
 
 def _replaced(steps):
@@ -1549,7 +1562,8 @@ def _stopped(steps, ledger, lang, job, step, record):
         _cut_by_pause(steps, None)
         made = _keep_made(steps, ledger, lang, job, record)
         log.info("Connect: job %s %s before %s (%d words made so far)", job["id"],
-                 {PAUSED: "paused", STOPPED_FOR_START_OVER: "cut for Start over"}.get(why, "cut as the window closed"),
+                 {PAUSED: "paused", STOPPED_FOR_START_OVER: "cut for Start over",
+                  STOPPED_FOR_LIBRARY_MOVE: "cut for Move my library"}.get(why, "cut as the window closed"),
                  step or "its pick", len(made))
         raise Wait(why, look=False, resume=step)
     made = _keep_made(steps, ledger, lang, job, record)
@@ -3084,12 +3098,13 @@ def _cut_by_pause(steps, jid, why=PAUSED):
 
 def _cut_now(steps):
     """Is the job under way cut now, not by your Stop -> its wait: PAUSED (Anki Miner's circle paused at the bar,
-    Mado-PZ), STOPPED_FOR_START_OVER (a Start over waits for Connect, START-OVER), WINDOW_CLOSED (the window Connect
-    worked beside closed, Haya-CL 3.0.17) — or None."""
+    Mado-PZ), STOPPED_FOR_START_OVER (a Start over waits for Connect, START-OVER) or STOPPED_FOR_LIBRARY_MOVE (*Move my
+    library* does, MOVE-STOPS), WINDOW_CLOSED (the window Connect worked beside closed, Haya-CL 3.0.17) — or None."""
     if _paused_now(steps):
         return PAUSED
-    if _start_over(steps):
-        return STOPPED_FOR_START_OVER
+    moving = _start_over(steps)
+    if moving:
+        return _stopped_for(moving)
     if _window_gone(steps):
         return WINDOW_CLOSED
     return None

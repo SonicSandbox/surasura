@@ -4,8 +4,10 @@ merged into the Ignore list since Kotoba-WS2), one language at a time — the ma
 A tab per list, **Known** first (Mado-LT 4, words PROVISIONAL): every word you know, however it became known, newest
 first, each with its reading and where it came from (`word_lists.read`), and its ✓ lit — a click on it (or Delete) and
 the word is *Still learning* (`word_marks`' "learning", through `Services.mark_words`: the numbers follow), its ○ shown
-in place at once; a click on the ○ puts it back (that write's own Undo, `undo_marks`; a word Still learning from
-before: Known). The row changes in place, nothing read again. The Ignore tab: the list's words, ✕ on each (Delete on
+in place at once; a click on the ○ puts it back (the word's own mark before that write; a word Still learning from
+before: Known). The row changes in place, nothing read again. KNOWN-UNMARK: a press never waits — its mark joins the
+write under way's next one (a burst of presses: two writes, the numbers following once each); rows picked (Ctrl /
+Shift click, Ctrl+A on the rows shown) turn together by one action in one write; a write of many words holds *Undo*. The Ignore tab: the list's words, ✕ on each (Delete on
 the current row too; a KnownWord.json entry only after the in-window question, `confirm.ask`). Each tab: a search (a
 known word's reading too) and the count; an *Add* field (Enter commits; several words
 separated by spaces); *Paste text…*: the text read by the library's own tokenizer in a child process of its own
@@ -50,7 +52,7 @@ _ROLES = frozenset(_FACE) | {WORD, SOURCE, KNOWN_ROW}     # every role a row ans
 class _RemoveDelegate(QStyledItemDelegate):
     """Paints the row's mark at its end — ✕ on a row that can be taken off (not a name); on the Known tab ✓ (known, the
     accent) or ○ (Still learning, violet: `accent-2`, the word card's) — and a click on it calls `on_remove(index)`.
-    `not_now()` true (a write under way): every mark painted greyed — "not now" (round 8 row 45, IK-4)."""
+    `not_now()` true (a write under way): every ✕ painted greyed — "not now" (round 8 row 45, IK-4)."""
 
     def __init__(self, view, on_remove, not_now=lambda: False):
         super().__init__(view)
@@ -59,10 +61,10 @@ class _RemoveDelegate(QStyledItemDelegate):
 
     def mark_colour(self, option, index=None):
         """The mark's ink: the row's text (✕), the accent (✓), violet (○), or greyed as a greyed button's words are
-        (`ink-faint`) while not now."""
-        if self.not_now():
-            return style.qcolor(style.colours()["ink-faint"])
+        (`ink-faint`) while not now — never a ✓ or ○ (KNOWN-UNMARK: a mark's press joins the next write)."""
         source = _known_source(index) if index is not None else None
+        if source is None and self.not_now():
+            return style.qcolor(style.colours()["ink-faint"])
         if source in s.WORD_LISTS_KNOWN_MARK_INK:
             return style.qcolor(style.colours()[s.WORD_LISTS_KNOWN_MARK_INK[source]])
         return option.palette.color(QPalette.ColorRole.Text)
@@ -198,12 +200,17 @@ class _Words(QAbstractListModel):
         row = bisect.bisect_left(self.rows, at)
         return row if row < len(self.rows) and self.rows[row] == at else None
 
-    def set_entry(self, at, entry):
-        """Entry `at` is `entry` (its search text unchanged: a ✓'s mark): its row alone painted again, when shown."""
-        self.entries[at] = entry
-        row = self.row_of(at)
-        if row is not None:
-            self.dataChanged.emit(self.index(row, 0), self.index(row, 0))
+    def set_entries(self, changed):
+        """{at: entry} (their search texts unchanged: ✓ / ○ marks): one repaint of the rows shown between the first and
+        the last of them — the view paints only the rows in view (one press: its row alone)."""
+        rows = []
+        for at, entry in changed.items():
+            self.entries[at] = entry
+            row = self.row_of(at)
+            if row is not None:
+                rows.append(row)
+        if rows:
+            self.dataChanged.emit(self.index(min(rows), 0), self.index(max(rows), 0))
 
 
 def _entry_at(index):
@@ -245,7 +252,14 @@ class WordListsWindow(SecondaryWindow):
         self._asked = 0                                   # the newest read: an older answer is dropped
         self._finds = 0                                   # the newest find: an older answer is dropped
         self.question = None                              # the open question (a known-words entry's removal)
-        self.cleared = {}                                 # Known tab: {word: undo id} made Still learning here (its ○)
+        self.cleared = {}                                 # Known tab: {word: its mark before} made Still learning here
+        # KNOWN-UNMARK: a ✓ / ○ press never waits — {word: (the row's mark wanted, the row as last written)} waits in
+        # `pending` and goes in the next write; `sent` is the write under way (one at a time); `batch` the last write
+        # of many words, for its Undo: [(word, the row's mark it puts back)]
+        self.pending, self.sent, self.batch = {}, None, None
+        self.writes = 0                                   # the mark writes made (a burst of presses: at most two)
+        self._listing = 0                                 # a list write (Add, ✕) under way: marks wait for it
+        self._places = ({}, None)                         # {word: its place in `entries`}, for the entries it was made of
         pasting = self._pasting = [None]                  # the paste whose child is running (`word_lists.Paste`)
         self.destroyed.connect(lambda *_a: pasting[0] is not None and pasting[0].cancel())   # gone with its main window
 
@@ -287,7 +301,7 @@ class WordListsWindow(SecondaryWindow):
         # Python model answers through Python (~20 ms at 10,000 rows); the proxy answers from its own table, in C++.
         self.shown = QSortFilterProxyModel(self)
         self.shown.setSourceModel(self.model)
-        self.list = _WordsView(self, self._remove_index)
+        self.list = _WordsView(self, self._delete_index)
         self.list.setModel(self.shown)
         self.list.setObjectName("windowlist")
         self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -295,7 +309,19 @@ class WordListsWindow(SecondaryWindow):
         self.list.setToolTip(s.WORD_LISTS_LIST_TIPS[self.kind])
         self.list.setAccessibleName(s.WORD_LISTS_LIST_NAME)
         self.list.setItemDelegate(_RemoveDelegate(self.list, self._remove_index, self.busy))
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)    # (Known: many picked at once)
+        self.list.selectionModel().selectionChanged.connect(lambda *_a: self._picked_changed())
+        self.list.selectionModel().currentChanged.connect(lambda *_a: self._picked_changed())
         self.body.addWidget(self.list, 1)
+
+        row = QHBoxLayout()                               # Known: the picked words' one action, and a batch's Undo
+        self.picked_button = self._button(s.WORD_LISTS_PICKED_LEARNING.format(n=0), s.WORD_LISTS_PICKED_TIP,
+                                          self.mark_picked, row)
+        self.undo_button = self._button(s.WORD_LISTS_UNDO, s.WORD_LISTS_UNDO_TIP.format(n=0), self.undo_batch, row)
+        row.addStretch(1)
+        self.picked_button.setVisible(False)
+        self.undo_button.setVisible(False)
+        self.body.addLayout(row)
 
         row = QHBoxLayout()
         self.add_field = QLineEdit(self)
@@ -362,6 +388,7 @@ class WordListsWindow(SecondaryWindow):
         if asked != self._asked:
             return                                        # read for a list or a language the window has left
         entries, finds = made or _made(listing)
+        entries = self._still_wanted(entries)
         if entries != self.entries:                       # touched only when the words changed (S19)
             self._update_rows(entries, finds)
             self.entries = entries
@@ -373,6 +400,17 @@ class WordListsWindow(SecondaryWindow):
         elif not entries and not line:
             lines.append(s.WORD_LISTS_EMPTY)
         self.say(" · ".join(lines))
+        self._picked_changed()
+
+    def _still_wanted(self, entries):
+        """A Known read that answers while marks wait to be written (or are being written): those rows as pressed,
+        not as the file still says (one pass, only then)."""
+        wanted = {word: after for word, (after, _row) in (self.sent or {}).items()}
+        wanted.update((word, after) for word, (after, _row) in self.pending.items())
+        if not wanted or self.kind != word_lists.KNOWN:
+            return entries
+        return [(e[0], wanted[e[0]]) + tuple(e[2:]) if e[0] in wanted and e[1] in s.WORD_LISTS_KNOWN_MARK else e
+                for e in entries]
 
     def _update_rows(self, entries, finds):
         """The model brought to `entries` (their search texts `finds`) from `self.entries` (the rows it holds): the run
@@ -419,9 +457,13 @@ class WordListsWindow(SecondaryWindow):
         self._drop_question()
         self.kind = kind
         self.list.setToolTip(s.WORD_LISTS_LIST_TIPS[kind])
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection if kind == word_lists.KNOWN
+                                   else QAbstractItemView.SelectionMode.SingleSelection)
+        self.batch = None                                 # (its Undo is the Known tab's, for the rows it showed)
         self.entries = None
         self.model.fill([], [])
         self._count()
+        self._picked_changed()
         self.read()
         if self.candidates is not None:                   # the chips' marks name the list: asked again for this one
             self.find()
@@ -429,19 +471,31 @@ class WordListsWindow(SecondaryWindow):
     def language_changed(self, language):
         self._drop_question()
         self._stop_paste()
-        self.cleared = {}
+        self.cleared, self.pending, self.batch = {}, {}, None   # (the switch waits for every write: none waits now)
         self.entries = None
         self.model.fill([], [])
+        self._picked_changed()
         self._clear_chips()
         self.read()
 
     # --- writing ---------------------------------------------------------------------------------------------- #
+    def _delete_index(self, index):
+        """Delete on the list: the picked rows' action on the Known tab when more than one is picked, else the current
+        row's mark."""
+        if index.data(KNOWN_ROW) and self.question is None and sum(
+                r.height() for r in self.list.selectionModel().selection()) > 1:
+            self.mark_picked()
+        else:
+            self._remove_index(index)
+
     def _remove_index(self, index):
-        if self.busy() or self.question is not None:
+        if self.question is not None:
             return
         word, source = index.data(WORD), index.data(SOURCE)
         if word and index.data(KNOWN_ROW):
-            self.mark_known_row(word)
+            self.mark_known_row(word)                     # (never "not now": it joins the next write)
+        elif self.busy():
+            return
         elif word and source == "list":
             self.remove(word, source)
         elif word and source == "known":
@@ -469,75 +523,172 @@ class WordListsWindow(SecondaryWindow):
     def remove(self, word, source="list"):
         self._write(False, [word], source)
 
-    # --- the Known tab's ✓: Still learning, and back (Mado-LT 4) ------------------------------------------------ #
+    # --- the Known tab's ✓: Still learning, and back (Mado-LT 4); never waiting, many at once (KNOWN-UNMARK) ------- #
     def mark_known_row(self, word):
-        """`word`'s ✓ (or ○) on the Known tab: a known word is Still learning (its ○ painted at once); a Still learning
-        one known again — the write that made it so undone when it was made here, else marked Known. On a worker,
-        through the window's services (the numbers follow); a refusal puts the row back and says why."""
-        services = getattr(self.shell, "services", None)
+        """`word`'s ✓ (or ○) on the Known tab: its row turned at once — a known word Still learning, a Still learning
+        one known again — and its mark joins the next write (`_turn`): never a wait for the write under way."""
         at = self._row_of(word)
-        if self.busy() or services is None or at is None:
+        if at is not None and getattr(self.shell, "services", None) is not None:
+            self._turn({at: "learning" if self.entries[at][1] == "known" else "known"})
+
+    def mark_picked(self):
+        """The rows picked (Ctrl / Shift click, Ctrl+A on the rows shown): each known one Still learning — or, when the
+        current row is Still learning, each Still learning one known again — at once, in one write."""
+        if self.kind != word_lists.KNOWN or not self.entries or getattr(self.shell, "services", None) is None:
             return
-        before = self.entries[at]
-        language = self.language
-        if before[1] == "known":
-            after, fn, args = "learning", services.mark_words, (language, [(word, "learning")])
-        elif word in self.cleared:
-            after, fn, args = "known", _known_again, (services, language, word, self.cleared[word])
-        else:
-            after, fn, args = "known", services.mark_words, (language, [(word, "known")])
-        self._set_row(at, (word, after) + tuple(before[2:]))
+        after, changes = self._picked_after(), {}
+        for picked in self.list.selectionModel().selection():
+            for row in range(picked.top(), picked.bottom() + 1):     # (the proxy's rows are the model's: it never
+                at = self.model.place(row)                            # filters or sorts)
+                if self.entries[at][1] != after:
+                    changes[at] = after
+        self._turn(changes)
+
+    def undo_batch(self):
+        """*Undo*: the last write of many words put back as one — each row turned back at once, in one write."""
+        batch, self.batch = self.batch, None
+        changes = {}
+        for word, back in batch or ():
+            at = self._row_of(word)
+            if at is not None:
+                changes[at] = back
+        self._turn(changes)
+        self._picked_changed()
+
+    def _turn(self, changes):
+        """{at: the row's mark wanted, "learning" or "known"}: those rows turned at once (one repaint), each word's mark
+        waiting in `pending` for the next write — sent now when none is under way. A word turned back before its write
+        went has nothing left to write."""
+        rows = {}
+        for at, after in changes.items():
+            entry = self.entries[at]
+            if entry[1] == after or entry[1] not in s.WORD_LISTS_KNOWN_MARK:
+                continue
+            word = entry[0]
+            held = self.pending.get(word)
+            written = held[1] if held else entry
+            if written[1] == after:
+                del self.pending[word]                    # pressed back before it was written: nothing to write
+            else:
+                self.pending[word] = (after, written)
+            rows[at] = (word, after) + tuple(entry[2:])
+        if not rows:
+            return
+        self._set_rows(rows)
         self._asked += 1                                  # (a read on its way answers what was before: dropped)
+        self._send()
+        self._picked_changed()
+
+    def _send(self):
+        """The marks waiting, written in one `mark_words` on a worker (the numbers follow once) — when no write is under
+        way; else they go when it answers. A word made Still learning here goes back to its mark before (its ○: that
+        word alone, never its whole write); one Still learning from before is marked Known."""
+        services = getattr(self.shell, "services", None)
+        if self.sent is not None or self._listing or not self.pending or services is None:
+            return
+        sent, self.pending = self.pending, {}
+        marks = [(word, "learning" if after == "learning" else self.cleared.get(word, "known") if word in self.cleared
+                  else "known") for word, (after, _written) in sent.items()]
+        language = self.language
+        self.sent = sent
+        self.writes += 1
         self.begin_write()
-        if qpress.run(None, "words:learning", fn, *args, win=self,
-                      then=lambda result: self._row_marked(language, word, before, after, result),
-                      failed=lambda info: self._row_marked(language, word, before, after, info[0])) is None:
-            self.end_write()                              # (one under way: nothing started)
-            self._set_row(at, before)
+        if qpress.run(None, "words:learning", services.mark_words, language, marks, win=self,
+                      then=lambda result: self._marked(language, sent, result),
+                      failed=lambda info: self._marked(language, sent, info[0])) is None:
+            self.sent, self.pending = None, {**sent, **self.pending}    # (nothing started: they go with the next)
+            self.end_write()
         self._writing()
 
-    def _row_marked(self, language, word, before, after, result):
-        """The ✓'s write answered: the row kept (and its Undo held) or put back with why."""
+    def _marked(self, language, sent, result):
+        """A write of marks answered: each row kept (a word made Still learning keeps its mark before, for its ○) or
+        put back with why; the marks pressed meanwhile go now; a write of many words holds its *Undo*."""
         if isinstance(result, (str, Exception)):          # (a break with no words still says what broke)
             error = str(result) or type(result).__name__
         else:
             error = result.error
-        done = not error and any(d[0] == word for d in result.done)
-        if error or not done:
-            line = s.WORD_LISTS_WRITE_FAILED.format(why=error or s.WORD_LISTS_UNCHANGED.format(word=word))
-        else:
-            line = (s.WORD_LISTS_STILL_LEARNING if after == "learning" else s.WORD_LISTS_KNOWN_AGAIN).format(word=word)
+        done = {} if error else {d[0]: d for d in result.done}
+        self.sent = None
+        line = _marked_line(error, sent, done)
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             say_in_bar(self.shell, line)
             return
+        mine = language == self.language
+        rows = {}
+        for word, (after, written) in sent.items():
+            now = written if error else (word, after) + tuple(written[2:])
+            if mine and not error:
+                if word in done and after == "learning":
+                    self.cleared[word] = done[word][1]
+                else:
+                    self.cleared.pop(word, None)          # known again, or already as the row says
+            held = self.pending.get(word)
+            if held is None:
+                rows[word] = now
+            elif held[0] == now[1]:
+                del self.pending[word]                    # pressed back meanwhile, and this write refused: as it is
+            else:
+                self.pending[word] = (held[0], now)
+        if mine and done:
+            self.batch = ([(word, "learning" if got[1] == "learning" else "known") for word, got in done.items()]
+                          if len(done) > 1 else None)     # (one word: its ○ is its Undo)
+        self._send()                                      # (before this one ends: a language switch waits for them)
         self.end_write(line)
         self._writing()
-        if language != self.language or self.kind != word_lists.KNOWN:
-            return                                        # another list or language shown now: its read is the truth
-        at = self._row_of(word)
-        if error:
-            if at is not None:
-                self._set_row(at, before)                 # refused: the row as it was
-        elif not done:
-            self.cleared.pop(word, None)                  # nothing changed: the word was already as the row now says
-        elif after == "learning":
-            self.cleared[word] = result.undo_id
-        else:
-            self.cleared.pop(word, None)
+        if mine and self.kind == word_lists.KNOWN and self.entries is not None:
+            changed = {}
+            for word, entry in rows.items():
+                at = self._row_of(word)
+                if at is not None and self.entries[at] != entry:
+                    changed[at] = entry                   # refused: the row as it was
+            self._set_rows(changed)
+        self._picked_changed()
         self.say(line)
 
-    def _row_of(self, word):
-        """The row of `word` in the list shown now (None: not there)."""
-        for i, entry in enumerate(self.entries or ()):
-            if entry[0] == word:
-                return i
-        return None
+    def _picked_after(self):
+        """What the picked rows' action makes them: the current row's word decides (known: Still learning)."""
+        index = self.list.currentIndex()
+        if not index.isValid() or not self.list.selectionModel().isSelected(index):
+            picked = self.list.selectionModel().selection()
+            index = self.shown.index(picked[0].top(), 0) if len(picked) else index
+        return "learning" if not index.isValid() or _entry_at(index)[1] == "known" else "known"
 
-    def _set_row(self, at, entry):
-        """Entry `at` is `entry`: its row alone painted again (S19)."""
-        entry = tuple(entry)
-        self.entries[at] = entry
-        self.model.set_entry(at, entry)
+    def _picked_changed(self):
+        """The Known tab's action for the rows picked (their count; `_picked_after` its label) and the *Undo* of a write
+        of many words: each shown only while it can act, its words changed only when they change (S19)."""
+        known = self.kind == word_lists.KNOWN and bool(self.entries)
+        n = sum(r.height() for r in self.list.selectionModel().selection()) if known else 0
+        if n:
+            label = (s.WORD_LISTS_PICKED_LEARNING if self._picked_after() == "learning"
+                     else s.WORD_LISTS_PICKED_KNOWN).format(n=n)
+            if self.picked_button.text() != label:
+                self.picked_button.setText(label)
+                self.picked_button.setAccessibleName(label)
+        if self.picked_button.isVisible() != bool(n):
+            self.picked_button.setVisible(bool(n))
+        undo = known and bool(self.batch)
+        if undo:
+            tip = s.WORD_LISTS_UNDO_TIP.format(n=len(self.batch))
+            if self.undo_button.toolTip() != tip:
+                self.undo_button.setToolTip(tip)
+        if self.undo_button.isVisible() != undo:
+            self.undo_button.setVisible(undo)
+
+    def _row_of(self, word):
+        """The row of `word` in the list shown now (None: not there): one map per read, made at its first use."""
+        places, made_of = self._places
+        if made_of is not self.entries:
+            places = {}
+            for i, entry in enumerate(self.entries or ()):
+                places.setdefault(entry[0], i)
+            self._places = (places, self.entries)
+        return places.get(word)
+
+    def _set_rows(self, rows):
+        """{at: entry}: those entries changed, their rows alone painted again (S19)."""
+        for at, entry in rows.items():
+            self.entries[at] = entry
+        self.model.set_entries(rows)
 
     def add_typed(self):
         words = [w for w in _SPLIT.split(self.add_field.text()) if w]
@@ -569,10 +720,12 @@ class WordListsWindow(SecondaryWindow):
                 follow(language)
             return change
         self.begin_write()
+        self._listing += 1                                # (marks pressed meanwhile wait for it: `_written`)
         if qpress.run(control, "words:write", fn, *args, win=self,
                       then=lambda change: self._written(kind, language, _line(change, adding)),
                       failed=lambda info: self._written(kind, language,
                                                         s.WORD_LISTS_WRITE_FAILED.format(why=info[0]))) is None:
+            self._listing -= 1
             self.end_write()                              # (one under way: the window was busy, nothing started)
         self._writing()
 
@@ -588,11 +741,13 @@ class WordListsWindow(SecondaryWindow):
         self._kept_changed()
 
     def _written(self, kind, language, line):
+        self._listing -= 1
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             if line:
                 say_in_bar(self.shell, line)
             return
-        self.end_write(line)
+        self._send()                                      # marks pressed meanwhile (before this ends: a language
+        self.end_write(line)                              # switch waits for them too)
         self._writing()                                   # (after: no write under way, every control back)
         if (kind, language) == (self.kind, self.language):
             self.read(then_say=line)
@@ -739,15 +894,6 @@ def _face(word, source, reading=None, origin=None, created=None):
     return text, tip.format(word=word), _find(word, source, reading, origin)
 
 
-def _known_again(services, language, word, undo_id):
-    """(on the worker) ○ on a word made Still learning here: that write undone — or, when it is gone from the Undo
-    stack (the main window's Undo took it, or later writes pushed it out), the word marked Known."""
-    result = services.undo_marks(language, undo_id)
-    if not result.error and not any(d[0] == word for d in result.done):
-        result = services.mark_words(language, [(word, "known")])
-    return result
-
-
 def _date(ms):
     """A known word's date as the window says it: 22 Nov 2026 (the PC's own time)."""
     try:
@@ -755,6 +901,24 @@ def _date(ms):
     except (OverflowError, OSError, ValueError):
         return "?"
     return f"{day.tm_mday} {time.strftime('%b %Y', day)}"
+
+
+def _marked_line(error, sent, done):
+    """The status line for a write of marks: why it was refused; a word's own line; or how many words each way."""
+    if error:
+        return s.WORD_LISTS_WRITE_FAILED.format(why=error)
+    parts = []
+    for after, many, one in (("learning", s.WORD_LISTS_N_LEARNING, s.WORD_LISTS_STILL_LEARNING),
+                             ("known", s.WORD_LISTS_N_KNOWN, s.WORD_LISTS_KNOWN_AGAIN)):
+        words = [word for word in done if sent.get(word, (None,))[0] == after]
+        if len(words) == 1:
+            parts.append(one.format(word=words[0]))
+        elif words:
+            parts.append(many.format(n=len(words)))
+    if not parts:                                         # nothing changed: each word was already as its row says
+        word = next(iter(sent)) if len(sent) == 1 else s.WORD_LISTS_N_WORDS.format(n=len(sent))
+        return s.WORD_LISTS_WRITE_FAILED.format(why=s.WORD_LISTS_UNCHANGED.format(word=word))
+    return " · ".join(parts)
 
 
 def _line(change, adding):

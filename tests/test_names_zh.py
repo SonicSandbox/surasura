@@ -149,11 +149,11 @@ def test_the_index_records_each_name_the_cue_joined_as_its_run():
     assert analyzer.chinese_cut("谢谢阿兹克先生", cued) == ["谢谢", "阿兹克", "先生"] and cued == {1}
     record = names.Record()
     tok = analyzer.ChineseTokenizer(library=False)
-    list(tok.tokenize_sentences("谢谢阿兹克先生。\n是凡森特先生吗？\n王先生来了。\n", names=record))
+    list(tok.tokenize_sentences("谢谢阿兹克先生。\n阿兹克先生在家。\n是凡森特先生吗？\n王先生来了。\n", names=record))
     data = record.data()
-    assert data["c"] == {"阿兹克": 1, "凡森特": 1}
+    assert data["c"] == {"阿兹克": 2, "凡森特": 1}
     assert not [span for span in data["s"] if span[6] in ("阿兹克", "凡森特")], "never a run span: nothing to join"
-    assert data["q"]["阿"] == 1 and data["q"]["特"] == 1 and "王" not in data["q"]
+    assert data["q"]["阿"] == 2 and data["q"]["特"] == 1 and "王" not in data["q"]
     plain = names.Record()
     list(tok.tokenize_sentences("莫雷蒂和阿兹克一起去。\n", names=plain))
     assert "c" not in plain.data()
@@ -221,7 +221,8 @@ def test_a_name_met_only_before_an_address_term_joins_and_is_a_person():
     tables = names.zh_tables([_cued("阿兹克", 2), _cued("阿兹克", 1), _record("魔药")] + [_record("魔药")] * 2)
     assert set(tables["w"]) == {"阿兹克", "魔药"} and tables["p"] == ["阿兹克"]
     assert tables["stamp"] == names.stamp_of({k: v for k, v in tables.items() if k != "stamp"})
-    assert "阿兹克" not in names.zh_tables([_cued("阿兹克", 2)])["w"]
+    below = names.zh_tables([_cued("阿兹克", 2)])
+    assert "阿兹克" not in below["w"] and "p" not in below, "a cue name that doesn't join is listed nowhere"
     assert "p" not in names.zh_tables([_record("魔药")] * 3)
     assert names.zh_tables([dict(_cued("阿兹克", 3), a=1)])["w"] == {}
 
@@ -317,7 +318,8 @@ def test_what_is_a_name(lemma, why):
     ("北京", "a place"),
     ("老师", "a common word"),
     ("李明了", "a grammar character last: a phrase, not a name"),
-    ("莫", "one character"),
+    ("班森吗", "a question particle last, after a name no dictionary holds: a phrase"),
+    ("李", "one character, even one jieba tags a person (a surname alone)"),
     ("ABC", "no Chinese"),
 ])
 def test_what_is_not_a_name(lemma, why):

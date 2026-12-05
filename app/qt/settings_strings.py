@@ -588,6 +588,11 @@ ROWS = {
     "split_books_by": ("Split books by", "Each book you add: its chapters, each cut into parts; or even parts across "
                                          "the book. Books already in keep their parts",
                        "How a book is cut into parts when you add it", "split books chapters even parts epub"),
+    "known_score": ("Each episode's score", "Known words: the share of its words you know. Known sentences: the share "
+                                            "of its sentences where you know every word, a more accurate test of "
+                                            "comprehension",
+                    "Which score your library and journey show; the other is on its hover",
+                    "score known words sentences percent coverage follow understand lines"),   # COMPREHENSION-1
     "split_length": ("Split books into parts of", "EPUBs and Anki decks, when you extract them",
                      "The character limit for each part when a file is split", "split epub length extract add from"),
     # a9.1: *Add from* went — Extract… and YouTube… are in + Add; *Preview a video…* is on its switch's row
@@ -780,6 +785,7 @@ OPTIONS = {
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
+    "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
     "open_book": {"default": "Your EPUB reader", "program": PROGRAM_PICK},
     "finish_cards": {"ask": "Ask each time", "keep": "Keep its cards", "out": "Leave them out"},

@@ -52,6 +52,10 @@ LANGUAGE_NAMES = {"ja": "日本語", "zh": "中文"}
 HATO_FOLDER = "HighPriority/Hato/"
 LEARNED_AT = 97                         # ≥ → the learned colour (research/09)
 HEADS_UP_BELOW = 93                     # < → heads-up
+# *Known sentences* (COMPREHENSION-1, Sonic 12-04 Q5: a start he tunes after trying it): ≥ → the learned colour, < →
+# heads-up — one place for both
+SENTENCE_BANDS = (80, 60)
+SCORES = ("words", "sentences")         # `known_score`: which score the rows, Up next and the journey show (words: today's)
 CHIPS_SHOWN = 12
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
@@ -276,6 +280,12 @@ Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("level", "s
 # `string` (None) here: () as it is read (`_row_from`). `string` stays last (what `to_cache` leaves unwritten)
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("prestudied", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + ((), None))
+# --- COMPREHENSION-1: `ks`, *Known sentences*' (sentences, clear, one word away) summed over the row's or the episode's
+# files where the last Generate counted them (`Numbers`' fourth figure), else None — the painter shows it or the words'
+# % by `known_score` (`shown`), the other on the hover; a cache from before lands its `string` (None) here
+Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("ks", "string"),
+                 defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
+Episode = namedtuple("Episode", Episode._fields + ("ks",), defaults=tuple(Episode._field_defaults.values()) + (None,))
 Arrival = namedtuple("Arrival", Arrival._fields + ("audio",), defaults=tuple(Arrival._field_defaults.values()) + ("",))
 
 
@@ -493,6 +503,10 @@ STRINGS = {
     # Kura-GS (PROVISIONAL): the % hover's one growth line — what it was when added (`growth_line`); an item already
     # in the library when the snapshots began says the day they began, never "when you added it"
     "growth_added": "When you added it on {day}: {pct}%", "growth_since": "On {day}: {pct}%",
+    # COMPREHENSION-1 (PROVISIONAL words): the % hover's line (`score_tip`), and the spoken rows' sentence figure
+    "tip_words": "{pct}% of its words known", "tip_sentences": "{pct}% of its sentences known",
+    "tip_away": "{n} one word away", "tip_away_one": "{n} one word away",
+    "acc_sentences": "{pct}% of sentences known",
     "hero_stats_none": "not analysed yet",
     "acc_row": "{title} · {pct} · {new} · {status}", "acc_pct_none": "not analysed",
     "acc_hero": "Up next: {title} {ep} · {pct} · {new} · all of it: {status}",     # AD-9: the status is its row's
@@ -737,16 +751,57 @@ def pct_of(known, counted):
     return None if not counted else 100.0 * known / counted
 
 
-def pct_tone(pct):
-    """The *% known* colour (status colours, never themed): learned · heads-up · plain."""
+def pct_tone(pct, bands=None):
+    """The *% known* colour (status colours, never themed): learned · heads-up · plain. `bands`: (learned at, heads-up
+    below) — *Known sentences*' `SENTENCE_BANDS`; None: the words' (`LEARNED_AT`, `HEADS_UP_BELOW`)."""
     if pct is None:
         return "plain"
+    learned, heads_up = bands or (LEARNED_AT, HEADS_UP_BELOW)
     r = round(pct)
-    if r >= LEARNED_AT:
+    if r >= learned:
         return "ok"
-    if r < HEADS_UP_BELOW:
+    if r < heads_up:
         return "warn"
     return "plain"
+
+
+def ks_sum(figures):
+    """*Known sentences*' (sentences, clear, one word away) summed over `figures` (each such a triple or None); None
+    when none is known."""
+    out = None
+    for ks in figures:
+        if ks:
+            out = (ks[0], ks[1], ks[2]) if out is None else (out[0] + ks[0], out[1] + ks[1], out[2] + ks[2])
+    return out
+
+
+def ks_pct(ks):
+    """*Known sentences* of a (sentences, clear, one word away): the clear ones ÷ the sentences, %; None with none."""
+    return None if not ks or not ks[0] else 100.0 * ks[1] / ks[0]
+
+
+def shown(obj, score="words"):
+    """(%, tone) a row or an episode paints for `score` (`known_score`): the words' % and bands, or *Known sentences*'
+    — a figure a Generate before COMPREHENSION-1 never counted shows the dash (never the words' % under the other
+    name)."""
+    if score == "sentences":
+        pct = ks_pct(getattr(obj, "ks", None)) if obj.pct is not None else None
+        return pct, pct_tone(pct, SENTENCE_BANDS)
+    return obj.pct, pct_tone(obj.pct)
+
+
+def score_tip(obj, score="words"):
+    """The % hover's line: the score shown first, then the other and *N one word away* (Sonic 12-04 Q4) — words alone
+    when the sentences aren't counted; None with nothing counted."""
+    if obj.pct is None:
+        return None
+    ks = getattr(obj, "ks", None)
+    words = STRINGS["tip_words"].format(pct=round(obj.pct))
+    if not ks or not ks[0]:
+        return words
+    sentences = STRINGS["tip_sentences"].format(pct=round(ks_pct(ks)))
+    away = STRINGS["tip_away_one" if ks[2] == 1 else "tip_away"].format(n=f"{ks[2]:,}")
+    return " · ".join((sentences, away, words) if score == "sentences" else (words, sentences, away))
 
 
 def pct_text(pct):
@@ -1070,9 +1125,12 @@ def _row_status(eps, word, line_n, connect, elsewhere=None, level=None):
     return st, mark
 
 
-def _accessible(title, pct, n_new, st):
-    """A Current row's spoken line (Up Next's is `_as_hero`'s)."""
+def _accessible(title, pct, n_new, st, ks=None):
+    """A Current row's spoken line (Up Next's is `_as_hero`'s) — both scores where the sentences are counted
+    (COMPREHENSION-1: the setting only picks what paints)."""
     acc_pct = STRINGS["acc_pct_none"] if pct is None else STRINGS["pct"].format(pct=round(pct))
+    if pct is not None and ks_pct(ks) is not None:
+        acc_pct += " · " + STRINGS["acc_sentences"].format(pct=round(ks_pct(ks)))
     acc_new = STRINGS["new"].format(n=n_new) if n_new is not None else ""          # row 36: the number or nothing
     return _said(STRINGS["acc_row"].format(title=title, pct=acc_pct, new=acc_new, status=spoken(st)))
 
@@ -1170,7 +1228,7 @@ def _retopped(row, n, line_n, connect, hero=False, ids=None):
     string = row.string if row.string is None else _string(eps, row.next_index, row.media, row.key,
                                                            row.source == "hato")
     out = row._replace(episodes=eps, status=st, mark=mark, string=string,
-                       accessible=_accessible(row.title, row.pct, row.n_new, st))
+                       accessible=_accessible(row.title, row.pct, row.n_new, st, row.ks))
     return _as_hero(out) if hero else out
 
 
@@ -1272,7 +1330,9 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
         label = STRINGS["num"].format(n=number)
     else:
         label = STRINGS["part"].format(n=number)
-    known, counted, n_new = numbers.get(item["id"], (0, 0, None))
+    got = numbers.get(item["id"]) or (0, 0, None)
+    known, counted, n_new = got[0], got[1], got[2]
+    ks = got[3] if len(got) > 3 else None             # COMPREHENSION-1: *Known sentences*' figures, where counted
     missing = item.get("availability") == "missing"
     waiting = item.get("availability") == "waiting"          # SRC W1b: a video with no subtitle yet
     tracks_said = tracks.note(item.get("rel_path")) if waiting else None     # Michi-ST: its own tracks, when said
@@ -1311,7 +1371,8 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
                  online=item.get("source_type") if online else None, mined_at=item.get("mined_at"),
                  elsewhere=elsewhere.get(item["id"]) if elsewhere and mined else None,       # Michi-CK2
                  level=elsewhere.get(("level", item["id"])) if elsewhere and mined else None,
-                 prestudied=item.get("prestudied_at"))                                    # J-STONES
+                 prestudied=item.get("prestudied_at"),                                    # J-STONES
+                 ks=tuple(ks) if ks else None)                                            # COMPREHENSION-1
     asked = item.get("mine_asked")                    # asked again after it was mined: it mines again (Sonic's "unless asked")
     deleted = bool(item.get("mined_at")) and not mined and not (asked and str(asked) > str(item["mined_at"]))
     ep = ep._replace(deleted=deleted)
@@ -1669,6 +1730,7 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
     known = sum(numbers.get(it["id"], (0, 0, 0))[0] for it in piece)
     counted = sum(numbers.get(it["id"], (0, 0, 0))[1] for it in piece)
     news = [numbers[it["id"]][2] for it in piece if it["id"] in numbers and numbers[it["id"]][2] is not None]
+    ks = ks_sum(e.ks for e in eps)                       # COMPREHENSION-1: summed where known and counted are
     pct = pct_of(known, counted)
     n_new = sum(news) if news else None
     channel = work.get("title") or work.get("youtube_channel")
@@ -1701,7 +1763,7 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
     chips, more = _chips(eps, next_index, audio)
     studying = bool(first.get("pinned")) and any(it.get("pinned") for it in piece)
     stamp = max((it.get("graduated_at") or "" for it in piece), default="") or None
-    accessible = _accessible(title, pct, n_new, st) if not finished \
+    accessible = _accessible(title, pct, n_new, st, ks) if not finished \
         else f"{title} · {spoken(st) if st.kind in ('in_anki', 'mining') else line}"
     key = f"p{first['piece_id']}" if first.get("piece_id") is not None else f"i{first['id']}"
     # its string planned here, never on the window's thread (B2; a mark painted ahead re-plans its own row: `marked`)
@@ -1710,6 +1772,7 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
                media=media, media_word=word, verb=VERB[word], title=title, title_ep=title_ep,
                line=line, source=source_of(first, work), n_files=n, n_watched=n_watched, pct=pct,
                pct_tone=pct_tone(pct), n_new=n_new, status=st, mark=mark, episodes=tuple(eps), next_index=next_index,
+               ks=ks,
                new_faded=n_new is not None and getattr(numbers, "kept", False),
                studying=studying, date=day_label(stamp) if finished else "",
                cover_title=(names[_show_key(first)] if group else work.get("title") or title),
@@ -1905,7 +1968,8 @@ def _as_hero(h):
     nxt = h.episodes[h.next_index]
     return h._replace(accessible=_said(STRINGS["acc_hero"].format(
         title=h.title, ep=h.title_ep, status=spoken(h.status),
-        pct=STRINGS["acc_pct_none"] if nxt.pct is None else STRINGS["pct_hero"].format(pct=round(nxt.pct)),
+        pct=STRINGS["acc_pct_none"] if nxt.pct is None else STRINGS["pct_hero"].format(pct=round(nxt.pct)) + (
+            "" if ks_pct(nxt.ks) is None else " · " + STRINGS["acc_sentences"].format(pct=round(ks_pct(nxt.ks)))),
         new="" if nxt.n_new is None else STRINGS["new"].format(n=nxt.n_new))).replace("  ", " "))
 
 
@@ -2823,7 +2887,8 @@ def _episode_from(ep):
     st, away = _cached_left(ep.status, ep.elsewhere)
     return ep._replace(status=st, elsewhere=away, mark=Mark(*ep.mark) if ep.mark else None,
                        show_key=tuple(ep.show_key) if ep.show_key else None,      # (JSON wrote it as a list)
-                       ask=tuple(ep.ask) if ep.ask else None)                     # row 55 (the same)
+                       ask=tuple(ep.ask) if ep.ask else None,                     # row 55 (the same)
+                       ks=tuple(ep.ks) if isinstance(ep.ks, list) and len(ep.ks) == 3 else None)  # COMPREHENSION-1
 
 
 def _row_from(data):
@@ -2834,6 +2899,7 @@ def _row_from(data):
     mk = Mark(*r.mark) if r.mark else None
     eps = tuple(_episode_from(Episode(*e)) for e in r.episodes)
     chips = tuple(Chip(*c) for c in r.chips)
+    r = r._replace(ks=tuple(r.ks) if isinstance(r.ks, list) and len(r.ks) == 3 else None)   # COMPREHENSION-1 (JSON)
     r = r._replace(status=st, elsewhere=away, mark=mk, episodes=eps, chips=chips,
                    new_faded=bool(r.new_faded),                    # U-1 (U-A4): a cache from before held None there
                    cover=CoverRef(*r.cover) if r.cover else None,                  # W3.2 Q6

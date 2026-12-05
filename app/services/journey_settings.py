@@ -192,7 +192,8 @@ def door_state(lang, since_ns, app):
     else:
         from app import settings_manager
         settings = settings_manager.load_settings()
-    return page_values(settings)
+    from app.journey_render import known_score
+    return {**page_values(settings), "known_score": known_score(settings)}     # COMPREHENSION-1: Settings' row
 
 
 def _changed_ns():

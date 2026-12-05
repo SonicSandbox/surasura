@@ -1174,6 +1174,16 @@ class WalkFile:
         by = np.bincount(self.cls, minlength=W_UNKNOWN + 1)
         return int(by[W_KNOWN:].sum()), int(by[W_KNOWN:W_NAMED + 1].sum())
 
+    def lines(self):
+        """The number of sentences holding a counted token (from W_KNOWN up, as `counted` counts them): one `reduceat`
+        over the file's classes, a sentence's "any" (COMPREHENSION-1: *Known sentences*' sentences), never a walk a
+        sentence. Empty sentences are left out first (reduceat reads an empty stretch as its next token)."""
+        np = self.walk.np
+        if not self.n or not len(self.cls):
+            return 0
+        heads = self.starts[:-1]
+        return int(np.count_nonzero(np.logical_or.reduceat(self.cls >= W_KNOWN, heads[heads < self.starts[1:]])))
+
     def counter(self):
         """Counter of every token's key, in the order first met (the walk's `file_token_cache`); `self.first` the same
         as two arrays, (key numbers, uses) — what the progressive pass reads (G5)."""

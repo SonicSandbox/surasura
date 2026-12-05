@@ -40,17 +40,38 @@ def wrong_refs(text, version):
     return wrong + [("relative", a or b) for a, b in LOCAL_PICTURE.findall(text) if "://" not in (a or b)]
 
 
-def _notes():
-    for name in sorted(os.listdir(RELEASES)):
+def _notes(folder=RELEASES):
+    for name in sorted(os.listdir(folder)):
         v = _version(name)
         if v:
-            with open(os.path.join(RELEASES, name), encoding="utf-8") as f:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
                 yield name, v, f.read()
+
+
+def _broken(folder=RELEASES):
+    """{notes file: its wrong links} for every notes file under the rule (FIRST on)."""
+    return {name: wrong_refs(text, v) for name, v, text in _notes(folder) if v >= FIRST and wrong_refs(text, v)}
+
+
+def _missing(root=ROOT, pages=("README.md", os.path.join("docs", "Tutorial.md"))):
+    """[(page, src)] for every relative picture a page names that isn't a file."""
+    missing = []
+    for page in pages:
+        with open(os.path.join(root, page), encoding="utf-8") as f:
+            text = f.read()
+        here = os.path.dirname(os.path.join(root, page))
+        for a, b in LOCAL_PICTURE.findall(text):
+            src = a or b
+            if "://" in src:
+                continue
+            if not os.path.isfile(os.path.normpath(os.path.join(here, unquote(src)))):
+                missing.append((page, src))
+    return missing
 
 
 def test_every_release_note_from_3_0_25_points_its_pictures_at_its_own_tag():
     # The rule itself: a notes file from 3.0.25 on links this repo's files only at its own tag.
-    bad = {name: wrong_refs(text, v) for name, v, text in _notes() if v >= FIRST and wrong_refs(text, v)}
+    bad = _broken()
     assert not bad, f"notes linking another ref than their own tag, or a relative picture (use v<version>): {bad}"
 
 
@@ -82,18 +103,29 @@ def test_the_check_catches_the_3_0_24_pin_and_passes_a_notes_own_tag():
     assert wrong_refs("", (3, 0, 25)) == []
 
 
+def test_the_rule_starts_at_3_0_25_and_leaves_the_published_notes_as_they_are(tmp_path):
+    # No 3.0.25 notes file exists yet: a folder with one shows the rule bites there and not on 3.0.24's (as published).
+    pin = "![x](https://raw.githubusercontent.com/SonicSandbox/surasura/v3.0.24/docs/assets/images/readme/journey.png)\n"
+    (tmp_path / "RELEASE_v3.0.24.md").write_text(pin.replace("v3.0.24", "v3.0.0"), encoding="utf-8")
+    (tmp_path / "RELEASE_v3.0.25.md").write_text(pin, encoding="utf-8")
+    (tmp_path / "RELEASE_v3.0.26-beta.md").write_text(pin.replace("v3.0.24", "v3.0.26"), encoding="utf-8")
+    assert _broken(str(tmp_path)) == {"RELEASE_v3.0.25.md": [("v3.0.24", "docs/assets/images/readme/journey.png")]}
+
+
 def test_every_picture_the_readme_and_the_tutorial_name_is_in_the_repo():
     # README.md and docs/Tutorial.md name their pictures by relative path: a renamed or missing file is a broken image
     # on GitHub's page (a retake keeps each file's name for this reason).
-    missing = []
-    for page in ("README.md", os.path.join("docs", "Tutorial.md")):
-        with open(os.path.join(ROOT, page), encoding="utf-8") as f:
-            text = f.read()
-        here = os.path.dirname(os.path.join(ROOT, page))
-        for a, b in LOCAL_PICTURE.findall(text):
-            src = a or b
-            if "://" in src:
-                continue
-            if not os.path.isfile(os.path.normpath(os.path.join(here, unquote(src)))):
-                missing.append((page, src))
+    missing = _missing()
     assert not missing, f"pictures named but not in the repo: {missing}"
+
+
+def test_a_picture_path_with_a_space_or_japanese_is_found_and_a_missing_one_is_named(tmp_path):
+    # GitHub resolves a %20 in a picture's path to the file's space; a CRLF page, a Japanese file name, and an empty
+    # page (nothing named, nothing missing) are read the same way.
+    (tmp_path / "img").mkdir()
+    (tmp_path / "img" / "the journey.png").write_bytes(b"\x89PNG")
+    (tmp_path / "img" / "旅.png").write_bytes(b"\x89PNG")
+    (tmp_path / "README.md").write_text("![a](img/the%20journey.png)\r\n<img src='img/旅.png'>\r\n![b](img/gone.png)\r\n",
+                                        encoding="utf-8")
+    (tmp_path / "EMPTY.md").write_text("", encoding="utf-8")
+    assert _missing(str(tmp_path), ("README.md", "EMPTY.md")) == [("README.md", "img/gone.png")]

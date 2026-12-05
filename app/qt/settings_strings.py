@@ -589,8 +589,8 @@ ROWS = {
                                          "the book. Books already in keep their parts",
                        "How a book is cut into parts when you add it", "split books chapters even parts epub"),
     "known_score": ("Each episode's score", "Known words: the share of its words you know. Known sentences: the share "
-                                            "of its sentences where you know every word, a stricter test of whether "
-                                            "you can follow it",
+                                            "of its sentences where you know every word, a more accurate test of "
+                                            "comprehension",
                     "Which score your library and journey show; the other is on its hover",
                     "score known words sentences percent coverage follow understand lines"),   # COMPREHENSION-1
     "split_length": ("Split books into parts of", "EPUBs and Anki decks, when you extract them",

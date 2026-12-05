@@ -56,7 +56,8 @@ def test_lines_counts_only_sentences_holding_a_counted_word():
 # --- the plan line's and the counts table's "ks" ------------------------------------------------------------------- #
 def test_ks_valid_holds_the_clear_and_the_one_away_inside_the_sentences():
     assert plan_engine.ks_valid(None) and plan_engine.ks_valid([10, 6, 3]) and plan_engine.ks_valid([0, 0, 0])
-    for bad in ([10, 8, 3], [3, -1, 0], [2, 1], [2.0, 1, 0], "1,0,0", [5, 1, True + 4.5]):
+    # (a fourth number is a damaged line too: the counts table keeps exactly three a file)
+    for bad in ([10, 8, 3], [3, -1, 0], [2, 1], [10, 6, 3, 0], [2.0, 1, 0], "1,0,0", [5, 1, True + 4.5]):
         assert not plan_engine.ks_valid(bad), bad
 
 
@@ -125,6 +126,15 @@ def test_the_first_screens_cache_keeps_the_sentence_figures():
     view = vr.build(items, WORKS, {}, numbers={1: (8, 10, 1, (4, 3, 1)), 2: (5, 10, 2, (6, 2, 2))})
     back = vr.from_cache(json.loads(json.dumps(vr.to_cache(view))))
     assert back.rows[0].ks == (10, 5, 3) and back.rows[0].episodes[0].ks == (4, 3, 1)
+
+
+def test_the_settings_row_says_sonics_words():
+    # Sonic's ruling (12-04 ~20:1x): the row's name, its two choices and its ? as he worded them
+    from app.qt import settings_strings
+    row = settings_strings.ROWS["known_score"]
+    assert row[0] == "Each episode's score"
+    assert row[1] == ("Known words: the share of its words you know. Known sentences: the share of its sentences where "
+                      "you know every word, a more accurate test of comprehension")
 
 
 # --- New arrivals / Finished's line -------------------------------------------------------------------------------- #

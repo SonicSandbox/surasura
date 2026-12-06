@@ -233,7 +233,9 @@ LEVEL_NO_VIDEO = "Its video isn't on this computer: its new words' cards wait fo
 BOOKS_WAIT = "Waits for Anki Miner to read books: Surasura makes its cards by itself once Anki Miner can."
 # A4M1-3 (lean taken, PROVISIONAL): an audiobook's or a podcast's the same way, until Anki Miner mines audio (Z-16)
 AUDIO_WAIT = "Waits for Anki Miner to mine audio: Surasura makes its cards by itself once Anki Miner can."
-WAIT_REASONS = {"books": BOOKS_WAIT, "audio": AUDIO_WAIT}       # `library.waits_for`'s kinds -> the job's line
+# M1 (Sonic's review of #890, PROVISIONAL words): a manga part the same way, until Connect mines manga (M3, Z-14)
+MANGA_WAIT = "Waits for Anki Miner to mine manga: Surasura makes its cards by itself once Anki Miner can."
+WAIT_REASONS = {"books": BOOKS_WAIT, "audio": AUDIO_WAIT, "manga": MANGA_WAIT}   # `library.waits_for`'s kinds -> its line
 # Netflix and Disney+ (鵜 Ukai SPEC §6 U-S4, by mattias in #474; `app/connect/browser.py`): their video is never fetched
 # (DRM: nothing tries). The job picks its words from the transcript's own cues, hands their lines to Ukai and waits
 # with this line until Ukai has recorded them in the browser (`_browser_clips`); each clip then goes to Anki Miner as a

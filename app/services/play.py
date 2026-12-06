@@ -752,6 +752,35 @@ def _by_episode(rel_path, record):
     return season_episode(rel_path or "") is not None or bool(origin and season_episode(origin) is not None)
 
 
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp")
+
+
+def _manga_page(volume, chapter):
+    """▶ on a manga part (Sonic's review of #890): what opens -> the part's first page's image in the volume's page
+    folder beside its `.mokuro` (mokuro's layout: `<volume>.mokuro` and `<volume>/`), found by its `img_path` (the
+    part's record's first named `hrefs`), else by that file's name, else by its stem with an image's extension; no such image:
+    the page folder, else the volume's `.cbz` beside it (its own viewer); None when none is on disk. Never the JSON."""
+    folder = os.path.splitext(volume)[0]
+    hrefs = (chapter or {}).get("hrefs") if isinstance(chapter, dict) else None
+    first = next((h.replace("\\", "/") for h in hrefs if isinstance(h, str) and h), "") if isinstance(hrefs, list) else ""
+    if first and os.path.isdir(folder):
+        exact = os.path.join(folder, *[p for p in first.split("/") if p not in ("", ".", "..")])
+        if os.path.isfile(exact):
+            return exact
+        name = first.rsplit("/", 1)[-1].lower()
+        stem = os.path.splitext(name)[0]
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            names = []
+        for n in names:
+            if n.lower() == name or (os.path.splitext(n)[0].lower() == stem and n.lower().endswith(IMAGE_EXTS)):
+                return os.path.join(folder, n)
+    if os.path.isdir(folder):
+        return folder
+    return folder + ".cbz" if os.path.isfile(folder + ".cbz") else None
+
+
 def _find(language, rel_path, media, record, listings, find, moved=None, show=None):
     """The one lookup, ▶'s click and whether ▶ shows: `record` the item's pairing (None: unread), `listings` the
     folders listed this round ({folder: names}, False for one that couldn't be), `find` Connect's index (`_finder`),
@@ -770,6 +799,13 @@ def _find(language, rel_path, media, record, listings, find, moved=None, show=No
     word = MEDIA_WORD.get(media, "video")
     if word in ("EPUB", "file"):
         book = origin and re.sub(r"#\d+$", "", origin)              # an EPUB's part (`<book>.epub#3`): the book
+        if book and book.lower().endswith(".mokuro"):              # a manga part: its first page, never the JSON
+            if not _reachable(book, listings):
+                return None, WHY["unreachable"]
+            page = _manga_page(book, record.get("chapter"))
+            if page:
+                return page, None
+            return (path, None) if path and os.path.exists(path) else (None, WHY["not-on-disk"])
         if book and _on_disk(book, listings, os.path.exists):
             return book, None
         if book and not _reachable(book, listings):

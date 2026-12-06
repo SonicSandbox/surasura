@@ -315,7 +315,8 @@ def test_a_press_at_the_same_moment_as_one_swap_renamed_to_its_list_key_records_
 
     def the_other_press_lands_and_swap_renames_it(language, w, reading=None):
         if not seen:
-            seen.append(_press("card/make", lang, word, line_id))
+            seen.append(None)
+            seen[0] = _press("card/make", lang, word, line_id)     # the other tab's press, whole, right now
             swap._set(ledger, seen[0]["id"], word="借り入れる", card_word=word)       # as `_start` renames it
         return real(language, w, reading)
 

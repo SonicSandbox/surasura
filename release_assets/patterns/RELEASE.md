@@ -75,7 +75,8 @@ not part of the app build.
 committed here, then pinned. The pin is `SHARED["zh"]` in `modules/junban/patterns_package.py`: the
 commit's raw URL, the zip's sha256, its size in MB and its credit line.
 
-**Pinned now: version 4** (Chinese builder 4, 2026-12-05). The same sources as version 3, cut with three more rules:
+**Pinned now: version 4** (Chinese builder 4, 2026-12-05). Checked on 2026-12-05 by downloading the URL: the
+sha256 matched, and the app's own download installed it. The same sources as version 3, cut with three more rules:
 a measure word right after a number or 这 / 那 / 哪 / 几 / 每 / 某 is its own word (三本书 is 三 + 本 + 书), 十分 / 非常 / 特别 /
 相当 / 比较 / 有点 before an adjective is two words, and a hand-checked list of literal verb + object phrases is cut
 (喝咖啡 is 喝 + 咖啡); a sound said on its own (哎呀, 嘿嘿) is no word. The app's builder 4 counts version 3 as not

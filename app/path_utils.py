@@ -463,12 +463,13 @@ SAMPLE_SUBFOLDERS = ["HighPriority", "LowPriority", "GoalContent", "Graduated", 
 # analyzer's parse_ass reads (v1.6 promised ASS / SSA; the scan skipped .ssa until 2026-09).
 CONTENT_EXTENSIONS = (".txt", ".md", ".srt", ".ass", ".ssa")
 SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa")
-BOOK_EXTENSIONS = (".epub",)                    # a book: split into parts as it comes in (`sources.book_parts`)
+MANGA_EXTENSIONS = (".mokuro",)                 # a manga volume's text as mokuro writes it (M1: read, never written)
+BOOK_EXTENSIONS = (".epub",) + MANGA_EXTENSIONS  # a book: split into parts as it comes in (`sources.book_parts`)
 
 
 def file_kind(name):
     """What a file is to the library — the one rule (alpha 8: setup's *Choose a file…*, a folder's look, Extract):
-    "book" (an EPUB, split into parts), "text" (a subtitle or a text, read as it is), else None (not read)."""
+    "book" (an EPUB or a manga volume's `.mokuro`, split into parts), "text" (a subtitle or a text, read as it is), else None (not read)."""
     low = str(name or "").lower()
     if low.endswith(BOOK_EXTENSIONS):
         return "book"
@@ -501,7 +502,7 @@ def is_content_file(path):
 # Kinds the learner can act on differently: a subtitle line belongs to a video, a YouTube line to a
 # timestamped video, a bilibili.tv line to an episode page, an EPUB chapter to a book, everything
 # else is plain text. An audiobook's item (Hon, H-7) is "audio": it waits for Anki Miner, never in a report.
-SOURCE_TYPES = ("subtitle", "youtube", "bilibili", "netflix", "disneyplus", "epub", "text", "audio")
+SOURCE_TYPES = ("subtitle", "youtube", "bilibili", "netflix", "disneyplus", "epub", "manga", "text", "audio")
 # The online videos' types: a transcript whose video is a page in the browser, never a file here (▶ opens the page)
 ONLINE_TYPES = ("youtube", "bilibili", "netflix", "disneyplus")
 

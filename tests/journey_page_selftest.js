@@ -1374,6 +1374,14 @@
     }
 
     /* ---- every press on screen, named and big enough; motion ---- */
+    /* ---- the episode's score (COMPREHENSION-1): Settings' known_score picks the bands; a words' figure keeps its own ---- */
+    if (group("score")) {
+      const sent = !!(H.settings && H.settings.known_score === "sentences");
+      ok(`85 % is ${sent ? "green under Known sentences' bands (80 / 60)" : "below the words' 93"}`, page.pcClass(85) === (sent ? "ok" : "warn"), page.pcClass(85));
+      ok("a words' figure (the growth line) keeps the words' bands in either mode", page.pcClass(85, true) === "warn" && page.pcClass(98, true) === "ok", page.pcClass(85, true));
+      ok("no score, no colour", page.pcClass(null) === "" && page.pcClass(null, true) === "");
+    }
+
     if (group("a11y")) {
       await goWord(E, 0);
       const btns = $$("button, a[href]").filter(visible);

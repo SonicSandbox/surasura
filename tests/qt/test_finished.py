@@ -322,10 +322,10 @@ def test_what_if_cards_numbers_from_answers_count_a_word_once_and_show_twenty(fi
     assert out["n"] == 30 and out["pct"] == 50 and out["state"] == "ok"
     assert out["words"] == [list(w) for w in many[:20]]                       # the first 20, in the order met
     assert finished.what_if_numbers([None, {"error": "stopped"}]) == {"n": None, "pct": None, "words": [],
-                                                                       "state": "none"}
+                                                                       "state": "none", "score": "words"}
     no_plan = finished.what_if_numbers([{"words": [], "n_new_top": None, "known": 3, "counted": 4,
                                          "reason": "no-plan"}])
-    assert no_plan == {"n": None, "pct": 75, "words": [], "state": "no-plan"}
+    assert no_plan == {"n": None, "pct": 75, "words": [], "state": "no-plan", "score": "words"}
     assert finished.what_if_numbers([_answer([], 5, 5)])["state"] == "ok"
     assert finished.word_text("灯台", "とうだい") == "灯台（とうだい）" and finished.word_text("ガラス", "ガラス") == "ガラス"
 

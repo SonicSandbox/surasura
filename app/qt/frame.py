@@ -443,6 +443,7 @@ class LevelPop(motion.Overlay):
         self.level = None                                   # (band, automatic, waiting, coverage) shown
         self.waiting = False                                # Automatic on, its band not read yet
         self.coverage = None                                # the coverage target while the list follows it
+        self.word_list = None                               # WL-4: your word list's to-learn count while it picks
         self.previews = None                                # every band's numbers, or None (no store yet)
         self.paints = 0
         self.shadow = shadow.Follower(self, self.shadow_name)
@@ -455,19 +456,21 @@ class LevelPop(motion.Overlay):
         self.foot.insertWidget(0, widget)
         self.setTabOrder(widget, self.gear)
 
-    def set_level(self, band, automatic, waiting=False, coverage=None):
+    def set_level(self, band, automatic, waiting=False, coverage=None, word_list=None):
         """Show `band` (a key of `word_selection.BANDS_ORDER`; None or an unknown one leaves the slider where it is) and
         Automatic — no signal, no motion (showing is never a pick, S2). `waiting`: Automatic's band not read yet (the
         readout says so, never the band as written: S16). `coverage`: the list follows its coverage target (2.x's
-        coverage mode, where the band does nothing): the slider greyed, the readout names the target. -> True when
-        any of it changed."""
+        coverage mode, where the band does nothing): the slider greyed, the readout names the target. `word_list`
+        (WL-4): your word list picks the words — its to-learn count (-1 while it isn't read): greyed the same way, the
+        readout says so. -> True when any of it changed."""
         level = (band, bool(automatic), bool(waiting), coverage)
-        if level == self.level:
+        if level == self.level and word_list == self.word_list:
             return False
         self.level = level
-        self.waiting, self.coverage = bool(waiting), coverage
-        self.slider.setEnabled(coverage is None)
-        self.auto_toggle.setEnabled(coverage is None)       # Automatic does nothing in coverage mode either
+        self.waiting, self.coverage, self.word_list = bool(waiting), coverage, word_list
+        lit = coverage is None and word_list is None
+        self.slider.setEnabled(lit)
+        self.auto_toggle.setEnabled(lit)                    # Automatic does nothing in coverage or list mode either
         self.slider.set_named(not self.waiting)             # no band read yet: no band named (S16)
         if band in {k for k, _n in self.bands} and band != self.slider.value():
             if self.slider.busy():
@@ -494,7 +497,11 @@ class LevelPop(motion.Overlay):
     def _paint_readout(self):
         """The readout for the slider's band; repainted (and the pop placed again) only when its words changed."""
         preview = (self.previews or {}).get(self.slider.value())
-        if self.coverage is not None:
+        if self.word_list is not None:
+            text = (strings.LEVEL_POP_LIST.format(n=self.word_list) if self.word_list >= 0
+                    else strings.LEVEL_POP_LIST_NONE)
+            tip = strings.LEVEL_POP_LIST_TIP
+        elif self.coverage is not None:
             text, tip = strings.LEVEL_POP_COVERAGE.format(n=self.coverage), strings.LEVEL_POP_COVERAGE_TIP
         elif self.waiting:
             text, tip = strings.LEVEL_POP_AUTO_WAITING, strings.BAR_LEVEL_AUTO_NONE_TIP

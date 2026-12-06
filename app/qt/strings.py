@@ -68,6 +68,7 @@ FOLDER_GONE = {"up": "That folder is gone: opened the one above it",
 WHATIF_NAME = "What if you added {title} back"
 WHATIF_HEADING = "WHAT IF I ADDED IT BACK?"
 WHATIF_LINE = "At the top of Current it would bring {n} new words · {pct} known"
+WHATIF_LINE_SENTENCES = "At the top of Current it would bring {n} new words · {pct} of its sentences known"   # PROVISIONAL
 WHATIF_DASH = "—"
 WHATIF_PCT = "{pct} %"
 WHATIF_WORDS = "The first new words you'd meet: {words}"
@@ -455,6 +456,13 @@ LEVEL_POP_READ_NO_TIME = "≈{words} words · {coverage}%"
 LEVEL_POP_AUTO_WAITING = "Automatic picks your level after your first Generate"
 LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}%"
 LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• Settings › Level."
+# WL-4 (WHITELIST § 3.2, his 8; PROVISIONAL): the menu and the chip while your word list picks the words
+LEVEL_POP_LIST = "Your word list picks your words: {n:,} to learn"
+LEVEL_POP_LIST_NONE = "Your word list picks your words"
+LEVEL_POP_LIST_TIP = "Level is off while your word list picks your words.\n• Settings › Level."
+BAR_LEVEL_LIST = "Word list"
+BAR_LEVEL_LIST_TIP = "Your word list picks your words: {n:,} to learn.\n• Settings › Level"
+BAR_LEVEL_LIST_NONE_TIP = "Your word list picks your words.\n• Settings › Level"
 LEVEL_POP_GEAR_NAME = "Level settings"
 LEVEL_POP_GEAR_TIP = "Level settings\n• Click to open them in Settings"
 FOOT_ANKI = "Anki"
@@ -627,6 +635,7 @@ ROWS_DONE_ALL_MIX_TIP = "Every file of it is watched"         # hato's mix never
 # nothing to learn (ignored words; in Japanese with the one-character rule on, の は を …) — so *37% known* beside
 # *0 known* misread; "won't need to learn" is true in both languages, with the rule on or off
 ROWS_HERO_KNOWN = "{pct}% of its words you won't need to learn · "     # (view_rows' "pct_hero" says it the same)
+ROWS_HERO_SENTENCES = "{pct}% of its sentences have no new word · "    # COMPREHENSION-1 (PROVISIONAL words)
 ROWS_HERO_PCT_TIP = ("The words you know, the words you ignore and, in Japanese, the small one-character words "
                      "(の, は, を…) with nothing to learn: together {pct}% of its words")
 ROWS_HERO_NEW_LINK = "{n} new words ↗"

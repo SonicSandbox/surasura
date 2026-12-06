@@ -402,7 +402,8 @@ def test_gap2_a_level_dragged_by_hand_is_saved_at_the_release_not_after_the_gems
     the service has it at the release; the gem settles after, a look only."""
     from PyQt6.QtCore import QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
-    page, store = make_page(dict(ALL_ON, logic={"selection": {"band": "core", "auto": False}}), "ja")
+    page, store = make_page(dict(ALL_ON, strategy="freq", logic={"selection": {"band": "core", "auto": False}}),
+                            "ja")                     # (the level picks: Coverage % greys its slider, WL-4)
     slider = page.rows["level"].controls[0]
     clock = motion.clock()
     freeze.set_frozen(False)
@@ -478,6 +479,9 @@ def never_moves(text_size="M", language="ja"):
             # rows above that the change showed or hid (the catalog's `when`: Only words marked hides Junban's First
             # switches) move the page by their own height, as `hold` keeps the control under the hand
             flipped = sum(h for r, h in now.items() if r not in above) - sum(h for r, h in above.items() if r not in now)
+            # WL-4 (WHITELIST § 3.3): *Choose words by* silences rows or lights them again — a quiet row's line *Off
+            # while … picks your words* stands in sight, so its height follows the choice, as a row shown or hidden does
+            flipped += sum(now[r] - above[r] for r in catalog.QUIET if r in now and r in above)
             checked += 1
             if (y1, y2) != (y0, y0):
                 problems.append(f"{view.row.id}: y {y0} -> {y1} -> {y2}")
@@ -987,6 +991,8 @@ def test_tab_reaches_the_search_the_nav_and_every_control(qapp):
     assert page.search.edit in reached
     assert {b for b in page.nav.values() if b.isVisibleTo(page)} <= reached
     for view in shown_views(page):
+        if catalog.quiet(view.row, page._settings(), "ja", page._ctx()):
+            continue                           # WL-4: a row the choice silences is greyed, out of Tab's way (§ 3.3)
         for control in view.controls:
             target = control.focusProxy() or control
             if isinstance(control, sc.Range):

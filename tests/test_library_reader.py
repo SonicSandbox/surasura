@@ -365,7 +365,7 @@ def test_the_cached_figures_go_once_the_load_answers_and_a_cache_written_meanwhi
         assert _wait(lambda: os.path.getmtime(cache) > 0)       # written again while they last
         data = _read_running(cache)                             # (its reader runs on: it may write it again)
         assert data["key"][3] == [11, 500] and data["faded"] is True
-        assert {r[0]: tuple(r[1:]) for r in data["numbers"]}.items() <= dict(table).items()
+        assert {r[0]: tuple(r[1:4]) for r in data["numbers"]}.items() <= dict(table).items()
         before = len(views)
         numbers.load()                                          # answers with no figures (no plan's numbers)
         again.refresh()
@@ -401,7 +401,7 @@ def test_a_cache_owed_at_the_stop_while_the_cached_figures_last_keeps_them(tmp_p
     with open(cache, encoding="utf-8") as f:
         data = json.load(f)
     assert data["key"][3] == [11, 500]
-    written = {r[0]: tuple(r[1:]) for r in data["numbers"]}
+    written = {r[0]: tuple(r[1:4]) for r in data["numbers"]}
     assert written and written.items() <= dict(table).items()
 
 
@@ -539,7 +539,7 @@ def test_a_cache_the_store_wrote_past_still_keeps_its_figures_faded_until_the_nu
         seed.library.commit()                            # a status write since: the state version moved
         again._first_screen()
         assert views == [], language                     # no first screen: the order may have moved
-        assert numbers.seeded and numbers.seeded.items() <= table.items(), language
+        assert numbers.seeded and {i: v[:3] for i, v in numbers.seeded.items()}.items() <= table.items(), language
         again._look()                                    # the first live look, the numbers' load not answered yet
         live = views[-1][1]
         assert not live.cached and _shown_faded(live) and all(_shown_faded(live)), language

@@ -358,8 +358,22 @@ function kindIcon(kind, gem) {
 /* the % bands are the window's, owned by app/services/view_rows.py (LEARNED_AT 97, HEADS_UP_BELOW 93, on the rounded %):
    the same numbers here until the render carries them */
 const LEARNED_AT = 97, HEADS_UP_BELOW = 93;
-const pcClass = (p) => { if (p == null) return ""; const r = Math.round(p); return r < HEADS_UP_BELOW ? "warn" : r >= LEARNED_AT ? "ok" : ""; };
+/* COMPREHENSION-1: *Known sentences* (EPS[i][13]: [its %, its sentences one word away]) shows instead of the words' % while
+   Settings' known_score says so (the head at the render, the door's state answer after it); its bands are view_rows'
+   SENTENCE_BANDS (80 / 60); pcClass(p, true) bands a words' figure in either mode (the growth line stays words) */
+const SENTENCE_BANDS = [80, 60];
+let SCORE = HEAD.settings && HEAD.settings.known_score === "sentences" ? "sentences" : "words";
+const pcClass = (p, words) => { if (p == null) return ""; const r = Math.round(p), [ok, warn] = SCORE === "sentences" && !words ? SENTENCE_BANDS : [LEARNED_AT, HEADS_UP_BELOW]; return r < warn ? "warn" : r >= ok ? "ok" : ""; };
 const fmtPct = (p) => p == null ? "" : `${Math.round(p)}%`;
+const epPct = (i) => SCORE === "sentences" ? (EPS[i][13] ? EPS[i][13][0] : null) : EPS[i][6];
+const epScoreTip = (i) => {                               // the other score and *N one word away* (Sonic 12-04 Q4)
+  const k = EPS[i][13], w = EPS[i][6];
+  if (w == null) return "";
+  const words = `${fmtPct(w)} of its words known`;
+  if (!k || k[0] == null) return words;
+  const sent = `${fmtPct(k[0])} of its sentences known · ${k[1].toLocaleString()} one word away`;
+  return SCORE === "sentences" ? `${sent} · ${words}` : `${words} · ${sent}`;
+};
 
 /* ---- the stones (SPEC §2.4): the data's own (`j-stones`, J-STONES's shapes) always first; the shapes below are only
    the named fallback for a render without `j-stones` ---- */
@@ -773,6 +787,7 @@ async function readState() {                              // true when an answer
     for (const [l, on] of keep) if (on) FLAGGED.add(l); else FLAGGED.delete(l);
   }
   if (a.settings && typeof a.settings === "object") {
+    if (a.settings.known_score === "words" || a.settings.known_score === "sentences") SCORE = a.settings.known_score;
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
     applyLook();
   }
@@ -782,7 +797,7 @@ async function readState() {                              // true when an answer
 function stateKey() {                                     // what a state answer can change, as one string
   const pre = [];
   for (const [i, p] of PRE) pre.push(i + ":" + (p.on ? 1 : 0) + (p.at || "") + (p.by || ""));
-  return JSON.stringify([[...MARK], pre, [...FLAGGED], SET]);
+  return JSON.stringify([[...MARK], pre, [...FLAGGED], SET, SCORE]);
 }
 function answered(route, body, a) {
   if (route === "episode/prestudied") {                 // a newer press on it (waiting, or on its way) is what's drawn
@@ -1190,7 +1205,7 @@ function growthHtml(i, big) {
   const since = g[3] ? "since snapshots began" : "since you added it";
   const bar = `<span class="gb" style="${big ? "width:120px;height:6px" : ""}"><i class="n" style="width:${Math.max(0, Math.min(100, to))}%"></i><i class="a" style="width:${Math.max(0, Math.min(100, g[0]))}%"></i></span>`;
   if (!big) return bar;
-  return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
+  return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
 }
 function stoneBtn(i, ring) {
   const e = EPS[i], p = preOf(i), press = canPre(i);
@@ -1242,7 +1257,7 @@ function endHtml(i) {
   let known = 0, ign = 0;
   for (const id of s) { const w = wordNow(id); const m = w && MARK.get(w[0]); if (m === "known") known++; else if (m === "ignore") ign++; }
   const n = nextEp(i, 1, false), filt = S.filter && !s.length;
-  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(EPS[n][6])}">${fmtPct(EPS[n][6])}</span> <span>· <b>${EPS[n][7]}</b> new</span></div>` : "";
+  const up = n >= 0 ? `<div class="upn"><span class="k2">Up next</span>${kindIcon(EPS[n][5], gemOf(n))} <span class="jp" data-tip="${esc(epTitle(n))}">${esc(epTitle(n))}</span> ${stoneSvgWrap(n)} ${growthHtml(n)} <span class="pc ${pcClass(epPct(n))}" data-tip="${esc(epScoreTip(n))}">${fmtPct(epPct(n))}</span> <span>· <b>${EPS[n][7]}</b> new</span></div>` : "";
   return `<div class="end"><div class="k">End of the ${EPS[i][5] && KIND_VERB[EPS[i][5]] === "read" ? "chapter" : "episode"}</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}
 ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: they show with the filter off (${esc(keyOf("filter"))}).</p>` : growthHtml(i, true)}
 <div class="counts">✓ ${known} known · ⊘ ${ign} ignored · ${s.length - known - ign} still to learn</div>
@@ -1529,7 +1544,7 @@ async function jumpTo(id) {
 const page = {
   lang: LANG, head: HEAD,
   count: () => EPS.length,
-  ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: e[6], new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
+  ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: epPct(i), new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
   shows: () => SHOWS, finished: () => HEAD.finished || [], tiers: TIER,
   where: () => { const s = seq(S.ep); return { ep: S.ep, wi: S.wi, end: !!s && S.wi >= s.length }; },
   filter: () => ({ index: S.filter, name: FILTERS[S.filter][0], order: S.order }),

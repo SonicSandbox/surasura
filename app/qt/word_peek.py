@@ -190,6 +190,7 @@ class WordPeek(motion.Overlay):
         self.setAccessibleName(strings.WORDS_NAME)
         self.card = None                       # title_words.Card
         self.row = None                        # the row (or episode) asked for: its title before the words come
+        self.score = "words"                   # COMPREHENSION-1: `known_score` — its head's score line says it first
         self.kept = False
         self.sentences = None                  # {(word, reading): Sentence}: what the kept card shows ({}: none)
         self._sentences_key = None             # the card whose sentences were asked (once a card)
@@ -658,8 +659,17 @@ class WordPeek(motion.Overlay):
         self._part_h[2] = y - self._part_top[2]
         return y
 
+    def _score_line(self):
+        """COMPREHENSION-1: the head's score line under the title (`view_rows.score_tip`: the score shown, the other,
+        *N one word away*), or None."""
+        from app.services import view_rows
+        row = self.row
+        return view_rows.score_tip(row, self.score) if row is not None and hasattr(row, "pct") else None
+
     def _head_height(self, f):
         h = _line_h("row-title") + round(4 * f)
+        if self._score_line():
+            h += _line_h("row-sub") + round(4 * f)
         if self.card is not None and self.card.kept:
             h += _line_h("row-sub") + round(12 * f)
         h += _line_h("arrival-number") + round(12 * f)
@@ -702,6 +712,11 @@ class WordPeek(motion.Overlay):
             TEXT.draw(p, px + tw + round(8 * f), y + th / 2, scope, "row-sub",
                       max(0, width - tw - round(8 * f) - (round(30 * f) if self.kept else 0)), c("overlay-ink-dim"))
         y += th + round(4 * f)
+        score = self._score_line()
+        if score:                                              # COMPREHENSION-1: the other score and one word away
+            sh = _line_h("row-sub")
+            TEXT.draw(p, px, y + sh / 2, score, "row-sub", width, c("overlay-ink-dim"))
+            y += sh + round(4 * f)
         if card is not None and card.kept:                     # Waiting to update: plain, in the head
             bh = _line_h("row-sub") + round(8 * f)
             band = QRect(px, y, width, bh)
@@ -843,7 +858,8 @@ class PeekHost(QObject):
         if episode is None:
             return row
         return row._replace(key=(row.key, episode.id), title=strings.WORDS_EPISODE_TITLE.format(
-            title=row.title, ep=episode.label), episodes=(episode,), next_index=0)
+            title=row.title, ep=episode.label), episodes=(episode,), next_index=0,
+            pct=episode.pct, ks=getattr(episode, "ks", None))          # COMPREHENSION-1: the episode's own scores
 
     def _shown(self):
         """On screen or opening (an opening keeps the widget hidden until its motion ends: review r1 #1)."""

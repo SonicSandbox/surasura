@@ -205,10 +205,10 @@ def main():
                     print(f"Indexer: lengths read for {filled} files.")
             except Exception as e:
                 print(f"Indexer: lengths not read now ({e}); next time.")
-            if language == "ja":
+            if language in ("ja", "zh"):
                 # The library's name tables the reconcile just computed: the known words read with them.
                 from app import names
-                names.use_library_tables(store.names_tables())
+                names.use_library_tables(store.names_tables(), language=language)
 
             # Refresh the tokenizer-normalized known-words cache if KnownWord.json changed (edit,
             # delete, or new). Makes the preview's known-filter EXACT (not the GUI's dictForm approx).

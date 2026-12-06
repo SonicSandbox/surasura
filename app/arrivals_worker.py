@@ -329,7 +329,7 @@ class Worker:
             total, baseline = rec["prog"][0], rec["prog"][1]
             out = {"words": [], "n_new_top": None, "n_new_after_show": None, "after": None,
                    "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline,
-                   "counted": total, "exact": False, "moved": [], "reason": "no-plan", "record": None, "pick": None}
+                   "counted": total, "ks": rec.get("ks"), "exact": False, "moved": [], "reason": "no-plan", "record": None, "pick": None}
         else:
             out = arrivals.estimate(warm["view"], warm["gates"], warm["order"], rec, self._rel(path), placed)
             out["pick"] = picked

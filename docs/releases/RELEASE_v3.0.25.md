@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![The journey: each episode's words, one card at a time](https://raw.githubusercontent.com/SonicSandbox/surasura/v3.0.0/docs/assets/images/readme/journey.png)
+![The journey: each episode's words, one card at a time](https://raw.githubusercontent.com/SonicSandbox/surasura/v3.0.25/docs/assets/images/readme/journey.png)
 
 **Bring a word list and Surasura picks only its words, for your list and for Connect's cards. An episode's score can
 count the sentences you can follow, not only the words. A Chinese show's names and terms stay one word, and *Ignore

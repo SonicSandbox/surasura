@@ -101,7 +101,7 @@ def test_a_drop_on_a_slow_reader_shows_one_place_on_every_view_after_it(world, m
         assert _keys(win) == drag.order_after(before, moved, 1)
         assert wait_until(lambda: win.moves.expect is None, 8)
         assert wait_until(lambda: len(shown) >= 2, 3)                 # the drop's, then the store's own
-        QTest.qWait(1200)                                             # and nothing late after it, either
+        QTest.qWait(1200)        # a window, kept on purpose: nothing late after it, either (a later view would show here)
         assert all(keys.index(moved) == 1 for keys in shown), [keys.index(moved) for keys in shown]
     finally:
         page.set_view = real
@@ -115,7 +115,7 @@ def test_a_reader_that_never_answers_lets_the_order_go_after_the_wait(world):
     try:
         old, _painted = _dropped(win)
         reader.hold()
-        QTest.qWait(250)                                              # whatever it had begun has come
+        QTest.qWait(250)        # a settle, kept: whatever it had begun has come (the reader shows no build in flight)
         moves._unanswered.setInterval(80)
         moves._settle.stop()
         moves._settled()
@@ -138,7 +138,7 @@ def test_the_stores_answer_arriving_under_the_next_drag_stands_when_that_drag_is
     moves._settle.stop()
     moves._settled()
     asked = moves._asked
-    QTest.qWait(80)                                                   # (a press right after a drop is swallowed)
+    assert wait_until(lambda: time.monotonic() >= moves._swallow_until and not moves._filtering, 5)   # (a press right after a drop is swallowed: waited out)
     lift(win, 4)
     reader.release()                                                  # (the drag's own hold, let go by hand here)
     assert wait_until(lambda: moves.held is not None and reader.answered()[0] >= asked, 5)
@@ -158,7 +158,7 @@ def test_a_later_view_held_after_the_answer_under_the_next_drag_lets_the_order_g
     reader.hold()
     moves._settle.stop()
     moves._settled()
-    QTest.qWait(80)
+    assert wait_until(lambda: time.monotonic() >= moves._swallow_until and not moves._filtering, 5)   # (a press right after a drop is swallowed: waited out)
     lift(win, 4)
     reader.release()
     assert wait_until(lambda: moves._answer_passed, 5)                # the answer, held under the hand
@@ -181,7 +181,7 @@ def test_an_answer_held_under_a_drag_that_ends_without_a_view_lets_the_order_go_
     reader.hold()
     moves._settle.stop()
     moves._settled()
-    QTest.qWait(80)
+    assert wait_until(lambda: time.monotonic() >= moves._swallow_until and not moves._filtering, 5)   # (a press right after a drop is swallowed: waited out)
     lift(win, 4)
     reader.release()
     assert wait_until(lambda: moves._answer_passed, 5)
@@ -225,7 +225,7 @@ def test_a_let_go_while_the_writer_still_waits_asks_only_once_it_landed(world):
     assert painted != before and writer.pending()
     moves._let_go()
     assert moves._asked is None and moves.expect is not None
-    QTest.qWait(400)
+    QTest.qWait(400)        # a window, kept on purpose: nothing is read before the write is shown
     assert _keys(win) == painted                                      # nothing read before the write is shown
     writer.free()
     assert wait_until(lambda: moves.expect is None, 5) and _keys(win) == painted
@@ -246,7 +246,7 @@ def test_a_new_drop_while_the_last_ask_waits_is_never_let_go_by_that_older_answe
     painted = _keys(win)
     assert moves._asked is None
     reader.release()                                                  # the older ask answered: no write of the new move
-    QTest.qWait(400)
+    QTest.qWait(400)        # a window, kept on purpose: the older ask's answer must not let the new move's order go
     assert moves.expect is not None and _keys(win) == painted
     writer.free()
     assert wait_until(lambda: moves.expect is None, 5) and _keys(win) == painted

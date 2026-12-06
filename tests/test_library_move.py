@@ -556,8 +556,10 @@ def test_undo_waits_for_other_programs_and_names_one_still_running(tmp_path, mon
     new = str(tmp_path / "profile" / "Surasura")
     assert library_move.move(new)["status"] == "done"
     monkeypatch.setattr(locks, "running_others", lambda: [{"kind": "connect", "pid": 4242}])
+    from app import profile_reset
+    monkeypatch.setattr(profile_reset, "CONNECT_WAIT", 0.05)     # MOVE-STOPS: Connect is stopped first, then refused
     result = library_move.undo(wait=0.05)
-    assert result["status"] == "refused" and "Connect" in result["words"]
+    assert result["status"] == "refused" and result["words"] == profile_reset.REFUSED_CONNECT
     assert _note()["library"] == new and os.path.isdir(new) and library_move.can_undo() is not None
 
 

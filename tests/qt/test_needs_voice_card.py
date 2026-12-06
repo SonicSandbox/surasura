@@ -309,3 +309,19 @@ def test_a_gather_that_read_an_older_step_never_paints_over_the_run_as_it_is(wor
     ny._got((ny._asked, old))
     assert card_of(ny).title == "Setting up the AI voice · trying it here"
     assert [b.text() for b in ny.cards.buttons(service.VOICE_SETUP)] == ["Show it"]
+
+
+@pytest.mark.parametrize("handed, sound, offered, count", [
+    (None, {"ai": 7}, True, 7),            # nothing handed in: Card sound's own count
+    (3, {"ai": 7}, True, 3),               # the count handed in wins
+    (None, {"ai": 7}, False, None),        # the voice not offered: no card, whatever is waiting
+    (None, None, True, None),              # Card sound has nothing to say
+    (None, {"ai": 0}, True, None),         # none waiting
+])
+def test_the_voice_cards_count_falls_back_to_card_sounds_own_only_while_the_voice_is_offered(monkeypatch, handed,
+                                                                                           sound, offered, count):
+    # A window that hands in no count still shows the card from Card sound's "ai"; a library the voice isn't offered
+    # in never does.
+    monkeypatch.setattr(qneeds, "_voice_offered", lambda language: offered)
+    assert qneeds._ai_waiting(handed, sound, "ja") == count
+

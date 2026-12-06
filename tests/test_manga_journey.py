@@ -150,8 +150,8 @@ _GO_LABEL = r"""(async (target) => {
       if (k < 0) continue;
       J.go(i, wi);
       const p = J.shownLines(id, w).ks.indexOf(k);
-      const el = document.querySelector(`#stage .ln[data-li="${p}"] .sn`);
-      return el ? el.textContent : "(no line)";
+      const el = document.querySelector(`#stage .ln[data-li="${p}"] .src`);   // Where from: Icon, the default
+      return el ? [el.dataset.tip, el.innerText.trim()] : ["(no line)", ""];
     }
   }
   return null;
@@ -166,7 +166,7 @@ def _edge():
 
 
 @pytest.mark.skipif(not _edge(), reason="Edge isn't installed")
-def test_the_page_draws_a_manga_lines_page_after_its_parts_name_and_none_where_it_has_none(tmp_path):
+def test_the_page_draws_a_manga_lines_page_after_its_parts_name_and_beside_its_icon_and_none_where_it_has_none(tmp_path):
     import journey_page_edge as jpe
     lines = _JA
     rels = _volume("ja", said={1: [lines[0]], 9: [lines[1]], 12: [lines[1]], 24: [lines[2]]})
@@ -178,9 +178,12 @@ def test_the_page_draws_a_manga_lines_page_after_its_parts_name_and_none_where_i
         shown = {x: e.evaluate(_GO_LABEL % json.dumps(x, ensure_ascii=False)) for x in lines[:3]}
         errs = e.errors()
     assert not errs, errs
-    assert shown[lines[0]].endswith(" · p.1") and shown[lines[2]].endswith(" · p.24")
-    assert " · p." not in shown[lines[1]] and shown[lines[1]]          # on two pages: its name alone
-    assert shown[lines[0]][:-len(" · p.1")] == shown[lines[1]]          # the part's own name before the page
+    tip = {x: shown[x][0] for x in shown}
+    assert tip[lines[0]].endswith(" · p.1") and tip[lines[2]].endswith(" · p.24")
+    assert " · p." not in tip[lines[1]] and tip[lines[1]]          # on two pages: its name alone
+    assert tip[lines[0]][:-len(" · p.1")] == tip[lines[1]]          # the part's own name before the page
+    # with Where from on Icon (the name hidden), the page still shows beside the icon, and nothing where there's none
+    assert [shown[x][1] for x in lines[:3]] == ["p.1", "", "p.24"]
 
 
 def test_the_page_shows_the_page_after_the_sources_name_and_only_for_a_number():

@@ -23,6 +23,7 @@ Not wired yet: J-CUT makes `generate_static_html`'s journey call `render` and `w
 this module, so a 3.0.18 learner's journey is what it was.
 """
 import base64
+import bisect
 import math
 import gzip
 import json
@@ -144,24 +145,45 @@ def page_settings(settings):
 def line_page(chapter, text, line):
     """M2: the page a line of a manga part is on (*p.42*), from the part's record (`extract.page_split`'s: `by`
     "pages", `page_starts`) and its text as written -> the page, or None. The line is found with whitespace ignored
-    (a pattern allowing any between its characters, so a match starts at an offset in the text as written); its page
-    is the last `page_starts` at or before that offset. Found on two pages, or not found: None, never a wrong one."""
+    (in the part's text without whitespace, each character's offset in the text as written kept beside it); its page
+    is the last `page_starts` at or before the offset it starts at. Found on two pages, or not found: None, never a
+    wrong one. (One line; `_line_pages` indexes a part once for all its lines.)"""
+    return _page_in(_part_index(chapter, text), line)
+
+
+def _part_index(chapter, text):
+    """A manga part read for its lines' pages, once: (its text without whitespace, each of its characters' offset in
+    the text as written, `page_starts`' offsets, their pages) — None when the record has no `page_starts`."""
     starts = chapter.get("page_starts") if isinstance(chapter, dict) and chapter.get("by") == "pages" else None
-    chars = [c for c in line or "" if not c.isspace()]
-    if not starts or not chars:
+    if not starts:
         return None
-    found = set()
-    for m in re.finditer(r"\s*".join(map(re.escape, chars)), text):
-        found.add(next((p for p, at in reversed(starts) if at <= m.start()), None))
-        if len(found) > 1:
+    offsets = [i for i, c in enumerate(text) if not c.isspace()]
+    return "".join(text[i] for i in offsets), offsets, [at for _p, at in starts], [p for p, _at in starts]
+
+
+def _page_in(index, line):
+    """`line_page` on a part's index: `str.find` in its text without whitespace, every hit's page by `bisect`; a hit
+    on a second page: None."""
+    chars = "".join(c for c in line or "" if not c.isspace())
+    if index is None or not chars:
+        return None
+    flat, offsets, ats, pages = index
+    found = None
+    at = flat.find(chars)
+    while at != -1:
+        k = bisect.bisect_right(ats, offsets[at]) - 1
+        page = pages[k] if k >= 0 else None
+        if found is not None and page != found:
             return None
-    return found.pop() if len(found) == 1 else None
+        found = page
+        at = flat.find(chars, at + 1)
+    return found
 
 
 def _line_pages(language, texts, rels, records):
     """{line number: its page} of the lines (`texts[i]` said in `rels[i]`) from a manga part (`records`: StoreFacts'
-    `pages`), each part's text read once, as written."""
-    out, held = {}, {}
+    `pages`), each part's text read and indexed once, as written (`_part_index`), each line of a part placed once."""
+    out, held, memo = {}, {}, {}
     if not records:
         return out
     from app.path_utils import get_data_path
@@ -175,13 +197,13 @@ def _line_pages(language, texts, rels, records):
             data_dir = data_dir or get_data_path(language)
             try:
                 with open(os.path.join(data_dir, *key.split("/")), encoding="utf-8", newline="") as f:
-                    held[key] = f.read()
+                    held[key] = _part_index(chapter, f.read())
             except (OSError, ValueError):
                 held[key] = None
-        if held[key] is not None:
-            page = line_page(chapter, held[key], texts[i])
-            if page is not None:
-                out[i] = page
+        if (key, texts[i]) not in memo:
+            memo[key, texts[i]] = _page_in(held[key], texts[i])
+        if memo[key, texts[i]] is not None:
+            out[i] = memo[key, texts[i]]
     return out
 
 

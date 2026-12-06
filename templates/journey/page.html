@@ -135,7 +135,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln .oc .ak { color:var(--ink-dim); } .ln .oc .ak.waits { color:var(--warn); } .ln .oc .ak.running::after { margin-left:6px; vertical-align:-1px; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
-.wf-icon .src .sn { display:none; }
+.wf-icon .src .sn { display:none; } .wf-icon .src .pd { display:none; }   /* M2: Icon keeps a manga line's page (p.23) beside the icon */
 .pl { width:32px; height:32px; border-radius:7px; border:1px solid var(--line-hi); background:var(--surface); color:var(--accent); cursor:pointer; flex:none; display:grid; place-items:center; margin-top:4px; padding:0; }
 .pl.none { visibility:hidden; }
 .pl.mute { border-color:transparent; background:none; color:var(--ink-dim); cursor:default; }
@@ -1023,6 +1023,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const named = Number.isInteger(ln[5]) ? `${label} · p.${ln[5]}` : label;   // M2: a manga line's page (ln[5])
+  const pg = Number.isInteger(ln[5]) ? `<span class="pg"><span class="pd">· </span>p.${ln[5]}</span>` : "";   // shown with Icon too
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
@@ -1033,7 +1034,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
   const oc = tags.length ? `<div class="oc">${tags.join(" · ")}</div>` : "";
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(named)}">${kindIcon(kind)}<span class="sn">${esc(named)}</span></div></div>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(named)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span>${pg}</div></div>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
    number), so "On your card" is the card's sentence, never just the first line; -1 when the word has no card or none of

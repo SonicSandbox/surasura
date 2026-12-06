@@ -537,9 +537,13 @@ ROWS = {
                          "A story's own kanji words, used together, become one word.",
                          "Kanji words a story makes up — 斬魄刀, 写輪眼 — become one word when your library keeps "
                          "using them together. A dictionary word never joins this way", "terms work story kanji"),
+    "names_zh_terms": ("A show’s own names and terms",
+                       "Names and terms a show keeps using together become one word.",
+                       "Characters a show keeps using together — 阿兹克, 魔药 — become one word when your library keeps "
+                       "using them that way. A dictionary word never joins this way", "names terms show recurring"),
     "ignore_names": ("Ignore names",
                      "Names leave your list and never count as new. Off: learn them.",
-                     "On: names (田中) are ignored, never counted as new. Next Generate.", "ignore names"),
+                     "On: names (田中, 克莱恩) are ignored, never counted as new. Next Generate.", "ignore names"),
     "phrases_and_titles": ("Phrases and titles as one word", "予想通り and 元首相 are one word. Off: their parts, 予想 + 通り",
                            "On: phrases like 予想通り or もののけ姫 count as one word.", "phrases titles compound"),
     "pronoun_bases": ("Pronouns with a suffix as one word", "何様 and お前さん are one word. Off: 何 + 様",

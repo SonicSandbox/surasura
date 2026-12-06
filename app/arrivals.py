@@ -55,10 +55,10 @@ class View:
             tokenizer = (analyzer.ChineseTokenizer(reinforce_segmentation=args.reinforce, script=script)
                          if language == "zh" else analyzer.JapaneseTokenizer())
         tables = None
-        if language == "ja":
+        if language in ("ja", "zh"):
             # Every word read from here on — the known words included — is read with the tables the Generate read.
             tables = store.names_tables() if store is not None else token_index.read_names_tables(language)
-            names.use_library_tables(tables)
+            names.use_library_tables(tables, language=language)
         user_files_dir = get_user_files_path(language)
         known_file = os.path.join(user_files_dir, "KnownWord.json")
         known_tuples, known_lemmas = analyzer.read_known_words(

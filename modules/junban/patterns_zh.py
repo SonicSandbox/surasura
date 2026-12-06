@@ -32,7 +32,14 @@ from app.unicode_ranges import HAN, KANA_LETTERS
 #    CC-CEDICT's words (a phrase entry with grammar in it is its words: 吃 / 了 / 饭), a doubled form at its word
 #    (开开心心 is 开心); a number is no word (ZTok.key); 著 words read as CC-CEDICT pairs them (著急 is 着急); …… and
 #    ；no longer end a sentence.
-BUILDER_VERSION = 3
+# (NAMES-ZH-1, 2026-12-04: the cut's address-term cue — a run of single characters before 先生 / 小姐 / 女士 / 太太 /
+#  夫人 is one name — moves few words; left at 3 so the pinned shared set stays readable, as the sounds were:
+#  the lead's call, 2026-12-04 — the bump and the shared set's republish happen once, with the next Chinese data
+#  build. The library's names layer never reaches this builder.)
+# 4: the cut splits a measure word after a number or 这 / 那 / 哪 / 几 / 每 / 某 from its noun (三本书 is 本 + 书), a
+#    degree adverb from its adjective (十分高兴, 非常简单) and a literal verb + object (看电视, 喝咖啡) — 34 of the
+#    shared set's words are no longer words, up to 482 more lose their counted uses (ZH-CUT-1, 2026-12-05).
+BUILDER_VERSION = 4
 
 # One token of a sentence. `text` is its Simplified form, `orig` the same stretch of the text as written
 # (conversion is length-preserving — the alias table's spelling), `tag` the dictionary's tag or None, `word`

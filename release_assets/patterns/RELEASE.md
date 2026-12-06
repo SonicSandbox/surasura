@@ -75,7 +75,23 @@ not part of the app build.
 committed here, then pinned. The pin is `SHARED["zh"]` in `modules/junban/patterns_package.py`: the
 commit's raw URL, the zip's sha256, its size in MB and its credit line.
 
-**Pinned now: version 3** (Chinese builder 3, 2026-10-01). Checked on 2026-10-01 by downloading the URL: the
+**Pinned now: version 4** (Chinese builder 4, 2026-12-05). Checked on 2026-12-05 by downloading the URL: the
+sha256 matched, and the app's own download installed it. The same sources as version 3, cut with three more rules:
+a measure word right after a number or 这 / 那 / 哪 / 几 / 每 / 某 is its own word (三本书 is 三 + 本 + 书), 十分 / 非常 / 特别 /
+相当 / 比较 / 有点 before an adjective is two words, and a hand-checked list of literal verb + object phrases is cut
+(喝咖啡 is 喝 + 咖啡); a sound said on its own (哎呀, 嘿嘿) is no word. The app's builder 4 counts version 3 as not
+ready, so the release with builder 4 must ship with this pin.
+- **Size:** 48,811 words, and a 9.6 MB zip. sha256
+  `167bd003bfc76839b100e9e947083bba02fe04ab1536bd64ad1a6d4e203a4c6e`.
+- **The check:** against version 3, each read by its own code: words with a field 18,594 → 18,573, measure-word
+  rows 3,044 → 3,049, coverb rows 2,548 → 2,545, filled among the top 10,000 7,563 → 7,567. Of the 67 words gone,
+  34 are the verb + object and degree phrases now cut, 18 are measure word + noun entries, 13 are sounds said on their
+  own, and 2 rare characters sat on the floor; 年糕 is new (炒年糕 is 炒 + 年糕).
+
+      https://raw.githubusercontent.com/SonicSandbox/surasura/2aa2df423aba6398a19c721dc30533cc772688b7/release_assets/patterns/patterns_zh_shared.zip
+      sha256 167bd003bfc76839b100e9e947083bba02fe04ab1536bd64ad1a6d4e203a4c6e
+
+**Version 3** (Chinese builder 3, 2026-10-01) stays reachable for the app versions pinned to it (2.4 to 3.0.24). Checked on 2026-10-01 by downloading the URL: the
 sha256 matched, and the app's own download installed it. The same sources as version 2, rebuilt on Surasura 2.4's one
 Chinese cut: dictionary words instead of guesses (他称 and 很难 are gone), no lines for numbers, a doubled form under its
 word (开开心心 is 开心), and Traditional in Taiwan's standard characters. 2.4 counts version 2 (builder 2) as not ready,

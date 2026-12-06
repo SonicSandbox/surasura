@@ -670,9 +670,11 @@ def test_update_check_on_reads_only_a_saved_false_as_off():
 
 def test_japanese_rows_hide_for_chinese_and_the_script_shows_only_for_chinese():
     japanese_only = {"paren_readings", "names_katakana", "names_recurring", "names_kanji", "names_work_terms",
-                     "ignore_names", "phrases_and_titles", "pronoun_bases", "phrase_rows", "exclude_single"}
-    assert japanese_only <= _shown({}, "ja") and "zh_script" not in _shown({}, "ja")
-    assert not japanese_only & _shown({}, "zh") and "zh_script" in _shown({}, "zh")
+                     "phrases_and_titles", "pronoun_bases", "phrase_rows", "exclude_single"}
+    chinese_only = {"zh_script", "names_zh_terms"}
+    assert japanese_only <= _shown({}, "ja") and not chinese_only & _shown({}, "ja")
+    assert not japanese_only & _shown({}, "zh") and chinese_only <= _shown({}, "zh")
+    assert "ignore_names" in _shown({}, "ja") and "ignore_names" in _shown({}, "zh"), "both since NAMES-ZH-1"
     assert "how_parsing_works" in _shown({}, "zh")
     # every Japanese-only setting PLACED names ("analysis:ja") hides for Chinese, and the reverse
     for row in catalog.ROWS:

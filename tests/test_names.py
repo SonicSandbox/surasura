@@ -324,15 +324,17 @@ def test_the_known_words_cache_follows_the_tables_and_the_switches(tmp_path, mon
         store.close()
 
 
-def test_a_chinese_store_keeps_no_names(tmp_path):
-    """Chinese is untouched: its store records no candidates and computes no tables."""
+def test_a_chinese_store_keeps_a_table_of_its_own(tmp_path):
+    """Chinese keeps its own table (app/names.py § Chinese; tests/test_names_zh.py): a library with no run of single
+    characters has an empty one, never Japanese's kinds."""
     path = tmp_path / "zh.txt"
     path.write_text("我们今天去北京。\n", encoding="utf-8")
     store = ti.open_store("zh", path=str(tmp_path / "zh.db"))
     try:
         store.reconcile([str(path)], ti.make_tokenizer("zh"))
-        assert store.names_tables() is None
-        assert store.conn.execute("SELECT names FROM files").fetchone()[0] is None
+        tables = store.names_tables()
+        assert tables["w"] == {} and tables["lang"] == "zh" and "k" not in tables and "j" not in tables
+        assert store.conn.execute("SELECT names FROM files").fetchone()[0] is not None
     finally:
         store.close()
 

@@ -118,7 +118,7 @@ def test_the_reader_gives_the_library_names_only_when_the_switch_is_on(tmp_path)
     assert ti.ignored_names("ja") == ["シゲキ", "スドウ", "ミロナイ"]
     assert ti.ignored_entries(str(uf), "ja") == ["冒険", "シゲキ", "スドウ", "ミロナイ"]
     assert analyzer.load_ignored_entries(str(uf), "asis", "ja") >= {"冒険", "スドウ", "ミロナイ"}
-    assert ti.ignored_names("zh") == [], "the names are Japanese only"
+    assert ti.ignored_names("zh") == [], "no Chinese library indexed (Chinese names: tests/test_names_zh.py)"
     _switch(False)
     assert ti.ignored_names("ja") == []
 
@@ -141,13 +141,15 @@ def test_no_store_a_damaged_one_or_an_empty_library_ignores_no_name(tmp_path):
     assert ti.ignored_names("ja") == []
 
 
-def test_a_chinese_store_keeps_no_names(tmp_path):
+def test_a_chinese_store_keeps_its_names_too(tmp_path):
+    """Chinese since NAMES-ZH-1 (app/names.py zh_name_words; tests/test_names_zh.py): a library with no name keeps
+    an empty list."""
     path = tmp_path / "zh.txt"
     path.write_text("我们今天去北京。\n", encoding="utf-8")
     store = ti.open_store("zh", path=str(tmp_path / "zh.db"))
     try:
         store.reconcile([str(path)], ti.make_tokenizer("zh"))
-        assert store.get_meta("names_words") is None
+        assert json.loads(store.get_meta("names_words")) == []
     finally:
         store.close()
 

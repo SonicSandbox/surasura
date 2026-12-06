@@ -163,3 +163,43 @@ def test_a_store_still_to_build_is_asked_for_before_the_boot(gated, lines):
     gated.win.start_duties()
     assert wait_until(lambda: asked == ["build_store"])
     assert _started(gated) == [], "only the build: the rest waits for the boot"
+
+
+def _first_frame_flushed(world, monkeypatch):
+    """The window's first frame flushed as main wires it (`first_frame` -> `start_duties`), its list from disk drawn,
+    until it booted -> the calls `_warm_settings` had."""
+    calls = []
+    monkeypatch.setattr(world.win, "_warm_settings", lambda: calls.append(1))
+    world.services.library = _Reader(_view(loading=False))
+    world.win.first_frame.connect(world.win.start_duties)
+    world.win.show_library(_view(loading=False))
+    world.win._frame_flushed()                          # (the window is painted already: its flush, as paintEvent asks)
+    assert wait_until(lambda: world.services.boot.is_set() and "chores.started" in world.log)
+    _settle()
+    return calls
+
+
+def test_settings_is_warmed_once_the_window_has_booted(gated, lines, monkeypatch):
+    # SETTINGS-OPEN 2: Settings' first open is lighter only if the booted window asks for the warm at all
+    assert _first_frame_flushed(gated, monkeypatch) == [1]
+
+
+def test_under_the_suites_switch_settings_is_not_warmed(qapp, tmp_path, monkeypatch):
+    # The warm is the boot gate's: a window without it (the suites) imports nothing on a worker it didn't ask for
+    w = World(qapp, logs_folder=str(tmp_path / "logs"))
+    try:
+        assert w.win.boot_gate is False
+        assert _first_frame_flushed(w, monkeypatch) == []
+    finally:
+        w.close()
+
+
+def test_the_warm_does_nothing_once_settings_is_made(gated, monkeypatch):
+    # Settings made already: its modules are in and its icons drawn, so a warm would only spend a worker
+    from app.qt import bridge
+    ran = []
+    monkeypatch.setattr(bridge, "run_in_worker", lambda *args, **kwargs: ran.append(args))
+    gated.win.settings_page = object()                  # a stand-in: made
+    gated.win._warm_settings()
+    assert ran == []
+

@@ -512,7 +512,7 @@ def test_move_my_library_moves_then_offers_open_and_one_undo(qapp, monkeypatch):
     from app import library_move
     calls = []
 
-    def fake_move(target, progress=None, cancel=None):
+    def fake_move(target, progress=None, cancel=None, on_wait=None):
         calls.append(target)
         progress(3, 3)
         return {"status": "done", "reason": None, "words": "Your library is now in X.", "old": "o", "new": target}
@@ -532,7 +532,7 @@ def test_move_my_library_moves_then_offers_open_and_one_undo(qapp, monkeypatch):
 
 def test_undo_goes_back_to_the_old_folder_and_the_refusal_again(qapp, monkeypatch):
     from app import library_move
-    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None: {
+    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None, on_wait=None: {
         "status": "done", "reason": None, "words": "moved", "old": "o", "new": target})
     monkeypatch.setattr(library_move, "can_undo", lambda: {"from": "o", "to": "n"})
     undone = []
@@ -549,7 +549,7 @@ def test_undo_goes_back_to_the_old_folder_and_the_refusal_again(qapp, monkeypatc
 
 def test_a_move_that_didnt_run_says_why_and_try_again_looks_again(qapp, monkeypatch):
     from app import library_move
-    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None: {
+    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None, on_wait=None: {
         "status": "refused", "reason": "not_empty", "words": "X already holds files."})
     g, library = _cfa_gate(qapp, monkeypatch)
     g.choose_button.click()
@@ -565,7 +565,7 @@ def test_cancel_stops_the_move_and_quit_while_moving_waits_for_it(qapp, monkeypa
     from app import library_move
     started = threading.Event()
 
-    def slow(target, progress=None, cancel=None):
+    def slow(target, progress=None, cancel=None, on_wait=None):
         started.set()
         deadline = time.monotonic() + 5
         while not cancel() and time.monotonic() < deadline:
@@ -615,12 +615,66 @@ def test_the_real_move_through_the_gate_opens_surasura_on_the_new_library(qapp, 
     assert not cfa.at_risk(new) and library_move.read_record()["to"] == new
 
 
+KNOWN = {"ja": "勉強", "zh": "学习"}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_move_my_library_through_the_gate_stops_a_connect_waiting_beside_it_and_moves(qapp, monkeypatch, tmp_path,
+                                                                                     qt_timer, lang):
+    # MOVE-STOPS as a learner meets it: Windows blocks the library and Connect (started by itself) waits in its looks
+    # because this gate is a window. *Move my library* says *Stopping card making first…*, Connect ends at its next
+    # look and the library moves — never *Connect is still running. Close it, then try again.* (he can't). The real
+    # gate, the real first_run and move, the real Connect loop in a child process.
+    from app import locks
+    from app.connect import runner
+    from tests.test_cfa import fake_registry, refuse_inside
+    from tests.test_library_move import _tree, installed
+    from tests.test_start_over_connect import _answer, _connect, _kill
+    stopped = getattr(runner, "STOPPED_FOR_LIBRARY_MOVE", "(none before MOVE-STOPS)")
+    documents = os.path.join(os.environ["USERPROFILE"], "Documents")
+    old = os.path.join(documents, "Surasura")
+    os.makedirs(os.path.join(old, "User Files", lang))
+    with open(os.path.join(old, "User Files", lang, "KnownWord.json"), "w", encoding="utf-8") as f:
+        f.write('{"words": [{"dictForm": "%s", "knownStatus": "KNOWN"}]}' % KNOWN[lang])
+    installed(monkeypatch, old, tmp_path)
+    fake_registry(monkeypatch, switch=1, documents=documents)
+    refuse_inside(monkeypatch, documents)
+    first_run.record(old)
+    before = _tree(old)
+    locks.hold_running("window")                                  # this gate's window
+    seen = []
+    g = _gate(qapp, first_run.state())
+    connect = None
+    try:
+        assert wait_until(lambda: g.screen == "cfa")
+        timer = qt_timer()
+        timer.timeout.connect(lambda: seen.append((g.screen, g.heading.text(), g.line.text())))
+        timer.start(10)
+        connect = _connect(tmp_path, lang)
+        g.choose_button.click()
+        assert wait_until(lambda: g.screen in ("lib-moved", "lib-didnt"), timeout=40)
+        assert g.screen == "lib-moved", g.line.text()
+        got = _answer(connect, within=30)
+        timer.stop()
+    finally:
+        if connect is not None:
+            _kill(connect)
+        while locks._mark:
+            locks.release_running()
+    stopping = ("lib-moving", start_gate.MOVE_STOPPING, start_gate.LIB_STOPPING_LINE)
+    assert stopping in seen, "said while it stops"
+    assert ("lib-moving", start_gate.LIB_MOVING, "") in seen[seen.index(stopping):], "then *Moving…* again"
+    new = os.path.join(os.environ["USERPROFILE"], "Surasura")
+    assert path_utils.installed_library() == new and _tree(new) == before and _tree(old) == before
+    assert got["summary"].get("stopped") == stopped
+
+
 def test_quit_while_undoing_quits_and_never_opens_surasura(qapp, monkeypatch):
     # (delta review N2) ✕ pressed while Undo runs: Undo finishes, then the gate quits — the old library, ready again,
     # is never opened over the learner's ✕.
     from app import library_move
     go = threading.Event()
-    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None: {
+    monkeypatch.setattr(library_move, "move", lambda target, progress=None, cancel=None, on_wait=None: {
         "status": "done", "reason": None, "words": "moved", "old": "o", "new": target})
     monkeypatch.setattr(library_move, "can_undo", lambda: {"from": "o", "to": "n"})
 

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from PyQt6.QtCore import QCoreApplication, QEvent
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from app import door
 from app.qt import settings_catalog as catalog
@@ -40,16 +40,16 @@ def _paired_file(tmp_path, version="1.0.0"):
     return where
 
 
-def _make(fakes, tmp_path, pairing=None, found=ON):
+def _make(fakes, tmp_path, pairing=None, found=ON, language="ja"):
     """The Settings page on a shell that holds Ukai's pairing (`ShellWindow.ukai_pairing`, built by the window only
     while the door's Ukai class is on) and the window's bridge (its `ukai_paired`)."""
-    store = Recorder({"target_language": "ja"})
+    store = Recorder({"target_language": language})
     services = SimpleNamespace(settings=store, status=Status(), automation=None)
     services.updates = Updates(store)
     shell = Shell(services)
     shell.bridge = Bridge()
     shell.ukai_pairing = pairing
-    page = sp.SettingsPage(shell, "ja", found=found)
+    page = sp.SettingsPage(shell, language, found=found)
     page.resize(1100, 700)
     page.show()
     assert wait_until(lambda: page.built, 20)
@@ -94,6 +94,22 @@ def test_off_the_page_never_shows_ukais_row_and_reads_no_pairing(qapp, fakes, tm
 def test_on_the_row_shows_under_houseki_tools_with_its_tag(qapp, fakes, tmp_path):
     page, _shell = _make(fakes, tmp_path, pairing=None)
     assert not page.row("ukai").isHidden() and page.row("ukai").tag.text() == "鵜 Ukai"
+    page.close()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("found", [ON, EVERYTHING], ids=["ukai-on", "ukai-off"])
+def test_houseki_tools_is_named_once_above_hatos_row(qapp, fakes, tmp_path, language, found):
+    # CONNECTIONS-FIXES 3 (the Ukai try): with Ukai's row on, *HOUSEKI TOOLS* stood twice — above hato's row and again
+    # above Ukai's. One group, one name, above its first row (as every other group in the catalog); off, the same.
+    page, _shell = _make(fakes, tmp_path, pairing=None, found=found, language=language)
+    name = S.GROUPS["houseki"].upper()
+    shown = [g for g in page.findChildren(QLabel, "settingsgroup") if g.text() == name and not g.isHidden()]
+    assert len(shown) == 1, f"{len(shown)} headings say {name}"
+    hato = page.row("hato")
+    box = hato.parentWidget().layout()
+    assert box.indexOf(shown[0]) == box.indexOf(hato) - 1, "the name stands right above hato's row"
+    assert page.row("ukai").isHidden() == (found is EVERYTHING)
     page.close()
 
 

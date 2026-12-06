@@ -20,7 +20,7 @@ window of its own and runs the application's loop until it is safe to go on (Tru
   * **Windows won't let Surasura save to the library** (Controlled folder access, 3.0.1: `first_run.run`'s `blocked`
     with reason `cfa`, `app/cfa.py`): one line and two ways out — *Move my library to C:\\Users\\<you>\\Surasura*
     (`library_move.move` on a worker: copied, checked, switched; *Moving your library…* with its progress and
-    *Cancel*), then *Your library has moved* with *Open Surasura* and its one *Undo* (`library_move.undo`) — and
+    *Cancel* — a running Connect stopped first, *Stopping card making first…*, MOVE-STOPS), then *Your library has moved* with *Open Surasura* and its one *Undo* (`library_move.undo`) — and
     *Allow Surasura in Windows Security* (Windows Security's Ransomware protection page opened, both programs named),
     *Try again* once allowed, *Quit*.
   * **Start over / Put back** (Fresh library 3.0.1, `first_run.PROFILE_MOVE`; the spec §6.3–6.5): on the restart's
@@ -118,6 +118,10 @@ START_HERE_TIP = ("Make your library in this folder and start setting up.\n"
 MOVE_WORKING = {"start-over": "Setting your old Surasura aside…", "put-back": "Putting your Surasura back…"}
 MOVE_WAITING = "Waiting for {who} to close…"
 MOVE_WAITING_LINE = "Surasura goes on by itself once it has closed."
+# START-OVER (3.0.24): Connect is stopped first, never waited out (the press is the learner's yes; PROVISIONAL)
+MOVE_STOPPING = "Stopping card making first…"
+MOVE_STOPPING_LINE = {"start-over": "Start over goes on by itself once it has stopped.",
+                      "put-back": "Put back goes on by itself once it has stopped."}
 MOVE_ASK_HEADING = {"start-over": "Start over is waiting", "put-back": "Put back is waiting"}
 MOVE_ASK_LINE = {"start-over": "You asked to start Surasura over, but it didn't restart then. Start over now?",
                  "put-back": "You asked to put back what you had, but Surasura didn't restart then. Put it back now?"}
@@ -148,6 +152,8 @@ CFA_ALLOW_TIP = "Open Windows Security's Ransomware protection.\n• {steps}"
 CFA_ALLOWING = "{steps} Then press Try again."
 CFA_TRY_TIP = "Look again once Surasura is allowed.\n• No need to restart."
 LIB_MOVING = "Moving your library…"
+# MOVE-STOPS (3.0.25): Connect stopped first for a move too — MOVE_STOPPING over this line (PROVISIONAL)
+LIB_STOPPING_LINE = "Your library moves by itself once it has stopped."
 LIB_COUNT = "Copying and checking · {done:,} of {total:,} files"
 LIB_CANCEL_TIP = "Stop moving your library.\n• Nothing is changed: it stays where it is."
 LIB_MOVED_HEADING = "Your library has moved"
@@ -313,7 +319,7 @@ class Gate(QWidget):
         act = self._action()
         heading, line = {
             "move-moving": (MOVE_WORKING[act], None),
-            "move-waiting": (message, MOVE_WAITING_LINE),
+            "move-waiting": (message, MOVE_STOPPING_LINE[act] if message == MOVE_STOPPING else MOVE_WAITING_LINE),
             "move-ask": (MOVE_ASK_HEADING[act], MOVE_ASK_LINE[act]),
             "move-didnt": (MOVE_DIDNT_HEADING[act], message),
             "move-rolled": (MOVE_ROLLED_HEADING[act], MOVE_ROLLED_LINE),
@@ -444,6 +450,10 @@ class Gate(QWidget):
             self.activateWindow()
 
     def _progress(self, value):
+        if value and value[0] == "lib-wait":
+            if not self.ended and self.screen == "lib-moving" and not self._cancel.is_set():
+                self._lib_waiting(value[1])
+            return
         if value and value[0] == "lib-move":
             _kind, done, total = value
             if not self.ended and self.screen == "lib-moving" and not self._cancel.is_set():
@@ -532,8 +542,13 @@ class Gate(QWidget):
             self.show_screen("move-moving")
 
     def _waiting(self, holders):
+        """Another program waited for: one the learner closes is named first; Connect alone is being stopped."""
         from app import profile_reset
-        first = (holders or [{}])[0]
+        holders = holders or [{}]
+        first = next((h for h in holders if h.get("kind") != profile_reset.CONNECT), None)
+        if first is None:
+            self.show_screen("move-waiting", MOVE_STOPPING)
+            return
         who = profile_reset.WHO.get(first.get("kind"), "another Surasura program")
         self.show_screen("move-waiting", MOVE_WAITING.format(who=who))
 
@@ -676,10 +691,31 @@ class Gate(QWidget):
 
         def progress(done, total):
             relay.call(("lib-move", done, total))
+
+        def on_wait(holders):
+            relay.call(("lib-wait", holders))
         if qpress.run(None, PRESS_MOVE, library_move.move, self._target(), _throttled_files(progress),
-                      self._cancel.is_set, then=self._library_moved, failed=self._crashed, win=self,
+                      self._cancel.is_set, on_wait, then=self._library_moved, failed=self._crashed, win=self,
                       at=qpress.NOWHERE) is None:
             self.working = False                  # (live already: the press under way answers)
+
+    def _lib_waiting(self, holders):
+        """MOVE-STOPS: *Move my library* waits for another program (`library_move.move`'s `on_wait`) — `_waiting`'s
+        rule: one the learner closes is named first; Connect alone is being stopped. *Cancel* stays. None left (the
+        wait over): *Moving your library…* again."""
+        from app import profile_reset
+        if not holders:
+            self._set(self.heading, LIB_MOVING)
+            self._set(self.line, None)
+            return
+        first = next((h for h in holders if h.get("kind") != profile_reset.CONNECT), None)
+        if first is None:
+            self._set(self.heading, MOVE_STOPPING)
+            self._set(self.line, LIB_STOPPING_LINE)
+            return
+        self._set(self.heading, MOVE_WAITING.format(who=library_move.WHO.get(first.get("kind"),
+                                                                             "another Surasura program")))
+        self._set(self.line, MOVE_WAITING_LINE)
 
     def _library_moved(self, result):
         self.working = False

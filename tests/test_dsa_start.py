@@ -98,7 +98,7 @@ def test_a_moves_numbers_walk_only_the_files_the_engine_changed_and_equal_a_fres
             assert touched and ids[0] in touched, touched
             _v, table = numbers()
             referee = _referee(run, eng)
-            for item, (_known, _counted, n_new) in table.items():
+            for item, (_known, _counted, n_new, *_) in table.items():
                 f = referee._f_of.get(item)
                 if f is not None:
                     assert n_new == referee._n_new[f], (item, n_new, referee._n_new[f])

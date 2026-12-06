@@ -196,7 +196,7 @@ GROUPS = {
 # --- the doors (a window, or an action, a row opens) ---------------------------------------------------------------- #
 DOORS = {
     "anki": ("Anki…", "Choose your decks and the field each card's word is in"),
-    "migaku": ("Migaku", "Import from Migaku"),
+    "migaku": ("Migaku or a list", "Import from Migaku or a list of words"),
     "jiten": ("Jiten", "Import from Jiten"),
     "apkg_known": (".apkg", "Import an Anki deck file"),
     "word-lists": ("Known · Ignore…", "Opens the words you know and the words you ignore"),
@@ -240,7 +240,7 @@ ROWS = {
     "anki_auto_generate": ("Re-generate when new words come in", "In the background, at most every 10 minutes",
                            "Re-generates by itself after new known words arrive.",
                            "generate automatically new known words"),
-    "known_import": ("Import from", "Replaces your known words — a backup is kept",
+    "known_import": ("Import from", "Asks before it adds or replaces — a backup is kept",
                      "Import your known words from Migaku, Jiten or an Anki deck file", "import migaku jiten apkg"),
     # Kotoba-WS2 (Sonic 2026-11-19, one word standard: Known · Ignore; the Blacklist merged into the Ignore list) — the
     # old names stay search words (criteria 10)
@@ -489,11 +489,16 @@ ROWS = {
     "study_order": ("Study order", "The order your cards are made in, 順 sorts them by, and your journey opens on.",
                     "As you'll meet the words in your content, or by leverage first",
                     "study order leverage meet content priority junban order reorder cards order"),
-    "strategy": ("Or aim for a coverage %",
-                 "Instead of a level: include words until your content reaches this share",
-                 "Level, or a target coverage of your content", "coverage mode strategy"),
+    # WL-4 (WHITELIST § 3.1; the label Sonic's Q1, the rest PROVISIONAL): one choice a language
+    "strategy": ("Choose words by", "Your level, a coverage target, or a list you bring",
+                 "Your level, a coverage target, or a list you bring",
+                 "coverage mode strategy whitelist white list word list my list only these words import list tmw "
+                 "jlpt"),
     "target_coverage": ("Coverage", "The share of your content you aim to know", "Target coverage, in percent",
                         "coverage percent target"),
+    # WL-4 (PROVISIONAL): the list's own row under the choice — drawn by `settings_word_list`
+    "word_list": ("Your word list", "Only the words on your list are picked: those in your library you don't know yet",
+                  "Your own list of words, for this language", "whitelist white list word list my list only these words import list tmw jlpt change remove"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
     # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
@@ -532,9 +537,13 @@ ROWS = {
                          "A story's own kanji words, used together, become one word.",
                          "Kanji words a story makes up — 斬魄刀, 写輪眼 — become one word when your library keeps "
                          "using them together. A dictionary word never joins this way", "terms work story kanji"),
+    "names_zh_terms": ("A show’s own names and terms",
+                       "Names and terms a show keeps using together become one word.",
+                       "Characters a show keeps using together — 阿兹克, 魔药 — become one word when your library keeps "
+                       "using them that way. A dictionary word never joins this way", "names terms show recurring"),
     "ignore_names": ("Ignore names",
                      "Names leave your list and never count as new. Off: learn them.",
-                     "On: names (田中) are ignored, never counted as new. Next Generate.", "ignore names"),
+                     "On: names (田中, 克莱恩) are ignored, never counted as new. Next Generate.", "ignore names"),
     "phrases_and_titles": ("Phrases and titles as one word", "予想通り and 元首相 are one word. Off: their parts, 予想 + 通り",
                            "On: phrases like 予想通り or もののけ姫 count as one word.", "phrases titles compound"),
     "pronoun_bases": ("Pronouns with a suffix as one word", "何様 and お前さん are one word. Off: 何 + 様",
@@ -588,6 +597,11 @@ ROWS = {
     "split_books_by": ("Split books by", "Each book you add: its chapters, each cut into parts; or even parts across "
                                          "the book. Books already in keep their parts",
                        "How a book is cut into parts when you add it", "split books chapters even parts epub"),
+    "known_score": ("Each episode's score", "Known words: the share of its words you know. Known sentences: the share "
+                                            "of its sentences where you know every word, a more accurate test of "
+                                            "comprehension",
+                    "Which score your library and journey show; the other is on its hover",
+                    "score known words sentences percent coverage follow understand lines"),   # COMPREHENSION-1
     "split_length": ("Split books into parts of", "EPUBs and Anki decks, when you extract them",
                      "The character limit for each part when a file is split", "split epub length extract add from"),
     # a9.1: *Add from* went — Extract… and YouTube… are in + Add; *Preview a video…* is on its switch's row
@@ -780,6 +794,7 @@ OPTIONS = {
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
+    "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
     "open_book": {"default": "Your EPUB reader", "program": PROGRAM_PICK},
     "finish_cards": {"ask": "Ask each time", "keep": "Keep its cards", "out": "Leave them out"},
@@ -788,7 +803,7 @@ OPTIONS = {
     "backfill_patterns": {"patterns": FILLS["patterns"]}, "backfill_sentence": {"sentence": FILLS["sentence"]},
     "backfill_furigana": {"furigana": FILLS["furigana"]}, "backfill_pitch": {"pitch": FILLS["pitch"]},
     "junban_backfill_cards": {"all": "All", "new": "New only"},
-    "strategy": {"freq": "Level", "coverage": "Coverage %"},
+    "strategy": {"freq": "Level", "coverage": "Coverage %", "list": "Word list"},
     "zh_script": {"asis": "As written", "s": "Simplified", "t": "Traditional"},
     "paren_readings": {"hiragana": "Hiragana", "any": "Any kana", "off": "Off"},
     "target_language": {"ja": "日本語", "zh": "中文"},
@@ -832,10 +847,14 @@ SETUP_KNOWN = "{n:,} known"
 SETUP_FROM_ANKI = "from Anki ({decks})"
 SETUP_IMPORTED = "from an imported list"
 SETUP_CONNECT_OFF = "Off: you make your cards yourself"
-SETUP_MINE_WORDS = {False: "Your list", True: "Every new word"}     # Kantan-MO: *Cards for every new word* off / on
+SETUP_MINE_WORDS = {False: "Your list", True: "Every new word",     # Kantan-MO: *Cards for every new word* off / on
+                    "list": "Your word list"}                       # WL-4 (PROVISIONAL): the list picks (§ 3.2)
 SETUP_AUTOMATIC = "Automatic"
 SETUP_WORDS = "≈{words:,} words"
 SETUP_COVERAGE = "{coverage}% of your content"                                  # S4: never "% known"
+# WL-4 (PROVISIONAL): Your setup › Level while Coverage % or your word list picks (in place of the band and ≈ words)
+SETUP_BY = {"coverage": "Coverage % · {n}%", "list": "Your word list · {n:,} to learn"}
+SETUP_BY_LIST = "Your word list"                                # its count not read yet (no Generate of this language)
 SETUP_ORDER = {"content": "ordered as you’ll meet them", "priority": "ordered by leverage"}
 SETUP_NOT_ORDERED = "not reordered"
 SETUP_ORDER_OFF = "kept in order by itself: off"                # Fresh-U row 2: 順 on, its automatic order off
@@ -870,6 +889,25 @@ DATA_FOLDER_TIP = "Opens the folder your library's data is kept in"
 VERSION_COPY = "Copy"
 VERSION_COPIED = "Copied"
 VERSION_COPIED_LINE = "Surasura {version} is copied"
+# UPDATE-SAYS (3.0.25): the version row when the last update check couldn't check (`updates.State.check_failed`) — its
+# words, the line behind its ? (why, in plain words, and when it tried), *Check again*, and the bar's line after a
+# press that found nothing new (one that found a release opens the update's sheet). PROVISIONAL: every word here
+UPDATE_CHECK_FAILED = "Couldn't check for updates"
+UPDATE_CHECK_WHY = {
+    "busy": "GitHub was busy and turned the check away. Tried at {at}.",
+    "offline": "Couldn't reach GitHub: are you offline? Tried at {at}.",
+    "error": "GitHub's answer couldn't be read. Tried at {at}.",
+}
+UPDATE_CHECK_WHY_RESET = " It takes checks again from {reset}."
+UPDATE_CHECK_WHY_NAME = "Why the update check failed"
+UPDATE_CHECK_AGAIN = "Check again"
+UPDATE_CHECK_AGAIN_TIP = "Asks GitHub now whether a newer Surasura is out"
+UPDATE_CHECK_LINES = {
+    "none": "Surasura is up to date",
+    "failed": "Still couldn't check for updates: the ? says why",
+    "off": "Check for updates is off",
+    "waiting": "Still checking for updates: GitHub hasn't answered yet",
+}
 CREDITS_VIEW = "View"
 CREDITS_TITLE = "Data credits"
 CREDITS_NAME = "Data credits: every source, with its licence"
@@ -1111,6 +1149,56 @@ SETTINGS_IMPORT = "Import settings…"
 SETTINGS_IMPORT_TIP = "Replace all settings with an exported file. Yours are backed up first."
 SETTINGS_IMPORT_TITLE = "Import settings"
 SETTINGS_FILES = "Surasura settings (*.json)"
+
+# --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
+# A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
+QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words"}
+# The level's readout while another choice picks (§ 3.2), and the link to its sub-row
+READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
+READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet
+READOUT_CHANGE = "Change ›"
+WL_WORDS = "{n:,} words"
+WL_CHANGE = "Change…"
+WL_CHANGE_TIP = "Choose another list. This one goes to the trash, kept"
+WL_REMOVE = "Remove…"
+WL_REMOVE_TIP = "Stop using this list: your level picks your words again"
+WL_CHOOSE = "Choose a list…"
+WL_CHOOSE_TIP = "Choose a .txt or .csv list of words: one word a line, or the first column"
+WL_GONE = "Your word list isn't there any more: your level picks your words."
+WL_CAUTION = "⚠ Are you sure? A general list may not match what you watch."
+WL_CAUTION_ABOUT = ("A general list, not your immersion: if its words aren't in what you watch and read, you'll review "
+                    "cards you won't meet much, instead of words that are more useful to you.")
+WL_READING = "Reading your list…"
+WL_NO_NUMBERS = "Its numbers come with your next Generate."
+WL_CELLS = {"learn": "to learn here", "known": "you know", "missing": "not in your library",
+            "inside": "only in longer words"}
+WL_CELL_TIPS = {"learn": "On your list, in your library, not known yet: the words Surasura picks",
+                "known": "On your list and already known or ignored",
+                "missing": "On your list but never met in your library",
+                "inside": "Met only inside a longer word (一回 in 一回戦): not picked on its own"}
+WL_SHARE = "{p}%"
+WL_COPY = "Copy"
+WL_COPY_TIP = "Copy the words not in your library, one a line"
+WL_COPIED = "{n:,} words copied"
+WL_SEE = "See ›"
+WL_SEE_TIP = "The words met only inside longer ones"
+WL_INSIDE_TITLE = "Only in longer words"
+WL_INSIDE_LINE = "{word}  →  {longer}"
+WL_INSIDE_MORE = "… and {n:,} more"
+WL_COUNT = "{n:,}"                                              # a cell's number
+WL_COPY_SEP = "\n"                                              # *Copy*: one word a line
+WL_INSIDE_CLOSE = "Close"
+WL_INSIDE_CLOSE_TIP = "Close this list"
+WL_PICK_TITLE = "Choose your word list"
+WL_PICK_FILTER = "Word lists (*.txt *.csv)"
+WL_CANT_READ = "That list can't be read: {why}"
+WL_ADDED = "Your word list: {name}"
+WL_REMOVE_TITLE = "Remove your word list?"
+WL_REMOVE_BODY = "“{name}” goes to the trash, kept. Your level picks your words again."
+WL_REMOVE_YES = "Remove"
+WL_REMOVE_YES_TIP = "Put the list in the trash and choose words by your level"
+WL_REMOVED = "Your word list is in the trash. Your level picks your words."
+WL_FAILED = "Your word list: {why}"
 SETTINGS_IMPORT_YES_TIP = "Replace your settings, keep a dated copy, then restart."
 SETTINGS_IMPORT_NO = "Cancel"
 SETTINGS_IMPORT_NO_TIP = "Keep your settings as they are"

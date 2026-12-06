@@ -85,18 +85,25 @@ def placed_before(files, k):
             for j in range(k)]
 
 
-def what_if_numbers(answers):
+def what_if_numbers(answers, score="words"):
     """The card's numbers from the worker's answers (one per file, in order; None or {"error"} for one that failed) ->
     {"n": distinct new words or None, "pct": % known (rounded) or None, "words": the first `WORDS_SHOWN` [Word, Reading]
-    in the order met, "state": "ok" · "no-plan" (no Generate yet: % only) · "none" (no answer at all)}."""
+    in the order met, "state": "ok" · "no-plan" (no Generate yet: % only) · "none" (no answer at all), "score": what
+    "pct" is — COMPREHENSION-1: *Known sentences* while `score` says so and every answer counted them, else the words'}."""
     good = [a for a in answers if isinstance(a, dict) and "error" not in a]
     if not good:
-        return {"n": None, "pct": None, "words": [], "state": "none"}
+        return {"n": None, "pct": None, "words": [], "state": "none", "score": "words"}
     known = sum(a.get("known") or 0 for a in good)
     counted = sum(a.get("counted") or 0 for a in good)
     pct = round(known / counted * 100) if counted else None
+    shown = "words"
+    if score == "sentences" and all(a.get("ks") for a in good):
+        from app.services.view_rows import ks_pct, ks_sum
+        spct = ks_pct(ks_sum(a["ks"] for a in good))
+        if spct is not None:
+            pct, shown = round(spct), "sentences"
     if any(a.get("reason") == "no-plan" or a.get("n_new_top") is None for a in good):
-        return {"n": None, "pct": pct, "words": [], "state": "no-plan"}
+        return {"n": None, "pct": pct, "words": [], "state": "no-plan", "score": shown}
     seen, words = set(), []
     for a in good:
         for w in a.get("words") or ():
@@ -104,7 +111,7 @@ def what_if_numbers(answers):
             if key not in seen:
                 seen.add(key)
                 words.append(list(key))
-    return {"n": len(words), "pct": pct, "words": words[:WORDS_SHOWN], "state": "ok"}
+    return {"n": len(words), "pct": pct, "words": words[:WORDS_SHOWN], "state": "ok", "score": shown}
 
 
 def word_text(word, reading):
@@ -254,7 +261,8 @@ class WhatIfCard(motion.Overlay):
         else:
             pct = dash if numbers["pct"] is None else strings.WHATIF_PCT.format(pct=numbers["pct"])
             n = dash if numbers["n"] is None else f"{numbers['n']:,}"
-            self.line.setText(strings.WHATIF_LINE.format(n=n, pct=pct))
+            line = strings.WHATIF_LINE_SENTENCES if numbers.get("score") == "sentences" else strings.WHATIF_LINE
+            self.line.setText(line.format(n=n, pct=pct))
             if numbers["state"] == "none":
                 text = strings.WHATIF_NONE
             elif numbers["state"] == "no-plan":
@@ -546,6 +554,11 @@ class FinishedActions(QObject):
             except Exception as e:                   # no worker: that file counts as no answer
                 self._gate.emit("answer", token, (k, {"error": str(e)}))
 
+    def _score(self):
+        """COMPREHENSION-1: `known_score` as the window's rows paint it (the Current list's), else the words."""
+        current = getattr(self.win, "page_widgets", {}).get("current")
+        return getattr(getattr(getattr(current, "list", None), "delegate", None), "score", "words")
+
     def _worker_estimate(self, path, placed, callback):
         """The window's arrivals worker (one per language, shared with New arrivals: `services.arrivals_worker`)."""
         return self.win.arrivals_worker().estimate(path, placed=placed, callback=callback,    # IK-L2-2: one slot
@@ -560,7 +573,7 @@ class FinishedActions(QObject):
         answers[k] = value
         got.add(k)
         if len(got) == len(answers) and self.card.isVisible():
-            self.card.show_numbers(what_if_numbers(answers))
+            self.card.show_numbers(what_if_numbers(answers, self._score()))
 
     def _card_put_back(self):
         row = self.card.row

@@ -476,7 +476,7 @@ class Slab(QWidget):
 # leaving this computer, something that replaces or deletes for good, and Anki Miner's credit (Sonic's own words). A
 # live line in its place — a state, a warning, a readout — always shows (`described`).
 HELP_SHOWN = frozenset((
-    "known_import",              # replaces your known words
+    "known_import",              # may replace your known words
     "update_check_enabled",      # asks GitHub at start
     "telemetry_enabled",         # what the counts never hold
     "covers_download",           # what goes to AniList and YouTube
@@ -1364,6 +1364,8 @@ class SettingsPage(QWidget):
         if catalog.holds_value(row):
             view.dot.clicked.connect(lambda _c=False, r=row: self.back_to_default(r))
             self._show_dot(view, settings)
+        if row.id in catalog.QUIET:
+            self._quiet(view, settings, self._ctx())
         view.ensurePolished()                 # the style's work done in this slice, not when its slab first shows
         self.row_built.emit(row.id)
 
@@ -1462,7 +1464,23 @@ class SettingsPage(QWidget):
         keys on."""
         if row.id == "known_road":
             return catalog.known_road(settings, self.language, self._ctx())
+        if row.id == "strategy":                   # WL-4: a list chosen whose file is gone reads the level (`chosen`)
+            return catalog.chosen(settings, self.language, self._ctx())
         return catalog.control_value(row, settings, self.language)
+
+    def _quiet(self, view, settings, ctx):
+        """WL-4 (WHITELIST § 3.3): a row the choice silences — its controls greyed, its line *Off while … picks your
+        words* (the level's readout is `settings_live`'s) — or lit again as it was; only what changed is touched. Its
+        value is kept and never written."""
+        row = view.row
+        lit = catalog.quiet(row, settings, self.language, ctx) is None
+        for control in view.controls:
+            if control.isEnabled() != lit:
+                control.setEnabled(lit)
+        if row.kind != "slider":
+            line = catalog.help_line(row, settings, self.language, ctx)
+            if view.help.text() != line:
+                view.set_words(row.label, line)
 
     def _show_value(self, view, settings):
         """Put the settings' value in `view`'s controls (no signal) -> True when one moved."""
@@ -1617,7 +1635,7 @@ class SettingsPage(QWidget):
                 return None
             key = row.keys[0]
             self._overlay[key] = [changes[key], self._landings]          # shown until the merge lands (S1)
-            self.store.set({}, update=update)
+            self.store.set({}, update=update, keys=(key,))               # named: its listeners hear it (WL-4)
             from app.qt import settings_store
             settings_store.kick_on_release(settings, changes, self.store, win=self.shell)   # the cap changed:
             #                                                                     Connect looks again
@@ -1630,6 +1648,10 @@ class SettingsPage(QWidget):
     def _write(self, settings, changes):
         """`changes` to the service, and what such a write sets going."""
         self.store.set(changes)
+        if "known_score" in changes:                # COMPREHENSION-1: the rows and the journey repaint at once
+            painted = getattr(self.shell, "score_changed", None)
+            if painted is not None:
+                painted(changes["known_score"])
         from app.qt import settings_store
         settings_store.resume_connect(settings, changes)             # the automation row on: Connect's marks
         settings_store.kick_on_release(settings, changes, self.store, win=self.shell)  # trust turned on: the
@@ -1829,6 +1851,13 @@ class SettingsPage(QWidget):
                 for view in self.rows.values():
                     if view.doors:
                         self._show_doors(view, settings, openers)
+            for row_id in catalog.QUIET:               # WL-4: the rows the choice silences, greyed or lit again
+                view = self.rows.get(row_id)
+                if view is not None:
+                    self._quiet(view, settings, ctx)
+            strategy = self.rows.get("strategy")       # a list found or gone (the look): the choice as a run reads it
+            if strategy is not None:
+                self._show_value(strategy, settings)
             for section in catalog.SECTIONS:
                 self._show_section(section.id, settings, ctx, matches, openers, tint=False)
             self._tint()
@@ -2273,7 +2302,7 @@ def _warm():
 def _look_for(wanted, settings=None):
     """(A worker.) -> (the catalog's ctx: the modules found + "koe_revealed" + the tools found, "hato_found" and
     "miner_found" (row 13); the doors' modules {name: found})."""
-    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on()
+    found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | lists_found()
     if "modules.koe" in found:
         try:
             import importlib
@@ -2282,6 +2311,20 @@ def _look_for(wanted, settings=None):
         except Exception as e:                                   # the gate unread: Speech stays hidden
             applog.log("settings", f"the Speech gate: {e}")
     return found, windows._look_for(wanted)
+
+
+def lists_found():
+    """(A worker.) WL-4: the languages with a word list of their own -> {"list:ja", …} (`word_list.path`: one folder
+    listing a language) — so the page shows *Choose words by* as a run reads it without a look at the disk itself."""
+    from app import word_list
+    found = set()
+    for language in catalog.LANGUAGES:
+        try:
+            if word_list.path(language):
+                found.add(f"list:{language}")
+        except OSError:
+            pass
+    return found
 
 
 def _ukai_on():

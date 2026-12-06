@@ -708,7 +708,7 @@ class MasterDashboardApp:
 
     def update_strategy_ui(self):
         strategy = self.var_strategy.get()
-        if strategy == "freq":
+        if strategy != "coverage":          # WL-4: a list (or any value it has no radio for) shows the level
             self.freq_frame.pack(side=tk.TOP, fill=tk.X)
             self.coverage_frame.pack_forget()
             self._refresh_band_preview()
@@ -4588,11 +4588,16 @@ class MasterDashboardApp:
         return run_args.analyzer_args(self._run_settings(), self.var_language.get())
 
     def _run_settings(self):
-        """The widgets Generate reads, in settings.json's shape (what `run_args.analyzer_args` takes)."""
+        """The widgets Generate reads, in settings.json's shape (what `run_args.analyzer_args` takes) — and a language's
+        own choice and Coverage target (WHITELIST Q7), which no widget here shows, as settings.json holds them, so this
+        window's Generate picks and signs as the 3.0 window's and the command line's do."""
+        saved = getattr(self, "_current_settings", None) or {}
         return {
             "exclude_single": self.var_exclude_single.get(),
             "strategy": self.var_strategy.get(),
+            "strategy_by_language": saved.get("strategy_by_language", {}),
             "target_coverage": self.var_target_coverage.get(),
+            "target_coverage_by_language": saved.get("target_coverage_by_language", {}),
             "target_language": self.var_language.get(),
             "zh_script": self.var_zh_script.get(),
             "ensure_audio_example": self.var_ensure_audio.get(),

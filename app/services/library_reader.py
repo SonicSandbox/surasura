@@ -30,7 +30,7 @@ library store, on a plain thread of its own — never the window's thread.
   (`pause_gc` / `resume_gc`: a count — off at the first pause, on again at the last — so a look and a load that cross
   never turn it on under each other).
 - **The numbers** (*% known*, *N new*) come from a provider (the plan engine from W3.1; the seed's plan here):
-  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new)}); a new version rebuilds the rows holding the
+  `numbers()` → (version, {item_id: (known_tokens, counted_tokens, n_new, ks)}); a new version rebuilds rows holding the
   items it changed when the provider says which (`numbers.changed(since)`, W3.1a's `moves.Numbers`: a drop moves *N new*
   on a few rows), else every row. *Mining now* comes from Connect's status (`mining()` → item ids; none until Connect's
   record exists, 04 §4.4 gap 9).
@@ -154,8 +154,9 @@ def _faded(view):
 
 
 def _cached_figures(view, numbers, rows):
-    """[item id, known, counted, n_new] for each episode of the first `rows` rows — the figures those rows were built
-    with (a row's are its episodes' summed), kept beside them for the start's live rows (`_seed_figures`)."""
+    """[item id, known, counted, n_new, ks] for each episode of the first `rows` rows (ks: COMPREHENSION-1's, or None;
+    an older Surasura reads the first four) — the figures those rows were built with (a row's are its episodes'
+    summed), kept beside them for the start's live rows (`_seed_figures`)."""
     if not numbers:
         return []
     return [[e.id, *numbers[e.id]] for r in view.rows[:rows] for e in r.episodes if e.id in numbers]
@@ -1531,7 +1532,8 @@ class LibraryReader:
         if why is None or why() != NOT_READ:
             return False
         try:
-            table = {r[0]: (r[1], r[2], r[3]) for r in data.get("numbers") or ()}
+            table = {r[0]: (r[1], r[2], r[3], tuple(r[4]) if len(r) > 4 and isinstance(r[4], list) and len(r[4]) == 3
+                            else None) for r in data.get("numbers") or ()}
         except (TypeError, IndexError, KeyError):
             return False
         if not table:

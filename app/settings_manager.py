@@ -29,10 +29,22 @@ DEFAULT_SETTINGS = {
     "open_app_mode": False,
     "theme": "Dark Flow",
     "strategy": "freq",
+    # *Choose words by*, one language's own (WHITELIST Q7: "language bound"): {lang: "freq" | "coverage" | "list"}; a
+    # language not named reads `strategy` above, which stays every language's default and the only value an older
+    # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
+    "strategy_by_language": {},
     "target_coverage": 90,
+    # Coverage %'s target, one language's own (WHITELIST Q7: the choice is per language, so its number is too):
+    # {lang: 1-100}; a language not named reads `target_coverage` above (every language's until it has its own, and
+    # the only value an older build reads). Read through `coverage_target()`. Never in a signature (the args carry it).
+    "target_coverage_by_language": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
+    # Which score each episode shows (Settings → Content, *Each episode's score*; COMPREHENSION-1, Sonic 12-04): "words"
+    # (Known words, the share of its words known) or "sentences" (Known sentences); the other is on the hover. Both are
+    # always counted: the window and the journey repaint, never a Generate or a redraw
+    "known_score": "words",
     # What ▶ opens a video or an EPUB with (Settings → Content, *Videos open in* / *Books open in*; Sonic 2026-11-05,
     # the mock's rows): "default" — the program Windows opens it with — or "program", the one chosen there
     # (`open_video_program` / `open_book_program`: its path, kept when "default" is picked again). YouTube always opens
@@ -301,6 +313,10 @@ DEFAULT_SETTINGS = {
         "names_recurring": True,
         "names_kanji": True,
         "names_work_terms": True,
+        # A show's own names and terms (Settings -> Language & Parsing), Chinese only (NAMES-ZH-1): a run of single
+        # characters the library keeps using together is one word (阿 + 兹 + 克 -> 阿兹克, 魔 + 药 -> 魔药; app/names.py
+        # § Chinese) — from the library's own table, applied as the cache is read: flipping it needs only a Generate.
+        "names_zh_terms": True,
         # Phrases and titles as one word (Settings -> Language & Parsing), Japanese only: a dictionary compound that
         # is a phrase pattern (予想通り, こと自体), 元 + a noun (元首相) or a title (もののけ姫) is one word; off, it counts
         # as its parts (予想 + 通り). Other dictionary compounds are one word either way. It changes what a run
@@ -320,7 +336,8 @@ DEFAULT_SETTINGS = {
         # lemmas joined); not in the token store's build signature — tokenizing doesn't change, so flipping it needs
         # only a Generate. Off, every output is what it was without it.
         "phrase_rows": True,
-        # Ignore names (Settings -> Language & Parsing), Japanese only, off: a learner learns names too. On, the
+        # Ignore names (Settings -> Language & Parsing), both languages (Chinese since NAMES-ZH-1), off: a learner
+        # learns names too. On, the
         # library's names (app/names.py) are ignored words everywhere — off the list, never an unknown in a sentence
         # (token_index.ignored_names). It changes what a run counts: in the run signature (never
         # _NON_ANALYSIS_SETTINGS). The token store always records which words are names, so flipping it needs only a
@@ -953,9 +970,46 @@ def prestudied_only(settings) -> bool:
     return get("connect_prestudied_only") is True
 
 
-def mine_mode(settings) -> str:
-    """Connect's pick mode (`app/connect/pick.py`'s MODES) from the settings: "unknown" with *Cards for every new
-    word* on, else "list" — the list (Level) decides (Kantan-MO; *Only i+1* retired)."""
+STRATEGIES = ("freq", "coverage", "list")     # *Choose words by*: Level · Coverage % · Word list (WHITELIST)
+
+
+def picks(settings, language) -> str:
+    """How `language`'s words are chosen (WHITELIST § 2.3, Q7): "freq" (the level), "coverage" or "list" — the
+    language's own value in `strategy_by_language`, else the top-level `strategy`. "list" only while the language has
+    a list file (`word_list.path`): without one it reads "freq", the level. A value no choice names reads "freq", as a
+    run reads it. Every reader of the choice asks this, never `strategy` raw. Takes a settings dict, a frozen copy, or
+    None (the level)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("strategy_by_language")
+    value = own.get(language) if hasattr(own, "get") else None
+    if value not in STRATEGIES:
+        value = get("strategy")
+    if value == "list":
+        from app import word_list
+        return "list" if word_list.path(language) else "freq"
+    return value if value in STRATEGIES else "freq"
+
+
+def coverage_target(settings, language):
+    """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
+    (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
+    the top-level `target_coverage` (90 when unset), as a run read it before. Takes a settings dict, a frozen copy, or
+    None (90)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("target_coverage_by_language")
+    value = own.get(language) if hasattr(own, "get") else None
+    if value.__class__ is int and 0 < value <= 100:
+        return value
+    value = get("target_coverage")
+    return 90 if value is None else value
+
+
+def mine_mode(settings, language=None) -> str:
+    """Connect's pick mode from the settings: "word_list" while *Your word list* chooses `language`'s words (`picks`,
+    WHITELIST § 4: the list read live; *Cards for every new word* not read), else "unknown" with *Cards for every new
+    word* on, else "list" — the list (Level) decides (Kantan-MO; *Only i+1* retired). No language: the last two."""
+    if language is not None and picks(settings, language) == "list":
+        return "word_list"
     return "unknown" if connect_every_word(settings) else "list"
 
 

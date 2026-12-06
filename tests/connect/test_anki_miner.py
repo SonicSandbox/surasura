@@ -546,3 +546,17 @@ def test_under_a_test_root_the_registry_is_never_read(tmp_path, monkeypatch):
     monkeypatch.setattr(anki_miner, "sys", types.SimpleNamespace(platform="win32"))     # this module's look only
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(tmp_path))
     assert anki_miner.installed_version() is None and opened == []
+
+
+def test_a_runs_missing_media_and_unstored_files_reach_each_words_outcome(fake_miner, batch, words):
+    # why (MEDIA-EXPECTED, DISCORD-1204 bug 1): Anki Miner 3.14 creates a note even when its clip produced no file —
+    # `media_missing` on its row, `media_store_failures` on the run; both were dropped, so every such card counted made
+    first = words[0]["sent"][0]
+    fake_miner.plan(media_missing={first: ["audio"]}, media_store_failures=2)
+    got = {o["word"]: o for o in batch()["outcomes"]}
+    assert got[words[0]["word"]]["media_missing"] == ["audio"]
+    assert all(o["media_missing"] == [] for w, o in got.items() if w != words[0]["word"])
+    assert all(o["media_unsure"] for o in got.values()), "a run whose files Anki didn't all store: every card unsure"
+    fake_miner.plan(no_media_keys=True)
+    got = batch(attempt=2)["outcomes"]
+    assert all(o["media_missing"] is None and not o["media_unsure"] for o in got), "an older Anki Miner: trusted"

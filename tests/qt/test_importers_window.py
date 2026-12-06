@@ -216,6 +216,9 @@ def test_a_migaku_file_is_read_first_then_one_confirmation_with_both_numbers_can
     assert plan.graduated == 0 and "Graduates" not in card.body.text()   # 旅 is in the export: no "0 … kept" line
     assert plan.ignored == 1 and strings.IGNORED_BACK[0].format(n=1) in card.body.text()   # えっと (IK-50)
     assert "1 word you ignored in Migaku is no longer ignored (the backup keeps it)." in card.body.text()   # IK-2
+    # MIGAKU-LIST: known words exist, so it asks add (the action) or replace (its tick); replace is the tick's
+    assert card.yes.text() == strings.KNOWN_ASK_ADD and card.check.text() == strings.KNOWN_ASK_REPLACE
+    card.check.setChecked(True)
     assert card.yes.text() == strings.MIGAKU_ASK_YES and card.yes.property("kind") == "danger"
     assert card.default is card.no
     QTest.keyClick(card, Qt.Key.Key_Return)                    # Enter = Cancel on a replace
@@ -223,12 +226,151 @@ def test_a_migaku_file_is_read_first_then_one_confirmation_with_both_numbers_can
     assert runs.calls == [] and card.answer is False
     w.read(MIGAKU)
     assert wait_until(lambda: _card(w) is not None)
+    _card(w).check.setChecked(True)
     _card(w).yes.click()
     [call] = runs.calls
     assert call.kind == "known-import" and call.argv == ["migaku_converter.py", MIGAKU, "--language", "ja",
                                                          "--expect", importers_view.expect_arg(plan)]
     runs.end(0, "Found 10 words", "Conversion complete!")
     assert w.status.text() == strings.MIGAKU_DONE
+
+
+def test_migakus_question_shows_the_split_and_counts_its_known_words_only(main, runs):
+    """MIGAKU-KNOWN (Sonic, 2026-12-04): a Migaku card still learning never counts known. The question says how the
+    export splits (Known · still learning or on a card · deleted) and that importing again corrects an earlier
+    import's list; the Chinese sample: 16 Known, 15 learning or carded, 2 deleted."""
+    main.services.settings.set({"target_language": "zh"})
+    w = importers.open_migaku(main)
+    assert wait_until(lambda: w.language == "zh")
+    w.read(os.path.join(RES, "zh", "MigakuDb.db"))
+    assert wait_until(lambda: _card(w) is not None)
+    body = _card(w).body.text()
+    assert "In Migaku: 16 known · 15 still learning or on a card (not counted) · 2 deleted (skipped)." in body
+    assert strings.MIGAKU_KNOWN_ONLY in body
+    assert "Known words: 0 → 16." in body
+
+
+def test_migakus_question_leaves_out_the_split_lines_it_has_nothing_for(main, runs):
+    """The real Japanese export has no deleted rows: no "0 deleted" line (IK-44's rule for every count line)."""
+    _known(CURRENT)
+    w = importers.open_migaku(main)
+    w.read(MIGAKU)
+    assert wait_until(lambda: _card(w) is not None)
+    body = _card(w).body.text()
+    assert "In Migaku: 10,098 known · 235 still learning or on a card (not counted)." in body
+    assert "deleted" not in body
+
+
+def test_the_split_line_says_only_what_the_export_has():
+    """No word still learning: no learning part and no "importing again" line; Jiten's plan has no split: no line."""
+    from app import importers_view, migaku_converter
+    plan = importers_view.Plan("p", 5, 0, 5, 0, 0, None, migaku_converter.Split(known=5, learning=0, deleted=0))
+    assert importers._split(plan) == "\nIn Migaku: 5 known."
+    assert importers._split(importers_view.Plan("p", 5, 0, 5, 0, 0, None)) == ""
+    plan = importers_view.Plan("p", 9, 0, 5, 0, 0, None, migaku_converter.Split(known=5, learning=1, deleted=3))
+    assert importers._split(plan) == ("\nIn Migaku: 5 known · 1 still learning or on a card (not counted) · 3 deleted "
+                                      "(skipped).\n" + strings.MIGAKU_KNOWN_ONLY)
+
+
+# --- MIGAKU-LIST: Migaku or a list; add or replace, asked only once known words exist ------------------------------ #
+LISTS_JA = os.path.join(RES, "ja", "known_lists")
+LISTS_ZH = os.path.join(RES, "zh", "known_lists")
+
+
+def test_with_known_words_add_is_the_action_and_its_numbers_are_the_plans(main, runs):
+    """Sonic 2026-12-04: once known words exist the import asks add or replace — add the action (nothing the learner
+    has is lost), replace its tick, Cancel the default. Each states its own numbers, read first; the add's child gets
+    `--add` and the add's numbers."""
+    from app import importers_view
+    _known(CURRENT)
+    w = importers.open_migaku(main)
+    w.read(MIGAKU)
+    assert wait_until(lambda: _card(w) is not None)
+    card = _card(w)
+    plan = importers_view.migaku_plan(MIGAKU, "ja")
+    body = card.body.text()
+    assert plan.added is not None and plan.added > plan.now == 2
+    assert f"Add: known words {plan.now:,} → {plan.added:,}. Every word you know stays." in body
+    assert f"Replace: known words {plan.now:,} → {plan.after:,}: words from" in body
+    assert strings.MIGAKU_KNOWN_ONLY_CHOICE in body and strings.MIGAKU_KNOWN_ONLY not in body
+    assert card.title.text() == strings.KNOWN_ASK_TITLE.format(language=strings.LANGUAGE_NAMES["ja"])
+    assert card.yes.property("kind") == "primary" and card.default is card.no and not card.check.isChecked()
+    card.yes.click()
+    [call] = runs.calls
+    assert call.argv == ["migaku_converter.py", MIGAKU, "--language", "ja", "--expect", f"{plan.now},{plan.added}",
+                         "--add"]
+    runs.end(0, "Conversion complete!")
+    assert w.status.text() == strings.KNOWN_ADDED
+
+
+def test_the_replace_tick_turns_the_action_to_replace_and_back(main, runs):
+    _known(CURRENT)
+    w = importers.open_migaku(main)
+    w.read(os.path.join(LISTS_JA, "known_words.csv"))
+    assert wait_until(lambda: _card(w) is not None)
+    card = _card(w)
+    card.check.setChecked(True)
+    assert (card.yes.text(), card.yes.property("kind")) == (strings.MIGAKU_ASK_YES, "danger")
+    assert card.yes.accessibleName() == strings.MIGAKU_ASK_YES and card.yes.toolTip() == strings.MIGAKU_ASK_YES_TIP
+    card.check.setChecked(False)
+    assert (card.yes.text(), card.yes.property("kind")) == (strings.KNOWN_ASK_ADD, "primary")
+    card.no.click()
+    assert runs.calls == []
+
+
+def test_with_no_known_words_a_list_is_imported_after_one_question_with_no_choice(main, runs):
+    """None yet: nothing to choose — the question names the words and the split, no tick, and the child replaces
+    (there is nothing to lose); a Chinese list read in Chinese."""
+    main.services.settings.set({"target_language": "zh"})
+    w = importers.open_migaku(main)
+    assert wait_until(lambda: w.language == "zh")
+    path = os.path.join(LISTS_ZH, "known_words.txt")
+    w.read(path)
+    assert wait_until(lambda: _card(w) is not None)
+    card = _card(w)
+    assert card.check is None and card.yes.text() == strings.IMPORT_FIRST_YES
+    assert card.title.text() == strings.IMPORT_FIRST_TITLE.format(n=5, language=strings.LANGUAGE_NAMES["zh"])
+    assert "In the list: 5 words · 2 lines left out (sentences, or not words)." in card.body.text()
+    assert "Known words: 0 → 5." in card.body.text()
+    card.yes.click()
+    [call] = runs.calls
+    assert call.argv == ["migaku_converter.py", path, "--language", "zh", "--expect", "0,5,0,0"]
+
+
+def test_a_list_of_only_sentences_says_there_is_nothing_to_import(main, runs, tmp_path):
+    p = tmp_path / "lines.txt"
+    p.write_text("今日はいい天気ですね。\nどうしてそんなことを言うの？\n", encoding="utf-8")
+    w = importers.open_migaku(main)
+    w.read(str(p))
+    assert wait_until(lambda: w.status.text() == strings.LIST_EMPTY)
+    assert _card(w) is None and runs.calls == []
+
+
+def test_the_split_line_of_a_list_and_a_sentence_left_out_say_one_and_many():
+    from app import importers_view, migaku_converter
+    one = importers_view.Plan("p", 1, 0, 1, 0, 0, None, migaku_converter.Split(1, 0, 0, 1), "list")
+    assert importers._split(one) == "\nIn the list: 1 word · 1 line left out (a sentence, or not a word)."
+    assert importers._split(one._replace(split=migaku_converter.Split(3, 0, 0, 0))) == "\nIn the list: 3 words."
+    migaku = importers_view.Plan("p", 5, 0, 5, 0, 0, None, migaku_converter.Split(5, 0, 0, 2), "migaku")
+    assert importers._split(migaku) == "\nIn Migaku: 5 known · 2 sentences (left out)."
+
+
+def test_the_real_child_adds_a_list_chosen_through_the_door(main, monkeypatch):
+    """The whole flow as a learner walks it: the door, *Choose a file…*, the question, *Add*, the real child (no
+    stand-in), its end on the status line — and the known words hold the list's words beside their own, backed up."""
+    _known(CURRENT)
+    path = os.path.join(LISTS_JA, "anki_export.tsv")
+    monkeypatch.setattr(importers, "_pick_file", lambda *a: path)
+    w = windows.launch(main, next(o for o in windows.OPENERS if o.name == "migaku"))
+    assert w.windowTitle().startswith(strings.MIGAKU_NAME)
+    w.choose.click()
+    assert wait_until(lambda: _card(w) is not None)
+    _card(w).yes.click()
+    assert wait_until(lambda: w.status.text() == strings.KNOWN_ADDED, timeout=120), w.status.text()
+    with open(os.path.join(get_user_files_path("ja"), "KnownWord.json"), encoding="utf-8") as f:
+        words = json.load(f)["words"]
+    assert [x["dictForm"] for x in words] == ["冒険", "旅", "えっと", "食べる", "飲む", "学校", "先生"]
+    assert os.listdir(os.path.join(get_user_files_path("ja"), ".trash"))   # the dated backup
 
 
 def test_a_replace_with_no_dismissed_words_says_no_ignored_line(main, runs):
@@ -443,6 +585,7 @@ def test_find_it_pressed_three_times_looks_once_asks_once_and_replaces_once(main
     QApplication.processEvents()
     assert len(looks) == 1 and picked == []
     assert len([c for c in w.findChildren(confirm.Confirm) if c.answer is None]) == 1
+    _card(w).check.setChecked(True)                           # replace (the tick), as the press asked before MIGAKU-LIST
     _card(w).yes.click()
     assert len(runs.calls) == 1 and runs.calls[0].argv[:2] == ["migaku_converter.py", str(tmp_path / "MigakuDb.db")]
     w.find_it(str(tmp_path))                                  # a press while the replace runs: nothing (and disabled)

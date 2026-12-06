@@ -115,14 +115,28 @@ def test_yes_on_a_plain_start_runs_it(qapp, monkeypatch):
     assert wait_until(lambda: g.ended, 5) and fake.calls == [True]
 
 
-def test_another_program_is_waited_for_said_and_not_now_opens_the_window_as_it_was(qapp, monkeypatch):
-    fake = FakeMove(wait=[{"kind": "connect", "pid": 4242}])
+@pytest.mark.parametrize("holders, action, heading, line", [
+    # another program is the learner's to close: named, as before
+    ([{"kind": "cli", "pid": 4242}], "start-over", "Waiting for Surasura's command line to close…",
+     "Surasura goes on by itself once it has closed."),
+    # START-OVER: Connect alone is being stopped (the press was the learner's yes), Start over's and Put back's words
+    ([{"kind": "connect", "pid": 4242}], "start-over", "Stopping card making first…",
+     "Start over goes on by itself once it has stopped."),
+    ([{"kind": "connect", "pid": 4242}], "put-back", "Stopping card making first…",
+     "Put back goes on by itself once it has stopped."),
+    # Connect and a window in another sign-in: the one he has to close is named first
+    ([{"kind": "connect", "pid": 4242}, {"kind": "window", "pid": 4343}], "start-over",
+     "Waiting for Surasura's window (in another sign-in?) to close…", "Surasura goes on by itself once it has closed."),
+])
+def test_another_program_is_waited_for_said_and_not_now_opens_the_window_as_it_was(qapp, monkeypatch, holders, action,
+                                                                                   heading, line):
+    fake = FakeMove(wait=holders)
     monkeypatch.setattr(first_run, "run", fake)
     _ready(monkeypatch)
-    g = start_gate.Gate(qapp, _st(), move=True)
+    g = start_gate.Gate(qapp, _st(action=action), move=True)
     g.start()
     assert wait_until(lambda: g.screen == "move-waiting", 5)
-    assert g.heading.text() == start_gate.MOVE_WAITING.format(who="Connect") and g.bar.isVisible()
+    assert (g.heading.text(), g.line.text()) == (heading, line) and g.bar.isVisible()
     assert _shown(g) == {start_gate.MOVE_NOT_NOW}
     g.fresh_button.click()                                            # *Not now*: the wait ends, nothing moved
     assert wait_until(lambda: g.ended, 5) and g.result is True
@@ -258,6 +272,52 @@ def test_gate_on_the_restarts_own_start_moves_the_profile_aside_and_a_plain_star
     assert profile_reset.pending() is None
     backups = profile_reset.backups()
     assert backups and backups[0]["kind"] == profile_reset.STARTED_OVER
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_gate_stops_a_connect_waiting_beside_it_says_so_and_starts_over(qapp, monkeypatch, tmp_path, qt_timer, lang):
+    # START-OVER, the 3.0.23 cut's 323f as a learner meets it: Connect started by itself (a ⇄ with Anki closed) waits
+    # in its looks because a window is open — the restarted window, this gate. The gate says *Stopping card making
+    # first…*, Connect ends at its next look, and Start over runs: never the 30 s wait, the refusal and a *Try again*
+    # that can't succeed. The real gate, the real move, the real Connect loop in a child process.
+    from tests.test_profile_reset import _profile
+    from tests.test_start_over_connect import STOPPED, _answer, _connect, _kill
+    _profile()
+    settings = path_utils.get_settings_path()
+    profile_reset.request(profile_reset.START_OVER)
+    locks.hold_running("window")                                  # the restarted window's own mark
+    headings = []
+    real_screen = start_gate.Gate._move_screen
+
+    def screen(self, name, message):
+        real_screen(self, name, message)
+        headings.append((name, self.heading.text(), self.line.text()))
+    monkeypatch.setattr(start_gate.Gate, "_move_screen", screen)
+    gates = []
+    real_init = start_gate.Gate.__init__
+
+    def init(self, *a, **kw):
+        real_init(self, *a, **kw)
+        gates.append(self)
+    monkeypatch.setattr(start_gate.Gate, "__init__", init)
+
+    def quit_a_refusal():                                          # a refusal is pressed Quit: a red, never a hang
+        if gates and gates[-1].screen == "move-didnt":
+            gates[-1].quit_button.click()
+    timer = qt_timer()
+    timer.timeout.connect(quit_a_refusal)
+    timer.start(50)
+    connect = _connect(tmp_path, lang)
+    try:
+        assert start_gate.gate(qapp, move=True) is True
+        got = _answer(connect, within=30)
+    finally:
+        timer.stop()
+        _kill(connect)
+    assert ("move-waiting", start_gate.MOVE_STOPPING, start_gate.MOVE_STOPPING_LINE["start-over"]) in headings
+    assert not [h for h in headings if h[0] == "move-didnt"], "never refused"
+    assert not os.path.exists(settings) and profile_reset.pending() is None
+    assert got["summary"].get("stopped") == STOPPED
 
 
 # --- R2: the window's start order --------------------------------------------------------------------------------- #

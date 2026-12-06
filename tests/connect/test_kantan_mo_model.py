@@ -291,7 +291,7 @@ def test_nothing_to_tell_waits_as_before(monkeypatch):
     steps = _steps(monkeypatch, "ja", [1, 2, 3], made, LIST_JA, items={}, study_order="priority")
     assert isinstance(runner._full(steps, "ja", job={"item_id": 99}), runner.Wait)
     steps = _steps(monkeypatch, "ja", [1, 2, 3], made, [], ahead=[5], study_order="content")
-    steps._listed_keys = lambda _lang: {}
+    steps._listed_keys = lambda _lang, _loaded=None: {}
     assert isinstance(runner._full(steps, "ja", job={"item_id": 5}), runner.Wait)
 
 

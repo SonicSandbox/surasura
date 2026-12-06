@@ -266,7 +266,23 @@ ENSURE_AUDIO_EXAMPLE = False
 #     from the reference data build, which also brings 歩きつかれる as 歩き疲れる's spelling); the set phrases whose verb
 #     that reads after を keyed so (手を休める: app/phrase_data.py); kanji 一 + 杯 is one word 一杯, as kana いっぱい is
 #     (§ Kanji 一杯: お腹一杯, 一杯飲む). SCHEMA_VERSION 35. 3.0.23.
-ENGINE_REVISION = 58
+# 59: real sentences in a transcript whose captions carry no punctuation (§ a transcript's sentences, SENTENCES-1):
+#     a stretch past 100 characters with no 。！？ is cut — Japanese auto captions by grammar and the caption joins,
+#     any other kind at each caption join (a comma or an arrow runs on); before, such a video read as one sentence
+#     (no examples, no i+1). And two speakers in one cue — every line opening with a dash — are two sentences
+#     (close_caption; the cue reader closes them the same way). SCHEMA_VERSION 36. 3.0.25.
+# 60: *Known sentences* (COMPREHENSION-1): each file's sentences holding a counted word, those with no word left to
+#     learn and those one word away — the report's Known Sentences (%) column, the plan line's "ks" and the counts
+#     table's three arrays (COUNTS_FORMAT 3). The list and its words are unchanged; SCHEMA_VERSION unchanged (36). 3.0.25.
+# 61: Chinese names (NAMES-ZH-1): a run of 2+ single characters right before 先生 / 小姐 / 女士 / 太太 / 夫人 is one
+#     name (chinese_cut's `_address_names`: 阿兹克先生); a show's own names and terms the library keeps using
+#     together are one word (app/names.py § Chinese, behind logic.names_zh_terms); Ignore names reads Chinese.
+#     SCHEMA_VERSION 37. (59: SENTENCES-1, 60: COMPREHENSION-1.)
+# 62: the Chinese cut (ZH-CUT-1): right after a number or 这 / 那 / 哪 / 几 / 每 / 某, a measure word jieba glued to
+#     its noun is cut off (三本书 is 三 + 本 + 书: chinese_cut's `_guessed_names`, app/cedict_data.py's measure_nouns());
+#     十分 / 非常 / 比较 … + an adjective is read as its two words, and a hand-checked list of literal verb + object
+#     phrases as theirs (喝咖啡 is 喝 + 咖啡) — new rows of app/cedict_data.py's SPLITS. SCHEMA_VERSION 38.
+ENGINE_REVISION = 62
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -2885,7 +2901,7 @@ def _cedict_table(name):
     return table
 
 
-def chinese_cut(text):
+def chinese_cut(text, cued=None):
     """The pieces of `text` — read already (tagger_text) and in Simplified, the only script jieba's dictionary
     holds — in order: together they spell the text.
 
@@ -2893,14 +2909,16 @@ def chinese_cut(text):
     so they are off — but a name it guesses is kept (_guessed_names). jieba's dictionary holds phrases no dictionary
     lists as words (吃了饭, 一碗, 电影吧, 很多): an entry CC-CEDICT doesn't list whose words hold grammar is read as
     those words, and a count CC-CEDICT lists is read as its number and its measure word (一个 is 一 + 个) — the table
-    scripts/build_cedict_data.py builds (app/cedict_data.py). Pieces that say one word doubled are one piece
-    (_join_doubled); chinese_base reads its word."""
+    scripts/build_cedict_data.py builds (app/cedict_data.py); right after a number or 这 / 那 / 哪 / 几 / 每 / 某, a
+    measure word glued to its noun is cut off (三本书 is 三 + 本 + 书, `_guessed_names`). Pieces that say one word
+    doubled are one piece (_join_doubled); chinese_base reads its word. `cued`, a set: receives the place of each name
+    the address cue joined (`_address_names`)."""
     import jieba   # lazy (cached after first use): only a Chinese run loads jieba
     pieces = list(jieba.cut(text, cut_all=False, HMM=False))
     splits = _cedict_table("splits")
     if not splits:
         return pieces
-    return _join_doubled(_guessed_names(pieces, splits), text)
+    return _address_names(_join_doubled(_guessed_names(pieces, splits), text), cued)
 
 
 _CHINESE_CHAR = {}      # one character -> whether it is Chinese (_ZH_TARGET_RE, asked once per character)
@@ -2912,7 +2930,8 @@ def _guessed_names(pieces, splits):
     guessed at, by jieba's own model (finalseg), as its cut with the guesses on would; a guess stays whole when it is
     2-3 characters led by a character CC-CEDICT gives a surname, no word of jieba's dictionary, with no character
     jieba's tags file as grammar and, at 3, no verb last — 李明, 王芳; else its first two characters are tried (龙仁用 is
-    龙仁 + 用), and any other guess stays in characters (我要 is 我 + 要)."""
+    龙仁 + 用), and any other guess stays in characters (我要 is 我 + 要). A measure word jieba glued to a noun
+    (measure_nouns: 本书, 段时间) is cut off right after a number or a demonstrative (`_counts`)."""
     import jieba
     from jieba import finalseg
     freq, family = jieba.dt.FREQ, _cedict_table("surnames")
@@ -2937,6 +2956,7 @@ def _guessed_names(pieces, splits):
 
     out, run = [], []
     chinese = _CHINESE_CHAR
+    nouns = _cedict_table("measure_nouns")
     for piece in pieces:
         if len(piece) == 1:
             single = chinese.get(piece)
@@ -2950,7 +2970,10 @@ def _guessed_names(pieces, splits):
             run = []
         cuts = splits.get(piece)
         if cuts is None:
-            out.append(piece)
+            if piece in nouns and out and _counts(out[-1]):
+                out.extend((piece[0], piece[1:]))     # 三 + 本书 is 三 + 本 + 书 (ZH-CUT-1); 本书 alone stays 'this book'
+            else:
+                out.append(piece)
             continue
         pos = 0
         for n in cuts:
@@ -2959,6 +2982,104 @@ def _guessed_names(pieces, splits):
     if run:
         guessed(run)
     return out
+
+
+# What a measure word counts after (ZH-CUT-1, Sonic 2026-12-04): a number, or one of these demonstratives.
+_COUNTERS_AFTER = frozenset("这那哪几每某")
+
+
+def _counts(piece):
+    """Does a measure word right after `piece` count something — `piece` a number (numerals or digits) or 这 / 那 /
+    哪 / 几 / 每 / 某? A word made of numerals that counts nothing is none (万一本书 is 万一 'just in case' + 本书 'this
+    book': NOT_COUNTS, as `chinese_word` reads it)."""
+    if not piece:
+        return False
+    if piece in _COUNTERS_AFTER or piece.isdecimal():
+        return True
+    return not piece.strip(_ZH_NUMERALS) and piece not in _cedict_table("not_counts")
+
+
+def _zh_counted(before, piece):
+    """Is `piece` a measure word counting after `before` (十九 + 个, 一 + 碗, 这 + 本)? Such a one never stands in a
+    show's name or term (NAMES-ZH-1 15a, Sonic 2026-12-05: 十九个钱 and 一碗酒 made 个钱 and 碗酒 names), as a
+    Japanese name never starts right after a number (NAMES-KANJI)."""
+    return piece in _cedict_table("measure_chars") and _counts(before)
+
+
+# The address terms a name stands right before (NAMES-ZH-1, Sonic 2026-12-04): 阿兹克先生, 正义小姐.
+_ADDRESS = frozenset(("先生", "小姐", "女士", "太太", "夫人"))
+# What a name never holds (the name before one starts after the last of them): jieba's pronoun, preposition,
+# conjunction, particle, modal and interjection characters (its tags r p c u y e) and the copula 是 — never a verb's or
+# an adverb's: 凡, 莫 and 倒 start names (凡森特, 莫雷蒂, 倒吊人), and trimming those cut 3 of the 4 names the cue was
+# measured on. A verb right before a name stays in it (让凡森特: a known wrong).
+_ADDRESS_TRIM = ("r", "p", "c", "u", "y", "e")
+
+
+def _zh_grammar_char(char):
+    """Is one character grammar beside a name — tagged by jieba as `_ADDRESS_TRIM` says? Not 兹: its tag rg is a
+    classical pronoun morpheme that modern text writes in names (阿兹克), never as a pronoun standing beside one."""
+    tag = str(_zh_tags().get(char) or "")
+    return tag.startswith(_ADDRESS_TRIM) and tag != "rg"
+
+
+def _address_names(pieces, cued=None):
+    """`pieces` with each name the cut broke into single characters, right before an address term, one piece: the run of
+    2+ Chinese characters cut one by one (no number) that ends at 先生 / 小姐 / 女士 / 太太 / 夫人, from after its last
+    grammar character (`_zh_grammar_char`) or 是 (谢谢 + 阿 / 兹 / 克 + 先生 is 阿兹克; 是 + 凡 / 森 / 特 + 先生 is
+    是 + 凡森特; 见 / 过 / 凯 / 茜 + 太太 is 见 / 过 / 凯茜). A
+    whole word there stays the word (正义小姐: per-use names are not built), and so does a run of one (王 + 先生). Only a
+    cut holding an address term is looked at (one isdisjoint, in C); jieba's tag table is read on the first such run.
+    `cued`, a set: receives each joined name's place among the pieces returned (the token store records it for the
+    library's names table: app/names.py § Chinese)."""
+    if _ADDRESS.isdisjoint(pieces):
+        return pieces
+    out = []
+    for piece in pieces:
+        if piece in _ADDRESS:
+            j = len(out)
+            while j and len(out[j - 1]) == 1 and chinese_word(out[j - 1]):
+                j -= 1
+            if len(out) - j >= 2:
+                for k in range(len(out) - 1, j - 1, -1):     # the name starts after the run's last grammar
+                    if out[k] == "是" or _zh_grammar_char(out[k]):     # character: 见过凯茜 is 见 / 过 / 凯茜
+                        j = k + 1
+                        break
+                if len(out) - j >= 2:
+                    out[j:] = ["".join(out[j:])]
+                    if cued is not None:
+                        cued.add(j)
+        out.append(piece)
+    return out
+
+
+_ZH_RUN = {}        # one piece of one character -> whether it may stand in a Chinese run (_zh_run_piece)
+
+
+def _zh_run_piece(piece):
+    """May a piece of the cut stand in a run of single characters — part of a name or a show's term the cut broke
+    (app/names.py § Chinese)? One Chinese character, no number, no interjection, nothing `_ADDRESS_TRIM` takes off a
+    name (a pronoun, a preposition, a conjunction, a particle, 是). Decided once per character."""
+    if len(piece) != 1:
+        return False
+    found = _ZH_RUN.get(piece)
+    if found is None:
+        found = _ZH_RUN[piece] = bool(
+            chinese_word(piece) and piece != "是" and piece not in _cedict_table("interjections")
+            and not _zh_grammar_char(piece))
+    return found
+
+
+def _zh_library_join(pieces, words):
+    """`pieces` with the Chinese library's names and terms joined (app/names.py § Chinese: `join_zh`) while
+    logic.names_zh_terms is on and the last index left a table — live text only: the token store records the runs and
+    joins as it reads its cache."""
+    if not LOGIC.get("names_zh_terms", True):
+        return pieces
+    from app import names
+    tables = names.library_tables("zh")
+    if not tables or not tables.get("w"):
+        return pieces
+    return names.join_zh(pieces, words, tables["w"], names.zh_starts(tables))
 
 
 # Where a word can be said doubled in a text: a run of one character (哈哈哈), or two said twice (休息休息).
@@ -3094,17 +3215,26 @@ def chinese_verb(word):
     """Is `word` (in either script) a verb to jieba's own tag table — v, vn, vd, vi … (jieba.posseg's word_tag_tab,
     read once: about 0.3 s, only when a card asks)? A card's 了 / 过 / 着 comes off only after a verb
     (anki_match.one_word)."""
+    return str(_zh_tags().get(zh_script.to_simplified(word)) or "").startswith("v")
+
+
+def _zh_tags():
+    """jieba's own tag table (jieba.posseg's word_tag_tab: {word: tag}), read once — about 0.3 s — or {} when it can't
+    be read."""
     if not _ZH_TAGS:
         try:
             import jieba.posseg as posseg
             _ZH_TAGS.append(posseg.dt.word_tag_tab)
         except Exception:
             _ZH_TAGS.append({})
-    return str(_ZH_TAGS[0].get(zh_script.to_simplified(word)) or "").startswith("v")
+    return _ZH_TAGS[0]
 
 
 class ChineseTokenizer(Tokenizer):
-    def __init__(self, reinforce_segmentation=False, script="asis"):
+    def __init__(self, reinforce_segmentation=False, script="asis", library=True):
+        # The library's names and terms (app/names.py § Chinese) — off only for the token store, which records their
+        # runs (`tokenize_sentences(names=…)`) and applies the table to its cached tokens as it reads them.
+        self.library = library
         # Which script every token and sentence comes out in (the `zh_script` setting): "asis" is
         # the text as written, "s" Simplified, "t" Traditional. See app/zh_script.py.
         self.script = script if script in ("s", "t") else "asis"
@@ -3120,8 +3250,13 @@ class ChineseTokenizer(Tokenizer):
             all_tokens.extend(tokens)
         return all_tokens
 
-    def tokenize_sentences(self, text):
-        """Yields (sentence_string, list_of_filtered_tokens)"""
+    def tokenize_sentences(self, text, names=None):
+        """Yields (sentence_string, list_of_filtered_tokens).
+
+        `names`, an app.names.Record, receives every run of single characters the library's table could join (its
+        sentence as yielded and the counted tokens it covers), each name the address cue joined ("c": 阿兹克先生 teaches
+        the table 阿兹克) and each of their characters' uses — how the token store keeps them for later (app/names.py
+        § Chinese)."""
         # The text is cut by chinese_cut, the one Chinese cut every caller reads
         # We need to manually handle sentence splitting because jieba just streams tokens
         
@@ -3154,8 +3289,25 @@ class ChineseTokenizer(Tokenizer):
                 yield w, words[pos:end], (shown[pos:end] if at is None else shown[at[pos]:at[end]])
                 pos = end
 
-        pieces = chinese_cut(cut)
+        cued = set() if names is not None else None     # the places of the names the address cue joined
+        pieces = chinese_cut(cut, cued)
+        if self.library and names is None:
+            pieces = _zh_library_join(pieces, words)
         sounds = set(chinese_sounds(pieces))    # sounds standing on their own: no word (§ Sounds are no words)
+        yielded = 0                             # sentences yielded so far: the one being built (a run's place)
+        run = []                                # the run of single characters being read: [(word, surface), ...]
+        run_at = 0                              # where it starts among its sentence's counted tokens
+
+        if names is not None:
+            from app.names import Candidate
+
+        def close_run():
+            if len(run) >= 2:
+                spelling = "".join(w for w, _s in run)
+                # Placed by its counted tokens: a sentence's runs are chosen and joined in that order.
+                names.span(yielded, Candidate(run_at, run_at + len(run), "w", spelling, "c" * len(run)), run_at,
+                           run_at + len(run), [s for _w, s in run])
+            run.clear()
         seg_list = _aligned(pieces)
         
         current_sentence_tokens = []
@@ -3176,6 +3328,7 @@ class ChineseTokenizer(Tokenizer):
                 # Punctuation-only debris is never a usable example sentence.
                 if s_text and has_target_language(s_text, 'zh'):
                     yield s_text, current_sentence_tokens
+                    yielded += 1
                 current_sentence_tokens = []
                 current_sentence_surface = []
                 ended = False
@@ -3202,7 +3355,23 @@ class ChineseTokenizer(Tokenizer):
             # For Chinese, (Word, "") is fine. Distinct words are distinct characters.
             
             current_sentence_surface.append(surface)
-            
+            if names is not None:
+                if k in cued and not is_skippable:
+                    # A name the cue joined is the run the cut broke (阿 / 兹 / 克 + 先生): counted as one, so a name
+                    # the library only meets before 先生 joins without it too (阿兹克喝了魔药). One append a join.
+                    if run:
+                        close_run()
+                    names.c[word] += 1
+                    for char in word:
+                        names.q[char] += 1
+                elif not is_skippable and _zh_run_piece(piece) and not (k and _zh_counted(pieces[k - 1], piece)):
+                    if not run:
+                        run_at = len(current_sentence_tokens)
+                    run.append((word, surface))
+                    names.q[word] += 1
+                elif run:
+                    close_run()
+
             if not is_skippable:
                 # Jieba has no lemma/orth distinction — the word as read IS the dictionary form — so the
                 # orth slot simply repeats it, keeping the tuple shape identical across languages.
@@ -3210,6 +3379,8 @@ class ChineseTokenizer(Tokenizer):
             
             ended = ended or is_boundary
 
+        if run:
+            close_run()
         # Flush
         if current_sentence_surface:
             s_text = "".join(current_sentence_surface).strip()
@@ -3899,6 +4070,44 @@ def close_cue(block_text):
     return block_text
 
 
+# Two speakers in one cue (SENTENCES-1, ENGINE 59; Sonic 2026-12-04): a streaming subtitle writes two people's lines
+# in one cue, each line opening with a dialogue dash (-, ‐, －; never ― or —, the marks a line runs on with) — 2.1 % of
+# one show's cues, none in the library's others. Read as one cue, the two lines were one sentence. When EVERY line of a
+# cue (an .srt cue, an .ass event's \N lines) opens with a dash, each line is closed as a cue of its own: a new speaker
+# starts a new sentence (one opening with a dash alone, or after a line without one, is read as before). The cue
+# reader (app/cues.py) keeps the cue whole — Anki Miner's line — and closes its text the same way.
+_SPEAKER_DASHES = '-‐－'
+
+
+def speaker_lines(lines):
+    """Whether a cue's raw `lines` (its markup still on) are two speakers' or more: two or more lines, each opening
+    with a dialogue dash (§ above)."""
+    if len(lines) < 2 or not any(dash in line for line in lines for dash in _SPEAKER_DASHES):
+        return False                                # most cues: no dash anywhere, no markup to take off
+    opened = [_SUBRIP_TAG_RE.sub('', _ASS_BLOCK_RE.sub('', line)).lstrip() for line in lines]
+    opened = [line for line in opened if line]
+    return len(opened) >= 2 and all(line[0] in _SPEAKER_DASHES for line in opened)
+
+
+def close_caption(members, language='ja'):
+    """One caption's text, closed for concatenation with the next: `members`, its cues in order — (text, lines) each:
+    the cue's text as speech, and its speakers' lines (cleaned) when they are two speakers' (speaker_lines), else
+    None. Without speakers: the texts joined as one cue's lines (_join_lines), then close_cue. With: each speaker's
+    line closed as a cue of its own (close_cue), one that runs on (a comma, an arrow) ended by a line break — the
+    caption's last line runs on into the next caption as a cue does."""
+    if not any(lines for _text, lines in members):
+        return close_cue(_join_lines([text for text, _lines in members], language))
+    said = [line for text, lines in members for line in (lines or (text,))]
+    out = []
+    for line in said[:-1]:
+        closed = close_cue(line)
+        if closed and line.rstrip()[-1:] in _CUE_COMMAS + _CUE_CONTINUATIONS:
+            closed += '\n'
+        out.append(closed)
+    out.append(close_cue(said[-1]))
+    return ''.join(out)
+
+
 # A caption's lines are read as CSS Text 3 reads a line break in running text (its segment break rules): nothing
 # between two East Asian wide characters (width F, W or H, and not Hangul) — 我觉得 / 他不会来 is 我觉得他不会来, not
 # 我觉得 他不会来 — and a space elsewhere (我买了 / T恤). Japanese keeps the space: the tagger reads it as the word
@@ -3941,23 +4150,24 @@ def _captions(events, language='ja', marks=None):
     speaker label).
 
     An event may carry a fourth field, whether its style is a song style (parse_ass): `marks`, a list, then receives
-    one per caption yielded — True when every event of that caption is in a song style."""
-    screen, shown = {}, None                        # colour -> the texts in it, of the events on screen together
+    one per caption yielded — True when every event of that caption is in a song style. And a fifth, its speakers'
+    lines when they are two speakers' (speaker_lines), else None: the caption is closed by close_caption."""
+    screen, shown = {}, None                        # colour -> (text, speakers' lines) of the events on screen together
     sung = {}                                       # colour -> whether every event in it is in a song style
-    for timing, colour, text, *song in events:
+    for timing, colour, text, *more in events:
         if screen and timing != shown:
-            for key, texts in screen.items():
+            for key, members in screen.items():
                 if marks is not None:
                     marks.append(sung[key])
-                yield close_cue(_join_lines(texts, language))
+                yield close_caption(members, language)
             screen, sung = {}, {}
-        screen.setdefault(colour, []).append(text)
-        sung[colour] = sung.get(colour, True) and bool(song and song[0])
+        screen.setdefault(colour, []).append((text, more[1] if len(more) > 1 else None))
+        sung[colour] = sung.get(colour, True) and bool(more and more[0])
         shown = timing
-    for key, texts in screen.items():
+    for key, members in screen.items():
         if marks is not None:
             marks.append(sung[key])
-        yield close_cue(_join_lines(texts, language))
+        yield close_caption(members, language)
 
 
 # A line shown again is one line (ENGINE_REVISION 40, SPEC card-lines rule 5): streaming subtitles show a line through
@@ -4127,11 +4337,18 @@ def ass_dialogue_text(text, language='ja'):
     """One ASS / SSA Dialogue event's Text as speech, or '' — read like an .srt cue: its lines (split at the
     \\N / \\n line breaks) each kept only when they hold the language's script and cleaned, then joined
     as extract_text joins a cue's lines (_join_lines). A sung event (karaoke timing) is no speech."""
+    return _join_lines(ass_dialogue_lines(text, language)[0], language)
+
+
+def ass_dialogue_lines(text, language='ja'):
+    """(lines, speakers): one ASS / SSA Dialogue event's lines as speech — ass_dialogue_text's before they are joined
+    (none for a sung event) — and those lines again when they are two speakers' (speaker_lines), else None."""
     if _ASS_KARAOKE_RE.search(text):
-        return ""
+        return [], None
     lines = _ASS_BREAK_RE.split(_ass_event_text(text))
     kept = [clean_subtitle_text(line, language) for line in lines if has_target_language(line, language)]
-    return _join_lines([line for line in kept if line], language)
+    kept = [line for line in kept if line]
+    return kept, (kept if len(kept) >= 2 and speaker_lines(lines) else None)
 
 
 # The colour a Japanese TV caption tells its speaker by (_captions): an ASS event's text is drawn in its style's
@@ -4211,14 +4428,15 @@ def parse_ass(file_path, language='ja', facts=None):
                 # Split by comma but only up to text_index
                 comma_parts = line.split(',', text_index)
                 if len(comma_parts) > text_index:
-                    cleaned = ass_dialogue_text(comma_parts[text_index], language)
+                    kept, speakers = ass_dialogue_lines(comma_parts[text_index], language)
+                    cleaned = _join_lines(kept, language)
                     if cleaned:
                         colour = _ass_colour(comma_parts[text_index], colours.get(comma_parts[style_index].strip(), ''),
                                              colours)
                         song = song_lines.song_style(comma_parts[style_index].strip())
                         sung = sung or song
                         events.append(((comma_parts[start_index].strip(), comma_parts[end_index].strip()),
-                                       colour, cleaned, song))
+                                       colour, cleaned, song, speakers))
         elif line.startswith('Format:'):          # [V4+ Styles] / [V4 Styles]
             fields = [f.strip() for f in line[7:].split(',')]
             if 'PrimaryColour' in fields:
@@ -4231,7 +4449,7 @@ def parse_ass(file_path, language='ja', facts=None):
     # A line shown again — drawn twice, or written again through another line — is read once (shown_again)
     again = shown_again([(start, end, text) if start is not None and end is not None else None
                          for start, end, text in ((ass_ms(timing[0]), ass_ms(timing[1]), text)
-                                                  for timing, _colour, text, _song in events)])
+                                                  for timing, _colour, text, *_more in events)])
     events = [event for event, first in zip(events, again) if first is None]
     if not sung or facts is None:
         return " ".join(caption for caption in _captions(events, language) if caption)
@@ -4356,6 +4574,108 @@ def caption_kind(text):
         return None
     kind = _CAPTION_KIND_RE.search(text.split("\n", 3)[2].strip())
     return kind.group(1) if kind else None
+
+
+# --- a transcript's sentences where its captions carry no punctuation (SENTENCES-1, ENGINE 59 / SCHEMA 36) --------- #
+# The downloader joins a YouTube video's captions with spaces (one line), and a space ends no sentence: a video whose
+# captions have no 。！？ — Japanese auto captions uploaded before 2025 (YouTube punctuates the ones since), Chinese
+# creators' own captions (YouTube offers no Chinese auto captions) — read as ONE sentence of thousands of words: no
+# example sentence (over 150 characters), no i+1. So, in a downloaded transcript (its header names its captions'
+# kind), a stretch of a line with no terminator (。｡！？!?) longer than TRANSCRIPT_GATE characters, spaces
+# aside, is cut where its sentences end — each end a line break, which every reader takes as one (the sentence stays
+# a verbatim piece of the file; a space at the end becomes the break). Measured on public captions cut by hand
+# (SENTENCES-YT; Sonic's ruling 2026-12-04):
+#   Japanese auto captions ("native auto") — by grammar: after a polite ます / です in either form the tagger gives (it
+#     reads ます before a noun as attributive: 思っています｜自然な日本語), a sentence-final particle, or a final form
+#     (終止形) of a verb, adjective or auxiliary — when the next word may open a sentence (no particle, auxiliary,
+#     suffix or mark; です / だ + から, が, けど … may: ですから opens one); at a caption join (a space) also after an
+#     attributive form (連体形), and before an interjection (はい, うん, ええ, あ …). And after the polite volitional
+#     ましょう and after ください (下さる's imperative): 座りましょう｜ここから…, 見てください｜それでは… (Sonic, 2026-12-04:
+#     measured as a variant first — 3 more right ends, none wrong, on the hand-cut sentences; not every volitional
+#     or imperative: 行こう, 来い stay as they were).
+#   any other kind (manual, auto-translated) and Chinese — at every caption join, as a subtitle's cue is closed
+#     (close_cue): a caption ending in a comma or an arrow runs on.
+# Below the gate a stretch is read as before: a punctuated transcript keeps its sentences.
+TRANSCRIPT_GATE = 100
+_TERMINATOR_RE = re.compile("[%s]" % re.escape("。｡！？!?"))
+_NO_OPENER = frozenset(("助詞", "助動詞", "接尾辞", "補助記号"))
+_FINAL_POS = frozenset(("助動詞", "動詞", "形容詞"))
+_CONJ_OPENERS = frozenset(("から", "が", "けど", "けれど", "けれども", "し", "ので", "のに"))
+_INTERJECTIONS = frozenset(("はい", "うん", "ええ", "いや", "あ", "え", "ああ", "おお", "うわ", "わ", "へえ", "あれ", "さあ",
+                            "ほら", "まあ", "ま"))
+_TRANSCRIPT_TAGGER = []         # the Tagger the grammar ends read with, made at the first auto-captioned stretch
+
+
+def transcript_sentences(text, kind, language='ja'):
+    """`text`, a downloaded transcript's body (its header gone: strip_text_conventions), with a line break where a
+    sentence ends inside each stretch the gate opens (§ above). `kind`: the captions' kind its header names
+    (caption_kind) — None: not a transcript, the text as given."""
+    if not kind or not text:
+        return text
+    grammar = language == 'ja' and kind == 'native auto'
+    out = []
+    for line in text.split('\n'):
+        if len(line) <= TRANSCRIPT_GATE:            # no stretch of it can pass the gate
+            out.append(line)
+            continue
+        pieces, start = [], 0
+        for stretch_end in [m.end() for m in _TERMINATOR_RE.finditer(line)] + [len(line)]:
+            stretch = line[start:stretch_end]
+            if len(stretch) - stretch.count(' ') > TRANSCRIPT_GATE:
+                stretch = _cut_stretch(stretch, _grammar_ends(stretch) if grammar else _caption_ends(stretch))
+            pieces.append(stretch)
+            start = stretch_end
+        out.append(''.join(pieces))
+    return '\n'.join(out)
+
+
+def _cut_stretch(stretch, ends):
+    """`stretch` with a line break at each of `ends` (offsets): a space there becomes the break."""
+    pieces, last = [], 0
+    for end in sorted(ends):
+        if end <= last or end >= len(stretch):
+            continue
+        pieces.append(stretch[last:end].rstrip(' '))
+        last = end + 1 if stretch[end] == ' ' else end
+    pieces.append(stretch[last:])
+    return '\n'.join(pieces)
+
+
+def _caption_ends(stretch):
+    """Where each caption join (a space) closes the sentence: the space's offset, unless what it follows runs on."""
+    return [i for i, ch in enumerate(stretch)
+            if ch == ' ' and i and stretch[i - 1] not in _CUE_COMMAS and stretch[i - 1] not in _CUE_CONTINUATIONS
+            and not stretch[i - 1].isspace()]
+
+
+def _grammar_ends(stretch):
+    """Where a Japanese sentence ends by its grammar (§ above): the offset after each such word."""
+    if not _TRANSCRIPT_TAGGER:
+        _TRANSCRIPT_TAGGER.append(Tagger())
+    nodes, pos = [], 0
+    for node in _TRANSCRIPT_TAGGER[0](stretch):
+        at = stretch.find(node.surface, pos)
+        if at < 0:
+            continue
+        pos = at + len(node.surface)
+        nodes.append((at, pos, node.feature))
+    ends = []
+    for k in range(len(nodes) - 1):
+        _a, b, f = nodes[k]
+        f2 = nodes[k + 1][2]
+        if f2.pos1 in _NO_OPENER and not (f2.lemma in ("です", "だ") and k + 2 < len(nodes)
+                                           and nodes[k + 2][2].lemma in _CONJ_OPENERS):
+            continue
+        form = f.cForm or ""
+        if (f.pos1 == "助動詞" and f.lemma in ("ます", "です") and form.startswith(("終止形", "連体形"))
+                or f.pos1 == "助動詞" and f.lemma == "ます" and form.startswith("意志推量形")    # ましょう
+                or f.lemma == "下さる" and form.startswith("命令形")                            # ください
+                or f.pos1 == "助詞" and f.pos2 == "終助詞"
+                or f.pos1 in _FINAL_POS and form.startswith("終止形")
+                or nodes[k + 1][0] > b and (f.pos1 in _FINAL_POS and form.startswith("連体形")
+                                            or f2.pos1 == "感動詞" or f2.lemma in _INTERJECTIONS)):
+            ends.append(b)
+    return ends
 
 
 # --- a file's own length (HOURS-REAL): what the level's "about every N hours" adds up ------------------------------ #
@@ -4563,9 +4883,13 @@ def extract_text(file_path, language='ja', facts=None):
                         filtered_lines.append(cleaned)
 
                 if filtered_lines:
-                    said.append((sub.start.ordinal, sub.end.ordinal, _join_lines(filtered_lines, language)))
+                    # two speakers' lines (each opening with a dash) are closed one by one (close_caption)
+                    speakers = filtered_lines if len(filtered_lines) >= 2 and speaker_lines(lines) else None
+                    said.append((sub.start.ordinal, sub.end.ordinal, _join_lines(filtered_lines, language),
+                                 speakers))
             # A line shown again (the same text, touching times) is read once (shown_again)
-            parts = [close_cue(line[2]) for line, first in zip(said, shown_again(said)) if first is None]
+            parts = [close_caption([(line[2], line[3])], language)
+                     for line, first in zip(said, shown_again([line[:3] for line in said])) if first is None]
             text = "".join(part for part in parts if part)
         except Exception as e:
             print(f"Error reading SRT {file_path}: {e}")
@@ -4576,10 +4900,12 @@ def extract_text(file_path, language='ja', facts=None):
         text = raw = read_text(file_path, language)
 
     if ext not in SUBTITLE_EXTENSIONS:
+        kind = caption_kind(text)
         if facts is not None:
-            facts["captions"] = caption_kind(text)
+            facts["captions"] = kind
             facts["spoken"], facts["seconds"] = _transcript_length(file_path, text)
-        text = strip_text_conventions(text, language, ext)
+        # a transcript's stretches with no punctuation cut into their sentences (transcript_sentences)
+        text = transcript_sentences(strip_text_conventions(text, language, ext), kind, language)
     elif facts is not None:
         facts["spoken"] = True
         if ext == '.srt':
@@ -4962,6 +5288,10 @@ def plan_lines(run):
         # moved to Finished) from one set aside, brought back or edited.
         "reference": list(run["signature_parts"].get("reference") or ()),
     }
+    if run.get("word_list"):
+        # *Your word list* chose the rows (WL-2), not the cut-off: the arrival gates hold the list's gate for the floor's.
+        # Only then, so a level's plan is the same bytes as before.
+        header["word_list"] = True
     yield _plan_json(header)
     signed = run["signature_parts"]["files"]
     if [entry[0] for entry in signed] != [f[0] for f in found_files]:
@@ -5033,9 +5363,10 @@ def plan_lines(run):
                 if found:
                     spellings.append(found)
         prog = _plan_progressive(run, f, file_path, index, met)
+        ks = list(run["ks"][f]) if run.get("ks") is not None else None
         if table is not None:
-            table.add(main, phrases, prog)
-        line = {"f": f, "main": main, "ph": phrases, "sp": spellings, "prog": prog}
+            table.add(main, phrases, prog, ks)
+        line = {"f": f, "main": main, "ph": phrases, "sp": spellings, "prog": prog, "ks": ks}
         if not in_table:
             line["fs"] = firsts
         yield _plan_json(line)
@@ -5266,6 +5597,7 @@ def _redraw_from_plan(language, data_dir, found_files, sig_parts, run_sig, libra
                         f.write(f"  Total Words: {stat['Total Words']}\n")
                         f.write(f"  Known Words: {stat['Known Count']}\n")
                         f.write(f"  Coverage: {stat['Coverage (%)']}%\n")
+                        f.write(f"  Known sentences: {stat.get('Known Sentences (%)', 0)}%\n")
                         f.write("\n")
             write_list(_write_text_stats, OUTPUT_STATS)
             text = json.dumps(file_stats, ensure_ascii=False)   # (the Generate's form: no indent, the C encoder)
@@ -5614,6 +5946,9 @@ def _build_analysis_parser():
     parser.add_argument("--static", action="store_true", help="Generate static HTML after analysis")
     parser.add_argument("--app-mode", action="store_true", help="Open the static report in a dedicated app window")
     parser.add_argument("--target-coverage", type=int, default=0, help="Target cumulative coverage percent (0-100)")
+    parser.add_argument("--word-list", action="store_true",
+                        help="List the words of this language's word list (User Files/<lang>/word_list_*) in place of "
+                             "the level's; without a list file, the level")
     parser.add_argument("--language", type=str, default="ja", help="Target language code (ja, zh)")
     parser.add_argument("--only-i-plus-one", action="store_true", help="Only include words with i+1 sentences")
     parser.add_argument("--ensure-audio-example", action="store_true", help="Give the last example slot to a sentence that has audio, when none of the chosen ones do")
@@ -5636,7 +5971,40 @@ def parse_analysis_args(argv=None):
     the EXACT args namespace the run-signature depends on, from the same argv it would pass to the
     analyzer subprocess — no risk of the two drifting."""
     args, _unknown = _build_analysis_parser().parse_known_args(argv)
+    if args.word_list:
+        args.target_coverage = 0        # one choice (WHITELIST § 3): the list, never a coverage target beside it
     return args
+
+
+def word_list_file(language, args):
+    """The word list a run with `args` selects by (`--word-list`, WHITELIST WL-2): `language`'s list file
+    (`word_list.path`), or None — no flag, or no list file (the run is then the level's, and signs as one)."""
+    if not getattr(args, "word_list", False):
+        return None
+    from app import word_list
+    return word_list.path(language)
+
+
+def _list_superset(pool, reached, language, store=None):
+    """The keys of `pool` (the words a Generate counts) that a word list reaching `reached` (`word_list.reach`) may
+    match: by their lemma, or — Japanese, through the token store — by a spelling the library meets them in (須藤 for
+    スドウ), a kana-only one in either script. A superset of what `word_list.match` gives over the run's names: the rows
+    are matched after the aggregation, within it. Without a store, or one that can't be read now: every key (correct,
+    only slower)."""
+    from app.word_list import _KANA_ONLY_RE, may_match
+    found = {key for key in pool if may_match(key[0], reached, language)}
+    if language == "ja":
+        if store is None:
+            return frozenset(pool)
+        from app.anki_match import _katakana
+        spellings = set(reached)
+        spellings.update([_katakana(name) for name in reached if _KANA_ONLY_RE.match(name)])    # (a hiragana name reached by a katakana spelling)
+        try:
+            found.update(store.keys_spelled(spellings).intersection(pool))
+        except Exception as e:
+            print(f"Warning: could not read the token store's spellings ({e}); keeping every word's examples.")
+            return frozenset(pool)
+    return frozenset(found)
 
 
 def _library_store():
@@ -6163,6 +6531,7 @@ def settings_signature(settings, language):
     look, P3.3: which band the plan was cut at)."""
     _NON_ANALYSIS_SETTINGS = {
         "theme", "open_app_mode",
+        "known_score",                  # COMPREHENSION-1: which score the window and the journey paint (both counted)
         "zen_limit",                    # Zen's size (retired with Zen, J-RETIRE): an older settings.json still holds it
         "words_per_day", "show_words_per_day",
         "open_count", "skipped_version", "failed_update_version",
@@ -6232,6 +6601,9 @@ def settings_signature(settings, language):
         # Rarity or coverage: a run reads neither key, only the --target-coverage the dashboard
         # passes in coverage mode — in the args below.
         "strategy", "target_coverage",
+        # A language's own choice and Coverage target (WHITELIST Q7): the same — run_args turns them into the args
+        # (`settings_manager.picks`, `coverage_target`).
+        "strategy_by_language", "target_coverage_by_language",
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",
@@ -6250,8 +6622,8 @@ def settings_signature(settings, language):
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).
     _JAPANESE_ONLY_LOGIC = {"paren_readings", "names_katakana", "names_recurring", "names_kanji",
-                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows",
-                            "ignore_names"}
+                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows"}
+    _CHINESE_ONLY_LOGIC = {"names_zh_terms"}       # (NAMES-ZH-1; ignore_names reads both languages since then)
     _sj = dict(settings)
     for _k in _NON_ANALYSIS_SETTINGS:
         _sj.pop(_k, None)
@@ -6272,6 +6644,8 @@ def settings_signature(settings, language):
             _logic.pop(_k, None)
     else:
         _sj.pop("zh_script", None)
+        for _k in _CHINESE_ONLY_LOGIC:
+            _logic.pop(_k, None)
     _sj["logic"] = _logic
     return json.dumps(_without_comments(_sj), sort_keys=True, ensure_ascii=False)
 
@@ -6290,6 +6664,9 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
         ignore_list_file = os.path.join(user_files_dir, "IgnoreList.txt")
         black_list_file = os.path.join(user_files_dir, "Blacklist.txt")
         graduated_list_file = os.path.join(user_files_dir, "GraduatedList.txt")
+        # *Your word list* (WL-2): signed only while it selects — beside the lists, and a flag in the args — so a
+        # level or coverage run signs exactly as before; an edit to the list is a new run.
+        selecting_list = word_list_file(language, args)
         # getattr: an args namespace built by hand (a test, an older caller) predates --zh-script,
         # and an AttributeError here would silently return None and disable the skip.
         script = zh_script.effective(language, getattr(args, "zh_script", "asis"))
@@ -6346,14 +6723,16 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
         _sig_parts = {
             "files": [[fp, _fsig(fp), _l, _w, _st] for (fp, _l, _w, _st) in found_files],
             "known": known_sig,
-            "lists": [_fsig(p) for p in (ignore_list_file, black_list_file, graduated_list_file)],
+            "lists": [_fsig(p) for p in (ignore_list_file, black_list_file, graduated_list_file)]
+                     + ([_fsig(selecting_list)] if selecting_list else []),
             "freq": sorted([_fsig(p) for p in available_freq_lists.values()]),
             "settings": _settings_for_sig,
             "args": [args.language, args.min_freq, args.target_coverage, args.only_i_plus_one,
                      args.ensure_audio_example,
                      # The one-character rule is Japanese only (skip_singles in main()).
                      args.include_single_chars and language != "zh", args.exclude_freq_one, args.reinforce,
-                     args.context_min, args.context_max, args.max_contexts, script],
+                     args.context_min, args.context_max, args.max_contexts, script]
+                    + (["word_list"] if selecting_list else []),
             "engine": f"{_app_version}|schema{_token_index.SCHEMA_VERSION}|rev{ENGINE_REVISION}",
             "debug_word_stats": bool(os.environ.get("SURASURA_DEBUG_WORD_STATS")),
         }
@@ -6634,6 +7013,12 @@ def _forget_redraw(results_dir):
             os.remove(os.path.join(results_dir, name))
         except OSError:
             pass
+
+
+def known_sentences_pct(ks):
+    """*Known sentences* (COMPREHENSION-1) of a file's (sentences holding a counted word, those with no word left to
+    learn, those one word away): the clear ones ÷ the sentences, % to two places as Coverage (%); 0 with none."""
+    return round(100.0 * ks[1] / ks[0], 2) if ks and ks[0] else 0
 
 
 def engine_id():
@@ -7096,6 +7481,25 @@ def main():
     user_files_dir = get_user_files_path(language)
     known_file = os.path.join(user_files_dir, "KnownWord.json")
 
+    # *Your word list* (WHITELIST WL-2): with --word-list and this language's list file, the list's words are the rows
+    # in place of the level's (`_list_rows`, matched after the aggregation); the floor stays for the word rules alone
+    # (compounds too rare, LearningView), its band the hand-picked one: Automatic doesn't apply.
+    _list_entries = _list_aliases = None
+    _list_path = word_list_file(language, args)
+    if args.word_list and _list_path is None:
+        print(f"Configuration: no word list for '{language}': the level chooses the words.")
+    elif _list_path is not None:
+        from app import word_list as _word_list
+        try:
+            _list_entries = _word_list.read(_list_path, language, script)
+        except (OSError, ValueError, csv.Error) as e:      # (csv.Error: a CSV list's cell over the field limit)
+            # Never the level's list under a word list's signature: nothing is run, and the next Generate tries again.
+            print(f"Error: your word list couldn't be read ({e}). Nothing was run.")
+            return 1
+        _list_aliases = _word_list.kana_words(_list_entries, language)
+        _list_reached = _word_list.reach(_list_entries, language, _list_aliases)
+        print(f"Configuration: words chosen by your word list ({len(_list_entries)} entries).")
+
     # Open the persistent SQLite token store (known-words cache, delta reconcile, run-signature).
     from app import token_index as _token_index
     try:
@@ -7154,6 +7558,7 @@ def main():
     spoken_file_count = 0       # subtitle/YouTube files, i.e. how much listening material there is
 
     file_stats = []
+    file_ks = []                # *Known sentences*: each file's (sentences, clear, one word away), in found_files' order
     
     # 3. Process Files (Aggregation Phase)
 
@@ -7305,6 +7710,10 @@ def main():
         # long run (lib20k, at the ignore set's kana lines). Let go when the run ends (`_one_library_handle`).
         names.use_library_tables(_store.names_tables() if _store is not None
                                  else _token_index.read_names_tables(language), pin=True)
+    elif language == 'zh':
+        # The Chinese names layer's table (app/names.py § Chinese), pinned for the run as Japanese's.
+        names.use_library_tables(_store.names_tables() if _store is not None
+                                 else _token_index.read_names_tables(language), pin=True, language="zh")
 
     # A show's opening and ending songs out of the counts (§ Songs out of the counts): their sentences read as no words
     # (`_sentences_of`), in their place — a sentence's number is the plan's and the re-pick's. The set-aside files
@@ -7429,7 +7838,7 @@ def main():
         if args.target_coverage > 0:
             return SELECT_MIN_COUNT
         band, why = SELECT_BAND, ""
-        if SELECT_AUTO:
+        if SELECT_AUTO and _list_entries is None:       # (a word list chooses: the level's Automatic doesn't apply)
             # Automatic rarity: the COMMONEST band whose list holds auto_max_words words or more
             # (word_selection.auto_band), decided on the numbers the Rarity slider shows —
             # token_index.preview_frequencies, the dashboard's own recipe, over this run's store — so
@@ -7601,6 +8010,13 @@ def main():
         _phrase_uses = Counter()
         for _sentences, flat in _phrases_found.values():
             _phrase_uses.update(flat[3::4])
+    # A word list in place of the cut-off (WL-2): the phrases it may reach, by their word or their dictionary spelling
+    # (`word_list.may_match`: a superset — the rows are matched exactly after the aggregation, within it). None: the cut-off.
+    _phrase_on = None
+    if _phrase_uses is not None and _list_entries is not None:
+        _phrase_on = frozenset(index for index, entry in ((i, _phrase_set.entry(i)) for i in _phrase_uses)
+                               if any(name and _word_list.may_match(name, _list_reached, language)
+                                      for name in (entry.word, entry.display)))
 
     def _unknown_counts(lrs):
         """The whole library's uses, ascending, of the words in `lrs` not read already — what a candidate example's
@@ -7688,9 +8104,13 @@ def main():
     # The words whose uses can reach the cut-off (above): the only ones that can be rows — so the only ones whose
     # example sentences are kept (F7: the shortlists of every other word were work and memory for nothing).
     _reachable = None
-    if _counts is not None and floor_count is not None:
+    if _counts is not None and floor_count is not None and _list_entries is None:
         _reachable = frozenset(key for key in set(_counts).union(_room)
                                if _counts.get(key, 0) - _pieces.get(key, 0) + _room.get(key, 0) >= floor_count)
+    elif _counts is not None and floor_count is not None:
+        # A word list (WL-2): the words it may reach — by their lemma, or (Japanese) a spelling the token store holds
+        # them in, one statement — a superset of the rows it matches after the aggregation (`_list_rows`, within it).
+        _reachable = _list_superset(set(_counts).union(_room), _list_reached, language, _store)
     if _plan_on and _reachable is not None:
         _plan_keys = _reachable
 
@@ -7820,6 +8240,8 @@ def main():
             _cores.file(file_path, _table)
 
         file_total_words, file_known_words = walked.counted()
+        file_lines = walked.lines()   # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1)
+        file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
         file_counter = walked.counter()
         file_credits = Counter()                      # the words this file meets inside a rare compound
         file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
@@ -7889,6 +8311,12 @@ def main():
                 targets = unique_lrs.difference(rare)
                 unique_lrs = {unit for lr in unique_lrs for unit in _view.units(lr)
                               if not (_known(unit) or _never(unit))}
+            # *Known sentences* (COMPREHENSION-1): a sentence never walked here holds no word left to learn; one walked
+            # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
+            if unique_lrs:
+                file_unclear += 1
+                if len(unique_lrs) == 1:
+                    file_one += 1
 
             # The set phrases here (above): each one counted for its row as a word is; a word living only inside its
             # phrase gives the phrase that use (no count, score or example of its own from it — it still makes the
@@ -7930,7 +8358,8 @@ def main():
                     file_phrases[index] += 1
                     # The plan file's spellings, for a phrase met as often as a row needs (`_phrase_uses`, as words'
                     # `_plan_keys` below).
-                    if _plan_on and (_phrase_uses is None or _phrase_uses[index] >= floor_count):
+                    if _plan_on and (_phrase_uses is None or (_phrase_uses[index] >= floor_count if _phrase_on is None
+                                                                  else index in _phrase_on)):
                         met = file_phrase_spelled.get(index)
                         if met is None:
                             file_phrase_spelled[index] = (orth, written)
@@ -8050,7 +8479,8 @@ def main():
                 is_too_long = 1 if len(s_text) > preferred_max_chars else 0
                 is_over_hard_max = len(s_text) > max_chars
                 for start, end, index in found:
-                    if _phrase_known.get(index) or (_phrase_uses is not None and _phrase_uses[index] < floor_count):
+                    if _phrase_known.get(index) or (_phrase_uses is not None and (
+                            _phrase_uses[index] < floor_count if _phrase_on is None else index not in _phrase_on)):
                         continue
                     entry = phrase_stats[index]
                     first_here = entry.get("_fsq") != seq_idx
@@ -8192,12 +8622,14 @@ def main():
         if file_pieces:
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
+        file_ks.append((file_lines, file_lines - file_unclear, file_one))
         file_stats.append({
             "File": os.path.basename(file_path),
             "Path": _row_path(file_path, data_dir),
             "Total Words": file_total_words,
             "Known Count": file_known_words,
-            "Coverage (%)": round(coverage, 2)
+            "Coverage (%)": round(coverage, 2),
+            "Known Sentences (%)": known_sentences_pct(file_ks[-1])
         })
         if file_unlisted:
             # The one-kanji words here the list can't offer (§ One-character words) — a name read as a common noun
@@ -8283,6 +8715,20 @@ def main():
             "total_tokens": total_tokens,
             "unknown": [(_token_index.make_key(l, r), e["total_count"]) for (l, r), e in word_stats.items()]})
 
+    # --- Your word list (WHITELIST WL-2): the rows are the list's words the library holds, not known --------------- #
+    # Matched as `word_list.keys` will match this run's library map (each word's lemma and the spelling the content
+    # uses: the map's own names), within the superset the walk kept examples and plan uses for (`_reachable`,
+    # `_phrase_on`). None: the cut-off chooses, as always. Every selection below asks this or the cut-off, one or the other.
+    _list_rows = None
+    if _list_entries is not None:
+        _names = _word_list.run_names({key: _display_orth(key[0], entry.get("orths"))
+                                       for key, entry in word_stats.items()}, language)
+        _list_rows = frozenset(
+            key for key in _word_list.match(_list_entries, _names, language, _list_aliases)
+            if key in word_stats and ((_phrase_on is None or phrase_keys[key] in _phrase_on) if key in phrase_keys
+                                      else (_reachable is None or key in _reachable)))
+        print(f"Configuration: your word list holds {len(_list_rows)} words of the library you don't know yet.")
+
     # --- Finished content: example sentences, never counts (F7; Sonic 2026-11-06) ------------------------------ #
     # A line the learner has already watched or read is a good example ("finished would be more valuable. Then
     # recent."; Sonic, 2026-11-06: a watched episode "as if finished"): each list row keeps up to FINISHED_POOL of its
@@ -8293,7 +8739,8 @@ def main():
     # tier, a first sentence or a plan use.
     # Each sentence's place: (its finish rank — NOT_FINISHED for counted content —, the study place of its file).
     src_place = [(plan_rules.NOT_FINISHED, i + 1) for i in range(len(source_list))]
-    _listed_rows = {key for key, entry in word_stats.items() if entry["total_count"] >= floor_count}
+    _listed_rows = (set(_list_rows) if _list_rows is not None else
+                    {key for key, entry in word_stats.items() if entry["total_count"] >= floor_count})
     _phrase_row_of = {index: key for key, index in phrase_keys.items() if key in _listed_rows}
     _finished = sorted((a.rank, a.path, a.source_type) for a in aside_files(language, _library["schedule"])
                        if a.rank is not None)
@@ -8489,7 +8936,10 @@ def main():
 
     preliminary_rows = []
     for (lemma, reading), data in word_stats.items():
-        if data["total_count"] < floor_count:
+        if _list_rows is None:
+            if data["total_count"] < floor_count:
+                continue
+        elif (lemma, reading) not in _list_rows:
             continue
 
         # A phrase is looked up in the frequency lists as it is written (気がする), not as its lemmas joined.
@@ -8536,7 +8986,8 @@ def main():
     # unknown co-words as formulas over the list's rows (known from the start, or learned with one of its rows, or —
     # 利用者, 上層部 — read through ones that are: LearningView.known_when), the set phrases on the list in it, its
     # lengths, its source; the plan file carries the same tables, so a re-pick after a move is this pick.
-    row_keys = [key for key, entry in word_stats.items() if entry["total_count"] >= floor_count]
+    row_keys = ([key for key in word_stats if key in _list_rows] if _list_rows is not None else
+                [key for key, entry in word_stats.items() if entry["total_count"] >= floor_count])
     row_of = {key: k for k, key in enumerate(row_keys)}
     rows_of_lemma = defaultdict(list)                   # lemma -> the word rows that teach it (never a phrase row)
     for key, k in row_of.items():
@@ -8839,7 +9290,7 @@ def main():
         stats = word_stats.get(key, _no_stats)
         return stats["score"], stats["total_count"]
 
-    if floor_count > 0:
+    if floor_count > 0 or _list_rows is not None:
         # The pass's `keep` and `rank` (G5), asked once a word not known in each file: the words listed — on the
         # list's rows (`valid_lrs`, made anew each round) and met as often as the cut-off asks — one set, and each
         # one's rank (Score, then Occurrences, highest first) one integer, ties sharing it so the pass's stable sort
@@ -8850,7 +9301,8 @@ def main():
         def _listed(key):
             if _listing[0] is not valid_lrs:
                 listed = frozenset(k for k in (word_stats if valid_lrs is None else valid_lrs)
-                                   if word_stats.get(k, _no_stats)["total_count"] >= floor_count)
+                                   if (word_stats.get(k, _no_stats)["total_count"] >= floor_count if _list_rows is None
+                                       else k in _list_rows))
                 at = {rank: n for n, rank in enumerate(sorted({_rank_of(k) for k in listed}))}
                 _listing[:] = valid_lrs, listed, {k: at[_rank_of(k)] for k in listed}
             return key in _listing[1]
@@ -9070,6 +9522,7 @@ def main():
             f.write(f"  Total Words: {stat['Total Words']}\n")
             f.write(f"  Known Words: {stat['Known Count']}\n")
             f.write(f"  Coverage: {stat['Coverage (%)']}%\n")
+            f.write(f"  Known sentences: {stat.get('Known Sentences (%)', 0)}%\n")
             f.write("\n")
         try:
             print(f"Saved stats to {OUTPUT_STATS}")
@@ -9366,6 +9819,7 @@ def main():
                                                                                              chunked=False),
                 "signature_parts": _sig_parts,
                 "library": _library, "weights": (WEIGHT_HIGH, WEIGHT_LOW, WEIGHT_GOAL), "floor": floor_count,
+                "word_list": _list_rows is not None,
                 "total_tokens": total_tokens, "phrase_rows": _phrase_set is not None,
                 "target_coverage": args.target_coverage, "only_i_plus_one": bool(ONLY_I_PLUS_ONE),
                 "max_contexts": args.max_contexts, "context_columns": n_columns, "data_dir": data_dir, "found_files": found_files,
@@ -9374,7 +9828,7 @@ def main():
                 "freq_data": freq_data, "phrase_set": _phrase_set, "word_state": _word_state,
                 "token_cache": file_token_cache, "credit_cache": file_credit_cache, "phrase_cache": file_phrase_cache,
                 "bound_cache": file_bound_cache, "piece_cache": file_piece_cache, "keys": plan_keys,
-                "prog": plan_prog,
+                "prog": plan_prog, "ks": file_ks,
                 "pick": {"keys": row_keys, "sentences": sentences, "firsts": first_rows, "cowords": cowords,
                          "picked": picked, "place": src_place, "sources": source_list,
                          "recency_files": RECENCY_FILES, "ensure_audio": bool(ENSURE_AUDIO_EXAMPLE),

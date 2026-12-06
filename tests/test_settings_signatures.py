@@ -39,8 +39,8 @@ LANGUAGES = ("ja", "zh")
 NAME_TABLES = ("names_recurring", "names_kanji", "names_work_terms")
 JAPANESE_ONLY = {"exclude_single": False, "logic.paren_readings": "any", "logic.names_katakana": False,
                  "logic.names_recurring": False, "logic.names_kanji": False, "logic.names_work_terms": False,
-                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False,
-                 "logic.ignore_names": True}
+                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False}
+# (logic.ignore_names left it with NAMES-ZH-1: a Chinese run hides Chinese names too — tests/test_names_zh.py.)
 OLD_ZH_ENDS = "。！？!?\n；;……｡"     # 2.3's Chinese sentence ends: …… and ； ended one
 
 
@@ -125,7 +125,7 @@ def _argv(lang, settings=None):
         var_context_max_chars=_Var(context.get("preferred_max_chars", 50)),
         var_max_contexts=_Var(context.get("max_contexts", 3)),
         combo_theme=_Var(s.get("theme") if s.get("theme") in THEMES else "Dark Flow"),
-        var_open_app_mode=_Var(s.get("open_app_mode", False)))
+        var_open_app_mode=_Var(s.get("open_app_mode", False)), _current_settings=s)
     dashboard._effective_zh_script = lambda language: MasterDashboardApp._effective_zh_script(dashboard, language)
     dashboard._run_settings = lambda: MasterDashboardApp._run_settings(dashboard)
     return MasterDashboardApp._analyzer_args(dashboard)
@@ -512,7 +512,8 @@ def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_
 
 
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
-               "junban_backfill_note_languages", "placing_rules"}
+               "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
+               "target_coverage_by_language"}
 
 
 def _paths(settings, prefix=""):
@@ -874,9 +875,12 @@ from app.settings_placement import OWNERS, PLACED, _installed  # noqa: E402  (mo
 
 # A setting read only in some state is flipped from that state.
 WHILE = {"target_coverage": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
+         "target_coverage_by_language": {"strategy": "coverage"},
          "koe_port": {"enable_koe": True}}                 # in the report only while Speech is on
 # A valid other value, where "not" or "add one" wouldn't be one.
-FLIPS = {"theme": "Modern Light", "strategy": "coverage", "target_language": "zh", "zh_script": "s",
+FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
+         "target_coverage_by_language": {"ja": 80, "zh": 80},
+         "target_language": "zh", "zh_script": "s",
          "source_display": "icon", "word_search_category": "anime", "logic.paren_readings": "any",
          "logic.selection.band": "rare", "logic.selection.bands_ppm": {"very_rare": 3},
          "logic.sentence_boundaries.ja": "。｡．！？!?\n…",

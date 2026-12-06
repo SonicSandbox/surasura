@@ -28,7 +28,7 @@
 
 | Your library, in your order | The words worth learning next |
 | :---: | :---: |
-| ![Current: Up Next with its cover, % known and new words](docs/assets/images/readme/current.png) | ![The journey: each episode's new words with a sentence from it](docs/assets/images/readme/journey.png) |
+| ![Current: Up Next with its cover, % known and new words](docs/assets/images/readme/current.png) | ![The journey: each new word in an episode, with the sentences you'll meet it in](docs/assets/images/readme/journey.png) |
 | Each row is a show or a book. **% known** and **new words** are worked out from your own known words. | The words that open up the most of your shows and books, episode by episode, each with a sentence from your library. |
 | ![New arrivals: new shows and episodes, with their covers, waiting to be placed](docs/assets/images/readme/arrivals.png) | ![Mine: the episode's cards come next](docs/assets/images/readme/mine.png) |
 | New episodes, books and videos **arrive by themselves**. Drag one into your order, or press ↑. | **Mine** makes the cards with Anki Miner, and Anki shows them in your order. |

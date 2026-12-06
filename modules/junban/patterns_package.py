@@ -42,14 +42,16 @@ SHARED_CREDIT = ("RealPersonaChat, Aozora Bunko, Wikipedia and Leipzig Corpora C
                  "(CC BY-SA 4.0)")
 # Every other language's shared download, {url, sha256, mb, credit} (Patterns_Chinese_Spec.md WP-Z8).
 # `shared_for` gives any language's: Japanese's from the names above, read when asked, so its pin lives
-# in one place (S10). A language missing here has no shared data. Chinese version 3 (2026-10-01, its
-# builder 3): the same sources (Tatoeba, KdConv, Wikipedia, Wikinews and Leipzig news, counted only), rebuilt
+# in one place (S10). A language missing here has no shared data. Chinese version 4 (2026-12-05, its
+# builder 4: a measure word after a count, a degree adverb before an adjective and a literal verb + object cut
+# apart; ZH-CUT-1); version 3 (2026-10-01, its builder 3, at c923aa1): the same sources (Tatoeba, KdConv,
+# Wikipedia, Wikinews and Leipzig news, counted only), rebuilt
 # on 2.4's one Chinese cut (`analyzer.chinese_cut`: dictionary words, no guesses; numbers no words; Taiwan's
 # standard characters); version 2 (builder 2, rebuilt for 2.3 — Patterns_Quality_Spec.md §10) stays at
 # f996b2c and version 1 (builder 1) at d62e646.
 SHARED = {"zh": {"url": ("https://raw.githubusercontent.com/SonicSandbox/surasura/"
-                         "c923aa14ff4fabd4adc8cb02349adc8e712fadfc/release_assets/patterns/patterns_zh_shared.zip"),
-                 "sha256": "bf49ff3992cb8a79c800a782302e97b8495c935f0efdaeba43110e3d29784568",
+                         "2aa2df423aba6398a19c721dc30533cc772688b7/release_assets/patterns/patterns_zh_shared.zip"),
+                 "sha256": "167bd003bfc76839b100e9e947083bba02fe04ab1536bd64ad1a6d4e203a4c6e",
                  "mb": 10,
                  "credit": "Tatoeba, KdConv, Wikipedia, Wikinews and Leipzig Corpora Collection news (CC BY-SA 4.0)"}}
 LANGUAGE_NAMES = {"ja": "Japanese", "zh": "Chinese"}

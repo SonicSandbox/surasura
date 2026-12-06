@@ -1,0 +1,152 @@
+{
+  "version": "3.0.25",
+  "date": "2026-12-05",
+  "items": [
+    {
+      "id": "word-list",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Choose words by Word list: bring a .txt or .csv list and only its words are picked.",
+      "where": "settings:strategy"
+    },
+    {
+      "id": "known-sentences",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Each episode's score can be Known sentences: the share of its sentences you fully know.",
+      "where": "settings:known_score"
+    },
+    {
+      "id": "zh-names",
+      "kind": "new",
+      "for": [
+        "zh"
+      ],
+      "text": "A show's own names and terms (阿兹克) become one word, and Ignore names works for Chinese.",
+      "where": "settings:logic.names_zh_terms"
+    },
+    {
+      "id": "known-many",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "Your words: pick many with Ctrl or Shift and mark them Known or Still learning at once.",
+      "where": "control:known"
+    },
+    {
+      "id": "journey-asked",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A line you press ⇄ on says Card asked, then Making its card, then On your card.",
+      "where": "control:journey"
+    },
+    {
+      "id": "connect-list",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "With Word list chosen, Connect makes cards only for your list's words."
+    },
+    {
+      "id": "known-list-import",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "Migaku or a list… imports a plain list of known words too, and asks to Add or replace."
+    },
+    {
+      "id": "ready-learned",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "Ready to watch means every word is learned: a card never studied no longer counts."
+    },
+    {
+      "id": "zh-patterns-v4",
+      "kind": "tweak",
+      "for": [
+        "zh",
+        "junban"
+      ],
+      "text": "Chinese パターン data is version 4: in Anki Backfill, Get data… then Download."
+    },
+    {
+      "id": "start-over-stops",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "Start over completely and Move my library stop card making first, never refusing."
+    },
+    {
+      "id": "swap-spelling",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "⇄ finds a new sentence for a card your list spells another way (塊, やたら)."
+    },
+    {
+      "id": "media-expected",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A card made without the sound or picture it should have is made again, not kept."
+    },
+    {
+      "id": "migaku-known",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "A Migaku import counts a word known only when Migaku says Known."
+    },
+    {
+      "id": "transcript-sentences",
+      "kind": "fix",
+      "for": [
+        "shows"
+      ],
+      "text": "A transcript with no punctuation is cut into sentences; a two-speaker dash line is two."
+    },
+    {
+      "id": "zh-cut",
+      "kind": "fix",
+      "for": [
+        "zh"
+      ],
+      "text": "Words: 三本书, 非常高兴 and 看电视 are read as their own words."
+    },
+    {
+      "id": "update-says",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "A failed update check says so in Settings › App, with Check again."
+    },
+    {
+      "id": "connections-fixes",
+      "kind": "fix",
+      "for": [
+        "miner"
+      ],
+      "text": "The Anki Miner card updates as soon as its setup ends; HOUSEKI TOOLS is named once."
+    }
+  ]
+}

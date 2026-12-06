@@ -94,8 +94,8 @@ def test_the_main_window_minimised_takes_its_windows_with_it_untucked(main):
     main.showMinimized()
     assert wait_until(main.isMinimized)
     w.showMinimized()
-    QTest.qWait(30)
-    assert w.isMinimized() and not w.tucked()
+    assert wait_until(w.isMinimized, 5)                    # waited for, never a fixed pause (tests/FLAKES.md)
+    assert not w.tucked()
     main.showNormal()
 
 
@@ -126,11 +126,11 @@ def test_a_line_said_repaints_nothing_unless_the_look_moved(main):
     w = _open(main)
     icon = main.tool_icons.icons[id(w)]
     assert wait_until(lambda: icon.paints > 0)
-    QTest.qWait(30)
+    QTest.qWait(30)        # a settle, kept: the opening's last paints land before the count is taken (no state says so)
     before = icon.paints
     for n in range(20):
         w.say(f"{n} of 44 videos read")
-        QTest.qWait(2)
+        QTest.qWait(2)        # a window, kept on purpose: a line said must repaint no icon
     assert icon.paints == before and icon.toolTip().startswith("Junban 順: 19 of 44 videos read")
     w.begin_write()
     assert wait_until(lambda: icon.paints > before)

@@ -22,7 +22,8 @@ imports its module on the worker that runs it, and the reads start when the page
   releases page in the browser without a shell) with **AM★** beside it, *Like Anki Miner? Star it on GitHub ★*; *Browse…* (`connect_anki_miner_path`, through
   the settings service); *Open Anki Miner*; *Check again*; *Anki Miner X is out* while `status.anki_miner_update` says
   so. U6: installed, the bigger ⭐ suggestion until one click or *Not now* (kept in local data `star.json`, never
-  settings.json), then the small link.
+  settings.json), then the small link. The wizard's install or *Finish its setup* (a job in the window's registry,
+  `MINER_JOBS`) ending: the card looks again at once (CONNECTIONS-FIXES 2; never only at *Check again*).
 - ***New cards a day*** (G1.2-5; `app/anki_deck_options.py`): Anki's value for Junban's deck read on a worker → the
   number, *from Anki (deck: X)* and *Change in Anki…*; the click → the confirmation naming the deck (default No) → the
   write on a worker (its waiting line while the Anki-writing lock is held elsewhere; cancelled when the page goes) →
@@ -47,9 +48,12 @@ from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_strings as S
 from app.qt.wizard import FlowLayout
+from app.services import jobs
 from app.services import settings as settings_service
 from app.services import tools_found
 
+MINER_JOBS = frozenset({"anki-miner-install", "anki-miner-setup"})    # `anki_miner_setup.JOB_KIND`, `SETUP_JOB_KIND`
+#   (spelled here: Settings opens without importing Connect; a test keeps them the service's)
 CARD_W = 380                    # the Anki Miner card's widest (px at text size M): its lines wrap inside it
 MAX_PER_DAY = 9999              # Anki's own ceiling for New cards a day (`anki_deck_options.MAX_PER_DAY`)
 PACE_MAX = 10 ** 6              # `words_per_day`'s, where the catalog names none (the page's `BIG`)
@@ -121,6 +125,11 @@ def _turn_off(switch, was_on, store, log):
 def _saved_off(answer):
     """An off step's answer: the switch saved the file off."""
     return answer[0] == "off" and answer[1]
+
+
+def _miner_ended(views):
+    """The ids of the Anki Miner installs and setups among `views` (the registry's snapshot) that have ended."""
+    return {v.id for v in views if v.kind in MINER_JOBS and v.state not in jobs.LIVE}
 
 
 def _miner_look(settings, language):
@@ -222,6 +231,9 @@ class ConnectRows(QObject):
         self.miner = MinerCard(self, page.custom_row("anki_miner"))
         self.new_cards = NewCardsRow(self, page.custom_row("new_cards_a_day"))
         page.bridge.settings_written.connect(self._written)
+        registry = getattr(getattr(page.shell, "services", None), "registry", None)
+        self._miner_ended = _miner_ended(registry.snapshot()) if registry is not None else set()   # before it opened
+        page.bridge.jobs_changed.connect(self._jobs)
         switched = getattr(page, "language_set", None)        # P4's signal: Anki Miner's checks are per language
         if switched is not None:
             switched.connect(lambda _language: self.miner.check() if self.alive() else None)
@@ -272,6 +284,18 @@ class ConnectRows(QObject):
             self.new_cards.read()
         elif "words_per_day" in keys:
             self.new_cards.follow()
+
+    def _jobs(self, views):
+        """The window's jobs moved: an Anki Miner install or setup that ended (the wizard's, opened from the card's
+        *Install…* / *Finish its setup…*) has the card look again at once — once per ending, never per progress step.
+        Endings, not starts, are counted: the registry hands over only its newest snapshot, so a short job may never be
+        seen running. Not built yet: `_ready`'s own check comes after."""
+        if not self.alive():
+            return
+        ended = _miner_ended(views) - self._miner_ended
+        self._miner_ended |= ended                  # (a handful a session: one id per install or setup)
+        if ended and self.page.built:
+            self.miner.check()
 
 
 # --- Connect's switch --------------------------------------------------------------------------------------------- #

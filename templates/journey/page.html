@@ -132,6 +132,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln .tx { font:400 var(--ssz)/1.5 var(--f-ja); } .zh .ln .tx { font-family:var(--f-zh); }
 .ln .tx b { color:var(--accent); font-weight:700; }
 .ln .oc { font:700 10.5px var(--f-ui); letter-spacing:.08em; color:var(--accent); text-transform:uppercase; }
+.ln .oc .ak { color:var(--ink-dim); } .ln .oc .ak.waits { color:var(--warn); } .ln .oc .ak.running::after { margin-left:6px; vertical-align:-1px; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
 .wf-icon .src .sn { display:none; }
@@ -763,7 +764,7 @@ async function undoOldIgnores(added, undos) {               // newest write firs
 }
 const sinceMs = () => { const n = Number(HEAD.stamp); return isFinite(n) && n > 0 ? (HEAD.minor >= 1 ? n : Math.floor(n / 1e6)) : null; };   // 1.1: ms; v1: ns
 async function readState() {                              // true when an answer changed something on the page
-  const a = await doorCall("state", { since: sinceMs() }, 6000);
+  const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs() }, 6000);
   if (!a || !a.ok) return false;
   const was = stateKey();
   if (a.marks && typeof a.marks === "object") {
@@ -790,6 +791,7 @@ async function readState() {                              // true when an answer
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
     applyLook();
   }
+  if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
   return stateKey() !== was;
 }
 function stateKey() {                                     // what a state answer can change, as one string
@@ -886,6 +888,53 @@ function lineId(ln, src) {
   const s = ln[0] + "\u0001" + (src ? src[0] : "");
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return "p" + h.toString(16).padStart(8, "0");
+}
+/* ⇄ / Add now's asks (JOURNEY-PENDING; his rule: every press reacts at once, pending → running → done): word + the
+   line's key → {state, why, word}, read back from Swap's own record (`state`'s `swaps`, door_routes.swaps_state: the
+   key the page sent, kept on the ask), so a reload or another window shows them too. The asked line's tag says it
+   (pending · running · waits, its hover what for), then *On your card* once made from it; only that line, never the
+   word's others. A press still on its way (`send`) is the page's own until its answer. Words PROVISIONAL. */
+const ASKS = new Map(), MADE_W = new Set();
+const ASK_STATES = ["pending", "running", "waits", "made"];
+const ASK_SENT = "Card asked: sending it to Surasura…";
+const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps` alone, read again (slower while nothing changes)
+const askKey = (word, lid) => word + "\u0001" + lid;
+function askTag(x) {
+  const say = x.state === "running" ? "Making its card" : x.state === "waits" ? "No card yet" : "⧗ Card asked";
+  return `<span class="ak ${x.state} ${x.state === "running" ? "wait" : ""}" data-tip="${esc(x.why || ASK_SENT)}">${say}</span>`;
+}
+/* `seq`: the asks' answer count when the read was sent — a read sent before a press was answered can't know of it, so it
+   is dropped (the press's own read-back follows it) */
+let ASK_SEQ = 0, ASK_WAIT = ASK_POLL_MS;
+function setAsks(list, seq) {                          // the record's asks -> the words whose marks changed
+  if (seq != null && seq !== ASK_SEQ) return new Set();
+  const next = new Map();
+  for (const [k, x] of ASKS) if (x.send) next.set(k, x);   // a press on its way stays as pressed
+  for (const x of list) {
+    if (!x || typeof x.word !== "string" || typeof x.line !== "string" || !ASK_STATES.includes(x.state)) continue;   // vet: ok — four states
+    const k = askKey(x.word, x.line);
+    if (!next.has(k)) next.set(k, { state: x.state, why: typeof x.why === "string" ? x.why : "", word: x.word });
+  }
+  const words = new Set();
+  for (const [k, x] of ASKS) { const y = next.get(k); if (!y || y.state !== x.state || y.why !== x.why) words.add(x.word); }
+  for (const [k, y] of next) if (!ASKS.has(k)) words.add(y.word);
+  ASKS.clear(); MADE_W.clear();
+  for (const [k, y] of next) { ASKS.set(k, y); if (y.state === "made") MADE_W.add(y.word); }
+  ASK_WAIT = words.size ? ASK_POLL_MS : Math.min(ASK_POLL_MAX, ASK_WAIT * 2);
+  watchAsks();
+  return words;
+}
+function putAsk(key, x) { ASKS.set(key, x); if (x.state === "made") MADE_W.add(x.word); drawPart("lines", x.word); ASK_WAIT = ASK_POLL_MS; watchAsks(); }
+async function readSwaps() {                           // the asks alone (a press's read-back; the wait's look)
+  const seq = ASK_SEQ, a = await doorCall("state", { since: sinceMs(), only: ["swaps"] }, 6000);
+  if (a && a.ok && Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);
+}
+let ASK_T = 0;
+/* one timer, only while an ask waits and the page is seen with Surasura answering: hidden or closed, it stops, and
+   the next hello (focus, the page shown again) reads the asks and sets it again */
+function watchAsks() {
+  if (ASK_T || !live() || document.visibilityState !== "visible" || ![...ASKS.values()].some((x) => x.state === "pending" || x.state === "running")) return;
+  ASK_T = setTimeout(async () => { ASK_T = 0; if (live() && document.visibilityState === "visible") await readSwaps(); watchAsks(); }, ASK_WAIT);
 }
 const REASONS = [["parsing", "Parsing looks wrong"], ["too_long", "Too long"], ["bad_audio", "Bad audio"], ["wrong_sentence", "Wrong sentence for this word"], ["other", "Other"]];
 function flagLine(id, k, reasons, note, on) {
@@ -991,7 +1040,9 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
-  const tags = [k === cardLine(w) ? "On your card" : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
+  // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
+  const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
+  const tags = [made || k === cardLine(w) && !MADE_W.has(w[0]) ? "On your card" : ask ? askTag(ask) : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
@@ -1641,12 +1692,21 @@ async function pickLine(k) {                            // ⇄ for a carded word
   const route = (w[6] & 8) ? "swap/queue" : "card/make";
   if (!built(route)) return;
   if (!live()) { toast("Surasura is closed: this needs Surasura open (nothing kept)."); return; }
-  const src = srcOf(id, ln[1]);
-  const a = await doorCall(route, { word: w[0], line_id: lineId(ln, src), item: lineItem(src), line: ln[0], at: Date.now() });
+  const src = srcOf(id, ln[1]), lid = lineId(ln, src), key = askKey(w[0], lid), had = ASKS.get(key);
+  if (had && had.state !== "made") return;              // asked already: one press, one ask (its tag says what it waits for)
+  const mine = { state: "pending", why: ASK_SENT, word: w[0], send: true };
+  putAsk(key, mine);                                     // the line shows it at once, before the door answers
+  const a = await doorCall(route, { word: w[0], line_id: lid, item: lineItem(src), line: ln[0], at: Date.now() });
   const far = a && a.video === false ? " Its video isn't on this computer: Needs you will ask where it is." : "";   // PROVISIONAL
-  if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ Queued: ${w[0]}'s card gets this line.` : `⇄ Queued: Swap makes ${w[0]}'s new card from this line.`) : `Asked: Connect makes ${w[0]}'s card from this line, first in your order.`) + far);
+  if (a && a.ok) ASK_SEQ++;                              // every read sent before this answer is older than it
+  if (ASKS.get(key) === mine) { if (a && a.ok) mine.send = false; else { if (had) ASKS.set(key, had); else ASKS.delete(key); drawPart("lines", w[0]); } }   // refused: as it was
+  // already: the word's card was asked before (another line, or the review loop's flag) — that ask stands, its own line
+  // keeps its mark (PROVISIONAL words)
+  if (a && a.ok && a.already) toast(`Already asked: ${w[0]}'s card is on its way from the line asked first.` + far);
+  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ Queued: ${w[0]}'s card gets this line.` : `⇄ Queued: Swap makes ${w[0]}'s new card from this line.`) : `Asked: Connect makes ${w[0]}'s card from this line, first in your order.`) + far);
   else if (a && a.kind === "not_yet") { D.routes = (D.routes || []).filter((r) => r !== route); drawPart("acts"); }
   else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
+  if (a && (a.ok || !a.offline && a.kind !== "not_yet") && live()) readSwaps();   // the record's answer (a lost reply too)
 }
 
 /* ---- the start: shell painted, the head parsed, the shown episode's chunk, the first word; then the rest ---- */
@@ -1698,7 +1758,7 @@ function afterFirstWord() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, FLAGGED, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };

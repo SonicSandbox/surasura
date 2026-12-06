@@ -31,7 +31,7 @@
     const h = window.__J.page.head;                   // the page's own parse: at 20,000 the head is megabytes
     switch (route) {
       case "hello": return { ok: true, version: 1, lang: h.lang, library: h.library, render_stamp: h.minor >= 1 ? Number(h.stamp) : Math.floor(Number(h.stamp) / 1e6), routes: ROUTES.filter((r) => !NOTYET.has(r)) };
-      case "state": return { ok: true, at: Date.now() };
+      case "state": return { ok: true, at: Date.now(), swaps: [] };   // (Swap's record: nothing asked, as a real app before any ⇄)
       case "words/mark": return { ok: true, done: body.marks.length, undo_id: "s." + (++undoN), stale: [] };
       case "words/undo": return { ok: true, done: 1 };
       case "episode/prestudied": {                    // the store's rule: "end" writes only where it was never touched
@@ -164,10 +164,11 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "picker", "door", "queue", "player", "flag", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "flag", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) SKIP.add("pre");
     if (NOTYET.has("line/flag")) SKIP.add("flag");
+    if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
@@ -737,6 +738,98 @@
           ok("⇄ with Same card: the card gets the line, never a new card (no promise the job may fall back from)", /card gets this line/.test($("#toast").textContent) && !/new card|reviews/.test($("#toast").textContent), $("#toast").textContent);
         }
       }
+    }
+
+    /* ---- JOURNEY-PENDING: an asked line shows it waits for its card (his rule: pending → running → done, at once) ---- */
+    if (group("asks")) {
+      let f = null;
+      for (const i of big.slice(0, 40)) {             // a word with two lines shown, so "only that line" means something
+        await J.loadEp(i);
+        (J.seq(i) || []).forEach((id, wi) => { const w = J.wordNow(id); if (!f && J.shownLines(id, w).ks.length >= 2) f = { i, wi }; });
+        if (f) break;
+      }
+      if (f) await goWord(f.i, f.wi);
+      const id = J.curWordId(), w = id != null && J.wordNow(id);
+      if (f && w && $('#stage [data-act="pick"]')) {
+        const ks = J.shownLines(id, w).ks, k = ks[0], ln = w[9][k], lid = J.lineId(ln, J.srcOf(id, ln[1]));
+        const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .oc .ak`); return el ? [el.textContent, el.dataset.tip, el.className] : null; };
+        const oc = (p) => { const el = $(`#stage .ln[data-li="${p}"] .oc`); return el ? el.textContent : ""; };
+        let rec = [];
+        const swaps = (body) => ({ ok: true, at: Date.now(), swaps: rec.map((x) => Object.assign({ id: 1, word: w[0], line: lid }, x)) });
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
+        J.selLine(0);
+        window.__J_DOOR_DELAY = 40;
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes." }];
+        const n0 = CALLS.length;
+        const done = J.pickLine(k);                      // not awaited: the mark is drawn before the door answers
+        const now = tag(0);
+        ok("⇄ / Add now: the asked line shows ⧗ Card asked at once, before the door answers", now && now[0] === "⧗ Card asked" && /sending it to Surasura/.test(now[1]), JSON.stringify(now));
+        await done; await new Promise((res) => setTimeout(res, 120)); window.__J_DOOR_DELAY = 0; await settle(6);   // (its read-back too)
+        const pressed = CALLS.slice(n0).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
+        ok("…one ask sent, with the line's own key", pressed.length === 1 && pressed[0][2].line_id === lid, JSON.stringify(pressed.map((c) => c[2].line_id)));
+        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["⧗ Card asked", "Card asked: Connect makes it within 2 minutes.", "ak pending "]) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
+        ok("…only that line: the word's other lines show no ask", ks.slice(1).every((_, p) => !tag(p + 1)), JSON.stringify(ks.slice(1).map((_, p) => tag(p + 1))));
+        const n1 = CALLS.length;
+        await J.pickLine(k); await settle();
+        ok("a second press on the asked line does nothing (no second ask)", !CALLS.slice(n1).some(([, rt]) => rt === "swap/queue" || rt === "card/make"), CALLS.slice(n1).map((c) => c[1]).join());
+        // a reload (or another window): the page starts with nothing of its own; hello's state draws it again
+        J.ASKS.clear(); J.drawWord(); await settle();
+        ok("(the reload's page: no mark before Surasura answers)", !tag(0));
+        await J.hello(); await settle(6);
+        ok("…a reload shows it again: read back from Swap's record at hello", tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify(tag(0)));
+        // the wait's look: while one waits the page reads `swaps` again on a timer, and only that
+        const n2 = CALLS.length;
+        rec = [{ state: "running", why: "Connect is making its card now." }];
+        ok("(a look is set while it waits)", landNow(J.ASK_POLL_MS));
+        await settle(6);
+        ok("while it waits the page looks again (`swaps` alone, on its timer)", CALLS.slice(n2).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), CALLS.slice(n2).map((c) => c[1]).join());
+        ok("…nothing changed at the next look: it looks again later (twice the wait), never faster", landNow(J.ASK_POLL_MS) && (await settle(6), landNow(2 * J.ASK_POLL_MS)));
+        await settle(6);
+        ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Connect is making its card now.", JSON.stringify(tag(0)));
+        rec = [{ state: "made", why: "" }];
+        const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
+        let r = await press(() => J.readSwaps());
+        // (a part replaced is written on its parent, the word: the rest of the word pane must be the same nodes)
+        budget(ok, "an ask's state read back (made)", r, ["word", "lines"]);
+        ok("…only the word's lines redrawn (the rest of the word pane is the same nodes)", !lines0.isConnected && rest0.every((el) => el && el.isConnected));
+        ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
+        rec = [{ state: "waits", why: "No card yet: your library says it in one sentence only, the one on its card." }];
+        await J.readSwaps(); await settle();
+        ok("can't be made: No card yet, with Needs you's reason as its hover", tag(0) && tag(0)[0] === "No card yet" && /one sentence only/.test(tag(0)[1]) && /\bwaits\b/.test(tag(0)[2]), JSON.stringify(tag(0)));
+        rec = [];
+        await J.readSwaps(); await settle();
+        ok("an ask gone from the record (undone, dropped): its mark goes", !tag(0) && J.ASKS.size === 0);
+        // a refusal: the mark drawn at the press goes again, the toast says why
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: false, kind: "known", error: `「${w[0]}」 is known now: no card is made.` } : null);
+        await J.pickLine(k); await settle(6);
+        ok("refused: no mark left, the toast says why", !tag(0) && /is known now/.test($("#toast").textContent), $("#toast").textContent);
+        // a read sent before a press was answered (a look on its way) can't know of it: it never takes the mark away
+        let slow = false;
+        window.__J_DOOR_HOOK = async (rt, body) => {
+          if (rt !== "state") return null;
+          const out = swaps(body);
+          if (slow) { slow = false; await new Promise((res) => setTimeout(res, 80)); }
+          return out;
+        };
+        rec = []; slow = true;
+        const stale = J.readSwaps();                    // answers "nothing asked", after the press below
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes." }];
+        await J.pickLine(k); await settle(6);
+        await stale; await settle();
+        ok("a read sent before the press, answered after it, leaves the press's mark", tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify(tag(0)));
+        J.setAsks([]); await settle();
+        // already: the word's card was asked before (from another line): that ask stands; this line gets no mark
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: true, queued: true, asked: true, already: true } : null);
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes.", line: "p00000000" }];
+        await J.pickLine(k); await settle(6);
+        ok("already asked from another line: the toast says so, the line pressed keeps no mark", /Already asked/.test($("#toast").textContent) && !tag(0), JSON.stringify([$("#toast").textContent, tag(0)]));
+        // the press's redraw: the asked line's part (and the toast), nothing else
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
+        rec = [{ state: "pending", why: "Card asked: Connect makes it at its next start." }];
+        r = await press(() => J.pickLine(k));
+        budget(ok, "⇄ / Add now: the line's ask", r, ["word", "lines", "toast"]);
+        window.__J_DOOR_HOOK = null; J.setAsks([]); await settle();
+      } else ok("asks: a word with ⇄ and two lines shown was found", false, "none in the first 40 episodes");
     }
 
     /* ---- the settings: each redraws only what it owns (SPEC §1.4) ---- */

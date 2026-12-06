@@ -446,7 +446,7 @@ ROWS = (
     _row("practice_ai", "connect", "custom"),                  # A6 (H9): Copy, per AI app, for the practice server
     _row("practice_keep_rounds", "connect", "toggle", ("practice_keep_rounds",), sub=True),   # A6: saved rounds
     _row("hato", "connect", "status", group="houseki"),
-    _row("ukai", "connect", "status", group="houseki", when=_module("ukai_on")),     # UKAI-S2: off until Ukai 1.0
+    _row("ukai", "connect", "status", when=_module("ukai_on")),     # UKAI-S2: off until Ukai 1.0; under hato's name
     _row("jimaku", "connect", "status", when=_never),          # row 13: hidden until hato hands its key over
     _row("anilist", "connect", "status", when=_never),         # row 13: hidden until AniList's import is built
     # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*

@@ -832,3 +832,39 @@ def test_the_shipped_tables_read_a_potential_as_its_own_verb_and_keep_the_counts
     joins = reference_data.compound_joins()
     assert not {"一杯", "八つ", "一俵", "数月"} & set(joins)          # counts, and a word and a count: apart
     assert reference_data.aliases().get("違う") == "ちがう"
+
+
+def _another_drive(brd, monkeypatch):
+    """Windows' relpath when the file and the repository are on different drives."""
+    def relpath(path, start=None):
+        raise ValueError("path is on mount 'C:', start on mount 'D:'")
+    monkeypatch.setattr(brd.os.path, "relpath", relpath)
+
+
+def test_a_missing_jmdict_on_another_drive_is_named_by_its_full_path_and_the_pass_goes_on(brd, tagger, tmp_path,
+                                                                                         monkeypatch, capsys):
+    # With the temp folder (or the lists) on another drive than the repository, relpath raised and the build stopped
+    # on the line meant to say the file isn't here.
+    alone = _in_text_tables(brd)
+    headwords = {w: (r, n) for n, (w, r) in enumerate(IN_TEXT_WORDS.items(), 1)}
+    read = _read_in_text(brd, tmp_path, monkeypatch, alone, IN_TEXT_WORDS)
+    monkeypatch.setattr(brd, "in_text_readings", lambda *args, **kwargs: read)
+    _jmdict_of(brd, [], tmp_path, monkeypatch)            # its reader here, its file not
+    missing = str(tmp_path / "missing.gz")
+    monkeypatch.setattr(brd, "JMDICT", missing)
+    _another_drive(brd, monkeypatch)
+    found = brd.in_text_words(tagger, headwords, {}, alone)
+    assert found["stems"] == {}
+    assert f"({missing} is not here: no verb's stem stands in any word)" in capsys.readouterr().out
+
+
+def test_missing_titles_and_jmdict_on_another_drive_are_named_by_their_full_paths(brd, tmp_path, monkeypatch, capsys):
+    # The dictionaries' flags say what was skipped: the same lines, never a ValueError.
+    titles, jmdict = str(tmp_path / "org-product.txt"), str(tmp_path / "JMdict_e.gz")
+    monkeypatch.setattr(brd, "TITLES", titles)
+    monkeypatch.setattr(brd, "JMDICT", jmdict)
+    _another_drive(brd, monkeypatch)
+    flags, ogo, created, skipped = brd.dictionary_flags({"出来損ない": None}, {})
+    assert (flags, ogo, created) == ({}, {}, None) and f"{jmdict} is not here" in skipped
+    assert f"({titles} is not here: no titles flagged)" in capsys.readouterr().out
+

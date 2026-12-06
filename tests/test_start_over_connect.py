@@ -15,8 +15,8 @@ command line's call of `connect`), so the mover tells it from the other command-
 
 What a wrong answer would cost a learner: a Start over that can't run without Quit (the finding); or the other way, a
 Connect that stops when no Start over is running — after *Not now* the request stays `asked` for the next start, and a
-Connect that stopped on the journal alone would stop for good — or one that stops for *Move my library* (no journal;
-untouched here).
+Connect that stopped on the journal alone would stop for good. (*Move my library* stops it too since MOVE-STOPS, in its
+own words: tests/test_move_stops_connect.py.)
 
 The Connect here is the real loop (`runner.run`) in a child process with `FakeSteps` (real ja / zh words, its cap
 reached: an outside wait), the real window look and the real Start over look; the window is this test process's own
@@ -182,9 +182,9 @@ def test_connect_is_asked_to_stop_only_while_a_start_over_waits_for_it(tmp_path)
     assert look() is False, "an asked request with no mover running (Not now): Connect goes on"
     mover = _child(tmp_path, 'held = locks.take(locks.PROFILE_MOVE, "Setting your old Surasura aside")', "mover")
     try:
-        assert look() is True, "the mover waits for the others: Connect stops"
+        assert look() == profile_reset.START_OVER, "the mover waits for the others: Connect stops"
         profile_reset.cancel_request()
-        assert look() is False, "the profile-move lock alone (Move my library) is no Start over"
+        assert look() is False, "the profile-move lock alone, for no library move, is no Start over"
     finally:
         _end(mover)
 

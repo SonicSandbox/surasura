@@ -283,8 +283,8 @@ def test_the_cover_scan_flag_answers_idle_as_the_real_writer_and_off_the_scan_st
 def test_a_hover_rest_bakes_the_rows_ghost_so_the_lift_bakes_none(world):  # noqa: F811
     # hover-lift times C5's bake where it now happens (the pointer resting on a row), so the rest must bake it and
     # the lift after it must find it ready — else the moment times the old lift
-    from PyQt6.QtTest import QTest
     from app.qt import rows
+    from tests.qt.conftest import wait_until
     from tests.qt.test_drag import lift as lift_row
     _seed, win, _writer = world()
     lst = lst_of(win)
@@ -293,8 +293,9 @@ def test_a_hover_rest_bakes_the_rows_ghost_so_the_lift_bakes_none(world):  # noq
     win.moves._ghosts.clear()
     bench_drag.hover_rest(lst, i)
     assert lst._hover == i
-    QTest.qWait(rows.HOVER_WARM_MS + 150)
-    assert win.moves.ghost_bakes == before + 1                            # baked as the pointer rested
+    # waited for, never a fixed rest: a loaded machine's warm timer fires later (tests/FLAKES.md)
+    assert wait_until(lambda: win.moves.ghost_bakes > before, 5), "the rest baked no ghost"
+    assert win.moves.ghost_bakes == before + 1                            # baked as the pointer rested, once
     lift_row(win, i)
     assert win.moves.ghost_bakes == before + 1                            # the lift took it as it was
     win.moves.cancel()

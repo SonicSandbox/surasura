@@ -471,6 +471,7 @@ ROWS = (
     _row("finish_cards", "content", "choice", ("finish_cards",), options=settings_manager.FINISH_CARDS),
     _row("split_books_by", "content", "choice", ("split_books_by",), options=("chapters", "even")),
     _row("split_length", "content", "number", ("split_length",), bounds=(1, None)),
+    _row("known_score", "content", "choice", ("known_score",), options=("words", "sentences")),   # COMPREHENSION-1
     _row("use_every_core", "content", "toggle", ("use_every_core",), adv=True),      # K5 C4: big first reads
     _row("enable_youtube_transcripts", "content", "toggle", ("enable_youtube_transcripts",), when=_YOUTUBE),
     # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on

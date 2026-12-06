@@ -1648,6 +1648,10 @@ class SettingsPage(QWidget):
     def _write(self, settings, changes):
         """`changes` to the service, and what such a write sets going."""
         self.store.set(changes)
+        if "known_score" in changes:                # COMPREHENSION-1: the rows and the journey repaint at once
+            painted = getattr(self.shell, "score_changed", None)
+            if painted is not None:
+                painted(changes["known_score"])
         from app.qt import settings_store
         settings_store.resume_connect(settings, changes)             # the automation row on: Connect's marks
         settings_store.kick_on_release(settings, changes, self.store, win=self.shell)  # trust turned on: the

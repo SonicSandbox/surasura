@@ -192,8 +192,10 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
         counts[0][orth] = counts[0].get(orth, 0) + 1
         counts[1][surface] = counts[1].get(surface, 0) + 1
 
+    lines = unclear = one = 0       # *Known sentences* (COMPREHENSION-1): as main()'s walk counts them
     for s_text, s_tokens in sentences:
         unknown = []                # (key, surface, orth) of the sentence's unknown words
+        before = tokens
         for t_no, (lemma, reading, surface, orth) in enumerate(s_tokens):
             key = (lemma, reading)
             state = state_of(key)
@@ -217,6 +219,16 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
         rare = None
         if unknown and not rare_set.isdisjoint([u[0] for u in unknown]):
             rare = {u[0] for u in unknown if u[0] in rare_set}
+        if tokens > before:
+            lines += 1
+            if unknown:
+                left = {u[0] for u in unknown}
+                if rare:                # a rare compound is its free parts not yet known (main()'s `unique_lrs`)
+                    left = {unit for lr in left for unit in learning.units(lr) if not (known(unit) or never(unit))}
+                if left:
+                    unclear += 1
+                    if len(left) == 1:
+                        one += 1
 
         found = phrase_set.find(s_tokens, s_text) if phrase_set is not None else ()
         taken = None
@@ -344,8 +356,9 @@ def record(sentences, view, file_path=None, source_type=None, names=None):
             prog_credits += (k, n)
     prog = [sum(file_counter.values()), baseline, prog_tokens, [x for k, n in prog_given.items() for x in (k, n)],
             prog_credits, met, [[lemma, n] for lemma, n in siblings.items()]]
-    return {"main": main, "ph": ph, "sp": sp, "prog": prog, "spc": spc, "uses": uses, "phrases": dict(phrase_uses),
-            "spelled": spelled, "tokens": tokens, "counts": counts, "bound": bound_all, "tally": (tally, taken_names), "names": names,
+    return {"main": main, "ph": ph, "sp": sp, "prog": prog, "ks": [lines, lines - unclear, one], "spc": spc, "uses": uses,
+            "phrases": dict(phrase_uses), "spelled": spelled, "tokens": tokens, "counts": counts, "bound": bound_all,
+            "tally": (tally, taken_names), "names": names,
             "plan": view.plan.header["run_signature"], "keys": len(view.keys),
             "name": os.path.basename(file_path) if file_path else None, "path": _path_of(file_path, language)}
 
@@ -1068,7 +1081,7 @@ def estimate(view, gates, order, rec, rel=None, placed=()):
     total, baseline = rec["prog"][0], rec["prog"][1]
     return {"words": words, "n_new_top": top, "n_new_after_show": after, "after": anchor,
             "known_pct": round(baseline / total * 100, 2) if total else None, "known": baseline, "counted": total,
-            "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
+            "ks": rec.get("ks"), "exact": exact, "moved": moved, "record": {name: rec[name] for name in RECORD_FIELDS}}
 
 
 def pick_words(view, path, listed, send_grammar=True):

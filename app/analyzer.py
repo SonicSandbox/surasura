@@ -271,7 +271,10 @@ ENSURE_AUDIO_EXAMPLE = False
 #     any other kind at each caption join (a comma or an arrow runs on); before, such a video read as one sentence
 #     (no examples, no i+1). And two speakers in one cue — every line opening with a dash — are two sentences
 #     (close_caption; the cue reader closes them the same way). SCHEMA_VERSION 36. 3.0.25.
-ENGINE_REVISION = 59
+# 60: *Known sentences* (COMPREHENSION-1): each file's sentences holding a counted word, those with no word left to
+#     learn and those one word away — the report's Known Sentences (%) column, the plan line's "ks" and the counts
+#     table's three arrays (COUNTS_FORMAT 3). The list and its words are unchanged; SCHEMA_VERSION unchanged (36). 3.0.25.
+ENGINE_REVISION = 60
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -5197,9 +5200,10 @@ def plan_lines(run):
                 if found:
                     spellings.append(found)
         prog = _plan_progressive(run, f, file_path, index, met)
+        ks = list(run["ks"][f]) if run.get("ks") is not None else None
         if table is not None:
-            table.add(main, phrases, prog)
-        line = {"f": f, "main": main, "ph": phrases, "sp": spellings, "prog": prog}
+            table.add(main, phrases, prog, ks)
+        line = {"f": f, "main": main, "ph": phrases, "sp": spellings, "prog": prog, "ks": ks}
         if not in_table:
             line["fs"] = firsts
         yield _plan_json(line)
@@ -5430,6 +5434,7 @@ def _redraw_from_plan(language, data_dir, found_files, sig_parts, run_sig, libra
                         f.write(f"  Total Words: {stat['Total Words']}\n")
                         f.write(f"  Known Words: {stat['Known Count']}\n")
                         f.write(f"  Coverage: {stat['Coverage (%)']}%\n")
+                        f.write(f"  Known sentences: {stat.get('Known Sentences (%)', 0)}%\n")
                         f.write("\n")
             write_list(_write_text_stats, OUTPUT_STATS)
             text = json.dumps(file_stats, ensure_ascii=False)   # (the Generate's form: no indent, the C encoder)
@@ -6363,6 +6368,7 @@ def settings_signature(settings, language):
     look, P3.3: which band the plan was cut at)."""
     _NON_ANALYSIS_SETTINGS = {
         "theme", "open_app_mode",
+        "known_score",                  # COMPREHENSION-1: which score the window and the journey paint (both counted)
         "zen_limit",                    # Zen's size (retired with Zen, J-RETIRE): an older settings.json still holds it
         "words_per_day", "show_words_per_day",
         "open_count", "skipped_version", "failed_update_version",
@@ -6842,6 +6848,12 @@ def _forget_redraw(results_dir):
             os.remove(os.path.join(results_dir, name))
         except OSError:
             pass
+
+
+def known_sentences_pct(ks):
+    """*Known sentences* (COMPREHENSION-1) of a file's (sentences holding a counted word, those with no word left to
+    learn, those one word away): the clear ones ÷ the sentences, % to two places as Coverage (%); 0 with none."""
+    return round(100.0 * ks[1] / ks[0], 2) if ks and ks[0] else 0
 
 
 def engine_id():
@@ -7381,6 +7393,7 @@ def main():
     spoken_file_count = 0       # subtitle/YouTube files, i.e. how much listening material there is
 
     file_stats = []
+    file_ks = []                # *Known sentences*: each file's (sentences, clear, one word away), in found_files' order
     
     # 3. Process Files (Aggregation Phase)
 
@@ -8058,6 +8071,8 @@ def main():
             _cores.file(file_path, _table)
 
         file_total_words, file_known_words = walked.counted()
+        file_lines = walked.lines()   # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1)
+        file_unclear = file_one = 0   # ... and of those, the ones with a word left to learn, and with exactly one
         file_counter = walked.counter()
         file_credits = Counter()                      # the words this file meets inside a rare compound
         file_phrases, file_bound = Counter(), Counter()   # its set phrases, and the uses its bound words give them
@@ -8127,6 +8142,12 @@ def main():
                 targets = unique_lrs.difference(rare)
                 unique_lrs = {unit for lr in unique_lrs for unit in _view.units(lr)
                               if not (_known(unit) or _never(unit))}
+            # *Known sentences* (COMPREHENSION-1): a sentence never walked here holds no word left to learn; one walked
+            # with an empty set (a name the switch left out, a piece, a phrase alone) is clear too.
+            if unique_lrs:
+                file_unclear += 1
+                if len(unique_lrs) == 1:
+                    file_one += 1
 
             # The set phrases here (above): each one counted for its row as a word is; a word living only inside its
             # phrase gives the phrase that use (no count, score or example of its own from it — it still makes the
@@ -8432,12 +8453,14 @@ def main():
         if file_pieces:
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
+        file_ks.append((file_lines, file_lines - file_unclear, file_one))
         file_stats.append({
             "File": os.path.basename(file_path),
             "Path": _row_path(file_path, data_dir),
             "Total Words": file_total_words,
             "Known Count": file_known_words,
-            "Coverage (%)": round(coverage, 2)
+            "Coverage (%)": round(coverage, 2),
+            "Known Sentences (%)": known_sentences_pct(file_ks[-1])
         })
         if file_unlisted:
             # The one-kanji words here the list can't offer (§ One-character words) — a name read as a common noun
@@ -9330,6 +9353,7 @@ def main():
             f.write(f"  Total Words: {stat['Total Words']}\n")
             f.write(f"  Known Words: {stat['Known Count']}\n")
             f.write(f"  Coverage: {stat['Coverage (%)']}%\n")
+            f.write(f"  Known sentences: {stat.get('Known Sentences (%)', 0)}%\n")
             f.write("\n")
         try:
             print(f"Saved stats to {OUTPUT_STATS}")
@@ -9635,7 +9659,7 @@ def main():
                 "freq_data": freq_data, "phrase_set": _phrase_set, "word_state": _word_state,
                 "token_cache": file_token_cache, "credit_cache": file_credit_cache, "phrase_cache": file_phrase_cache,
                 "bound_cache": file_bound_cache, "piece_cache": file_piece_cache, "keys": plan_keys,
-                "prog": plan_prog,
+                "prog": plan_prog, "ks": file_ks,
                 "pick": {"keys": row_keys, "sentences": sentences, "firsts": first_rows, "cowords": cowords,
                          "picked": picked, "place": src_place, "sources": source_list,
                          "recency_files": RECENCY_FILES, "ensure_audio": bool(ENSURE_AUDIO_EXAMPLE),

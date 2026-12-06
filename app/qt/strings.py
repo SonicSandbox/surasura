@@ -68,6 +68,7 @@ FOLDER_GONE = {"up": "That folder is gone: opened the one above it",
 WHATIF_NAME = "What if you added {title} back"
 WHATIF_HEADING = "WHAT IF I ADDED IT BACK?"
 WHATIF_LINE = "At the top of Current it would bring {n} new words · {pct} known"
+WHATIF_LINE_SENTENCES = "At the top of Current it would bring {n} new words · {pct} of its sentences known"   # PROVISIONAL
 WHATIF_DASH = "—"
 WHATIF_PCT = "{pct} %"
 WHATIF_WORDS = "The first new words you'd meet: {words}"
@@ -634,6 +635,7 @@ ROWS_DONE_ALL_MIX_TIP = "Every file of it is watched"         # hato's mix never
 # nothing to learn (ignored words; in Japanese with the one-character rule on, の は を …) — so *37% known* beside
 # *0 known* misread; "won't need to learn" is true in both languages, with the rule on or off
 ROWS_HERO_KNOWN = "{pct}% of its words you won't need to learn · "     # (view_rows' "pct_hero" says it the same)
+ROWS_HERO_SENTENCES = "{pct}% of its sentences have no new word · "    # COMPREHENSION-1 (PROVISIONAL words)
 ROWS_HERO_PCT_TIP = ("The words you know, the words you ignore and, in Japanese, the small one-character words "
                      "(の, は, を…) with nothing to learn: together {pct}% of its words")
 ROWS_HERO_NEW_LINK = "{n} new words ↗"

@@ -318,6 +318,12 @@ def well_point(win, name):
     return dock.mapToGlobal(r.center().toPoint())
 
 
+def swallow_over(win):
+    """A press right after a drop is swallowed (`click-swallow-after-drag`): waited out, never a fixed pause
+    (tests/FLAKES.md)."""
+    assert wait_until(lambda: time.monotonic() >= win.moves._swallow_until and not win.moves._filtering, 5)
+
+
 def settle(ms=60):
     QTest.qWait(ms)
     QApplication.processEvents()
@@ -817,7 +823,7 @@ def test_G3_2_the_finished_tab_goes_out_on_esc_and_never_lights_for_hatos_mix(wo
     QApplication.sendEvent(lst_of(win), QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
                                                   Qt.KeyboardModifier.NoModifier))
     assert win.moves.running is None and not tab.drop_lit and calls(writer) == []
-    QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 30)
+    swallow_over(win)
     assert drag.is_mix(rows_of(win)[0])
     lift(win, 0)
     move_global(win, tab_point(win))
@@ -883,7 +889,7 @@ def test_the_click_right_after_a_drag_is_swallowed(world):
     press(lst, at)                                                    # within click-swallow-after-drag
     release(lst, at)
     assert lst.model().open_key is None
-    QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 30)
+    swallow_over(win)
     press(lst, at)
     release(lst, at)
     assert lst.model().open_key == lst.model().entries[i][1].key
@@ -916,7 +922,7 @@ def test_E6_an_outside_change_during_a_drag_waits_for_the_drop(world):
     row = rows_of(win)[3]
     lift(win, 6)
     seed.library.commit(items=[{"id": row.episodes[0].id, "watched": 1}])        # a sync lands mid-drag
-    QTest.qWait(200)
+    assert wait_until(lambda: win.services.library._held_dirty, 3)                 # read, held (waited for: FLAKES.md)
     assert not rows_of(win)[3].episodes[0].watched                                 # never under the hand
     win.moves.cancel()
     assert wait_until(lambda: rows_of(win)[3].episodes[0].watched, 3)              # applied at the drop
@@ -1100,7 +1106,7 @@ def test_a_lift_during_the_last_drops_glide_keeps_its_ghost_shown_for_the_whole_
         move_global(win, target)
         clock.use_test_time()                                         # the glide moves only when the test says so
         release_global(win, target)
-        QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 20)   # past the click swallowed after a drag,
+        swallow_over(win)                                             # past the click swallowed after a drag,
         assert win.moves.ghost.isVisible()                            # still inside the glide
         lift(win, 4)
         clock.advance(theme.MOTION["ghost-glide"] + 100)              # the old glide's end has passed
@@ -1841,7 +1847,7 @@ def test_C6_no_row_is_painted_ahead_while_a_drag_parts_the_rows_and_it_resumes_a
     fin._warm_one()                                                   # a hidden list laid out like the dragged one
     lst._warm_one()
     assert warmed == [] and lst._warm.isActive() and fin._warm.isActive()     # each asked again once it rests
-    QTest.qWait(rows.WARM_IDLE_MS + 150)
+    QTest.qWait(rows.WARM_IDLE_MS + 150)        # a window, kept on purpose: while the drag holds, nothing is warmed
     assert warmed == []
     win.moves.cancel()
     assert wait_until(lambda: lst in warmed, 3)
@@ -2696,7 +2702,7 @@ def test_G3_2_up_next_done_with_every_file_watched_finishes_it_by_itself_and_und
     assert rows_of(win)[0].key == moved.key
     seed.library.commit(items=[{"id": e.id, "watched": 1} for e in moved.episodes])
     assert wait_until(lambda: all(e.watched for e in rows_of(win)[0].episodes), 3)
-    QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 30)
+    swallow_over(win)
     writer.calls.clear()
     done = click_hero_done(win)
     assert done[2] == strings.ROWS_DONE_ALL_TIP
@@ -2743,7 +2749,7 @@ def test_G3_2_up_next_done_on_a_splits_first_part_all_watched_joins_it_forward_n
     assert rows_of(win)[0].key == moved.key and drag.split_first(rows_of(win), rows_of(win)[0])
     seed.library.commit(items=[{"id": e.id, "watched": 1} for e in moved.episodes])
     assert wait_until(lambda: all(e.watched for e in rows_of(win)[0].episodes), 3)
-    QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 30)
+    swallow_over(win)
     settle()
     writer.calls.clear()
     click_hero_done(win)

@@ -560,3 +560,60 @@ def test_a_filtered_round_done_again_keeps_its_words_without_asking_anki():
     closed = CardCollection(offline=True)
     again = _data(_call(closed, state, "surasura_practice_start", {"again": first["round_id"]}))
     assert [w["word"] for w in again["round_words"]] == ["冒険"] and closed.requests == []
+
+
+def _store_files(language, change):
+    """`change(conn, paths)` on the token store's files (the test library's), committed."""
+    from app import token_index
+    store = token_index.open_store(language)
+    try:
+        change(store.conn, [p for (p,) in store.conn.execute("SELECT path FROM files")])
+        store.conn.commit()
+    finally:
+        store.close()
+
+
+def test_a_library_not_read_yet_says_so_never_that_no_card_comes_up(monkeypatch):
+    # No token store, or none of the files asked about read yet: the cards may well come up there, so the answer is
+    # the spec's "hasn't read the library yet", never "none of them come up".
+    from app import token_index
+    _library("ja", JA_LINES, [JA_DECK])
+    state = _state(known_texts=JA_LINES)
+    _store_files("ja", lambda conn, paths: conn.execute("DELETE FROM files"))
+    unread = _said(_call(_deck(), state, "surasura_practice_start", {"source": "struggling", "upcoming": 2}))
+    monkeypatch.setattr(token_index, "open_reader", lambda language: None)
+    no_store = _said(_call(_deck(), state, "surasura_words", {"which": "struggling", "upcoming": 2}))
+    for said in (unread, no_store):
+        assert said.startswith("Surasura hasn't read the library yet") and "source soon" in said, said
+
+
+def test_a_batch_with_no_upcoming_or_title_says_what_it_goes_with():
+    # batch is the filter's next words: without upcoming or title it has nothing to page through.
+    _library("ja", JA_LINES, [JA_DECK])
+    said = _said(_call(_deck(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                       {"source": "struggling", "batch": 2}))
+    assert said == "`batch` goes with upcoming or title: the next words of the cards that come up there."
+
+
+def test_a_damaged_counts_entry_counts_its_episode_as_unread():
+    # A blob zlib can't read (a crash mid-write) is that file unread, as the title hover's `counts_of` reads it.
+    _library("ja", JA_LINES, [JA_DECK])
+
+    def damage(conn, paths):
+        conn.execute("UPDATE files SET counts=? WHERE path=?", (b"not zlib", [p for p in paths if p.endswith("第02話.txt")][0]))
+    _store_files("ja", damage)
+    brief = _data(_call(_deck_famous(), _state(known_texts=JA_LINES), "surasura_practice_start",
+                        {"source": "struggling", "upcoming": 2}))
+    assert [w["word"] for w in brief["round_words"]] == ["危険", "準備", "冒険"]
+    assert "1 episode" in brief["note"]
+
+
+def test_importing_the_server_module_loads_no_pydantic():
+    # app/listening.py imports mcp_server for its command line: pydantic (the tools' descriptions) is build()'s alone.
+    import subprocess
+    import sys
+    got = subprocess.run([sys.executable, "-c", "import sys, app.listening, app.cli.mcp_server; "
+                          "print('pydantic' in sys.modules)"], capture_output=True, text=True,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert got.stdout.strip() == "False", got.stderr
+

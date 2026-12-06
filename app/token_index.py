@@ -1349,12 +1349,15 @@ class Store:
 
     def file_counts(self, path):
         """{key: count} of the file at `path` as this store counted it (`key` is `make_key(lemma, reading)`), or None
-        when the file isn't in the store or has no counts yet: its counts blob, never its sentences (Piyo's struggling
+        when the file isn't in the store, has no counts yet or a damaged blob: its counts blob, never its sentences (Piyo's struggling
         words coming up in the journey; the title hover's `title_words.counts_of` reads the same)."""
         row = self.conn.execute("SELECT counts FROM files WHERE path=?", (_norm(path),)).fetchone()
         if not row or not row[0]:
             return None
-        return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+        try:
+            return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+        except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
+            return None
 
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one

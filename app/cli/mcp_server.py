@@ -31,8 +31,6 @@ import time
 from contextlib import contextmanager
 from typing import Annotated, List, Optional
 
-from pydantic import Field
-
 from app.anki_words import SOURCES as ANKI_SOURCES
 from app.cli import contract
 from app.practice import NAME, STARTER
@@ -59,6 +57,7 @@ COMING_UP_ON = {
              "order they come up.",
     "batch": "With source struggling and upcoming or title: batch gives the next words (1 first, then 2, 3, …).",
 }
+NO_FILTER = "`batch` goes with upcoming or title: the next words of the cards that come up there."
 NOT_STRUGGLING = ("upcoming, title and batch go with source struggling (the cards they struggle with in Anki, in what "
                   "comes next).")
 
@@ -417,12 +416,14 @@ def coming_up(state, language, per, upcoming=0, title=""):
     files, about, left = journey_files(language, upcoming, title)
     found = _anki_found(language, "struggling", STRUGGLING_MOST)
     kept, unread = _coming_up(state, language, found, files)
-    notes = [] if unread is not None else ["Surasura hasn't read the library yet."]
+    notes = []
     if left:
         notes.append(f"{left} more episodes or parts match; these are the first {FILES_MOST}.")
     if unread:
         notes.append(f"{unread} episode{' is' if unread == 1 else 's are'} not read by Surasura yet, so "
                      f"{'its' if unread == 1 else 'their'} words aren't here.")
+    if found and not kept and (unread is None or unread == len(files)):
+        raise ToolError(f"Surasura hasn't read the library yet: {INSTEAD}.")
     if found and not kept:
         where = (f"the next {upcoming} of \"{title}\"" if upcoming and title else f"\"{title}\"" if title
                  else f"the next {upcoming} episodes")
@@ -703,6 +704,8 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
             raise ToolError(NOT_STRUGGLING)
         upcoming, title, batch = _filters(upcoming, title, batch)
         filtered = bool(upcoming or title) or None
+        if not filtered and batch != 1:
+            raise ToolError(NO_FILTER)
     checker = state.checker(lang)
     if saved is not None:
         targets = practice_rounds.words(saved)[:words]
@@ -1401,6 +1404,7 @@ def build(state=None, warm=True, serving=False, calls=None):
 
     from mcp.server.mcpserver import MCPServer
     from mcp_types import ToolAnnotations
+    from pydantic import Field          # (here, not at the top: app/listening.py imports this module)
     from app import __version__
 
     state = state or ServerState()

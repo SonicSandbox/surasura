@@ -40,6 +40,17 @@ def page(qapp, tmp_path_factory):
         mode.set_setting(was)
 
 
+
+@pytest.fixture
+def level_picks(page):
+    """WL-4 (WHITELIST § 3.3): the page's *Choose words by* is Coverage %, which greys the level slider — a test that
+    drives the slider has the level pick for its length (another window's write), then Coverage % back."""
+    page.store_.outside({"strategy": "freq"})
+    wc.settle()
+    yield
+    page.store_.outside({"strategy": "coverage"})
+    wc.settle()
+
 @pytest.fixture(autouse=True)
 def _at_rest(page, monkeypatch):
     wc.home(monkeypatch, "settings")
@@ -287,7 +298,7 @@ def test_r2_a_wheel_notch_paints_only_the_strip_it_uncovers_and_the_scroll_bar(p
 
 
 # --- R4: the level slider's release ------------------------------------------------------------------------------ #
-def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(page):
+def test_r4_the_level_sliders_release_repaints_its_own_row_and_lays_nothing_out(page, level_picks):
     """A band chosen by a press and release on the slider: the slider's row repaints (its gems settle frozen), and the
     rest of the page doesn't; no layout pass, nothing made."""
     view = _in_view(page, page.rows["level"])
@@ -405,7 +416,7 @@ def test_r5_a_select_menu_opened_closed_and_opened_again_makes_no_widget(page):
 
 
 # --- R4: the level slider by an arrow key ------------------------------------------------------------------------ #
-def test_r4_a_level_sliders_arrow_key_repaints_its_own_row_and_lays_nothing_out(page):
+def test_r4_a_level_sliders_arrow_key_repaints_its_own_row_and_lays_nothing_out(page, level_picks):
     """An arrow key moves the level slider one band: the slider's row repaints (what it shows of the new band), and
     the rest of the page doesn't; no layout pass, nothing made."""
     view = _in_view(page, page.rows["level"])

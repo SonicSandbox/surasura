@@ -481,6 +481,9 @@ def test_a_known_words_press_is_refused_before_any_start_and_records_only_why(le
     from app.connect import kick
     word, _old, other = CASES[lang]
     item = _library(lang)
+    if route == "swap/queue":     # SWAP-FIX: *Same card, new sentence* swaps a Known word; *A new card* refuses it
+        h.write_settings(target_language=lang, connect_enabled=True,
+                         **{swap.SETTING: False, "swap_in_place_chosen": True})
     line_id = _line(lang, item, other)[0]
     _lists(lang, known=[word])
     started = []

@@ -906,7 +906,7 @@ def mokuro_pages(path, language):
         if os.stat(path).st_size > MOKURO_MAX_BYTES:
             return None, "Failed to read the volume: too large"
         data = json.loads(read_text(path, language))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:          # (RecursionError: JSON nested too deep)
         return None, f"Failed to read the volume: {e}"
     if not isinstance(data, dict) or any(k not in data for k in MOKURO_KEYS) or not isinstance(data["pages"], list):
         return None, "Failed to read the volume: not a mokuro file"

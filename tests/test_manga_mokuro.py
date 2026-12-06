@@ -225,11 +225,15 @@ def _broken(tmp_path, what):
         _mokuro(path, [_page(_block(7, None))])
     elif what == "a block not an object":
         _mokuro(path, [_page("冒険だ。")])
+    elif what == "nested too deep":                 # json's parser gives up with a RecursionError, not a ValueError
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("[" * 200_000 + "]" * 200_000)
     return path
 
 
 @pytest.mark.parametrize("what", ["json", "no pages", "pages not a list", "a key missing", "not an object", "empty",
-                                  "lines not a list", "a line not a string", "a block not an object"])
+                                  "lines not a list", "a line not a string", "a block not an object",
+                                  "nested too deep"])
 def test_a_broken_volume_is_no_text_never_a_crash(tmp_path, what):
     assert sources.book_parts(_broken(tmp_path, what), "ja") == (None, "text")
 
@@ -354,3 +358,35 @@ def test_a_mangas_title_is_a_manga_and_connect_reads_its_parts_as_text_only():
     assert ls.media_type_guess({"manga": 3}) == view_rows.media_type_guess({"manga": 3}) == "manga"
     assert path_utils.infer_source_type("Library/星の歌 第01巻/星の歌 第01巻_01.txt", marker_type="manga") == "manga"
     assert library.text_only({"rel_path": "Library/星の歌 第01巻/星の歌 第01巻_01.txt", "source_type": "manga"})
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_play_opens_a_parts_first_page_beside_the_volume_never_its_json(language):
+    # Sonic's review of #890: ▶ on a manga part opens its first page in the image viewer; no page folder, the volume's
+    # .cbz; neither, the part's own text. Never the .mokuro (a JSON file the learner can't read).
+    from app.services import play
+    store, _data_dir = _empty(language)
+    src = _drive("Manga")
+    volume = os.path.join(src, "星の歌 第03巻.mokuro")
+    _mokuro(volume, _pages(45, language))
+    pages = os.path.join(src, "星の歌 第03巻")
+    os.makedirs(pages)
+    for n in range(1, 46):
+        open(os.path.join(pages, f"{n:03d}.png" if n == 24 else f"{n:03d}.jpg"), "wb").close()  # 24: re-encoded
+    with store:
+        _look(store, language, store.add_source(src), first=True)
+        parts = _items(store)
+
+    def opened(i):
+        item_id, rel = parts[i]
+        return play.to_open(language, item_id, rel, "manga")
+    assert [opened(i) for i in (0, 1)] == [(os.path.join(pages, "001.jpg"), None),
+                                          (os.path.join(pages, "024.png"), None)]
+    import shutil
+    shutil.rmtree(pages)
+    open(os.path.join(src, "星の歌 第03巻.cbz"), "wb").close()
+    assert opened(0) == (os.path.join(src, "星の歌 第03巻.cbz"), None)
+    os.remove(os.path.join(src, "星の歌 第03巻.cbz"))
+    path, why = opened(1)
+    assert why is None and not path.lower().endswith(".mokuro") and os.path.isfile(path)     # the part's own text
+

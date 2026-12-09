@@ -263,11 +263,16 @@ def check_update():
         raise CliError("update-staged", "Surasura is installing an update. Try again once it has restarted.")
 
 
-def check_token_stores():
-    """Refuse (`version-skew`) when a token store was written by another schema than this program's (02 §7), opening
-    each read-only so the check itself can never wipe one. An unreadable store is left to the verb that needs it."""
+def check_token_stores(languages=("ja", "zh")):
+    """Refuse (`version-skew`) a token store of `languages` (the verb's: `__main__._store_languages`) that a newer
+    Surasura wrote — `user_version` above this program's SCHEMA_VERSION (02 §7), as `check_build` does for the library
+    store: this program's writer builds any other schema's store again from nothing (`token_index._ensure_schema`), so
+    it would wipe the newer program's. An older store passes: every reader here reads it as not built
+    (`token_index.open_reader`, `verbs._cached_known`) and the next writer — the window's index check, a Generate —
+    builds it again. Each store opened read-only, so the check itself can never wipe one; an unreadable store is left
+    to the verb that needs it."""
     from app import token_index
-    for language in ("ja", "zh"):
+    for language in languages:
         path = token_index.store_path_for(language)
         if not os.path.isfile(path):
             continue
@@ -280,10 +285,9 @@ def check_token_stores():
         except sqlite3.Error as e:
             log.warning("token store %s not checked: %s", path, e)
             continue
-        if version and version != token_index.SCHEMA_VERSION:
+        if version > token_index.SCHEMA_VERSION:
             raise CliError("version-skew",
-                           "This command line and Surasura's word index are from different versions. "
-                           "Open Surasura once, or update it.",
+                           "Your word index was last used by a newer Surasura. Update Surasura to use it here.",
                            language=language, store_schema=version, schema=token_index.SCHEMA_VERSION)
 
 

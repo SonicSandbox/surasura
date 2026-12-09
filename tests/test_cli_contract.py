@@ -389,15 +389,87 @@ def _store(root, language, version):
     return path
 
 
-def test_a_token_store_of_another_schema_is_version_skew_and_left_untouched(root):
+def test_a_token_store_from_a_newer_surasura_is_version_skew_and_left_untouched(root):
+    # This program's writer builds any other schema's store again from nothing (token_index._ensure_schema): a newer
+    # Surasura's store would be wiped, so it is refused, in words that say which way to go.
     path = _store(root, "zh", token_index.SCHEMA_VERSION + 1)
     before = path.read_bytes()
     code, lines, _raw, _err = run_cli(root, "_selftest", "ok")
     assert code == 2 and lines[0]["code"] == "version-skew"
     assert lines[0]["language"] == "zh" and lines[0]["store_schema"] == token_index.SCHEMA_VERSION + 1
+    assert "newer Surasura" in lines[0]["message"] and "Update Surasura" in lines[0]["message"]
     assert path.read_bytes() == before and not os.path.exists(f"{path}-wal")
     code, lines, _raw, _err = run_cli(root, "--version")           # --version still says what it is
     assert code == 0 and lines[0]["schema"] == token_index.SCHEMA_VERSION
+
+
+def _set_up(root, *languages):
+    for language in languages:
+        (root / "User Files" / language).mkdir(parents=True, exist_ok=True)
+
+
+def test_an_older_token_store_of_either_language_never_refuses_a_call(root):
+    # 3.0.25's lock-out: an update moves SCHEMA_VERSION, and a store no writer has opened since — the other language's
+    # above all, which the window never opens while it shows this one — refused every verb, Connect's included. An
+    # older store is the writer's to build again (the window's index check, a Generate); every reader here reads it as
+    # not built. The check itself writes nothing.
+    ja = _store(root, "ja", token_index.SCHEMA_VERSION - 1)
+    zh = _store(root, "zh", token_index.SCHEMA_VERSION - 30)
+    before = ja.read_bytes(), zh.read_bytes()
+    code, lines, _raw, _err = run_cli(root, "_selftest", "ok")
+    assert code == 0, lines
+    assert (ja.read_bytes(), zh.read_bytes()) == before
+
+
+def test_an_older_japanese_store_never_refuses_a_chinese_verb(root):
+    # The tester's case: a Chinese learner with a Japanese store from before the update.
+    _set_up(root, "zh")
+    _store(root, "ja", token_index.SCHEMA_VERSION - 1)
+    code, lines, _raw, _err = run_cli(root, "status", "--lang", "zh")
+    assert code == 0 and lines[-1]["language"] == "zh", lines
+
+
+def test_an_older_store_of_the_verbs_own_language_is_left_to_its_writer(root):
+    _set_up(root, "zh")
+    path = _store(root, "zh", token_index.SCHEMA_VERSION - 1)
+    before = path.read_bytes()
+    code, lines, _raw, _err = run_cli(root, "status", "--lang", "zh")
+    assert code == 0 and lines[-1]["language"] == "zh", lines
+    assert path.read_bytes() == before                  # status reads; the check reads: nothing built here
+
+
+def test_a_newer_store_refuses_only_the_calls_that_use_its_language(root):
+    _set_up(root, "ja", "zh")
+    _store(root, "ja", token_index.SCHEMA_VERSION + 1)
+    with open(root / "settings.json", "w", encoding="utf-8") as f:
+        json.dump({"target_language": "zh"}, f)
+    code, lines, _raw, _err = run_cli(root, "status", "--lang", "zh")
+    assert code == 0, lines
+    code, lines, _raw, _err = run_cli(root, "status")              # no --lang: the language Surasura is set to
+    assert code == 0 and lines[-1]["language"] == "zh", lines
+    code, lines, _raw, _err = run_cli(root, "logs")                 # opens no store
+    assert code == 0, lines
+    code, lines, _raw, _err = run_cli(root, "status", "--lang", "ja")
+    assert code == 2 and lines[-1]["code"] == "version-skew" and lines[-1]["language"] == "ja"
+    code, lines, _raw, _err = run_cli(root, "connect")              # Connect runs every set-up language
+    assert code == 2 and lines[-1]["code"] == "version-skew" and lines[-1]["language"] == "ja"
+
+
+@pytest.mark.parametrize("argv, settings, expected", [
+    (["status", "--lang", "zh"], None, ("zh",)),
+    (["known", "--lang", "ja"], None, ("ja",)),
+    (["status"], {"target_language": "zh"}, ("zh",)),               # as `verbs.language` reads it
+    (["list"], {}, ("ja",)),                                        # nothing set: Japanese, as the verb takes
+    (["register", "--lang", "zh", "--pairing", "-"], None, ("zh",)),
+    (["register", "--pairing", "-"], None, ("ja", "zh")),          # the record names its language: both
+    (["connect"], None, ("ja", "zh")),                              # every set-up language
+    (["_selftest", "ok"], None, ("ja", "zh")),
+    (["logs"], None, ()),                                           # opens no store
+])
+def test_each_call_checks_the_stores_of_the_languages_it_uses(monkeypatch, argv, settings, expected):
+    from app.cli import verbs
+    monkeypatch.setattr(verbs, "settings", lambda: settings if settings is not None else pytest.fail("read"))
+    assert cli._store_languages(cli._parser().parse_args(argv)) == expected
 
 
 def test_a_token_store_of_this_schema_passes(root):

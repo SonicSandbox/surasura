@@ -2663,6 +2663,7 @@ BEST_TIERS = {"now": "Current", "soon": "Soon", "goal": "Goal"}
 BEST_META = "{n} new · {hours}"
 BEST_META_REST = "rest: {n} new · {hours}"
 BEST_RATE = "{rate} /h"
+BEST_ROW_NAME = "{rank}. {title} · {meta} · {rate}"          # a row's accessible name
 BEST_TIP = ("{title}: about {rate} new words an hour\n{n} new in {hours} ({files} files) · counted as if it were at "
             "the top of Current")
 BEST_TIP_SHORT = "\nUnder 30 minutes in all: listed after the rest"

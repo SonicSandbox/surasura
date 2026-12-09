@@ -113,7 +113,8 @@ class PickRow(QWidget):
             return                       # (by identity: a Pick holds its row, whose == would walk every episode)
         self.pick, self.rank, self.share = pick, rank, share
         self.setToolTip(tip(pick))
-        self.setAccessibleName(f"{rank}. {pick.title} · {meta(pick)} · {strings.BEST_RATE.format(rate=rate_text(pick.rate))}")
+        self.setAccessibleName(strings.BEST_ROW_NAME.format(rank=rank, title=pick.title, meta=meta(pick),
+                                                            rate=strings.BEST_RATE.format(rate=rate_text(pick.rate))))
         here = at_top(pick)
         self.up.setEnabled(not here)
         self.up.setToolTip(strings.BEST_UP_HERE_TIP if here else strings.BEST_UP_TIP)

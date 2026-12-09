@@ -67,6 +67,7 @@ SITES = {
     "frame.py:GoalDock.hover": "a well's slot opening",
     "goal_sheet.py:Wash.flash": "Goal's sheet's row wash",
     "goal_sheet.py:GoalSheet.open": "Goal's sheet rising",
+    "best_next.py:BestSheet.open": "Best to mine next's sheet rising (WL-5)",
     "rows.py:RowsView._touch_to": "a row's hover lift, its neighbours and its hover look",
     "search.py:Wash.__init__": "search's row flash",
     "search.py:SearchCut._sink_to": "the search field's sink",
@@ -86,9 +87,9 @@ SITES = {
 }
 # "file:Class" -> each overlay (a `motion.Overlay` no other overlay builds on) opened at least once
 OVERLAYS = {
-    "add_menu.py:PasteCard", "arrivals.py:ArrivalsTray", "confirm.py:Confirm", "duties.py:UpdateSheet",
-    "finished.py:WhatIfCard", "frame.py:LevelPop", "goal_sheet.py:GoalSheet", "guide.py:GuidePanel",
-    "help_card.py:HelpCard", "search.py:Results",
+    "add_menu.py:PasteCard", "arrivals.py:ArrivalsTray", "best_next.py:BestSheet", "confirm.py:Confirm",
+    "duties.py:UpdateSheet", "finished.py:WhatIfCard", "frame.py:LevelPop", "goal_sheet.py:GoalSheet",
+    "guide.py:GuidePanel", "help_card.py:HelpCard", "search.py:Results",
     "settings_live.py:FormatPop", "settings_live.py:CreditsCard", "toast.py:ToastCard",
     "word_peek.py:WordPeek",
 }
@@ -382,6 +383,18 @@ class _Shots:
 
     def singleShot(self, ms, *args):
         self.shots.append((ms, args[-1]))
+
+
+@drives("best_next.py:BestSheet.open", "best_next.py:BestSheet")
+def test_sweep_best_to_mine_next_its_sheet_in_place_at_once(sweep, world):
+    # WL-5: the sheet rises on Goal's sheet's spring; under Reduced it stands in place at once, nothing on the clock
+    _seed, win, _writer = _reduced_window(sweep, world)
+    sweep.on()
+    sheet = win.best_next
+    sheet.open()
+    assert sheet.isVisible() and sheet.offset == 0 and sheet.geometry() == sheet.rest_rect()
+    sweep.still()
+    sheet.close()
 
 
 @drives("goal_sheet.py:GoalSheet.open", "goal_sheet.py:Wash.flash", "goal_sheet.py:GoalSheet",

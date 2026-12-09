@@ -1638,7 +1638,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "leave_them": ("Leave them", "Make no cards for them: they stop asking"),
     "make_cards": ("Make their cards", "Make the cards Surasura missed"),
     # Mattias's field report (3.0.0, #5; PROVISIONAL words)
-    "try_again": ("Try again", "Make the cards Anki Miner didn't: the ones it made are kept"),
+    "try_again": ("Try again", "Make the cards this part didn't get: the ones it made are kept"),     # CRASH-COUNT:
+    #                                                                       both ends (Anki Miner's, Surasura's error)
     # Kantan-B2 (AUDIT B4, Sonic's yes; PROVISIONAL words): *Not timed*'s *Check again*, the row's own
     "check_again": ("Check again", "Check its timing again: a subtitle you re-timed beside its video is read first"),
     # Kantan-B5 (Mattias's PR 421, PROVISIONAL words): the episode's own ⋯ entry, the same press

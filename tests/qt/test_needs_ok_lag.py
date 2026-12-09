@@ -213,3 +213,27 @@ def test_an_undo_that_couldnt_keeps_its_card_and_says_why(world, monkeypatch):
         QApplication.processEvents()
     assert key in ny.cards.cards and ny.cards.card(key).isVisible()
     assert qpress.arc(button(ny, key, "undo_swap")) is None     # its arc off: pressed again, it asks again
+
+
+def test_ok_pressed_while_its_cards_undo_runs_does_nothing_one_answer_at_a_time(world, monkeypatch):
+    # A-5: one card, one answer at a time — *OK* pressed while *Undo* still waits on Anki neither hides the card nor
+    # keeps an answer the undo is taking back; the undo's own end decides
+    from app.connect import swap
+    connect = _connect()
+    seed, win, writer, ny = world(connect=connect)
+    win.show_tab("needs")
+    key = _swap_key(ny, service.SWAPPED, WORD)
+    undo = Held(value={})
+    monkeypatch.setattr(swap, "act_undo", undo)
+    write = Held(real=service.answer)
+    monkeypatch.setattr(service, "answer", write)
+    _hold_gathers(ny, connect)
+    button(ny, key, "undo_swap").click()
+    assert wait_until(lambda: undo.calls, 5)
+    button(ny, key, "leave_swap").click()
+    assert key in ny.cards.cards and ny.cards.card(key).isVisible()
+    assert win.bar_line.full() != strings.NEEDS_SWAP_LEFT
+    undo.go.set()
+    assert wait_until(lambda: key not in ny.cards.cards, 5)
+    assert win.bar_line.full() == strings.NEEDS_SWAP_UNDONE
+    assert not write.calls                                      # no answer kept for a card being undone

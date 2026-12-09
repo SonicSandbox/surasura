@@ -71,15 +71,18 @@ def test_the_finish_choice_defaults_to_asking_as_before_the_setting():
     assert settings_manager.finish_cards({}) == settings_manager.finish_cards(None) == "ask"
 
 
+THREE = ("open_video", "open_book", "finish_cards")
+
+
 # --- the catalog's rows -------------------------------------------------------------------------------------------- #
 def test_the_three_rows_sit_in_content_stacked_each_key_placed_as_never_a_run():
     content = [row.id for row in catalog.rows("content")]
     assert content.index("open_video") < content.index("open_book") < content.index("finish_cards")
-    assert set(catalog.STACKED) == {"open_video", "open_book", "finish_cards"}
+    assert set(THREE) <= set(catalog.STACKED)
     for key in ("open_video", "open_video_program", "open_book", "open_book_program", "finish_cards"):
         assert settings_placement.PLACED[key] == "neither" and key in catalog.reachable()
         assert key in settings_manager.DEFAULT_SETTINGS
-    for row_id in catalog.STACKED:
+    for row_id in THREE:                                  # (STACKED holds WL-4's word list row too)
         row = catalog.ROW[row_id]
         assert row.kind == "choice" and catalog.visible(row, {}, "ja") and catalog.visible(row, {}, "zh")
         assert row.label and row.help and row.tip               # its ? and its tooltip (the Qt guide)
@@ -97,7 +100,7 @@ def test_a_program_rows_second_choice_reads_choose_until_one_is_kept_then_its_na
 
 
 def test_every_choice_has_its_own_tip():
-    for row_id in catalog.STACKED:
+    for row_id in THREE:                                  # (STACKED holds WL-4's word list row too)
         row = catalog.ROW[row_id]
         tips = catalog.option_tips(row, CHOSEN)
         assert all(tips.get(v) for v, _label, _line in catalog.options(row, CHOSEN, "ja")), row_id

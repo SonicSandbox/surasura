@@ -122,6 +122,10 @@ def test_the_page_colours_a_percent_by_the_windows_own_bands():
     from app.services import view_rows
     m = re.search(r"const LEARNED_AT = (\d+), HEADS_UP_BELOW = (\d+);", _read(PAGE))
     assert m and (int(m.group(1)), int(m.group(2))) == (view_rows.LEARNED_AT, view_rows.HEADS_UP_BELOW)
+    # ... and Known sentences' (COMPREHENSION-1): one constant, view_rows.SENTENCE_BANDS
+    m = re.search(r"const SENTENCE_BANDS = \[(\d+), (\d+)\];", _read(PAGE))
+    assert m and (int(m.group(1)), int(m.group(2))) == view_rows.SENTENCE_BANDS
+
 
 
 def test_the_page_writes_only_the_settings_keys_of_spec_1_4():
@@ -491,3 +495,16 @@ def test_an_empty_library_opens_on_its_empty_state(tmp_path, lang):
     assert not errs, errs
     assert switched is False
     assert "Generate" in stage and "Generate" in rail, (stage, rail)
+
+
+@needs_edge
+@pytest.mark.parametrize("lang,score", [("ja", "sentences"), ("zh", "words")])
+def test_the_score_setting_picks_the_bands_and_the_growth_line_keeps_the_words(tmp_path, lang, score):
+    # COMPREHENSION-1: the head's known_score colours an episode's % by Known sentences' bands (80 / 60); the growth
+    # line still shows the words' %, so it keeps the words' bands (97 / 93) in either mode
+    import journey_page_run as runner
+    path = runner.page_file(str(tmp_path), lang, 40, parts=fx.build(lang, 40, known_score=score))
+    res, errs = runner.run(path, "only=score")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails and len(res["out"]) >= 3, (fails, res["out"])

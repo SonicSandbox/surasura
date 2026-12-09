@@ -378,9 +378,9 @@ def test_the_chinese_shared_download_is_pinned_to_a_commit():
     assert re.fullmatch(r"https://raw\.githubusercontent\.com/SonicSandbox/surasura/[0-9a-f]{40}"
                         r"/release_assets/patterns/patterns_zh_shared\.zip", shared["url"])
     assert shared == {
-        "url": "https://raw.githubusercontent.com/SonicSandbox/surasura/c923aa14ff4fabd4adc8cb02349adc8e712fadfc"
+        "url": "https://raw.githubusercontent.com/SonicSandbox/surasura/2aa2df423aba6398a19c721dc30533cc772688b7"
                "/release_assets/patterns/patterns_zh_shared.zip",
-        "sha256": "bf49ff3992cb8a79c800a782302e97b8495c935f0efdaeba43110e3d29784568", "mb": 10,
+        "sha256": "167bd003bfc76839b100e9e947083bba02fe04ab1536bd64ad1a6d4e203a4c6e", "mb": 10,
         "credit": "Tatoeba, KdConv, Wikipedia, Wikinews and Leipzig Corpora Collection news (CC BY-SA 4.0)"}
 
 

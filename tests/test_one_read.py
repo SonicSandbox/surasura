@@ -181,15 +181,15 @@ def root(request, tmp_path_factory):
 def test_a_generate_reads_settings_once_opens_the_store_once_and_parses_the_names_once(root):
     # why: every step of the run takes the one copy of the settings it read at its start, and reads the run's own
     # store — the sentence choice no reader of its own; the name tables (the phrase basis, the known-words key) and
-    # the names list (the ignore set) parsed once in that store. Chinese has no names: none read.
+    # the names list (the ignore set) parsed once in that store — Chinese too since NAMES-ZH-1.
     root, language = root
     _moved_known(root, language)
     got = _counted(root, language, "generate")
     assert len(got["settings"]) == 1, f"settings.json once a run, at its start: {got['settings']}"
     assert got["import_settings"] >= 1, "the import's own read, told apart (the counter sees reads)"
     assert len(got["opens"]) == 1, f"the token store opened once: {got['opens']}"
-    assert got["tables"] == (1 if language == "ja" else 0), "the name tables parsed once"
-    assert got["names"] == (1 if language == "ja" else 0), "the names list parsed once"
+    assert got["tables"] == 1, "the name tables parsed once"
+    assert got["names"] == 1, "the names list parsed once"
 
 
 def test_a_redraw_after_a_move_reads_settings_once_and_opens_the_store_once(root):
@@ -223,11 +223,11 @@ def test_connect_and_junban_read_the_known_words_with_the_settings_they_hold_and
     ja = language == "ja"
     connect = _counted(root, language, "connect")
     assert connect["settings"] == [], f"Connect's known words: its own settings ({connect['settings']})"
-    assert connect["opens"] == [] and connect["names"] == (1 if ja else 0)
+    assert connect["opens"] == [] and connect["names"] == 1
     junban = _counted(root, language, "junban")
     assert junban["settings"] == [], f"Junban's known words: its own settings ({junban['settings']})"
     assert len(junban["opens"]) == 1, f"Junban's one store: {junban['opens']}"
-    assert junban["names"] == (1 if ja else 0)
+    assert junban["names"] == 1
     assert junban["ignored"] == connect["ignored"], "the same ignore set, names included"
     if ja:
         assert connect["ignored"], "the library's names are in it (Ignore names on)"

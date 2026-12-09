@@ -51,7 +51,7 @@ def _numbers(language):
 
 
 def _figures(table):
-    return {item: (known, counted) for item, (known, counted, _n) in table.items()}
+    return {item: (known, counted) for item, (known, counted, _n, *_) in table.items()}
 
 
 def _reads(monkeypatch):
@@ -124,7 +124,7 @@ def test_after_an_update_the_numbers_answer_from_the_plans_first_line(generated,
     table = numbers._table
     assert isinstance(table, M.Kept), "kept, faded: never shown as current"
     assert _figures(table) == _figures(shown), "% known from the plan's own counts, every row's"
-    assert {i: n for i, (_k, _c, n) in table.items()} == {i: n for i, (_k, _c, n) in shown.items()}, \
+    assert {i: n for i, (_k, _c, n, *_) in table.items()} == {i: n for i, (_k, _c, n, *_) in shown.items()}, \
         "each row's *N new* the last shown"
     assert numbers.wait_first(0) is True, "the first answer is in: the first list is built"
 
@@ -141,7 +141,7 @@ def test_after_an_update_with_no_start_figures_the_rows_keep_their_percent_known
     numbers._load()
     assert numbers.why() == "stale: engine" and seen["load"] == 0
     assert _figures(numbers._table) == _figures(shown)
-    assert all(n is None for _k, _c, n in numbers._table.values())
+    assert all(n is None for _k, _c, n, *_ in numbers._table.values())
 
 
 def test_a_plan_with_no_counts_table_beside_it_is_read_whole_as_before(generated, monkeypatch):

@@ -88,6 +88,9 @@ ANSWER_WHILE_UPDATING = {"status", "logs", "--version"}
 # The verbs that write nothing in the library: no write check first (3.0.1, Controlled folder access; `blocked`).
 READS_ONLY = {"status", "list", "logs", "_selftest", "--version"}
 
+# The verbs that open no token store: no store's schema looked at first (`_store_languages`).
+NO_TOKEN_STORE = {"logs"}
+
 
 def _parser():
     common = argparse.ArgumentParser(add_help=False)
@@ -130,6 +133,20 @@ def _refresh_tools_entry(verb):
         tools_entry.refresh()
     except Exception:
         contract.log.exception("surasura.json (the shared tools file) wasn't refreshed")
+
+
+def _store_languages(args):
+    """The languages whose token store the verb may open, for `contract.check_token_stores`: its `--lang`, else the
+    language Surasura is set to (`verbs.language`, as the verb reads it); every language for a verb without one
+    (Connect runs each set-up language) and for `register` without one (its record names the language); none for a
+    verb that opens no store."""
+    if args.verb in NO_TOKEN_STORE:
+        return ()
+    if not hasattr(args, "lang") or (args.verb == "register" and not args.lang):
+        return verbs.LANGUAGES
+    if args.lang:
+        return (args.lang,)
+    return (verbs.language(args, verbs.settings()),)
 
 
 def _hold_running(kind):
@@ -213,7 +230,7 @@ def main(argv=None, out=None):
             _refresh_tools_entry(verb)
             if args.version:
                 return _version(args)
-            contract.check_token_stores()
+            contract.check_token_stores(_store_languages(args))
             _check_folder_access(verb)
             return VERBS[args.verb][1](args)
 

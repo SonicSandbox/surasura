@@ -5781,15 +5781,30 @@ class Steps:
         mapping = setup[2]
         now = self._settings(lang)
         export = (held.get("set") or (None,) * 4)[3]
+        lined = picked.get("lineup") if picked.get("reading") else None
+        if lined:
+            # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
+            # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            from app.connect import lineup
+            groups, _rest = lineup.split(words, lined)
+            if groups:
+                (audio, srt), words = next(iter(groups.items()))
+                picked = dict(picked, reading=None, video=audio, offset=0.0,
+                              subtitle=lineup.lines_only(srt, words, os.path.join(run_dir, "lines", "1")))
         try:
-            got = anki_miner.render_line(miner, lang, _tag(job), picked["video"], picked["subtitle"], words, mapping,
-                                         self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,
+            got = anki_miner.render_line(miner, lang, _tag(job), picked.get("video"), picked.get("subtitle"), words,
+                                         mapping, self.loaded.get("connect_anki_miner_profile") or "Surasura", run_dir,
                                          attempt=attempt, subtitle_offset=float(picked.get("offset") or 0.0),
                                          known=setup[:2], show=(self.source(lang, job) or (None,))[0], word_audio=False,
                                          workers=power.pace_cuts(settings_manager.card_pace(now),
-                                                                 own=power.profile_cuts(export)))
+                                                                 own=power.profile_cuts(export)),
+                                         reading=picked.get("reading"))     # a book's or a text's line (SWAP-BOOK)
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
+            if e.kind == "no-reading":          # another Anki Miner since the pick: the book waits, as `_mine_one`'s
+                from app.connect import setup as connect_setup
+                connect_setup.note_anki_miner(e.verdict)
+                raise Skip(BOOKS_WAIT) from None
             if e.kind in ("no-render", "refused", "failed", "crashed", "timeout", "unreadable"):
                 return None, None, swap.NO_RENDER if e.kind == "no-render" else None
             raise _miner_wait_or_needs(e, self.url) from None

@@ -179,6 +179,22 @@ def test_every_control_is_wired_tipped_and_named_with_both_doors(main, anki, mon
     assert found == [] and walked >= 9      # ⟳, Backfill, ✕, .apkg, Restore, Replace, Sync, three switches
 
 
+def test_the_recheck_is_the_same_glyph_button_as_needs_yous(main, anki):
+    # the lead (12-09): one rule for ⟳ — the Anki window's re-check is the glyph *Needs you*'s Check again reuses,
+    # and it fell back to the same small, low symbol font; drawn by the same helper, one height on its middle
+    from app import theme
+    from app.qt import style
+    _choose(main)
+    w = _open(main)
+    b = w.btn_recheck
+    assert isinstance(b, style.GlyphButton) and b.text() == strings.ANKI_RECHECK
+    assert b.accessibleName() == strings.ANKI_RECHECK_NAME and b.toolTip() == strings.ANKI_RECHECK_TIP
+    ink = b.ink().boundingRect()
+    assert ink.height() == pytest.approx(theme.size("icon-glyph", style.current()[1]), abs=0.01)
+    assert (ink.center().x(), ink.center().y()) == pytest.approx((b.width() / 2, b.height() / 2), abs=0.01)
+    assert not any(isinstance(x, style.GlyphButton) for x in (w.btn_sync, w.btn_replace, w.btn_backfill))
+
+
 def test_the_anki_door_is_on_the_settings_tab_and_opens_one_window(main):
     op = next(o for o in windows.OPENERS if o.name == "anki")
     row = windows.launchers(main, main.page_widgets["settings"])      # the Settings tab's doors, as the shell will build them

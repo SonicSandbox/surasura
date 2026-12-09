@@ -328,7 +328,7 @@ def _nothing(conn, lang, waiting=None):
 
 
 def _waits(conn, lang, waiting=None):
-    """SPOILER-SAFE (D1): [[item id, n], …] — each item whose newest pick left `n` words waiting for a sentence from
+    """SPOILER-SAFE (D1): [[item id, n], …] — each item with `n` words waiting for a sentence from
     what you've watched (`ledger.waiting_of`; `waiting` its answer, read here when None), by item id: the episode's one
     line (the feed's `WAITS`)."""
     waiting = book.waiting_of(conn, lang) if waiting is None else waiting

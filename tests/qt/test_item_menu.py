@@ -59,6 +59,9 @@ class ItemWriter(FakeWriter):
     def set_media_type(self, work_ids, media_type, label=None):
         return self._put("set_media_type", [], label, work_ids=list(work_ids), media_type=media_type)
 
+    def set_seen_before(self, work_ids, on, label=None):
+        return self._put("set_seen_before", [], label, work_ids=list(work_ids), on=on)
+
     def remove(self, ids, label=None):
         return self._put("remove", ids, label)
 
@@ -301,6 +304,28 @@ def test_what_is_it_offers_every_store_type_the_rows_own_checked_and_sets_it_for
         title=row.title, kind=strings.ITEM_TYPES["drama"]), 5)
     win.items.menu_pick(row, "type-to", None)                        # back to Surasura's guess
     assert calls(writer, "set_media_type")[-1][2]["media_type"] is None
+
+
+@pytest.mark.parametrize("spoilers", ["none", "next"])
+def test_seen_it_before_is_offered_only_while_spoilers_filters_ticked_by_the_row_and_sets_its_title(world, spoilers):
+    # why: SPOILER-SAFE (Q4) — the entry means something only while *Spoilers* filters (at Allowed every sentence may
+    # be used: no entry); it sits beside *What is it?*, ticked by the title's mark, and its press turns the mark over
+    # for the title through the writer, with its toast (its Undo) at once
+    _seed, win, writer = world()
+    a, _b = split_parts(win)
+    row = rows_of(win)[a]
+    assert "seen" not in names(win.items.entries(row)), "Allowed: no entry"
+    win.services.settings.set({"logic": {"spoilers": spoilers}})
+    entries = win.items.entries(row)
+    assert names(entries)[names(entries).index("type") + 1] == "seen"
+    seen = next(e for e in entries if e.name == "seen")
+    assert (seen.label, seen.tip, seen.checked, seen.ok) == (strings.ITEM_MENU["seen"] + (False, True))
+    assert next(e for e in win.items.entries(row._replace(seen=True)) if e.name == "seen").checked is True
+    win.items.menu_pick(row, "seen")
+    assert calls(writer, "set_seen_before") == [("set_seen_before", [], {"work_ids": [row.work_id], "on": True})]
+    assert wait_until(lambda: win.toasts.card.message == strings.ITEM_SEEN_ON.format(title=row.title), 5)
+    win.items.menu_pick(row._replace(seen=True), "seen")
+    assert calls(writer, "set_seen_before")[-1][2]["on"] is False
 
 
 # --- ✂ Split here: the seam and ⋯ -------------------------------------------------------------------------------------- #

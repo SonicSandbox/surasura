@@ -286,6 +286,11 @@ Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("prestudied
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("ks", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
 Episode = namedtuple("Episode", Episode._fields + ("ks",), defaults=tuple(Episode._field_defaults.values()) + (None,))
+# --- SPOILER-SAFE (Q4): `seen`, the row's title marked ⋯ *Seen it before* (its sentences count as watched under
+# *Spoilers*): the menu's tick; False on a group's row (the entry is a title's) and in a cache from before (its `string`,
+# None, lands here: read as False)
+Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("seen", "string"),
+                 defaults=tuple(Row._field_defaults.values())[:-1] + (False, None))
 Arrival = namedtuple("Arrival", Arrival._fields + ("audio",), defaults=tuple(Arrival._field_defaults.values()) + ("",))
 
 
@@ -1808,7 +1813,8 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
                audio=audio,                                                            # a5-2
                n_top=0 if finished else sum(1 for e in eps if counts_toward_top(e, tier, keep)),   # 3.0.1 item 12
                elsewhere=away, level=level,                                            # Michi-CK2
-               prestudied=tuple(e.label for e in eps if e.prestudied))                 # J-STONES
+               prestudied=tuple(e.label for e in eps if e.prestudied),                 # J-STONES
+               seen=not group and bool(work.get("seen_before")))                       # SPOILER-SAFE (Q4)
 
 
 class RowCache:
@@ -2929,7 +2935,8 @@ def _row_from(data):
                    new_faded=bool(r.new_faded),                    # U-1 (U-A4): a cache from before held None there
                    cover=CoverRef(*r.cover) if r.cover else None,                  # W3.2 Q6
                    works=tuple(r.works or ()),                                     # LM11b G1
-                   prestudied=tuple(r.prestudied or ()))                           # J-STONES (JSON: a list)
+                   prestudied=tuple(r.prestudied or ()),                           # J-STONES (JSON: a list)
+                   seen=bool(r.seen))                                              # SPOILER-SAFE (a cache from before)
     plan = stone_plan.plan(r.episodes, r.next_index, r.media, r.key, r.source == "hato")     # planned again, not kept
     return r._replace(string=(plan, max(stone_plan.tightest(plan), stone_plan.ahead(plan))))
 

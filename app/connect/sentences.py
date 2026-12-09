@@ -212,6 +212,7 @@ def _library(language, store=None, ai=False, only=None, scored=False):
         dated = store.watched_dates()
         place = {item_id: n for n, item_id in enumerate(library.ahead(store))}
         paired = library.paired_parts(store)
+        before = store.seen_before_works() if scored else set()    # ⋯ *Seen it before* (`_safe`)
         root = get_data_path(language)
         # (the score's read, every file: a path from the folder's own join, the same string as os.path.join(root,
         # *parts) for parts that are neither empty nor a drive — the others take os.path.join itself)
@@ -231,7 +232,7 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                                                batch).fetchall()
         now = datetime.now(timezone.utc)
         kinds = _kinds(rows) if scored else {}
-        safe = _safe(rows, shows, place) if scored else {}
+        safe = _safe(rows, shows, place, before) if scored else {}
         reach = {}              # a paired book -> its line-up's reach (`lineup.reach`), read once for its parts asked
         for item_id, rel, tier, watched, work, folder, source_type, media, _anilist, _tmdb, _ord in rows:
             show = shows.get(library_store._show_of(item_id, work, folder)) or {}
@@ -262,8 +263,9 @@ def _library(language, store=None, ai=False, only=None, scored=False):
                     reach[book[0]] = None
             got = reach.get(book[0]) if book is not None else None
             hear = got if isinstance(got, lineup.Reach) else heard(text, got is not None, ai)
-            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) +                 ((show_only, book[:3:2] if book is not None else None, kinds.get(work)) + safe.get(item_id, (False, False))
-                 if scored else ())
+            out[key] = (item_id, context(seen, place.get(item_id), tier, now), hear, text) + (
+                (show_only, book[:3:2] if book is not None else None, kinds.get(work)) + safe.get(item_id, (False, False))
+                if scored else ())
         return out
     finally:
         if own:
@@ -296,11 +298,13 @@ def _kinds(rows):
 _STUDY_TIERS = {"now": 0, "soon": 1, "goal": 2}     # a show's episodes in the order you meet them: tier, then the store's
 
 
-def _safe(rows, shows, place):
+def _safe(rows, shows, place, before=frozenset()):
     """*Spoilers* (`logic.spoilers`): {item id: (safe, next)} for `_library`'s rows, in one pass over them (SPOILER-SAFE;
     SCOPE.md § 3). Safe = you've watched it: its watched mark (any tier), Finished (the `graduated` tier: a show's
-    other part still in Current is not), and — B2, a read rule (no mark written) — an episode of a started show before its newest watched
-    one, in the order you meet them (Current, Soon, Goal; the store's order in each). Pre-studied is never watched.
+    other part still in Current is not), every episode of a title marked ⋯ *Seen it before* (`before`: its work ids,
+    Q4; no mark written), and — B2, a read rule (no mark written) — an episode of a started show before its newest
+    watched one, in the order you meet them (Current, Soon, Goal; the store's order in each). Pre-studied is never
+    watched.
     Next = the next one you'll watch: each started show's first episode that isn't safe, and the first of the order
     ahead (`library.ahead`, `place`: 0) — *Next episode only* lets their lines in too (PROVISIONAL: a show you haven't
     started gives its first episode only when it is the very next)."""
@@ -315,8 +319,8 @@ def _safe(rows, shows, place):
             if watched and (show not in newest or spot > newest[show]):
                 newest[show] = spot
     out = {}
-    for item_id, _rel, tier, watched, *_rest in rows:
-        out[item_id] = (bool(watched) or tier == "graduated", False)
+    for item_id, _rel, tier, watched, work, *_rest in rows:
+        out[item_id] = (bool(watched) or tier == "graduated" or work in before, False)
     for show, items in by_show.items():
         top = newest.get(show)
         if top is not None:

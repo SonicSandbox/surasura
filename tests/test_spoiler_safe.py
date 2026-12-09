@@ -20,6 +20,9 @@ import pytest
 from app import sentence_score as SS
 from app.connect import sentences
 from tests.test_sentence_score import FESTIVAL, NIGHT, PREPARE
+from tests import services_helpers as h
+from tests.test_services_moves import (Heard, Library, LockHolder, journalled, lib, make_writer,  # noqa: F401
+                                       short_lock_wait)  # (the writer's fixtures, by name)
 
 FEST = ("文化祭", "ぶんかさい")
 MARKET = ("夜市", "yèshì")
@@ -417,7 +420,7 @@ def test_allowed_again_lets_every_waiting_word_in_and_a_word_off_the_list_stays_
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_only_the_newest_pick_says_what_waits(tmp_path, language):
-    # why: the newest pick of an episode is its record (`left_of`'s rule): once a later job picked it with its lines
+    # why: the newest pick of an episode that names the word is its record: once a later job picked it with its lines
     # let in, nothing of it waits any more — never queued again at every look
     from app.connect import level
     from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
@@ -432,6 +435,49 @@ def test_only_the_newest_pick_says_what_waits(tmp_path, language):
         ledger.set_state(again, "done", picked={"words": [{"word": waits[0], "reading": waits[1]}]})
         assert waiting_of(ledger.conn, language) == {}
         assert level.unwait(store, language, ledger, {waits}, None) == []
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_waiting_word_outlives_a_top_up_on_its_episode_and_is_made_once_you_watch_it(tmp_path, language):
+    # why: the lead's s2 ruling — the count may hide a waiting word, a card may not be lost. Under None a word of an
+    # unwatched episode waits; a top-up then picks that same episode for a newly listed word (which waits too); you
+    # mark the episode watched: both words are made from its own line, the first one as well as the top-up's
+    from app.connect import level, status
+    from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        item = eps[2]
+        _mined(ledger, language, item, [_left(waits, LEFT_WAITS)])
+        topped = ledger.queue_level(language, item, [other])             # the list grew: a top-up on that episode
+        ledger.set_state(topped, "done", picked={"words": [], "left": [_left(other, LEFT_WAITS)]})
+        assert waiting_of(ledger.conn, language) == {item: [waits, other]}, "the top-up's pick never hides the first"
+        assert status._waits(ledger.conn, language) == [[item, 2]], "the count reads the same source"
+        safe = lambda: frozenset(i for i, (ok, _next) in _flags(store, language).items() if ok)
+        assert level.unwait(store, language, ledger, {waits, other}, safe()) == [], "not watched yet"
+        store.set_watched([item])                                         # you watch it
+        assert level.unwait(store, language, ledger, {waits, other}, safe()) == [item]
+        job = ledger.job(language, item)
+        assert [tuple(w) for w in json.loads(job["words"])] == [waits, other]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_later_pick_that_names_a_waiting_word_decides_it_and_one_that_doesnt_leaves_it_waiting(tmp_path, language):
+    # why: the pick that names a word last says what it is — sent to Anki Miner (made, or turned down: its own reason)
+    # or cut from another episode's line is no longer waiting; a pick that never named it (a top-up's other words)
+    # leaves it waiting
+    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_WAITS, Ledger, waiting_of
+    waits, other = WAITERS[language]
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        _mined(ledger, language, 7, [_left(waits, LEFT_WAITS), _left(other, LEFT_WAITS)])
+        later = ledger.queue_level(language, 7, [other])
+        ledger.set_state(later, "done", picked={"words": [], "left": [_left(other, LEFT_ELSEWHERE)]})
+        assert waiting_of(ledger.conn, language) == {7: [waits]}
+        again = ledger.queue_level(language, 7, [waits])
+        ledger.set_state(again, "done", picked={"words": [{"word": waits[0], "reading": waits[1]}]})
+        assert waiting_of(ledger.conn, language) == {}
 
 
 def test_the_items_let_in_are_the_files_let_in(monkeypatch, tmp_path):
@@ -587,3 +633,172 @@ def test_seen_it_before_is_one_title_field_with_its_undo_and_the_feed_reads_it(l
         assert next(w for w in feed["works"] if w["id"] == work)["seen_before"]
         store.undo(change)
         assert store.seen_before_works() == set()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_title_seen_before_counts_every_episode_watched_and_its_unmark_takes_them_back(language):
+    # why: Q4 — ⋯ *Seen it before* on a show you saw elsewhere: every episode of it is safe (its sentences may be
+    # used), none of it is *next*; its marks stay as they are (nothing watched written); another show is untouched
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=2, episodes=3, loose=0, tiers=("now",))
+    with store:
+        first, second = _episodes(store)
+        work = store.conn.execute("SELECT work_id FROM items WHERE id = ?", (second[0],)).fetchone()[0]
+        assert work is not None
+        store.set_seen_before([work], True)
+        flags = _flags(store, language)
+        assert [flags[i] for i in second] == [(True, False)] * 3
+        assert not any(flags[i][0] for i in first), "another title is untouched"
+        assert not store.conn.execute(f"SELECT COUNT(*) FROM items WHERE watched AND id IN ({','.join('?' * 3)})",
+                                      second).fetchone()[0], "no watched mark written"
+        store.set_seen_before([work], False)
+        assert not any(_flags(store, language)[i][0] for i in second)
+
+
+# --- ⋯ *Seen it before*: the window's writer, the row, the menu --------------------------------------------------- #
+
+def test_the_windows_writer_marks_a_title_seen_before_with_its_undo_and_replays_it_after_a_crash(
+        lib, make_writer, short_lock_wait):
+    # why: the ⋯ press goes through the window's one writer (pending → saved, on the Undo stack); a store busy at the
+    # press keeps it in the journal, and a crash before it lands replays it at the next start (the command is
+    # idempotent: a title marked already keeps its date)
+    w, heard = make_writer()
+    work = lib.store.item(lib.ids("now")[0])["work_id"]
+    w.set_seen_before([work], True, label="Seen it before")
+    assert h.until(lambda: heard.saved)
+    assert lib.store.seen_before_works() == {work}
+    w.undo()
+    assert h.until(lambda: heard.undone)
+    assert lib.store.seen_before_works() == set()
+    holder = LockHolder(lib.db)
+    w.set_seen_before([work], True)
+    assert h.until(lambda: [op for op, _ids in journalled(lib.language)] == ["set_seen_before"])
+    w._abandon()                                        # the crash
+    holder.release()
+    w2, _heard2 = make_writer()
+    assert w2.replay()
+    assert h.until(lambda: lib.store.seen_before_works() == {work})
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_titles_row_carries_its_seen_it_before_mark_through_the_first_screens_cache(language):
+    # why: the ⋯ entry's tick reads the row (`Row.seen`, from the title the feed reads); the first screen's cache keeps
+    # it, and a cache written before the field reads it as unmarked, never an error
+    import json as _json
+    from app.services import view_rows as V
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=2, episodes=2, loose=0, tiers=("now",))
+    with store:
+        first, second = _episodes(store)
+        work = store.conn.execute("SELECT work_id FROM items WHERE id = ?", (second[0],)).fetchone()[0]
+        store.set_seen_before([work], True)
+        feed = store.read_feed(None, None)
+    view = V.build({r["id"]: r for r in feed["items"]}, {w["id"]: w for w in feed["works"]}, {}, language=language)
+    marks = {r.work_id: r.seen for r in view.rows}
+    assert marks[work] is True and [m for w, m in marks.items() if w != work] == [False]
+    back = V.from_cache(_json.loads(_json.dumps(V.to_cache(view))), language)
+    assert {r.work_id: r.seen for r in back.rows} == marks
+    old = V.to_cache(view)
+    old["rows"] = [list(r[:V.Row._fields.index("seen")]) + [None] for r in old["rows"]]   # before: `string` here
+    assert not any(r.seen for r in V.from_cache(_json.loads(_json.dumps(old)), language).rows)
+
+
+# --- D2: the switch-on offer — cards waiting in Anki with a sentence from something you haven't watched ------------- #
+
+def _made(ledger, language, item_id, cards):
+    """Connect made `cards` [(note, word, reading, sentence)] from `item_id`'s lines (a finished first mining)."""
+    job_id = ledger.queue(language, item_id, "line", None)
+    ledger.set_state(job_id, "done")
+    for note, word, reading, sentence in cards:
+        ledger.conn.execute("INSERT INTO outcomes (job_id, word, reading, sentence, outcome, note_id, attempt) "
+                            "VALUES (?, ?, ?, ?, 'made', ?, 1)", (job_id, word, reading, sentence, note))
+    ledger.conn.commit()
+
+
+class _Anki:
+    """AnkiConnect's two reads the offer asks (`find_cards` / `cards_info`): each note one card, `reps` its reviews."""
+
+    def __init__(self, reps):
+        self.reps, self.asked = reps, []
+
+    def find_cards(self, _url, query):
+        self.asked.append(query)
+        notes = [int(n) for n in query.split(":", 1)[1].split(",")]
+        return [n * 10 for n in notes if n in self.reps]
+
+    def cards_info(self, _url, ids, chunk=250):
+        return [{"cardId": c, "note": c // 10, "reps": self.reps[c // 10]} for c in ids]
+
+
+def _offer_world(monkeypatch, tmp_path, language, let_in, lines):
+    from app import anki_connect
+    from app.connect import ledger as book, sentences, spoiler_offer, swap
+    anki = _Anki({101: 0, 102: 0, 103: 4, 104: 0})
+    monkeypatch.setattr(anki_connect, "find_cards", anki.find_cards)
+    monkeypatch.setattr(anki_connect, "cards_info", anki.cards_info)
+    monkeypatch.setattr(sentences, "spoiler_items", lambda *_a: let_in)
+    monkeypatch.setattr(swap, "choose_line", lambda _lang, word, avoid=(), reading=None, **_k:
+                        (1, "x") if word in lines else None)
+    asked = []
+    monkeypatch.setattr(swap, "make_card", lambda *a, **k: asked.append((a, k)) or {"state": swap.ASKED})
+    ledger = book.Ledger(str(tmp_path / "ledger.sqlite"))
+    return spoiler_offer, ledger, anki, asked
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_switching_spoilers_on_offers_once_the_never_studied_cards_with_an_unwatched_sentence(
+        monkeypatch, tmp_path, language):
+    # why: D2 (Q6) — at switch-on, the cards Connect made from a line of something you haven't watched and haven't
+    # studied yet are offered once: *Swap N sentences* counts those a line from what you've watched can replace, the
+    # rest stay as they are; a studied card, or one from a watched episode, is never in it; asked once, never again
+    (fw, fr), (ow, orr) = WAITERS[language]
+    offer_mod, ledger, anki, _asked = _offer_world(monkeypatch, tmp_path, language, frozenset([1]), {fw})
+    with ledger:
+        _made(ledger, language, 1, [(100, ow, orr, "safe line")])                     # a watched episode's card
+        _made(ledger, language, 2, [(101, fw, fr, "a"), (102, ow, orr, "b"), (103, fw, fr, "c")])   # 103 studied
+        settings = {"logic": {"spoilers": "none"}}
+        assert offer_mod.offer(language, ledger.conn) is None, "nothing asked before Connect's look"
+        offer_mod.check(ledger, language, settings, "http://127.0.0.1:8765")
+        got = offer_mod.offer(language, ledger.conn)
+        assert (got["cards"], got["none"]) == (1, 1), "101 can be swapped; 102 has no line from what you've watched"
+        anki.asked.clear()
+        offer_mod.check(ledger, language, settings, "http://127.0.0.1:8765")
+        assert anki.asked == [] and offer_mod.offer(language, ledger.conn)["id"] == got["id"], "worked out once"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_swap_them_asks_the_full_swap_for_each_card_and_leave_them_never_asks_again(monkeypatch, tmp_path, language):
+    # why: *Swap them* goes through the one Swap (`swap.make_card`: in place by its own setting, its Undo) for each
+    # card offered, once; *Leave them* answers it; back at Allowed and on again, the offer is worked out afresh
+    (fw, fr), _other = WAITERS[language]
+    offer_mod, ledger, _anki, asked = _offer_world(monkeypatch, tmp_path, language, frozenset(), {fw})
+    with ledger:
+        _made(ledger, language, 2, [(101, fw, fr, "a"), (104, fw, fr, "d")])
+        on = {"logic": {"spoilers": "next"}}
+        offer_mod.check(ledger, language, on, "u")
+        assert offer_mod.accept(language, ledger) == 2
+        assert sorted(k["old_note"] for _a, k in asked) == [101, 104] and all(a[1] == fw for a, _k in asked)
+        assert offer_mod.offer(language, ledger.conn) is None and offer_mod.accept(language, ledger) == 0
+        offer_mod.check(ledger, language, {"logic": {"spoilers": "allowed"}}, "u")
+        offer_mod.check(ledger, language, on, "u")
+        assert offer_mod.offer(language, ledger.conn)["cards"] == 2, "switched on again: asked again"
+        offer_mod.decline(language, ledger)
+        offer_mod.check(ledger, language, on, "u")
+        assert offer_mod.offer(language, ledger.conn) is None and len(asked) == 2
+
+
+def test_an_offer_with_anki_closed_waits_for_a_look_that_can_read_it(monkeypatch, tmp_path):
+    # why: never an offer worked out from half a read — Anki closed, nothing is recorded, the next look tries again
+    from app import anki_connect
+    (fw, fr), _other = WAITERS["ja"]
+    offer_mod, ledger, _anki, _asked = _offer_world(monkeypatch, tmp_path, "ja", frozenset(), {fw})
+
+    def closed(*_a, **_k):
+        raise anki_connect.AnkiError("closed")
+    monkeypatch.setattr(anki_connect, "find_cards", closed)
+    with ledger:
+        _made(ledger, "ja", 2, [(101, fw, fr, "a")])
+        offer_mod.check(ledger, "ja", {"logic": {"spoilers": "none"}}, "u")
+        assert offer_mod.offer("ja", ledger.conn) is None
+        assert ledger.conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'spoiler_offer:%'").fetchone()[0] == 0
+

@@ -322,29 +322,39 @@ def left_of(language, item_ids, db_path=None):
 
 
 def waiting_of(conn, language):
-    """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item's newest pick that wait for a
-    sentence from what you've watched (`left` with why `LEFT_WAITS`), in their order; items with none left out. One
-    grouped read of the language's jobs (the newest pick of each item, as `left_of` reads it), only the picks that name
-    the reason parsed. `conn`: the ledger's own or a read-only one (the status record's)."""
+    """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
+    you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
+    The newest pick that names a word decides it (its `words`, sent to Anki Miner; its `left`, any reason; its
+    `elsewhere`): a later pick that never named it — a top-up's, for the episode's newly listed words — leaves it
+    waiting, so no waiting word is lost (the lead's s2 ruling). One read of the language's picks of the items that ever
+    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's)."""
     out = {}
     try:
         rows = conn.execute(
-            "SELECT j.item_id, j.picked FROM jobs j JOIN (SELECT MAX(id) AS id FROM jobs WHERE language = ? AND "
-            "picked IS NOT NULL GROUP BY item_id) n ON j.id = n.id WHERE j.picked LIKE ?",
-            (language, f"%{LEFT_WAITS}%")).fetchall()
+            "SELECT item_id, picked FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
+            "item_id FROM jobs WHERE language = ? AND picked LIKE ?) ORDER BY id",
+            (language, language, f"%{LEFT_WAITS}%")).fetchall()
     except sqlite3.OperationalError as e:
         if "no such column" in str(e):
             return out                  # a ledger older than `picked`: nothing ever waited in it
         raise
+    state = {}                          # {item_id: {(word, reading): waits?}}, insertion = first named
     for item_id, raw in rows:
         try:
-            left = (json.loads(raw) or {}).get("left") or ()
-        except (ValueError, AttributeError):
+            picked = json.loads(raw) or {}
+        except ValueError:
             continue
-        if not isinstance(left, list):
+        if not isinstance(picked, dict):
             continue
-        keys = [(str(w["word"]), str(w.get("reading") or "")) for w in left
-                if isinstance(w, dict) and w.get("word") and w.get("why") == LEFT_WAITS]
+        words = state.setdefault(item_id, {})
+        for part in ("words", "elsewhere", "left"):         # `left` last: a waiting word is `left`'s alone
+            named = picked.get(part)
+            for w in named if isinstance(named, list) else ():
+                if isinstance(w, dict) and w.get("word"):
+                    key = (str(w["word"]), str(w.get("reading") or ""))
+                    words[key] = part == "left" and w.get("why") == LEFT_WAITS
+    for item_id, words in state.items():
+        keys = [k for k, waits in words.items() if waits]
         if keys:
             out[item_id] = keys
     return out

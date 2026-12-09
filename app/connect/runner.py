@@ -951,6 +951,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
     if wait is not None:
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
+    _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
     only_marked = _prestudied_switch(steps, lang)   # PRESTUDIED-MINE: read once a pass (its change kicks a new look)
     outside = False
     tried = set()
@@ -1066,6 +1067,20 @@ def _swap_look(steps, ledger, lang, store_now):
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
+
+
+def _spoiler_offer(steps, ledger, lang):
+    """SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from something you haven't
+    watched, offered once on *Needs you* (`spoiler_offer.check`: worked out once a switch-on, never raises). A Steps
+    without settings (a stand-in) has none to read."""
+    read = getattr(steps, "_settings", None)
+    if read is None:
+        return
+    try:
+        from app.connect import spoiler_offer
+        spoiler_offer.check(ledger, lang, read(lang), getattr(steps, "url", None))
+    except Exception:
+        log.info("Connect: the spoilers offer wasn't looked at this time (%s)", lang, exc_info=True)
 
 
 def _swap_due(ledger, lang):

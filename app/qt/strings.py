@@ -1727,6 +1727,11 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
+    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): a swap on a card Surasura didn't make asks
+    "swap_ask_new": ("A new card", "A new card from the better sentence, beside it; the old one leaves your reviews"),
+    "swap_ask_same": ("Same card, new sentence",
+                      "The card keeps its reviews and due date; its sentence, audio and picture change"),
+    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3 (finished.py's ✕)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
     "open_logs": ("Open the logs folder",
@@ -1899,6 +1904,16 @@ NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
+# SWAP-ASK (PROVISIONAL): the ask's tick and its answers' done lines
+NEEDS_SWAP_ASK_EVERY = "Use this every time"
+NEEDS_SWAP_ASK_EVERY_TIP = "Your answer becomes Settings › Anki & mining › Cards Surasura didn't make"
+NEEDS_SWAP_ASK_NEW = "A new card · Surasura makes it from a better sentence"
+NEEDS_SWAP_ASK_SAME = "Same card · Surasura gives it a better sentence and keeps its reviews"
+NEEDS_SWAP_ASK_KEPT = " · from now on too (Settings › Anki & mining › Cards Surasura didn't make)"
+NEEDS_SWAP_ASK_GONE = "Already answered · nothing changed"
+NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"         # SWAP-ASK s3: the ✕ (Undo asks again)
+NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
+NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Anki & mining)"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"

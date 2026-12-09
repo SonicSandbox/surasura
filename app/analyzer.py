@@ -6567,6 +6567,7 @@ def settings_signature(settings, language):
         "loop_swap_flag",
         "swap_in_place_chosen",         # FS-2: whether *Swap gives* is the learner's pick, never a run
         "swap_in_place",                # FS-1: Swap rewrites a card in place or makes a new one, never a run
+        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
         "connect_video_folders",        # P2.5: where Connect looks for a moved video, never what a run counts
         "connect_trust_timing",         # P-LF-9: whether Connect mines an episode nothing can time, never a run
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run

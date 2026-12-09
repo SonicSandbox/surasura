@@ -5801,10 +5801,10 @@ class Steps:
                                          reading=picked.get("reading"))     # a book's or a text's line (SWAP-BOOK)
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
-            if e.kind == "no-reading":          # another Anki Miner since the pick: the book waits, as `_mine_one`'s
-                from app.connect import setup as connect_setup
+            if e.kind in ("no-reading", "no-audio"):    # another Anki Miner since the pick: the book (or a lined-up
+                from app.connect import setup as connect_setup  # book's audio) waits, as `_mine_one`'s
                 connect_setup.note_anki_miner(e.verdict)
-                raise Skip(BOOKS_WAIT) from None
+                raise Skip(BOOKS_WAIT if e.kind == "no-reading" else AUDIO_WAIT) from None
             if e.kind in ("no-render", "refused", "failed", "crashed", "timeout", "unreadable"):
                 return None, None, swap.NO_RENDER if e.kind == "no-render" else None
             raise _miner_wait_or_needs(e, self.url) from None

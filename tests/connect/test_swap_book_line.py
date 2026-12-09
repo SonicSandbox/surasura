@@ -213,11 +213,15 @@ def test_a_lined_up_books_swap_cuts_a_placed_word_from_the_audio_else_renders_th
 
 
 # --------------------------------------------------------------------------- #
-# 3. An Anki Miner that can't read books any more: the book waits, as mining's does
+# 3. An Anki Miner that can't read books (or mine audio) any more: the book waits, as mining's does
 # --------------------------------------------------------------------------- #
-def test_a_book_swap_with_an_anki_miner_that_cant_read_books_waits_never_falls_back(ledger, tmp_path, monkeypatch):
-    """Another Anki Miner since the pick (one naming `render` but not `reading`): nothing sent, the job skipped with
-    the books' wait (`BOOKS_WAIT`, as `_mine_one`'s `no-reading`), the swap still in place — never a new card for good."""
+@pytest.mark.parametrize("lined", [False, True])
+def test_a_book_swap_with_an_anki_miner_that_cant_read_it_waits_never_falls_back(ledger, tmp_path, monkeypatch,
+                                                                                 lined):
+    """Another Anki Miner since the pick, one naming `render` but not `reading` (a text's line) or not `audio-episodes`
+    (a lined-up book's word placed in its audiobook): nothing sent, the job skipped with the books' or audio's wait
+    (`BOOKS_WAIT` / `AUDIO_WAIT`, as `_mine_one`'s `no-reading` / `no-audio`: `_books_aside` reopens it once Anki Miner
+    can), the swap still in place — never a new card for good."""
     lang = "zh"
     anki = _card(Anki(), lang)
     row = _in_place_swap(ledger, lang, anki, monkeypatch, tmp_path)
@@ -225,12 +229,18 @@ def test_a_book_swap_with_an_anki_miner_that_cant_read_books_waits_never_falls_b
     noted = []
     from app.connect import setup
     monkeypatch.setattr(setup, "note_anki_miner", noted.append)
-    render = _Render(tmp_path / "run", lang, features=("render", "media"))
+    features = ("render", "media", "reading") if lined else ("render", "media", "audio-episodes")
+    if lined:
+        audio, srt = str(tmp_path / "book.m4b"), str(tmp_path / "book.srt")
+        monkeypatch.setattr(lineup, "split", lambda words, given: ({(audio, srt): [
+            dict(w, line_start=4.0, line_end=6.0, line_expansion=[0, 0], line_skip=[]) for w in words]}, []))
+        monkeypatch.setattr(lineup, "lines_only", lambda subtitle, words, folder: subtitle)
+    render = _Render(tmp_path / "run", lang, features=features)
     steps, _render = _steps(tmp_path, monkeypatch, anki, lang, render=render)
+    picked = _picked(_text(tmp_path, lang), lineup_state={"lined": True} if lined else None)
     with pytest.raises(runner.Skip) as e:
-        steps.swap_in_place(lang, job, _picked(_text(tmp_path, lang)), _book_words(lang), 1, ledger,
-                            swap.in_place_row(ledger, row["job_id"]))
-    assert e.value.why == runner.BOOKS_WAIT and noted == [render.info]
+        steps.swap_in_place(lang, job, picked, _book_words(lang), 1, ledger, swap.in_place_row(ledger, row["job_id"]))
+    assert e.value.why == (runner.AUDIO_WAIT if lined else runner.BOOKS_WAIT) and noted == [render.info]
     assert render.sent == []
     assert swap._rows(ledger, "id = ?", (row["id"],))[-1]["kind"] == swap.IN_PLACE
 
@@ -280,8 +290,8 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     """The report's job 552, made as it happened: the swap's job resumed at mining on a text's line, `render_line`
     crashing (3.0.25's TypeError) at one look and again at the next start — the ledger then holds what the report
     holds: `waiting`, resume `mining`, attempt 2, batch 1 `uncertain`, batch 2 `running`, no failure counted, its word
-    `uncertain`; and ONE open *Needs you* entry for the job (a repeat replaces its words: `ledger.need`'s one open entry
-    per language + kind + item). The fixed build's next look: batch 2 read back by the job's tag, a new batch renders
+    `uncertain`; and ONE open *Needs you* entry for the job (a repeat never adds a second: `ledger.need`'s one open
+    entry per language + kind + item, `one_open_need`). The fixed build's next look: batch 2 read back by the job's tag, a new batch renders
     the line, the card is rewritten in place, the job ends and its *Needs you* entry goes with it — no *Dismiss*."""
     word, _old, other = CASES[lang]
     anki = _card(Anki(), lang)
@@ -300,7 +310,7 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     for n in (1, 2):                    # 01:19, then 01:58 after a restart
         runner.run({}, [lang], steps=_BookSteps(str(tmp_path), plan, tmp_path), ledger=ledger,
                    sleep=lambda s: None, looks=1)
-        errors = [x for x in ledger.needs(lang) if x["kind"] == "error"]
+        errors = [x for x in ledger.needs(lang, listed=False) if x["kind"] == "error"]     # dismissed ones too
         assert len(errors) == 1 and errors[0]["job_id"] == jid and CRASH in errors[0]["say"], (n, errors)
     stuck = ledger.job_by_id(jid)
     assert (stuck["state"], stuck["resume"], stuck["attempt"], stuck["failures"]) == ("waiting", "mining", 2, 0)
@@ -316,4 +326,4 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     assert other in _plain(_value(anki, "Sentence")) and not any(op[0] == "add_note" for op in anki.log)
     assert ("fill", job["item_id"], [900], True) in steps_log    # Backfill's ふりがな for the rewritten card
     assert _episode(render)[1]["reading_file"] == os.path.abspath(text)
-    assert not [x for x in ledger.needs(lang) if x["kind"] == "error"]
+    assert not [x for x in ledger.needs(lang, listed=False) if x["kind"] == "error"]   # closed, not only hidden

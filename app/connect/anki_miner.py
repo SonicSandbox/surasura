@@ -1576,7 +1576,7 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
     `cli/api/runs.py` `_render_rows`), so no write lock is held. -> {(word, reading): {"fields": {Anki field: value},
     "files": [absolute paths]}} for each word it rendered (one it didn't: absent). Raises AnkiMinerError: `no-render`
     when this Anki Miner has no `render` (the swap then makes a new card: decision 12), as `mine_batch` does otherwise
-    (anki-closed, setup, no-reading, refused, crashed, timeout). `reading` (SWAP-BOOK): a book's or a text's file, as
+    (anki-closed, setup, no-reading, no-audio, refused, crashed, timeout). `reading` (SWAP-BOOK): a book's or a text's file, as
     `mine_batch` sends it (`runfile.reading_episode`, each word by its sentence; `video` and `subtitle` unused) —
     Anki Miner's `render` takes the run file `mine` takes, reading episodes too (3.11 `runs.py` `_mine`)."""
     info, profile = preflight(path, language, profile_name, known)
@@ -1587,6 +1587,9 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
         raise AnkiMinerError("setup", ZH_UPDATE, verdict=info)
     if reading is not None and READING not in (named or ()):
         raise AnkiMinerError("no-reading", "This Anki Miner can't read books or texts.", verdict=info)   # as `_mine_held`
+    audio = reading is None and is_audio(video)
+    if audio and AUDIO not in (named or ()):
+        raise AnkiMinerError("no-audio", "This Anki Miner can't mine audio.", verdict=info)            # as `_mine_held`
     run_id = f"{job}-{attempt}"
     if reading is not None:
         episode = runfile.reading_episode(run_id, reading, runfile.word_requests(words, named, book=True),
@@ -1594,7 +1597,7 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
     else:
         words = runfile.through_filter(words, runfile.read_line_filter(run_dir))     # as `_mine_held`
         episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(words, named, app=info.get("app")),
-                                  tags=runfile.job_tag(job), subtitle_offset=subtitle_offset, audio=is_audio(video),
+                                  tags=runfile.job_tag(job), subtitle_offset=subtitle_offset, audio=audio,
                                   features=named, language=language)
     data = runfile.build(run_dir, language, [episode], profile=profile,
                          run_config=runfile.config(mapping, info.get("app"), named, word_audio=word_audio,

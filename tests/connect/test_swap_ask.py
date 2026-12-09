@@ -238,6 +238,19 @@ def test_a_swap_that_went_to_wait_under_another_setting_is_looked_at_again_and_a
     assert [a["id"] for a in swap.status_of(ledger.conn, lang)["asks"]] == [row["id"]]
 
 
+def test_an_answer_is_only_ever_for_its_own_languages_swaps(ledger, monkeypatch):
+    # why (mutant M8): one profile's ledger holds every language's swaps (D31): *Needs you* in Chinese answers only
+    # the Chinese asks, never a Japanese swap that happens to share an id list
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    ids = {}
+    for lang in ("ja", "zh"):
+        ids[lang] = swap.make_card(lang, CASES[lang][0], line_id="7:1000", ledger=ledger, wake=False,
+                                   by=swap.BY_JOURNEY)["id"]
+        swap._set(ledger, ids[lang], state=swap.ASKED, answer=swap.ASK)
+    assert swap.answer(ledger, "zh", [ids["ja"], ids["zh"]], swap.NEW) == 1
+    assert (_row(ledger, ids["ja"])["answer"], _row(ledger, ids["zh"])["answer"]) == (swap.ASK, swap.NEW)
+
+
 def test_an_answer_is_only_ever_same_or_new_and_only_for_a_swap_still_asked(ledger):
     with pytest.raises(ValueError):
         swap.answer(ledger, "ja", [1], "maybe")
@@ -274,6 +287,8 @@ def test_several_swaps_stopped_by_one_cause_are_one_card_naming_how_many():
     # all seen: the folded card is seen
     seen = service._one_per_cause([_need(3, seen="x"), _need(1, seen="x")])
     assert seen[0]["seen_at"] == "x"
+    # the first seen, a later one not: the card is new (the badge counts it) — mutant M11
+    assert service._one_per_cause([_need(3, seen="x"), _need(1)])[0]["seen_at"] is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

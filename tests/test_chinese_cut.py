@@ -97,6 +97,7 @@ def test_what_a_dictionary_lists_and_grammar_doesnt_hold_stays_whole(sentence, w
     ("他家里有三十多本书。", ["三十多", "本", "书"]),     # 'thirty-odd'
     ("这是我今年读的第三本书。", ["第三", "本", "书"]),   # an ordinal
     ("我只看了半本书。", ["半", "本", "书"]),             # 'half'
+    ("我只有两毛钱了。", ["两", "毛", "钱"]),             # 毛 'ten cents' is a measure word, though jieba tags it a noun
 ])
 def test_a_measure_word_after_a_number_or_a_demonstrative_is_cut_off_its_noun(sentence, words):
     """ZH-CUT-1 (Sonic 2026-12-04, ANKIMINER-ZH Q1): jieba glues the measure word to the noun after it (三 / 本书); right

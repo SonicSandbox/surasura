@@ -144,3 +144,29 @@ def test_each_line_is_one_tab_stop_whose_icons_name_themselves_first(qapp):
     tips = [t for _v, _l, t in line._options]
     assert [t.split(":")[0] for t in tips] == ["More", "Normal", "Less"]
     assert line.accessibleDescription() == "Normal"
+
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_presets_stand_under_the_title_and_the_tick_under_the_presets_when_the_row_is_narrow(qapp, language):
+    # why: the presets and the tick beside the title are wider than a narrow page at text size L; the page never cuts
+    # a control (B4): they take a line of their own under the title, the tick a line under the presets, and the row's
+    # minimum is the widest part alone (test_settings_page_fixes' text-size-L page holds every row to that)
+    from PyQt6.QtWidgets import QBoxLayout
+    page, _store = make_page(ALL_ON, language)
+    view, levels = _row(page)
+    head = levels.head
+    across, least = head.sizeHint().width(), head.minimumSizeHint().width()
+    assert least == max(p.minimumSize().width() for p in head.parts)
+    assert (least < across) is (language == "ja"), "Chinese has no tick: one part"
+    assert view.minimumSizeHint().width() >= least
+    view.arrange(across + 2000)
+    assert view.aside_under is False, "room for both: beside the title"
+    view.arrange(view.minimumSizeHint().width())
+    assert view.aside_under is True
+    head.fold(across)
+    assert head.layout().direction() == QBoxLayout.Direction.LeftToRight
+    head.fold(across - 1)
+    assert head.layout().direction() == QBoxLayout.Direction.TopToBottom
+    view.arrange(across + 2000)
+    assert view.aside_under is False, "and back"

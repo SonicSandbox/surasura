@@ -876,7 +876,9 @@ from app.settings_placement import OWNERS, PLACED, _installed  # noqa: E402  (mo
 # A setting read only in some state is flipped from that state.
 WHILE = {"target_coverage": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
          "target_coverage_by_language": {"strategy": "coverage"},
-         "koe_port": {"enable_koe": True}}                 # in the report only while Speech is on
+         "koe_port": {"enable_koe": True},                 # in the report only while Speech is on
+         # *Spoken words count double* counts only beside a line of *Sentences from* that selects (a dotted path)
+         "logic.sentence_sources_spoken": {"logic.sentence_sources": {"anime": "more"}}}
 # A valid other value, where "not" or "add one" wouldn't be one.
 FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
          "target_coverage_by_language": {"ja": 80, "zh": 80},
@@ -887,8 +889,9 @@ FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language"
          "logic.sentence_boundaries.zh": "。｡！？!?\n；",
          "anki_sync_decks": {"ja": ["日本語::Mining"]}, "anki_sync_fields": {"ja": ["Expression"]},
          "study_order": "priority",
-         "logic.spoilers": "none",              # SPOILER-SAFE: a step that filters ("allowedx" reads Allowed)
-         "journey_meanings": "yours_en"}       # a value the page offers ("enx" reads as the default, English)
+         "journey_meanings": "yours_en",       # a value the page offers ("enx" reads as the default, English)
+         "logic.sentence_sources": {"anime": "more"},     # a line that selects ({"x": "y"} selects nothing: all Normal)
+         "logic.spoilers": "none"}              # SPOILER-SAFE: a step that filters ("allowedx" reads Allowed)
 
 
 def _flip(path, value):
@@ -929,7 +932,9 @@ def test_every_setting_is_classified_for_the_signatures(library):
     wrong = []
     for path in sorted(keys):
         place = "neither" if path.endswith("._comment") else PLACED[path]
-        start = dict(copy.deepcopy(base), **WHILE.get(path, {}))
+        start = copy.deepcopy(base)
+        for at, value in WHILE.get(path, {}).items():
+            _put(start, at, value)
         _write(start)
         before = {lang: _signatures(lang) for lang in LANGUAGES}
         _write(_with(path, _flip(path, _get(start, path)), start))

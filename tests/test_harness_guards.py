@@ -445,15 +445,18 @@ def test_the_shared_test_data_moves_only_bases_that_name_the_real_profile(tmp_pa
 def test_a_hand_run_in_a_lane_copy_with_the_real_bases_is_refused_naming_env_sh_and_nothing_else_is(tmp_path,
                                                                                                       monkeypatch):
     # 2026-12-05: a lane ran its short runs and mutants with plain pytest (no with-lock.sh, the real %APPDATA%) beside
-    # a train's reservation, and only said so. A lane copy (its private repo beside it, `<copy>.priv.git`) refuses such
-    # a run before anything starts, naming the env.sh to source. Never refused: a with-lock.sh ticket's run (GITBASH
-    # set for every command it runs: a train's too), bases an env.sh moved, and a checkout with no private repo beside
-    # it (GitHub's runner, a contributor's clone).
+    # a train's reservation, and only said so. A lane copy (the copy tools' mark in its .git, path_utils.LANE_COPY_MARK)
+    # refuses such a run before anything starts, naming the env.sh to source. Never refused: a with-lock.sh ticket's
+    # run (GITBASH set for every command it runs: a train's too), bases an env.sh moved, and a checkout without the mark
+    # (GitHub's runner, a contributor's clone, the developer's own tree with its private repo beside it).
+    from app import path_utils
     from tests import user_bases
-    home, copy, clone = tmp_path / "home", tmp_path / "copies" / "lane", tmp_path / "clone"
-    copy.mkdir(parents=True)
-    (tmp_path / "copies" / "lane.priv.git").mkdir()
-    clone.mkdir()
+    home, copy, clone, own = tmp_path / "home", tmp_path / "copies" / "lane", tmp_path / "clone", tmp_path / "own"
+    (copy / ".git").mkdir(parents=True)
+    (copy / ".git" / path_utils.LANE_COPY_MARK).write_text("lane copy\n", encoding="utf-8")
+    (clone / ".git").mkdir(parents=True)
+    (own / ".git").mkdir(parents=True)
+    (tmp_path / "own.priv.git").mkdir()
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HOME", str(home))
     real = {"APPDATA": str(home / "AppData" / "Roaming"), "LOCALAPPDATA": str(home / "AppData" / "Local"),
@@ -466,6 +469,7 @@ def test_a_hand_run_in_a_lane_copy_with_the_real_bases_is_refused_naming_env_sh_
     assert user_bases.lane_copy_refusal(str(copy), dict(real, GITBASH=r"C:\Program Files\Git\bin\bash.exe")) is None
     assert user_bases.lane_copy_refusal(str(copy), moved) is None
     assert user_bases.lane_copy_refusal(str(clone), real) is None
+    assert user_bases.lane_copy_refusal(str(own), real) is None
     if sys.platform == "win32":                                         # one of the two still the user's own: refused
         assert user_bases.lane_copy_refusal(str(copy), dict(moved, LOCALAPPDATA=real["LOCALAPPDATA"]))
         assert user_bases.lane_copy_refusal(str(copy), dict(moved, APPDATA=real["APPDATA"]))
@@ -479,8 +483,8 @@ def test_the_refusal_stops_the_run_at_its_configure_before_any_test(monkeypatch)
         harness_guards.configure_guards(None)
 
 
-@pytest.mark.skipif(not os.path.isdir(PROJECT + ".priv.git"), reason="a lane copy of this PC only (its private repo "
-                    "beside it): elsewhere the refusal never applies")
+@pytest.mark.skipif(not os.path.isfile(os.path.join(PROJECT, ".git", "surasura-lane-copy")), reason="a lane copy of "
+                    "this PC only (the copy tools' mark in its .git): elsewhere the refusal never applies")
 def test_a_plain_pytest_and_run_tests_in_this_lane_copy_with_the_real_bases_refuse_before_any_test(tmp_path):
     # The whole path, as a lane would meet it: `python -m pytest <file>` and `python run_tests.py --guards` started
     # with the profile's own bases (stood in for by `home`) and outside with-lock.sh (no GITBASH) end at once, naming

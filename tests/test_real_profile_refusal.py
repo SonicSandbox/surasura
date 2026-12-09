@@ -72,7 +72,8 @@ def test_the_answer_is_kept_per_set_of_values_and_read_again_when_they_change(tm
     for _ in range(3):
         assert path_utils.real_profile_refusal(real)
     assert len(calls) == 1
-    assert path_utils.real_profile_refusal(dict(real, APPDATA=str(tmp_path / "elsewhere"))) is None
+    moved = {name: str(tmp_path / "elsewhere" / name) for name in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME")}
+    assert path_utils.real_profile_refusal(dict(real, **moved)) is None
     assert len(calls) == 2
 
 

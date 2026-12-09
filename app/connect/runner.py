@@ -74,7 +74,6 @@ import shutil
 import sqlite3
 import threading
 import time
-import traceback
 from types import SimpleNamespace
 
 from app import path_utils, youtube_hold
@@ -1049,7 +1048,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
         except Exception as e:              # R15: a fault of one job never ends the run nor hides it
             log.exception("Connect's job %s stopped on an error", job["id"])
             say = f"Surasura stopped on an error while making an episode's cards ({type(e).__name__}): {e}"
-            if _crashed(steps, ledger, lang, job, _crash_how(e), f"{type(e).__name__}: {e}", store_now):
+            if _crashed(steps, ledger, lang, job, e, store_now):
                 out["failed"].append(job["item_id"])    # CRASH-COUNT: the same error again: the part ends `failed`
                 if job.get("kind") == SWAP:     # its swap looks at another line at once, as after any failed job
                     _swap_look(steps, ledger, lang, store_now)
@@ -2637,8 +2636,7 @@ def _mine(steps, ledger, lang, job, record=True):
     ran = False                     # a batch ran in this call: the next one waits for an update staged meanwhile
     for _ in range(3):              # a batch in doubt is tried once more; a second failure ends it
         _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: a delete a review or a busy Anki put off, first
-        _read_back(steps, ledger, lang, job, picked)
-        batches = ledger.batches(jid)
+        batches = _read_back(steps, ledger, lang, job, picked)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
         if not todo:
             break
@@ -3296,12 +3294,14 @@ def _failed_need(ledger, lang, job, kind, say):
 
 def _crash_how(e):
     """CRASH-COUNT: an error's kind and place — its type and the traceback's innermost frame (file, function, line):
-    the same fault stops the same way, whatever ids or paths its message names."""
-    frames = traceback.extract_tb(e.__traceback__)
-    if not frames:
+    the same fault stops the same way, whatever ids or paths its message names (no source line read)."""
+    tb = e.__traceback__
+    if tb is None:
         return type(e).__name__
-    last = frames[-1]
-    return f"{type(e).__name__} {os.path.basename(last.filename)}:{last.name}:{last.lineno}"
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    code = tb.tb_frame.f_code
+    return f"{type(e).__name__} {os.path.basename(code.co_filename)}:{code.co_name}:{tb.tb_lineno}"
 
 
 def _crash_count(ledger, jid, how):
@@ -3312,8 +3312,9 @@ def _crash_count(ledger, jid, how):
         row = ledger.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         try:
             had = json.loads(row[0]) if row else {}
-            n = int(had.get("n") or 0) + 1 if had.get("how") == how else 1
-        except (AttributeError, TypeError, ValueError):     # an unreadable record: this one is the first
+            n = max(0, int(had.get("n") or 0)) + 1 if had.get("how") == how else 1
+        except (AttributeError, TypeError, ValueError, OverflowError):     # an unreadable record: this is the first
+            log.info("Connect: job %s's error count couldn't be read: counted again from 1", jid)
             n = 1
         ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                             (key, json.dumps({"how": how, "n": n})))
@@ -3331,44 +3332,57 @@ def _forget_crash(ledger, jid):
         log.warning("Connect couldn't forget job %s's error count", jid, exc_info=True)
 
 
-def _crashed(steps, ledger, lang, job, how, error, store_now):
-    """CRASH-COUNT: one job stopped on an error (R15), counted -> True when it was the same error the CRASH_TRIES'th
-    time running and the job ended `failed` here, as a part Anki Miner stopped on twice does (`_fail_mining`): the cards
-    it made recorded, one *Needs you* line with *Try again* (the row's own ask: a new job, a new count). False: it
-    waits as before (named by the caller) — the first time, a record that couldn't be written (a busy store: the next
-    error ends it), or a ledger that can't count now. Never raises (R15)."""
+def _crashed(steps, ledger, lang, job, e, store_now):
+    """CRASH-COUNT: one job stopped on the error `e` (R15), counted -> True when it was the same error the
+    CRASH_TRIES'th time running and the job ended `failed` here, as a part Anki Miner stopped on twice does
+    (`_fail_mining`): the cards it made read back and recorded, one *Needs you* line with *Try again* (the row's own
+    ask: a new job, a new count). False: it waits as before (named by the caller) — the first time, an end that can't
+    read back or record now (Anki gone, a busy store: the next error ends it), or a ledger that can't count or end it
+    now. Never raises (R15)."""
     jid = job["id"]
     try:
+        how = _crash_how(e)
         if _crash_count(ledger, jid, how) < CRASH_TRIES:
             return False
-    except Exception:
-        log.warning("Connect couldn't count job %s's error; it waits", jid, exc_info=True)
-        return False
-    if _started(ledger, jid):               # a batch reached Anki Miner: its cards read back and recorded (E11's
-        #                                     end); a job stopped before one made nothing and writes no receipt
-        foreign = bool(job.get("store_id") and store_now and job["store_id"] != store_now)
-        for end in (lambda: _read_back(steps, ledger, lang, job, ledger.picked(jid) or {}),
-                    lambda: _record_end(steps, ledger, lang, job, not foreign)):
-            try:
-                end()
-            except (Wait, Needs):           # Anki gone, the store busy or read-only: it waits; the next error ends it
-                log.info("Connect: job %s stopped on the same error again; its cards can't be read back or "
-                         "recorded now: it waits", jid)
-                return False
-            except Exception:               # the error may be in the end's own step: the part ends all the same
-                log.warning("Connect couldn't read back or record job %s's cards as it ended", jid, exc_info=True)
-    try:
+        if _started(ledger, jid) and not _crash_end_recorded(steps, ledger, lang, job, store_now):
+            return False
         try:
             title = steps.title(lang, job) or "An episode"
         except Exception:
             title = "An episode"
         ledger.set_state(jid, "failed", reason=CRASH_FAILED)
-        _failed_need(ledger, lang, job, "mine-failed", CRASH_FAILED_SAY.format(title=title, error=error))
+        _failed_need(ledger, lang, job, "mine-failed",
+                     CRASH_FAILED_SAY.format(title=title, error=f"{type(e).__name__}: {e}"))
     except Exception:
-        log.warning("Connect couldn't end job %s; it waits", jid, exc_info=True)
+        log.warning("Connect couldn't count or end job %s's error; it waits", jid, exc_info=True)
         return False
     log.info("Connect: job %s stopped on the same error %d times running (%s): failed", jid, CRASH_TRIES, how)
     _forget_crash(ledger, jid)
+    return True
+
+
+def _crash_end_recorded(steps, ledger, lang, job, store_now):
+    """CRASH-COUNT: a batch reached Anki Miner — its batch left `running` read back by the job's tag and the cards
+    recorded (E11's end; a job stopped before one made nothing and writes no receipt) -> False when that must wait
+    (Anki gone, the store busy or read-only: the next same error ends it). An error inside the end's own step is
+    logged and the part ends all the same: never the loop back (a card a read-back missed meets Anki Miner's
+    duplicate check at *Try again*)."""
+    jid = job["id"]
+    try:
+        _read_back(steps, ledger, lang, job, ledger.picked(jid) or {})
+    except (Wait, Needs):
+        log.info("Connect: job %s stopped on the same error again; Anki can't be read back now: it waits", jid)
+        return False
+    except Exception:
+        log.warning("Connect couldn't read back job %s's last batch as it ended", jid, exc_info=True)
+    foreign = bool(job.get("store_id") and store_now and job["store_id"] != store_now)
+    try:
+        _record_end(steps, ledger, lang, job, not foreign)
+    except (Wait, Needs):
+        log.info("Connect: job %s stopped on the same error again; its cards can't be recorded now: it waits", jid)
+        return False
+    except Exception:
+        log.warning("Connect couldn't record job %s's cards as it ended", jid, exc_info=True)
     return True
 
 
@@ -3473,16 +3487,18 @@ def _merge(outcomes, found, also=()):
 def _read_back(steps, ledger, lang, job, picked):
     """The job's last batch left `running` — Connect was stopped mid-batch (its Anki Miner ended with it), or stopped on
     an error in it (CRASH-COUNT): what reached Anki is found by the job's tag first, never mined twice, and the batch
-    is `uncertain`; Connect's own stop is no failure of Anki Miner's (adversary #18). Raises Wait (Anki gone)."""
+    is `uncertain`; Connect's own stop is no failure of Anki Miner's (adversary #18). -> the job's batches (read again
+    only after one was ended). Raises Wait (Anki gone)."""
     jid = job["id"]
     batches = ledger.batches(jid)
     last = batches[-1] if batches else None
     if last is None or last["state"] != "running":
-        return
+        return batches
     words = picked.get("words") or []
     by_key = {(w["word"], w["reading"]): w for w in words}
     found = steps.by_tag(lang, job, picked, [w for w in words if _outcome(ledger, jid, w) in UNSETTLED])
     ledger.end_batch(jid, last["attempt"], "uncertain", _enriched(found, by_key))
+    return ledger.batches(jid)
 
 
 def _enriched(outcomes, by_key):

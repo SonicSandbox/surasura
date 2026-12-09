@@ -258,3 +258,23 @@ def test_try_again_is_a_new_job_with_its_own_count_and_a_part_that_goes_through_
     assert retry["state"] == "done"
     assert _open(ledger, lang) == [], "the error and the failed lines closed by themselves"
     assert _count(ledger, retry["id"]) is None
+
+
+def test_a_ledger_that_cant_answer_as_the_error_ends_the_part_never_ends_the_run(tmp_path, ledger, monkeypatch):
+    """R15: the end's own reads may fail too (a locked ledger as the second error ends the part). The run never
+    stops on it: the part waits with its error named, item 2 still goes through, and the next same error ends it."""
+    import sqlite3
+    plan = _plan("ja", items=(1, 2), pick_error=[1])
+    _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
+    real = runner._started
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(runner, "_started", locked)
+    summary = _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
+    assert _job(ledger, "ja")["state"] == "waiting" and _job(ledger, "ja", 2)["state"] == "done"
+    assert summary["languages"]["ja"]["failed"] == []
+    assert [n["kind"] for n in _open(ledger, "ja")] == ["error"]
+    monkeypatch.setattr(runner, "_started", real)
+    _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
+    assert _job(ledger, "ja")["state"] == "failed"

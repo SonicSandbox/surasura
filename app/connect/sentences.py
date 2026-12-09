@@ -1049,8 +1049,9 @@ _SAFE = {}                  # (language, ai, mode) -> (`_dates`' answer it was w
 def spoilers_of(settings):
     """The learner's *Spoilers* (`logic.spoilers`) -> ALLOWED, NEXT or NONE: the one reading of the setting (every
     chooser, the run signature and the Settings page take it from here); a value it doesn't know is ALLOWED."""
+    from collections.abc import Mapping
     logic = (settings or {}).get("logic")
-    mode = logic.get("spoilers") if isinstance(logic, dict) else None
+    mode = logic.get("spoilers") if isinstance(logic, Mapping) else None    # (the window's settings are frozen)
     return mode if mode in SPOILERS else ALLOWED
 
 

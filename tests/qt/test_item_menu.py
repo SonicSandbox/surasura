@@ -315,7 +315,8 @@ def test_seen_it_before_is_offered_only_while_spoilers_filters_ticked_by_the_row
     a, _b = split_parts(win)
     row = rows_of(win)[a]
     assert "seen" not in names(win.items.entries(row)), "Allowed: no entry"
-    win.services.settings.set({"logic": {"spoilers": spoilers}})
+    win.services.settings.set({"logic.spoilers": spoilers})
+    assert win.services.settings.flush(5)
     entries = win.items.entries(row)
     assert names(entries)[names(entries).index("type") + 1] == "seen"
     seen = next(e for e in entries if e.name == "seen")

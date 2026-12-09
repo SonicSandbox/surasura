@@ -755,7 +755,8 @@ def test_switching_spoilers_on_offers_once_the_never_studied_cards_with_an_unwat
     offer_mod, ledger, anki, _asked = _offer_world(monkeypatch, tmp_path, language, frozenset([1]), {fw})
     with ledger:
         _made(ledger, language, 1, [(100, ow, orr, "safe line")])                     # a watched episode's card
-        _made(ledger, language, 2, [(101, fw, fr, "a"), (102, ow, orr, "b"), (103, fw, fr, "c")])   # 103 studied
+        _made(ledger, language, 2, [(101, fw, fr, "a"), (102, ow, orr, "b")])
+        _made(ledger, language, 3, [(103, fw, fr, "c")])                              # 103: studied
         settings = {"logic": {"spoilers": "none"}}
         assert offer_mod.offer(language, ledger.conn) is None, "nothing asked before Connect's look"
         offer_mod.check(ledger, language, settings, "http://127.0.0.1:8765")
@@ -773,7 +774,8 @@ def test_swap_them_asks_the_full_swap_for_each_card_and_leave_them_never_asks_ag
     (fw, fr), _other = WAITERS[language]
     offer_mod, ledger, _anki, asked = _offer_world(monkeypatch, tmp_path, language, frozenset(), {fw})
     with ledger:
-        _made(ledger, language, 2, [(101, fw, fr, "a"), (104, fw, fr, "d")])
+        _made(ledger, language, 2, [(101, fw, fr, "a")])
+        _made(ledger, language, 3, [(104, fw, fr, "d")])
         on = {"logic": {"spoilers": "next"}}
         offer_mod.check(ledger, language, on, "u")
         assert offer_mod.accept(language, ledger) == 2
@@ -801,4 +803,12 @@ def test_an_offer_with_anki_closed_waits_for_a_look_that_can_read_it(monkeypatch
         offer_mod.check(ledger, "ja", {"logic": {"spoilers": "none"}}, "u")
         assert offer_mod.offer("ja", ledger.conn) is None
         assert ledger.conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'spoiler_offer:%'").fetchone()[0] == 0
+
+
+def test_the_windows_frozen_settings_read_the_same_spoilers():
+    # why: the window's settings service hands frozen settings (read-only mappings, `services.settings.freeze`): the
+    # one reading of the setting must see *None* there too, or the window's ⋯ entry and greyed dial never show
+    from app.services.settings import freeze
+    assert sentences.spoilers_of(freeze({"logic": {"spoilers": "none"}})) == sentences.NONE
+    assert sentences.spoilers_of(freeze({"logic": {"spoilers": "next"}})) == sentences.NEXT
 

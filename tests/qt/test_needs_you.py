@@ -519,6 +519,8 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
     assert names == {"leave_them", "make_cards"}                 # P4.1 L2 (4.1.12): *Make their cards* is set now
     # Connect without its *Mine anyway*: the button isn't there (never one that does nothing)
     ny.connect_calls["mine_anyway"] = None
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: by_id[11].key in ny.cards.cards, 5)
     ny.rewire()
     assert button(ny, by_id[11].key, "mine_anyway") is None and button(ny, by_id[11].key, "dismiss") is not None
 
@@ -897,6 +899,8 @@ def test_known_from_ankis_question_marks_them_known_or_leaves_them_on_a_worker(w
     assert got[0] == ("accept", "ja", True) and changed == [True]
     from app.services import press as press_service           # (round 8, A-5: a card's answers are one press — the
     monkeypatch.setattr(press_service, "LINGER_S", 0.0)      # question asked again later answers again)
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, entry.key, "leave_known") is not None, 5)
     button(ny, entry.key, "leave_known").click()
     assert wait_until(lambda: len(got) == 2, 5)
     assert got[1] == ("decline", "ja", True)

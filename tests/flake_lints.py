@@ -415,7 +415,7 @@ QWAITS_TO_REVIEW = {           # file -> its fixed-time Qt waits today (Flake-P,
     "tests/qt/test_arrivals.py": 1,
     "tests/qt/test_current.py": 8,
     "tests/qt/test_drag.py": 8,
-    "tests/qt/test_drop_moves_once.py": 7,
+    "tests/qt/test_drop_moves_once.py": 4,
     "tests/qt/test_frequency_lists_window.py": 3,
     "tests/qt/test_goal_sheet.py": 1,
     "tests/qt/test_item_menu.py": 1,
@@ -428,7 +428,7 @@ QWAITS_TO_REVIEW = {           # file -> its fixed-time Qt waits today (Flake-P,
     "tests/qt/test_tool_icons.py": 2,
     "tests/qt/test_windows.py": 2,
     "tests/qt/test_wizard_load.py": 7,
-    "tests/qt/test_word_lists_window.py": 7,
+    "tests/qt/test_word_lists_window.py": 6,
 }
 
 

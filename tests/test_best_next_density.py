@@ -147,6 +147,9 @@ def test_a_title_under_thirty_minutes_is_listed_after_the_rest_even_at_a_higher_
     r = D.ranked([clip, show], counted, hours)
     assert r.whole[0].work_id == show.work_id and r.whole[-1].work_id == clip.work_id and r.whole[-1].short
     assert r.whole[-1].rate == pytest.approx(100.0)          # its own figure, kept: listed after, never hidden
+    half = _title("30分ドラマ", 1)                          # exactly 30 minutes: not "under 30 minutes"
+    r = D.ranked([half], [[(half.item_ids[0], 5)]], {half.item_ids[0]: 0.5})
+    assert not r.whole[0].short and not r.next[0].short
 
 
 def test_a_title_with_no_counted_file_or_no_hours_is_left_out():

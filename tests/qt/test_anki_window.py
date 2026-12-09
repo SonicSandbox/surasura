@@ -595,7 +595,7 @@ def test_a_switch_during_a_sync_waits_for_it_its_result_goes_to_the_bar_and_only
     assert wait_until(lambda: gate.modes)
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not cut the sync's language
     assert w.language == "ja" and w.busy(), "never cut: still the language it writes for"
     gate.event.set()
     _idle(main, w)
@@ -716,7 +716,7 @@ def test_the_doors_are_asked_again_only_by_a_write_that_can_move_them_and_by_the
     asked.clear()
     main.services.settings.set({"anki_sync_auto": True})
     assert main.services.settings.flush(5)
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a write that moves no door asks none
     assert asked == [], "a write that moves no door asks none"
     main.services.settings.set({"enable_junban": False})
     assert main.services.settings.flush(5)
@@ -788,7 +788,7 @@ def test_a_jobs_answer_after_the_window_closed_paints_nothing_and_each_relay_is_
     w.close()
     held.set()
     assert wait_until(lambda: not main.services.registry.live("anki-sync"))
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a closed window asks no replace question
     assert asked == []
 
 
@@ -996,7 +996,7 @@ def test_a_replace_question_open_across_a_language_switch_writes_only_the_langua
     assert wait_until(lambda: getattr(w, "question", None) is not None and w.question.isVisible())
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not take the question's language
     assert w.language == "ja" and w.question.isVisible(), "the question still speaks of the Japanese list"
     w.question.yes.click()
     _idle(main, w)
@@ -1060,7 +1060,7 @@ def test_two_scope_reads_keep_the_counts_marked_until_the_newer_answers(main, an
     main.services.settings.set({"known_from_anki": ["suspended"], "known_from_anki_chosen": True})   # Settings' pick
     assert wait_until(lambda: len(asked) == 2) and counts_marked()
     gates[0].set()                                        # the older read answers first
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the older read's answer must not end the newer press
     assert counts_marked() and w._scope_press is not None
     gates[1].set()
     assert wait_until(lambda: not counts_marked() and w._scope_press is None)

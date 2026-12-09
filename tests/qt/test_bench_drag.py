@@ -180,7 +180,7 @@ def test_a_row_the_join_opened_is_closed_and_the_list_laid_out_before_the_next_m
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()                                                        # (a join waits for the hold: Sonic 2026-11-01)
+    rest(win)                                                        # (a join waits for the hold: Sonic 2026-11-01)
     release_global(win, to)
     settle()
     assert lst.model().open_key == rows_of(win)[a].key           # the window opens the joined part

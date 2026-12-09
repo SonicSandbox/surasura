@@ -64,6 +64,24 @@ def risk_words():
     return qt_strings.RISK, qt_strings.RISK_TIP
 
 
+def links_asking(urls, settings):
+    """(BILIBILI s3) What setup's pasted links still ask before they are fetched — each link only its own site's:
+    "youtube" (a YouTube or bilibili.tv link: YouTube's tick, setup's own switch) and "bilibili.com" (a bilibili.com
+    link while bilibili's tick or a sign-in is missing: both set in the downloader's ⋯ › bilibili.com sign-in). -> a
+    set."""
+    import re
+    from modules.youtube_downloader import downloader
+    sites = set()
+    for url in urls:
+        link = downloader.link_in(url)
+        sites.add(downloader.site_of(link if re.match(r'^https?://', link, re.I) else f"https://{link}"))
+    asking = {"youtube"} if sites - {"bilibili.com"} else set()
+    access = downloader.bilibili_access(settings)
+    if "bilibili.com" in sites and not (access["acknowledged"] and access["cookies"]):
+        asking.add("bilibili.com")
+    return asking
+
+
 def fetch_first(shell, urls, language, said, ended):
     """(3.0, alpha 8) Setup's *YouTube*: each link's first video brought in, in the background (`qt_window.fetch_first`:
     `said(line)`, then `ended(created, problems)`, on the window's thread). -> the job."""

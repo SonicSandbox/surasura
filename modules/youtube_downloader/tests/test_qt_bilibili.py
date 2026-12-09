@@ -147,3 +147,24 @@ def test_with_youtubes_tick_alone_a_mixed_paste_still_goes_whole_to_the_download
     w.download.click()
     wait_until(lambda: seen and w.running is None)
     assert seen == [(["https://www.youtube.com/watch?v=dQw4w9WgXcQ", VIDEO], {"cookies": "", "acknowledged": False})]
+
+
+def test_the_preview_window_hands_the_sign_in_and_tick_as_they_stand_to_its_run(main, monkeypatch):
+    # (s3) Preview reads a bilibili.com link signed in, as Download does: the window's settings at the press.
+    from modules.youtube_downloader import preview as pv
+    from modules.youtube_downloader import qt_preview
+    seen = []
+
+    def fake(url, lang, add_front, ask_playlist, status, should_stop=None, fetch=None, score=None, bilibili=None,
+             **_kw):
+        seen.append((url, bilibili, getattr(fetch, "__self__", None)))
+        return pv.Outcome(error=S.NO_TRANSCRIPT)
+    monkeypatch.setattr(pv, "run_preview", fake)
+    w = _downloader(main)
+    _ticked_bilibili(w)
+    p = qt_preview.open(main)
+    p.link.setText(VIDEO)
+    p.go.click()
+    assert wait_until(lambda: seen and not p.running)
+    url, bilibili, runs = seen[0]
+    assert url == VIDEO and bilibili == {"cookies": "firefox", "acknowledged": True} and runs.bilibili == bilibili

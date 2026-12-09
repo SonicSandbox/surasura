@@ -1399,6 +1399,8 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
     caller that never asks, Tk's) turns every bilibili.com link away. A line of bilibili's Share text is its link."""
     stopped = (lambda: False) if should_stop is None else should_stop
     urls = [link_in(u) for u in urls if u and u.strip()]
+    if first_only:                  # (setup's bare `www.…` made a link before the gate, so bilibili.com's is asked too)
+        urls = [u if re.match(r'^https?://', u, re.I) else f"https://{u}" for u in urls]
     summary = {'written': 0, 'no_transcript': 0, 'errors': 0}
     # Turned away before anything is fetched: bilibili.com only gives subtitles to signed-in users, and signs in as
     # the learner only with their tick (their account) and the sign-in they chose.
@@ -1414,7 +1416,6 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
     if access.get('acknowledged') is not True or not login:
         urls = [u for u in urls if site_of(u) != 'bilibili.com']
     if first_only:
-        urls = [u if re.match(r'^https?://', u, re.I) else f"https://{u}" for u in urls]
         for url in [u for u in urls if not is_supported(u)]:
             log(f"  ! not a YouTube or bilibili link: {url}")
             summary['errors'] += 1

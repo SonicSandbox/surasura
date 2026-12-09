@@ -32,6 +32,10 @@ YOUTUBE_ID_RE = re.compile(r'(?:v=|/shorts/|/embed/|youtu\.be/|/watch\?v=)([0-9A
 # no id of its own — it is a playlist.
 BILIBILI_TV_ID_RE = re.compile(
     r'bili(?:bili\.tv|intl\.com)/(?:[a-zA-Z]{2}/)?(?:play/\d+/(\d+)|video/(\d+))', re.I)
+# (BILIBILI) A bilibili.com video (/video/BV…) and the part a `p=<N>` names: the downloader files it as
+# "[bilibili-BV…]", or "[bilibili-BV…_p<N>]" for a part (yt-dlp's id for it).
+BILIBILI_COM_ID_RE = re.compile(r'bilibili\.com/video/(BV[0-9A-Za-z]{10})(?![0-9A-Za-z])', re.I)
+_PART_RE = re.compile(r'[?&]p=(\d+)')
 
 _THEME_MAP = {
     'Default (Dark)': 'default', 'Dark Flow': 'world-class',
@@ -56,12 +60,16 @@ VIDEO_SOURCE = "\x00video"
 # --------------------------------------------------------------------------- #
 def extract_video_id(url):
     """The id a transcript of this link is filed under, else None: the 11-char YouTube video id, or
-    "bilibili-<id>" for a bilibili.tv episode — the token the downloader writes into its filenames,
-    so the "already in your library" check works for both. Checked first: a bilibili.tv query
+    "bilibili-<id>" for a bilibili.tv episode or a bilibili.com video (its part `_p<N>`, BILIBILI) — the token the
+    downloader writes into its filenames, so the "already in your library" check works for each. Checked first: a bilibili.tv query
     string could happen to contain "v="."""
     m = BILIBILI_TV_ID_RE.search(url or "")
     if m:
         return "bilibili-" + (m.group(1) or m.group(2))
+    m = BILIBILI_COM_ID_RE.search(url or "")
+    if m:
+        part = _PART_RE.search(url[m.end():])
+        return f"bilibili-{m.group(1)}" + (f"_p{int(part.group(1))}" if part else "")
     m = YOUTUBE_ID_RE.search(url or "")
     return m.group(1) if m else None
 
@@ -643,8 +651,8 @@ def _commit_to_store(transcript_paths, language, data_root, user_files_root, hig
 # --------------------------------------------------------------------------- #
 # The 3.0 window's lines live in its strings table (`qt_strings`, AD4-13); the pipeline answers with them.
 from modules.youtube_downloader.qt_strings import (  # noqa: E402
-    ALREADY_IN_LIBRARY, BILIBILI_COM_REFUSED, FETCHING, LOOKING_UP, NO_CACHE, NO_TRANSCRIPT, NO_TRANSCRIPT_BILIBILI,
-    NO_YTDLP, OTHER_LANGUAGE, SCORE_FAILED, SCORING, STORE_BUSY, STORE_DAMAGED, UNEXPECTED)
+    ALREADY_IN_LIBRARY, FETCHING, LOOKING_UP, NO_CACHE, NO_TRANSCRIPT, NO_TRANSCRIPT_BILIBILI, NO_YTDLP, OTHER_LANGUAGE,
+    PREVIEW_BILIBILI_NO_LOGIN, PREVIEW_BILIBILI_NO_TICK, SCORE_FAILED, SCORING, STORE_BUSY, STORE_DAMAGED, UNEXPECTED)
 
 # html: the preview to open (None: nothing to open); added: the names added to the front of Current; note: why the add
 # was refused (the preview still opens); error: why there is nothing to open; generate: a Generate would fix it;
@@ -703,16 +711,24 @@ def remove_workspaces(paths):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def fetch_here(target_url, url, lang, ws, should_stop=None, extract=None, ensure=None):
+def fetch_here(target_url, url, lang, ws, should_stop=None, extract=None, ensure=None, bilibili=None):
     """(A worker.) The transcript(s) of `target_url` fetched into `ws`: yt-dlp made ready, then the download — its
-    child ended by a stop (`downloader.stopping`). -> (sorted .txt paths, the line saying why there are none, or None)."""
+    child ended by a stop (`downloader.stopping`). `bilibili` (BILIBILI): the learner's sign-in and tick
+    (`downloader.bilibili_access`), handed to the download for a bilibili.com link only. -> (sorted .txt paths, the line
+    saying why there are none, or None)."""
     from modules.youtube_downloader import downloader as core
     from modules.youtube_downloader import ytdlp_manager
     extract = extract or core.extract
     ensure = ensure or ytdlp_manager.ensure_available
 
-    def quiet(*_args):
-        return None
+    site = core.site_of(target_url)
+    troubles = []
+
+    def quiet(*args):
+        line = str(args[0]) if args else ""
+        if line.startswith("  ! "):                     # (BILIBILI) a sign-in trouble, said in its own words
+            troubles.append(line[4:].strip())
+    signed = {"bilibili": bilibili} if site == 'bilibili.com' else {}
     with core.stopping(should_stop):
         if not ensure(quiet):
             return [], NO_YTDLP
@@ -720,13 +736,16 @@ def fetch_here(target_url, url, lang, ws, should_stop=None, extract=None, ensure
         processed = os.path.join(ws, "Processed")
         os.makedirs(processed, exist_ok=True)
         extract([target_url], processed, lang=core.LANG_BY_CODE.get(lang, core.DEFAULT_LANG), channel_first=True,
-                log=quiet, should_stop=should_stop)
+                log=quiet, should_stop=should_stop, **signed)
     txts = sorted(glob.glob(os.path.join(ws, "**", "*.txt"), recursive=True))
     if not txts:
         from app import youtube_hold
-        until = youtube_hold.held() if core.site_of(target_url) == 'youtube' else None
-        if until:                                       # (Yt-B) YouTube's bot check: when it is asked again
-            return [], youtube_hold.words(until)
+        held_site = {'youtube': youtube_hold.YOUTUBE, 'bilibili.com': youtube_hold.BILIBILI}.get(site)
+        until = youtube_hold.held(site=held_site) if held_site else None
+        if until:                                       # (Yt-B) the site's bot check: when it is asked again
+            return [], youtube_hold.words(until, site=held_site)
+        if site == 'bilibili.com' and troubles:
+            return [], troubles[0]
         return [], NO_TRANSCRIPT_BILIBILI if core.site_of(url) == 'bilibili' else NO_TRANSCRIPT
     return txts, None
 
@@ -744,10 +763,12 @@ def score_here(transcripts, lang, out_html):
 
 
 def run_preview(url, lang, add_front, ask_playlist, status, should_stop=None, probe=None, extract=None,
-                ensure=None, fetch=None, score=None):
+                ensure=None, fetch=None, score=None, bilibili=None):
     """(A worker.) One preview, in the Tk pipeline's order (preview_gui.py:220-282), with 3.0's fixes:
 
-    1. bilibili.com refused; 2. the cached list checked for this language (none, or another's → a Generate is asked
+    1. a bilibili.com link (BILIBILI; bilibili's Share text read as its link) read only with the learner's own tick
+    and a sign-in (`bilibili`: `downloader.bilibili_access`), else turned away before anything is asked; its lookup
+    and download signed in; 2. the cached list checked for this language (none, or another's → a Generate is asked
     for, nothing fetched); 3. the link looked up; a video inside a playlist → `ask_playlist(count)` (True: the whole
     playlist; False: just this video; None: the window closed — nothing more happens); 4. a single video already in the
     library → nothing fetched; 5. the transcript(s) fetched into the run's own workspace (`fetch(target_url, ws)` ->
@@ -760,22 +781,30 @@ def run_preview(url, lang, add_front, ask_playlist, status, should_stop=None, pr
     from modules.youtube_downloader import downloader as core
     probe = probe or core._probe
     stopped = should_stop or (lambda: False)
-    fetch = fetch or (lambda target, ws: fetch_here(target, url, lang, ws, should_stop, extract, ensure))
+    url = core.link_in(url)
+    fetch = fetch or (lambda target, ws: fetch_here(target, url, lang, ws, should_stop, extract, ensure, bilibili))
     score = score or (lambda transcripts, out: (score_here(transcripts, lang, out), None))
     ws = None
 
     def quiet(*_args):
         return None
     try:
+        signed = {}
         if core.site_of(url) == 'bilibili.com':
-            return Outcome(error=BILIBILI_COM_REFUSED)
+            access = bilibili if isinstance(bilibili, dict) else {}
+            if access.get('acknowledged') is not True:
+                return Outcome(error=PREVIEW_BILIBILI_NO_TICK)
+            login = str(access.get('cookies') or '').strip()
+            if not login:
+                return Outcome(error=PREVIEW_BILIBILI_NO_LOGIN)
+            signed = {'login': login}
         problem = cache_problem(lang)
         if problem:
             return Outcome(error=problem, generate=True)
         vid = extract_video_id(url)
         status(LOOKING_UP)
         with core.stopping(should_stop):
-            info = probe(url, quiet)
+            info = probe(url, quiet, **signed)
         is_playlist = bool(info and (info.get('_type') == 'playlist' or info.get('entries') is not None))
         target_url, single = url, True
         if is_playlist:
@@ -785,6 +814,9 @@ def run_preview(url, lang, add_front, ask_playlist, status, should_stop=None, pr
                     return Outcome()
                 if whole:
                     single = False
+                elif signed:                                   # (BILIBILI) a multi-part video: its first part
+                    target_url = url + ('&' if '?' in url else '?') + 'p=1'
+                    vid += '_p1'
                 else:
                     target_url = f"https://www.youtube.com/watch?v={vid}"
             else:
@@ -856,9 +888,10 @@ class Runs:
     app's quit (`on_quit="cancel"`: a stop ends the fetch's yt-dlp child, the scoring child is terminated). `before`:
     run in the scoring child's tool thread just before it starts (the settings written first)."""
 
-    def __init__(self, registry, lang, url, label, before=None, extract=None, ensure=None):
+    def __init__(self, registry, lang, url, label, before=None, extract=None, ensure=None, bilibili=None):
         self.registry, self.lang, self.url, self.label = registry, lang, url, label
         self.before, self.extract, self.ensure = before, extract, ensure
+        self.bilibili = bilibili                       # (BILIBILI) the sign-in and tick, for a bilibili.com fetch
         self.cancelled = False
         self.current = None
         self._lock = threading.Lock()
@@ -895,7 +928,8 @@ class Runs:
         def body(job):
             try:
                 job.progress(FETCHING)
-                box["answer"] = fetch_here(target_url, self.url, self.lang, ws, stop.is_set, self.extract, self.ensure)
+                box["answer"] = fetch_here(target_url, self.url, self.lang, ws, stop.is_set, self.extract, self.ensure,
+                                           self.bilibili)
                 job.finish(ok=True, cancelled=stop.is_set())
             except Exception as e:
                 box["answer"] = ([], UNEXPECTED.format(why=e))

@@ -38,9 +38,11 @@ LANGUAGE_TIP = "Which captions to pull (manual → auto → auto-translated)."
 RISK = "I understand the risks"
 RISK_TIP = ("Acknowledge before use. Downloading from YouTube or bilibili.tv can hit temporary rate-limits (HTTP 429) "
             "and is a gray area under their Terms of Service. Use only for your own personal, offline study — it's your "
-            "responsibility.\n• Download stays off until this is ticked"
+            "responsibility.\n• YouTube and bilibili.tv links wait until this is ticked (bilibili.com asks its own tick)"
             "\n• It also lets Connect download a video for a few minutes to make its cards: the video is deleted as "
             "soon as its cards are made")
+# (BILIBILI s3; the lead's ruling, PROVISIONAL) Download asks each link only its own site's tick
+YOUTUBE_NOT_TICKED = "YouTube and bilibili.tv links wait until you tick “{risk}”: they were left out."
 DOWNLOAD = "Download"
 DOWNLOAD_TIP = "Download the transcripts into your library folder: a folder for each YouTube channel"
 BACKFILL = "Fill missing timestamps"
@@ -126,7 +128,7 @@ BACKFILL_NO_TIP = "Don't fetch anything now (Esc does the same)"
 PREVIEW_TITLE = "Preview Against Library"
 PREVIEW_HEADING = "Preview against your library"
 PREVIEW_LINK_NAME = "Video link"
-PREVIEW_LINK_HINT = "A YouTube or bilibili.tv link (video, playlist or season)"
+PREVIEW_LINK_HINT = "A YouTube or bilibili link (video, playlist or season)"
 PREVIEW_LINK_TIP = ("See a video's vocab journey scored against your existing library — without a full re-run.\n"
                     "• Enter starts the preview")
 ADD_FRONT = "Add to the front of Current"
@@ -152,8 +154,11 @@ GENERATE_FAILED = "Generate didn't finish, so there is nothing to preview agains
 
 
 # --- the preview's pipeline (`preview.run_preview`, `preview.Runs`; moved from preview.py: one table, AD4-13) ---
-BILIBILI_COM_REFUSED = ("bilibili.com only gives subtitles to signed-in users. Open the same show on bilibili.tv and "
-                        "paste that link instead.")
+# (BILIBILI s3, PROVISIONAL) a bilibili.com link is previewed signed in, as Download reads it — set in the downloader
+PREVIEW_BILIBILI_NO_TICK = ("bilibili.com is read signed in as you: tick “I understand the risks to my bilibili account” "
+                            "in Video Transcripts › ⋯ › bilibili.com sign-in first.")
+PREVIEW_BILIBILI_NO_LOGIN = ("bilibili.com gives subtitles only to signed-in users: choose how Surasura signs in "
+                             "(Firefox, or a cookies.txt file) in Video Transcripts › ⋯ › bilibili.com sign-in.")
 NO_CACHE = "There is no list to compare with yet: Generate your list first, then preview."
 OTHER_LANGUAGE = ("Your last list was made for another language: Generate this language's list first, then "
                   "preview.")

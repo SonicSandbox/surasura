@@ -147,6 +147,17 @@ def test_no_tick_turns_the_link_away_before_any_call(tmp_path, ytdlp):
     assert any("bilibili account" in line for line in log), log
 
 
+def test_setups_bare_www_link_is_made_a_link_before_the_gate_so_it_is_turned_away_too(tmp_path, ytdlp):
+    # why (s3): setup makes a bare `www.…` line a link itself; made after the gate, a bilibili.com one passed it
+    # unasked and was read with no tick (setup's first video, `first_only`)
+    ytdlp["answer"] = lambda args: pytest.fail("yt-dlp asked for a bare bilibili.com link without the tick")
+    log = []
+    summary = core.extract(["www.bilibili.com/video/BV1GJ411x7h7"], _processed(tmp_path), lang="Chinese",
+                           log=log.append, first_only=True, bilibili=None)
+    assert summary["errors"] == 1 and summary["written"] == 0
+    assert any("bilibili account" in line and "https://www.bilibili.com/video/BV1GJ411x7h7" in line for line in log)
+
+
 def test_a_youtube_link_beside_it_still_goes_when_bilibili_is_turned_away(tmp_path, ytdlp):
     seen = []
     ytdlp["answer"] = lambda args: seen.append(args) or Res(stdout="null")

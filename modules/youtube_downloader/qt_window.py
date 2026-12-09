@@ -8,7 +8,8 @@ setup's page 3, alpha 8 — when the user ticks or unticks it: never on open, ne
 until it is given, then in ⋯ (unticked there, back on the window); a run's bar (how many of its videos are read, else
 turning); one row: the caption language, ⋯ (*Fill missing timestamps* — asks first with the count and the time —,
 *Update yt-dlp*, *Open the library folder*, *Open the log*, the risk tick) and *Download* (off until the risk is
-acknowledged); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
+acknowledged — or bilibili's own tick is, BILIBILI s3: each link asks only its own site's tick, so a YouTube or
+bilibili.tv link waits for YouTube's and is left out, said at the run's end); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
 in the log). With *Download covers* on (Settings; Sonic 2026-11-02, Mado-Y2), the video it downloads shows beside the
 bar — the link's video, then each transcript's as it is written —: its thumbnail through the covers' own fetcher
 (`covers_online.Fetcher.video_cover`: the same request a title's cover makes, or the cached file with none), fetched
@@ -204,11 +205,19 @@ class DownloaderWindow(windows.SecondaryWindow):
             act.setCheckable(True)
             group.addAction(act)
         sub.addSeparator()
-        self.bilibili_risk = self._action(sub, S.BILIBILI_RISK, S.BILIBILI_RISK_TIP, lambda: self.shell.services.settings
-                                          .set({"bilibili_risk_acknowledged": self.bilibili_risk.isChecked()}))
+        self.bilibili_risk = self._action(sub, S.BILIBILI_RISK, S.BILIBILI_RISK_TIP, self._bilibili_toggled)
         self.bilibili_risk.setCheckable(True)
         self.bilibili_risk.setChecked(settings.get("bilibili_risk_acknowledged") is True)
         self._show_sign_in(settings.get("bilibili_cookies"))
+
+    def _bilibili_toggled(self):
+        self.shell.services.settings.set({"bilibili_risk_acknowledged": self.bilibili_risk.isChecked()})
+        self._sync()                                        # (s3) bilibili's tick alone turns Download on
+
+    def _ticked(self):
+        """(BILIBILI s3) Is any site's tick given — YouTube's, or bilibili's own (Download asks each link its own)?"""
+        bilibili = getattr(self, "bilibili_risk", None)
+        return self.risk.isChecked() or bool(bilibili is not None and bilibili.isChecked())
 
     def _show_sign_in(self, cookies):
         value = str(cookies or "").strip()
@@ -238,7 +247,7 @@ class DownloaderWindow(windows.SecondaryWindow):
     # --- state --------------------------------------------------------------------------------------------------- #
     def _sync(self):
         idle = self.running is None
-        for b, on in ((self.download, idle and self.risk.isChecked()), (self.backfill, idle),
+        for b, on in ((self.download, idle and self._ticked()), (self.backfill, idle),
                       (self.update_button, idle)):
             if b.isEnabled() != on:
                 b.setEnabled(on)
@@ -430,6 +439,10 @@ class DownloaderWindow(windows.SecondaryWindow):
             line = self._handed(result or [], on_complete)
         else:
             line = S.FINISHED
+        if kind == "download" and getattr(self, "_left_out", False):   # (BILIBILI s3) the links YouTube's tick kept
+            note = S.YOUTUBE_NOT_TICKED.format(risk=S.RISK)
+            rich = not self.gone and self.status.textFormat() == Qt.TextFormat.RichText
+            line = f"{html.escape(note) if rich else note} {line}"
         if self.gone:                                       # the window closed meanwhile: the bar says it
             windows.say_in_bar(self.shell, line)
             return
@@ -459,12 +472,20 @@ class DownloaderWindow(windows.SecondaryWindow):
         return line
 
     def _download(self):
-        if self.running is not None or not self.risk.isChecked():
+        if self.running is not None or not self._ticked():
             return
         urls = view.links(self.links.toPlainText())
         if not urls:
             self.say(S.NO_LINKS)
             return
+        self._left_out = False
+        if not self.risk.isChecked():                       # (BILIBILI s3) bilibili's tick only: its links alone go
+            kept = [u for u in urls if core.site_of(core.link_in(u)) == "bilibili.com"]
+            self._left_out = len(kept) < len(urls)
+            urls = kept
+            if not urls:
+                self.say(S.YOUTUBE_NOT_TICKED.format(risk=S.RISK))
+                return
         language, caption = self.language, self.caption.currentData()
         bilibili = core.bilibili_access(self.shell.services.settings.get())     # (BILIBILI) its sign-in, its tick
         self._start("download", lambda log, stop: view.run_extract(urls, language, caption, False, True, log,

@@ -506,6 +506,29 @@ def test_a_plain_pytest_and_run_tests_in_this_lane_copy_with_the_real_bases_refu
     assert not home.exists()                                            # nothing reached the stood-in profile
 
 
+@pytest.mark.skipif(not os.path.isfile(os.path.join(PROJECT, ".git", "surasura-lane-copy")), reason="a lane copy of "
+                    "this PC only (the copy tools' mark in its .git): elsewhere the refusal never applies")
+def test_a_with_lock_pytest_in_this_lane_copy_with_the_real_bases_runs_its_tests(tmp_path):
+    # A with-lock.sh ticket (GITBASH set) keeps the real bases (only mutants and timed runs get moved ones), so every
+    # train and lane run starts pytest in a lane copy that way: the harness reads the true Houseki roots to watch them
+    # before it moves the bases, and the app's own refusal must not stop that read (TOOLS-1205 s3: it did, at the
+    # conftest's import, so every such run would have ended before its first test).
+    import site
+    home = tmp_path / "home"
+    env = dict(os.environ, USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), XDG_DATA_HOME=str(home / ".local" / "share"),
+               GITBASH=r"C:\Program Files\Git\bin\bash.exe", PYTHONIOENCODING="utf-8",
+               PYTHONUSERBASE=os.environ.get("PYTHONUSERBASE") or site.getuserbase())
+    for name in ("PYTEST_CURRENT_TEST", "PYTEST_ADDOPTS", "SURASURA_TEST_ROOT"):
+        env.pop(name, None)
+    out = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q",
+                          "tests/test_harness_guards.py::test_the_root_guard_excuses_only_an_empty_folder_removed"],
+                         cwd=PROJECT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+    text = out.stdout.decode("utf-8", "replace")
+    assert out.returncode == 0 and "1 passed" in text, text
+    assert not home.exists()                                            # nothing reached the stood-in profile
+
+
 def test_the_root_guard_excuses_only_an_empty_folder_removed(tmp_path):
     # 2026-10-31: the lead removing two empty leaked folders by hand failed every run then live. An empty folder gone
     # is no loss; a populated one gone, or the root with one, still fails — as does anything made.

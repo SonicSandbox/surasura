@@ -22,20 +22,18 @@ def test_held_new_is_the_word_cards_new_and_before_together_whatever_the_order(r
     """One rule: a title's words not known yet are what the card lists (new + learned on the way), and the count never
     depends on the order its files are walked in (the density is order-free: a move changes nothing)."""
     plan, eng = _engine(run)
-    unplaced = 0
     for title, names in TITLES[run.language].items():
         ids = _ids(plan, names)
         fs = sorted((eng._f_of[i] for i in ids), key=eng._pos.__getitem__)
         new, before = eng.words_of(ids)
         at = eng.held_new(fs)
         assert set(at) == {w.k for w in new} | {w.k for w in before}, title
-        # a word with no first place (under the list's floor, or marked) is never counted, though its files hold it
+        # every word counted has a first place (a file in the order gives each of its words one; a marked word leaves
+        # the file's uses: held_new's `first[k] is not None` never decides here — mutant M1 is equivalent)
         assert all(eng._first[k] is not None for k in at), title
-        unplaced += sum(1 for f in fs for k in eng._uses[f][0] if eng._first[k] is None)
         assert set(eng.held_new(fs[::-1])) == set(at)
         for k, f in at.items():                  # each word's file: the first of the walk that holds it
             assert k in eng._uses[f][0] and not any(k in eng._uses[g][0] for g in fs[:fs.index(f)])
-    assert unplaced, "the case's titles hold words with no first place (else the rule above proves nothing)"
 
 
 def test_a_word_marked_known_leaves_the_count_and_comes_back_with_its_undo(run):
@@ -110,6 +108,31 @@ def test_lengths_by_path_reads_every_asked_file_in_one_statement_and_leaves_unkn
             if spoken == 0:
                 assert seconds is None and chars > 0, path
         assert store.lengths_by_path([]) == {}
+    finally:
+        store.close()
+
+
+def test_lengths_by_path_leaves_out_a_file_the_back_fill_could_not_read(run, tmp_path):
+    """A row the back-fill couldn't read (`_UNREAD`) holds no length: left out, so the caller counts it as a file with
+    no times (*Episode length*), never as zero seconds. Made on a copy of the run's store (the fixture's stays whole)."""
+    import sqlite3
+    src = token_index.open_reader(run.language, run.store_path)
+    copy = str(tmp_path / "tokens.sqlite")
+    dst = sqlite3.connect(copy)
+    try:
+        src.conn.backup(dst)
+        timed = [p for (p,) in dst.execute("SELECT f.path FROM files f JOIN lengths l ON l.path = f.path "
+                                           "AND l.mtime = f.mtime AND l.size = f.size WHERE l.spoken = 1")]
+        assert len(timed) >= 2, "the case needs two timed files"
+        dst.execute("UPDATE lengths SET spoken = ?, seconds = NULL WHERE path = ?", (token_index._UNREAD, timed[0]))
+        dst.commit()
+    finally:
+        dst.close()
+        src.close()
+    store = token_index.open_reader(run.language, copy)
+    try:
+        got = store.lengths_by_path(timed)
+        assert timed[0] not in got and timed[1] in got
     finally:
         store.close()
 

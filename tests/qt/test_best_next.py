@@ -205,6 +205,19 @@ def test_up_on_a_title_that_reached_the_top_since_it_was_counted_moves_nothing(w
     assert win.toasts.card.base == strings.BEST_AT_TOP.format(title=stale.title)
 
 
+def test_only_currents_first_row_turns_its_up_off(world):
+    # ↑ is off (and says why) only for the title at Current's very top; the second row, or a Soon title, can go up.
+    # (the seed's Up Next is hato's mix, never ranked: a ranked row stands in at each place)
+    _seed, win, _writer, _services = world()
+    sheet = open_sheet(win)
+    widget = next(r for r in sheet.rows_ if not r.isHidden() and r.pick.row is not None)
+    pick = widget.pick
+    for tier, index, off in (("now", 0, True), ("now", 1, False), ("soon", 0, False)):
+        widget.set_pick(pick._replace(row=pick.row._replace(tier=tier, index=index)), widget.rank, widget.share)
+        assert widget.up.isEnabled() is not off, (tier, index)
+        assert widget.up.toolTip() == (strings.BEST_UP_HERE_TIP if off else strings.BEST_UP_TIP), (tier, index)
+
+
 @pytest.fixture
 def learner(qapp, monkeypatch):
     """The window a learner opens (lane rule: a flow walked whole): the seed's library in `language` with the recording

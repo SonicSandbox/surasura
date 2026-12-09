@@ -62,6 +62,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -336,6 +337,25 @@ def part_way(why):
     """Is `why` `fit`'s reason for a subtitle whose timing changes part-way (`PART_WAY`)? Only that one can be
     re-timed: a refusal, an error or no answer has no timing tsubasa could write."""
     return isinstance(why, str) and why in (PART_WAY.format(media="video"), PART_WAY.format(media="audio"))
+
+
+# NEEDS-PLAY: where tsubasa's refusal says the timing goes wrong — its own words (verdict.py's one-stretch reason):
+# "… but the first 18:00 wants its timing moved…", "… but 2:00-4:00 and 8:00-10:00 wants…", clocks M:SS or H:MM:SS
+_STRETCH = re.compile(r"\bbut (?:(?P<first>the first )|(?P<clock>\d+(?::\d{2}){1,2})-)[^.]*? wants its timing moved")
+
+
+def stretch_at(why):
+    """NEEDS-PLAY: the second the first stretch tsubasa flagged starts at (0 for "the first …"), or None — a reason
+    that names no stretch (part-way, speech, gave up, no checker), or none at all."""
+    got = _STRETCH.search(why) if isinstance(why, str) else None
+    if got is None:
+        return None
+    if got.group("first"):
+        return 0
+    seconds = 0
+    for part in got.group("clock").split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds
 
 
 RETIME_EXTENSIONS = (".srt", ".ass", ".ssa")     # what tsubasa writes back in its own format (place.EXTENSIONS)

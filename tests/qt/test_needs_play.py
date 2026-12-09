@@ -1,0 +1,202 @@
+"""NEEDS-PLAY (Sonic, 2026-12-04, on a *Not timed* card: "i would want to be able to hit 'play' and see it in my video
+player to test it"): *Not timed*'s *Play* in the window — ▶'s press and ▶'s one opener (`screens.play_file`).
+
+What this holds: the card offers *Play* after *Check again* (a line about no episode doesn't); the press reacts at
+once (its arc before the look, a second press meanwhile asks nothing); the video Connect checked opens in the player
+Settings names — or the one Windows opens videos with — with the subtitle Connect checked, at the stretch tsubasa
+flagged; a player that can't be told opens it plainly and the bar says what to load and where to look; a video
+that's gone says so in ▶'s words and opens nothing; the episode's own ▶ is unchanged.
+
+What a wrong answer would cost a learner: a button that seems dead (pressed twice: two players), the player at the
+wrong moment or with another subtitle, or a silent nothing for a gone video. Real subtitles (`tests/Test Resources/
+ja/airing/`); a real ledger in the test's folder; the program starts recorded (nothing is launched).
+"""
+import os
+import shutil
+import threading
+
+import pytest
+
+from app.connect import ledger as book
+from app.connect.ledger import Ledger
+from app.qt import press as qpress
+from app.qt import screens, strings
+from app.services import play
+from tests.qt.conftest import wait_until
+from tests.qt.test_needs_you import button, world  # noqa: F401 (the fixture)
+
+RES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
+JA_SUB = os.path.join(RES, "ja", "airing", "夜明けの旅団 第01話.srt")
+SAY = ("夜明けの旅団 第01話: Not timed to its video (refused), so no cards. tsubasa: 71% of reference lines matched "
+       "overall, but 2:00-4:00 and 8:00-10:00 wants its timing moved about -11.2 s from where the rest of the episode "
+       "agrees -- a broadcast recording with a commercial break the video does not have.")
+MPV = r"C:\Program Files\mpv\mpv.exe"
+VLC = r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"
+
+
+@pytest.fixture
+def checked(tmp_path, monkeypatch):
+    """Connect's ledger (the test's own) whose job for item 3 checked a video and the library's copy of a real
+    subtitle -> (video, copy); `video_there=False`: the video gone since."""
+    db = str(tmp_path / "connect.db")
+    monkeypatch.setattr(book, "path", lambda: db)
+
+    def make(video_there=True):
+        video = tmp_path / "アニメ & co" / "夜明けの旅団 第01話 [1080p].mkv"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        if video_there:
+            video.write_bytes(b"\x1aE\xdf\xa3")
+        copy = tmp_path / "Library" / "夜明けの旅団 第01話.ja.srt"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(JA_SUB, copy)
+        with Ledger(db) as led:
+            jid = led.queue("ja", 3, "press", None)
+            led.set_state(jid, "fit-check", picked={"words": [], "file": str(copy), "video": str(video)})
+        return str(video), str(copy)
+    return make
+
+
+@pytest.fixture
+def opens(monkeypatch):
+    """Every open ▶'s opener asks for, recorded — ("program", program, path, args) / ("system", path) — and whether
+    it was on a worker."""
+    got, main = [], threading.main_thread()
+    monkeypatch.setattr(screens, "open_with_program", lambda program, path, args=None: got.append(
+        ("program", program, path, args, threading.current_thread() is not main)))
+    monkeypatch.setattr(qpress, "open_now", lambda path: got.append(("system", path,
+                                                                    threading.current_thread() is not main)))
+    monkeypatch.setattr(screens, "system_player", lambda _path: None)       # (this PC's own association: not read)
+    return got
+
+
+def _card(world_, say=SAY, item=3):
+    connect = {"jobs": [], "gaps": [], "needs": [{"id": 11, "kind": "not-timed", "say": say, "item": item,
+                                                  "seen_at": None, "at": "2026-12-08T09:00:00Z"}]}
+    seed, win, writer, ny = world_(connect=connect, connect_calls={"check_again": lambda *a: True,
+                                                                    "mine_anyway": lambda *a: True,
+                                                                    "dismiss": lambda *a: True})
+    entry = next(e for e in ny.entries if (e.data or {}).get("need_id") == 11)
+    return win, ny, entry
+
+
+def _settings(win, **changes):
+    win.services.settings.set(changes)
+    assert win.services.settings.flush(5)
+
+
+def test_not_timed_offers_play_after_check_again_with_its_words(world):
+    win, ny, entry = _card(world)
+    names = [b.property("action") for b in ny.cards.buttons(entry.key)]
+    assert names[:2] == ["check_again", "play_timing"]
+    b = button(ny, entry.key, "play_timing")
+    assert (b.text(), b.toolTip()) == strings.NEEDS_ACTIONS["play_timing"] and b.toolTip()
+
+
+def test_a_not_timed_line_about_no_episode_has_no_play(world):
+    win, ny, entry = _card(world, item=None)
+    assert button(ny, entry.key, "play_timing") is None and button(ny, entry.key, "dismiss") is not None
+
+
+def test_play_reacts_at_once_then_opens_the_checked_video_in_settings_player_with_its_subtitle_at_the_stretch(
+        world, checked, opens, monkeypatch):
+    video, copy = checked()
+    win, ny, entry = _card(world)
+    _settings(win, open_video="program", open_video_program=MPV)
+    gate, looks, real = threading.Event(), [], play.timing_open
+
+    def slow(*a, **k):
+        looks.append(a)
+        assert gate.wait(5)
+        return real(*a, **k)
+    monkeypatch.setattr(play, "timing_open", slow)
+    b = button(ny, entry.key, "play_timing")
+    key = ny._press_key("play_timing", entry)
+    b.click()
+    assert qpress.live(win, key)                       # the arc is on before the look answers (every press at once)
+    b.click()                                          # pressed again while it goes: nothing asked twice
+    gate.set()
+    assert wait_until(lambda: opens, 5)
+    assert opens == [("program", MPV, video, [MPV, "--sub-file=" + copy, "--start=120", video], True)]
+    assert len(looks) == 1 and looks[0][:2] == ("ja", 3)
+    assert wait_until(lambda: not qpress.live(win, key), 5)
+    assert entry.key in {e.key for e in ny.entries}    # the card stays: look, then decide
+
+
+def test_no_program_chosen_the_player_windows_opens_videos_with_is_told(world, checked, opens, monkeypatch):
+    video, copy = checked()
+    win, ny, entry = _card(world)
+    monkeypatch.setattr(screens, "system_player", lambda path: VLC if path == video else None)
+    button(ny, entry.key, "play_timing").click()
+    assert wait_until(lambda: opens, 5)
+    assert opens == [("program", VLC, video, [VLC, "--sub-file=" + copy, "--start-time=120", video], True)]
+
+
+def test_a_player_that_cant_be_told_opens_it_plainly_and_the_bar_says_what_to_load_and_where(world, checked, opens):
+    video, copy = checked()
+    win, ny, entry = _card(world)                       # no program chosen, Windows' own player (no association read)
+    button(ny, entry.key, "play_timing").click()
+    want = strings.NEEDS_PLAY_PLAIN_AT.format(subtitle=os.path.basename(copy), at="2:00")
+    assert wait_until(lambda: win.bar_line.full() == want, 5)
+    assert opens == [("system", video, True)]
+    smplayer = r"C:\Program Files\SMPlayer\smplayer.exe"     # a program Settings names that takes no such switches
+    _settings(win, open_video="program", open_video_program=smplayer)
+    opens.clear()
+    button(ny, entry.key, "play_timing").click()
+    assert wait_until(lambda: opens, 5)
+    assert opens == [("program", smplayer, video, None, True)]
+
+
+def test_a_reason_naming_no_stretch_opens_from_the_start_and_the_plain_line_names_no_time(world, checked, opens):
+    video, copy = checked()
+    win, ny, entry = _card(world, say="夜明けの旅団 第01話: Its timing changes part-way through the video, so no cards.")
+    button(ny, entry.key, "play_timing").click()
+    want = strings.NEEDS_PLAY_PLAIN.format(subtitle=os.path.basename(copy))
+    assert wait_until(lambda: win.bar_line.full() == want, 5)
+
+
+def test_a_gone_video_says_so_in_plays_words_and_opens_nothing(world, checked, opens):
+    checked(video_there=False)
+    win, ny, entry = _card(world)
+    button(ny, entry.key, "play_timing").click()
+    label = entry.data.get("label") or entry.title
+    want = strings.PLAY_FAILED.format(name=label, why=play.WHY["not-on-disk"])
+    assert wait_until(lambda: win.bar_line.full() == want, 5)
+    assert opens == []
+
+
+# --- ▶'s one opener -------------------------------------------------------------------------------------------- #
+def test_play_file_with_nothing_asked_is_the_episodes_own_play_unchanged(opens):
+    v = r"D:\アニメ\第01話.mkv"
+    assert screens.play_file({"open_video": "program", "open_video_program": MPV}, v, "anime") is True
+    assert screens.play_file({}, v, "anime") is True
+    assert opens == [("program", MPV, v, None, False), ("system", v, False)]
+
+
+class _Shlwapi:
+    """Windows' AssocQueryStringW, answered: the association's program written into the caller's buffer."""
+
+    def __init__(self, exe, hr=0):
+        self.exe, self.hr, self.asked = exe, hr, []
+
+    def AssocQueryStringW(self, flags, what, ext, extra, out, size):    # noqa: N802 (Windows' name)
+        self.asked.append((what, ext))
+        if self.hr == 0:
+            out.value = self.exe
+        return self.hr
+
+
+def test_system_player_reads_the_videos_association(monkeypatch, tmp_path):
+    exe = tmp_path / "vlc.exe"
+    exe.write_bytes(b"MZ")
+    fake = _Shlwapi(str(exe))
+    monkeypatch.setattr(screens, "_shlwapi", lambda: fake)
+    monkeypatch.setattr(screens.sys, "platform", "win32")
+    assert screens.system_player(r"D:\アニメ\第01話.mkv") == str(exe)
+    assert fake.asked == [(screens.ASSOCSTR_EXECUTABLE, ".mkv")]
+    assert screens.system_player(r"D:\アニメ\no extension") is None            # nothing to ask by
+    monkeypatch.setattr(screens, "_shlwapi", lambda: _Shlwapi(str(exe), hr=-2147023741))   # no association
+    assert screens.system_player(r"D:\x.mkv") is None
+    monkeypatch.setattr(screens, "_shlwapi", lambda: _Shlwapi(str(tmp_path / "gone.exe")))   # not there any more
+    assert screens.system_player(r"D:\x.mkv") is None
+    monkeypatch.setattr(screens.sys, "platform", "linux")
+    assert screens.system_player(r"/v/x.mkv") is None

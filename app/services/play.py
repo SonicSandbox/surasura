@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import threading
+from collections import namedtuple
 
 AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".opus", ".ogg", ".flac", ".wav")
 WHY = {
@@ -224,6 +225,58 @@ def program_for(settings, path, media=None):
     if settings.get(key) != "program" or not isinstance(program, str) or not program.strip():
         return None
     return program.strip()
+
+
+# NEEDS-PLAY: the players ▶ can hand a subtitle and a start time, by their program's name — each its own documented
+# switches (register `tracks/connect/reviews/needs-play-register.md`): mpv (and mpv.net, which takes mpv's), VLC,
+# MPC-HC / MPC-BE (milliseconds), PotPlayer. Any other (Windows' own players) is opened plainly
+PLAYERS = {"mpv": "mpv", "mpvnet": "mpv", "vlc": "vlc", "mpc-hc": "mpc", "mpc-hc64": "mpc", "mpc-be": "mpc",
+           "mpc-be64": "mpc", "potplayer": "pot", "potplayer64": "pot", "potplayermini": "pot",
+           "potplayermini64": "pot"}
+
+
+def player_args(program, video, subtitle=None, start=None):
+    """NEEDS-PLAY: the command line that opens `video` in `program` with `subtitle` loaded, at `start` (whole
+    seconds) -> a list, or None when the program isn't one that can be told (`PLAYERS`; a macOS .app neither)."""
+    name = os.path.basename(str(program).rstrip("\\/"))
+    stem, ext = os.path.splitext(name)
+    kind = PLAYERS.get(stem.lower()) if ext.lower() != ".app" else None
+    if kind is None:
+        return None
+    start = None if start is None else max(0, int(start))
+    if kind == "mpc":                   # MPC-HC's switches come after the file; its start in milliseconds
+        return ([program, video] + (["/sub", subtitle] if subtitle else []) +
+                (["/start", str(start * 1000)] if start is not None else []))
+    if kind == "pot":
+        return ([program, video] + ([f"/sub={subtitle}"] if subtitle else []) +
+                ([f"/seek={start // 3600:02d}:{start % 3600 // 60:02d}:{start % 60:02d}"] if start is not None else []))
+    timing = "--start" if kind == "mpv" else "--start-time"
+    return ([program] + ([f"--sub-file={subtitle}"] if subtitle else []) +
+            ([f"{timing}={start}"] if start is not None else []) + [video])
+
+
+Timing = namedtuple("Timing", "video subtitle start why")
+
+
+def clock(seconds):
+    """NEEDS-PLAY: whole seconds as a player shows them (tsubasa's own form): 222 -> "3:42", 3725 -> "1:02:05"."""
+    seconds = max(0, int(seconds))
+    if seconds >= 3600:
+        return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def timing_open(language, item_id, say, ledger_path=None):
+    """NEEDS-PLAY (a worker's; never writes): what a *Not timed* line's *Play* opens — the video and the subtitle
+    Connect checked (its pick, `ledger.timing_pick`) and the second the first stretch tsubasa flagged starts at (`say`,
+    the line's own words: `fit_check.stretch_at`; None: from the start) -> `Timing`; `video` None and `why` (plain
+    words for the bar) when it can't be opened. A subtitle no longer on disk: the video alone."""
+    from app.connect import fit_check, ledger
+    video, subtitle = ledger.timing_pick(ledger_path or ledger.path(), language, item_id)
+    start = fit_check.stretch_at(say)
+    if not video or not os.path.isfile(video):       # (a pick always names its video: gone since, or no pick)
+        return Timing(None, None, start, WHY["not-on-disk"])
+    return Timing(video, subtitle if subtitle and os.path.isfile(subtitle) else None, start, None)
 
 
 def to_open(language, item_id, rel_path, media, online=None):

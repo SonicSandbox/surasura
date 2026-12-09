@@ -1643,6 +1643,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "check_again": ("Check again", "Check its timing again: a subtitle you re-timed beside its video is read first"),
     # Kantan-B5 (Mattias's PR 421, PROVISIONAL words): the episode's own ⋯ entry, the same press
     "change_video": (ROWS_CHANGE_VIDEO, ROWS_CHANGE_VIDEO_TIP),
+    # NEEDS-PLAY (PROVISIONAL words): ▶'s press, at the stretch tsubasa flagged, with the subtitle it checked
+    "play_timing": ("Play", "Watch it in your player with this subtitle, where its timing looks off: do the lines "
+                            "match what's said?"),
     # Michi-RM3 (PROVISIONAL words)
     "skip_words": ("Skip this word", "Leave it out: the rest of the part is done, and it's never asked again"),
     "first_cards": ("Make cards",
@@ -1960,6 +1963,10 @@ NEEDS_ASKED_HATO = "Asked hato for its videos"
 NEEDS_MINE_ANYWAY = "It mines without timing, in turn"
 NEEDS_MINE_ANYWAY_NOT = "Nothing to mine there any more"
 NEEDS_CHECK_AGAIN = "Its timing is checked again, in turn"                  # Kantan-B2 (PROVISIONAL)
+# NEEDS-PLAY (PROVISIONAL): *Play* on a timing line, when the player couldn't be told the subtitle or where to start
+NEEDS_PLAY_PLAIN = "Your player opened it plainly: load its subtitle ({subtitle}) to check the timing"
+NEEDS_PLAY_PLAIN_AT = "Your player opened it plainly: load its subtitle ({subtitle}) and go to {at} to check the timing"
+NEEDS_PLAY_NO_SUBTITLE = "Its subtitle isn't on disk any more: the video opened alone"
 NEEDS_SKIPPED = "Skipped: the rest of its cards are made next"             # Michi-RM3 (PROVISIONAL words)
 NEEDS_SKIPPED_NOT = "Nothing to skip there any more"
 NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row tries them"     # (PROVISIONAL)

@@ -271,6 +271,7 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
                      "add_audio",                                                  # Kura-AB3 A2: a line-up asked
                      "add_sound",                                                  # AUDIO-FILL: Anki written
                      "change_video",                                               # Kantan-B5: a picker's start
+                     "play_timing",                                                # NEEDS-PLAY: ▶'s press
                      "dw_known", "dw_ignore", "dw_bad", "dw_forget",    # Kyou-DW: a line's own answer (Parsing
                      "dw_word_wrong", "dw_only_line")                  # mistake only asks its follow-up: Kyou-DW 3)
 # Kyou-DW: the cards whose line stands behind a ? beside the title (the Qt guide: no visible line under a title)
@@ -1411,6 +1412,8 @@ class NeedsYou(QObject):
             return callable(getattr(getattr(self.win, "looks", None), "fresh", None))
         if name == "generate_again":                 # Kantan-B1: the window's own Generate (the header's)
             return callable(getattr(getattr(self.win, "services", None), "generate", None))
+        if name == "play_timing":                    # NEEDS-PLAY: a line about one episode (Connect's pick of it)
+            return entry is None or (entry.data or {}).get("item_id") is not None
         if name == "auto_level":                     # AUTO-SAY: Settings › Level, the window's own route
             return callable(getattr(self.win, "open_setting", None))
         return True
@@ -2530,6 +2533,44 @@ class NeedsYou(QObject):
 
     def _do_try_again(self, entry, _line):             # Mattias #5: the rows' own ask (`mine_actions`)
         self.hooks["try_again"](entry)
+
+    def _do_play_timing(self, entry, _line):
+        """NEEDS-PLAY (Sonic, 12-04: to see a refused timing in his own player): *Play* — ▶'s press (`qpress.open`:
+        its arc turns at once, the look and the open on a worker, a second press meanwhile does nothing) and ▶'s one
+        opener (`screens.play_file`): the video Connect checked, with the subtitle it checked, from the first stretch
+        tsubasa flagged (`play.timing_open`: the line's own words). A player that can't be told them opens it plainly
+        and the bar says what to load and where to look; nothing to open: the bar says why (▶'s words). The card stays
+        (look, then decide)."""
+        from app.qt import screens
+        from app.services import play
+        services = getattr(self.win, "services", None)
+        settings = services.settings.get() if services is not None else {}   # (frozen: read on the worker as it is)
+        lang, item_id, say, found = self.language, entry.data.get("item_id"), entry.title, []
+
+        def look():
+            found.append(play.timing_open(lang, item_id, say))
+            return found[0].video
+
+        def opener(path):
+            timing = found[0]
+            found.append(screens.play_file(settings, path, "video", timing.subtitle, timing.start))
+
+        def opened(path):
+            timing = found[0] if found else None
+            if path is None:
+                self._say(strings.PLAY_FAILED.format(name=entry.data.get("label") or entry.title,
+                                                     why=timing.why if timing else ""))
+            elif timing.subtitle is None:
+                self._say(strings.NEEDS_PLAY_NO_SUBTITLE)
+            elif not found[-1]:
+                name = os.path.basename(timing.subtitle)
+                self._say(strings.NEEDS_PLAY_PLAIN.format(subtitle=name) if timing.start is None else
+                          strings.NEEDS_PLAY_PLAIN_AT.format(subtitle=name, at=play.clock(timing.start)))
+
+        def failed(info):
+            self._say(strings.PLAY_FAILED.format(name=entry.data.get("label") or entry.title, why=str(info[0])))
+        qpress.open(self.win, look, control=self._control("play_timing", entry),
+                    key=self._press_key("play_timing", entry), then=opened, failed=failed, opener=opener)
 
     def _do_change_video(self, entry, _line):          # Kantan-B5 (PR 421): the episode's own (`mine_actions`)
         self.hooks["change_video"](entry)

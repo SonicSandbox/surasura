@@ -87,7 +87,8 @@ def _local_base():
     """The per-user LOCAL base folder (never roams, never redirected to a network share), one for every system:
     Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux $XDG_DATA_HOME (else ~/.local/share). A lane
     copy's run on the real profile raises here (`real_profile_refusal`)."""
-    _refuse_here()
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
     if sys.platform == "win32":
         return os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
     if sys.platform == "darwin":
@@ -99,7 +100,8 @@ def _roaming_base():
     """The per-user base folder that survives updates and reinstalls (and roams on Windows): %APPDATA%, else
     $XDG_DATA_HOME (else ~/.local/share) — 2.x's rule, macOS included. A lane copy's run on the real profile raises
     here (`real_profile_refusal`)."""
-    _refuse_here()
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
     if sys.platform == "win32":
         return os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
@@ -125,7 +127,7 @@ def _absolute(value):
 LANE_COPY_MARK = "surasura-lane-copy"
 _LANE_COPY = not is_frozen() and os.path.isfile(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".git", LANE_COPY_MARK))
-_BASE_NAMES = ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "USERPROFILE", "HOME")
+_BASE_NAMES = ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH")  # ~ too
 _REAL_PROFILE = {}      # the bases' values (_BASE_NAMES) -> whether they name this user's own: read once per value set
 
 
@@ -173,11 +175,11 @@ def refuse_real_profile():
 
 
 def _refuse_here():
-    """Raise when `real_profile_refusal` names one: nothing under the real per-user bases is named, so none opened."""
-    if _LANE_COPY:
-        text = real_profile_refusal()
-        if text:
-            raise RuntimeError(text)
+    """Raise when `real_profile_refusal` names one: nothing under the real per-user bases is named, so none opened.
+    Its callers ask only in a lane copy (`_LANE_COPY`)."""
+    text = real_profile_refusal()
+    if text:
+        raise RuntimeError(text)
 
 
 def _read_library_note(path, program):

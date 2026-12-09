@@ -161,7 +161,9 @@ def test_every_live_drill_stops_on_the_real_profile_before_anything_else():
         with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         main = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
-        first = [ast.unparse(s) for s in main[0].body[:4]] if main else []
-        if "refuse_real_profile()" not in first:
+        first = main[0].body[:4] if main else []
+        calls = [s.value.func for s in first if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]
+        if not any(getattr(f, "id", None) == "refuse_real_profile" or getattr(f, "attr", None) == "refuse_real_profile"
+                   for f in calls):
             missing.append(os.path.basename(path))
     assert not missing, f"these drills' main() never calls path_utils.refuse_real_profile() first: {missing}"

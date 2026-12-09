@@ -782,7 +782,7 @@ class Record:
         self.spans, self.ks, self.k1, self.p = [], {}, Counter(), Counter()
         self.jc, self.jb, self.q, self.auto = Counter(), {}, Counter(), False
         self.n, self.c = Counter(), Counter()
-        self.l = {}                 # Chinese: each run's lines (song_lines.line_key), a set a spelling (§ Chinese)
+        self.l = {}                 # Chinese: each run's lines (song_lines.line_key; FLOOR at most), a set a spelling
         self.clues = None           # the file's own name clues (file_clues), kept with its record ("w")
 
     def read_line(self, words):

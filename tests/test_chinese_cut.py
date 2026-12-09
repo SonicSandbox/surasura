@@ -8,7 +8,9 @@ leaves whole what CC-CEDICT lists (这个, 一下, 出租车), names jieba tags 
 lists is its number and its measure word (一个 is 一 + 个). Real sentences: tests/Test Resources/zh and
 dictionary-example lines. ZH-CUT-1 (2026-12-05): a measure word after a number or a demonstrative is cut off its
 noun (三本书), 十分 / 非常 … + an adjective and a hand-checked list of literal verb + object phrases (喝咖啡) are read as
-their words.
+their words. ZH-CUT-2 (2026-12-08): a count jieba writes as one piece (十几, 三十多, 第三, 半) counts as a number does,
+and hand-checked lists of 十分 / 比较 … + a verb (十分想念) and of a verb's potential complement (看不到, 愿不愿意)
+are read as their words.
 """
 import os
 
@@ -39,6 +41,12 @@ def _cut(text):
     ("这道题比较简单。", "比较简单", ["比较", "简单"]),
     ("晚上我们一起看电视。", "看电视", ["看", "电视"]),               # a literal verb + object on the list
     ("你什么时候喝咖啡？", "喝咖啡", ["喝", "咖啡"]),                 # on the list though jieba tags it a name
+    ("我十分想念家乡。", "十分想念", ["十分", "想念"]),               # 十分 / 比较 … + a verb, by the list (ZH-CUT-2)
+    ("他对结果比较满意。", "比较满意", ["比较", "满意"]),
+    ("这件衣服非常适合你。", "非常适合", ["非常", "适合"]),
+    ("我看不到你。", "看不到", ["看", "不", "到"]),                  # a potential complement, by the list (ZH-CUT-2):
+    ("这件事我做不了。", "做不了", ["做", "不", "了"]),              # the verb counts, as Japanese 見えない is 見える +
+    ("你愿不愿意跟我去？", "愿不愿意", ["愿", "不", "愿意"]),          # ない; and a verb asked A-not-A
 ])
 def test_a_phrase_entry_is_read_as_its_words(sentence, entry, words):
     import jieba
@@ -73,6 +81,8 @@ def test_a_phrase_entry_is_read_as_its_words(sentence, entry, words):
     ("你在说甚么？", "甚么"),              # 么 after an adverb is no sentence-final particle
     ("王小明是我的朋友。", "王小明"),      # a name jieba tags as one
     ("开开心心地玩。", "开开心心"),        # a doubled word, for its base to read
+    ("与其等他，倒不如自己去。", "倒不如"),  # 'it would be better to': an idiom, left off the potentials' list
+    ("这种东西吃不得。", "吃不得"),        # V不得 'must not V': no complement, left off the list
 ])
 def test_what_a_dictionary_lists_and_grammar_doesnt_hold_stays_whole(sentence, word):
     assert word in _cut(sentence)
@@ -83,6 +93,10 @@ def test_what_a_dictionary_lists_and_grammar_doesnt_hold_stays_whole(sentence, w
     ("这段时间我很忙。", ["这", "段", "时间"]),          # after a demonstrative
     ("我买了3本书。", ["3", "本", "书"]),                # after digits
     ("某段时间他不在家。", ["某", "段", "时间"]),
+    ("我这个月看了十几本书。", ["十几", "本", "书"]),     # a count jieba writes as one piece (ZH-CUT-2): 'ten-odd'
+    ("他家里有三十多本书。", ["三十多", "本", "书"]),     # 'thirty-odd'
+    ("这是我今年读的第三本书。", ["第三", "本", "书"]),   # an ordinal
+    ("我只看了半本书。", ["半", "本", "书"]),             # 'half'
 ])
 def test_a_measure_word_after_a_number_or_a_demonstrative_is_cut_off_its_noun(sentence, words):
     """ZH-CUT-1 (Sonic 2026-12-04, ANKIMINER-ZH Q1): jieba glues the measure word to the noun after it (三 / 本书); right
@@ -97,9 +111,23 @@ def test_a_measure_word_after_a_number_or_a_demonstrative_is_cut_off_its_noun(se
     ("我读了本书的第一章。", "本书"),      # after a verb: no count
     ("他对此很满意。", "对此"),
     ("万一本书丢了怎么办？", "本书"),      # 万一 'just in case' is made of numerals but counts nothing (NOT_COUNTS)
+    ("一来本书很贵，二来我不喜欢。", "本书"),  # 一来 'firstly': 来 makes a count only after a round number (二十来)
 ])
 def test_a_measure_word_entry_elsewhere_stays_whole(sentence, word):
     assert word in _cut(sentence)
+
+
+@pytest.mark.parametrize("piece", ["十几", "几十", "二十几", "三十多", "一百多", "二十余", "十来", "第三", "第十二", "半", "三"])
+def test_a_count_written_as_one_piece_counts(piece):
+    """ZH-CUT-2 (ZH-CUT-1's misses: 十几本书, 第三本书, 三十多本书, 半本书 kept 本书 'this book'): an approximate count,
+    an ordinal and 半 count as a number does — as Japanese 十数冊 and 三冊目 stand their counter apart."""
+    assert analyzer._counts(piece)
+
+
+@pytest.mark.parametrize("piece", ["一来", "二来", "多", "第", "来", "余", "万一", "千万", "一半", "很多", ""])
+def test_what_only_looks_like_a_count_counts_nothing(piece):
+    # 一来 'firstly' (来 counts only after 十 / 百 / 千 / 万 / 亿), 多 and 第 alone, the numeral words of NOT_COUNTS.
+    assert not analyzer._counts(piece)
 
 
 def test_the_patterns_sample_counts_the_book_after_every_count():

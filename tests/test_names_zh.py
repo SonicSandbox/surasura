@@ -180,6 +180,16 @@ def test_the_index_records_the_lines_each_run_is_said_in():
     japanese.read_line([])
     assert "l" not in japanese.data()
 
+
+def test_a_run_keeps_no_more_lines_than_the_table_asks():
+    """A run said in five different lines keeps FLOOR of them (3): a spelling with FLOOR lines already passes the
+    table's count, so more would only grow every file's record in the store (ZH-CUT-2's review)."""
+    record = names.Record()
+    tok = analyzer.ChineseTokenizer(library=False)
+    text = "莫雷蒂今天来了。\n我看见莫雷蒂。\n莫雷蒂在哪里？\n莫雷蒂走了。\n谢谢莫雷蒂。\n"
+    list(tok.tokenize_sentences(text, names=record))
+    assert len(record.data()["l"]["莫雷蒂"]) == names.FLOOR == 3
+
 # --- the library's table -------------------------------------------------------------------------------------------- #
 def _record(*runs, q=None, auto=False):
     """One file's record as the index writes it: each run (a spelling) once, and each character's run uses."""

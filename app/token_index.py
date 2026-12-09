@@ -167,7 +167,8 @@ from operator import itemgetter
 # v38 the Chinese cut (ZH-CUT-1, ENGINE_REVISION 62): a v37 row holds 本书 for 三本书, 喝咖啡 and 十分高兴 whole —
 #    users rebuild once.
 # v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
-#    has none, so a line said in many files would still teach the show's table a word — users rebuild once.
+#    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
+#    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
 SCHEMA_VERSION = 39
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,

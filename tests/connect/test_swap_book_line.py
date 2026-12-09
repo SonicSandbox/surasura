@@ -24,7 +24,8 @@ import re
 
 import pytest
 
-from app.connect import anki_miner, lineup, runfile, runner, swap
+from app.connect import anki_miner, lineup, runner, swap
+from app.connect.fields import SENTENCE_CARD
 from tests.connect.fake_steps import FakeSteps
 from tests.connect.test_am_fix_swap_duplicate import Anki, _simple_swap
 from tests.connect.test_full_swap import MAPPING, _card, _value
@@ -99,7 +100,7 @@ class _Render:
         return {"ok": True, "runs": [{"run_id": run_id, "ok": True, "file": "render-001.json"}]}
 
 
-def _steps(tmp_path, monkeypatch, anki, lang, render=None):
+def _steps(tmp_path, monkeypatch, anki, lang, render=None, mapping=MAPPING):
     """Connect's real step, Anki Miner's look-ups answered, its `render` the real `render_line` over `_Render`'s api
     (so the run file built for the line is the one Anki Miner would read)."""
     from app.cli import verbs
@@ -107,7 +108,7 @@ def _steps(tmp_path, monkeypatch, anki, lang, render=None):
     monkeypatch.setattr(anki_miner, "find", lambda loaded: "am.exe")
     monkeypatch.setattr(anki_miner, "preflight", render.preflight)
     monkeypatch.setattr(anki_miner, "api", render.api)
-    monkeypatch.setattr(verbs, "_anki_miner_setup", lambda *a, **k: ({}, "p1", MAPPING))
+    monkeypatch.setattr(verbs, "_anki_miner_setup", lambda *a, **k: ({}, "p1", mapping))
     monkeypatch.setattr(swap, "AnkiSwap", lambda url: anki)
     steps = runner.Steps({"connect_enabled": True})
     monkeypatch.setattr(steps, "run_dir", lambda job: str(tmp_path / "run"))
@@ -139,7 +140,8 @@ def test_an_in_place_swap_onto_a_texts_line_renders_it_as_a_reading_episode_and_
     row = _in_place_swap(ledger, lang, anki, monkeypatch, tmp_path)
     job = ledger.job_by_id(row["job_id"])
     text = _text(tmp_path, lang)
-    steps, render = _steps(tmp_path, monkeypatch, anki, lang)
+    # the profile's audio card has a sentence-card mark (BOOK-CARD): a run that cuts no sound asks for that card
+    steps, render = _steps(tmp_path, monkeypatch, anki, lang, mapping=MAPPING._replace(quiet_mark="IsSentenceCard"))
     done = steps.swap_in_place(lang, job, _picked(text), _book_words(lang), 1, ledger,
                                swap.in_place_row(ledger, row["job_id"]))
     assert done is not None and done["in_place"] and done["outcomes"][0]["note_id"] == 900
@@ -148,7 +150,7 @@ def test_an_in_place_swap_onto_a_texts_line_renders_it_as_a_reading_episode_and_
     assert not {"video_file", "audio_file", "subtitle_file", "subtitle_offset"} & set(episode)
     assert [(w["word"], w["line_text"]) for w in episode["words"]] == [(word, other)]
     assert all("line_start" not in w for w in episode["words"])     # Anki Miner refuses a time on a reading word
-    assert data["config"].get("card_type") is not None or MAPPING.quiet_mark is None    # quiet, as mining's
+    assert data["config"]["card_type"] == SENTENCE_CARD             # quiet (no sound cut), as mining's
     assert other in _plain(_value(anki, "Sentence"))
     assert (_value(anki, "SentenceAudio"), _value(anki, "Picture")) == ("", "")
     assert not any(op[0] == "add_note" for op in anki.log)          # the same card, never a new one

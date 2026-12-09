@@ -266,11 +266,19 @@ ROWS = {
                        "swap different sentence better sentence flag green review loop daily loop move phone"),
     # FS-2 (the full Swap, SCOPE § 4, decisions 5, 6, 9; PROVISIONAL words): what Swap gives the card, under its flag
     "swap_in_place": ("Swap gives",
-                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards you made or "
-                      "changed by hand get a new card. A phone edit before Anki syncs may be lost.",
+                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards changed by hand "
+                      "get a new card; cards Surasura didn't make: the row below. A phone edit before Anki "
+                      "syncs may be lost.",
                       "Same card keeps its reviews; a new card starts the word again.",
                       "swap in place same card new sentence keep reviews due date rewrite full swap better sentence "
                       "new card daily loop"),
+    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make
+    "swap_not_ours": ("Cards Surasura didn't make",
+                      "Cards you made yourself, or another tool did: Surasura asks on Needs you, or does as you chose. "
+                      "Same card works only in the note type Surasura's cards use.",
+                      "Ask, or the same card, or a new card.",
+                      "swap cards you made yourself another tool not made by surasura ask same card new card "
+                      "keep reviews old cards daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
                          "Suspend + flag: never asks why, its word never mined again.",
@@ -791,6 +799,7 @@ OPTIONS = {
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
+    "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
@@ -829,6 +838,9 @@ OPTION_TIPS = {
                           "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
+    "swap_not_ours": {"ask": "Needs you asks at each one: same card or a new card.",                   # SWAP-ASK
+                      "same": "The card keeps its reviews and due date; its sentence, audio and picture change.",
+                      "new": "A new card from the better sentence; the old one leaves your reviews."},
     "junban_order_all": {False: "Your own cards go ahead of the made-for-you cards.",
                          True: "Your own cards go among the made-for-you cards, in list order."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",

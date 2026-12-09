@@ -6444,22 +6444,10 @@ def _plan_kept(language, sig, results_dir):
 
 def _token_store_meta(language, key):
     """A value the language's token store keeps in its meta table, as written (`Store.set_meta`), read through a
-    `mode=ro` connection — None when there is no store or no such value. Never writes, never raises."""
-    import pathlib
-    import sqlite3
+    `mode=ro` connection (`token_index.read_meta_text`) — None when there is no store, no such value, or a store of
+    another schema (read as not built: SKEW-READERS). Never writes, never raises."""
     from app import token_index as _ti
-    path = _ti.store_path_for(language)
-    if not os.path.isfile(path):
-        return None
-    try:
-        conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5.0)
-        try:
-            row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        finally:
-            conn.close()
-        return row[0] if row else None
-    except sqlite3.Error:
-        return None
+    return _ti.read_meta_text(language, key)
 
 
 def compute_run_signature(language, found_files, args, order_free=False, aside=()):
@@ -6579,6 +6567,7 @@ def settings_signature(settings, language):
         "loop_swap_flag",
         "swap_in_place_chosen",         # FS-2: whether *Swap gives* is the learner's pick, never a run
         "swap_in_place",                # FS-1: Swap rewrites a card in place or makes a new one, never a run
+        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
         "connect_video_folders",        # P2.5: where Connect looks for a moved video, never what a run counts
         "connect_trust_timing",         # P-LF-9: whether Connect mines an episode nothing can time, never a run
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run

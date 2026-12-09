@@ -34,9 +34,16 @@ def lane(monkeypatch):
     monkeypatch.setattr(path_utils, "_REAL_PROFILE", {})
 
 
+def _stand_in(monkeypatch, home):
+    """`home` as this user's folder for the process (`~` reads USERPROFILE / HOME), so the profile's bases are its."""
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+
+
 def test_a_lane_copy_with_the_real_bases_is_refused_and_moved_bases_a_test_or_no_mark_never_are(tmp_path, lane,
                                                                                                   monkeypatch):
     home = tmp_path / "home"
+    _stand_in(monkeypatch, home)
     real = _profile(home)
     moved = dict(real, **{name: str(tmp_path / "lane-env" / name)
                           for name in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME")})
@@ -57,6 +64,7 @@ def test_the_answer_is_kept_per_set_of_values_and_read_again_when_they_change(tm
     # The bases are read on every path a run names; their answer is kept per set of values (two realpath calls a
     # set), so a run that moves them meets the new answer at once.
     home = tmp_path / "home"
+    _stand_in(monkeypatch, home)
     real = _profile(home)
     calls = []
     plain = path_utils.names_the_real_profile
@@ -110,7 +118,8 @@ def _hook(event, args):
     if event in ("open", "socket.connect", "sqlite3.connect", "os.mkdir"):
         seen.append([event, repr(args[0] if event != "socket.connect" else args[1:])])
 sys.addaudithook(_hook)
-atexit.register(lambda: open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(seen)))
+out = sys.argv[1]
+atexit.register(lambda: open(out, "w", encoding="utf-8").write(json.dumps(seen)))
 from app import path_utils
 path_utils._LANE_COPY = True
 kind, target = sys.argv[2], sys.argv[3]

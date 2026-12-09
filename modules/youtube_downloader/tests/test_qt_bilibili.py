@@ -83,3 +83,67 @@ def test_a_youtube_only_download_is_asked_nothing_about_bilibili(main, monkeypat
     w.download.click()
     wait_until(lambda: seen and w.running is None)
     assert "bilibili" not in seen[0]
+
+
+# --- (s3) Download asks only the link's own site's tick (the lead's ruling, 12-08; PROVISIONAL) --------------------- #
+def _ticked_bilibili(w):
+    w.bilibili_firefox.trigger()
+    w.bilibili_risk.trigger()
+
+
+def test_bilibilis_tick_alone_turns_download_on_without_youtubes(main):
+    # A Chinese learner may never touch YouTube: bilibili's own tick is enough for its links.
+    w = _downloader(main)
+    assert not w.risk.isChecked() and not w.download.isEnabled()
+    _ticked_bilibili(w)
+    assert w.download.isEnabled()
+    w.bilibili_risk.trigger()                                        # taken back: off again
+    assert not w.download.isEnabled()
+
+
+def test_a_bilibili_com_only_paste_never_meets_youtubes_tick(main, monkeypatch):
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    seen = []
+    monkeypatch.setattr(core, "extract", lambda urls, *a, **k: seen.append((urls, k.get("bilibili"))))
+    w = _downloader(main)
+    _ticked_bilibili(w)
+    w.links.setPlainText("【台北夜市一日游】 https://b23.tv/AbCd123\n" + VIDEO)
+    w.download.click()
+    wait_until(lambda: seen and w.running is None)
+    assert seen == [(["【台北夜市一日游】 https://b23.tv/AbCd123", VIDEO], {"cookies": "firefox", "acknowledged": True})]
+    assert {"youtube_risk_acknowledged": True} not in main.sets and not w.risk.isChecked()
+
+
+def test_without_youtubes_tick_its_links_are_left_out_and_said_and_bilibili_com_goes_on(main, monkeypatch):
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    seen = []
+    monkeypatch.setattr(core, "extract", lambda urls, *a, **k: seen.append(urls))
+    w = _downloader(main)
+    _ticked_bilibili(w)
+    w.links.setPlainText("https://www.youtube.com/watch?v=dQw4w9WgXcQ\n" + VIDEO +
+                         "\nhttps://www.bilibili.tv/en/video/2041863208")
+    w.download.click()
+    wait_until(lambda: seen and w.running is None)
+    assert seen == [[VIDEO]]
+    assert w.status.text() == S.YOUTUBE_NOT_TICKED.format(risk=S.RISK) + " " + S.NONE_NEW   # said at the run's end
+
+
+def test_without_youtubes_tick_a_youtube_only_paste_starts_nothing_and_says_why(main, monkeypatch):
+    monkeypatch.setattr(core, "extract", lambda *a, **k: pytest.fail("fetched without YouTube's tick"))
+    w = _downloader(main)
+    _ticked_bilibili(w)
+    w.links.setPlainText("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    w.download.click()
+    assert w.running is None and w.status.text() == S.YOUTUBE_NOT_TICKED.format(risk=S.RISK)
+
+
+def test_with_youtubes_tick_alone_a_mixed_paste_still_goes_whole_to_the_download(main, monkeypatch):
+    # bilibili.com's own gate stays the download's (`extract` turns its link away, saying which tick is missing).
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    seen = []
+    monkeypatch.setattr(core, "extract", lambda urls, *a, **k: seen.append((urls, k.get("bilibili"))))
+    w = _downloader(main, ack=True)
+    w.links.setPlainText("https://www.youtube.com/watch?v=dQw4w9WgXcQ\n" + VIDEO)
+    w.download.click()
+    wait_until(lambda: seen and w.running is None)
+    assert seen == [(["https://www.youtube.com/watch?v=dQw4w9WgXcQ", VIDEO], {"cookies": "", "acknowledged": False})]

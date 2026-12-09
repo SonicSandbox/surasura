@@ -5700,7 +5700,9 @@ class ListSentences:
             seen = connect_sentences.files_seen(self.language, connect_sentences.ai_voice(settings, self.language))
             _lo, _hi, low, high = sentence_corpus.length_range(settings)
             young = connect_sentences.young_weights(self.language) if self.young is None else dict(self.young)
-            self.moment = sentence_score.Moment(files=seen, young=young, root=get_data_path(self.language))
+            levels, spoken = connect_sentences.source_levels(settings, self.language)    # *Sentences from*: the card's
+            self.moment = sentence_score.Moment(files=seen, young=young, root=get_data_path(self.language),
+                                                levels=levels, spoken=spoken)
             self.length = (low, high)
         root = self.moment.root
         tab = self.table
@@ -6611,7 +6613,8 @@ def settings_signature(settings, language):
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).
     _JAPANESE_ONLY_LOGIC = {"paren_readings", "names_katakana", "names_recurring", "names_kanji",
-                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows"}
+                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows",
+                            "sentence_sources_spoken"}
     _CHINESE_ONLY_LOGIC = {"names_zh_terms"}       # (NAMES-ZH-1; ignore_names reads both languages since then)
     _sj = dict(settings)
     for _k in _NON_ANALYSIS_SETTINGS:
@@ -6627,6 +6630,17 @@ def settings_signature(settings, language):
     # Chinese (a Japanese run's args carry no script), the Japanese-only switches only for Japanese.
     if isinstance(_logic.get("sentence_boundaries"), dict):
         _logic["sentence_boundaries"] = {language: _logic["sentence_boundaries"].get(language)}
+    # *Sentences from* (SOURCE-PREF) signs only the lines that select (`sentence_score.lines_of`: a Normal or unknown
+    # line changes no output), and *Spoken words count double* only while it is on beside one: at their defaults the
+    # run is the one it was before either existed
+    from app.sentence_score import lines_of
+    _lines = lines_of(_logic.get("sentence_sources"))
+    if _lines:
+        _logic["sentence_sources"] = _lines
+    else:
+        _logic.pop("sentence_sources", None)
+    if not _lines or _logic.get("sentence_sources_spoken") is not True:
+        _logic.pop("sentence_sources_spoken", None)
     if language == "zh":
         _sj.pop("exclude_single", None)
         for _k in _JAPANESE_ONLY_LOGIC:

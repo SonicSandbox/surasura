@@ -13,6 +13,7 @@ What a wrong answer would cost a learner:
   * an entry with no tooltip, or a seam that never shows where the hand is.
 """
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -474,7 +475,7 @@ def test_a_part_held_over_the_other_part_holds_the_rows_still_and_outlines_it(wo
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None, "no hold yet: a move"
-    rest()
+    rest(win)
     d = win.moves.running
     assert d.target == ("join", rs[a].key) and lst.join_label == strings.JOIN_LABEL == "Join as one show"
     parting = d.parting
@@ -501,7 +502,7 @@ def test_the_drop_on_the_other_part_joins_them_opens_the_result_and_toasts_with_
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False})]
     assert lst_of(win).join_key is None and win.moves.running is None
@@ -526,7 +527,7 @@ def test_a_parts_top_and_bottom_edges_place_it_beside_the_other_part_never_join(
     lift(win, b)
     for frac in (0.1, 0.9):                                          # its top edge (the gap's half), its bottom edge
         move_global(win, slab_point(win, a, frac))
-        rest()
+        rest(win)
         assert win.moves.running.target[0] == "list" and lst_of(win).join_key is None, frac
     win.moves.cancel()
     assert writer.calls == []
@@ -589,16 +590,16 @@ def test_a_quick_release_over_a_rows_middle_without_the_hold_inserts_and_never_j
     settle()
     assert win.moves.running.target[0] == "list"
     release_global(win, to)                                          # let go at once
-    rest()                                                           # (the hold's timer finds no drag)
+    rest(win)                                                           # (the hold's timer finds no drag)
     assert "join" not in [c[0] for c in writer.calls] and win.moves.running is None and lst_of(win).join_key is None
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     b2, a2 = two_shows(win)
     rs = rows_of(win)
     lift(win, b2)
     to = slab_point(win, a2, 0.6)
     move_global(win, to)
     release_global(win, to)
-    rest()
+    rest(win)
     assert calls(writer)[-1][0] == "move" and calls(writer)[-1][2]["after_id"] == rs[a2].episodes[-1].id   # below it
     assert "join" not in [c[0] for c in writer.calls]
 
@@ -614,8 +615,8 @@ def test_a_hold_where_the_gap_opens_under_the_hand_never_joins_and_places_it_abo
     lift(win, b)
     to = slab_point(win, a, 0.4)
     move_global(win, to)
-    rest()
-    rest()
+    rest(win)
+    rest(win)
     d = win.moves.running
     assert d.target == ("list", a) and lst_of(win).join_key is None and d.parting.target(a) != 0
     release_global(win, to)
@@ -628,9 +629,9 @@ def test_a_hold_shorter_than_the_threshold_shows_no_label(world):
     lst = lst_of(win)
     lift(win, b)
     move_global(win, middle_point(win, a))
-    QTest.qWait(item_menu.JOIN_REST_MS - 250)
+    QTest.qWait(item_menu.JOIN_REST_MS - 250)        # a window, kept on purpose: short of the hold, no label may show
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == rows_of(win)[a].key
     win.moves.cancel()
     assert writer.calls == []
@@ -644,7 +645,7 @@ def test_the_hold_counts_only_if_the_row_is_still_under_the_hand_as_it_ends(worl
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
     win.moves.running.at = slab_point(win, a, 0.4)                   # (no move: the gap's half now under the hand)
-    rest()
+    rest(win)
     assert lst_of(win).join_key is None and win.moves.running.target[0] == "list"
     win.moves.cancel()
     assert writer.calls == []
@@ -657,7 +658,7 @@ def test_held_the_whole_middle_keeps_the_join_and_moving_off_it_lets_go_then_a_r
     lst = lst_of(win)
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
-    rest()
+    rest(win)
     assert lst.join_key == rs[a].key
     move_global(win, slab_point(win, a, 0.35))                       # the rows are still: its whole middle holds it
     settle()
@@ -685,7 +686,7 @@ def test_reduced_motion_holds_and_joins_the_same(world):
         to = middle_point(win, a)
         move_global(win, to)
         assert win.moves.running.parting.springs == {}
-        rest()
+        rest(win)
         assert lst_of(win).join_key == rs[a].key
         release_global(win, to)
         assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False})]
@@ -784,13 +785,16 @@ def two_shows(win):
     return b, a
 
 
-def rest():
-    QTest.qWait(item_menu.JOIN_REST_MS + 150)
+def rest(win):
+    """The hand held still on a row: until the hold's timer has fired or stopped (a join shows, or nothing does) —
+    waited for, never a fixed pause (tests/FLAKES.md). Where no hold runs, at once."""
+    QApplication.processEvents()
+    assert wait_until(lambda: not win.items._rest.isActive(), 5), "the hold's timer never ended"
 
 
-def theme_swallow():
-    from app import theme
-    return theme.MOTION["click-swallow-after-drag"] + 30
+def swallow_over(win):
+    """A press right after a drop is swallowed (`click-swallow-after-drag`): waited out, never a fixed pause."""
+    assert wait_until(lambda: time.monotonic() >= win.moves._swallow_until and not win.moves._filtering, 5)
 
 
 def as_group(win, i, other_work=987654):
@@ -816,7 +820,7 @@ def test_G2_another_show_is_outlined_drop_to_group_only_after_the_hand_rests_and
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None, "no rest yet: a move, a gap opens"
-    rest()
+    rest(win)
     d = win.moves.running
     assert d.target == ("join", rs[a].key) and lst.join_key == rs[a].key
     assert lst.join_label == strings.JOIN_GROUP_LABEL
@@ -827,12 +831,12 @@ def test_G2_another_show_is_outlined_drop_to_group_only_after_the_hand_rests_and
     move_global(win, to)                                             # back on it: its rest starts again
     settle()
     assert lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == rs[a].key
     QTest.keyClick(win, Qt.Key.Key_Escape)
     settle()
     assert win.moves.running is None and lst.join_key is None
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     lift(win, b)                                                     # a new drag: never groups at once
     move_global(win, to)
     settle()
@@ -850,7 +854,7 @@ def test_G2_the_same_shows_other_part_waits_for_the_hold_too_then_reads_join_as_
     move_global(win, middle_point(win, a))
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert win.moves.running.target == ("join", rows_of(win)[a].key) and lst.join_label == strings.JOIN_LABEL
     win.moves.cancel()
     assert writer.calls == []
@@ -863,7 +867,7 @@ def test_G2_a_passing_drop_on_another_show_reorders_and_never_groups(world):
     to = middle_point(win, a)
     move_global(win, to)
     release_global(win, to)                                          # let go at once: no rest
-    rest()                                                           # (the rest's timer, if any, finds no drag)
+    rest(win)                                                           # (the rest's timer, if any, finds no drag)
     assert [c[0] for c in writer.calls] == ["move"]
     assert win.moves.running is None and lst_of(win).join_key is None
 
@@ -875,7 +879,7 @@ def test_G2_a_rested_drop_on_another_show_is_one_group_join_target_first_opened_
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [rs[a].piece_id, rs[b].piece_id], "ahead": False,
                                            "how": "group"})]
@@ -896,7 +900,7 @@ def test_G2_a_part_dropped_on_a_group_led_by_its_own_show_waits_for_the_rest_and
     move_global(win, to)
     settle()
     assert win.moves.running.target[0] == "list" and lst.join_key is None
-    rest()
+    rest(win)
     assert lst.join_key == group.key and lst.join_label == strings.JOIN_GROUP_LABEL
     release_global(win, to)
     assert calls(writer) == [("join", [], {"piece_ids": [group.piece_id, rows_of(win)[b].piece_id], "ahead": False,
@@ -931,7 +935,7 @@ def test_G2_IK2_a_rested_drop_on_an_opened_groups_episode_lands_after_it_in_one_
     move_global(win, at)
     settle()
     assert win.moves.running.target[0] == "list"                     # passing: a move, as before
-    rest()
+    rest(win)
     assert win.moves.running.target == ("join", group.key)
     release_global(win, at)
     assert calls(writer) == [("move", list(drag.ids_of(dragged)), {"tier": group.tier, "before_id": None,
@@ -947,7 +951,7 @@ def test_G2_IK2_a_rested_drop_on_an_opened_groups_last_episode_is_the_group_join
     dragged = rows_of(win)[b]
     lift(win, b)
     move_global(win, at)
-    rest()
+    rest(win)
     release_global(win, at)
     assert calls(writer) == [("join", [], {"piece_ids": [group.piece_id, dragged.piece_id], "ahead": False,
                                            "how": "group"})]
@@ -2076,7 +2080,7 @@ def _rest_and_drop(win, b, a):
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     assert win.moves.running.target[0] == "join"
     release_global(win, to)
 
@@ -2108,7 +2112,7 @@ def test_real_store_G2_two_shows_rested_and_dropped_are_one_group_row_and_undo_a
     win.toasts.card.buttons[0].click()                               # the toast's Undo
     assert wait_until(lambda: _state(store) == before, 5)
     assert wait_until(lambda: [r.key for r in rows_of(win)] == keys, 5)
-    QTest.qWait(theme_swallow())
+    swallow_over(win)
     b, a = two_shows(win)
     _rest_and_drop(win, b, a)
     assert wait_until(lambda: len({store.item(i)["piece_id"] for i in ids}) == 1, 5)
@@ -2604,7 +2608,7 @@ def test_G2_a_rest_on_a_stale_finished_row_is_never_a_group_target(world):
     lift(win, b)
     to = middle_point(win, a)
     move_global(win, to)
-    rest()
+    rest(win)
     assert win.moves.running.target[0] == "list" and lst_of(win).join_key is None
     win.moves.cancel()
     assert writer.calls == []
@@ -2623,7 +2627,7 @@ def test_dragged_down_a_hold_joins_on_the_upper_middle_where_the_row_stays_never
     move_global(win, slab_point(win, b, frac))
     settle()
     assert win.moves.running is not None                             # the drag is live, so the hold below is the rule's
-    rest()
+    rest(win)
     if joins:
         assert lst_of(win).join_key == rs[b].key
     else:
@@ -2639,14 +2643,14 @@ def test_leaving_the_middle_lets_the_hold_go_and_coming_back_needs_a_new_hold(wo
     b, a = two_shows(win)
     lift(win, b)
     move_global(win, slab_point(win, a, 0.6))
-    rest()
+    rest(win)
     assert lst_of(win).join_key == rows_of(win)[a].key
     move_global(win, slab_point(win, a, 0.9))
     settle()
     move_global(win, slab_point(win, a, 0.6))
     settle()
     assert lst_of(win).join_key is None and win.moves.running.target[0] == "list"
-    rest()
+    rest(win)
     assert lst_of(win).join_key == rows_of(win)[a].key
     win.moves.cancel()
     assert writer.calls == []

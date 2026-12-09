@@ -367,6 +367,7 @@ def font(name, text_size=DEFAULT_TEXT_SIZE):
 SIZES = {
     "row": 56, "episode-row": 36, "row-cover-w": 31, "row-cover-h": 44, "hero-cover-w": 88, "hero-cover-h": 126,
     "col-diff": 118, "col-stat": 150, "col-acts": 118, "button": 32, "button-sm": 26, "icon-button": 28,
+    "icon-glyph": 12,                       # NEEDS-PLAY s3: a one-glyph button's ink height (⟳ ▶ ✕: `style.GlyphButton`)
     "press-room": 18,                       # round 8 row 45: a pressed button's padding, both sides: its arc's room
     #                                         (`press.ARC`, 14, and ~2 px of air each side; fixed, as the arc is)
     "phase-circle": 22, "phase-mark": 12, "phase-gap": 3,   # the phase strip: a circle's side, its logo or character

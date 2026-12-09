@@ -1966,7 +1966,9 @@ NEEDS_CHECK_AGAIN = "Its timing is checked again, in turn"                  # Ka
 # NEEDS-PLAY (PROVISIONAL): *Play* on a timing line, when the player couldn't be told the subtitle or where to start
 NEEDS_PLAY_PLAIN = "Your player opened it plainly: load its subtitle ({subtitle}) to check the timing"
 NEEDS_PLAY_PLAIN_AT = "Your player opened it plainly: load its subtitle ({subtitle}) and go to {at} to check the timing"
-NEEDS_PLAY_NO_SUBTITLE = "Its subtitle isn't on disk any more: the video opened alone"
+NEEDS_PLAY_NO_SUBTITLE = "Its subtitle isn't on disk any more: the video opened without it"
+NEEDS_PLAY_NO_SUBTITLE_AT = ("Its subtitle isn't on disk any more: the video opened without it. Its timing looked off "
+                             "at {at}")
 NEEDS_SKIPPED = "Skipped: the rest of its cards are made next"             # Michi-RM3 (PROVISIONAL words)
 NEEDS_SKIPPED_NOT = "Nothing to skip there any more"
 NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row tries them"     # (PROVISIONAL)

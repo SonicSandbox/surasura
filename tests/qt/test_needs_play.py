@@ -154,6 +154,21 @@ def test_a_reason_naming_no_stretch_opens_from_the_start_and_the_plain_line_name
     assert wait_until(lambda: win.bar_line.full() == want, 5)
 
 
+def test_a_gone_subtitle_opens_the_video_without_it_and_a_plain_open_still_says_where_to_look(world, checked, opens):
+    video, copy = checked()
+    os.remove(copy)
+    win, ny, entry = _card(world)                       # Windows' own player: opened plainly
+    button(ny, entry.key, "play_timing").click()
+    assert wait_until(lambda: win.bar_line.full() == strings.NEEDS_PLAY_NO_SUBTITLE_AT.format(at="2:00"), 5)
+    assert opens == [("system", video, True)]
+    _settings(win, open_video="program", open_video_program=MPV)       # told the start: nothing to add
+    opens.clear()
+    button(ny, entry.key, "play_timing").click()
+    assert wait_until(lambda: opens, 5)
+    assert opens == [("program", MPV, video, [MPV, "--start=120", video], True)]
+    assert wait_until(lambda: win.bar_line.full() == strings.NEEDS_PLAY_NO_SUBTITLE, 5)
+
+
 def test_a_gone_video_says_so_in_plays_words_and_opens_nothing(world, checked, opens):
     checked(video_there=False)
     win, ny, entry = _card(world)

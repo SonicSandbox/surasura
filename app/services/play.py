@@ -40,6 +40,7 @@ WHY = {
     "unreadable": "the library can't be read just now",           # read-only, busy or damaged: its record unread (AD-6)
     "moved": "its {word} isn't where it was ({folder})",           # MV-2: it left its folder, the source still there
     "no-link": "its video's address wasn't kept",                 # an online video's: no id, no page (try a9.1)
+    "ledger-busy": "Connect's record can't be read just now",     # NEEDS-PLAY: busy or damaged (`timing_open`)
 }
 # an online item's `source_type` -> its site's name
 SITES = {"youtube": "YouTube", "bilibili": "bilibili.tv", "netflix": "Netflix", "disneyplus": "Disney+"}
@@ -272,8 +273,11 @@ def timing_open(language, item_id, say, ledger_path=None):
     the line's own words: `fit_check.stretch_at`; None: from the start) -> `Timing`; `video` None and `why` (plain
     words for the bar) when it can't be opened. A subtitle no longer on disk: the video alone."""
     from app.connect import fit_check, ledger
-    video, subtitle = ledger.timing_pick(ledger_path or ledger.path(), language, item_id)
+    got = ledger.timing_pick(ledger_path or ledger.path(), language, item_id)
     start = fit_check.stretch_at(say)
+    if got is None:
+        return Timing(None, None, start, WHY["ledger-busy"])
+    video, subtitle = got
     if not video or not os.path.isfile(video):       # (a pick always names its video: gone since, or no pick)
         return Timing(None, None, start, WHY["not-on-disk"])
     return Timing(video, subtitle if subtitle and os.path.isfile(subtitle) else None, start, None)

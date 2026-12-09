@@ -158,3 +158,12 @@ def test_timing_pick_never_writes_the_ledger(checked):
     before = os.stat(checked.path).st_mtime_ns, open(checked.path, "rb").read()
     book.timing_pick(checked.path, "ja", 7)
     assert (os.stat(checked.path).st_mtime_ns, open(checked.path, "rb").read()) == before
+
+
+def test_a_ledger_that_cant_be_read_now_says_so_never_that_the_video_is_gone(tmp_path):
+    # review: a busy or damaged record read as "it isn't on disk" would send the learner looking for a video that's there
+    damaged = tmp_path / "connect.db"
+    damaged.write_bytes(b"not a database, " * 64)
+    assert book.timing_pick(str(damaged), "ja", 7) is None
+    got = play.timing_open("ja", 7, REFUSED.format(title="夜市", where="2:00-4:00"), str(damaged))
+    assert (got.video, got.why, got.start) == (None, play.WHY["ledger-busy"], 120)

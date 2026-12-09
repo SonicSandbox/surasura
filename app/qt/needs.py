@@ -2560,8 +2560,9 @@ class NeedsYou(QObject):
             if path is None:
                 self._say(strings.PLAY_FAILED.format(name=entry.data.get("label") or entry.title,
                                                      why=timing.why if timing else ""))
-            elif timing.subtitle is None:
-                self._say(strings.NEEDS_PLAY_NO_SUBTITLE)
+            elif timing.subtitle is None:                    # (told the start, or none named: nothing to add)
+                self._say(strings.NEEDS_PLAY_NO_SUBTITLE if found[-1] or timing.start is None else
+                          strings.NEEDS_PLAY_NO_SUBTITLE_AT.format(at=play.clock(timing.start)))
             elif not found[-1]:
                 name = os.path.basename(timing.subtitle)
                 self._say(strings.NEEDS_PLAY_PLAIN.format(subtitle=name) if timing.start is None else

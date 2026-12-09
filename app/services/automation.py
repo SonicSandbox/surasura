@@ -76,6 +76,9 @@ State = namedtuple("State", "sync language added known message junban seq shows 
 # what the band previews behind Automatic's band read besides (BRIDGE-2): Ignore names' names, the phrase rows.
 LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "logic.names_work_terms", "zh_script",
               "logic.ignore_names", "logic.phrase_rows")
+# What `choice` reads from the settings (WL-4): a write of one of these reads the chip's mode again (the list's file
+# moving is told by its writer, Settings' *Your word list* row)
+CHOICE_KEYS = ("strategy", "strategy_by_language", "target_coverage", "target_coverage_by_language")
 
 
 def start_timer(delay, call):
@@ -202,6 +205,26 @@ def level(settings, language, words=False):
         return band, automatic
     n = ((previews or {}).get(band) or {}).get("word_count") if automatic else None
     return band, automatic, int(n) if isinstance(n, (int, float)) else None
+
+
+def choice(settings, language):
+    """What picks `language`'s words, as the level chip, its menu and Settings' readout say it (WHITELIST WL-4): (mode,
+    n) — ("freq", None) the level; ("coverage", its target %); ("list", how many of the list's words are left to learn
+    here — None until a Generate of this language made its library map, or while the list can't be read). The mode is
+    `settings_manager.picks`' (a list chosen with no file is the level). Reads the disk: a worker's call."""
+    import sqlite3
+
+    from app import settings_manager, word_list
+    mode = settings_manager.picks(settings, language)
+    if mode == "coverage":
+        return mode, settings_manager.coverage_target(settings, language)
+    if mode != "list":
+        return "freq", None
+    try:
+        found = word_list.line(language, settings)
+    except (OSError, ValueError, sqlite3.Error):    # (the token store locked or broken: the known test's)
+        found = None                                # (Generate says why: it refuses an unreadable list)
+    return mode, len(found.cells.learn) if found is not None and found.cells is not None else None
 
 
 def _level(settings, language):

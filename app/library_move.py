@@ -6,7 +6,9 @@ is sacred (CLAUDE.md §4), so the move COPIES, never moves:
 
   1. Refused, nothing done: not an installed program; an update staged; another move, another Surasura program or
      Connect running; the new folder inside the old one (or the other way round), inside a protected folder while CFA
-     is on, or already holding something.
+     is on, or already holding something. A running Connect is stopped first, as for Start over (MOVE-STOPS, 3.0.25:
+     `profile_reset.stopping_connect` names this move while it holds PROFILE_MOVE; START-OVER's wait, up to
+     `profile_reset.CONNECT_WAIT`, and its REFUSED_CONNECT when Connect doesn't stop in time).
   2. The library's own folders (`PARTS`: User Files, data, results, Backups — nothing else in the old folder is
      Surasura's) copied file by file into a new folder beside the target (`<target>.moving-<stamp>`), each file's
      times kept and its sha256 read back from the copy and checked against the original's; a file the original
@@ -48,7 +50,8 @@ RECORD_VERSION = 1
 MOVING, DONE = "moving", "done"     # the record's status: a move under way (a kill leaves it), a move made
 LANGUAGES = ("ja", "zh")
 CHUNK = 1024 * 1024
-WAIT = 5.0              # s: another Surasura program is waited for this long before the move is refused
+WAIT = 5.0              # s: another Surasura program is waited for this long before the move is refused (Connect,
+                        # stopping: up to profile_reset.CONNECT_WAIT)
 VERB = "Moving your library"
 
 REFUSED_NOT_INSTALLED = "Only an installed Surasura can move its library."
@@ -347,15 +350,6 @@ def _carry(old, new):
 
 # --- The move ----------------------------------------------------------------------------------------------------- #
 
-def _wait_others(wait, cancel):
-    deadline = time.monotonic() + max(0.0, float(wait))
-    while True:
-        others = locks.running_others()
-        if not others or time.monotonic() >= deadline or (cancel is not None and cancel()):
-            return others
-        time.sleep(locks.POLL)
-
-
 def _store_locks():
     from app import library_store
     taken = []
@@ -373,10 +367,12 @@ def _store_locks():
     return taken
 
 
-def _held(run, cancel=None, wait=WAIT):
+def _held(run, cancel=None, wait=WAIT, on_wait=None):
     """`run()` with the library to itself: no update staged, PROFILE_MOVE taken (a starting program waits for it), no
-    other Surasura program running (waited for `wait` s), Connect's lock and each store's maintenance lock held."""
-    from app import library_store
+    other Surasura program running (waited for `wait` s; a running Connect stopped first and waited for while it
+    stops, START-OVER's wait: `on_wait(holders)` as it goes, `on_wait([])` once none is left; `cancel()` ends it),
+    Connect's lock and each store's maintenance lock held."""
+    from app import library_store, profile_reset
     if library_store.update_staged():
         return _result("refused", "update", REFUSED_UPDATE)
     try:
@@ -384,10 +380,17 @@ def _held(run, cancel=None, wait=WAIT):
     except locks.Busy:
         return _result("refused", "busy", REFUSED_BUSY)
     try:
-        others = _wait_others(wait, cancel)
+        others = profile_reset._wait_others(wait, on_wait, cancel)
+        if others and cancel is not None and cancel():
+            return _result("cancelled", "cancelled", None)          # (`move` says where the library still is)
         if others:
-            who = WHO.get(others[0].get("kind"), "Another Surasura program")
+            first = next((o for o in others if o.get("kind") != profile_reset.CONNECT), others[0])  # one to close
+            if first.get("kind") == profile_reset.CONNECT:
+                return _result("refused", "running", profile_reset.REFUSED_CONNECT)
+            who = WHO.get(first.get("kind"), "Another Surasura program")
             return _result("refused", "running", REFUSED_RUNNING.format(who=who))
+        if on_wait is not None:
+            on_wait([])                                             # the wait is over (the gate: *Moving…* again)
         try:
             connect = locks.take("connect", VERB)
         except locks.Busy:
@@ -457,15 +460,18 @@ def check_target(old, new):
         raise MoveRefused("not_empty", REFUSED_NOT_EMPTY.format(target=new))
 
 
-def move(new=None, progress=None, cancel=None, wait=WAIT):
+def move(new=None, progress=None, cancel=None, on_wait=None, wait=WAIT):
     """Move this install's library to `new` (default `cfa.move_target()`) -> {status, reason, words, old, new,
     files, bytes}. `status`: done; refused (nothing done); cancelled or failed (nothing switched: the copy removed).
-    `progress(done, total)` per file; `cancel()` -> True stops between files."""
+    `progress(done, total)` per file; `cancel()` -> True stops between files, or the wait for the other programs;
+    `on_wait(holders)` while they are waited for (Connect stopping first: MOVE-STOPS)."""
     old = path_utils.installed_library()
     if not old:
         return _result("refused", "not_installed", REFUSED_NOT_INSTALLED)
     new = os.path.abspath(new or cfa.move_target())
-    out = _held(lambda: _move(old, new, progress, cancel), cancel, wait)
+    out = _held(lambda: _move(old, new, progress, cancel), cancel, wait, on_wait)
+    if out.get("status") == "cancelled" and out.get("words") is None:
+        out["words"] = CANCELLED.format(old=old)
     out.setdefault("old", old)
     out.setdefault("new", new)
     return out

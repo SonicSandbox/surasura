@@ -20,7 +20,8 @@ PLACED = {
     "exclude_single": "analysis:ja", "open_app_mode": "neither", "theme": "neither", "strategy": "analysis",
     "strategy_by_language": "analysis",      # *Choose words by*, a language's own (WHITELIST Q7): the args carry it
     "target_coverage_by_language": "analysis",      # Coverage %'s target, a language's own (Q7): the args carry it
-    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "target_language": "analysis",
+    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
+    "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
     "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)
@@ -79,7 +80,7 @@ PLACED = {
     "logic.paren_readings": "analysis:ja", "logic.names_katakana": "analysis:ja",
     "logic.names_recurring": "analysis:ja", "logic.names_kanji": "analysis:ja", "logic.names_work_terms": "analysis:ja",
     "logic.phrases_and_titles": "analysis:ja", "logic.pronoun_bases": "analysis:ja", "logic.phrase_rows": "analysis:ja",
-    "logic.ignore_names": "analysis:ja",
+    "logic.ignore_names": "analysis", "logic.names_zh_terms": "analysis:zh",     # NAMES-ZH-1
     "logic.count_song_lyrics": "analysis",      # Kotoba-OP: a show's opening and ending songs in the counts, or out
     # SOURCE-PREF: *Sentences from* and *Spoken words count double* — which lines a level-2 Generate's journey shows
     "logic.sentence_sources": "analysis", "logic.sentence_sources_spoken": "analysis:ja",

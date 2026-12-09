@@ -36,6 +36,7 @@ functions at the top, Qt-free); the GUI thread only paints the answer, and repai
 What the bar says goes to the shell's bottom bar (`windows.say_in_bar`); a page with no shell shows it in the row's own
 help line.
 """
+import html
 import os
 import time
 
@@ -116,11 +117,12 @@ def read_previews(settings, language):
 
 
 def read_level(settings, language):
-    """(the band `automation.level` shows, automatic, every band's numbers or None)."""
+    """(the band `automation.level` shows, automatic, every band's numbers or None, what picks the words —
+    `automation.choice`'s (mode, n), WL-4)."""
     from app.services import automation
     settings = settings_service.thaw(settings)
     band, auto = automation.level(settings, language)
-    return band, auto, read_previews(settings, language)
+    return band, auto, read_previews(settings, language), automation.choice(settings, language)
 
 
 def probe_anki(settings):
@@ -347,8 +349,14 @@ def _hours(hours):
     return f"{hours:.1f}".rstrip("0").rstrip(".") if hours < 10 else f"{round(hours):,}"
 
 
-def readout(preview):
-    """The level's readout for one band's numbers ("" for none): S4's words, *of your content*."""
+def readout(preview, choice=None):
+    """The level's readout for one band's numbers ("" for none): S4's words, *of your content*. `choice`
+    (`automation.choice`'s (mode, n), WL-4): while Coverage % or your word list picks, the line names it instead."""
+    mode, n = choice or ("freq", None)
+    if mode == "coverage" and n is not None:
+        return S.READOUT_BY["coverage"].format(n=n)
+    if mode == "list":
+        return S.READOUT_BY["list"].format(n=n) if n is not None else S.READOUT_BY_LIST
     if not preview:
         return ""
     words, coverage = f"{preview['word_count']:,}", f"{preview['coverage_percent']:.1f}"
@@ -363,8 +371,10 @@ def readout(preview):
 def setup_lines(settings, language, facts):
     """Your setup's five lines. `facts`: "known" (a count or None), "anki" (a key of ANKI_WORDS or None), "connect"
     (Connect's line or None), "band" / "auto" (`automation.level`'s, None unread), "previews" (every band's numbers or
-    None). A part with nothing behind it is left out."""
+    None), "choice" (`automation.choice`'s (mode, n), WL-4; None unread: the level's words). A part with nothing behind
+    it is left out."""
     from app import word_selection
+    mode, n = facts.get("choice") or ("freq", None)
     value = lambda key: catalog.value_of(settings, key)        # noqa: E731
     lines = {}
     decks = list(((settings.get("anki_sync_decks") or {}).get(language) or []))
@@ -380,11 +390,16 @@ def setup_lines(settings, language, facts):
     if not settings_manager.connect_on(settings):       # B2-8: "is Connect on" is one rule (the switch and D29)
         lines["setup_mining"] = S.SETUP_CONNECT_OFF
     else:
-        mine = S.SETUP_MINE_WORDS[settings_manager.connect_every_word(settings)]    # Kantan-MO: your list or every word
+        mine = S.SETUP_MINE_WORDS["list" if mode == "list" else      # WL-4: the list picks (`choice`, the worker's)
+                                  settings_manager.connect_every_word(settings)]    # Kantan-MO: your list or every word
         lines["setup_mining"] = S.SEP.join(p for p in (mine, facts.get("connect") or "") if p)
     auto = bool(value("logic.selection.auto"))
     band = facts.get("band") if auto and facts.get("auto") else (None if auto else value("logic.selection.band"))
     parts = [S.SETUP_AUTOMATIC] if auto else []
+    if mode == "coverage" and n is not None:            # WL-4: what picks, in place of the band and ≈ words
+        band, parts = None, [S.SETUP_BY["coverage"].format(n=n)]
+    elif mode == "list":
+        band, parts = None, [S.SETUP_BY["list"].format(n=n) if n is not None else S.SETUP_BY_LIST]
     if band:
         parts.append(word_selection.band_label(band))
         preview = (facts.get("previews") or {}).get(band)
@@ -632,7 +647,8 @@ class Live(QObject):
         self.store = page.store
         self.parts = {}                   # row id -> {name: the widget P4 put there}
         self.lines = {}                   # row id -> the help line P4 asked for (applied when the row is built)
-        self.facts = {"known": None, "anki": None, "connect": None, "band": None, "auto": False, "previews": None}
+        self.facts = {"known": None, "anki": None, "connect": None, "band": None, "auto": False, "previews": None,
+                      "choice": None}
         self.said = []                    # every line said (the bar's or the row's), for the record
         self.card = None                  # the credits card while it is open
         self.pop = None                   # an export's format pop while it is open
@@ -952,8 +968,8 @@ class Live(QObject):
             return
         keys = set(keys)
         from app.services import automation
-        if automation.moves_level(keys) or "exclude_single" in keys:
-            self._read_level()
+        if automation.moves_level(keys) or "exclude_single" in keys or keys & set(automation.CHOICE_KEYS):
+            self._read_level()                # (WL-4: the choice's mode and number come with the level's read)
         if "skipped_version" in keys:
             self._read_skipped()
         if "update_check_enabled" in keys:
@@ -966,7 +982,7 @@ class Live(QObject):
             self._read_sound()                 # SETTINGS-PASS: *Add sound*'s line follows the AI voice and its days
 
     def _language(self, _language):
-        self.facts.update(known=None, band=None, auto=False, previews=None)
+        self.facts.update(known=None, band=None, auto=False, previews=None, choice=None)
         self._read_known()
         self._level_moved(now=True)
         self._read_piyo()
@@ -998,7 +1014,7 @@ class Live(QObject):
 
     # --- Your setup ------------------------------------------------------------------------------------------------ #
     def _paint_setup(self, keep=True):
-        facts = dict(self.facts, anki=self._anki_now()[1] if self._anki_known() else None)
+        facts = dict(self.facts, anki=self._anki_now()[1] if self._anki_known() else None, choice=self._choice())
         lines = setup_lines(self._settings(), self.page.language, facts)
         changed = [r for r in SETUP if self.page.row(r) is not None and self.page.row(r).help.text() != lines[r]]
         for r in SETUP:
@@ -1138,8 +1154,8 @@ class Live(QObject):
             return                                         # a newer read is on its way: only its numbers are shown
         if answer is None or language != self.page.language or asked != level["asked"]:
             return
-        band, auto, previews = answer
-        self.facts.update(band=band, auto=bool(auto), previews=previews)
+        band, auto, previews, choice = (tuple(answer) + (None,))[:4]
+        self.facts.update(band=band, auto=bool(auto), previews=previews, choice=choice)
         self._paint_level()
         self._paint_setup()
 
@@ -1159,7 +1175,30 @@ class Live(QObject):
                     applog.log("settings", f"level: {e}")
                 finally:
                     slider.blockSignals(False)
-        self._words("level", readout((self.facts["previews"] or {}).get(slider.value())), keep=keep)
+        choice = self._choice()
+        line = readout((self.facts["previews"] or {}).get(slider.value()), choice)
+        if choice[0] != "freq":               # WL-4 (§ 3.2): *Change ›* goes to the choice's own sub-row
+            line = f'{html.escape(line)}{S.SEP}<a href="change">{html.escape(S.READOUT_CHANGE)}</a>'
+            if not getattr(view, "change_wired", False):
+                view.help.linkActivated.connect(lambda _href: self._change_choice())
+                view.change_wired = True
+        self._words("level", line, keep=keep)
+
+    def _choice(self):
+        """What picks the words, as the page shows it now (WL-4): the level read's `automation.choice`, its mode put
+        right at once when a write moved the choice before the read came back (its number then follows the read)."""
+        settings, language = self._settings(), self.page.language
+        mode = catalog.chosen(settings, language, self.page._ctx())
+        read = self.facts.get("choice") or ("freq", None)
+        if mode == read[0]:
+            return read
+        return mode, (catalog.value(catalog.ROW["target_coverage"], settings, language) if mode == "coverage" else None)
+
+    def _change_choice(self):
+        """*Change ›* on the level's readout: the sub-row of what picks the words, revealed (WL-4)."""
+        mode = catalog.chosen(self._settings(), self.page.language, self.page._ctx())
+        if mode != "freq":
+            self.page.reveal("word_list" if mode == "list" else "target_coverage")
 
     # --- Anki, hato ------------------------------------------------------------------------------------------------ #
     def _anki_known(self):

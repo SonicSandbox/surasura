@@ -708,7 +708,7 @@ class MasterDashboardApp:
 
     def update_strategy_ui(self):
         strategy = self.var_strategy.get()
-        if strategy == "freq":
+        if strategy != "coverage":          # WL-4: a list (or any value it has no radio for) shows the level
             self.freq_frame.pack(side=tk.TOP, fill=tk.X)
             self.coverage_frame.pack_forget()
             self._refresh_band_preview()

@@ -434,7 +434,8 @@ def known_args(parser):
 
 def _cached_known(lang, script):
     """The token store's known-words cache, read `mode=ro`, when it matches KnownWord.json as it is: (tuples, lemmas)
-    or None."""
+    or None. A store of another schema is read as not built (`token_index.open_reader`): an older one passes the start
+    check, and its cache was read by that schema's rules."""
     import pathlib
     import sqlite3
     from app import token_index
@@ -448,6 +449,8 @@ def _cached_known(lang, script):
     except sqlite3.Error:
         return None
     try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] != token_index.SCHEMA_VERSION:
+            return None
         reader = token_index.Store.__new__(token_index.Store)     # its reads, over this read-only connection
         reader.conn, reader.language = conn, lang
         return reader.get_cached_known(signature)

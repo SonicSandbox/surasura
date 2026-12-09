@@ -18,6 +18,9 @@ library's words. Generate selects by it (WL-2), Connect mines by it (WL-3), Sett
   library. An entry found only at the start of a longer word (一回 in 一回戦) is never matched, only shown.
 - `keys(lang)`: `match` over the language's list and the last Generate's library map, kept until either changes;
   `live(lang)` the same keys with the spellings a card of them may carry (Connect's pick and its cap, WL-3).
+- `line(lang)`: Settings' line for the list (WL-4) — its name, its size and the four cells over the last Generate's
+  map with the Rarity slider's known test (`token_index.preview_lists`: tokenizer-free), kept until the list, the map,
+  the known words' files or the script change (the list's kana aliases tokenized once a list, never per known word).
 
 Qt-free. `path`, `add`, `remove`, `read` and `keys` read the disk (a window's worker calls them); `match` and
 `coverage` are pure. Costs: a read is one pass over the file; `match` one dict lookup an entry; `coverage` adds one
@@ -45,6 +48,10 @@ _KANA_ONLY_RE = anki_match._KANA_ONLY_RE      # the card ladder's kana-only test
 
 # The four cells of the coverage line, each a tuple of entries (sorted); `inside` holds (entry, a longer word).
 Coverage = namedtuple("Coverage", "learn known inside missing")
+# Settings' line (`line`): the list's own name, how many entries it holds, its `Coverage` (None while the last
+# Generate's library map isn't this language's: no numbers to show until one is)
+Line = namedtuple("Line", "name entries cells")
+KNOWN_FILES = ("KnownWord.json", "IgnoreList.txt", "Blacklist.txt", "GraduatedList.txt")   # what `line`'s known reads
 # The list as Connect reads it live (`live`): the matched keys, and the spellings a card of one of them may carry.
 Live = namedtuple("Live", "keys spellings")
 
@@ -284,6 +291,68 @@ def live(language, settings=None):
         with _LOCK:                                       # holding it) is asked again, never kept until the next
             _KEPT[language] = (stamp, got)                # Generate; another language's map is kept (read once)
     return got
+
+
+_LINES = {}                                   # language -> (stamp, Line)
+_PARTS = {}                                   # language -> {"list": (stamp, entries, aliases), "map": (stamp, names,
+#                                               sorted names)}: `line`'s inputs, each kept until its own file moves
+
+
+def line(language, settings=None):
+    """*Your word list*'s line in Settings (WL-4): a `Line` — the list's name, its entries' count and the four cells
+    (`coverage`) over the last Generate's library map, None in place of the cells while that map isn't this language's
+    — or None when the language has no list. Known as the Rarity slider counts it (`_known`). Worked out again only when
+    the list, the map, the known words' files (`KNOWN_FILES`) or the Chinese script changed. `settings`: the caller's,
+    already loaded. Raises as `read` raises. Reads the disk: a worker's call."""
+    list_path = path(language)
+    if list_path is None:
+        return None
+    folder = frequency_lists.folder(language)
+    library = library_path()
+    script = _script(language, settings)
+    stamp = (_stamp(list_path), _stamp(library), script) + tuple(_stamp(os.path.join(folder, n)) for n in KNOWN_FILES)
+    with _LOCK:
+        held = _LINES.get(language)
+        if held is not None and held[0] == stamp:
+            return held[1]
+    # the list's entries and kana aliases (a tokenizer for a Japanese list with kana lines) and the map's names sorted
+    # each kept by its own file's stamp: a word marked known works out the cells again, never these
+    parts = _PARTS.setdefault(language, {})
+    list_key, map_key = (stamp[0], script), (stamp[1], script)
+    if parts.get("list", (None,))[0] != list_key:
+        entries = read(list_path, language, script)
+        parts["list"] = (list_key, entries, kana_words(entries, language))
+    if parts.get("map", (None,))[0] != map_key:
+        names = anki_match.library_keys(library, language)
+        parts["map"] = (map_key, names, sorted(names) if names else [])
+    _key, entries, aliases = parts["list"]
+    _key, names, ordered = parts["map"]
+    cells = None
+    if names:
+        cells = coverage(entries, names, _known(language, folder, script, settings), language, aliases, ordered)
+    found = Line(display_name(os.path.basename(list_path), language), len(entries), cells)
+    with _LOCK:
+        _LINES[language] = (stamp, found)
+    return found
+
+
+def _known(language, folder, script, settings):
+    """`known((lemma, reading))` as the Rarity slider counts a word known (`token_index.preview_lists`: the token
+    store's known cache when it matches KnownWord.json, else the dictionary-form reading of it; the Ignore, Blacklist
+    and Graduated lists; KnownWord.json's ignored entries) — tokenizer-free, so the window's process can ask it."""
+    from app import token_index
+    if os.path.exists(token_index.store_path_for(language)):
+        store = token_index.open_store(language)
+        try:
+            lists = token_index.preview_lists(store, language, folder, script, settings)
+        finally:
+            store.close()
+        tuples, lemmas, ignore = lists["known_tuples"], lists["known_lemmas"], lists["ignore_set"]
+    else:                                     # no store yet: never one made by a look
+        tuples, lemmas = None, token_index.preview_known_approx(folder, language, script)
+        ignore = token_index.preview_ignore_set(folder, language, script)
+    tuples, lemmas, ignore = tuples or frozenset(), lemmas or frozenset(), ignore or frozenset()
+    return lambda key: key in tuples or key[0] in lemmas or key[0] in ignore
 
 
 def _opens(file):

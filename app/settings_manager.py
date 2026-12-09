@@ -41,6 +41,10 @@ DEFAULT_SETTINGS = {
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
+    # Which score each episode shows (Settings → Content, *Each episode's score*; COMPREHENSION-1, Sonic 12-04): "words"
+    # (Known words, the share of its words known) or "sentences" (Known sentences); the other is on the hover. Both are
+    # always counted: the window and the journey repaint, never a Generate or a redraw
+    "known_score": "words",
     # What ▶ opens a video or an EPUB with (Settings → Content, *Videos open in* / *Books open in*; Sonic 2026-11-05,
     # the mock's rows): "default" — the program Windows opens it with — or "program", the one chosen there
     # (`open_video_program` / `open_book_program`: its path, kept when "default" is picked again). YouTube always opens
@@ -309,6 +313,10 @@ DEFAULT_SETTINGS = {
         "names_recurring": True,
         "names_kanji": True,
         "names_work_terms": True,
+        # A show's own names and terms (Settings -> Language & Parsing), Chinese only (NAMES-ZH-1): a run of single
+        # characters the library keeps using together is one word (阿 + 兹 + 克 -> 阿兹克, 魔 + 药 -> 魔药; app/names.py
+        # § Chinese) — from the library's own table, applied as the cache is read: flipping it needs only a Generate.
+        "names_zh_terms": True,
         # Phrases and titles as one word (Settings -> Language & Parsing), Japanese only: a dictionary compound that
         # is a phrase pattern (予想通り, こと自体), 元 + a noun (元首相) or a title (もののけ姫) is one word; off, it counts
         # as its parts (予想 + 通り). Other dictionary compounds are one word either way. It changes what a run
@@ -328,7 +336,8 @@ DEFAULT_SETTINGS = {
         # lemmas joined); not in the token store's build signature — tokenizing doesn't change, so flipping it needs
         # only a Generate. Off, every output is what it was without it.
         "phrase_rows": True,
-        # Ignore names (Settings -> Language & Parsing), Japanese only, off: a learner learns names too. On, the
+        # Ignore names (Settings -> Language & Parsing), both languages (Chinese since NAMES-ZH-1), off: a learner
+        # learns names too. On, the
         # library's names (app/names.py) are ignored words everywhere — off the list, never an unknown in a sentence
         # (token_index.ignored_names). It changes what a run counts: in the run signature (never
         # _NON_ANALYSIS_SETTINGS). The token store always records which words are names, so flipping it needs only a

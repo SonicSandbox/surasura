@@ -39,8 +39,8 @@ LANGUAGES = ("ja", "zh")
 NAME_TABLES = ("names_recurring", "names_kanji", "names_work_terms")
 JAPANESE_ONLY = {"exclude_single": False, "logic.paren_readings": "any", "logic.names_katakana": False,
                  "logic.names_recurring": False, "logic.names_kanji": False, "logic.names_work_terms": False,
-                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False,
-                 "logic.ignore_names": True}
+                 "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False}
+# (logic.ignore_names left it with NAMES-ZH-1: a Chinese run hides Chinese names too — tests/test_names_zh.py.)
 OLD_ZH_ENDS = "。！？!?\n；;……｡"     # 2.3's Chinese sentence ends: …… and ； ended one
 
 

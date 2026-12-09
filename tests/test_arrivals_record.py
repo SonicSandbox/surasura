@@ -56,7 +56,7 @@ old = plan_engine.Plan({k: v for k, v in dict(plan.header, format=1).items() if 
 old_view = arrivals.View.build(language, old, store, args, tokenizer=view.tokenizer)
 print("UNSURE " + json.dumps(sorted(old_view.unsure)))
 data_dir = get_data_path(language)
-NAMES = ("main", "ph", "sp", "prog")
+NAMES = ("main", "ph", "sp", "prog", "ks")      # ks: *Known sentences* (COMPREHENSION-1), as the walk counts them
 for f, (rel, _tier, *_digest) in enumerate(plan.files):
     file_path = os.path.join(data_dir, *rel.split("/"))
     out = {"f": f}
@@ -69,7 +69,7 @@ for f, (rel, _tier, *_digest) in enumerate(plan.files):
             out["uses"] = [[view.index[key], n] for key, n in rec["uses"].items() if key in view.index]
             out["tokens"] = rec["tokens"]
             old_rec = arrivals.record(sentences, old_view, file_path, None)
-            out["format1"] = all(analyzer._plan_json(old_rec[name]) == out[how][name] for name in NAMES)
+            out["format1"] = all(analyzer._plan_json(old_rec[name]) == out[how][name] for name in NAMES[:4])
     print("LINE " + json.dumps(out, ensure_ascii=False))
 """
 
@@ -97,7 +97,8 @@ def _generate(root, name):
 @pytest.mark.parametrize("name", list(LIBRARIES))
 def test_the_record_of_every_counted_file_is_its_plan_line(tmp_path, name):
     """For every counted file: `record` over the store's tokens, and over the file tokenized afresh, gives the plan
-    line the Generate wrote for it — main, ph, sp and prog, byte for byte."""
+    line the Generate wrote for it — main, ph, sp, prog and ks (COMPREHENSION-1: the sentences, the clear ones, the
+    ones one word away — the walk's count, here a sentence at a time), byte for byte."""
     root = str(tmp_path / "root")
     language, argv = _generate(root, name)
     plan = load_plan(os.path.join(root, "results", analyzer.PLAN_FILE))
@@ -106,7 +107,7 @@ def test_the_record_of_every_counted_file_is_its_plan_line(tmp_path, name):
     lines, unsure = _view_lines(root, language, argv)
     assert [line["f"] for line in lines] == list(range(len(plan["per_file"]))) != []
     for line, written in zip(lines, plan["per_file"]):
-        for name_ in ("main", "ph", "sp", "prog"):
+        for name_ in ("main", "ph", "sp", "prog", "ks"):
             want = analyzer._plan_json(written[name_])
             assert line["cached"][name_] == want, (line["f"], name_)
             assert line["fresh"][name_] == want, (line["f"], name_, "fresh")

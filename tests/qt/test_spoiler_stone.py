@@ -45,7 +45,7 @@ def _dashed(monkeypatch):
     drawn = []
     real = rows.RowDelegate._paint_counted
     monkeypatch.setattr(rows.RowDelegate, "_paint_counted",
-                        lambda self, p, rect: drawn.append(rect) or real(self, p, rect))
+                        lambda self, p, rect: drawn.append(rect) or real(p, rect))
     return drawn
 
 

@@ -212,7 +212,7 @@ def test_the_lists_sentences_are_asked_inside_the_files_let_in(monkeypatch, tmp_
     asked = []
     monkeypatch.setattr(SS, "choose", lambda language, keys, **kw: asked.append(kw.get("only")) or {})
     table = type("Table", (), {"head": {"run_signature": "run-1"}})()
-    for mode, only in (("none", [watched]), ("next", [watched]), ("allowed", None)):
+    for mode, only in (("none", {watched}), ("next", {watched}), ("allowed", None)):
         settings = copy.deepcopy(settings_manager.DEFAULT_SETTINGS)
         settings["logic"]["spoilers"] = mode
         chooser = analyzer.ListSentences("ja", 3, results_dir=str(tmp_path), table=table, young={}, settings=settings)
@@ -947,12 +947,13 @@ def test_b2_an_unwatched_episode_before_its_shows_newest_watched_one_counts_and_
         first, second = _episodes(store)
         store.set_watched([first[2]])
         rows_ = _show_rows(store, language)
-    row = rows_[_work_of(store, first[0])]
+        works = _work_of(store, first[0]), _work_of(store, second[0])
+    row = rows_[works[0]]
     third = row.episodes[2].label
     assert [e.counted for e in row.episodes] == [third, third, None, None]
     stones_ = {it.index: it.counted for it in stone_plan.plan_of(row).items if it.kind == "stone"}
     assert stones_ == {0: True, 1: True, 2: False, 3: False}, "the watched one is cut, never dashed"
-    other = rows_[_work_of(store, second[0])]
+    other = rows_[works[1]]
     assert [e.counted for e in other.episodes] == [None] * 4
     assert not any(it.counted for it in stone_plan.plan_of(other).items if it.kind == "stone")
 

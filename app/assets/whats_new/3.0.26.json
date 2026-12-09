@@ -1,0 +1,24 @@
+{
+  "version": "3.0.26",
+  "date": "2026-12-08",
+  "items": [
+    {
+      "id": "swap-book-line",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "⇄ onto a book's or a text's line rewrites the card instead of stopping with an error."
+    },
+    {
+      "id": "connect-older-index",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "Connect starts again when your other language's word index is from an older Surasura."
+    }
+  ]
+}

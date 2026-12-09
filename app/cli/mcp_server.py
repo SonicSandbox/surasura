@@ -336,7 +336,7 @@ def _shows(files, data):
             name = parts[1]
         else:
             name = view_rows.stem(parts[-1])
-        if name and name not in out:
+        if name and name not in out:     # vet: ok — `out` holds at most SHOWS_NAMED (8) names
             out.append(name)
             if len(out) >= SHOWS_NAMED:
                 break

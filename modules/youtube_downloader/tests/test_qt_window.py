@@ -114,8 +114,9 @@ def test_the_downloader_is_wired_tipped_and_named(main):
     w = _downloader(main)
     found, walked = problems(w)
     # try a9.1: the risk tick, ⋯ and Download on the window; ⋯'s five items (Fill, Update, Open folder, Open the log,
-    # the risk tick), its two separators and its own menu action
-    assert walked == 11 and found == []
+    # the risk tick), its two separators and its own menu action; (BILIBILI) its bilibili.com sign-in menu: a
+    # separator, the menu and its action, its three sign-ins, a separator and its tick
+    assert walked == 18 and found == []
     assert w.windowTitle() == "Video Transcripts — Surasura" and w.parentWidget() is main
 
 

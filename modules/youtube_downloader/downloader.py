@@ -167,7 +167,7 @@ def _quiet(text, cookies):
 
 def bilibili_access(settings):
     """(BILIBILI) The window's settings -> what `extract` asks bilibili.com with: {"cookies", "acknowledged"}."""
-    settings = settings if isinstance(settings, dict) else {}
+    settings = settings if hasattr(settings, 'get') else {}         # (the settings service's frozen mapping too)
     return {'cookies': str(settings.get('bilibili_cookies') or '').strip(),
             'acknowledged': settings.get('bilibili_risk_acknowledged') is True}
 
@@ -1226,7 +1226,7 @@ def _probe_first(url, log, login=None):
     alone is read as before (A8B-1)."""
     vid = video_id(url)
     if not vid or playlist_link(url) is None:
-        return _probe(url, log, single=True, login=login)
+        return _probe(url, log, single=True, **({'login': login} if login else {}))
     quiet = []
     info = _probe(url, quiet.append, timeout=LIST_S)
     if "Stopped." in quiet:
@@ -1309,7 +1309,8 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
         held_site = {'youtube': youtube_hold.YOUTUBE, 'bilibili.com': youtube_hold.BILIBILI}.get(site)
         if held_site and _held(log, summary, held_site):        # (Yt-B) said once; bilibili.tv links go on
             continue
-        probe_results.append((u, _probe_first(u, log, login) if first_only else _probe(u, log, login=login)))
+        signed = {'login': login} if site == 'bilibili.com' else {}    # (asked of bilibili.com's calls only)
+        probe_results.append((u, _probe_first(u, log, **signed) if first_only else _probe(u, log, **signed)))
         if held_site and youtube_hold.held(site=held_site):     # (its refusal said the hold: not again this run)
             summary['held' if site == 'youtube' else f'held:{held_site}'] = True
     places, turned = {}, {}                         # (Mado-Q) each playlist video's place, kept in its sidecar
@@ -1344,7 +1345,8 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
             return summary
         _download_bucket(bucket_urls, target_dir, spec, lang,
                          keep_timestamps, channel_first, log, summary, should_stop, counts=counts, single=first_only,
-                         skip=have, written=written, places=places, reverse=reverse, login=login)
+                         skip=have, written=written, places=places, reverse=reverse,
+                         **({'login': login} if any(site_of(u) == 'bilibili.com' for u in bucket_urls) else {}))
 
     log(f"\nDone — {summary['written']} written, "
         f"{summary['no_transcript']} without {lang} captions, "

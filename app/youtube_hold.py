@@ -65,6 +65,11 @@ _WORDS = {YOUTUBE: WORDS,   # PROVISIONAL (learner-visible), as YouTube's
 _VERBS = {YOUTUBE: "YouTube download", BILIBILI: "bilibili.com download"}
 
 
+def _on(site):
+    """The keyword a helper is asked with for `site`: none for YouTube's (its calls as before)."""
+    return {} if site == YOUTUBE else {"site": site}
+
+
 class Stopped(Exception):
     """A turn waited for was given up: `should_stop()` turned true."""
 
@@ -116,7 +121,7 @@ def _number(value):
 def held(now=None, site=YOUTUBE):
     """The end of `site`'s hold running now (epoch seconds), or None."""
     now = time.time() if now is None else now
-    until = _number((_read(site=site) or {}).get("until"))
+    until = _number((_read(**_on(site)) or {}).get("until"))
     return until if until is not None and now < until <= now + HOLD_S + SLACK_S else None
 
 
@@ -128,9 +133,9 @@ def hold(now=None, site=YOUTUBE):
     running = held(now, site)
     if running is not None:
         return running
-    data = _read(site=site) or {}           # (unreadable after its tries: the hold matters more than `last`)
+    data = _read(**_on(site)) or {}         # (unreadable after its tries: the hold matters more than `last`)
     data.update(until=now + HOLD_S, since=now)
-    _write(data, site)
+    _write(data, **_on(site))
     return now + HOLD_S
 
 
@@ -163,7 +168,7 @@ def _wait(seconds, should_stop):
 def _gap(site=YOUTUBE):
     """The seconds still to wait since the last call to `site` ended (at most GAP_S: a clock set back never waits
     longer)."""
-    last = _number((_read(1, site) or {}).get("last"))
+    last = _number((_read(1, **_on(site)) or {}).get("last"))
     return 0.0 if last is None else max(0.0, min(GAP_S, last + GAP_S - time.time()))
 
 
@@ -177,7 +182,7 @@ def turn(should_stop=None, verb=None, on_wait=None, site=YOUTUBE):
     taken, said, lock = None, False, LOCKS[site]
     verb = verb or _VERBS[site]
     while True:
-        _wait(_gap(site), should_stop)
+        _wait(_gap(**_on(site)), should_stop)
         try:
             taken = locks.take(lock, verb)
         except locks.Busy:
@@ -194,7 +199,7 @@ def turn(should_stop=None, verb=None, on_wait=None, site=YOUTUBE):
             continue
         except OSError:
             break
-        if _gap(site) <= 0:
+        if _gap(**_on(site)) <= 0:
             break
         taken.release()                         # (another call ended meanwhile: its gap first)
         taken = None
@@ -202,10 +207,10 @@ def turn(should_stop=None, verb=None, on_wait=None, site=YOUTUBE):
         yield
     finally:
         try:
-            data = _read(site=site)
+            data = _read(**_on(site))
             if data is not None:            # (unreadable just now: left as it is, a hold in it kept)
                 data["last"] = time.time()
-                _write(data, site)
+                _write(data, **_on(site))
         except OSError:
             pass                            # only the gap is lost: the next call goes at once
         if taken is not None:

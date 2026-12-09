@@ -168,7 +168,7 @@ def test_a_signed_in_video_comes_in_under_its_uploader_with_its_id_and_closed_se
     assert "今天我们要去台北的夜市吃东西。" in text and "弹幕" not in text
     assert "<i>" not in text and "再来一杯珍珠奶茶。" in text
     side = json.loads((path.parent / (path.stem + path_utils.SIDECAR_SUFFIX)).read_text(encoding="utf-8"))
-    assert side["url"] == VIDEO and side["cues"][0][1] == 1.2
+    assert side["url"] == VIDEO and side["cues"][0][1] == 1            # 00:00:01,200, kept in whole seconds
     # the file types as a bilibili video, so ▶ and the report link the page (P4, P6)
     assert path_utils.infer_source_type(path.name) == "bilibili"
 

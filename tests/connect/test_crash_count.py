@@ -104,8 +104,10 @@ def test_a_job_that_stops_on_the_same_error_at_two_starts_ends_failed_with_one_l
     assert [n["kind"] for n in _open(ledger, lang)] == ["error"], "the first time: it waits, the error named"
     assert first["languages"][lang]["failed"] == []
 
-    second = _run(FakeSteps(str(tmp_path), plan), ledger, lang)
+    steps = FakeSteps(str(tmp_path), plan)
+    second = _run(steps, ledger, lang)
     job = _job(ledger, lang)
+    assert not [r for r in steps.records if r[0] == 1], "stopped at its pick: nothing made, no store receipt written"
     assert (job["state"], job["reason"]) == ("failed", runner.CRASH_FAILED)
     assert job["failures"] == 0, "E11's count of Anki Miner's crashes is left alone"
     needs = _open(ledger, lang)

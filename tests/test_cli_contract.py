@@ -397,6 +397,7 @@ def test_a_token_store_from_a_newer_surasura_is_version_skew_and_left_untouched(
     code, lines, _raw, _err = run_cli(root, "_selftest", "ok")
     assert code == 2 and lines[0]["code"] == "version-skew"
     assert lines[0]["language"] == "zh" and lines[0]["store_schema"] == token_index.SCHEMA_VERSION + 1
+    assert lines[0]["schema"] == token_index.SCHEMA_VERSION
     assert "newer Surasura" in lines[0]["message"] and "Update Surasura" in lines[0]["message"]
     assert path.read_bytes() == before and not os.path.exists(f"{path}-wal")
     code, lines, _raw, _err = run_cli(root, "--version")           # --version still says what it is
@@ -490,7 +491,7 @@ def test_the_schema_check_opens_each_store_read_only(root, monkeypatch):
         opened.append((database, kwargs.get("uri")))
         return real_connect(database, *args, **kwargs)
     monkeypatch.setattr(contract.sqlite3, "connect", spy)
-    contract.check_token_stores()
+    contract.check_token_stores(("ja", "zh"))
     assert len(opened) == 1 and opened[0][0].endswith("?mode=ro") and opened[0][1] is True
 
 

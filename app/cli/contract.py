@@ -263,7 +263,7 @@ def check_update():
         raise CliError("update-staged", "Surasura is installing an update. Try again once it has restarted.")
 
 
-def check_token_stores(languages=("ja", "zh")):
+def check_token_stores(languages):
     """Refuse (`version-skew`) a token store of `languages` (the verb's: `__main__._store_languages`) that a newer
     Surasura wrote — `user_version` above this program's SCHEMA_VERSION (02 §7), as `check_build` does for the library
     store: this program's writer builds any other schema's store again from nothing (`token_index._ensure_schema`), so

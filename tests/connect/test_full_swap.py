@@ -400,7 +400,9 @@ def test_a_card_whose_sentence_was_changed_by_hand_gets_a_new_card_said_once(led
     assert (row["kind"], row["kind_why"], row["why"]) == (swap.NEW_CARD, swap.HAND_EDITED, None)
 
 
-def test_a_card_connect_did_not_make_is_never_rewritten(ledger, monkeypatch):
+def test_a_card_connect_did_not_make_answered_a_new_card_is_never_rewritten(ledger, monkeypatch):
+    # (SWAP-ASK: decision 6 asks now — the ask and *Same card*: tests/connect/test_swap_ask.py)
+    monkeypatch.setattr(swap, "not_ours", lambda settings=None: swap.NEW)
     anki = _card(Anki(), "ja")                                       # flagged green, but mined by hand
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
     assert (row["kind"], row["kind_why"]) == (swap.NEW_CARD, swap.NOT_CONNECTS)

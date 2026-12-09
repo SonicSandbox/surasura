@@ -128,17 +128,17 @@ def test_a_job_that_stops_on_the_same_error_at_two_starts_ends_failed_with_one_l
 # --------------------------------------------------------------------------- #
 # 2. Different errors never add up; the same one twice running does
 # --------------------------------------------------------------------------- #
-def test_errors_of_another_kind_or_place_never_add_up_and_the_same_one_twice_running_ends_it(tmp_path, ledger):
-    """A KeyError at one place, then a KeyError at another, then a ValueError: three starts, three different errors —
-    the part still waits (a passing fault is no reason to give up). The ValueError again: the second of the same, ended."""
+def test_two_errors_of_another_kind_or_place_never_add_up_and_the_same_one_twice_running_ends_it(tmp_path, ledger):
+    """A KeyError at one place, then a KeyError at another: two different errors — the part still waits (a passing
+    fault is no reason to give up). The second KeyError's place again: the second of the same, ended."""
     plan = _plan("ja")
-    for n, fault in enumerate(("a", "b", "value"), 1):
+    for n, fault in enumerate(("a", "b"), 1):
         _run(_Faults(str(tmp_path), plan, [fault]), ledger, "ja")
         assert _job(ledger, "ja")["state"] == "waiting", (n, fault)
     assert [n["kind"] for n in _open(ledger, "ja")] == ["error"], "still one line for the job, never one per error"
-    _run(_Faults(str(tmp_path), plan, ["value"]), ledger, "ja")
+    _run(_Faults(str(tmp_path), plan, ["b"]), ledger, "ja")
     assert _job(ledger, "ja")["state"] == "failed"
-    assert "ValueError" in _open(ledger, "ja")[0]["say"]
+    assert "KeyError" in _open(ledger, "ja")[0]["say"]
 
 
 def test_a_look_between_that_waits_keeps_the_count(tmp_path, ledger):
@@ -283,3 +283,49 @@ def test_a_ledger_that_cant_answer_as_the_error_ends_the_part_never_ends_the_run
     monkeypatch.setattr(runner, "_started", real)
     _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
     assert _job(ledger, "ja")["state"] == "failed"
+
+
+# --------------------------------------------------------------------------- #
+# 5. The any-kind cap: three errors in a row of any kind end it too (A, B, A, B never ended)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_three_errors_in_a_row_of_different_kinds_end_the_part_the_same_way(tmp_path, ledger, lang):
+    """A, B, A: never the same twice running, so the same-error count never reaches 2 — before, A, B, A, B… was tried
+    once a start for ever. The third error in a row (CRASH_ANY) ends it as the same error twice does: `failed`, ONE
+    line, never tried again."""
+    plan = _plan(lang)
+    for fault in ("a", "b"):
+        _run(_Faults(str(tmp_path), plan, [fault]), ledger, lang)
+        assert _job(ledger, lang)["state"] == "waiting", fault
+    _run(_Faults(str(tmp_path), plan, ["a"]), ledger, lang)
+    job = _job(ledger, lang)
+    assert (job["state"], job["reason"]) == ("failed", runner.CRASH_FAILED)
+    assert [n["kind"] for n in _open(ledger, lang)] == ["mine-failed"]
+    assert _count(ledger, job["id"]) is None
+    after = _Faults(str(tmp_path), plan, [])
+    _run(after, ledger, lang)
+    assert ("pick", 1) not in after.log
+
+
+def test_a_part_that_goes_through_carries_no_error_into_its_next_try(tmp_path, ledger):
+    """The any-kind count is the job's: a part that went through forgets it, and *Try again*'s new job starts at 0 —
+    two errors on the old job and one on the new are never three."""
+    plan = _plan("ja")
+    _run(_Faults(str(tmp_path), plan, ["a"]), ledger, "ja")
+    _run(_Faults(str(tmp_path), plan, ["b"]), ledger, "ja")
+    _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
+    assert _job(ledger, "ja")["state"] == "done"
+    with ledger.transaction():
+        ledger.ask("ja", 1, _now(), store_id="store-1")
+    _run(_Faults(str(tmp_path), plan, ["value"]), ledger, "ja")
+    assert _job(ledger, "ja")["state"] == "waiting"
+
+
+def test_try_again_says_what_it_does_whichever_way_the_part_ended():
+    """One *Try again* for both ends — Anki Miner stopped twice (E11) or Surasura's own error (CRASH-COUNT): its
+    tooltip names neither (PROVISIONAL words)."""
+    from app.qt import strings
+    label, tip = strings.NEEDS_ACTIONS["try_again"]
+    assert label == "Try again"
+    assert tip == "Make the cards this part didn't get: the ones it made are kept"
+    assert "Anki Miner" not in tip

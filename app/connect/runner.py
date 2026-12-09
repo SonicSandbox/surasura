@@ -157,12 +157,15 @@ FAILED_KINDS = ("mine-failed", MINE_REFUSED)
 # the same kind of error at the same place) counts it, and at the second it ends `failed` as a part Anki Miner stopped
 # on twice does (E11, `_fail_mining`: its cards kept, one *Needs you* line, the row's *Try again*) — never tried once a
 # start for ever. Its own count, as FIT_TRY's: apart from `jobs.failures` (E11's Anki Miner crashes, read before every
-# batch in doubt), so one of each never ends a part (PROVISIONAL words)
-CRASH = "crash:"                # ledger meta: `crash:<job id>` -> {"how": its error's kind and place, "n": how many running}
-CRASH_TRIES = 2
-CRASH_FAILED = "Surasura stopped on the same error twice while making its cards"
-CRASH_FAILED_SAY = ("{title}: Surasura stopped on the same error twice while making its cards ({error}). Try again "
-                    "makes the rest; the cards it made are kept.")
+# batch in doubt), so one of each never ends a part. And three errors in a row of any kind end it the same way (the
+# lead, 12-09: A, B, A, B would loop for ever too) (PROVISIONAL words)
+CRASH = "crash:"                # ledger meta: `crash:<job id>` -> {"how": its error's kind and place, "n": how many of
+#                                 that one running, "all": how many errors running, any kind}
+CRASH_TRIES = 2                 # the same error running
+CRASH_ANY = 3                   # errors running, any kind
+CRASH_FAILED = "Surasura kept stopping on an error while making its cards"
+CRASH_FAILED_SAY = ("{title}: Surasura kept stopping on an error while making its cards ({error}). Try again makes "
+                    "the rest; the cards it made are kept.")
 LINE_UP_FAILED = ("「{title}」: Anki Miner couldn't line it up with its audiobook ({why}), so its cards are made without "
                   "sentence audio.")
 # Kura-AB2 (Mattias's 3.0.0 field report, issue 3; PROVISIONAL): a book about to be mined with no audiobook paired
@@ -3305,20 +3308,22 @@ def _crash_how(e):
 
 
 def _crash_count(ledger, jid, how):
-    """CRASH-COUNT: the job's errors running that stopped as `how` did, this one counted (another kind or place starts
-    again at 1; a look between that waits or goes through keeps the count, as the same fault comes back)."""
+    """CRASH-COUNT: the job's errors running -> (n, all): n those that stopped as `how` did, this one counted (another
+    kind or place starts n again at 1); all of them, any kind. A look between that waits or goes through keeps both,
+    as the same fault comes back; the job's end forgets them."""
     key = f"{CRASH}{int(jid)}"
     with ledger.transaction():
         row = ledger.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         try:
             had = json.loads(row[0]) if row else {}
             n = max(0, int(had.get("n") or 0)) + 1 if had.get("how") == how else 1
+            every = max(0, int(had.get("all") or had.get("n") or 0)) + 1
         except (AttributeError, TypeError, ValueError, OverflowError):     # an unreadable record: this is the first
             log.info("Connect: job %s's error count couldn't be read: counted again from 1", jid)
-            n = 1
+            n = every = 1
         ledger.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                            (key, json.dumps({"how": how, "n": n})))
-    return n
+                            (key, json.dumps({"how": how, "n": n, "all": every})))
+    return n, every
 
 
 def _forget_crash(ledger, jid):
@@ -3334,7 +3339,7 @@ def _forget_crash(ledger, jid):
 
 def _crashed(steps, ledger, lang, job, e, store_now):
     """CRASH-COUNT: one job stopped on the error `e` (R15), counted -> True when it was the same error the
-    CRASH_TRIES'th time running and the job ended `failed` here, as a part Anki Miner stopped on twice does
+    CRASH_TRIES'th time running, or any error the CRASH_ANY'th, and the job ended `failed` here, as a part Anki Miner stopped on twice does
     (`_fail_mining`): the cards it made read back and recorded, one *Needs you* line with *Try again* (the row's own
     ask: a new job, a new count). False: it waits as before (named by the caller) — the first time, an end that can't
     read back or record now (Anki gone, a busy store: the next error ends it), or a ledger that can't count or end it
@@ -3342,7 +3347,8 @@ def _crashed(steps, ledger, lang, job, e, store_now):
     jid = job["id"]
     try:
         how = _crash_how(e)
-        if _crash_count(ledger, jid, how) < CRASH_TRIES:
+        n, every = _crash_count(ledger, jid, how)
+        if n < CRASH_TRIES and every < CRASH_ANY:
             return False
         if _started(ledger, jid) and not _crash_end_recorded(steps, ledger, lang, job, store_now):
             return False
@@ -3356,7 +3362,7 @@ def _crashed(steps, ledger, lang, job, e, store_now):
     except Exception:
         log.warning("Connect couldn't count or end job %s's error; it waits", jid, exc_info=True)
         return False
-    log.info("Connect: job %s stopped on the same error %d times running (%s): failed", jid, CRASH_TRIES, how)
+    log.info("Connect: job %s stopped on errors %d times running, %d the same (%s): failed", jid, every, n, how)
     _forget_crash(ledger, jid)
     return True
 

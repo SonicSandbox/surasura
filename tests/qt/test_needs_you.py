@@ -520,7 +520,7 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
     # Connect without its *Mine anyway*: the button isn't there (never one that does nothing)
     ny.connect_calls["mine_anyway"] = None
     # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
-    assert wait_until(lambda: by_id[11].key in ny.cards.cards, 5)
+    assert wait_until(lambda: button(ny, by_id[11].key, "dismiss") is not None, 5)     # (`button` builds the hidden page)
     ny.rewire()
     assert button(ny, by_id[11].key, "mine_anyway") is None and button(ny, by_id[11].key, "dismiss") is not None
 

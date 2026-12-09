@@ -2627,6 +2627,9 @@ ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
 ROWS_STONE_PRE_SHOWN = 6
 # --- end J-STONES
+# --- SPOILER-SAFE (B2, mock B2; PROVISIONAL words): a stone's tip while *Spoilers* counts its sentences as watched
+ROWS_STONE_COUNTED = "Before {label}: its sentences can be used"     # unwatched, before its show's newest watched one
+ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title marked ⋯ *Seen it before*
 
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)

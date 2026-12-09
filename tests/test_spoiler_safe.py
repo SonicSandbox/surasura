@@ -812,3 +812,100 @@ def test_the_windows_frozen_settings_read_the_same_spoilers():
     assert sentences.spoilers_of(freeze({"logic": {"spoilers": "none"}})) == sentences.NONE
     assert sentences.spoilers_of(freeze({"logic": {"spoilers": "next"}})) == sentences.NEXT
 
+
+
+# --- B2's dashed ✓ stone: an episode counted as watched without its mark (mock B2) ------------------------------------ #
+
+def _show_rows(store, language):
+    """The view's Current rows of the store, by work id."""
+    from app.services import view_rows as V
+    feed = store.read_feed(None, None)
+    view = V.build({r["id"]: r for r in feed["items"]}, {w["id"]: w for w in feed["works"]}, {}, language=language)
+    return {r.work_id: r for r in view.rows}
+
+
+def _work_of(store, item_id):
+    return store.conn.execute("SELECT work_id FROM items WHERE id = ?", (item_id,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_b2_an_unwatched_episode_before_its_shows_newest_watched_one_counts_and_names_it(language):
+    # why: B2 — a learner who added a show at episode 3 and marked it never marks 1–2: their sentences already count
+    # (`_safe`), and the stone says so with a dashed ✓ while *Spoilers* filters; its hover names the episode it is
+    # before. The episodes after the newest watched one, and a show not started, count for nothing.
+    from app.services import stone_plan
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=2, episodes=4, loose=0, tiers=("now",))
+    with store:
+        first, second = _episodes(store)
+        store.set_watched([first[2]])
+        rows_ = _show_rows(store, language)
+    row = rows_[_work_of(store, first[0])]
+    third = row.episodes[2].label
+    assert [e.counted for e in row.episodes] == [third, third, None, None]
+    stones_ = {it.index: it.counted for it in stone_plan.plan_of(row).items if it.kind == "stone"}
+    assert stones_ == {0: True, 1: True, 2: False, 3: False}, "the watched one is cut, never dashed"
+    other = rows_[_work_of(store, second[0])]
+    assert [e.counted for e in other.episodes] == [None] * 4
+    assert not any(it.counted for it in stone_plan.plan_of(other).items if it.kind == "stone")
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_b2_every_episode_of_a_title_seen_before_counts_and_its_unmark_takes_them_back(language):
+    # why: Q4 — ⋯ *Seen it before* counts the whole title's sentences as watched (no mark written): every stone of it
+    # not cut wears the dashed ✓; the unmark takes them back
+    from app.services import stone_plan
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=2, episodes=3, loose=0, tiers=("now",))
+    with store:
+        first, second = _episodes(store)
+        work = _work_of(store, second[0])
+        store.set_watched([second[0]])
+        store.set_seen_before([work], True)
+        seen = _show_rows(store, language)[work]
+        store.set_seen_before([work], False)
+        back = _show_rows(store, language)[work]
+    assert [e.counted for e in seen.episodes] == ["", "", ""], "a seen title: every episode, watched or not"
+    assert {it.index: it.counted for it in stone_plan.plan_of(seen).items if it.kind == "stone"} == \
+        {0: False, 1: True, 2: True}
+    assert [e.counted for e in back.episodes] == [None, None, None]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_b2_a_mark_the_window_paints_ahead_counts_the_row_again(language):
+    # why: a ✓ on a stone is painted at once, before the store has it (`view_rows.marked`): the dashed ✓s follow the
+    # same press — a later episode watched counts the ones before it, its Undo takes them back
+    from app.services import view_rows as V
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=1, episodes=4, loose=0, tiers=("now",))
+    with store:
+        (first,) = _episodes(store)
+        row = _show_rows(store, language)[_work_of(store, first[0])]
+    assert [e.counted for e in row.episodes] == [None] * 4
+    ahead = V.marked(row, {first[2]: True})
+    third = ahead.episodes[2].label
+    assert [e.counted for e in ahead.episodes] == [third, third, None, None]
+    assert V.marked(ahead, {first[2]: False}).episodes == row.episodes
+
+
+def test_b2_a_row_from_a_cache_written_before_the_field_counts_nothing():
+    # why: the first screen's cache from an older build has no `counted`: its rows read as counting nothing, never an
+    # error (the next build counts them)
+    import json as _json
+    from app.services import view_rows as V
+    from tests.test_library_store_support import migrated
+    store = migrated("ja", shows=1, episodes=3, loose=0, tiers=("now",))
+    with store:
+        (first,) = _episodes(store)
+        store.set_watched([first[1]])
+        feed = store.read_feed(None, None)
+    view = V.build({r["id"]: r for r in feed["items"]}, {w["id"]: w for w in feed["works"]}, {}, language="ja")
+    cached = _json.loads(_json.dumps(V.to_cache(view)))
+    back = V.from_cache(_json.loads(_json.dumps(cached)), "ja")
+    assert [e.counted for e in back.rows[0].episodes] == [e.counted for e in view.rows[0].episodes]
+    n = V.Episode._fields.index("counted")
+    for r in cached["rows"]:
+        eps = r[V.Row._fields.index("episodes")]
+        eps[:] = [list(e[:n]) for e in eps]
+    old = V.from_cache(_json.loads(_json.dumps(cached)), "ja")
+    assert [e.counted for e in old.rows[0].episodes] == [None, None, None]

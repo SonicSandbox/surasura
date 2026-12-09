@@ -291,6 +291,12 @@ Episode = namedtuple("Episode", Episode._fields + ("ks",), defaults=tuple(Episod
 # None, lands here: read as False)
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("seen", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + (False, None))
+# --- SPOILER-SAFE (B2, mock B2): `counted`, whether *Spoilers* counts the episode as watched without its mark
+# (`connect.sentences._safe`'s read rules, as the row holds them: `_counted`) — the label of its show's newest watched
+# episode in the row when it lies before it unwatched (B2), "" for every episode of a title marked *Seen it before*
+# (Q4), else None. Its stone wears the dashed ✓ while the setting filters (`rows.RowDelegate.spoilers`); None in a
+# cache from before
+Episode = namedtuple("Episode", Episode._fields + ("counted",), defaults=tuple(Episode._field_defaults.values()) + (None,))
 Arrival = namedtuple("Arrival", Arrival._fields + ("audio",), defaults=tuple(Arrival._field_defaults.values()) + ("",))
 
 
@@ -1698,6 +1704,22 @@ def _chips(eps, next_index, audio):
                  for i, e in enumerate(eps[:CHIPS_SHOWN])), max(0, len(eps) - CHIPS_SHOWN)
 
 
+def _counted(eps, seen):
+    """SPOILER-SAFE (B2): `eps` with each one's `counted` (see `Episode`): `seen`, the work ids marked *Seen it before*
+    (every episode of them ""); else an unwatched one before its show's newest watched one in the row (by `show_key`:
+    a group's shows apart), that episode's label. One pass to find each show's newest watched one, one to mark."""
+    newest = {}
+    for i, e in enumerate(eps):
+        if e.watched:
+            newest[e.show_key] = i
+    out = []
+    for i, e in enumerate(eps):
+        top = newest.get(e.show_key)
+        c = "" if e.work_id in seen else eps[top].label if top is not None and i < top and not e.watched else None
+        out.append(e if e.counted == c else e._replace(counted=c))
+    return out
+
+
 def _string(eps, next_index, media, key, hato):
     """A Current row's string: its stones' plan and their need (`stone_plan`)."""
     plan = stone_plan.plan(eps, next_index, media, key, hato)
@@ -1714,6 +1736,7 @@ def marked(row, marks, hero=False, keep=False):
         return row
     eps = tuple(e._replace(watched=marks[e.id]) if e.id in marks and e.watched != marks[e.id] else e
                 for e in row.episodes)
+    eps = tuple(_counted(eps, {e.work_id for e in row.episodes if e.counted == ""}))      # SPOILER-SAFE (B2)
     group = getattr(row, "group", False)
     if row.media == "youtube" and not group and len(eps) > 1:
         line = _channel_line(eps)
@@ -1749,6 +1772,8 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
         media = _media(work, piece, guessed)
         eps = [_episode(it, work, media, numbers, cards, mining, it["id"] in in_top_ids, line_n, connect,
                         playable=playable, elsewhere=elsewhere) for it in piece]
+    eps = _counted(eps, {it.get("work_id") for it in piece                                  # SPOILER-SAFE (B2, Q4)
+                         if (works.get(it.get("work_id")) or {}).get("seen_before")})
     word = MEDIA_WORD.get(media, "video")
     said = _status_word(eps) if group else word      # LM11b G1: never "No video" for a group's EPUB
     away = row_elsewhere(elsewhere, eps)             # Michi-CK2

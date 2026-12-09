@@ -169,6 +169,39 @@ def test_up_on_a_soon_title_moves_its_row_before_up_next_and_the_top_rows_up_is_
     assert win.goal_sheet.seeking is not None                            # the list scrolls to it and washes it
 
 
+@pytest.mark.parametrize("where", ["goal", "soon"])
+def test_up_on_a_title_that_moved_since_it_was_counted_says_why_and_moves_nothing(world, where):
+    # the ranks are worked out on a worker: a title can leave Current / Soon / Goal between the count and the press
+    # (another move, a Done). ↑ then must not move stale ids, nor close the sheet silently: a toast says why
+    _seed, win, writer, _services = world()
+    sheet = open_sheet(win)
+    sheet.show_all()
+    row = next(r for r in sheet.rows_ if not r.isHidden() and (r.pick.goal is not None if where == "goal"
+                                                               else r.pick.row is not None and r.pick.row.tier == "soon"))
+    pick = row.pick
+    gone = pick._replace(goal=pick.goal._replace(key="gone")) if where == "goal" else \
+        pick._replace(row=pick.row._replace(key="gone"))
+    writer.calls.clear()
+    sheet.to_top(gone)
+    assert not sheet.isVisible()
+    assert [c for c in writer.calls if c[0] == "move"] == []
+    assert win.toasts.card.base == strings.BEST_GONE.format(title=pick.title)
+
+
+def test_up_on_a_title_that_reached_the_top_since_it_was_counted_moves_nothing(world):
+    # counted at the second place of Current, it is Up Next by the press: ↑ says so instead of moving it before itself
+    _seed, win, writer, _services = world()
+    sheet = open_sheet(win)
+    sheet.show_all()
+    hero = win.page_widgets["current"].view_model.rows[0]
+    row = next(r for r in sheet.rows_ if not r.isHidden() and r.pick.row is not None and r.pick.row.key == hero.key)
+    stale = row.pick._replace(row=row.pick.row._replace(index=1))
+    writer.calls.clear()
+    sheet.to_top(stale)
+    assert [c for c in writer.calls if c[0] == "move"] == []
+    assert win.toasts.card.base == strings.BEST_AT_TOP.format(title=stale.title)
+
+
 def test_every_control_on_the_sheet_is_wired_tipped_and_named(world):
     _seed, win, _writer, _services = world()
     open_sheet(win)

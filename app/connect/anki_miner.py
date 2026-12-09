@@ -1568,28 +1568,40 @@ RENDER = "render"                       # Z-10's verb (Anki Miner 3.11): a line'
 
 
 def render_line(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, attempt=1,
-                subtitle_offset=0.0, timeout=MINE_TIMEOUT, known=None, show=None, word_audio=True, workers=None):
+                subtitle_offset=0.0, timeout=MINE_TIMEOUT, known=None, show=None, word_audio=True, workers=None,
+                reading=None):
     """FS-1 (the full Swap): Anki Miner's `render` of `words` (one swap's word, pick's shape) on their line — the same
     run file `mine_batch` sends (`runfile.episode` / `build`), the verb `render`: Anki Miner builds each word's note
     and copies its media into the run folder, and **sends nothing to Anki** (API.md, render; its source
     `cli/api/runs.py` `_render_rows`), so no write lock is held. -> {(word, reading): {"fields": {Anki field: value},
     "files": [absolute paths]}} for each word it rendered (one it didn't: absent). Raises AnkiMinerError: `no-render`
     when this Anki Miner has no `render` (the swap then makes a new card: decision 12), as `mine_batch` does otherwise
-    (anki-closed, setup, refused, crashed, timeout)."""
+    (anki-closed, setup, no-reading, no-audio, refused, crashed, timeout). `reading` (SWAP-BOOK): a book's or a text's file, as
+    `mine_batch` sends it (`runfile.reading_episode`, each word by its sentence; `video` and `subtitle` unused) —
+    Anki Miner's `render` takes the run file `mine` takes, reading episodes too (3.11 `runs.py` `_mine`)."""
     info, profile = preflight(path, language, profile_name, known)
     named = info.get("features")
     if RENDER not in (named or ()):         # Z-10 is two names (`render`, `media`): this one is `render`
         raise AnkiMinerError("no-render", "This Anki Miner can't render a line (3.11 or later can).", verdict=info)
     if language == "zh" and (version_tuple(info.get("app")) or (0, 0, 0)) < ZH_FROM:
         raise AnkiMinerError("setup", ZH_UPDATE, verdict=info)
+    if reading is not None and READING not in (named or ()):
+        raise AnkiMinerError("no-reading", "This Anki Miner can't read books or texts.", verdict=info)   # as `_mine_held`
+    audio = reading is None and is_audio(video)
+    if audio and AUDIO not in (named or ()):
+        raise AnkiMinerError("no-audio", "This Anki Miner can't mine audio.", verdict=info)            # as `_mine_held`
     run_id = f"{job}-{attempt}"
-    words = runfile.through_filter(words, runfile.read_line_filter(run_dir))     # as `_mine_held`
-    episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(words, named, app=info.get("app")),
-                              tags=runfile.job_tag(job), subtitle_offset=subtitle_offset, audio=is_audio(video),
-                              features=named, language=language)
+    if reading is not None:
+        episode = runfile.reading_episode(run_id, reading, runfile.word_requests(words, named, book=True),
+                                          runfile.job_tag(job))
+    else:
+        words = runfile.through_filter(words, runfile.read_line_filter(run_dir))     # as `_mine_held`
+        episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(words, named, app=info.get("app")),
+                                  tags=runfile.job_tag(job), subtitle_offset=subtitle_offset, audio=audio,
+                                  features=named, language=language)
     data = runfile.build(run_dir, language, [episode], profile=profile,
                          run_config=runfile.config(mapping, info.get("app"), named, word_audio=word_audio,
-                                                   workers=workers))
+                                                   workers=workers, quiet=reading is not None))
     run_path = runfile.write(os.path.join(run_dir, f"render-{attempt}.json"), data)
     verdict = api(path, [RENDER, run_path], timeout=timeout)
     run = next((r for r in verdict.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)

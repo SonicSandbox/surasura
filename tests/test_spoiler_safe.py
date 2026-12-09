@@ -301,3 +301,57 @@ def test_card_sentences_greys_out_under_none_only(mode, quiet):
     assert catalog.quiet(row, settings, "ja") == quiet
     if quiet:
         assert catalog.help_line(row, settings, "ja") == S.QUIET["spoilers"]
+
+
+# --- Connect's episode job: a safe line wherever it is, or the word waits -------------------------------------------- #
+
+class _SpoilSteps:
+    """`runner._best`'s steps: the dial and *Spoilers* in the settings, which items have a video on this PC."""
+
+    def __init__(self, spoilers, dial="nearest", videos=(2,)):
+        self.settings, self.videos = {"connect_sentence_dial": dial, "logic": {"spoilers": spoilers}}, set(videos)
+
+    def _settings(self, lang):
+        return self.settings
+
+    def video(self, lang, job):
+        return f"episode-{job['item_id']}.mkv" if job["item_id"] in self.videos else None
+
+
+@pytest.mark.parametrize("kind", ["new", "level"])
+def test_under_none_an_unwatched_episodes_words_are_cut_from_a_watched_line_or_wait(tmp_path, monkeypatch, kind):
+    # why: D1 / Q2 (C1) — the mined episode is past what you've watched, so none of its own lines is used, whatever the
+    # dial (Nearest here) and for a top-up's level job too; a word with a watched line is cut there (however its own
+    # line compares), a word with none waits: no card now, counted in the pick's `left` with its own reason
+    from app.connect import runner
+    from app.connect.ledger import LEFT_WAITS, Ledger
+    from tests.connect.test_kantan_sd_dial import EASY, _choices, _words
+    adventure, maze = ("冒険", "ボウケン"), ("迷宮", "メイキュウ")
+    here = str(tmp_path / "第07話.srt")
+    watched = sentences.Choice("第03話.srt", 2, EASY, 0, 0.1, False, True)
+    monkeypatch.setattr(sentences, "choose", _choices(here, {adventure: [watched]}))
+    monkeypatch.setattr(sentences, "spoiler_files", lambda language, ai, mode: frozenset())
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        job = {"id": 9, "item_id": 7, "kind": kind, "store_id": "s-1"}
+        kept, moved = runner._best(_SpoilSteps("none"), ledger, "ja", job, _words(adventure, maze), here)
+    assert [(w["word"], w.get("from")) for w in kept] == [("冒険", 2)]
+    assert moved == [{"word": "迷宮", "reading": "メイキュウ", "waits": True}]
+    left = runner._left_out({"words": []}, set(), {}, set(), moved)
+    assert left == [{"word": "迷宮", "reading": "メイキュウ", "why": LEFT_WAITS}]
+
+
+
+def test_a_watched_or_allowed_episode_mines_as_today(tmp_path, monkeypatch):
+    # why: *Allowed* (and an episode inside what you've watched) is today's path: Nearest keeps the words as they are
+    from app.connect import runner
+    from app.connect.ledger import Ledger
+    from tests.connect.test_kantan_sd_dial import _words
+    here = str(tmp_path / "第07話.srt")
+    monkeypatch.setattr(sentences, "choose", lambda *a, **k: pytest.fail("Nearest at Allowed asks no sentence"))
+    monkeypatch.setattr(sentences, "spoiler_files", lambda language, ai, mode: frozenset(
+        [os.path.normcase(os.path.abspath(here))]))
+    words = _words(("冒険", "ボウケン"))
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        for spoilers in ("allowed", "next", "none"):
+            job = {"id": 9, "item_id": 7, "kind": "new", "store_id": "s-1"}
+            assert runner._best(_SpoilSteps(spoilers), ledger, "ja", job, words, here) == (words, []), spoilers

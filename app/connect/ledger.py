@@ -264,6 +264,9 @@ LEFT_WHY = {"not_found": "Anki Miner couldn't find it in its line",
 LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 # Kantan-SD (the sentence dial's Best, PROVISIONAL words): a word of this episode cut from another episode's line
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
+# SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
+# watched with no line in anything you have — its card waits until you watch it
+LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
 BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports the ledger: named here too)
 
 

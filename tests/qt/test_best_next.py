@@ -325,6 +325,17 @@ def test_a_learner_picks_their_word_list_then_mines_the_best_title_next_then_goe
     assert services.density.asked == asked and not win.best_next.isVisible()
 
 
+def test_the_switch_shows_which_side_is_chosen_and_the_rows_sit_on_the_sheets_face(world):
+    # the screenshots (WL-5 s2): no checked look left both sides alike, and the scroll area painted the window's ground
+    from PyQt6.QtWidgets import QApplication
+    _seed, win, _writer, _services = world()
+    sheet = open_sheet(win)
+    rules = QApplication.instance().styleSheet() + win.styleSheet()
+    for name in ("bestnextview-whole:checked", "bestnextview-next:checked", "bestnextscroll", "bestnextbody"):
+        assert name in rules, name
+    assert sheet.views["whole"].isChecked() and not sheet.views["next"].isChecked()
+
+
 def test_every_control_on_the_sheet_is_wired_tipped_and_named(world):
     _seed, win, _writer, _services = world()
     open_sheet(win)

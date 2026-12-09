@@ -1100,6 +1100,8 @@ GUARDS = {
     ("tests/test_settings_catalog.py::"
      "test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown"): ("app/", "modules/"),
     "tests/test_tsubasa_bundle.py::test_nothing_of_surasuras_imports_tsubasa": ("app/", "modules/"),
+    ("tests/test_real_profile_refusal.py::"
+     "test_every_live_drill_stops_on_the_real_profile_before_anything_else"): ("tests/connect/",),
     "tests/test_w41_place_names.py": ("app/qt/",),
 }
 
@@ -1110,7 +1112,8 @@ GUARDS_BUDGET_S = 120
 # these files read none of it and run in the second. A new guard joins the first unless it is listed here.
 GUARDS_APART = ("tests/test_packaging_config.py", "tests/test_run_tests_runner.py", "tests/connect/test_no_auto_pins.py",
                 "tests/test_anki_deck_options.py", "tests/test_profile_parts.py", "tests/test_list_reader.py",
-                "tests/test_anki_address.py", "tests/test_scrub.py", "tests/test_cli_imports.py")
+                "tests/test_anki_address.py", "tests/test_scrub.py", "tests/test_cli_imports.py",
+                "tests/test_real_profile_refusal.py")
 GUARDS_APART_LABEL = "tests (apart)"
 
 

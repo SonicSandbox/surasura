@@ -146,3 +146,22 @@ def test_a_drill_the_program_and_the_cli_started_on_the_real_profile_stop_before
                in e[1].lower().replace("\\\\", "/").replace("\\", "/")]
     assert not outside, outside
     assert not home.exists()
+
+
+def test_every_live_drill_stops_on_the_real_profile_before_anything_else():
+    # A drill is started by hand from a lane copy (a runner script, under the anki lock), never by pytest: its start
+    # check is the one place that refuses the real profile before the drill's own set-up (a module-level import may
+    # already read the bases). A new drill copies an older one; this keeps the check its first statements.
+    import ast
+    import glob
+    drills = sorted(glob.glob(os.path.join(PROJECT, "tests", "connect", "live_*.py")))
+    assert drills
+    missing = []
+    for path in drills:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        main = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
+        first = [ast.unparse(s) for s in main[0].body[:4]] if main else []
+        if "refuse_real_profile()" not in first:
+            missing.append(os.path.basename(path))
+    assert not missing, f"these drills' main() never calls path_utils.refuse_real_profile() first: {missing}"

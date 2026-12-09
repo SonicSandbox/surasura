@@ -887,6 +887,7 @@ FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language"
          "logic.sentence_boundaries.zh": "。｡！？!?\n；",
          "anki_sync_decks": {"ja": ["日本語::Mining"]}, "anki_sync_fields": {"ja": ["Expression"]},
          "study_order": "priority",
+         "logic.spoilers": "none",              # SPOILER-SAFE: a step that filters ("allowedx" reads Allowed)
          "journey_meanings": "yours_en"}       # a value the page offers ("enx" reads as the default, English)
 
 

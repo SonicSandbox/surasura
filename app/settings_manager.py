@@ -357,6 +357,11 @@ DEFAULT_SETTINGS = {
         # Spoken words count double (the same place), Japanese only, off: a spoken word's lean (`spoken_words`) counts
         # twice. Signed only while it is on (the page greys it while every line is Normal: it changes nothing then).
         "sentence_sources_spoken": False,
+        # Spoilers (Settings -> Sentences; SPOILER-SAFE), both languages: how far past what the learner has watched a
+        # chosen sentence may come from — "allowed" (every file: today), "next" (what you've watched and the next
+        # episode of each show you've started), "none" (only what you've watched). Read by every chooser through
+        # `connect.sentences.spoilers_of`; in the run signature only while it isn't "allowed".
+        "spoilers": "allowed",
         "weights": {
             "_comment": "Multipliers for word scores based on folder. Higher = more important.",
             "high": 10,

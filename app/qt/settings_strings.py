@@ -704,6 +704,9 @@ ROWS = {
     "max_contexts": ("Up to", "", "Most example sentences per word", "max sentences per word"),
     "ensure_audio_example": ("Always include one with audio", "",
                              "A word always gets one video example, so you can hear it.", "audio example video"),
+    # SPOILER-SAFE (PROVISIONAL words but the three steps, Sonic's): *Spoilers*
+    "spoilers": ("Spoilers", "", "How far past what you've watched a sentence may come from",
+                 "spoilers spoiler watched unwatched next episode none safe"),
     "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
                   "hard cap max chars"),
     "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
@@ -819,6 +822,7 @@ OPTIONS = {
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
+    "spoilers": {"allowed": "Allowed", "next": "Next episode only", "none": "None"},     # SPOILER-SAFE (Sonic's words)
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
     "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
@@ -1178,7 +1182,8 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 
 # --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
 # A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
-QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words"}
+QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
+         "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
 READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet

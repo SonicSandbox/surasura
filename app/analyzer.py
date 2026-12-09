@@ -5636,7 +5636,8 @@ def _redraw_from_plan(language, data_dir, found_files, sig_parts, run_sig, libra
             print(f"Error: Could not generate static HTML: {e}")
             report_failed = True
     _write_redraw_marker(plan.header["run_signature"], run_sig,
-                         young=chooser.young_at if chooser is not None else None)
+                         young=chooser.young_at if chooser is not None else None,
+                         spoil=chooser.spoil_at if chooser is not None else None)
     print("Redrew the journey from the plan (only the order moved).")
     return 1 if report_failed else 0
 
@@ -5686,6 +5687,7 @@ class ListSentences:
         self.results_dir, self.table, self.young = results_dir or RESULTS_DIR, table, young
         self.run, self.kept, self.read, self.forms, self.forms_read = None, {}, {}, {}, {}
         self.moment, self.length, self.memo, self.young_at, self.read_of = None, None, {}, None, None
+        self.only = self.spoil_at = None
         self.silent, self.read_silent, self.read_run = set(), set(), None
         # One a chooser (*Only i+1*'s rounds share it): `tagger`, the run's own fugashi tagger when it has one (the
         # Generate's: no second one, as the journey's pitch takes it), else one made at the first digit-led sentence
@@ -5704,6 +5706,12 @@ class ListSentences:
             self.moment = sentence_score.Moment(files=seen, young=young, root=get_data_path(self.language),
                                                 levels=levels, spoken=spoken)
             self.length = (low, high)
+            # *Spoilers*: the lines only of the files it lets in (`connect.sentences.spoiler_files`, from the same
+            # dates); None at Allowed — every file, as before
+            allowed = connect_sentences.spoiler_files(self.language, connect_sentences.ai_voice(settings, self.language),
+                                                      connect_sentences.spoilers_of(settings))
+            self.only = None if allowed is None else sorted(allowed)
+            self.spoil_at = spoil_stamp(allowed)
         root = self.moment.root
         tab = self.table
         if tab is None:
@@ -5720,7 +5728,7 @@ class ListSentences:
             self.read_of = (self.run,)
         got = sentence_score.choose(self.language, keys, n=self.n, length=self.length, order=order, whole=True,
                                     moment=self.moment, clean_only=self.clean_only, shown=self.read, table=tab,
-                                    memo=self.memo, store=self.store)
+                                    memo=self.memo, store=self.store, only=self.only)
         if got is None:
             return None
         base = os.path.join(root, "")
@@ -6384,6 +6392,8 @@ def journey_is_current(args, language):
         # (F7: outputs redrawn from the plan for this very order are current too — the stamp and the plan the Generate's)
         current = (stored == stamp and drawn_for(results_dir) == sig and bool(stamp)
                    and _plan_kept(language, stamp, results_dir))
+        if current and plan_rules.SENTENCE_TABLE >= 2 and not spoil_drawn(language, redrawn_for(results_dir)):
+            current = False                 # *Spoilers*: drawn with other files let in (a watched mark since)
         if current:
             record_analysed(language, library)
         return current
@@ -6652,6 +6662,11 @@ def settings_signature(settings, language):
         _logic.pop("sentence_sources", None)
     if not _lines or _logic.get("sentence_sources_spoken") is not True:
         _logic.pop("sentence_sources_spoken", None)
+    # *Spoilers* (SPOILER-SAFE) signs only while it filters: at Allowed (or a value it doesn't know) the run is the one
+    # it was before the setting existed
+    from app.connect.sentences import spoilers_of, ALLOWED
+    if spoilers_of({"logic": _logic}) == ALLOWED:
+        _logic.pop("spoilers", None)
     if language == "zh":
         _sj.pop("exclude_single", None)
         for _k in _JAPANESE_ONLY_LOGIC:
@@ -6967,17 +6982,19 @@ def drawn_for(results_dir):
     return marker.get("run") if stamp and marker.get("plan") == stamp else None
 
 
-def _drawn_another_day(results_dir, run_signature):
+def _drawn_another_day(results_dir, run_signature, language=None, settings=None):
     """Release 2: the outputs are this very run's (the stamp's, nothing moved) but drawn on an earlier day, or with no
     marker (ruling 4) — so a Generate with nothing changed redraws the journey from the plan (seconds) rather than
     reuse it as it was (SPEC § 7 rows 14, 36; decision 6); `generate --force` (SURASURA_FORCE_RUN) runs whole, as
-    ever. Never raises."""
+    ever — or (`language` given) drawn with other files than *Spoilers* lets in now (`spoil_drawn`: a watched mark
+    since). Never raises."""
     if (plan_rules.SENTENCE_TABLE < 2 or not run_signature or os.environ.get("SURASURA_FORCE_RUN")
             or read_run_stamp(results_dir) != run_signature):
         return False
     marker = redrawn_for(results_dir)
     return marker is None or (marker.get("plan") == run_signature and marker.get("run") == run_signature
-                              and marker.get("day") != drawn_day())
+                              and (marker.get("day") != drawn_day()
+                                   or (language is not None and not spoil_drawn(language, marker, settings))))
 
 
 def drawn_day():
@@ -6997,6 +7014,29 @@ def young_stamp(young):
     return hashlib.sha1(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
+def spoil_stamp(allowed):
+    """The files *Spoilers* let a draw's lines come from (`connect.sentences.spoiler_files`) as the redraw marker names
+    them (SPOILER-SAFE): a short digest, order-free — None at Allowed (every file: the marker of before, no key). A
+    watched mark or un-mark moves it, so the journey drawn with the old set is owed a redraw from the plan."""
+    if allowed is None:
+        return None
+    return hashlib.sha1("\n".join(sorted(allowed)).encode("utf-8")).hexdigest()[:16]
+
+
+def spoil_drawn(language, marker, settings=None):
+    """Was the journey (the redraw marker `marker`, or None) drawn with the files *Spoilers* lets in now? True at
+    Allowed with no stamp in the marker (as before the setting); a failure to tell: False (a redraw, never a spoiler)."""
+    try:
+        from app.connect import sentences as connect_sentences
+        settings = settings_manager.loaded(settings)
+        mode = connect_sentences.spoilers_of(settings)
+        want = None if mode == connect_sentences.ALLOWED else spoil_stamp(
+            connect_sentences.spoiler_files(language, connect_sentences.ai_voice(settings, language), mode))
+        return (marker or {}).get("spoil") == want
+    except Exception:
+        return False
+
+
 def redrawn_for(results_dir):
     """The redraw marker in `results_dir` ({"plan", "run"}), or None (none, or unreadable). Never raises."""
     try:
@@ -7007,15 +7047,18 @@ def redrawn_for(results_dir):
     return marker if isinstance(marker, dict) else None
 
 
-def _write_redraw_marker(plan_signature, run_signature, young=None):
+def _write_redraw_marker(plan_signature, run_signature, young=None, spoil=None):
     """The redraw marker, written whole (a temp file replaced): `run_signature` None while the redraw writes. `young`
-    (release 2): the stamp of the young words the draw weighed (`ListSentences.young_at`), None for none."""
+    (release 2): the stamp of the young words the draw weighed (`ListSentences.young_at`), None for none; `spoil` the
+    stamp of the files *Spoilers* let its lines come from (`ListSentences.spoil_at`), None at Allowed."""
     path = os.path.join(RESULTS_DIR, REDRAW_FILE)
     marker = {"plan": plan_signature, "run": run_signature}
     if plan_rules.SENTENCE_TABLE >= 2:
         marker["day"] = drawn_day()         # release 2: the remembered context fades by the day (`journey.moved_state`)
         if young is not None:
             marker["young"] = young         # ... and the young words it weighed: a sync since that changed them owes one
+        if spoil is not None:
+            marker["spoil"] = spoil         # ... and the files *Spoilers* let in: a watched mark since owes one
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(marker, f)
     os.replace(path + ".tmp", path)
@@ -7665,7 +7708,7 @@ def main():
 
     # F7: only the order moved since the last Generate, and the journey keeper asks for the journey: redrawn from that
     # Generate's plan — its re-pick is the Generate's pick — with no file read (else a Generate, below).
-    if ((getattr(args, "from_plan", False) or _drawn_another_day(RESULTS_DIR, _run_sig))
+    if ((getattr(args, "from_plan", False) or _drawn_another_day(RESULTS_DIR, _run_sig, language, _settings))
             and _store is not None and _run_sig and _analysis_outputs_present):
         try:
             _redrawn = _redraw_from_plan(language, data_dir, found_files, _sig_parts, _run_sig, _library, _store, args,
@@ -9914,7 +9957,8 @@ def main():
         try:
             # release 2: this run's journey is today's (`drawn_for`), with the young words its list weighed (the
             # chooser's own stamp: a sync since that moves them owes one redraw, `journey.moved_state`)
-            _write_redraw_marker(_run_sig, _run_sig, young=_chooser.young_at if _chooser is not None else None)
+            _write_redraw_marker(_run_sig, _run_sig, young=_chooser.young_at if _chooser is not None else None,
+                                 spoil=_chooser.spoil_at if _chooser is not None else None)
         except OSError as e:                # never fails a finished Generate: with none it is redrawn once
             print(f"Warning: could not mark the journey as today's: {e}")
     _set_run_stamp(RESULTS_DIR, _run_sig)

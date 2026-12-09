@@ -114,7 +114,7 @@ def test_a_job_that_stops_on_the_same_error_at_two_starts_ends_failed_with_one_l
     assert needs[0]["job_id"] == job["id"]
     assert second["languages"][lang]["failed"] == [1]
     assert _count(ledger, job["id"]) is None, "the ended job's count is forgotten"
-    record = status.read(languages=[lang], path=ledger.db)[lang]
+    record = status.read(languages=[lang], path=ledger.db)["languages"][lang]
     assert [f["item"] for f in record["failed"]] == [1], "its row offers *Try again*"
 
     third = FakeSteps(str(tmp_path), plan)
@@ -181,7 +181,7 @@ def test_an_error_mid_batch_at_two_starts_ends_failed_with_the_cards_that_reache
     assert steps.records and set(steps.records[-1][1]) >= made, "the cards it made are recorded"
     assert sorted(n["word"] for n in steps.anki.notes(TAG + job["tag"]).values()) == sorted(made)
     assert [n["kind"] for n in _open(ledger, lang)] == ["mine-failed"]
-    record = status.read(languages=[lang], path=ledger.db)[lang]
+    record = status.read(languages=[lang], path=ledger.db)["languages"][lang]
     assert [(f["item"], f["made"]) for f in record["failed"]] == [(1, 2)]
 
 
@@ -264,12 +264,15 @@ def test_a_ledger_that_cant_answer_as_the_error_ends_the_part_never_ends_the_run
     """R15: the end's own reads may fail too (a locked ledger as the second error ends the part). The run never
     stops on it: the part waits with its error named, item 2 still goes through, and the next same error ends it."""
     import sqlite3
+    import sys
     plan = _plan("ja", items=(1, 2), pick_error=[1])
     _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
     real = runner._started
 
     def locked(*a, **k):
-        raise sqlite3.OperationalError("database is locked")
+        if sys._getframe(1).f_code.co_name == "_crashed":     # only the end's own read (R15's `_wait` reads it too)
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
     monkeypatch.setattr(runner, "_started", locked)
     summary = _run(FakeSteps(str(tmp_path), plan), ledger, "ja")
     assert _job(ledger, "ja")["state"] == "waiting" and _job(ledger, "ja", 2)["state"] == "done"

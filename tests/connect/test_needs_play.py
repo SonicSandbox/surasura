@@ -34,6 +34,7 @@ REFUSED = ("{title}: Not timed to its video (refused), so no cards. tsubasa: 71%
     ("夜明けの旅団 第01話", "the first 18:00", 0),                    # from the start
     ("夜市 第3集", "1:02:05-1:04:00", 3725),                          # past an hour (zh title)
     ("夜市 第3集", "21:40-23:10", 1300),
+    ("夜市 第3集", "-0:05-0:40 and 6:00-7:30", 0),                    # a stretch tsubasa starts before 0: from 0
 ])
 def test_stretch_at_reads_the_first_flagged_stretch_from_tsubasas_own_words(title, where, at):
     assert fit_check.stretch_at(REFUSED.format(title=title, where=where)) == at
@@ -44,7 +45,9 @@ def test_stretch_at_is_none_for_a_reason_that_names_no_stretch():
     for why in (fit_check.PART_WAY.format(media="video"), fit_check.SPEECH_REFUSED, fit_check.SPOT_NO_MATCH,
                 fit_check.NO_CHECKER, "", None,
                 # a title holding a clock and "but" is not tsubasa's stretch
-                "But 2:00-3:00 wants: Not timed to its video (error), so no cards."):
+                "But 2:00-3:00 wants: Not timed to its video (error), so no cards.",
+                # tsubasa couldn't tell the start ("?"): no time made up
+                REFUSED.format(title="x", where="?-10:00")):
         assert fit_check.stretch_at(why) is None
 
 

@@ -341,21 +341,22 @@ def part_way(why):
 
 # NEEDS-PLAY: where tsubasa's refusal says the timing goes wrong — its own words (verdict.py's one-stretch reason):
 # "… but the first 18:00 wants its timing moved…", "… but 2:00-4:00 and 8:00-10:00 wants…", clocks M:SS or H:MM:SS
-_STRETCH = re.compile(r"\bbut (?:(?P<first>the first )|(?P<clock>\d+(?::\d{2}){1,2})-)[^.]*? wants its timing moved")
+_STRETCH = re.compile(r"\bbut (?:(?P<first>the first )|(?P<clock>-?\d+(?::\d{2}){1,2})-)[^.]*? wants its timing moved")
 
 
 def stretch_at(why):
-    """NEEDS-PLAY: the second the first stretch tsubasa flagged starts at (0 for "the first …"), or None — a reason
-    that names no stretch (part-way, speech, gave up, no checker), or none at all."""
+    """NEEDS-PLAY: the second the first stretch tsubasa flagged starts at (0 for "the first …", and for a stretch it
+    starts before 0: "-0:05-0:40"), or None — a reason that names no stretch (part-way, speech, gave up, no checker),
+    one whose start tsubasa couldn't tell ("?"), or none at all."""
     got = _STRETCH.search(why) if isinstance(why, str) else None
     if got is None:
         return None
     if got.group("first"):
         return 0
     seconds = 0
-    for part in got.group("clock").split(":"):
+    for part in got.group("clock").lstrip("-").split(":"):
         seconds = seconds * 60 + int(part)
-    return seconds
+    return 0 if got.group("clock").startswith("-") else seconds
 
 
 RETIME_EXTENSIONS = (".srt", ".ass", ".ssa")     # what tsubasa writes back in its own format (place.EXTENSIONS)

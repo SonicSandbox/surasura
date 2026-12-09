@@ -114,7 +114,7 @@ class Density:
         self._asked = None                       # (view, done): the newest ask; an older one is never worked out
         self._stamp = None                       # the numbers' stamp the kept counts and lengths are for
         self._counts = {}                        # tuple(item ids) -> [(item id, plan path, n new)]: a title's, this stamp
-        self._hours = {}                         # item id -> its hours, this stamp and these speeds
+        self._hours = {}                         # item id -> its hours, this plan and these speeds
         self._speeds = None                      # (minutes a file with no times, reading speed) the hours are for
         self._store = None
         self._closed = False
@@ -141,55 +141,77 @@ class Density:
         try:
             out = self.work(view)
         except Exception:
-            out = None                           # (a store or plan read that failed: no figures this time)
+            out = self.latest                    # (a store or plan read that failed: the last figures stay, never a
+            #                                      "Generate first" over a plan that is there)
+        if self._closed:
+            return                               # (closed meanwhile: a language left or the link gone — never shown)
         self.latest = out
         done(out)
 
     def work(self, view):
         """(The worker.) The ranking for `view`; None while the rows show no *N new*."""
         titles = titles_of(view)
-        got = self.numbers.held_new([])
-        if got is None:
-            return None
-        stamp, data_dir, _ = got
-        if stamp != self._stamp:
-            self._stamp, self._counts, self._hours = stamp, {}, {}
         wanted = list(dict.fromkeys(tuple(t.item_ids) for t in titles))
-        missing = [ids for ids in wanted if ids not in self._counts]
-        if missing:
+        for _try in range(3):                    # a Generate or a mark in the middle of a walk: walked again, twice at most
+            got = self.numbers.held_new([])
+            if got is None:
+                return None
+            stamp, data_dir, _ = got
+            self._restamp(stamp)
+            missing = [ids for ids in wanted if ids not in self._counts]
+            if not missing:
+                break
             got = self.numbers.held_new([list(ids) for ids in missing])
             if got is None:
                 return None
-            if got[0] != self._stamp:            # a Generate or a mark in between: what was kept is another stamp's
-                self._stamp, self._counts, self._hours = got[0], {}, {}
-                return self.work(view)
+            if got[0] != self._stamp:            # what was kept is another stamp's: walk again under the new one
+                continue
             data_dir = got[1]
             for ids, files in zip(missing, got[2]):
                 self._counts[ids] = files
             self.walks += len(missing)
-        self._counts = {ids: self._counts[ids] for ids in wanted}     # a title watched on: its old files' count goes
+            break
+        else:
+            return None
+        if len(self._counts) > len(wanted):      # a title watched on: its old files' count goes
+            self._counts = {ids: self._counts[ids] for ids in wanted}
         minutes, speed = selection(self._settings())
         if (minutes, speed) != self._speeds:         # the hours follow *Reading speed* / *Episode length*
             self._speeds, self._hours = (minutes, speed), {}
-        asked = {i: rel for ids in wanted for i, rel, _n in self._counts[ids] if i not in self._hours}
+        hours = self._hours
+        asked = {i: rel for ids in wanted for i, rel, _n in self._counts[ids] if i not in hours}
         if asked:
             lengths = self._lengths(data_dir, asked)
+            if lengths is None:                  # no store, or its read failed: counted as files with no times this
+                hours = dict(hours)              # once, never kept (asked again at the next view)
+                lengths = {}
             for i in asked:
-                self._hours[i] = word_selection.file_hours(lengths.get(i), minutes, speed)
+                hours[i] = word_selection.file_hours(lengths.get(i), minutes, speed)
         counted = [[(i, n) for i, _rel, n in self._counts[tuple(t.item_ids)]] for t in titles]
-        return ranked(titles, counted, self._hours)
+        return ranked(titles, counted, hours)
+
+    def _restamp(self, stamp):
+        """Another stamp: every count may differ (a mark, a Generate); the hours only with another plan (a file's length
+        is its own, whatever is marked)."""
+        if stamp == self._stamp:
+            return
+        if self._stamp is None or stamp[1] != self._stamp[1]:
+            self._hours = {}
+        self._stamp, self._counts = stamp, {}
 
     def _lengths(self, data_dir, rels):
-        """{item id: (seconds, spoken, chars)} for `rels` ({item id: plan path}), one statement."""
+        """{item id: (seconds, spoken, chars)} for `rels` ({item id: plan path}), one statement (a file the store holds
+        no length for left out: counted as a file with no times)
+        -> None when there is no store to read, or its read failed (busy, closed): nothing kept from it."""
         store = self._token_store()
         if store is None or not data_dir:
-            return {}
+            return None
         full = {i: os.path.join(data_dir, *rel.split("/")) for i, rel in rels.items()}
         self.reads += 1
         try:
             got = store.lengths_by_path(full.values())
         except Exception:
-            return {}
+            return None
         return {i: got[p] for i, p in full.items() if p in got}
 
     def _token_store(self):

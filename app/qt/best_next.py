@@ -175,7 +175,6 @@ class BestSheet(motion.Overlay):
         self.view = view_of(self._settings())
         self.all_shown = False
         self.rows_ = []                                   # PickRow widgets, kept and reused
-        self._dirty = True
         self._spring = None
         self.offset = 0.0
         self.opens = self.builds = 0
@@ -227,12 +226,11 @@ class BestSheet(motion.Overlay):
 
     # --- the figures --------------------------------------------------------------------------------------------- #
     def set_ranked(self, ranked):
-        """The provider's answer (on this thread): the rows follow now while open, else at the next open."""
+        """The provider's answer (on this thread): the rows follow now while open, else at the next open (`open`
+        syncs)."""
         self.ranked, self.counted = ranked, True
         if self.isVisible():
             self._sync()
-        else:
-            self._dirty = True
 
     def picks(self):
         if self.ranked is None:
@@ -276,7 +274,6 @@ class BestSheet(motion.Overlay):
         self.more.setAccessibleName(self.more.text())
         self.more.setVisible(rest > 0)
         self._lay_out(len(shown))
-        self._dirty = False
         self.builds += 1
         self.update()
 
@@ -328,7 +325,7 @@ class BestSheet(motion.Overlay):
         self.all_shown = False
         view = view_of(self._settings())
         if view != self.view:
-            self.view, self._dirty = view, True
+            self.view = view
             self._mark_view()
         self.offset = float(theme.MOTION["buckets-rise"])
         self.place()
@@ -418,6 +415,8 @@ class BestSheet(motion.Overlay):
             return goal_sheet.bring_up(here, "top") if goal_sheet is not None else None
         if here is base.rows[0]:
             return self._tell(strings.BEST_AT_TOP.format(title=pick.title))
+        if moves.refused() is not None:                  # (a store that can't be written: the bar says why)
+            return None
         moves.menu_pick(here, "next")
         if goal_sheet is not None and here.episodes:
             goal_sheet.seek(here.episodes[0].id)

@@ -5018,6 +5018,8 @@ class ShellWindow(QMainWindow):
             self._title_words = None
             held[1].close()
         held = getattr(self, "_best", None)               # --- WL-5: *Best to mine next*'s worker and store reader
+        if getattr(self, "best_link", None) is not None:
+            self.best_link.setVisible(False)              # (no view after this asks again: never a new worker)
         if held is not None:
             self._best = None
             held[1].close()

@@ -120,7 +120,11 @@ def file_hours(length, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=DEFAU
         return seconds / 3600.0
     if spoken == 0:
         return (chars or 0) / _per_minute(chars_per_minute) / 60.0
-    return (minutes_per_file or 0) / 60.0
+    try:
+        minutes = float(minutes_per_file or 0)
+    except (TypeError, ValueError):
+        minutes = MINUTES_PER_FILE                  # (a hand-edited word: the default, as the reading speed's)
+    return max(0.0, minutes) / 60.0
 
 
 def _per_minute(chars_per_minute):

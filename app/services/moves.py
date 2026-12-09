@@ -2816,21 +2816,32 @@ class Numbers:
         Current) — `titles`: each a list of item ids, a title's unwatched files in its order. -> (stamp, data_dir,
         [[(item id, its plan path, the words not known yet first met in it)] per title, the files the plan holds]) —
         `stamp` the engine, its plan and its marked words (another stamp: every count may differ) — or None while the rows show
-        no *N new*. Read under the lock: a walk of the titles' files (words_of's, once a title)."""
+        no *N new*. The lock is taken a title at a time (a walk of every title is ~0.1 s at 20,000 files: the window's
+        thread asks these numbers in between); a stamp that changed meanwhile ends the walk with the new stamp, and the
+        caller asks again."""
         with self._lock:
             shown = self._shown
             if shown is None:
                 return None
             eng = shown[0]
-            f_of, files, ids, pos = eng._f_of, eng.plan.files, eng._ids, eng._pos
-            out = []
-            for asked in titles:
+            stamp = (id(eng), self._plan_key, eng._gone)     # (the plan's key: never an id reused)
+            data_dir = self._data_dir
+        out = []
+        for asked in titles:
+            with self._lock:
+                shown = self._shown
+                if shown is None:
+                    return None
+                if shown[0] is not eng or self._plan_key != stamp[1] or eng._gone is not stamp[2]:
+                    eng = shown[0]
+                    return (id(eng), self._plan_key, eng._gone), self._data_dir, out
+                f_of, files, ids, pos = eng._f_of, eng.plan.files, eng._ids, eng._pos
                 fs = [f for f in (f_of.get(i) for i in asked) if f is not None and pos[f] is not None]
                 n = {}
                 for f in eng.held_new(fs).values():
                     n[f] = n.get(f, 0) + 1
                 out.append([(ids[f], files[f][0], n.get(f, 0)) for f in fs])
-            return (id(eng), self._plan_key, eng._gone), self._data_dir, out     # (the plan's key: never an id reused)
+        return stamp, data_dir, out
 
     def changed(self, since):
         """The item ids whose figures changed after version `since` — None when unknown (too far back, or a whole new

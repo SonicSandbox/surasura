@@ -71,6 +71,9 @@ def test_a_files_hours_follow_the_readouts_rule():
     assert ws.file_hours(None, 24, 300) == pytest.approx(0.4)
     assert ws.file_hours((None, 0, 9000), 18, 0) == ws.file_hours((None, 0, 9000), 18, "fast") == \
         pytest.approx(9000 / ws.DEFAULT_CHARS_PER_MINUTE / 60)
+    # a hand-edited episode length: a word reads as the default, below zero as nothing (never negative hours)
+    assert ws.file_hours((None, 1, 0), "long", 300) == pytest.approx(ws.MINUTES_PER_FILE / 60)
+    assert ws.file_hours((None, 1, 0), -30, 300) == 0.0 and ws.file_hours(None, None, 300) == 0.0
 
 
 def test_the_library_hours_are_its_files_hours_summed(run):
@@ -193,7 +196,7 @@ class _Numbers:
             for f in self.eng.held_new(fs).values():
                 n[f] = n.get(f, 0) + 1
             out.append([(self.eng._ids[f], self.eng.plan.files[f][0], n.get(f, 0)) for f in fs])
-        return ("engine", self.eng._gone), self.run.data_dir, out
+        return (id(self.eng), "plan", self.eng._gone), self.run.data_dir, out     # moves' stamp: engine, plan, marks
 
 
 def _view(plan, language, watched=()):
@@ -233,7 +236,7 @@ def test_the_provider_walks_once_a_plan_or_mark_and_a_move_only_looks_up(run):
         k = next(iter(eng.held_new([eng._f_of[i] for i in _ids(plan, TITLES[run.language][title])])))
         eng.leave_out({eng._lemma[k]})                                          # a mark: a new stamp, every title again
         marked = _ask(p, view)
-        assert p.walks >= walks * 2 and p.reads == reads + 1
+        assert p.walks >= walks * 2 and p.reads == reads      # (the hours kept: a file's length is its own, marks or not)
         assert {x.work_id: x.n for x in marked.whole}[title] < {x.work_id: x.n for x in first.whole}[title]
         settings["logic"]["selection"]["chars_per_minute"] = 600                 # *Reading speed*: hours only
         w = p.walks
@@ -257,5 +260,67 @@ def test_no_plan_means_nothing_to_rank_and_a_missing_store_counts_every_file_as_
     try:
         got = _ask(p, _view(plan, run.language))
         assert got.whole and all(x.hours == pytest.approx(x.files * ws.MINUTES_PER_FILE / 60) for x in got.whole)
+    finally:
+        p.close()
+
+
+class _Flaky:
+    """A store reader whose first lengths read fails (the indexer holding it), then reads as the real one."""
+
+    def __init__(self, real):
+        self.real, self.fails = real, 1
+
+    def lengths_by_path(self, paths):
+        if self.fails:
+            self.fails -= 1
+            raise token_index.sqlite3.OperationalError("database is locked")
+        return self.real.lengths_by_path(paths)
+
+    def close(self):
+        self.real.close()
+
+
+def test_a_lengths_read_that_failed_counts_episodes_once_and_is_read_again_at_the_next_view(run):
+    # a busy store must not leave every file at *Episode length* until the next Generate: the next view reads again
+    plan, eng = _engine(run)
+    settings = {"logic": {"selection": {"minutes_per_file": 18, "chars_per_minute": 300}}}
+    p = D.Density(_Numbers(run, eng), run.language, settings=lambda: settings,
+                  open_store=lambda: _Flaky(token_index.open_reader(run.language, run.store_path)))
+    try:
+        view = _view(plan, run.language)
+        busy = _ask(p, view)
+        assert all(x.hours == pytest.approx(x.files * 18 / 60) for x in busy.whole) and p._hours == {}
+        read = _ask(p, view)
+        assert p.reads == 2 and p._hours
+        real = D.Density(_Numbers(run, eng), run.language, settings=lambda: settings,
+                         open_store=lambda: token_index.open_reader(run.language, run.store_path))
+        try:
+            assert [(x.work_id, x.hours) for x in read.whole] == [(x.work_id, x.hours) for x in _ask(real, view).whole]
+        finally:
+            real.close()
+    finally:
+        p.close()
+
+
+def test_a_mark_in_the_middle_of_a_walk_walks_again_under_the_new_stamp(run):
+    # Numbers.held_new gives the lock back between titles: a mark meanwhile ends the walk with the new stamp, and the
+    # provider walks again rather than keep counts from two stamps
+    plan, eng = _engine(run)
+    real = _Numbers(run, eng)
+
+    class Marking:
+        calls = 0
+
+        def held_new(self, titles):
+            got = real.held_new(titles)
+            if titles:
+                Marking.calls += 1
+                if Marking.calls == 1:
+                    return ("another",) + got[0][1:], got[1], got[2][:1]
+            return got
+    p = D.Density(Marking(), run.language, settings=dict, open_store=lambda: None)
+    try:
+        got = _ask(p, _view(plan, run.language))
+        assert Marking.calls == 2 and p.walks == len(TITLES[run.language]) and len(got.whole) == len(TITLES[run.language])
     finally:
         p.close()

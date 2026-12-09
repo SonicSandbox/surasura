@@ -1007,15 +1007,14 @@ def picks(settings, language) -> str:
 def coverage_target(settings, language):
     """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
     (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
-    the top-level `target_coverage` (90 when unset), as a run read it before. Takes a settings dict, a frozen copy, or
-    None (90)."""
+    the top-level `target_coverage` held to the same check, else 90 (unset, or hand-edited to 0, 101, "80" …). Takes a
+    settings dict, a frozen copy, or None (90)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     own = get("target_coverage_by_language")
-    value = own.get(language) if hasattr(own, "get") else None
-    if value.__class__ is int and 0 < value <= 100:
-        return value
-    value = get("target_coverage")
-    return 90 if value is None else value
+    for value in (own.get(language) if hasattr(own, "get") else None, get("target_coverage")):
+        if value.__class__ is int and 0 < value <= 100:
+            return value
+    return 90
 
 
 def mine_mode(settings, language=None) -> str:

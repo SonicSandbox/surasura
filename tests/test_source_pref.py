@@ -171,6 +171,26 @@ def test_a_spoken_rows_lean_counts_double_and_with_every_line_normal_nothing(tmp
     assert "spoken" not in arrays and normal.tobytes() == base.tobytes()
 
 
+def test_the_cost_kept_for_one_lean_is_worked_out_again_for_another(tmp_path):
+    # why: the cost keeps its order-free parts (the lean among them) for the same columns and moment arrays — read
+    # back for another *Sentences from* (▲ then ▼, or the spoken tick added), a stale lean would cost every line by
+    # the old setting. Today a new setting is a new moment and a fresh memo; this holds the cost's own promise.
+    lib = Library(tmp_path)
+    keys = [FEST, ("気が付く", "きがつく"), ("若しか為るた", "もしかしたら")]
+    lines = {FESTIVAL: (0, "文化祭"), NOTICED: (1, "気がつ"), MAYBE: (2, "もしかしたら")}
+    tab = lib.table(keys, [("ep01", [FESTIVAL, NOTICED, MAYBE])],
+                    lambda f, n, t: L(lines[t][0], f, n, t, lines[t][1]))
+    anime = {"show/ep01.srt": "anime"}
+    cols = tab.take(sorted(tab.rows().values()))
+    kept = {}
+    for kw in ({"levels": {"anime": "more"}}, {"levels": {"anime": "less"}},
+               {"levels": {"anime": "less"}, "spoken": spoken_words.is_spoken}, {}):
+        moment = _moment(lib, anime, **kw)
+        arrays, _files = SS._moment_arrays(tab, moment, None, moment.root or os.getcwd())
+        got, whole = SS.cost(cols, arrays, *LENGTH, kept=kept)[0], SS.cost(cols, arrays, *LENGTH)[0]
+        assert got.tobytes() == whole.tobytes(), kw
+
+
 def test_the_spoken_marks_are_worked_out_once_a_table_and_a_test_that_fails_reads_not_spoken():
     tab = Table([("おかえり", ""), ("学校", "がっこう"), ("x", "")], [("show/ep01.srt", "srt", None)], [])
     asked = []

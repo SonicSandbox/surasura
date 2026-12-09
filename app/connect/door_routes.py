@@ -284,20 +284,27 @@ ASK_NEXT_START = "Card asked: Connect makes it at its next start."
 ASK_WAITING = "Card asked. {}"                  # the job's wait, in Connect's own words (Anki closed, no video …)
 ASK_MAKING = "Connect is making its card now."
 ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
+# SWAP-ASK (PROVISIONAL words): a card Surasura didn't make — held for *Needs you*'s answer, never "on its way"
+ASK_ANSWER = "Card asked: Surasura didn't make its card. Same card or a new one? Answer on Needs you."
 
 
 def swaps_state(lang, since_ns, app):
     """`state`'s `swaps` (SPEC §3.4, JOURNEY-PENDING): the page's ⇄ / *Add now* asks read back from Swap's own record
     (`swap.journey_asks`: no second store) -> [{"id", "word", "line" (the key the page sent), "state", "why"}]:
-    `pending` (asked, or its job waiting: `why` says for what), `running` (Connect making its card now), `waits` (no
-    line can make it: Needs you's reason and words) or `made` (made since the page's render from the line pressed: the
-    page marks that line its card's). [] when there are none; raises when the record can't be read now (left out:
+    `pending` (asked, or its job waiting, or held for *Needs you*'s answer — SWAP-ASK: `why` says for what), `running`
+    (Connect making its card now), `waits` (no line can make it: Needs you's reason and words) or `made` (made since
+    the page's render from the line pressed: the page marks that line its card's). [] when there are none; raises when the record can't be read now (left out:
     the page keeps what it shows)."""
     from app.connect import ledger as ledger_mod, swap
-    out, running = [], None
+    out, running, asking = [], None, None
     for r in swap.journey_asks(lang, since_ns):
         state, why = "pending", ""
-        if r["state"] == swap.MADE:
+        held = r["state"] == swap.ASKED and r.get("answer") in swap.WAITING_ANSWER     # SWAP-ASK: *Needs you* asks
+        if held and asking is None:
+            asking = swap.not_ours() == swap.ASK        # (the setting, read once a call and only when one is held)
+        if held and asking:
+            why = ASK_ANSWER
+        elif r["state"] == swap.MADE:
             pressed = swap._parse_line_id(r["line_id"])
             item = pressed[0] if pressed else swap._parse_book_id(r["line_id"])
             if item is None or r["item_id"] != item:

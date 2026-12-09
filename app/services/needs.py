@@ -1771,8 +1771,8 @@ def _swap_ask_entries(swaps, seen):
     """SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): ONE card while swaps on cards Surasura didn't make wait for the
     learner's answer (`swaps.asks`, `swap.status_of`) — *A new card* (first: preselected, as before) · *Same card, new
     sentence* (only while one of them can be rewritten: its note type) — each answer for every word the card lists
-    (`swap.act_answer` with `data["ids"]`); the window's *Use this every time* tick (on) writes it to *Cards Surasura
-    didn't make* too. Its line behind the ?. Its key names the swaps, so a new one asks again."""
+    (`swap.act_answer` with `data["ids"]`); the window's *Use this every time* tick (on; only with both answers)
+    writes it to *Cards Surasura didn't make* too. Its line behind the ?. Its key names the swaps, so a new one asks again."""
     asks = list(swaps.get("asks") or ())
     if not asks:
         return []

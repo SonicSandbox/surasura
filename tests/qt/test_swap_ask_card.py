@@ -41,13 +41,26 @@ def test_same_card_answers_every_listed_swap_on_a_worker_and_the_tick_keeps_it_a
 
 
 def test_unticked_the_answer_is_for_these_swaps_only(world, monkeypatch):
-    ny, got, written = _world(world, monkeypatch, [{"id": 9, "word": "借りる", "only_new": True}])
+    ny, got, written = _world(world, monkeypatch, [{"id": 9, "word": "借りる", "only_new": False}])
     entry = entry_of(ny, service.SWAP_ASK)
-    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:1] == ["swap_ask_new"]
-    assert not any(b.property("action") == "swap_ask_same" for b in ny.cards.buttons(entry.key))
     card = next(c for c in ny.cards.findChildren(type(button(ny, entry.key, "swap_ask_new").parent()))
                 if getattr(c, "every", None) is not None)
     card.every.setChecked(False)
     button(ny, entry.key, "swap_ask_new").click()
     assert wait_until(lambda: got, 5)
     assert got[0][1:3] == ([9], swap.NEW) and written == []
+
+
+def test_a_card_of_another_note_type_offers_a_new_card_alone_and_never_writes_the_default(world, monkeypatch):
+    # why: with one answer there is nothing chosen — a ticked *Use this every time* would make *A new card* the default
+    # for every card Surasura didn't make, and the next one that could keep its reviews would never be asked
+    ny, got, written = _world(world, monkeypatch, [{"id": 9, "word": "借りる", "only_new": True},
+                                                   {"id": 10, "word": "我们", "only_new": True}])
+    entry = entry_of(ny, service.SWAP_ASK)
+    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:1] == ["swap_ask_new"]
+    assert not any(b.property("action") == "swap_ask_same" for b in ny.cards.buttons(entry.key))
+    assert not [c for c in ny.cards.findChildren(type(button(ny, entry.key, "swap_ask_new").parent()))
+                if getattr(c, "every", None) is not None]                  # no tick
+    button(ny, entry.key, "swap_ask_new").click()
+    assert wait_until(lambda: got, 5)
+    assert got[0][1:3] == ([9, 10], swap.NEW) and written == []

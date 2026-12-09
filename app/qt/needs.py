@@ -2484,7 +2484,8 @@ class NeedsYou(QObject):
         an Anki opened or closed) is `_anki_answered`'s."""
         data = entry.data or {}
         if entry.kind == service.SWAP_ASK:
-            self._every_tick(card, box, entry)
+            if "swap_ask_same" in entry.actions:        # (one answer offered: nothing chosen, no default written)
+                self._every_tick(card, box, entry)
             return
         if entry.kind != service.ANKI_WAIT or not data.get("closed"):
             return
@@ -3019,7 +3020,7 @@ class NeedsYou(QObject):
     def _swap_answer(self, name, entry, given, said):
         from app.connect import swap
         lang, ids = self.language, list((entry.data or {}).get("ids") or ())
-        every = self.every_time.get(entry.key, True)
+        every = self.every_time.get(entry.key, True) and "swap_ask_same" in entry.actions     # (the tick shown)
 
         def done(n):
             self._say((said + (strings.NEEDS_SWAP_ASK_KEPT if every else "")) if n or every else

@@ -271,3 +271,31 @@ def test_the_record_names_swap_jobs_needs_and_one_dismiss_and_one_look_take_ever
     # *Dismiss*: every one of them leaves the list; the mining job's stays
     assert status.dismiss(list(folded.data["need_ids"]), path=ledger_mod.path()) is True
     assert [n["job_id"] for n in ledger.needs(lang)] == [mine]
+
+
+# --------------------------------------------------------------------------- #
+# The journey's ⇄: a press that waits on the ask says so where it was pressed
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_journey_swap_waiting_on_the_ask_reads_back_the_question_never_a_card_on_its_way(ledger, lang, monkeypatch):
+    # why: every press reacts at once and never looks stuck — a ⇄ held for *Needs you*'s answer must not tell the
+    # page "Connect makes it within 2 minutes" while nothing will happen until the learner answers
+    from app.connect import door_routes
+    from app.services import journey_door
+    word = CASES[lang][0]
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    monkeypatch.setattr(door_routes, "_connect_running", lambda: True)
+    _setting(monkeypatch, swap.ASK)
+    got = swap.make_card(lang, word, line_id="7:1000", ledger=ledger, wake=False, by=swap.BY_JOURNEY,
+                         page_line="p7")
+    for waiting in swap.WAITING_ANSWER:     # both asks: either answer, or *A new card* alone (its note type)
+        swap._set(ledger, got["id"], state=swap.ASKED, answer=waiting)
+        (ask,) = door_routes.swaps_state(lang, None, journey_door.App())
+        assert (ask["state"], ask["why"], ask["line"]) == ("pending", door_routes.ASK_ANSWER, "p7")
+    # the setting answers it now: the next look takes it — Connect's own words again
+    _setting(monkeypatch, swap.SAME)
+    assert door_routes.swaps_state(lang, None, journey_door.App())[0]["why"] == door_routes.ASK_SOON
+    # answered on *Needs you*: on its way
+    _setting(monkeypatch, swap.ASK)
+    assert swap.answer(ledger, lang, [got["id"]], swap.NEW) == 1
+    assert door_routes.swaps_state(lang, None, journey_door.App())[0]["why"] == door_routes.ASK_SOON

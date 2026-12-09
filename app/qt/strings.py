@@ -1735,7 +1735,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "swap_ask_new": ("A new card", "A new card from the better sentence, beside it; the old one leaves your reviews"),
     "swap_ask_same": ("Same card, new sentence",
                       "The card keeps its reviews and due date; its sentence, audio and picture change"),
-    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3 (finished.py's ✕)
+    "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
     "open_logs": ("Open the logs folder",
@@ -1800,6 +1800,7 @@ NEEDS_ICONS = {
     "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
                                  "lines match what's said?"),
     "dismiss": ("✕", "Dismiss: take this off the list"),
+    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3: the same ✕
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"

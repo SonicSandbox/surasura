@@ -455,8 +455,6 @@ class NeedsCards(QWidget):
         if icon:                                # NEEDS-PLAY (Sonic, 12-08): ⟳ · ▶ · ✕, its words its name
             b.setAccessibleName(text)
         b.setProperty("action", name)
-        if name == "swap_ask_drop":
-            b.setAccessibleName(strings.NEEDS_ACTIONS["dismiss"][0])     # (its text the ✕ glyph: finished.py's)
         if line is not None:
             b.setProperty("line", line.key)     # round 8 row 45: a line's own answer (its arc on that line's button)
         b.clicked.connect(lambda _c=False, n=name, e=entry, ln=line: self.action.emit(n, e, ln))

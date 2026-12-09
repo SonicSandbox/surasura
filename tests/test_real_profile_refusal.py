@@ -78,13 +78,14 @@ def test_the_answer_is_kept_per_set_of_values_and_read_again_when_they_change(tm
 
 def test_every_root_under_the_real_bases_raises_before_it_is_named_and_works_once_they_are_moved(tmp_path, lane,
                                                                                                    monkeypatch):
-    # The backstop for any other script run from a lane copy (a screenshot run, a bench): no folder under the real
-    # bases is ever named, so nothing there is opened or made.
+    # The backstop for any other script run by hand from a lane copy (a screenshot run, a bench, a probe): no folder
+    # under the real bases is ever named, so nothing there is opened or made.
     home = tmp_path / "home"
     for name, value in _profile(home).items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("SURASURA_TEST_ROOT", raising=False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)            # as a run outside pytest
+    monkeypatch.delenv("GITBASH", raising=False)                        # and outside with-lock.sh
     for root in (path_utils.tools_root, path_utils.persistent_root, path_utils.legacy_local_root,
                  path_utils.legacy_persistent_root, path_utils.local_data_root, path_utils._local_data_root):
         with pytest.raises(RuntimeError, match="refused"):
@@ -93,6 +94,27 @@ def test_every_root_under_the_real_bases_raises_before_it_is_named_and_works_onc
         monkeypatch.setenv(name, str(tmp_path / "lane-env" / name))
     assert path_utils.tools_root().startswith(str(tmp_path / "lane-env"))
     assert path_utils.persistent_root().startswith(str(tmp_path / "lane-env"))
+    assert not home.exists()
+
+
+def test_inside_a_with_lock_ticket_the_roots_are_named_but_the_program_and_drills_still_stop(tmp_path, lane,
+                                                                                            monkeypatch, capsys):
+    # A with-lock.sh ticket keeps the real bases (GITBASH set for its command), and its scripts read the real roots on
+    # purpose, read only: the parsing scorecard's installed パターン databases (%APPDATA%\Houseki\Surasura), a
+    # variant's reach. The backstop lets them; the start checks of the program, surasura-cli and every drill (the
+    # 2026-12-08 drill ran under the anki lock) still stop.
+    home = tmp_path / "home"
+    for name, value in _profile(home).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GITBASH", r"C:\Program Files\Git\bin\bash.exe")
+    monkeypatch.delenv("SURASURA_TEST_ROOT", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    assert path_utils.persistent_root() == os.path.join(_profile(home)["APPDATA"], path_utils.VENDOR,
+                                                        path_utils.data_name())
+    assert path_utils.tools_root().startswith(_profile(home)["LOCALAPPDATA"])
+    with pytest.raises(SystemExit) as stop:
+        path_utils.refuse_real_profile()
+    assert stop.value.code == 4 and "refused" in capsys.readouterr().err
     assert not home.exists()
 
 

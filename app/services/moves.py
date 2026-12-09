@@ -2811,6 +2811,27 @@ class Numbers:
             rel = {f_of[i]: files[f_of[i]][0] for i in ids if i in f_of}
             return TitleAnswer(new, before, eng is not self._engine, self._plan_path(), key, self._data_dir, rel)
 
+    def held_new(self, titles):
+        """WL-5 (any thread): *Best to mine next*'s count, the rows' rule (`Engine.held_new`: as if at the top of
+        Current) — `titles`: each a list of item ids, a title's unwatched files in its order. -> (stamp, data_dir,
+        [[(item id, its plan path, the words not known yet first met in it)] per title, the files the plan holds]) —
+        `stamp` the engine, its plan and its marked words (another stamp: every count may differ) — or None while the rows show
+        no *N new*. Read under the lock: a walk of the titles' files (words_of's, once a title)."""
+        with self._lock:
+            shown = self._shown
+            if shown is None:
+                return None
+            eng = shown[0]
+            f_of, files, ids, pos = eng._f_of, eng.plan.files, eng._ids, eng._pos
+            out = []
+            for asked in titles:
+                fs = [f for f in (f_of.get(i) for i in asked) if f is not None and pos[f] is not None]
+                n = {}
+                for f in eng.held_new(fs).values():
+                    n[f] = n.get(f, 0) + 1
+                out.append([(ids[f], files[f][0], n.get(f, 0)) for f in fs])
+            return (id(eng), self._plan_key, eng._gone), self._data_dir, out     # (the plan's key: never an id reused)
+
     def changed(self, since):
         """The item ids whose figures changed after version `since` — None when unknown (too far back, or a whole new
         table): the reader then rebuilds every row."""

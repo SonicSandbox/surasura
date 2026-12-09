@@ -6563,6 +6563,7 @@ def settings_signature(settings, language):
         "subs_with_hato",               # Michi-NS: hato finds the waiting videos' subtitles (NS-2), never a run
         "subs_with_hato_zh",            # Zh-H: the same yes for the Chinese library, never a run
         "paused",                       # Mado-PZ: the circles paused at the bar (what runs by itself), never a run
+        "best_next_view",               # WL-5: *Best to mine next*'s switch (Whole show · Next 2 hours), the window's
         "open_video", "open_video_program", "open_book", "open_book_program",   # what ▶ opens a file with: never a run
         "finish_cards",                 # When you finish something: its cards' choice (D14), never a run
         "practice_keep_rounds",         # A6: the practice server keeps its rounds, never a run

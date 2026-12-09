@@ -107,13 +107,29 @@ def library_hours(lengths, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=D
     if not lengths:
         return None
     untimed = (lengths.get("untimed_spoken") or 0) + (lengths.get("missing") or 0)
+    return ((lengths.get("timed_seconds") or 0) / 3600.0 + untimed * (minutes_per_file or 0) / 60.0
+            + (lengths.get("chars") or 0) / _per_minute(chars_per_minute) / 60.0)
+
+
+def file_hours(length, minutes_per_file=MINUTES_PER_FILE, chars_per_minute=DEFAULT_CHARS_PER_MINUTE):
+    """One file's hours by `library_hours`' rule (WL-5: a title's hours, file by file): `length` is
+    `token_index.Store.lengths_by_path`'s (seconds, spoken, chars) — a timed file its own seconds, a read file its
+    characters at `chars_per_minute`, a spoken file with no times (and None: no length yet) at `minutes_per_file`."""
+    seconds, spoken, chars = length if length is not None else (None, 1, 0)
+    if seconds is not None:
+        return seconds / 3600.0
+    if spoken == 0:
+        return (chars or 0) / _per_minute(chars_per_minute) / 60.0
+    return (minutes_per_file or 0) / 60.0
+
+
+def _per_minute(chars_per_minute):
+    """The reading speed as a number: a hand-edited 0 or word reads as the default."""
     try:
         per_minute = float(chars_per_minute)
     except (TypeError, ValueError):
         per_minute = 0.0
-    per_minute = per_minute if per_minute > 0 else DEFAULT_CHARS_PER_MINUTE      # (a hand-edited 0 or word: the default)
-    return ((lengths.get("timed_seconds") or 0) / 3600.0 + untimed * (minutes_per_file or 0) / 60.0
-            + (lengths.get("chars") or 0) / per_minute / 60.0)
+    return per_minute if per_minute > 0 else DEFAULT_CHARS_PER_MINUTE
 
 
 def _ranked(unknown):

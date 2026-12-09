@@ -807,6 +807,11 @@ class GoalSheet(motion.Overlay):
         return True
 
     # --- G2: the list scrolls to what came up ----------------------------------------------------------------- #
+    def seek(self, item_id):
+        """The list scrolls to `item_id`'s row and washes it once a view shows it there (*Best to mine next*'s ↑, WL-5,
+        as this sheet's own moves)."""
+        self.seeking = (item_id, time.monotonic() + SHEET["seek-s"])
+
     def view_shown(self, view):
         """The shell showed a view: a piece moved up from here and now on Current's list is scrolled to and washed."""
         if self.seeking is None:

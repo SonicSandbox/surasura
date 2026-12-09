@@ -825,16 +825,19 @@ def default_db_path(language="ja", name=None):
 
 def library_size(language="ja"):
     """(words, files) in `language`'s library as the token store counts them now — the words a Generate counts, summed
-    in one query, read without writing anything — or None before there is a store. A library build records what it was
+    in one query, read without writing anything — or None before there is a store (a store of another schema too: read
+    as not built, as every reader of it reads it; SKEW-READERS). A library build records what it was
     built from (`build`: `library_tokens`, `library_files`), and Backfill compares the two to rebuild a set the library
     has outgrown (`backfill.growth`). The store holds the three tiers a Generate reads; Graduated is the build's own."""
-    from app.token_index import store_path_for
+    from app.token_index import SCHEMA_VERSION, store_path_for
     path = store_path_for(language)
     if not os.path.exists(path):
         return None
     try:
         con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
+            if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return None
             words, files = con.execute("SELECT COALESCE(SUM(total), 0), COUNT(*) FROM files").fetchone()
         finally:
             con.close()

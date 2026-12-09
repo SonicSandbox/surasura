@@ -125,7 +125,7 @@ def test_a_closed_window_hears_no_switch(main):
     w.close()
     QApplication.processEvents()
     _switch(main, "zh")
-    QTest.qWait(300)
+    QTest.qWait(300)        # a window, kept on purpose: a closed window must hear nothing of the switch
     assert reads == []
 
 
@@ -206,7 +206,7 @@ def test_a_settings_write_that_changes_no_door_repaints_none(main, monkeypatch):
     row = _doors(monkeypatch, main, [jiten])
     before = row.paints
     main.services.settings.set({"enable_no_door_w34": True})           # an enable_ key no door changes with
-    QTest.qWait(400)
+    QTest.qWait(400)        # a window, kept on purpose: a write no door changes with must repaint none
     main.show_tab("current")
     main.show_tab("settings")                                          # the page shown again: nothing changed
     assert row.paints == before

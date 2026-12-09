@@ -73,7 +73,10 @@ LANG_BY_CODE = {'ja': 'Japanese', 'zh': 'Chinese', 'en': 'English'}
 # sign-in and ticked its box, instead of failing later as "no captions". The bilibili.tv pattern is
 # yt-dlp's own, so both agree on what counts.
 BILIBILI_TV_RE = re.compile(r'^https?://(?:www\.)?bili(?:bili\.tv|intl\.com)/', re.I)
-BILIBILI_COM_RE = re.compile(r'^https?://(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv)/', re.I)
+# (s3) The host itself, however the link is written — no scheme (a pasted `www.…`), a sign-in part, a port, the query
+# or fragment straight after it — so bilibili.com's gate can never be passed by a spelling; a lookalike host isn't it.
+BILIBILI_COM_RE = re.compile(r'^(?:https?://)?(?:[^/?#@\s]*@)?(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv)(?::\d+)?(?:[/?#]|$)',
+                             re.I)
 
 
 def site_of(url):
@@ -156,11 +159,13 @@ def _login_trouble(message):
 
 
 def _quiet(text, cookies):
-    """yt-dlp's words with the cookies file's place taken out (written either way round)."""
+    """yt-dlp's words with the cookies file's place taken out (written either way round, or as Python's error text
+    writes it: its repr, every backslash doubled)."""
     text = str(text or '')
     value = str(cookies or '').strip()
     if value and value.lower() not in BROWSERS:
-        for form in {value, value.replace('\\', '/'), value.replace('/', '\\')}:
+        back = value.replace('/', '\\')
+        for form in sorted({back.replace('\\', '\\\\'), value, value.replace('\\', '/'), back}, key=len, reverse=True):
             text = text.replace(form, 'your cookies.txt file')
     return text
 
@@ -185,6 +190,8 @@ _PLAIN = (
 
 
 RATE_LIMITED = "YouTube is turning requests away for now (too many, or its bot check): try again later"
+BILIBILI_RATE_LIMITED = ("bilibili.com is turning requests away for now (too many, or its risk control): try again "
+                         "later")                       # (s3, PROVISIONAL) its refusal with no hold kept (unwritable)
 
 
 def plain_reason(message, youtube=True, site=None):
@@ -195,7 +202,9 @@ def plain_reason(message, youtube=True, site=None):
     held_site = site or (youtube_hold.YOUTUBE if youtube else None)
     if _looks_rate_limited(text) or (held_site and youtube_hold.refused(text, held_site)):
         until = youtube_hold.held(site=held_site) if held_site else None    # (Yt-B) the hold, with its end
-        return youtube_hold.words(until, site=held_site) if until else RATE_LIMITED
+        if until:
+            return youtube_hold.words(until, site=held_site)
+        return BILIBILI_RATE_LIMITED if held_site == youtube_hold.BILIBILI else RATE_LIMITED
     for needles, plain in _PLAIN:
         if any(n in text for n in needles):
             return plain
@@ -520,7 +529,7 @@ class Held(Exception):
 
 
 _YOUTUBE_ARG = re.compile(r'(?:^|[/.])(?:youtube(?:-nocookie)?\.com|youtu\.be)(?::\d+)?/|^ytsearch\d*:', re.I)
-_BILIBILI_COM_ARG = re.compile(r'(?:^|[/.])(?:bilibili\.com|b23\.tv)(?::\d+)?/', re.I)
+_BILIBILI_COM_ARG = re.compile(r'(?:^|[/.@])(?:bilibili\.com|b23\.tv)(?::\d+)?(?:[/?#]|$)', re.I)   # (as site_of)
 
 
 _PATH_FLAGS = ('-o', '--output', '--download-archive', '--cookies', '--config-locations',   # (their values: paths
@@ -893,7 +902,7 @@ def fetch_video(url, here, language, login, ffmpeg, on_progress=None, should_sto
         raise Unfetched(TOO_LONG) from None
     said = _quiet(getattr(res, 'stderr', ''), login)
     info = {}
-    for name in os.listdir(here):
+    for name in os.listdir(here) if os.path.isdir(here) else ():     # (gone with a drop meanwhile: nothing came)
         if name.endswith('.info.json'):
             try:
                 with open(os.path.join(here, name), encoding='utf-8') as f:

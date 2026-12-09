@@ -114,6 +114,33 @@ def test_a_bilibili_com_link_is_one_the_downloader_takes(url):
     assert core.is_supported(url)
 
 
+@pytest.mark.parametrize("url", ["www.bilibili.com/video/BV1GJ411x7h7", "b23.tv/AbCd123",
+                                 "https://www.bilibili.com:443/video/BV1GJ411x7h7", "https://bilibili.com?p=1",
+                                 "https://www.bilibili.com#top", "https://guest@www.bilibili.com/video/BV1GJ411x7h7",
+                                 "HTTPS://WWW.BILIBILI.COM/video/BV1GJ411x7h7"])
+def test_every_spelling_of_a_bilibili_com_link_meets_its_gate_and_its_own_turn(url, tmp_path, ytdlp):
+    # why (s3 review): a link the host match missed was read as YouTube's — past bilibili's tick and sign-in, and off
+    # its own pace and hold
+    assert core.site_of(url) == "bilibili.com"
+    assert core._held_site(["-J", url]) == youtube_hold.BILIBILI
+    ytdlp["answer"] = lambda args: pytest.fail("yt-dlp asked for a bilibili.com link without the tick")
+    log = []
+    assert core.extract([url], _processed(tmp_path), lang="Chinese", log=log.append, bilibili=None)["errors"] == 1
+
+
+@pytest.mark.parametrize("url", ["https://bilibili.com.evil.example/video/BV1GJ411x7h7", "https://notbilibili.com/x",
+                                 "https://evil.example/?next=bilibili.com/video", "https://www.youtube.com/@bilibili"])
+def test_a_lookalike_host_is_not_bilibili_com(url):
+    assert core.site_of(url) != "bilibili.com" and core._held_site(["-J", url]) != youtube_hold.BILIBILI
+
+
+def test_a_bilibili_com_refusal_with_no_hold_kept_is_said_as_bilibilis_never_youtubes(ytdlp):
+    # why (s3 review): a 412 / 429 whose hold couldn't be written said "YouTube is turning requests away"
+    said = core.plain_reason("ERROR: [BiliBili] BV1GJ411x7h7: HTTP Error 429: Too Many Requests", False,
+                             youtube_hold.BILIBILI)
+    assert said == core.BILIBILI_RATE_LIMITED and "YouTube" not in said
+
+
 @pytest.mark.parametrize("text, link", [
     (SHARE, "https://b23.tv/AbCd123"),
     ("【台北夜市】 https://www.bilibili.com/video/BV1GJ411x7h7?share_source=copy_web",
@@ -216,6 +243,15 @@ def test_a_cookies_file_is_handed_to_yt_dlp_and_its_place_never_reaches_the_log(
     assert ytdlp["calls"][0][ytdlp["calls"][0].index("--cookies") + 1] == cookies
     assert log and not any(cookies in line or "私の書類" in line for line in log), log
     assert any("cookies.txt" in line for line in log), log
+
+
+@pytest.mark.parametrize("form", [repr, lambda p: p.replace("\\", "/"), lambda p: p.replace("/", "\\")])
+def test_the_cookies_files_place_is_taken_out_however_yt_dlp_writes_it(tmp_path, form):
+    # why (s3 review): Python's own error text writes a Windows path as its repr — every backslash doubled
+    # ("No such file or directory: 'C:\\\\Users\\\\…'"); the plain replace missed it, and the line reaches the log
+    cookies = str(tmp_path / "私の書類" / "bilibili_cookies.txt")
+    said = core._quiet(f"ERROR: [Errno 2] No such file or directory: {form(cookies)}", cookies)
+    assert "私の書類" not in said and "your cookies.txt file" in said
 
 
 def test_the_ai_track_is_taken_as_automatic_when_the_uploader_added_none(tmp_path, ytdlp):

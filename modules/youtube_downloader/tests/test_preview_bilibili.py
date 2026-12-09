@@ -86,6 +86,10 @@ class Pipe:
     (f"{VIDEO}/?spm_id_from=333.1007.tianma.1-1-1.click", f"bilibili-{BV}"),
     (f"{VIDEO}?p=2", f"bilibili-{BV}_p2"),
     (f"https://m.bilibili.com/video/{BV}?share_source=copy&p=3", f"bilibili-{BV}_p3"),
+    (f"{VIDEO}?vd_source=ab&p=12", f"bilibili-{BV}_p12"),
+    (f"{VIDEO}?spm_id_from=1&up=3", f"bilibili-{BV}"),   # (s3 review) `up=` is not the part
+    (f"{VIDEO}#p=2", f"bilibili-{BV}"),                   # (s3 review) the fragment never reaches yt-dlp
+    (f"https://www.bilibili.com/video/bv{BV[2:]}", f"bilibili-{BV}"),     # (s3 review) "BV" as yt-dlp writes it
     ("https://b23.tv/AbCd123", None),                    # a short link names no id until it is read
     ("https://www.bilibili.tv/en/video/2041863208", "bilibili-2041863208"),     # bilibili.tv's, as before
     ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "dQw4w9WgXcQ"),
@@ -192,6 +196,31 @@ def test_a_multi_part_videos_first_part_already_in_the_library_is_never_fetched(
     with patch.object(pv, "get_data_path", return_value=data_dir):
         out = pipe.run(f"{VIDEO}?spm_id_from=333.788", ask=lambda n: False)
     assert out.error == pv.ALREADY_IN_LIBRARY and [s[0] for s in pipe.steps] == ["probe"]
+
+
+def test_just_this_video_never_lands_the_part_in_the_fragment():
+    # (s3 review) `…#top` + `?p=1` put the part where yt-dlp never reads it
+    _cache("zh", "zh")
+    pipe = Pipe("zh", info={"_type": "playlist", "id": BV, "entries": [{"id": f"{BV}_p1"}, {"id": f"{BV}_p2"}]})
+    out = pipe.run(f"{VIDEO}?spm_id_from=333.788#top", ask=lambda n: False)
+    assert out.html and pipe.steps[1][:2] == ("extract", (f"{VIDEO}?spm_id_from=333.788&p=1",))
+
+
+def test_a_link_naming_its_part_is_that_part_even_if_read_as_a_list():
+    # (s3 review) `?p=2` + `&p=1` named two parts and looked for `_p2_p1` in the library
+    _cache("zh", "zh")
+    pipe = Pipe("zh", info={"_type": "playlist", "id": BV, "entries": [{"id": f"{BV}_p1"}, {"id": f"{BV}_p2"}]})
+    out = pipe.run(f"{VIDEO}?p=2", ask=lambda n: False)
+    assert out.html and pipe.steps[1][:2] == ("extract", (f"{VIDEO}?p=2",))
+
+
+def test_a_bilibili_tv_list_read_as_just_this_video_never_becomes_a_youtube_address():
+    # (s3 review) the YouTube watch address was built for any site's video id
+    _cache("zh", "zh")
+    tv = "https://www.bilibili.tv/en/video/2041863208"
+    pipe = Pipe("zh", info={"_type": "playlist", "entries": [{}, {}]})
+    out = pipe.run(tv, ask=lambda n: False)
+    assert out.html and pipe.steps[1][:2] == ("extract", (tv,))
 
 
 def test_a_multi_part_videos_whole_list_fetches_the_link():

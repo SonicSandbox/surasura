@@ -61,15 +61,16 @@ VIDEO_SOURCE = "\x00video"
 def extract_video_id(url):
     """The id a transcript of this link is filed under, else None: the 11-char YouTube video id, or
     "bilibili-<id>" for a bilibili.tv episode or a bilibili.com video (its part `_p<N>`, BILIBILI) — the token the
-    downloader writes into its filenames, so the "already in your library" check works for each. Checked first: a bilibili.tv query
-    string could happen to contain "v="."""
+    downloader writes into its filenames, so the "already in your library" check works for each. Checked first: a
+    bilibili.tv query string could happen to contain "v=". A bilibili.com part is read from the query only (never the
+    fragment, which yt-dlp never sees), its "BV" as yt-dlp writes it."""
     m = BILIBILI_TV_ID_RE.search(url or "")
     if m:
         return "bilibili-" + (m.group(1) or m.group(2))
     m = BILIBILI_COM_ID_RE.search(url or "")
     if m:
-        part = _PART_RE.search(url[m.end():])
-        return f"bilibili-{m.group(1)}" + (f"_p{int(part.group(1))}" if part else "")
+        part = _PART_RE.search(url[m.end():].split("#", 1)[0])
+        return f"bilibili-BV{m.group(1)[2:]}" + (f"_p{int(part.group(1))}" if part else "")
     m = YOUTUBE_ID_RE.search(url or "")
     return m.group(1) if m else None
 
@@ -815,9 +816,11 @@ def run_preview(url, lang, add_front, ask_playlist, status, should_stop=None, pr
                 if whole:
                     single = False
                 elif signed:                                   # (BILIBILI) a multi-part video: its first part
-                    target_url = url + ('&' if '?' in url else '?') + 'p=1'
-                    vid += '_p1'
-                else:
+                    if '_p' not in vid:                        # (a link naming its part is that part already)
+                        page = url.split('#', 1)[0]
+                        target_url = page + ('&' if '?' in page else '?') + 'p=1'
+                        vid += '_p1'
+                elif core.site_of(url) == 'youtube':
                     target_url = f"https://www.youtube.com/watch?v={vid}"
             else:
                 single = False                                 # a pure playlist

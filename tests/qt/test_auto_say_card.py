@@ -158,6 +158,24 @@ def test_automatic_switched_off_takes_the_card_away(world, language, monkeypatch
     assert card_of(ny) is None
 
 
+@pytest.mark.parametrize("language,cap", [("ja", 120), ("zh", 45)])
+def test_a_per_language_keep_up_to_read_through_the_window_is_said_as_its_own_number(world, language, cap,
+                                                                                      monkeypatch):
+    # FROZEN-READS: the page reads the window's settings service, whose copy is frozen; a *Keep up to* set per language
+    # ({"ja": 120, "zh": 45}, as Settings writes it) said "Keep up to 300" — the frozen copy failed the reader's dict
+    # test and fell back to the default. The other tests hand the page a plain dict, which is how this hid.
+    win, ny, _said, _at, _box, _dirs = opened(world, language, monkeypatch, move=False)
+    service_ = win.services.settings
+    service_.set({"logic.selection.auto": True, "connect_enabled": True, "connect_backlog_cap": {"ja": 120, "zh": 45}})
+    assert service_.flush(10)
+    ny.read_settings = service_.get                               # the page's own reader, as the window wires it
+    data_dir, user_files_dir = _dirs
+    assert ls.record_auto_band(language, data_dir, user_files_dir, "rare", 4431, was=("common", 812))
+    gather(ny)
+    e = card_of(ny)
+    assert e is not None and e.say == f"More words per episode; your cards waiting stay at your limit (Keep up to {cap})."
+
+
 def test_with_connect_off_the_card_never_speaks_of_cards(world, monkeypatch):
     win, ny, _said, _at, _box, _dirs = opened(world, "zh", monkeypatch,
                                               settings={"logic": {"selection": {"auto": True}}})

@@ -1105,6 +1105,14 @@ GUARDS = {
 
 GUARDS_BUDGET_S = 120
 
+# The core suite's guards in two processes side by side (TOOLS-1205, 2026-12-05: 73.0 s in one, 46.4 s in two): the
+# window guards share one read and parse of app/qt (tests/flake_lints' `_text` / `_parse` cache) and stay together;
+# these files read none of it and run in the second. A new guard joins the first unless it is listed here.
+GUARDS_APART = ("tests/test_packaging_config.py", "tests/test_run_tests_runner.py", "tests/connect/test_no_auto_pins.py",
+                "tests/test_anki_deck_options.py", "tests/test_profile_parts.py", "tests/test_list_reader.py",
+                "tests/test_anki_address.py", "tests/test_scrub.py", "tests/test_cli_imports.py")
+GUARDS_APART_LABEL = "tests (apart)"
+
 
 def _public_files(project_root):
     """The files the public repo tracks (what GitHub's runner checks out), as paths from the top, or None."""
@@ -1152,6 +1160,17 @@ def _run_groups(project_root, groups, env, label):
     return failed, outputs
 
 
+def _guard_groups(nodes):
+    """The guard nodes by process, in order: the core suite's (GUARDS_APART's files in a process of their own beside
+    it), then each module suite's."""
+    groups = _by_suite(nodes)
+    core = groups.pop("tests", [])
+    apart = set(GUARDS_APART)
+    split = {"tests": [n for n in core if n.split("::", 1)[0] not in apart],
+             GUARDS_APART_LABEL: [n for n in core if n.split("::", 1)[0] in apart]}
+    return {**{suite: part for suite, part in split.items() if part}, **groups}
+
+
 def run_guards(project_root, listing=False):
     """`--guards`: every whole-repo guard test (GUARDS), under the read audit. 0 when all passed."""
     nodes = [n for n in GUARDS if os.path.isfile(os.path.join(project_root, n.split("::", 1)[0]))]
@@ -1163,7 +1182,7 @@ def run_guards(project_root, listing=False):
             print(f"  {n}")
         return 0
     started = time.perf_counter()
-    failed, outputs = _run_groups(project_root, _by_suite(nodes), _audit_env(), "guards")
+    failed, outputs = _run_groups(project_root, _guard_groups(nodes), _audit_env(), "guards")
     wall = time.perf_counter() - started
     for suite in failed:
         print("\n" + "=" * 60 + f"\n   FAILED: guards in {suite}\n" + "=" * 60 + "\n" + outputs[suite])

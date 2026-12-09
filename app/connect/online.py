@@ -45,8 +45,16 @@ bilibili.tv (`SITES`) is told plainly, never fetched: Anki Miner's `fetch` takes
 `_fetch_episode`), and bilibili.tv's picture and sound come apart, which only an ffmpeg joins — Surasura ships none
 (PROVISIONAL, asked of the lead). ▶ keeps opening the page online (`play.online_link`).
 
-Standard library only; no Qt. The network call itself is Anki Miner's (CLAUDE.md §1, Module-driven: the network map's
-item).
+**bilibili.com** (BILIBILI s2, Plan B — the lead 2026-12-08; `BILIBILI_COM`, the site `of` names from the title's link):
+Anki Miner's `fetch` takes YouTube links only, so `fetch_bilibili` has the YouTube downloader's own yt-dlp fetch the one
+video, signed in as the learner chose (`bilibili_cookies`), at most 720 high, its picture and sound joined by **Anki
+Miner's own bundled ffmpeg** (`clips._binaries`: an Anki Miner with none — a source checkout — says it can't be made
+yet, `BILIBILI_NO_FFMPEG`), with the subtitle the library's transcript came from, into the same `place(job_id)`, gone by
+the same `drop` / `sweep`. Its yes is bilibili's own tick and a sign-in, never YouTube's tick; paced and held as
+bilibili.com's (`youtube_hold`, `site=BILIBILI`). Anki Miner's API stays the later route if its `fetch` opens to it.
+
+Standard library only; no Qt. The network call itself is Anki Miner's, or for bilibili.com the downloader's yt-dlp's
+(CLAUDE.md §1, Module-driven: the network map's items).
 """
 import html
 import json
@@ -97,6 +105,21 @@ STALE = "yt-dlp needs updating to download this video: open YouTube… and choos
 NO_FFMPEG = "Anki Miner can't find ffmpeg, which it needs to download videos."
 BILIBILI = "bilibili.tv videos can't be downloaded to make cards yet: ▶ opens its page."
 FAILED = "Its video couldn't be downloaded ({why})."
+# (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
+BILIBILI_COM = "bilibili.com"
+SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
+BILIBILI_NOT_TICKED = ("Its video is downloaded to make its cards once you tick “I understand the risks to my bilibili "
+                       "account” in YouTube… (⋯ › bilibili.com sign-in).")
+BILIBILI_NO_LOGIN = ("bilibili.com gives its videos' subtitles only to signed-in users: choose how Surasura signs in, in "
+                     "YouTube… (⋯ › bilibili.com sign-in).")
+BILIBILI_NO_FFMPEG = ("bilibili.com videos can't be downloaded to make cards with this Anki Miner yet (it has no ffmpeg "
+                      "of its own to join their picture and sound): ▶ opens its page.")
+BILIBILI_OFFLINE = "bilibili.com couldn't be reached (is this computer online?): Connect tries again at its next start."
+BILIBILI_GONE = "This video isn't on bilibili.com any more (removed, private, or unavailable here)."
+BILIBILI_NO_SUBTITLE = "This video has no subtitles in its language on bilibili.com, so its cards can't be timed."
+BILIBILI_NOT_SIGNED_IN = ("bilibili.com: not signed in, so it gave no subtitles — sign in to bilibili.com in your browser "
+                          "again (or export a new cookies.txt): Connect tries again at its next start.")
+TOO_LONG = "it took over 2 hours"
 # Michi-YT2: Anki Miner's `youtube_subtitle_source` — YouTube's captions (a person's first), or its own speech model
 # on the video's audio (`subtitle_source`)
 CAPTIONS, TRANSCRIBE = "captions", "transcribe"
@@ -174,8 +197,19 @@ def of(language, item, pairing=None):
     rel = str(item.get("rel_path") or "").replace("\\", "/")
     url, _why = play.online_link(language, rel, pairing)
     folder, name = os.path.basename(os.path.dirname(rel)), os.path.splitext(os.path.basename(rel))[0]
-    return {"site": item["source_type"], "url": url, "names": [folder or name, name],
-            "captions": _caption_kind(language, rel)}
+    site = item["source_type"]
+    if site == "bilibili" and url and _site_of(url) == BILIBILI_COM:    # (BILIBILI s2: one source type, two sites)
+        site = BILIBILI_COM
+    return {"site": site, "url": url, "names": [folder or name, name], "captions": _caption_kind(language, rel)}
+
+
+def _site_of(url):
+    """The downloader's name for a link's site (`downloader.site_of`), or None when the module is absent."""
+    try:
+        from modules.youtube_downloader import downloader
+    except Exception:
+        return None
+    return downloader.site_of(url)
 
 
 HEAD = 4096                             # bytes of a transcript read for its header (six short lines)
@@ -442,6 +476,57 @@ def _made(rid, run, language="ja"):
     if subtitle.lower().endswith(".vtt"):
         subtitle = as_srt(subtitle, language)
     return video, subtitle
+
+
+ENDS_EVERY = 10                         # (BILIBILI s2) yt-dlp's polls (0.2 s each) between two looks for an update
+
+
+def fetch_bilibili(language, job_id, url, login, ffmpeg, on_progress=None, should_end=None):
+    """(BILIBILI s2, Plan B) One bilibili.com video and its subtitle for job `job_id`, by the YouTube downloader's own
+    yt-dlp signed in with `login` (`bilibili_cookies`), joined by the ffmpeg in folder `ffmpeg` (Anki Miner's bundled
+    one) -> (video, subtitle): both inside `place(job_id)`. Raises Trouble (plain words; the language's `standing`, else
+    the video's own), `stopping.Stopped` (the job's *Stop*, or `should_end()` true — asked every ENDS_EVERY polls —:
+    the child ended within a poll, its folder left for the caller's `drop`)."""
+    until = youtube_hold.held(site=youtube_hold.BILIBILI)
+    if until:                               # bilibili.com's own hold (its 412): nothing asked
+        raise Trouble(youtube_hold.words(until, site=youtube_hold.BILIBILI), standing=True)
+    if not room():
+        raise Trouble(NO_ROOM, standing=True)
+    try:
+        from modules.youtube_downloader import downloader, ytdlp_manager
+    except Exception:
+        raise Trouble(NO_YTDLP, standing=True) from None
+    if ytdlp_folder() is None:
+        raise Trouble(NO_YTDLP, standing=True)
+    polls = [0]
+
+    def given_up():
+        if stopping.pressed():
+            return True
+        polls[0] += 1
+        return should_end is not None and polls[0] % ENDS_EVERY == 0 and bool(should_end())
+    try:
+        video, subtitle = downloader.fetch_video(url, place(job_id), language, login, ffmpeg,
+                                                 on_progress=on_progress, should_stop=given_up)
+    except ytdlp_manager.Stopped:
+        raise stopping.Stopped() from None
+    except downloader.Unfetched as u:
+        raise Trouble(*_unfetched(downloader, u)) from None
+    if subtitle.lower().endswith(".vtt"):
+        subtitle = as_srt(subtitle, language)
+    return video, subtitle
+
+
+def _unfetched(downloader, u):
+    """The downloader's `Unfetched` -> (plain words, standing)."""
+    standing = {downloader.HELD: True, downloader.LOGIN: True, downloader.NOT_SIGNED_IN: True,
+                downloader.OFFLINE: True}.get(u.kind, False)
+    say = {downloader.LOGIN: f"bilibili.com: {u.say}", downloader.NOT_SIGNED_IN: BILIBILI_NOT_SIGNED_IN,
+           downloader.NO_SUBTITLE: BILIBILI_NO_SUBTITLE, downloader.OFFLINE: BILIBILI_OFFLINE,
+           downloader.GONE: BILIBILI_GONE, downloader.TOO_LONG: FAILED.format(why=TOO_LONG)}.get(u.kind)
+    if u.kind == downloader.HELD:
+        say = u.say
+    return say or FAILED.format(why=(u.say or "no reason given").strip()[:200]), standing
 
 
 def _inside(path, here):

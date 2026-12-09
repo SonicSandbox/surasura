@@ -524,7 +524,7 @@ _BILIBILI_COM_ARG = re.compile(r'(?:^|[/.])(?:bilibili\.com|b23\.tv)(?::\d+)?/',
 
 
 _PATH_FLAGS = ('-o', '--output', '--download-archive', '--cookies', '--config-locations',   # (their values: paths
-               '--cookies-from-browser')                                                     # ... or a browser)
+               '--ffmpeg-location', '--cookies-from-browser')                               # ... or a browser)
 
 
 def _reaches(args, pattern):
@@ -793,6 +793,133 @@ def _subtitle_file(tmp, vid, code):
             return path
     cand = glob.glob(os.path.join(tmp, f"{vid}.*.vtt")) + glob.glob(os.path.join(tmp, f"{vid}.*.srt"))
     return cand[0] if cand else None
+
+
+# --- (BILIBILI s2, Plan B: the lead 2026-12-08) one bilibili.com video for Connect's cards --------------------------- #
+# Anki Miner's API `fetch` takes YouTube links only, so a bilibili.com title's video is fetched here, signed in as this
+# module's other bilibili.com calls are, paced and held by the same turn (`_run_ytdlp`): bilibili serves picture and
+# sound apart, joined by the ffmpeg the caller names (Anki Miner's own bundled one; Surasura ships none), at most
+# VIDEO_HEIGHT high (Anki Miner's own cap), with the subtitle `resolve_caption` picks — the one the library's transcript
+# was read from — never the comments. Only into the folder the caller names (Connect's job folder).
+VIDEO_HEIGHT = 720
+VIDEO_FORMAT = f'bv*[height<={VIDEO_HEIGHT}]+ba/b[height<={VIDEO_HEIGHT}]'
+FETCH_S = 2 * 60 * 60                   # one video, read and downloaded (as Connect's YouTube fetch)
+_NOT_MEDIA = ('.json', '.srt', '.vtt', '.ass', '.xml', '.part', '.ytdl', '.tmp', '.temp')
+# Unfetched's kinds: the caller's words for each
+HELD, LOGIN, NOT_SIGNED_IN, NO_SUBTITLE, OFFLINE, GONE, TOO_LONG, FAILED = (
+    'held', 'login', 'not-signed-in', 'no-subtitle', 'offline', 'gone', 'too-long', 'failed')
+
+
+class Unfetched(Exception):
+    """`fetch_video` brought no video: `kind` (one of HELD … FAILED) and `say` — the hold's or the sign-in's own plain
+    words, else yt-dlp's (the cookies file's place taken out), or ''."""
+
+    def __init__(self, kind, say=''):
+        super().__init__(say or kind)
+        self.kind, self.say = kind, say
+
+
+def _expected_bytes(info):
+    """The bytes a video's chosen streams come to (yt-dlp's sizes, exact or estimated) -> int, 0 when it names none."""
+    parts = info.get('requested_formats') or [info]
+    return sum(int(p.get('filesize') or p.get('filesize_approx') or 0) for p in parts if isinstance(p, dict))
+
+
+def _fetch_tick(here, on_progress):
+    """The download's percent from the files growing in `here` (the info JSON, written first, says how many bytes to
+    expect), told as it changes; None when no one asks. A few names a look, the info JSON read once."""
+    if on_progress is None:
+        return None
+    state = {'total': None, 'said': None}
+
+    def tick():
+        try:
+            names = os.listdir(here)
+        except OSError:
+            return
+        if state['total'] is None:
+            name = next((n for n in names if n.endswith('.info.json')), None)
+            if name is None:
+                return
+            try:
+                with open(os.path.join(here, name), encoding='utf-8') as f:
+                    state['total'] = _expected_bytes(json.load(f))
+            except (OSError, ValueError):
+                return                                      # (still being written: the next look)
+        if not state['total']:
+            return
+        got = 0
+        for n in names:
+            low = n.lower()
+            if low.endswith(('.part', '.ytdl')) or not low.endswith(_NOT_MEDIA):
+                try:
+                    got += os.path.getsize(os.path.join(here, n))
+                except OSError:
+                    pass
+        percent = max(0, min(99, int(100 * got / state['total'])))
+        if percent != state['said']:
+            state['said'] = percent
+            on_progress(percent)
+    return tick
+
+
+def _video_in(here, vid):
+    """The joined video yt-dlp wrote for `vid` (`<id>.<ext>`), or None — never one stream of a join that failed
+    (`<id>.f<format>.<ext>`), a part, or a subtitle."""
+    for name in sorted(os.listdir(here)) if vid and os.path.isdir(here) else ():
+        stem, ext = os.path.splitext(name)
+        if stem == vid and ext and not name.lower().endswith(_NOT_MEDIA):
+            return os.path.join(here, name)
+    return None
+
+
+def fetch_video(url, here, language, login, ffmpeg, on_progress=None, should_stop=None, timeout=FETCH_S):
+    """(BILIBILI s2) One bilibili.com video and its subtitle into `here`, signed in with `login` (`bilibili_cookies`),
+    joined by the ffmpeg at `ffmpeg` -> (video, subtitle), both inside `here`. `language`: the app's code ('zh', 'ja').
+    `on_progress(percent)` as it downloads. Raises Unfetched (its kind), or ytdlp_manager.Stopped (`should_stop()`
+    true: the child ended within a poll). The cookies file's place is never in what it raises."""
+    spec = LANGS[LANG_BY_CODE.get(language, DEFAULT_LANG)]
+    os.makedirs(here, exist_ok=True)
+    args = (['--no-playlist', '-f', VIDEO_FORMAT, '--merge-output-format', 'mkv', '--ffmpeg-location', ffmpeg,
+             '--write-info-json', '--no-write-playlist-metafiles', '--quiet',
+             '-o', os.path.join(here.replace('%', '%%'), '%(id)s.%(ext)s')]
+            + _subtitle_args('bilibili.com', spec) + SLEEP_REQUESTS + login_args(login) + [url])
+    try:
+        with stopping(should_stop):
+            res = _run_ytdlp(args, timeout=timeout, tick=_fetch_tick(here, on_progress))
+    except Held as e:
+        raise Unfetched(HELD, str(e)) from None
+    except subprocess.TimeoutExpired:
+        raise Unfetched(TOO_LONG) from None
+    said = _quiet(getattr(res, 'stderr', ''), login)
+    info = {}
+    for name in os.listdir(here):
+        if name.endswith('.info.json'):
+            try:
+                with open(os.path.join(here, name), encoding='utf-8') as f:
+                    info = json.load(f)
+            except (OSError, ValueError):
+                pass
+            break
+    video = _video_in(here, info.get('id') if isinstance(info, dict) else None)
+    if video is None:
+        errors = _errors(said)
+        message = errors[0][1] if errors else ''
+        until = youtube_hold.held(site=youtube_hold.BILIBILI)
+        if until and youtube_hold.refused(said, youtube_hold.BILIBILI):
+            raise Unfetched(HELD, youtube_hold.words(until, site=youtube_hold.BILIBILI))
+        trouble = _login_trouble(message)
+        if trouble:
+            raise Unfetched(LOGIN, trouble)
+        for kind, (needles, _plain) in ((OFFLINE, _PLAIN[0]), (GONE, _PLAIN[1])):
+            if any(n in message for n in needles):
+                raise Unfetched(kind, message)
+        raise Unfetched(FAILED, message[:200])
+    code, _kind = resolve_caption(info, spec)
+    subtitle = _subtitle_file(here, info.get('id'), code) if code else None
+    if subtitle is None:
+        raise Unfetched(NOT_SIGNED_IN if _NOT_SIGNED_IN.search(said) else NO_SUBTITLE)
+    return video, subtitle
 
 
 def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, summary, should_stop=None,

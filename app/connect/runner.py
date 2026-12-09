@@ -3945,17 +3945,19 @@ class Steps:
             if srt is None:
                 raise Needs(online.KIND, BROWSER_NO_CUES, once=True)
             return srt, srt                 # (the pick reads a file as its video: the subtitle stands in, never cut)
-        if self._settings(lang).get("youtube_risk_acknowledged") is not True:
-            raise Needs(online.KIND, online.NOT_TICKED, standing=True)
 
         def own(say):
             title = self.title(lang, job)
             return Needs(online.KIND, f"{title}: {say}" if title else say, once=True)
+        if web.get("site") == online.BILIBILI_COM:      # (BILIBILI s2) its own tick and sign-in, never YouTube's
+            return self._download_bilibili(lang, job, web, on_progress, own)
+        if web.get("site") != "youtube":    # bilibili.tv: never fetched, whatever YouTube's tick
+            raise own(online.BILIBILI)
+        if self._settings(lang).get("youtube_risk_acknowledged") is not True:
+            raise Needs(online.KIND, online.NOT_TICKED, standing=True)
         held = getattr(self, "_online_trouble", {}).get(lang)
         if held:                            # review S4: offline / a bot check this run: no other fetch tried
             raise Needs(online.KIND, held, standing=True)
-        if web.get("site") != "youtube":
-            raise own(online.BILIBILI)
         if not web.get("url"):
             raise own(online.NO_LINK)
         miner = anki_miner.find(self.loaded)
@@ -4006,6 +4008,54 @@ class Steps:
             raise _miner_wait_or_needs(e, self.url) from None
         self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
         self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): source})
+        return got
+
+    def _download_bilibili(self, lang, job, web, on_progress, own):
+        """BILIBILI s2 (Plan B, the lead 2026-12-08): a bilibili.com title's video and its subtitle, by the YouTube
+        downloader's own yt-dlp signed in as the learner chose (`online.fetch_bilibili`; Anki Miner's `fetch` takes
+        YouTube links only), joined by Anki Miner's own bundled ffmpeg (`clips._binaries`) -> (video, subtitle), kept for
+        the job as YouTube's; None when Anki Miner isn't installed. bilibili's own tick and a sign-in are its yes, never
+        YouTube's tick; its standing trouble stops its other fetches this run, never YouTube's (and YouTube's never it)."""
+        from app.connect import anki_miner, clips, online
+        settings = self._settings(lang)
+        if settings.get("bilibili_risk_acknowledged") is not True:
+            raise Needs(online.KIND, online.BILIBILI_NOT_TICKED, standing=True)
+        login = str(settings.get("bilibili_cookies") or "").strip()
+        if not login:
+            raise Needs(online.KIND, online.BILIBILI_NO_LOGIN, standing=True)
+        key = (lang, online.BILIBILI_COM)
+        held = getattr(self, "_online_trouble", {}).get(key)
+        if held:
+            raise Needs(online.KIND, held, standing=True)
+        if not web.get("url"):
+            raise own(online.NO_LINK)
+        miner = anki_miner.find(self.loaded)
+        if miner is None:
+            return None
+        found = clips._binaries(miner)
+        if found is None:
+            raise own(online.BILIBILI_NO_FFMPEG)
+        staged = []
+
+        def should_end():
+            if self.update_staged():
+                staged.append(True)
+                return True
+            return False
+        try:
+            got = online.fetch_bilibili(lang, job["id"], web["url"], login, os.path.dirname(found[0]),
+                                        on_progress=on_progress, should_end=should_end)
+        except stopping.Stopped:
+            if staged:
+                raise Wait(STOPPED_FOR_UPDATE, look=False) from None
+            raise
+        except online.Trouble as t:
+            if t.standing:                  # (a sign-in, offline, its hold, no room: every other video meets it)
+                self._online_trouble = {**getattr(self, "_online_trouble", {}), key: t.say}
+                raise Needs(online.KIND, t.say, standing=True) from None
+            raise own(t.say) from None
+        self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
+        self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): online.SITE_CAPTIONS})
         return got
 
     def _subtitle_source(self, lang, web, miner, profile, job_id):

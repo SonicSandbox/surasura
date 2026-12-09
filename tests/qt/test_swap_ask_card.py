@@ -77,3 +77,63 @@ def test_answered_already_the_bar_says_so_and_a_ticked_answer_is_still_kept_for_
     button(ny, entry.key, "swap_ask_new").click()
     assert wait_until(lambda: said, 5)
     assert said[-1] == strings.NEEDS_SWAP_ASK_GONE_KEPT and written == [{swap.NOT_OURS: swap.NEW}]
+
+
+def _crossed(world, monkeypatch, asks):
+    ny, got, written = _world(world, monkeypatch, asks)
+    listed = ny.read_connect("ja")["swaps"]["asks"]
+    calls, main = [], threading.main_thread()
+
+    def drop(lang, ids):
+        calls.append(("drop", lang, list(ids), threading.current_thread() is not main))
+        listed[:] = [a for a in listed if a["id"] not in ids]           # Connect's record: the asks gone
+        return list(ids)
+
+    def restore(lang, ids):
+        calls.append(("restore", lang, list(ids), threading.current_thread() is not main))
+        listed[:] = list(asks)
+        return len(ids)
+    ny.drop_swaps, ny.restore_swaps = drop, restore
+    return ny, got, written, calls
+
+
+def test_the_asks_cross_drops_the_held_swaps_at_once_and_undo_asks_again(world, monkeypatch):
+    # why (Sonic 2026-12-09): the ask gets a ✕ — the held swaps dropped, nothing answered and no default written;
+    # the card goes at the press (every press reacts at once), and the toast's Undo brings the same ask back
+    asks = [{"id": 7, "word": "借りる", "only_new": False}, {"id": 8, "word": "我们", "only_new": False}]
+    ny, got, written, calls = _crossed(world, monkeypatch, asks)
+    entry = entry_of(ny, service.SWAP_ASK)
+    cross = button(ny, entry.key, "swap_ask_drop")
+    assert cross.text() == "✕" and cross.accessibleName() == "Dismiss" and cross.toolTip().startswith("Dismiss")
+    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:2] == ["swap_ask_new", "swap_ask_same"]
+    cross.click()
+    assert entry.key not in {e.key for e in ny.shown_entries()}         # gone at the press, before the worker ends
+    assert wait_until(lambda: calls and ny.win.toasts.card.isVisible(), 5)
+    assert calls == [("drop", "ja", [7, 8], True)] and got == [] and written == []
+    assert ny.win.toasts.card.base == strings.NEEDS_SWAP_ASK_DROPPED_N.format(n=2)
+    ny.win.toasts.card.buttons[0].click()                               # its Undo
+    assert wait_until(lambda: len(calls) == 2 and entry.key in {e.key for e in ny.shown_entries()}, 5)
+    assert calls[1] == ("restore", "ja", [7, 8], True)
+
+
+def test_the_other_note_type_ask_has_the_cross_too_and_one_swap_says_its_word(world, monkeypatch):
+    ny, got, written, calls = _crossed(world, monkeypatch, [{"id": 9, "word": "借りる", "only_new": True}])
+    entry = entry_of(ny, service.SWAP_ASK)
+    button(ny, entry.key, "swap_ask_drop").click()
+    assert wait_until(lambda: calls and ny.win.toasts.card.isVisible(), 5)
+    assert ny.win.toasts.card.base == strings.NEEDS_SWAP_ASK_DROPPED.format(word="借りる")
+    assert calls == [("drop", "ja", [9], True)] and got == [] and written == []
+
+
+def test_a_cross_that_fails_puts_the_ask_back_and_says_why(world, monkeypatch):
+    # why: a ledger that can't be written now must never leave the ask hidden with the swaps still held
+    ny, _got, _written, calls = _crossed(world, monkeypatch, [{"id": 9, "word": "我们", "only_new": False}])
+    said = []
+    monkeypatch.setattr(ny.win, "say", said.append)
+
+    def boom(lang, ids):
+        raise OSError("disk")
+    ny.drop_swaps = boom
+    entry = entry_of(ny, service.SWAP_ASK)
+    button(ny, entry.key, "swap_ask_drop").click()
+    assert wait_until(lambda: said and entry.key in {e.key for e in ny.shown_entries()}, 5)

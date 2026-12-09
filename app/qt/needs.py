@@ -451,6 +451,8 @@ class NeedsCards(QWidget):
         text, tip = strings.NEEDS_ACTIONS[name]
         b = _small(parent, label or text, tip)
         b.setProperty("action", name)
+        if name == "swap_ask_drop":
+            b.setAccessibleName(strings.NEEDS_ACTIONS["dismiss"][0])     # (its text the ✕ glyph: finished.py's)
         if line is not None:
             b.setProperty("line", line.key)     # round 8 row 45: a line's own answer (its arc on that line's button)
         b.clicked.connect(lambda _c=False, n=name, e=entry, ln=line: self.action.emit(n, e, ln))
@@ -1011,6 +1013,7 @@ class NeedsYou(QObject):
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
         self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
         self.answer_swap = _answer_swap         # SWAP-ASK (on a worker; tests replace it)
+        self.drop_swaps, self.restore_swaps = _drop_swaps, _restore_swaps       # SWAP-ASK s3: the ask's ✕, its Undo
         self.every_time = {}                    # SWAP-ASK: the ask's *Use this every time*, by its card (on: unset)
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
@@ -3029,6 +3032,40 @@ class NeedsYou(QObject):
         if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
             self.win.services.settings.set({swap.NOT_OURS: given})
 
+    # SWAP-ASK s3 (Sonic 2026-12-09): the ask's ✕ — its held swaps dropped (nothing answered, no default, no Anki); the
+    # card off the page at the press (`_hidden_now`, as *Not now*), the ledger written on a worker, then a toast whose
+    # Undo asks again. A write that fails, or found them answered already, puts the card back and says so.
+    def _do_swap_ask_drop(self, entry, _line):
+        lang, key = self.language, entry.key
+        ids, words = list((entry.data or {}).get("ids") or ()), list((entry.data or {}).get("words") or ())
+        self._hidden_now[key] = None
+        self._landed.pop(key, None)
+        self._paint()
+
+        def back():
+            self._hidden_now.pop(key, None)
+            self._landed.pop(key, None)
+            if self._alive():
+                self.refresh()
+
+        def done(dropped):
+            if not dropped:
+                back()
+                self._say(strings.NEEDS_SWAP_ASK_GONE)
+                return
+            self._landed[key] = self._asked + 1      # the next gather reads it gone
+            if self._alive():
+                self.refresh()
+            said = (strings.NEEDS_SWAP_ASK_DROPPED.format(word=words[0] or "") if len(dropped) == 1 and words else
+                    strings.NEEDS_SWAP_ASK_DROPPED_N.format(n=len(dropped)))
+            self.win.toasts.show(said, undo=lambda: bridge.run_in_worker(
+                lambda: self.restore_swaps(lang, list(dropped)), then=lambda _n: back(), failed=self._failed))
+
+        def failed(info):
+            back()
+            self._failed(info)
+        bridge.run_in_worker(lambda: self.drop_swaps(lang, ids), then=done, failed=failed)
+
     # FS-2 2 (PROVISIONAL): a *Bad card*'s swap — the same `swap.act_undo`; its old card was deleted and stays so
     def _do_undo_swap_deleted(self, entry, line):
         self._do_undo_swap(entry, line, "undo_swap_deleted", strings.NEEDS_SWAP_DELETED_UNDONE)
@@ -3104,6 +3141,18 @@ def _answer_swap(language, ids, given):
     """SWAP-ASK: the ask's answer for its swaps (`swap.act_answer`: the ledger, then Connect woken) -> how many took it."""
     from app.connect import swap
     return swap.act_answer(language, ids, given)
+
+
+def _drop_swaps(language, ids):
+    """SWAP-ASK s3: the ask's ✕ (`swap.act_drop`: the ledger, then the swap queue) -> the ids dropped."""
+    from app.connect import swap
+    return swap.act_drop(language, ids)
+
+
+def _restore_swaps(language, ids):
+    """The ✕'s Undo (`swap.act_restore`) -> how many ask again."""
+    from app.connect import swap
+    return swap.act_restore(language, ids)
 
 
 def _accept_green(language):

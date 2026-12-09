@@ -99,6 +99,7 @@ ASK, SAME, NEW = "ask", "same", "new"
 ASKING = "asking"               # `_kind_of`'s kind while the answer waits (no job made)
 ONLY_NEW = "ask-new"            # the row's `answer` while asked when only a new card can be made (its note type)
 WAITING_ANSWER = (ASK, ONLY_NEW)
+DISMISSED = "dismissed"         # SWAP-ASK s3: the ask's ✕ dropped it (the ledger's and the queue's why; its Undo asks again)
 NOT_FITS = "its note type isn't the one Surasura's cards are made in: a new card instead"
 WORD_EDITED = "its word was changed by hand: a new card for the word, that card left as it is"   # CONNECT-KEYS
 NO_RENDER = "Update Anki Miner to keep the same card: a new card instead"      # decision 12
@@ -735,7 +736,8 @@ def _follow(ledger, language, entries):
         if e is None:
             continue
         q = e.get("state")
-        if q == swap_queue.DROPPED and row["state"] != DROPPED:
+        if q == swap_queue.DROPPED and row["state"] != DROPPED and not (
+                e.get("why") == DISMISSED and row["state"] == ASKED):   # (the ✕'s Undo between its two writes)
             _set(ledger, row["id"], state=DROPPED, why=e.get("why"))
         elif q == swap_queue.UNDONE and row["state"] != UNDONE:
             _set(ledger, row["id"], state=UNDONE)
@@ -1626,6 +1628,80 @@ def act_answer(language, swap_ids, given):
             kick.wake()
         except Exception:
             log.info("Swap: Connect wasn't woken (it reads the answer at its next look)", exc_info=True)
+    return n
+
+
+def drop_asked(ledger, language, swap_ids):
+    """SWAP-ASK s3 (Sonic 2026-12-09): the ask's ✕ — the swaps it lists still waiting for the learner's answer dropped
+    (DISMISSED): no job, no pick, nothing read or written in Anki -> [their ids]; one answered meanwhile, of another
+    language or dropped already: untouched."""
+    ids = [int(i) for i in swap_ids or ()]
+    if not ids or not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'"
+                                          ).fetchone():
+        return []
+    ensure(ledger)
+    marks = ",".join("?" * len(ids))
+    with ledger.transaction():
+        hit = [r[0] for r in ledger.conn.execute(
+            f"SELECT id FROM swaps WHERE language = ? AND state = ? AND answer IN (?, ?) AND id IN ({marks}) "
+            "ORDER BY id", [language, ASKED, *WAITING_ANSWER, *ids])]
+        for i in hit:
+            _update(ledger.conn, i, state=DROPPED, why=DISMISSED)
+    return hit
+
+
+def restore_dropped(ledger, language, swap_ids):
+    """The ✕'s Undo: the swaps it dropped asked again, still waiting for the answer -> how many; a swap dropped for
+    another reason (its word known, taken back) stays dropped."""
+    ids = [int(i) for i in swap_ids or ()]
+    if not ids or not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'"
+                                          ).fetchone():
+        return 0
+    marks = ",".join("?" * len(ids))
+    with ledger.transaction():
+        return ledger.conn.execute(
+            f"UPDATE swaps SET state = ?, why = NULL, updated_at = ? WHERE language = ? AND state = ? AND why = ? "
+            f"AND id IN ({marks})", [ASKED, _now(), language, DROPPED, DISMISSED, *ids]).rowcount
+
+
+def _refs(ledger, ids):
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return [r[0] for r in ledger.conn.execute(f"SELECT ref FROM swaps WHERE ref IS NOT NULL AND id IN ({marks})",
+                                              list(ids))]
+
+
+def act_drop(language, swap_ids):
+    """*Needs you*'s ✕ on the Swap ask (SWAP-ASK s3) -> the ids dropped (the toast's Undo hands them back): the ledger
+    first, then their swap queue entries (the reader's record: never asked again by the next look). A ledger error
+    raises to the window's press, which puts the ask back and says why; the queue's is logged (the next look drops
+    the entry itself: `make_card`'s dropped branch)."""
+    from app.connect.ledger import Ledger, path
+    if not os.path.exists(path()):
+        return []
+    with Ledger() as ledger:
+        hit = drop_asked(ledger, language, swap_ids)
+        refs = _refs(ledger, hit)
+    for ref in refs:
+        _queue_drop(language, ref, DISMISSED)
+    return hit
+
+
+def act_restore(language, swap_ids):
+    """The ✕'s Undo -> how many swaps ask again: the ledger first, then their queue entries back to waiting (a look in
+    between leaves them asked: `_follow`)."""
+    from app.connect.ledger import Ledger, path
+    if not os.path.exists(path()):
+        return 0
+    with Ledger() as ledger:
+        n = restore_dropped(ledger, language, swap_ids)
+        refs = _refs(ledger, [int(i) for i in swap_ids or ()]) if n else []
+    for ref in refs:
+        try:
+            swap_queue.ask_again(language, str(ref))
+        except Exception:
+            log.warning("Swap: the swap queue's entry %s wasn't asked again", ref, exc_info=True)
     return n
 
 

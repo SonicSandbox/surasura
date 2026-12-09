@@ -65,7 +65,7 @@ def test_a_flagged_card_surasura_didnt_make_waits_for_the_learners_answer_with_n
     assert picks == [] and _swap_jobs(ledger) == 0 and _row(ledger, row["id"])["answer"] == swap.ASK
     # *Needs you*: ONE card, *A new card* first (preselected), *Same card* beside it; its line behind the ?
     [entry] = service._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, set())
-    assert entry.kind == service.SWAP_ASK and entry.actions == ("swap_ask_new", "swap_ask_same")
+    assert entry.kind == service.SWAP_ASK and entry.actions == ("swap_ask_new", "swap_ask_same", "swap_ask_drop")
     assert entry.title == f"Surasura didn't make 「{word}」's card: keep it, with a new sentence?"
     assert entry.data["ids"] == [row["id"]] and entry.lines == () and entry.unseen
     assert entry.say == service.STRINGS["swap_ask_say"] and service.SWAP_ASK in service.NO_LATER
@@ -160,7 +160,7 @@ def test_a_card_of_another_note_type_is_offered_only_a_new_card_and_a_same_answe
     _entry, row = _to_job(ledger, lang, anki, monkeypatch)
     assert (row["state"], row["answer"]) == (swap.ASKED, swap.ONLY_NEW)
     [entry] = service._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, set())
-    assert entry.actions == ("swap_ask_new",) and entry.say == service.STRINGS["swap_ask_say_only_new"]
+    assert entry.actions == ("swap_ask_new", "swap_ask_drop") and entry.say == service.STRINGS["swap_ask_say_only_new"]
     assert entry.title == f"Surasura didn't make 「{word}」's card: make a new one from a better sentence?"
     swap.answer(ledger, lang, [row["id"]], swap.SAME)
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
@@ -173,7 +173,7 @@ def test_several_asks_are_one_card_and_a_card_of_another_type_says_so_on_its_lin
     swaps = {"asks": [{"id": 3, "word": "借りる", "only_new": False}, {"id": 4, "word": "我们", "only_new": True}]}
     [entry] = service._swap_entries({"swaps": swaps}, set())
     assert entry.title.startswith("Surasura didn't make the cards of 2 words you swapped")
-    assert entry.actions == ("swap_ask_new", "swap_ask_same") and entry.data["ids"] == [3, 4]
+    assert entry.actions == ("swap_ask_new", "swap_ask_same", "swap_ask_drop") and entry.data["ids"] == [3, 4]
     assert [ln.text for ln in entry.lines] == ["「借りる」", service.STRINGS["swap_ask_line_only_new"].format(word="我们")]
     assert entry.key == f"{service.SWAP_ASK}:3,4"            # a new swap asked: a new key, asked again
     assert service._swap_entries({"swaps": {"asks": []}}, set()) == []
@@ -341,3 +341,105 @@ def test_a_journey_swap_waiting_on_the_ask_reads_back_the_question_never_a_card_
     _setting(monkeypatch, swap.ASK)
     assert swap.answer(ledger, lang, [got["id"]], swap.NEW) == 1
     assert door_routes.swaps_state(lang, None, journey_door.App())[0]["why"] == door_routes.ASK_SOON
+
+
+# --------------------------------------------------------------------------- #
+# The ask's ✕ (SWAP-ASK s3; Sonic 2026-12-09: "yes it should get the x button"): the held swaps dropped, Undo asks again
+# --------------------------------------------------------------------------- #
+class _Tripwire:
+    """An Anki that records every touch: the ✕ and its Undo read and write nothing there."""
+
+    def __init__(self):
+        self.touched = []
+
+    def __getattr__(self, name):
+        self.touched.append(name)
+        raise AssertionError(f"Anki touched: {name}")
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_asks_cross_drops_its_held_swaps_with_no_job_and_no_anki_and_undo_asks_again(ledger, lang, monkeypatch):
+    # why: the learner who doesn't want the swap after all must be able to say so — nothing made, nothing written to
+    # Anki, the ask gone; and a ✕ pressed by mistake must come back whole with its toast's Undo
+    from app.connect import swap_queue
+    word, _old, other = CASES[lang]
+    anki = _ours(_card(Anki(), lang), ledger, lang)
+    entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    _setting(monkeypatch, swap.ASK)
+    before = service._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, set())[0]
+    assert swap.act_drop(lang, [row["id"]]) == [row["id"]]
+    got = _row(ledger, row["id"])
+    assert (got["state"], got["why"], got["job_id"]) == (swap.DROPPED, swap.DISMISSED, None)
+    assert swap.status_of(ledger.conn, lang)["asks"] == []
+    assert service._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, set()) == []
+    [queued] = [e for e in swap_queue.load(lang) if e["id"] == entry["id"]]
+    assert (queued["state"], queued["why"]) == (swap_queue.DROPPED, swap.DISMISSED)   # the reader sees it gone too
+    # the looks after: no pick, no job, Anki untouched
+    picks, trip = [], _Tripwire()
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: picks.append(1) or (7, other))
+    swap.look(Steps(), ledger, lang, anki=trip, files=5)
+    assert picks == [] and trip.touched == [] and _swap_jobs(ledger) == 0
+    assert _row(ledger, row["id"])["state"] == swap.DROPPED
+    assert swap.act_drop(lang, [row["id"]]) == []                       # pressed twice: nothing more
+    # Undo: the same ask again (its key: the same card on *Needs you*), still waiting for the answer
+    assert swap.act_restore(lang, [row["id"]]) == 1
+    got = _row(ledger, row["id"])
+    assert (got["state"], got["why"], got["answer"], got["job_id"]) == (swap.ASKED, None, swap.ASK, None)
+    [queued] = [e for e in swap_queue.load(lang) if e["id"] == entry["id"]]
+    assert (queued["state"], queued["why"]) == (swap_queue.WAITING, None)
+    [again] = service._swap_entries({"swaps": swap.status_of(ledger.conn, lang)}, set())
+    assert again.key == before.key and again.data["ids"] == [row["id"]]
+    swap.look(Steps(), ledger, lang, anki=trip, files=5)                # held again: no pick, no Anki
+    assert picks == [] and trip.touched == [] and _row(ledger, row["id"])["state"] == swap.ASKED
+    assert swap.act_restore(lang, [row["id"]]) == 0                     # Undo twice: nothing more
+    # answered after the Undo: made as any ask
+    assert swap.answer(ledger, lang, [row["id"]], swap.NEW) == 1
+
+
+def test_the_cross_drops_only_its_own_languages_swaps_still_waiting_for_an_answer(ledger, monkeypatch):
+    # why: a ✕ on the Japanese card must never drop a Chinese swap, nor one the setting or a press answered meanwhile
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    ja = swap.make_card("ja", CASES["ja"][0], ledger=ledger, wake=False)["id"]
+    zh = swap.make_card("zh", CASES["zh"][0], ledger=ledger, wake=False)["id"]
+    took = swap.make_card("ja", "借りる", ledger=ledger, wake=False)["id"]
+    for i, answer in ((ja, swap.ASK), (zh, swap.ONLY_NEW), (took, swap.SAME)):
+        swap._set(ledger, i, answer=answer)
+    assert swap.act_drop("zh", [ja]) == [] and swap.act_drop("ja", [ja, zh, took]) == [ja]
+    assert [_row(ledger, i)["state"] for i in (ja, zh, took)] == [swap.DROPPED, swap.ASKED, swap.ASKED]
+    assert swap.act_restore("zh", [ja]) == 0
+    # a swap dropped for another reason (its word known) is never brought back by this Undo
+    swap._set(ledger, zh, state=swap.DROPPED, why="known")
+    assert swap.act_restore("zh", [zh]) == 0 and _row(ledger, zh)["state"] == swap.DROPPED
+    assert swap.act_drop("ja", []) == [] and swap.act_restore("ja", []) == 0
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_journey_swap_dropped_by_the_cross_leaves_the_line_plain_and_undo_marks_it_again(ledger, lang, monkeypatch):
+    # why: the ⇄ pressed on the journey page must not stay "Card asked" once the learner dropped it on *Needs you*
+    from app.connect import door_routes
+    from app.services import journey_door
+    monkeypatch.setattr(swap, "word_state", lambda *a, **k: None)
+    monkeypatch.setattr(door_routes, "_connect_running", lambda: True)
+    _setting(monkeypatch, swap.ASK)
+    got = swap.make_card(lang, CASES[lang][0], line_id="7:1000", ledger=ledger, wake=False, by=swap.BY_JOURNEY,
+                         page_line="p7")
+    swap._set(ledger, got["id"], answer=swap.ASK)
+    assert swap.act_drop(lang, [got["id"]]) == [got["id"]]
+    assert door_routes.swaps_state(lang, None, journey_door.App()) == []
+    assert swap.act_restore(lang, [got["id"]]) == 1
+    (ask,) = door_routes.swaps_state(lang, None, journey_door.App())
+    assert (ask["state"], ask["why"], ask["line"]) == ("pending", door_routes.ASK_ANSWER, "p7")
+
+
+def test_an_undo_caught_half_way_by_a_look_is_never_dropped_again(ledger, monkeypatch):
+    # why: the Undo writes the ledger, then the queue; Connect's look between the two must not read the queue's
+    # still-dropped entry as "taken back" and drop the ask the learner just brought back
+    from app.connect import swap_queue
+    lang = "ja"
+    anki = _ours(_card(Anki(), lang), ledger, lang)
+    entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    _setting(monkeypatch, swap.ASK)
+    swap.act_drop(lang, [row["id"]])
+    swap._set(ledger, row["id"], state=swap.ASKED, why=None)            # the Undo's first write only
+    swap._follow(ledger, lang, {str(e["id"]): e for e in swap_queue.load(lang)})
+    assert _row(ledger, row["id"])["state"] == swap.ASKED

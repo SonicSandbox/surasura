@@ -1772,7 +1772,8 @@ def _swap_ask_entries(swaps, seen):
     learner's answer (`swaps.asks`, `swap.status_of`) — *A new card* (first: preselected, as before) · *Same card, new
     sentence* (only while one of them can be rewritten: its note type) — each answer for every word the card lists
     (`swap.act_answer` with `data["ids"]`); the window's *Use this every time* tick (on; only with both answers)
-    writes it to *Cards Surasura didn't make* too. Its line behind the ?. Its key names the swaps, so a new one asks again."""
+    writes it to *Cards Surasura didn't make* too; its ✕ (SWAP-ASK s3) drops them (`swap.act_drop`; Undo asks again).
+    Its line behind the ?. Its key names the swaps, so a new one asks again."""
     asks = list(swaps.get("asks") or ())
     if not asks:
         return []
@@ -1786,7 +1787,8 @@ def _swap_ask_entries(swaps, seen):
                                                   "swap_ask_line"].format(word=a.get("word") or ""),
         item_id=None, label=a.get("word") or "", number=None, rel_path=None, actions=()) for a in asks)
     return [Entry(key=key, kind=SWAP_ASK, title=title, lines=lines,
-                  actions=("swap_ask_new", "swap_ask_same") if same else ("swap_ask_new",), unseen=key not in seen,
+                  actions=("swap_ask_new", "swap_ask_same", "swap_ask_drop") if same else ("swap_ask_new", "swap_ask_drop"),
+                  unseen=key not in seen,
                   say=STRINGS["swap_ask_say" if same else "swap_ask_say_only_new"],
                   data={"ids": [int(a["id"]) for a in asks], "words": [a.get("word") for a in asks]})]
 

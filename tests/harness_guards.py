@@ -76,10 +76,12 @@ def _real_local_data_folder():
 
 def _real_houseki_roots():
     """The Houseki roots a source run uses: path_utils.local_data_root() and get_persistent_user_data_path() with no
-    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now."""
+    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now. Read
+    through the bases' unchecked twins: in a lane copy started on the real bases (a with-lock.sh ticket) the app's
+    refusal would stop this read before the move (TOOLS-1205); the roots are only watched, never opened."""
     from app import path_utils
     return tuple(os.path.join(base, path_utils.VENDOR, path_utils.DATA_NAME)
-                 for base in (path_utils._local_base(), path_utils._roaming_base()))
+                 for base in (path_utils._local_base_unchecked(), path_utils._roaming_base_unchecked()))
 
 
 _TRUE_HOUSEKI_ROOTS = _real_houseki_roots()     # the user's own, before the move

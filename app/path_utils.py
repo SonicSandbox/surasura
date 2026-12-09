@@ -89,6 +89,12 @@ def _local_base():
     copy's run on the real profile raises here (`real_profile_refusal`)."""
     if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
         _refuse_here()
+    return _local_base_unchecked()
+
+
+def _local_base_unchecked():
+    """`_local_base` without the lane-copy refusal: for the test harness alone, which names the true roots (to watch
+    them, never to open them) before it moves the bases."""
     if sys.platform == "win32":
         return os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
     if sys.platform == "darwin":
@@ -102,6 +108,11 @@ def _roaming_base():
     here (`real_profile_refusal`)."""
     if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
         _refuse_here()
+    return _roaming_base_unchecked()
+
+
+def _roaming_base_unchecked():
+    """`_roaming_base` without the lane-copy refusal: for the test harness alone (`_local_base_unchecked`)."""
     if sys.platform == "win32":
         return os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
@@ -121,9 +132,10 @@ def _absolute(value):
 # --- A lane copy never runs on the real profile (TOOLS-1205) ------------------------------------------------------ #
 # A development copy made by the developer's copy tools carries LANE_COPY_MARK in its .git folder. Started from source
 # there with this user's own per-user bases, a run (a drill, app_entry.py, surasura-cli, a screenshot run) is refused:
-# at its start (`refuse_real_profile`), and wherever it would reach the real Houseki folders (`_local_base` /
-# `_roaming_base`), before anything there is opened (2026-12-08: a drill run beside the real profile). Never a frozen
-# program, a checkout without the mark, or a pytest run (the test harness moves the bases and guards the real roots).
+# at its start (`refuse_real_profile`), and, run by hand (outside with-lock.sh), wherever it would reach the real
+# Houseki folders (`_local_base` / `_roaming_base`), before anything there is opened (2026-12-08: a drill run beside
+# the real profile). Never a frozen program, a checkout without the mark, or a pytest run (the test harness moves the
+# bases and guards the real roots).
 LANE_COPY_MARK = "surasura-lane-copy"
 _LANE_COPY = not is_frozen() and os.path.isfile(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".git", LANE_COPY_MARK))
@@ -176,7 +188,11 @@ def refuse_real_profile():
 
 def _refuse_here():
     """Raise when `real_profile_refusal` names one: nothing under the real per-user bases is named, so none opened.
-    Its callers ask only in a lane copy (`_LANE_COPY`)."""
+    Its callers ask only in a lane copy (`_LANE_COPY`). Not inside a with-lock.sh ticket (GITBASH set for its command):
+    the lock tool's scripts read the real roots on purpose, read only (the parsing scorecard's installed パターン
+    databases); the program, surasura-cli and every drill still stop at their start (`refuse_real_profile`)."""
+    if os.environ.get("GITBASH"):
+        return
     text = real_profile_refusal()
     if text:
         raise RuntimeError(text)

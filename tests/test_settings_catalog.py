@@ -1142,7 +1142,8 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
 ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
                               "connect_sentence_dial")),
               ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
-              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag")),
+              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",     # SWAP-ASK
+                        "loop_ignore_flag")),
               ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
                                 "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
                                 "connect_zh_word_audio", "unmined_words")),
@@ -1266,12 +1267,14 @@ def test_every_settings_path_a_line_names_starts_at_a_section_the_page_has():
 def test_the_three_move_cards_sit_together_in_anki_and_mining_known_swap_ignore():
     # why: one formula, one block (*Your daily loop*), in the mock's order; Swap and Ignore are read only while Connect
     # is on (`read_known_signal`), so their cards show only then — Known's always (the plain sync reads it too)
-    # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block)
+    # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block; SWAP-ASK:
+    # *Cards Surasura didn't make* under it)
     ids = [r.id for r in catalog.ROWS]
     at = ids.index("known_from_anki")
-    block = [rid for rid in ids[at:at + 4] if not catalog.ROW[rid].sub]
+    block = [rid for rid in ids[at:at + 5] if not catalog.ROW[rid].sub]
     assert block == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
-    assert ids[at:at + 4] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag"]
+    assert ids[at:at + 5] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",
+                              "loop_ignore_flag"]
     for rid in catalog.MOVE_ROWS[1:]:
         row = catalog.ROW[rid]
         assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "select", (rid,))

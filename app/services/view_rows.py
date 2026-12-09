@@ -317,6 +317,11 @@ STRINGS = {
     # had one in Anki or is one you know (`feed.NOTHING`; the tip's truer words, Kura-PR2 2026-11-15, PROVISIONAL)
     "nothing": "Nothing new to mine", "nothing_n": "Nothing new to mine · {n}",
     "tip_nothing": "It was mined, but every word in it already has a card or is one you know, so no card was made",
+    # SPOILER-SAFE (D1, PROVISIONAL words; Settings › Sentences' *Spoilers*): its words with no sentence in anything
+    # you've watched — no card yet; Connect makes them after you watch it (`level.unwait`)
+    "waits": "{n} words wait", "waits_one": "1 word waits",
+    "tip_waits": "{n} words wait for a sentence from what you've watched: their cards are made after you watch it",
+    "tip_waits_one": "1 word waits for a sentence from what you've watched: its card is made after you watch it",
     "tip_in_anki": "Mined · {n} cards in Anki", "tip_in_anki_k": "{k} mined · {n} cards in Anki",
     # CARD-LEFT (Sonic § 113, 2026-11-27; PROVISIONAL words): the ✓ counts the cards holding its words still left to
     # study (none left: the ✓ alone); the hover keeps the record — left, its words on cards in all, the known ones,
@@ -1426,6 +1431,8 @@ def _connected(st, item, word, online=None):
     — Connect downloads it; a *No video* a Connect from before left is a wait for its next start."""
     if item is BY_YOU:                      # Michi-EO: no job, none coming — `status_of` said so (*Mine*)
         return st
+    if item is not None and item.kind == connect_feed.WAITS:
+        return _waits(st, item.waits or 0)
     if item is not None and item.kind == connect_feed.FAILED:
         # Mattias #5: Anki Miner stopped on it twice — over its ✓ (the words it never made aren't on cards) and over
         # *No cards in Anki* (none made: nothing was deleted): *Try again*, whatever it made
@@ -1502,6 +1509,19 @@ def _nothing(n):
                   "faint")
 
 
+def _waits(st, n):
+    """SPOILER-SAFE (D1): an episode's (a row's) words waiting for a sentence from what you've watched — one line on
+    its ✓'s hover while it has cards; with none made (every word waits), its own quiet status says so: never *Waiting*
+    nor *Mine* (Connect makes them by itself once you've watched it), never *Nothing new to mine*. A *Mining* or an ask
+    keeps its own."""
+    if n <= 0 or st.kind in ("mining", "asked"):
+        return st
+    line = STRINGS["tip_waits_one"] if n == 1 else STRINGS["tip_waits"].format(n=n)
+    if st.kind == "in_anki":
+        return st._replace(tip=f"{st.tip}\n{line}" if st.tip else line)
+    return Status("waits", STRINGS["waits_one"] if n == 1 else STRINGS["waits"].format(n=n), line, "faint")
+
+
 def since_words(utc_text, now=None):
     """*since 14:02* for a ledger time (`reason_at`: UTC, "2026-11-06T22:02:00Z"), in the one time rule
     (`causes.when`); "" when there is none or it can't be read."""
@@ -1555,6 +1575,11 @@ def _row_connected(st, eps, connect, word):
         topped = sum(1 for e in eps if getattr(connect.get(e.id), "source", None) == connect_feed.TOPPED)
         if topped:
             return _nothing(topped)
+        # SPOILER-SAFE (D1): its parts' words that wait for a sentence from what you've watched, one line over its ✓
+        waits = sum(getattr(connect.get(e.id), "waits", None) or 0 for e in eps
+                    if getattr(connect.get(e.id), "kind", None) == connect_feed.WAITS)
+        if waits:
+            return _waits(st, waits)
     return retry or st
 # --- end P4.1 L2
 

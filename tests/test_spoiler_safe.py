@@ -355,3 +355,235 @@ def test_a_watched_or_allowed_episode_mines_as_today(tmp_path, monkeypatch):
         for spoilers in ("allowed", "next", "none"):
             job = {"id": 9, "item_id": 7, "kind": "new", "store_id": "s-1"}
             assert runner._best(_SpoilSteps(spoilers), ledger, "ja", job, words, here) == (words, []), spoilers
+
+
+# --- step 5's rest: the waiting word made after you watch, D1's line, the journey's *no sentence yet* ---------------- #
+
+WAITERS = {"ja": (FEST, ("準備", "じゅんび")), "zh": (MARKET, ("牛肉面", "niúròumiàn"))}
+
+
+def _left(key, why):
+    return {"word": key[0], "reading": key[1], "why": why}
+
+
+def _mined(ledger, language, item_id, left, words=()):
+    """A finished first mining of `item_id` whose pick left `left` out (the runner's `picked`)."""
+    job_id = ledger.queue(language, item_id, "line", None)
+    ledger.set_state(job_id, "done", picked={"words": [{"word": w, "reading": r} for w, r in words], "left": left})
+    return job_id
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_waiting_word_is_made_from_its_own_episode_once_its_lines_are_let_in(tmp_path, language):
+    # why: D1 / Q2 (C1) — a word with no line in anything you've watched waits; once its episode is let in (you watched
+    # it; or Allowed again) the next look makes it, from that episode's own line: a level job on it naming only the
+    # waiting words, Best's (`level.BEST`: kept on a watched episode, never held for pre-study), queued once
+    from app.connect import level, runner
+    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_WAITS, LEVEL, Ledger
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        item = eps[2]
+        _mined(ledger, language, item, [_left(waits, LEFT_WAITS), _left(other, LEFT_ELSEWHERE)])
+        listed = {waits, other}
+        assert level.unwait(store, language, ledger, listed, frozenset([eps[0]])) == [], "still past what you've watched"
+        assert ledger.job(language, item)["state"] == "done"
+        assert level.unwait(store, language, ledger, listed, frozenset([item])) == [item]
+        job = ledger.job(language, item)
+        assert (job["kind"], job["source"], job["state"]) == (LEVEL, level.BEST, "queued")
+        assert [tuple(w) for w in json.loads(job["words"])] == [waits], "the waiting word alone, never the other"
+        assert not runner.held_by_prestudy(job)
+        assert level.unwait(store, language, ledger, listed, frozenset([item])) == [], "queued once: its job holds it"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_allowed_again_lets_every_waiting_word_in_and_a_word_off_the_list_stays_out(tmp_path, language):
+    # why: back at Allowed every episode is let in (`let_in` None); a word you've since learned or ignored (off the
+    # list) is never mined for it
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, Ledger
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=2, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _mined(ledger, language, eps[0], [_left(waits, LEFT_WAITS)])
+        _mined(ledger, language, eps[1], [_left(other, LEFT_WAITS)])
+        assert level.unwait(store, language, ledger, {waits}, None) == [eps[0]]
+        assert ledger.job(language, eps[1])["state"] == "done"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_only_the_newest_pick_says_what_waits(tmp_path, language):
+    # why: the newest pick of an episode is its record (`left_of`'s rule): once a later job picked it with its lines
+    # let in, nothing of it waits any more — never queued again at every look
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, _other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=2, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _mined(ledger, language, eps[0], [_left(waits, LEFT_WAITS)])
+        assert waiting_of(ledger.conn, language) == {eps[0]: [waits]}
+        again = ledger.queue_level(language, eps[0], [waits], source="best-sentence")    # its words let in now
+        ledger.set_state(again, "done", picked={"words": [{"word": waits[0], "reading": waits[1]}]})
+        assert waiting_of(ledger.conn, language) == {}
+        assert level.unwait(store, language, ledger, {waits}, None) == []
+
+
+def test_the_items_let_in_are_the_files_let_in(monkeypatch, tmp_path):
+    watched, nxt, later = (str(tmp_path / f"ep0{n}.srt") for n in (1, 2, 3))
+    info = _info((watched, 1, True, False), (nxt, 2, False, True), (later, 3, False, False))
+    monkeypatch.setattr(sentences, "_dates", lambda language, ai, wait=True: (info, {}))
+    sentences._SAFE.clear()
+    assert sentences.spoiler_items("ja", False, "none") == frozenset([1])
+    assert sentences.spoiler_items("ja", False, "next") == frozenset([1, 2])
+    assert sentences.spoiler_items("ja", False, "allowed") is None
+
+
+@pytest.mark.parametrize("mode, let_in", [("none", frozenset([4])), ("allowed", None)])
+def test_connects_look_makes_the_waiting_words_whatever_the_list_did(monkeypatch, mode, let_in):
+    # why: a watched mark moves no list — the level raise's look (`level.check`) passes it by — so the waiting words
+    # are looked at on every look, with the items *Spoilers* lets in now
+    from app.cli import connect_verbs
+    from app.connect import ledger, level
+    seen = {}
+    monkeypatch.setattr(connect_verbs, "_read_list", lambda lang: ("sig", {FEST}, {}))
+    monkeypatch.setattr(level, "check", lambda *a, **k: {"queued": [], "new": 0, "first": False, "waiting": False})
+    monkeypatch.setattr(sentences, "spoiler_items", lambda language, ai, m: seen.setdefault("mode", m) and let_in)
+
+    def unwait(store, language, ledger, listed, allowed):
+        seen.update(listed=listed, allowed=allowed)
+        return [4]
+    monkeypatch.setattr(level, "unwait", unwait)
+    monkeypatch.setattr(ledger, "Ledger", lambda *a, **k: type("L", (), {"close": lambda self: None})())
+    got = connect_verbs._level(object(), "ja", {"logic": {"spoilers": mode}})
+    assert got["unwaited"] == [4]
+    assert seen["listed"] == {FEST} and seen["allowed"] == let_in
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_status_record_counts_each_episodes_waiting_words_and_never_calls_them_nothing_new(tmp_path, language):
+    # why: D1 — one line on the episode, counted from its newest pick; an episode all of whose words wait made no card,
+    # and that is no *Nothing new to mine* (Anki had nothing: its words wait for you)
+    from app.connect import runner, status
+    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_WAITS, Ledger
+    waits, other = WAITERS[language]
+    path = str(tmp_path / "ledger.sqlite")
+    with Ledger(path) as ledger:
+        _mined(ledger, language, 7, [_left(waits, LEFT_WAITS), _left(other, LEFT_WAITS)])
+        _mined(ledger, language, 8, [_left(other, LEFT_ELSEWHERE)])
+        for job_id in (ledger.job(language, 7)["id"], ledger.job(language, 8)["id"]):
+            ledger.set_state(job_id, "done", reason=runner.NO_WORDS)
+        assert status._waits(ledger.conn, language) == [[7, 2]]
+    assert status.nothing(language, path) == [8]
+
+
+def test_the_feed_says_an_episodes_waiting_words_and_an_open_job_speaks_first():
+    from app.connect import feed
+    rec = {"languages": {"ja": {"waits": [[7, 3], [9, 1]],
+                                "jobs": [{"job": 5, "item": 9, "state": "queued", "kind": "level"}]}}}
+    got = feed.build(rec, "ja")
+    assert (got.items[7].kind, got.items[7].waits) == (feed.WAITS, 3)
+    assert got.items[9].kind == feed.WAITING
+
+
+def test_an_episodes_waiting_words_are_its_one_line_over_its_cards_or_alone():
+    # why: D1 — mined with cards: its ✓'s hover says how many wait; none made (every word waits): its own quiet status
+    # says so, never *Waiting* (Connect has nothing to do until you watch it) nor *Nothing new to mine*
+    from app.connect import feed
+    from app.services import view_rows as V
+    said = feed.Item(kind=feed.WAITS, words=feed.WORDS[feed.WAITS], tip="", job=None, made=0, total=0, waits=4)
+    in_anki = V.Status("in_anki", "18", V.STRINGS["tip_in_anki"].format(n=18), "ok")
+    st = V._connected(in_anki, said, "video")
+    assert (st.kind, st.label) == ("in_anki", "18")
+    assert st.tip == in_anki.tip + "\n" + V.STRINGS["tip_waits"].format(n=4)
+    waiting = V.Status("waiting", V.STRINGS["waiting"], "", "dim")
+    st = V._connected(waiting, said, "video")
+    assert (st.kind, st.label, st.tip, st.tone) == ("waits", V.STRINGS["waits"].format(n=4),
+                                                    V.STRINGS["tip_waits"].format(n=4), "faint")
+    one = V._connected(waiting, said._replace(waits=1), "video")
+    assert (one.label, one.tip) == (V.STRINGS["waits_one"], V.STRINGS["tip_waits_one"])
+
+
+def test_a_rows_waiting_words_are_summed_over_its_episodes():
+    from app.connect import feed
+    from app.services import view_rows as V
+    said = lambda n: feed.Item(kind=feed.WAITS, words=feed.WORDS[feed.WAITS], tip="", job=None, made=0, total=0, waits=n)
+
+    class E:
+        def __init__(self, i):
+            self.id, self.cards, self.deleted, self.online = i, 5, False, None
+    in_anki = V.Status("in_anki", "10", "Mined · 10 cards in Anki", "ok")
+    st = V._row_connected(in_anki, [E(1), E(2), E(3)], {1: said(2), 3: said(3)}, "video")
+    assert st.tip == in_anki.tip + "\n" + V.STRINGS["tip_waits"].format(n=5)
+
+
+def test_the_journey_head_names_spoilers_only_while_it_filters():
+    # why: *Allowed* is today's page to the bit (no key); the page says *no sentence yet* only under the setting
+    from app import journey_render
+    assert "spoilers" not in journey_render.page_settings({})
+    assert "spoilers" not in journey_render.page_settings({"logic": {"spoilers": "allowed"}})
+    assert journey_render.page_settings({"logic": {"spoilers": "none"}})["spoilers"] == "none"
+    assert journey_render.page_settings({"logic": {"spoilers": "next"}})["spoilers"] == "next"
+
+
+def _first_unwatched_word_lines(spoilers):
+    """(headless Edge) The lines' part of the first word of the first unwatched episode, on a page with no sentences
+    (every word has none), its head's *Spoilers* `spoilers` (None: no key, Allowed)."""
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    import tempfile
+    import journey_page_fixture as fx
+    from journey_page_edge import Edge
+    parts = fx.build("ja", 40, sentences=0)
+    if spoilers:
+        parts["head"]["settings"]["spoilers"] = spoilers
+    folder = tempfile.mkdtemp(prefix="spoil-page-")
+    path = os.path.join(folder, "page.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(parts))
+    with Edge() as e:
+        assert e.open("file:///" + path.replace("\\", "/"), seconds=60), e.errors()
+        return e.evaluate("(async () => { const J = window.__J, p = J.page; let i = 0; while (i < p.count() - 1 && "
+                          "p.ep(i).watched) i++; J.go(i, 0); await J.loadEp(i); J.go(i, 0); J.drawWord(); "
+                          "const l = document.querySelector('[data-r=lines]'); return l ? l.innerText : null; })()")
+
+
+def _edge():
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from journey_page_edge import find_edge
+    return find_edge()
+
+
+@pytest.mark.skipif(not _edge(), reason="Edge isn't installed")
+def test_the_journey_says_no_sentence_yet_for_a_word_with_none_only_under_spoilers():
+    # why: C1 — under *None* a word with no line in anything you've watched shows that it waits (its card comes after
+    # you watch its episode); at Allowed a word with no line is today's page (nothing said)
+    said = _first_unwatched_word_lines("none")
+    assert said is not None and "No sentence yet" in said and "from what you've watched" in said, said
+    plain = _first_unwatched_word_lines(None)
+    assert plain is not None and "No sentence yet" not in plain, plain
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_seen_it_before_is_one_title_field_with_its_undo_and_the_feed_reads_it(language):
+    # why: Q4 — *Seen it before* is the title's own mark (a column on works, made at a writer's open), one change with
+    # its Undo, read by the window's feed; marking it again changes nothing
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=1, episodes=2, loose=0, tiers=("now",))
+    with store:
+        work = store.conn.execute("SELECT work_id FROM items WHERE work_id IS NOT NULL LIMIT 1").fetchone()[0]
+        assert store.seen_before_works() == set()
+        change = store.set_seen_before([work], True)
+        assert change is not None and store.seen_before_works() == {work}
+        assert store.set_seen_before([work], True) is None, "already marked: nothing changed"
+        feed = store.read_feed(None, None)
+        assert next(w for w in feed["works"] if w["id"] == work)["seen_before"]
+        store.undo(change)
+        assert store.seen_before_works() == set()

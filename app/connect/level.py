@@ -97,6 +97,33 @@ def check(store, language, listed, signature, file_words, ledger=None):
             ledger.close()
 
 
+def unwait(store, language, ledger, listed, let_in):
+    """SPOILER-SAFE (D1, Q2's C1): the words that waited for a sentence from what you've watched (`ledger.waiting_of`:
+    an episode's newest pick) are made once their episode's lines are let in — `let_in`, the item ids *Spoilers* lets
+    a line come from now (`sentences.spoiler_items`; None: Allowed, every one) — from that episode's own line: one
+    `level` job on it naming them (`BEST`: kept on a watched episode, never held for pre-study, placed by its own
+    words), only the ones still on the list (`listed`: you may have learned or ignored one since), never an episode
+    with an open job (its job picks again) nor one taken out of the learning order (D14) or gone -> [item ids queued].
+    A watched mark moves no list, so every look calls it (one grouped read of the jobs; a store read per waiting item
+    let in)."""
+    queued = []
+    with ledger.transaction():
+        waiting = ledger.waiting_words(language)
+        if not waiting:
+            return queued
+        store_id = library.store_id(store)
+        for item_id, keys in waiting.items():
+            if let_in is not None and item_id not in let_in:
+                continue
+            keys = [k for k in keys if k in listed]
+            item = store.item(item_id) if keys else None
+            if item is None or item.get("in_learning_order") == 0:
+                continue
+            if ledger.queue_level(language, item_id, keys, source=BEST, store_id=store_id) is not None:
+                queued.append(item_id)
+    return queued
+
+
 def _by_lemma(keys):
     """{lemma: {(word, reading), …}} of the list's keys (an episode's `file_words` are lemmas)."""
     out = {}

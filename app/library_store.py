@@ -1158,6 +1158,13 @@ PRESTUDIED_SQL = (
     "CREATE INDEX IF NOT EXISTS items_prestudied_at ON items (prestudied_at) WHERE prestudied_at IS NOT NULL",
 )
 PRESTUDIED_COLUMNS = ("prestudied_at", "prestudied_by")
+# SPOILER-SAFE (Q4, Sonic 2026-12-08): ⋯ *Seen it before* on a title — you've seen it before (a rewatch): under
+# Settings' *Spoilers* its sentences count as safe (`connect.sentences._safe`); nothing else changes — it is still mined,
+# its stones, the list and the order stay as they are. One added column on `works`, the pre-studied columns' way (no
+# schema version, no row rewritten; made with them, `_make_prestudied`): `seen_before`, when it was marked (NULL: it
+# isn't). Carried by the copy (works go out whole) and the feed (`feed_work_cols`: NULL on a store still without it);
+# Undo by the works' value check (`_undo_works`). Dropped as easily: the column.
+SEEN_SQL = ("ALTER TABLE works ADD COLUMN seen_before TEXT",)
 PRESTUDIED_BY = ("end", "press", "off")
 # F13b (3.0.1): which items' origins changed, logged by SQLite itself — whoever writes, an older Surasura too — so a
 # look reads only what changed since the origins it kept (`origins_kept`; reading every origin cost a look ~0.25–0.45 s
@@ -1261,7 +1268,8 @@ FEED_ITEM_FIELDS = ("id", "tier", "ord", "rel_path", "title", "parent_folder", "
 #   without the column (`feed_item_cols`). `prestudied_by` isn't the window's: a press feeds only a changed date
 FEED_WORK_FIELDS = ("id", "title", "title_by_user", "titles", "folder_key", "anilist_id", "tmdb_id", "youtube_channel",
                     "media_type", "media_type_by", "cover_source", "cover_ref", "cover_path", "cover_fetched_at",
-                    "cover_locked", "feed_in")
+                    "cover_locked", "feed_in", "seen_before")
+#   seen_before (SPOILER-SAFE): ⋯ *Seen it before*'s date, read as NULL on a store still without it (`feed_work_cols`)
 FEED_PIECE_FIELDS = ("id", "title", "kind")    # LM11: a full read every piece; a delta the pieces of its changed rows
 
 # --- LM11 (Sonic's G1–G4, 2026-10-21): ONE piece rule — `Store.join(..., how=)` ------------------------------------- #
@@ -2523,6 +2531,19 @@ class Store:
             self._prestudied = set(PRESTUDIED_COLUMNS) <= names
         return self._prestudied
 
+    def _seen_column(self):
+        """SPOILER-SAFE: whether this store has `works.seen_before` yet (a busy first open leaves it to a later one)."""
+        if not getattr(self, "_seen", False):                  # a reader made with `Store.__new__` has none
+            self._seen = any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)"))
+        return self._seen
+
+    def feed_work_cols(self):
+        """SPOILER-SAFE: FEED_WORK_FIELDS as a SELECT's columns — `seen_before` read as NULL on a store still without
+        it, so every reader of the feed's works reads either store."""
+        if self._seen_column():
+            return ", ".join(FEED_WORK_FIELDS)
+        return ", ".join("NULL" if f == "seen_before" else f for f in FEED_WORK_FIELDS)
+
     def feed_item_cols(self):
         """J-STONES: FEED_ITEM_FIELDS as a SELECT's columns — `prestudied_at` read as NULL on a store still without it
         (a busy first open leaves the column to a later one), so every reader of the feed's rows reads either store."""
@@ -2538,7 +2559,11 @@ class Store:
             if sql.startswith("ALTER") and sql.split()[5] in names:
                 continue
             self.conn.execute(sql)
+        if not any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)")):
+            for sql in SEEN_SQL:                # SPOILER-SAFE: *Seen it before*'s column, the same way
+                self.conn.execute(sql)
         self._prestudied = False                # (read again when next asked: a write rolled back takes them back)
+        self._seen = False
 
     def _added_prestudied(self):
         """J-STORE: the pre-studied columns and their index, made at the first open by a writer of a store made before
@@ -2546,7 +2571,7 @@ class Store:
         at every other open. A store not made yet, a newer one, a damaged or busy one (or this process inside a write
         already) is left as it is: a later open makes them. Never a version or data change."""
         try:
-            if self._prestudied_column() or self._wlock.depth:
+            if (self._prestudied_column() and self._seen_column()) or self._wlock.depth:
                 return
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone():
                 return
@@ -2556,6 +2581,7 @@ class Store:
                 self._make_prestudied()
         except (StoreError, sqlite3.Error):
             self._prestudied = False
+            self._seen = False
 
     def close(self):
         """Close the handle, never checkpointing outside the write lock (`_close`, §6.12). Inside `held()`, nothing
@@ -3058,9 +3084,9 @@ class Store:
         changed rows sit in (a piece's kind or name written feeds its rows: `_set_piece`). A piece no row names is gone.
         A group's `title` None: the window derives "<first item's work's title> + N more"; a run's title is never shown
         (its work's is)."""
-        work_cols = ", ".join(FEED_WORK_FIELDS)
         piece_cols = ", ".join(FEED_PIECE_FIELDS)
         with self._reading():
+            work_cols = self.feed_work_cols()
             item_cols = self.feed_item_cols()
             meta = self._meta()
             version, now_epoch = meta["state_version"], meta["epoch"]
@@ -7201,6 +7227,29 @@ class Store:
                     for w in dict.fromkeys(work_ids)]
             return change if any(done) else None
 
+    def set_seen_before(self, work_ids, on):
+        """SPOILER-SAFE (Q4): ⋯ *Seen it before* on the titles (`on`), or off — its date, or NULL (`SEEN_SQL`). A
+        title's field (`_set_work_fields`): its Undo the works' value check; a title marked already keeps its date. ->
+        the change, None when nothing changed (or the store has no column yet)."""
+        if not self._seen_column():
+            return None
+        with self._command("set_seen_before") as cmd:
+            change = self._change(cmd, "set_seen_before")
+            stamp = _now()
+            done = []
+            for w in dict.fromkeys(work_ids):
+                row = self.conn.execute("SELECT seen_before FROM works WHERE id = ?", (w,)).fetchone()
+                if row is None or bool(row[0]) == bool(on):
+                    continue
+                done.append(self._set_work_fields(cmd, change, w, {"seen_before": stamp if on else None}))
+            return change if any(done) else None
+
+    def seen_before_works(self):
+        """SPOILER-SAFE: the ids of the titles marked *Seen it before* (a set; empty on a store without the column)."""
+        if not self._seen_column():
+            return set()
+        return {r[0] for r in self.conn.execute("SELECT id FROM works WHERE seen_before IS NOT NULL")}
+
     def media_type(self, work_id):
         """(type, by) a title shows (05 §5.4): its stored type ('user' or 'hato'), else the guess with by None — or
         (None, None), which the window shows as *Video* (G2.2-5)."""
@@ -9095,8 +9144,8 @@ def _write_image(store, image, meta):
     if not store._dates_column():               # Kura-WD: a rebuild in place of a store a busy open left without it
         for sql in ADDED_DATES_SQL:
             conn.execute(sql)
-    if not store._prestudied_column():          # J-STORE: the same, for the pre-studied columns
-        store._make_prestudied()
+    if not store._prestudied_column() or not store._seen_column():  # J-STORE: the same, for the pre-studied columns
+        store._make_prestudied()                                    # (and SPOILER-SAFE's *Seen it before*)
     tables = image["tables"]
     roots = tables.get("roots")
     if roots and roots["rows"]:

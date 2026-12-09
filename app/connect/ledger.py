@@ -321,6 +321,35 @@ def left_of(language, item_ids, db_path=None):
     return out
 
 
+def waiting_of(conn, language):
+    """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item's newest pick that wait for a
+    sentence from what you've watched (`left` with why `LEFT_WAITS`), in their order; items with none left out. One
+    grouped read of the language's jobs (the newest pick of each item, as `left_of` reads it), only the picks that name
+    the reason parsed. `conn`: the ledger's own or a read-only one (the status record's)."""
+    out = {}
+    try:
+        rows = conn.execute(
+            "SELECT j.item_id, j.picked FROM jobs j JOIN (SELECT MAX(id) AS id FROM jobs WHERE language = ? AND "
+            "picked IS NOT NULL GROUP BY item_id) n ON j.id = n.id WHERE j.picked LIKE ?",
+            (language, f"%{LEFT_WAITS}%")).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such column" in str(e):
+            return out                  # a ledger older than `picked`: nothing ever waited in it
+        raise
+    for item_id, raw in rows:
+        try:
+            left = (json.loads(raw) or {}).get("left") or ()
+        except (ValueError, AttributeError):
+            continue
+        if not isinstance(left, list):
+            continue
+        keys = [(str(w["word"]), str(w.get("reading") or "")) for w in left
+                if isinstance(w, dict) and w.get("word") and w.get("why") == LEFT_WAITS]
+        if keys:
+            out[item_id] = keys
+    return out
+
+
 def listed_of(language, item_ids, db_path=None):
     """{item_id: {word: True / False}} — whether each word a job of the item picked was on the list then (`pick`'s
     `listed`; a later job's pick over an earlier one's), read-only, without the ledger's own open (no schema written,
@@ -722,6 +751,16 @@ class Ledger:
                                 (language, item_id, source, now, now, LEVEL, json.dumps(words, ensure_ascii=False),
                                  store_id, asked_at))
         return cur.lastrowid
+
+    def waiting_words(self, language):
+        """SPOILER-SAFE: `waiting_of` for the items no open job holds (an open job picks them again itself)."""
+        found = waiting_of(self.conn, language)
+        if found:
+            marks = ",".join("?" * len(OPEN))
+            for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "
+                                                f"({marks})", (language,) + OPEN):
+                found.pop(item_id, None)
+        return found
 
     def mined_items(self, language):
         """TOP-UP: every item a first mining finished (`mined`, one read for all): a `done` job of any kind but a level

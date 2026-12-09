@@ -1066,6 +1066,20 @@ def spoiler_files(language, ai, mode):
     return out
 
 
+def spoiler_items(language, ai, mode):
+    """`spoiler_files` as the store's item ids (a frozenset; None at ALLOWED) — Connect's look at the words that waited
+    (`level.unwait`). Kept beside it, once per `_dates` answer."""
+    if mode not in (NEXT, NONE):
+        return None
+    info = _dates(language, ai)[0]
+    hit = _SAFE.get((language, ai, mode, "items"))
+    if hit is not None and hit[0] is info:
+        return hit[1]
+    out = frozenset(v[0] for v in info.values() if len(v) > 8 and (v[7] or (mode == NEXT and v[8])))
+    _SAFE[(language, ai, mode, "items")] = (info, out)
+    return out
+
+
 def spoiler_filter(language, files, settings=None):
     """`files` (paths, in their order) a sentence may come from under the learner's *Spoilers* — the doors that read a
     list of files (`sentence_corpus.library_files`: the library search, Piyo, Backfill's 例文; `sentence_corpus.build`:

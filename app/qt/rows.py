@@ -805,7 +805,7 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
         p.setPen(QPen(style.qcolor(col["warn"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)
-    elif status.kind in ("mine", "deleted", "nothing", "no_subs"):      # Kura-NT: *Nothing new* as *No cards*
+    elif status.kind in ("mine", "deleted", "nothing", "no_subs", "waits"):    # Kura-NT: *Nothing new* as *No cards*
         p.setPen(QPen(style.qcolor(col["line-hi"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)

@@ -174,6 +174,40 @@ def test_a_library_build_records_the_library_it_read_and_growth_is_measured_agai
     assert backfill.growth("ja") >= backfill.GROWTH
 
 
+@pytest.mark.parametrize("skew", [-1, 1], ids=["older", "newer"])
+def test_a_token_store_of_another_schema_has_no_library_size(skew):
+    # SKEW-READERS: a store another Surasura left is read as not built, as every reader of it reads it — its sums were
+    # counted by another schema's rules. Until the window or a Generate builds it again, the growth isn't measured
+    # (the "no token store" case below: nothing rebuilt by itself), and the look writes nothing into it.
+    import sqlite3
+    tier = os.path.join(get_data_path("ja"), "HighPriority", "山の探検")
+    os.makedirs(tier)
+    path = os.path.join(tier, "第1話.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(LIBRARY)
+    token_index.reconcile_language("ja", [path])
+    assert patterns_build.library_size("ja") is not None
+    db = token_index.store_path_for("ja")
+    conn = sqlite3.connect(db)
+    conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION + skew}")
+    conn.commit()
+    conn.close()
+    def on_disk():                              # the database and its -wal, as they stand
+        parts = []
+        for p in (db, db + "-wal"):
+            if os.path.exists(p):
+                with open(p, "rb") as f:
+                    parts.append(f.read())
+            else:
+                parts.append(None)
+        return parts
+    before = on_disk()
+    assert patterns_build.library_size("ja") is None
+    _set(library_tokens=10)
+    assert backfill.growth("ja") is None
+    assert on_disk() == before
+
+
 def test_a_general_corpus_records_no_library(tmp_path):
     # Its meta is no one's library: a general set is never rebuilt from the library, and never measured against it.
     _store([500, 700])

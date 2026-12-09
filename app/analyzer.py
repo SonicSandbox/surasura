@@ -6444,22 +6444,10 @@ def _plan_kept(language, sig, results_dir):
 
 def _token_store_meta(language, key):
     """A value the language's token store keeps in its meta table, as written (`Store.set_meta`), read through a
-    `mode=ro` connection — None when there is no store or no such value. Never writes, never raises."""
-    import pathlib
-    import sqlite3
+    `mode=ro` connection (`token_index.read_meta_text`) — None when there is no store, no such value, or a store of
+    another schema (read as not built: SKEW-READERS). Never writes, never raises."""
     from app import token_index as _ti
-    path = _ti.store_path_for(language)
-    if not os.path.isfile(path):
-        return None
-    try:
-        conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5.0)
-        try:
-            row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        finally:
-            conn.close()
-        return row[0] if row else None
-    except sqlite3.Error:
-        return None
+    return _ti.read_meta_text(language, key)
 
 
 def compute_run_signature(language, found_files, args, order_free=False, aside=()):

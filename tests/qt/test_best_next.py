@@ -193,9 +193,12 @@ def test_up_on_a_title_that_reached_the_top_since_it_was_counted_moves_nothing(w
     _seed, win, writer, _services = world()
     sheet = open_sheet(win)
     sheet.show_all()
-    hero = win.page_widgets["current"].view_model.rows[0]
-    row = next(r for r in sheet.rows_ if not r.isHidden() and r.pick.row is not None and r.pick.row.key == hero.key)
-    stale = row.pick._replace(row=row.pick.row._replace(index=1))
+    view = win.page_widgets["current"].view_model
+    row = next(r for r in sheet.rows_ if not r.isHidden() and r.pick.row is not None and r.pick.row.tier == "now")
+    stale = row.pick
+    # (the seed's Up Next is hato's mix, never ranked: the list as it is at the press has this title first instead)
+    now = next(r for r in view.rows if r.key == stale.row.key)
+    win.moves.base = lambda: view._replace(rows=[now] + [r for r in view.rows if r.key != now.key])
     writer.calls.clear()
     sheet.to_top(stale)
     assert [c for c in writer.calls if c[0] == "move"] == []

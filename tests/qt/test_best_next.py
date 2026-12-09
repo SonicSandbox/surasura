@@ -7,6 +7,8 @@ What a wrong answer would cost a learner:
   * ↑ that moves the wrong part, or nothing, or a title already at the top;
   * the switch forgotten at the next open.
 """
+import types
+
 import pytest
 
 pytest.importorskip("PyQt6")
@@ -46,6 +48,19 @@ class Provider:
         self.closed = True
 
 
+def choose(win, mode):
+    """The language's choice read (`Services.level` -> `_show_level`, as the real window gets it): the test window has
+    no level pop, so a stand-in takes its part for the call."""
+    held = win.duties
+    win.duties = types.SimpleNamespace(pop=types.SimpleNamespace(set_level=lambda *a, **k: None))
+    win._paint_level = lambda: None
+    try:
+        win._show_level(("common", False, None, mode, 120 if mode == "list" else 95))
+    finally:
+        win.duties = held
+        del win._paint_level
+
+
 @pytest.fixture
 def world(qapp):
     made = []
@@ -56,7 +71,7 @@ def world(qapp):
         win, services = open_window(qapp, seed, writer)
         services.density = Provider()
         made.append((win, services))
-        win._show_level(("common", False, None, mode, 120 if mode == "list" else 95))
+        choose(win, mode)
         return seed, win, writer, services
     yield make
     for win, services in made:
@@ -74,12 +89,12 @@ def open_sheet(win):
 def test_the_link_shows_only_while_word_list_picks_the_words(world, mode):
     _seed, win, _writer, services = world(mode)
     assert win.best_link.isHidden() and services.density.asked == 0      # nothing counted for a learner who never sees it
-    win._show_level(("common", False, None, "list", 120))
+    choose(win, "list")
     assert not win.best_link.isHidden() and wait_until(lambda: services.density.asked > 0, 2)
     head = win.page_widgets["current"].head_row
     assert head.indexOf(win.best_link) == head.count() - 1               # the right end of Current's heading
     sheet = open_sheet(win)
-    win._show_level(("common", False, None, mode, 95))                   # Level or Coverage % chosen again
+    choose(win, mode)                   # Level or Coverage % chosen again
     assert win.best_link.isHidden() and not sheet.isVisible()
 
 

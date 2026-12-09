@@ -202,6 +202,126 @@ def test_up_on_a_title_that_reached_the_top_since_it_was_counted_moves_nothing(w
     assert win.toasts.card.base == strings.BEST_AT_TOP.format(title=stale.title)
 
 
+@pytest.fixture
+def learner(qapp, monkeypatch):
+    """The window a learner opens (lane rule: a flow walked whole): the seed's library in `language` with the recording
+    writer, the bar's duties (their stand-ins), the Settings page over the test root's settings.json, and this
+    language's last-Generate library map (the word list's numbers). Stood in for: the file picker, the bands' numbers
+    (as WL-4's flow test) and the density's figures (the counting itself: `tests/test_best_next_density.py`)."""
+    import json
+    import os
+    import shutil
+    from app import path_utils
+    from app import word_list
+    from app.qt import settings_live, shell
+    from app.services import library_reader
+    from app.services.jobs import JobRegistry
+    from app.services.status import StatusService
+    from tests.qt.test_jobs_bar import FakeAutomation, FakeChores, FakeController, FakeUpdates, QuietReader, set_up
+    from tests.qt.test_level_menu import PREVIEWS
+    from tests.qt.test_word_list_settings import _resource
+    monkeypatch.setattr(settings_live, "read_previews", lambda settings, language: PREVIEWS)
+    made = []
+
+    def make(language):
+        settings_path = path_utils.get_settings_path()
+        os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump({"target_language": language, "connect_enabled": True}, f, ensure_ascii=False)
+        dest = word_list.library_path()
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(_resource(language, "library_frequency.json"), dest)
+        seed = window_seed.build(language=language)
+        writer = Writer(seed.library)
+        log = []
+        registry = JobRegistry()
+        reader = library_reader.LibraryReader(seed.opener, language=language, numbers=seed.numbers,
+                                              mining=seed.mining, poll=0.02)
+        services = shell.Services(library=reader, writer=writer, registry=registry,
+                                  status=StatusService(registry, reader=QuietReader()), controller=FakeController(log),
+                                  updates=FakeUpdates(log), automation=FakeAutomation(log), chores=FakeChores(log))
+        set_up(services)
+        services.density = Provider()
+        win = shell.open_window(qapp, services)
+        made.append((win, services))
+        win.resize(1280, 900)
+        win.show()
+        page = win.page_widgets["current"]
+        assert wait_until(lambda: win.duties is not None and page.view_model is not None
+                          and not page.view_model.loading, 10)
+        return win, writer, services
+    yield make
+    for win, services in made:
+        win.close()
+        services.shutdown(0.5)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_learner_picks_their_word_list_then_mines_the_best_title_next_then_goes_back_to_the_level(learner, language):
+    """The whole flow the way a learner walks it (Settings' clicks, the link, the sheet's presses), each step's wait:
+    the link comes only with *Word list*, the sheet ranks, the switch is kept, ↑ on a Goal title moves its first part
+    to the top of Current with the writer's toast and the list washes it, and the level again takes the link away."""
+    from PyQt6.QtWidgets import QApplication
+    from tests.qt.test_word_list_settings import LISTS, _click_choice, _resource
+    win, writer, services = learner(language)
+    assert win.language == language
+    assert win.best_link.isHidden() and services.density.asked == 0          # the level picks: no link, nothing counted
+
+    # Settings › Level › *Choose words by* › *Word list*: the picker answered with this language's list
+    win.show_tab("settings")
+    page = win.settings_page
+    assert wait_until(lambda: page.built, 20) and wait_until(lambda: "looked" in page._ctx(), 10)
+    page.reveal("strategy")
+    QApplication.processEvents()
+    page.takes["strategy"].__self__.open_file = lambda _title: _resource(language, LISTS[language])
+    _click_choice(page, "list")
+    assert wait_until(lambda: (services.settings.get().get("strategy_by_language") or {}).get(language) == "list", 10)
+
+    # back on Current: the link at the heading's right end, the figures asked for
+    win.show_tab("current")
+    assert wait_until(lambda: win.best_link.isVisible(), 10)
+    assert wait_until(lambda: services.density.asked > 0, 5)
+    sheet = open_sheet(win)
+    assert sheet.view == "whole" and [r.rank for r in sheet.rows_ if not r.isHidden()][:3] == [1, 2, 3]
+
+    # the switch: *Next 2 hours*, kept for the next open
+    QTest.mouseClick(sheet.views["next"], LEFT)
+    assert sheet.view == "next" and services.settings.get().get("best_next_view") == "next"
+    QTest.mouseClick(win.best_link, LEFT)
+    assert not sheet.isVisible()
+    sheet = open_sheet(win)
+    assert sheet.views["next"].isChecked()
+
+    # ↑ on a Goal title: the sheet closes, its first part goes before Up Next, the toast names it, the list washes it
+    sheet.show_all()
+    row = next(r for r in sheet.rows_ if not r.isHidden() and r.pick.goal is not None)
+    work = row.pick.goal
+    writer.calls.clear()
+    QTest.mouseClick(row.up, LEFT)
+    assert not sheet.isVisible()
+    moves = [c for c in writer.calls if c[0] == "move"]
+    assert moves and moves[0][1] == list(work.pieces[0].item_ids)
+    assert work.title in win.toasts.card.base
+    first = work.pieces[0].item_ids[0]
+    current = win.page_widgets["current"]
+    assert wait_until(lambda: win.goal_sheet.washed is not None, 5)
+    assert wait_until(lambda: any(e.id == first for e in current.view_model.rows[0].episodes), 5)    # Up Next now
+
+    # Settings again: Level (*Frequency*) — the link goes, and nothing is asked any more
+    win.show_tab("settings")
+    page.reveal("strategy")
+    QApplication.processEvents()
+    _click_choice(page, "freq")
+    assert wait_until(lambda: (services.settings.get().get("strategy_by_language") or {}).get(language) == "freq", 10)
+    win.show_tab("current")
+    assert wait_until(lambda: win.best_link.isHidden(), 10)
+    asked = services.density.asked
+    win.show_tab("finished")
+    win.show_tab("current")
+    QApplication.processEvents()
+    assert services.density.asked == asked and not win.best_next.isVisible()
+
+
 def test_every_control_on_the_sheet_is_wired_tipped_and_named(world):
     _seed, win, _writer, _services = world()
     open_sheet(win)

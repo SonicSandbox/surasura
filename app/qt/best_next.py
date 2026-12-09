@@ -12,7 +12,8 @@ its iris top edge, rising on its spring; ✕, Esc, Back and a click outside clos
 - **The switch** at the top, *Whole show* · *Next 2 hours* (Whole show the default), remembered (`best_next_view`).
 - **↑** closes the sheet and moves the title's next part to the top of Current — a Goal title by Goal's sheet's *Move to
   the top* (`GoalSheet.bring_up`), a Current or Soon title by its row's ⋯ *Up next* (`DragController.menu_pick`): the
-  writer's toast and Undo; the list scrolls to it and washes it (`GoalSheet.seek`).
+  writer's toast and Undo; the list scrolls to it and washes it (`GoalSheet.seek`). A title that has left the list
+  since it was counted (or became Up Next) moves nothing, and a toast says why.
 
 Nothing here counts, reads or writes the store: the figures come from the provider, every move goes through the window's
 writer.
@@ -108,8 +109,8 @@ class PickRow(QWidget):
         self.up.clicked.connect(lambda _c=False: self.sheet.to_top(self.pick))
 
     def set_pick(self, pick, rank, share):
-        if (pick, rank, share) == (self.pick, self.rank, self.share):
-            return
+        if pick is self.pick and rank == self.rank and share == self.share:
+            return                       # (by identity: a Pick holds its row, whose == would walk every episode)
         self.pick, self.rank, self.share = pick, rank, share
         self.setToolTip(tip(pick))
         self.setAccessibleName(f"{rank}. {pick.title} · {meta(pick)} · {strings.BEST_RATE.format(rate=rate_text(pick.rate))}")
@@ -399,16 +400,34 @@ class BestSheet(motion.Overlay):
         if pick is None or at_top(pick):
             return None
         self.close()
-        goal_sheet = getattr(self.win, "goal_sheet", None)
-        if pick.goal is not None:
-            return goal_sheet.bring_up(pick.goal, "top") if goal_sheet is not None else None
         moves = getattr(self.win, "moves", None)
-        if moves is None or pick.row is None:
+        goal_sheet = getattr(self.win, "goal_sheet", None)
+        if moves is None:
             return None
-        moves.menu_pick(pick.row, "next")
-        if goal_sheet is not None and pick.row.episodes:
-            goal_sheet.seek(pick.row.episodes[0].id)
+        # the ranks were counted on a worker: the title is looked up in the list as it is now (another move or a Done
+        # since can have taken it out, or made it Up Next) — never a silent close, never stale ids moved
+        base = moves.base()
+        if pick.goal is not None:
+            works = getattr(getattr(base, "goal", None), "works", None) or ()
+            here = next((w for w in works if w.key == pick.goal.key), None)
+        else:
+            here = next((r for r in getattr(base, "rows", None) or () if r.key == pick.row.key), None)
+        if here is None:
+            return self._tell(strings.BEST_GONE.format(title=pick.title))
+        if pick.goal is not None:
+            return goal_sheet.bring_up(here, "top") if goal_sheet is not None else None
+        if here is base.rows[0]:
+            return self._tell(strings.BEST_AT_TOP.format(title=pick.title))
+        moves.menu_pick(here, "next")
+        if goal_sheet is not None and here.episodes:
+            goal_sheet.seek(here.episodes[0].id)
         return True
+
+    def _tell(self, text):
+        toasts = getattr(self.win, "toasts", None)
+        if toasts is not None:
+            toasts.show(text)
+        return None
 
     # --- painting ---------------------------------------------------------------------------------------------- #
     def paintEvent(self, _event):

@@ -14,6 +14,7 @@ What these prove, on real lines (tests/Test Resources' episodes, the score's own
 import copy
 import json
 import os
+import sqlite3
 
 import pytest
 
@@ -358,6 +359,37 @@ def test_a_watched_or_allowed_episode_mines_as_today(tmp_path, monkeypatch):
         for spoilers in ("allowed", "next", "none"):
             job = {"id": 9, "item_id": 7, "kind": "new", "store_id": "s-1"}
             assert runner._best(_SpoilSteps(spoilers), ledger, "ja", job, words, here) == (words, []), spoilers
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("fails", ["choose", "ledger"])
+def test_under_none_a_failure_after_the_episode_is_known_unwatched_makes_its_words_wait(
+        tmp_path, monkeypatch, language, fails):
+    # why: decision 4 (a failure never a spoiler) — once the mined episode is known to be past what you've watched, a
+    # failing sentence read or a busy ledger must not hand the words back with that episode's own lines (Nearest's
+    # fallback): every word waits instead, and is made once a safe line comes
+    from app.connect import runner
+    from app.connect.ledger import Ledger
+    from tests.connect.test_kantan_sd_dial import _words
+    keys = {"ja": (("冒険", "ボウケン"), ("迷宮", "メイキュウ")), "zh": (MARKET, ("牛肉面", "niúròumiàn"))}[language]
+    here = str(tmp_path / "ep07.srt")
+    monkeypatch.setattr(sentences, "spoiler_files", lambda language, ai, mode: frozenset())
+    if fails == "choose":
+        def broken(*_a, **_k):
+            raise RuntimeError("the list can't be read")
+        monkeypatch.setattr(sentences, "choose", broken)
+    else:                               # a safe line in a book (no video): its level job can't be queued
+        line = sentences.Choice("book.txt", 3, "safe", 0, 0.1, False, True)
+        monkeypatch.setattr(sentences, "choose", lambda language, keys_, **_k: {k: [line] for k in keys_})
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        if fails == "ledger":
+            def busy(*_a, **_k):
+                raise RuntimeError("database is locked")
+            monkeypatch.setattr(ledger, "queue_level", busy)
+        job = {"id": 9, "item_id": 7, "kind": "new", "store_id": "s-1"}
+        kept, moved = runner._best(_SpoilSteps("none"), ledger, language, job, _words(*keys), here)
+    assert kept == [], "no word keeps the unwatched episode's own line"
+    assert moved == [{"word": k[0], "reading": k[1], "waits": True} for k in keys]
 
 
 # --- step 5's rest: the waiting word made after you watch, D1's line, the journey's *no sentence yet* ---------------- #
@@ -803,6 +835,81 @@ def test_an_offer_with_anki_closed_waits_for_a_look_that_can_read_it(monkeypatch
         offer_mod.check(ledger, "ja", {"logic": {"spoilers": "none"}}, "u")
         assert offer_mod.offer("ja", ledger.conn) is None
         assert ledger.conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'spoiler_offer:%'").fetchone()[0] == 0
+
+
+def test_an_offer_with_the_store_unreadable_records_nothing_and_the_next_look_works_it_out(monkeypatch, tmp_path):
+    # why: decision 4 — the store says which episode each card's line came from (a line may be another episode's);
+    # with it unreadable the offer would be worked out from the cards' own episodes and kept for good: record nothing
+    from app.connect import library
+    (fw, fr), _other = WAITERS["ja"]
+    offer_mod, ledger, _anki, _asked = _offer_world(monkeypatch, tmp_path, "ja", frozenset(), {fw})
+
+    def locked(*_a, **_k):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(library, "open_store", locked)
+    with ledger:
+        _made(ledger, "ja", 2, [(101, fw, fr, "a")])
+        offer_mod.check(ledger, "ja", {"logic": {"spoilers": "none"}}, "u")
+        assert ledger.conn.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'spoiler_offer:%'").fetchone()[0] == 0
+        monkeypatch.setattr(library, "open_store", lambda *_a, **_k: None)         # (no store: each card's episode)
+        offer_mod.check(ledger, "ja", {"logic": {"spoilers": "none"}}, "u")
+        assert offer_mod.offer("ja", ledger.conn)["cards"] == 1
+
+
+def test_a_look_whose_read_of_the_answer_fails_never_offers_an_answered_one_again(monkeypatch, tmp_path):
+    # why: a read of the record that fails is not "never asked": the look records nothing, the answer stands
+    (fw, fr), _other = WAITERS["ja"]
+    offer_mod, ledger, _anki, _asked = _offer_world(monkeypatch, tmp_path, "ja", frozenset(), {fw})
+    with ledger:
+        _made(ledger, "ja", 2, [(101, fw, fr, "a")])
+        on = {"logic": {"spoilers": "none"}}
+        offer_mod.check(ledger, "ja", on, "u")
+        offer_mod.decline("ja", ledger)
+        real = ledger.conn
+
+        class Busy:                     # the ledger's connection, its read of the record locked once
+            def execute(self, sql, *args):
+                if sql.startswith("SELECT value FROM meta"):
+                    raise sqlite3.OperationalError("database is locked")
+                return real.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+        ledger.conn = Busy()
+        try:
+            offer_mod.check(ledger, "ja", on, "u")
+        finally:
+            ledger.conn = real
+        assert offer_mod._load(ledger.conn, "ja")["state"] == offer_mod.DECLINED
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_swap_them_failing_on_a_card_asks_the_rest_later_and_never_one_twice(monkeypatch, tmp_path, language):
+    # why: one Swap ask a card — a failure on the second card leaves the offer pending for the cards not yet asked
+    # (counted so), and the next *Swap them* asks only those
+    from app.connect import swap
+    (fw, fr), (ow, orr) = WAITERS[language]
+    offer_mod, ledger, _anki, asked = _offer_world(monkeypatch, tmp_path, language, frozenset(), {fw, ow})
+    real = swap.make_card
+    fail = {"on": ow}
+
+    def flaky(*a, **k):
+        if a[1] == fail["on"]:
+            raise RuntimeError("database is locked")
+        return real(*a, **k)
+    monkeypatch.setattr(swap, "make_card", flaky)
+    with ledger:
+        _made(ledger, language, 2, [(101, fw, fr, "a"), (102, ow, orr, "b")])
+        offer_mod.check(ledger, language, {"logic": {"spoilers": "none"}}, "u")
+        assert offer_mod.offer(language, ledger.conn)["cards"] == 2
+        with pytest.raises(RuntimeError):
+            offer_mod.accept(language, ledger)
+        assert [a[1] for a, _k in asked] == [fw]
+        assert offer_mod.offer(language, ledger.conn)["cards"] == 1, "the card asked is no longer counted"
+        fail["on"] = None
+        assert offer_mod.accept(language, ledger) == 1
+        assert [a[1] for a, _k in asked] == [fw, ow], "each card asked once"
+        assert offer_mod.offer(language, ledger.conn) is None
 
 
 def test_the_windows_frozen_settings_read_the_same_spoilers():

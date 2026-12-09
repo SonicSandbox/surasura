@@ -28,11 +28,18 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _load(conn, language):
+def _load(conn, language, strict=False):
+    """The record, or None (none, or a value not ours). A read that fails: None — or, `strict` (Connect's look, which
+    writes after it), raised, so a transient failure never reads as "never asked" and re-offers an answered one."""
     try:
         row = conn.execute("SELECT value FROM meta WHERE key = ?", (KEY.format(language),)).fetchone()
+    except Exception:           # (a ledger without the table: no offer)
+        if strict:
+            raise
+        return None
+    try:
         got = json.loads(row[0]) if row else None
-    except Exception:           # (a ledger without the table, a value not ours: no offer)
+    except (TypeError, ValueError):
         return None
     return got if isinstance(got, dict) else None
 
@@ -64,13 +71,15 @@ def _made(conn, language):
 
 
 def _line_items(language, notes, store=None):
-    """{note id: the item its line was cut from} (the store's `made_lines`; a note it doesn't hold: absent)."""
+    """{note id: the item its line was cut from} (the store's `made_lines`; a note it doesn't hold: absent), or None
+    when the store can't be read now (the caller records nothing: a card's line may be another episode's)."""
     from app.connect import library
     own = store is None
     try:
         store = store if store is not None else library.open_store(language)
-    except Exception:           # (no store to read now: each card's own episode, its job's item)
-        return {}
+    except Exception:
+        log.info("Spoilers: the store wasn't read for the cards' lines (%s)", language, exc_info=True)
+        return None
     if store is None:
         return {}
     try:
@@ -113,7 +122,7 @@ def check(ledger, language, settings, url, store=None):
     from app.connect import sentences, swap
     try:
         mode = sentences.spoilers_of(settings)
-        state = _load(ledger.conn, language)
+        state = _load(ledger.conn, language, strict=True)
         if mode == sentences.ALLOWED:
             if state is not None:
                 _forget(ledger, language)
@@ -123,6 +132,8 @@ def check(ledger, language, settings, url, store=None):
         made = _made(ledger.conn, language)
         let_in = sentences.spoiler_items(language, sentences.ai_voice(settings, language), mode) if made else None
         lines = _line_items(language, made, store) if made else {}
+        if lines is None:
+            return                              # the store not read: the next look tries
         outside = {n: v for n, v in made.items() if lines.get(n, v[3]) not in (let_in or ())}
         fresh = _never_studied(url, outside) if outside and url else {}
         if outside and not url:
@@ -156,7 +167,7 @@ def offer(language, conn=None):
     finally:
         if own:
             conn.close()
-    cards = [c for c in got.get("cards") or () if isinstance(c, dict)]
+    cards = [c for c in got.get("cards") or () if isinstance(c, dict) and not c.get("asked")]
     if got.get("state") != PENDING or not cards:
         return None
     return {"cards": len(cards), "none": int(got.get("none") or 0),
@@ -185,14 +196,17 @@ def accept(language, ledger=None):
         if state.get("state") != PENDING:
             return 0
         asked = 0
-        for c in state.get("cards") or ():
-            if not isinstance(c, dict) or not c.get("word"):
-                continue
-            got = swap.make_card(language, c["word"], c.get("reading") or None, old_note=c.get("note"),
-                                 old_card=c.get("card"), by=swap.BY_SWAP, ledger=ledger, wake=False)
-            asked += int(got.get("state") == swap.ASKED)
-        state.update(state=ACCEPTED, answered=_now())
-        _save(ledger, language, state)
+        try:                    # each card asked once: one that fails leaves the rest pending, never asks one twice
+            for c in state.get("cards") or ():
+                if not isinstance(c, dict) or not c.get("word") or c.get("asked"):
+                    continue
+                got = swap.make_card(language, c["word"], c.get("reading") or None, old_note=c.get("note"),
+                                     old_card=c.get("card"), by=swap.BY_SWAP, ledger=ledger, wake=False)
+                c["asked"] = True
+                asked += int(got.get("state") == swap.ASKED)
+            state.update(state=ACCEPTED, answered=_now())
+        finally:
+            _save(ledger, language, state)
     finally:
         if own:
             ledger.close()

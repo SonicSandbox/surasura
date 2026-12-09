@@ -1154,7 +1154,7 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
     allowed = spoiler_files(language, ai, spoilers_of(settings)) if spoilers else None
     if allowed is not None:
         inside = [at for at in inside if os.path.normcase(os.path.abspath(at)) in allowed] if inside is not None \
-            else sorted(allowed)
+            else allowed                # (the score makes a set of what it is handed: never sorted for it)
         if here_key not in allowed:
             here_key = None             # the mined episode is past what you've watched: never its line
     reached = {}

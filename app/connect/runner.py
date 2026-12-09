@@ -2075,6 +2075,7 @@ def _best(steps, ledger, lang, job, words, here):
     or a text never calls it)."""
     if not words or not here or job.get("asked_at") or job.get("kind") == ASKED:
         return words, []
+    spoiled = False
     try:
         from app.connect import sentences
         # *Spoilers* (SPOILER-SAFE): an episode past what you've watched gives no line — each word is cut from its safe
@@ -2088,9 +2089,9 @@ def _best(steps, ledger, lang, job, words, here):
         found = sentences.choose(lang, [(w["word"], w["reading"]) for w in words], here=here, dial=sentences.BEST,
                                  reach=lambda item_id: item_id != own and steps.video(lang, {"item_id": item_id})
                                  is not None, books=bool(mines is not None and mines(lang, "books")), top=1)
-    except Exception as e:      # never the mining's fault: the episode's own lines, as Nearest
+    except Exception as e:      # never the mining's fault: the episode's own lines, as Nearest (an unwatched one: wait)
         log.info("Connect: Best sentences not read (%s): %s", lang, e)
-        return words, []
+        return _all_wait(words) if spoiled else (words, [])
     kept, moved, own_weight = [], [], None
     try:
         with ledger.transaction():
@@ -2129,8 +2130,14 @@ def _best(steps, ledger, lang, job, words, here):
                 moved.append({"word": key[0], "reading": key[1], "item_id": top.item_id, "text": top.text})
     except Exception as e:              # the ledger busy: nothing moved (its transaction undone), as Nearest
         log.info("Connect: Best sentences not kept (%s): %s", lang, e)
-        return words, []
+        return _all_wait(words) if spoiled else (words, [])
     return kept, moved
+
+
+def _all_wait(words):
+    """*Spoilers*: a failure once the mined episode is known past what you've watched -> every word waits (no card
+    now, never that episode's own line; made once a safe line comes)."""
+    return [], [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words]
 
 
 def _borrow(steps, lang, job, words):

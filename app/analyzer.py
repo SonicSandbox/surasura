@@ -5710,7 +5710,7 @@ class ListSentences:
             # dates); None at Allowed — every file, as before
             allowed = connect_sentences.spoiler_files(self.language, connect_sentences.ai_voice(settings, self.language),
                                                       connect_sentences.spoilers_of(settings))
-            self.only = None if allowed is None else sorted(allowed)
+            self.only = allowed             # (the score makes a set of what it is handed: never sorted for it)
             self.spoil_at = spoil_stamp(allowed)
         root = self.moment.root
         tab = self.table
@@ -7018,9 +7018,18 @@ def spoil_stamp(allowed):
     """The files *Spoilers* let a draw's lines come from (`connect.sentences.spoiler_files`) as the redraw marker names
     them (SPOILER-SAFE): a short digest, order-free — None at Allowed (every file: the marker of before, no key). A
     watched mark or un-mark moves it, so the journey drawn with the old set is owed a redraw from the plan."""
+    global _SPOIL_LAST
     if allowed is None:
         return None
-    return hashlib.sha1("\n".join(sorted(allowed)).encode("utf-8")).hexdigest()[:16]
+    last = _SPOIL_LAST
+    if last[0] is allowed:          # (`spoiler_files` hands the same set while the store is unchanged: stamped once)
+        return last[1]
+    stamp = hashlib.sha1("\n".join(sorted(allowed)).encode("utf-8")).hexdigest()[:16]
+    _SPOIL_LAST = (allowed, stamp)
+    return stamp
+
+
+_SPOIL_LAST = (None, None)          # (the set `spoil_stamp` stamped last, its stamp): every journey ask reads it
 
 
 def spoil_drawn(language, marker, settings=None):

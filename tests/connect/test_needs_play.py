@@ -61,14 +61,14 @@ VIDEO = r"D:\アニメ\夜明けの旅団 & co\第01話 [1080p].mkv"       # spa
 SUB = r"C:\Users\x\AppData\Local\Houseki\Surasura\data\ja\Library\夜明けの旅団\第01話.ja.srt"
 
 
-# Sonic (12-08): each player starts half a second before the stretch (2:00 -> 1:59.5); PotPlayer's /seek takes whole
-# seconds, so the second before
+# Sonic (12-08): each player starts half a second before the stretch (2:00 -> 1:59.5); the lead (12-09): only a player
+# proven to take a decimal start (mpv) gets the half second — the rest the whole second before (1:59)
 @pytest.mark.parametrize("program, want", [
     (r"C:\Program Files\mpv\mpv.exe", ["--sub-file=" + SUB, "--start=119.5", VIDEO]),
     (r"C:\Tools\mpv.net\mpvnet.exe", ["--sub-file=" + SUB, "--start=119.5", VIDEO]),
-    (r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe", ["--sub-file=" + SUB, "--start-time=119.5", VIDEO]),
-    (r"C:\Program Files\MPC-HC\mpc-hc64.exe", [VIDEO, "/sub", SUB, "/start", "119500"]),
-    (r"C:\Program Files\MPC-BE x64\MPC-BE64.EXE", [VIDEO, "/sub", SUB, "/start", "119500"]),
+    (r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe", ["--sub-file=" + SUB, "--start-time=119", VIDEO]),
+    (r"C:\Program Files\MPC-HC\mpc-hc64.exe", [VIDEO, "/sub", SUB, "/start", "119000"]),
+    (r"C:\Program Files\MPC-BE x64\MPC-BE64.EXE", [VIDEO, "/sub", SUB, "/start", "119000"]),
     (r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe", [VIDEO, "/sub=" + SUB, "/seek=00:01:59"]),
 ])
 def test_each_player_gets_its_own_switches_for_the_subtitle_and_the_start(program, want):
@@ -77,7 +77,7 @@ def test_each_player_gets_its_own_switches_for_the_subtitle_and_the_start(progra
 
 def test_a_player_is_told_only_what_there_is():
     vlc = r"C:\VLC\vlc.exe"
-    assert play.player_args(vlc, VIDEO, None, 120) == [vlc, "--start-time=119.5", VIDEO]     # its subtitle gone
+    assert play.player_args(vlc, VIDEO, None, 120) == [vlc, "--start-time=119", VIDEO]       # its subtitle gone
     assert play.player_args(vlc, VIDEO, SUB, None) == [vlc, "--sub-file=" + SUB, VIDEO]       # no stretch named
     assert play.player_args(r"C:\P\PotPlayer64.exe", VIDEO, SUB, 3725)[-1] == "/seek=01:02:04"
     assert play.player_args(r"C:\M\mpc-hc.exe", VIDEO, None, 0) == [r"C:\M\mpc-hc.exe", VIDEO, "/start", "0"]
@@ -88,11 +88,23 @@ def test_the_half_second_before_the_stretch_never_goes_before_the_start():
     # hour (1:02:05) and a long recording (34 h) keep every digit
     mpv, mpc, pot = r"C:\mpv\mpv.exe", r"C:\M\mpc-be64.exe", r"C:\P\PotPlayer64.exe"
     for stretch, mpv_at, mpc_at, pot_at in ((0, "0", "0", "00:00:00"), (0.3, "0", "0", "00:00:00"),
-                                            (1, "0.5", "500", "00:00:00"), (3725, "3724.5", "3724500", "01:02:04"),
-                                            (123456, "123455.5", "123455500", "34:17:35")):
+                                            (1, "0.5", "0", "00:00:00"), (3725, "3724.5", "3724000", "01:02:04"),
+                                            (123456, "123455.5", "123455000", "34:17:35")):
         assert play.player_args(mpv, VIDEO, SUB, stretch)[-2] == f"--start={mpv_at}"
         assert play.player_args(mpc, VIDEO, SUB, stretch)[-1] == mpc_at
         assert play.player_args(pot, VIDEO, SUB, stretch)[-1] == f"/seek={pot_at}"
+
+
+def test_only_a_player_proven_to_start_mid_second_keeps_the_half_second():
+    # the lead (12-09): VLC's decimal --start-time was never seen to work here, so it — and every player not proven
+    # (MPC-HC / MPC-BE, PotPlayer) — starts on the whole second before; mpv's manual takes decimals. Each start is still
+    # before the stretch (2:00, and 0:07.8 -> 0:07.3 -> 0:07), never after it
+    assert play.EXACT_START == {"mpv"}
+    for stretch, whole, exact in ((120, 119, "119.5"), (7.8, 7, "7.3"), (61.25, 60, "60.75")):
+        assert play.player_args(r"C:\VLC\vlc.exe", VIDEO, SUB, stretch)[-2] == f"--start-time={whole}"
+        assert play.player_args(r"C:\M\mpc-hc64.exe", VIDEO, SUB, stretch)[-1] == str(whole * 1000)
+        assert play.player_args(r"C:\mpv\mpv.exe", VIDEO, SUB, stretch)[-2] == f"--start={exact}"
+        assert whole <= float(exact) < stretch
 
 
 def test_a_player_that_cant_be_told_gets_no_command_line():

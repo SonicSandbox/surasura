@@ -223,9 +223,9 @@ def _settings_folders(settings, language):
         return []
 
 
-def _small(parent, text, tip):
-    """A card's button: small, its tip, reached by Tab, the hand over it."""
-    b = QPushButton(text, parent)
+def _small(parent, text, tip, glyph=False):
+    """A card's button: small, its tip, reached by Tab, the hand over it (`glyph`: one glyph, `style.GlyphButton`)."""
+    b = (style.GlyphButton if glyph else QPushButton)(text, parent)
     b.setProperty("size", "sm")
     b.setToolTip(tip)
     b.setAccessibleName(text)
@@ -449,7 +449,7 @@ class NeedsCards(QWidget):
     def _button(self, parent, name, entry, line=None, label=None):
         text, tip = strings.NEEDS_ACTIONS[name]
         icon = strings.NEEDS_ICONS.get(name) if label is None else None
-        b = _small(parent, icon[0] if icon else label or text, icon[1] if icon else tip)
+        b = _small(parent, icon[0] if icon else label or text, icon[1] if icon else tip, glyph=bool(icon))
         if icon:                                # NEEDS-PLAY (Sonic, 12-08): ⟳ · ▶ · ✕, its words its name
             b.setAccessibleName(text)
         b.setProperty("action", name)

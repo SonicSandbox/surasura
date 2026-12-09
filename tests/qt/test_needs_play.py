@@ -16,12 +16,14 @@ import shutil
 import threading
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QPainterPath, QPalette
 
 from app.connect import ledger as book
 from app.connect.ledger import Ledger
 from app.qt import press as qpress
-from app.qt import screens, strings
+from app import theme
+from app.qt import screens, strings, style
 from app.services import play
 from tests.qt.conftest import wait_until
 from tests.qt.test_needs_you import button, world  # noqa: F401 (the fixture)
@@ -109,6 +111,70 @@ def test_check_again_play_and_dismiss_are_icons_named_by_their_words_and_the_res
         assert b.text() == b.accessibleName() == strings.NEEDS_ACTIONS[name][0]
 
 
+def test_check_again_play_and_dismiss_draw_one_size_on_one_middle(world):
+    # the lead (12-09, on the s2 shot): ⟳ drew smaller and lower than ▶ and ✕ — it comes from a fallback symbol font.
+    # One helper (`style.GlyphButton`) draws each glyph's ink `icon-glyph` px tall on the button's middle, and the three
+    # buttons are one width, whatever each glyph's own font and advance
+    win, ny, entry = _card(world)
+    three = [button(ny, entry.key, n) for n in ("check_again", "play_timing", "dismiss")]
+    tall = theme.size("icon-glyph", style.current()[1])
+    for b in three:
+        assert isinstance(b, style.GlyphButton)
+        ink = b.ink().boundingRect()
+        assert ink.height() == pytest.approx(tall, abs=0.01)
+        assert (ink.center().x(), ink.center().y()) == pytest.approx((b.width() / 2, b.height() / 2), abs=0.01)
+    assert len({b.sizeHint().width() for b in three}) == 1 and len({b.height() for b in three}) == 1
+    assert all(type(b) is not style.GlyphButton for b in ny.cards.buttons(entry.key)       # words stay words
+               if b.property("action") in ("mine_anyway", "change_video"))
+
+
+def test_a_pressed_glyphs_arc_sits_beside_its_ink_never_on_it(world):
+    # the press arc is placed from the glyph's advance (`press.arc_box`, unchanged); the fitted ink is drawn on the
+    # middle — the arc's room (`press-room`, both sides) keeps them apart on all three
+    win, ny, entry = _card(world)
+    for n in ("check_again", "play_timing", "dismiss"):
+        b = button(ny, entry.key, n)
+        arc, ink = qpress.arc_box(b), b.ink().boundingRect()
+        assert arc.left() >= ink.right() and arc.right() <= b.width(), n
+
+
+def test_a_glyph_is_painted_where_its_ink_is_fitted_in_the_buttons_text_colour(world):
+    # the paint, not only the sums: the button's own pixels in its text colour sit in the fitted box, on its middle
+    win, ny, entry = _card(world)
+    b = button(ny, entry.key, "check_again")
+    img = b.grab().toImage()
+    want = b.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText)
+    assert want == style.qcolor(style.colours()["ink"])           # the stylesheet's button `color`, the theme's ink
+    near = [(x, y) for y in range(3, img.height() - 3) for x in range(3, img.width() - 3)
+            if _close(QColor(img.pixel(x, y)), want)]
+    assert near, "the glyph is painted"
+    dpr = img.devicePixelRatio() or 1.0
+    xs, ys = [x / dpr for x, _y in near], [y / dpr for _x, y in near]
+    box = b.ink().boundingRect()
+    assert box.left() - 1.5 <= min(xs) and max(xs) <= box.right() + 1.5
+    assert box.top() - 1.5 <= min(ys) and max(ys) <= box.bottom() + 1.5
+
+
+def _close(a, b, by=40):
+    return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue()) <= by
+
+
+def test_fit_ink_gives_a_small_low_glyph_and_a_tall_one_one_size_and_one_middle():
+    # the shapes ⟳ and ▶ had in the card's font (Segoe UI's fallback, measured: ⟳ 9 px tall sitting low, ▶ 13.6 px
+    # tall), fitted to 12 px on (40, 18): one height, one middle; the width follows each glyph's own shape
+    low, tall = QPainterPath(), QPainterPath()
+    low.addEllipse(QRectF(1.7, -9.0, 10.9, 9.0))
+    tall.moveTo(2.0, -12.5)
+    tall.lineTo(13.8, -5.7)
+    tall.lineTo(2.0, 1.1)
+    tall.closeSubpath()
+    for path, wide in ((low, 10.9 / 9.0), (tall, 11.8 / 13.6)):
+        got = style.fit_ink(path, 12, QPointF(40, 18)).boundingRect()
+        assert (got.height(), got.center().x(), got.center().y()) == pytest.approx((12, 40, 18), abs=0.01)
+        assert got.width() == pytest.approx(12 * wide, abs=0.01)
+    assert style.fit_ink(QPainterPath(), 12, QPointF(40, 18)).isEmpty()      # no ink: nothing drawn, no error
+
+
 def test_every_needs_you_card_with_dismiss_shows_the_same_cross(world):
     # the cards match (the lead's reading of Sonic's ✕): a Connect card of another kind — 第3集 (zh) failed to mine —
     # has the same ✕, named Dismiss, and its own words stay words
@@ -161,7 +227,7 @@ def test_no_program_chosen_the_player_windows_opens_videos_with_is_told(world, c
     monkeypatch.setattr(screens, "system_player", lambda path: VLC if path == video else None)
     button(ny, entry.key, "play_timing").click()
     assert wait_until(lambda: opens, 5)
-    assert opens == [("program", VLC, video, [VLC, "--sub-file=" + copy, "--start-time=119.5", video], True)]
+    assert opens == [("program", VLC, video, [VLC, "--sub-file=" + copy, "--start-time=119", video], True)]
 
 
 def test_a_player_that_cant_be_told_opens_it_plainly_and_the_bar_says_what_to_load_and_where(world, checked, opens):

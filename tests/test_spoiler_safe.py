@@ -392,6 +392,29 @@ def test_under_none_a_failure_after_the_episode_is_known_unwatched_makes_its_wor
     assert moved == [{"word": k[0], "reading": k[1], "waits": True} for k in keys]
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("spoilers", ["none", "next"])
+def test_when_the_safe_files_cant_be_read_the_mined_episode_counts_as_unwatched(tmp_path, monkeypatch, language,
+                                                                               spoilers):
+    # why: decision 4 (a failure never a spoiler) — when *Spoilers* can't tell which files are safe, the mined episode
+    # counts as past what you've watched: its words take a safe line or wait, never its own lines (Nearest's path)
+    from app.connect import runner
+    from app.connect.ledger import Ledger
+    from tests.connect.test_kantan_sd_dial import _words
+    keys = {"ja": (("冒険", "ボウケン"), ("迷宮", "メイキュウ")), "zh": (MARKET, ("牛肉面", "niúròumiàn"))}[language]
+    here = str(tmp_path / "ep07.srt")
+
+    def unreadable(*_a, **_k):
+        raise OSError("the library store can't be read")
+    monkeypatch.setattr(sentences, "spoiler_files", unreadable)
+    monkeypatch.setattr(sentences, "choose", lambda language, keys_, **_k: {})     # no safe line anywhere
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        job = {"id": 9, "item_id": 7, "kind": "new", "store_id": "s-1"}
+        kept, moved = runner._best(_SpoilSteps(spoilers), ledger, language, job, _words(*keys), here)
+    assert kept == [], "no word keeps the episode's own line"
+    assert moved == [{"word": k[0], "reading": k[1], "waits": True} for k in keys]
+
+
 # --- step 5's rest: the waiting word made after you watch, D1's line, the journey's *no sentence yet* ---------------- #
 
 WAITERS = {"ja": (FEST, ("準備", "じゅんび")), "zh": (MARKET, ("牛肉面", "niúròumiàn"))}

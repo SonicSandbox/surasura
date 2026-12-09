@@ -95,6 +95,34 @@ def test_a_window_opened_with_spoilers_on_paints_the_dashed_stone_from_the_start
     assert len(drawn) == 1
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_title_marked_seen_before_wears_the_dashed_stone_on_every_unwatched_episode(window, monkeypatch, language):
+    """⋯ *Seen it before* as the store writes it (the title's date) reaches the row through the feed: the row reads
+    `seen`, every unwatched episode of it counts, and more dashed ✓ are painted; the unmark takes them back."""
+    seed, win = window(language)
+    lst = current(win)
+    win.spoilers_changed({"logic": {"spoilers": "none"}})
+    i, row = next((n, e[1]) for n, e in enumerate(lst.model().entries) if e[0] == rows.ROW and e[1].episodes
+                  and sum(not ep.watched for ep in e[1].episodes) >= 2 and not e[1].seen)
+    drawn = _dashed(monkeypatch)
+    lst.scrollTo(lst.model().index(i, 0))
+    lst.viewport().repaint()
+    before = len(drawn)
+
+    def row_now():
+        return next(e[1] for e in lst.model().entries if e[0] == rows.ROW and e[1].key == row.key)
+
+    seed.library.commit(works=[{"id": row.work_id, "seen_before": "2026-12-09T12:00:00"}])
+    assert wait_until(lambda: row_now().seen), "the feed carries the title's mark to its row"
+    assert [ep.counted for ep in row_now().episodes] == [""] * len(row.episodes)
+    drawn.clear()
+    lst.viewport().repaint()
+    assert len(drawn) > before, "the title's unwatched stones are dashed"
+    seed.library.commit(works=[{"id": row.work_id, "seen_before": None}])
+    assert wait_until(lambda: not row_now().seen)
+    assert all(ep.counted != "" for ep in row_now().episodes), "the unmark takes them back"
+
+
 def test_the_settings_page_hands_a_spoilers_write_to_the_rows():
     """A *Spoilers* pick on the Settings page reaches the window's rows at once (the write's hook, beside the score's)."""
     from types import SimpleNamespace

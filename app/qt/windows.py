@@ -636,7 +636,7 @@ def youtube_record(path, language):
     title = side.get("title") or (header[0] if header else "")
     if title:
         record["title"] = title
-    if channel and channel != "Unknown" and site == "youtube":
+    if channel and channel != "Unknown":         # (BILIBILI) bilibili.com names its uploader; bilibili.tv: Unknown
         record["channel_id"] = channel
         record["show"] = {"title": channel}
     from app.library_store import list_place

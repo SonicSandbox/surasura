@@ -52,21 +52,22 @@ def library_folder(language):
 
 
 def _content_files(folder):
-    """Every content file under `folder` and the YouTube folder beside it (sidecars and logs aren't): a new video
-    written into a channel's or a playlist's folder an earlier download made is new, though its folder isn't (W3.2 L1
-    B2)."""
+    """Every content file under `folder` and the YouTube and bilibili.com folders beside it (sidecars and logs aren't):
+    a new video written into a channel's or a playlist's folder an earlier download made is new, though its folder
+    isn't (W3.2 L1 B2)."""
     from app.library_store import is_content_name
-    return {os.path.join(d, n) for top in (folder, core.youtube_dir(folder))
+    return {os.path.join(d, n) for top in (folder, core.youtube_dir(folder), core.bilibili_dir(folder))
             for d, _s, names in os.walk(top) for n in names if is_content_name(n)}
 
 
 def run_extract(urls, language, caption_language, keep_timestamps, channel_first, log, should_stop=None,
-                ensure=None, extract=None, first_only=False, new_only=False, written=None):
+                ensure=None, extract=None, first_only=False, new_only=False, written=None, bilibili=None):
     """(A worker.) Download `urls`' transcripts into the language's folders (YouTube's into `YouTube/<channel>`,
     bilibili.tv's into Processed). -> the new content files'
     paths, at any depth, sorted (the routing contract: only what did not exist before). [] when yt-dlp couldn't be
     had. `first_only` (alpha 8, setup): each link's one video; `new_only` (alpha 8, a playlist's rest): the videos
-    not in the library's folder yet; `written(path)`: each transcript as it is written (`core.extract`'s)."""
+    not in the library's folder yet; `written(path)`: each transcript as it is written (`core.extract`'s); `bilibili`
+    (BILIBILI): the learner's bilibili.com sign-in and tick (`core.bilibili_access`), for its links."""
     ensure = ensure or ytdlp_manager.ensure_available
     extract = extract or core.extract
     if not ensure(log):
@@ -77,6 +78,8 @@ def run_extract(urls, language, caption_language, keep_timestamps, channel_first
     asked = {k: True for k, on in (("first_only", first_only), ("new_only", new_only)) if on}
     if written is not None:
         asked["written"] = written
+    if bilibili is not None and any(core.site_of(core.link_in(u)) == "bilibili.com" for u in urls):
+        asked["bilibili"] = bilibili                     # (BILIBILI) asked only of a run with a bilibili.com link
     with core.stopping(should_stop):                     # a stop ends the yt-dlp child running then, too
         extract(urls, out, lang=caption_language, keep_timestamps=keep_timestamps, channel_first=channel_first,
                 log=log, should_stop=should_stop, **asked)

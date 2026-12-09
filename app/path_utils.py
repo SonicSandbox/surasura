@@ -516,8 +516,9 @@ _YOUTUBE_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\][\s_()\-.\d]*$")
 
 # bilibili.tv transcripts end "[bilibili-<episode id>]", same trailing-noise allowance. The ids are
 # bare digits, and a bare bracketed number is far too common to trust ("[20240101]", fansub CRCs),
-# hence the explicit prefix the downloader writes.
-_BILIBILI_ID_RE = re.compile(r"\[bilibili-(\d+)\][\s_()\-.\d]*$")
+# hence the explicit prefix the downloader writes. bilibili.com's (BILIBILI, 3.0.27): its video's BV id, "BV" and ten
+# letters or digits, "_p<N>" for a part of a multi-part video; a bangumi episode's is digits, as bilibili.tv's.
+_BILIBILI_ID_RE = re.compile(r"\[bilibili-(\d+|BV[0-9A-Za-z]{10}(?:_p\d+)?)\][\s_()\-.\d]*$")
 
 # Netflix's and Disney+'s subtitles 鵜 Ukai sent (`modules/ukai/subtitles.py`, #474 by mattias) end "[netflix-<id>]" /
 # "[disneyplus-<id>]" the same way: the site's name first, never a bare id.

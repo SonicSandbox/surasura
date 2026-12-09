@@ -20,6 +20,11 @@ The record: `<persistent>/youtube_hold.json` {"until", "since", "last"} (epoch s
 no hold — a broken file never stops YouTube for good — and an end more than HOLD_S away (the clock was moved) is
 none either. bilibili.tv is another site and never held here.
 
+bilibili.com (BILIBILI, 3.0.27; Sonic 2026-12-08) is held the same way, on its own: every function takes `site`
+(`BILIBILI`), whose record is `bilibili_hold.json`, whose turn is the `bilibili` lock and whose refusal is HTTP 412
+(its own) or 429 — signed-in calls tie every request to the learner's account. A hold of one site never stops the
+other.
+
 Standard library only; no Qt.
 """
 import contextlib
@@ -44,26 +49,41 @@ HEAD = "YouTube asked to prove this computer isn't a bot"
 # PROVISIONAL (learner-visible): the one sentence every YouTube path says while a hold runs
 WORDS = HEAD + ", so every YouTube download waits until {when} (asking again sooner makes it last longer)."
 
+# (BILIBILI) bilibili.com, the mainland site, signed in as the learner: its own record, lock, refusal and words
+YOUTUBE, BILIBILI = "youtube", "bilibili.com"
+NAMES = {YOUTUBE: NAME, BILIBILI: "bilibili_hold.json"}
+LOCKS = {YOUTUBE: LOCK, BILIBILI: "bilibili"}
+# yt-dlp's words for bilibili.com turning the computer away: HTTP 412 (its risk control) or 429. A video's own
+# trouble (gone, members only) and the "only available when logged in" warning hold nothing.
+_REFUSED = {YOUTUBE: REFUSED,
+            BILIBILI: re.compile(r"HTTP Error 41[2]|HTTP Error 429|Precondition Failed|too many requests|"
+                                 r"rate[- ]?limit", re.I)}
+BILIBILI_HEAD = "bilibili.com turned this computer's requests away"
+_WORDS = {YOUTUBE: WORDS,   # PROVISIONAL (learner-visible), as YouTube's
+          BILIBILI: BILIBILI_HEAD + ", so every bilibili.com download waits until {when} (asking again sooner makes "
+                                    "it last longer)."}
+_VERBS = {YOUTUBE: "YouTube download", BILIBILI: "bilibili.com download"}
+
 
 class Stopped(Exception):
     """A turn waited for was given up: `should_stop()` turned true."""
 
 
-def refused(text):
-    return bool(REFUSED.search(str(text or "")))
+def refused(text, site=YOUTUBE):
+    return bool(_REFUSED[site].search(str(text or "")))
 
 
-def _path():
-    return os.path.join(path_utils.get_persistent_user_data_path(), NAME)
+def _path(site=YOUTUBE):
+    return os.path.join(path_utils.get_persistent_user_data_path(), NAMES[site])
 
 
-def _read(tries=5):
+def _read(tries=5, site=YOUTUBE):
     """The record -> a dict ({} when there is none, or it is broken), or None when it couldn't be read (a scanner
     holding it: read again `tries` times, 0.1 s apart, first): a writer then leaves it as it is, never writing over a
     hold it didn't see."""
     for attempt in range(tries):
         try:
-            with open(_path(), encoding="utf-8") as f:
+            with open(_path(site), encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else {}
         except (FileNotFoundError, ValueError):
@@ -74,8 +94,8 @@ def _read(tries=5):
     return None
 
 
-def _write(data):
-    path = _path()
+def _write(data, site=YOUTUBE):
+    path = _path(site)
     temp = f"{path}.{os.getpid()}.tmp"              # each program's own: two installs never share one
     with open(temp, "w", encoding="utf-8") as f:
         json.dump(data, f)
@@ -93,40 +113,40 @@ def _number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def held(now=None):
-    """The end of the hold running now (epoch seconds), or None."""
+def held(now=None, site=YOUTUBE):
+    """The end of `site`'s hold running now (epoch seconds), or None."""
     now = time.time() if now is None else now
-    until = _number((_read() or {}).get("until"))
+    until = _number((_read(site=site) or {}).get("until"))
     return until if until is not None and now < until <= now + HOLD_S + SLACK_S else None
 
 
-def hold(now=None):
+def hold(now=None, site=YOUTUBE):
     """YouTube refused: every YouTube call waits HOLD_S from now -> the hold's end. One already running stays as it
     is (a refusal met during it never lengthens it). A record that can't be written is logged by the caller's own
     except: the run stops there all the same."""
     now = time.time() if now is None else now
-    running = held(now)
+    running = held(now, site)
     if running is not None:
         return running
-    data = _read() or {}                    # (unreadable after its tries: the hold matters more than `last`)
+    data = _read(site=site) or {}           # (unreadable after its tries: the hold matters more than `last`)
     data.update(until=now + HOLD_S, since=now)
-    _write(data)
+    _write(data, site)
     return now + HOLD_S
 
 
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
-def words(until):
+def words(until, site=YOUTUBE):
     """The hold said, with when it ends: "Thursday at 21:42" (the computer's own clock) — the same words all through
     the hold, so Connect's Needs you counts it once."""
     end = time.localtime(until)
-    return WORDS.format(when=f"{_DAYS[end.tm_wday]} at {time.strftime('%H:%M', end)}")
+    return _WORDS[site].format(when=f"{_DAYS[end.tm_wday]} at {time.strftime('%H:%M', end)}")
 
 
 def is_words(text):
-    """Is this line (or the end of one) the hold's own sentence?"""
-    return HEAD in str(text or "")
+    """Is this line (or the end of one) a hold's own sentence (either site's)?"""
+    return HEAD in str(text or "") or BILIBILI_HEAD in str(text or "")
 
 
 def _wait(seconds, should_stop):
@@ -140,39 +160,41 @@ def _wait(seconds, should_stop):
         time.sleep(min(0.25, left))
 
 
-def _gap():
-    """The seconds still to wait since the last YouTube call ended (at most GAP_S: a clock set back never waits
+def _gap(site=YOUTUBE):
+    """The seconds still to wait since the last call to `site` ended (at most GAP_S: a clock set back never waits
     longer)."""
-    last = _number((_read(1) or {}).get("last"))
+    last = _number((_read(1, site) or {}).get("last"))
     return 0.0 if last is None else max(0.0, min(GAP_S, last + GAP_S - time.time()))
 
 
 @contextlib.contextmanager
-def turn(should_stop=None, verb="YouTube download", on_wait=None):
+def turn(should_stop=None, verb=None, on_wait=None, site=YOUTUBE):
     """One YouTube call: GAP_S since the last call ended waited out BEFORE the `youtube` lock is taken — so a
     program that just let go doesn't win it straight back from one waiting — then taken (waited for, asking
     `should_stop()` every quarter second -> Stopped; `on_wait(the holder's verb)` once, when another program holds
-    it), and the gap looked at again; the call's end recorded as it lets go."""
-    taken, said = None, False
+    it), and the gap looked at again; the call's end recorded as it lets go. `site`: whose turn (BILIBILI: its own
+    lock and record, never YouTube's)."""
+    taken, said, lock = None, False, LOCKS[site]
+    verb = verb or _VERBS[site]
     while True:
-        _wait(_gap(), should_stop)
+        _wait(_gap(site), should_stop)
         try:
-            taken = locks.take(LOCK, verb)
+            taken = locks.take(lock, verb)
         except locks.Busy:
-            if locks.unopenable(LOCK):          # (a folder it can't write: no one holds it — the call goes)
+            if locks.unopenable(lock):          # (a folder it can't write: no one holds it — the call goes)
                 break
             if on_wait is not None and not said:
                 said = True
-                holder = locks.read_holder(LOCK) or {}
+                holder = locks.read_holder(lock) or {}
                 try:
-                    on_wait(str(holder.get("verb") or "another YouTube download"))
+                    on_wait(str(holder.get("verb") or f"another {_VERBS[site]}"))
                 except Exception:
                     pass
             _wait(locks.POLL, should_stop)
             continue
         except OSError:
             break
-        if _gap() <= 0:
+        if _gap(site) <= 0:
             break
         taken.release()                         # (another call ended meanwhile: its gap first)
         taken = None
@@ -180,10 +202,10 @@ def turn(should_stop=None, verb="YouTube download", on_wait=None):
         yield
     finally:
         try:
-            data = _read()
+            data = _read(site=site)
             if data is not None:            # (unreadable just now: left as it is, a hold in it kept)
                 data["last"] = time.time()
-                _write(data)
+                _write(data, site)
         except OSError:
             pass                            # only the gap is lost: the next call goes at once
         if taken is not None:

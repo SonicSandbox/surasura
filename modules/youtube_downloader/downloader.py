@@ -11,13 +11,18 @@ Grouping (3.0.12, Kura-PR2: a channel is a folder, so the library titles a chann
   - a YouTube playlist                    -> "YouTube/<Channel>/<PlaylistTitle>/"
   - bilibili.tv (it names no uploader)    -> a season "Processed/<Show> (playlist)/", an episode straight into
     Processed, as before
+  - bilibili.com (BILIBILI, 3.0.27)       -> "Bilibili/<Uploader>/", a collection or a multi-part video
+    "Bilibili/<Uploader>/<Title>/" (the language folder's `BILIBILI_FOLDER`)
 
 Caption resolution mirrors the original tool: manual -> native auto -> auto-
 translation, for the chosen language.
 
 bilibili.tv links work too, with no account (see site_of): same flow, SRT captions instead of
-WebVTT, and files named "<Title> [bilibili-<id>]". bilibili.com links are refused with a pointer to
-bilibili.tv, since that site only gives subtitles to signed-in users.
+WebVTT, and files named "<Title> [bilibili-<id>]". bilibili.com links (BILIBILI, 3.0.27; Sonic 2026-12-08) are read
+signed in as the learner — that site gives subtitles only to signed-in users — and only once they chose a sign-in
+(`bilibili_cookies`: a browser yt-dlp reads it from, or a cookies.txt file) and ticked bilibili's own risk box; else
+they are turned away before any call, saying how. Surasura keeps only the browser's name or the file's place: yt-dlp
+reads the sign-in at each call, and neither is ever logged.
 """
 
 import calendar
@@ -47,11 +52,13 @@ INVALID_FS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 TAG = re.compile(r'<[^>]+>')
 
 # Friendly name -> caption spec (native codes best-first, translation prefix).
+# 'ai' (BILIBILI): bilibili.com's own speech recognition, which yt-dlp files among the subtitles — read after the
+# uploader's and YouTube's own, as automatic (Sonic's B4). bilibili's comments (`danmaku`) are in no list: never read.
 LANGS = {
-    'Japanese': {'native': ['ja', 'ja-orig'], 'prefix': 'ja'},
+    'Japanese': {'native': ['ja', 'ja-orig'], 'prefix': 'ja', 'ai': ['ai-ja']},
     'Chinese':  {'native': ['zh-Hans', 'zh-Hant', 'zh', 'zh-CN', 'zh-TW', 'zh-HK', 'zh-orig'],
-                 'prefix': 'zh-Hans'},
-    'English':  {'native': ['en', 'en-US', 'en-GB', 'en-orig'], 'prefix': 'en'},
+                 'prefix': 'zh-Hans', 'ai': ['ai-zh']},
+    'English':  {'native': ['en', 'en-US', 'en-GB', 'en-orig'], 'prefix': 'en', 'ai': ['ai-en']},
 }
 DEFAULT_LANG = 'Japanese'
 
@@ -62,14 +69,15 @@ LANG_BY_CODE = {'ja': 'Japanese', 'zh': 'Chinese', 'en': 'English'}
 # bilibili.tv (Bilibili's international site) needs no account: where a show is licensed for the
 # viewer's region, its subtitles are plain text tracks, Chinese included. bilibili.com (the mainland
 # site) only gives subtitles to signed-in users — measured: 0 of 20 popular videos without a login —
-# so its links are turned away up front with a pointer to bilibili.tv, instead of failing later as
-# "no captions". The bilibili.tv pattern is yt-dlp's own, so both agree on what counts.
+# so its links are read signed in, and turned away up front (saying how) until the learner has chosen a
+# sign-in and ticked its box, instead of failing later as "no captions". The bilibili.tv pattern is
+# yt-dlp's own, so both agree on what counts.
 BILIBILI_TV_RE = re.compile(r'^https?://(?:www\.)?bili(?:bili\.tv|intl\.com)/', re.I)
 BILIBILI_COM_RE = re.compile(r'^https?://(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv)/', re.I)
 
 
 def site_of(url):
-    """'bilibili' (bilibili.tv), 'bilibili.com' (the mainland site — not supported) or 'youtube'."""
+    """'bilibili' (bilibili.tv), 'bilibili.com' (the mainland site, read signed in) or 'youtube'."""
     url = (url or '').strip()
     if BILIBILI_TV_RE.match(url):
         return 'bilibili'
@@ -83,9 +91,85 @@ YOUTUBE_RE = re.compile(r'^https?://(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\
 
 
 def is_supported(url):
-    """A YouTube or bilibili.tv link (bilibili.com is turned away with its own reason)."""
+    """A YouTube, bilibili.tv or bilibili.com link (bilibili.com's sign-in and tick are `extract`'s to ask)."""
     url = (url or '').strip()
-    return bool(YOUTUBE_RE.match(url) or BILIBILI_TV_RE.match(url))
+    return bool(YOUTUBE_RE.match(url) or BILIBILI_TV_RE.match(url) or BILIBILI_COM_RE.match(url))
+
+
+_LINK = re.compile(r'https?://[\w.~:/?#\[\]@!$&\'()*+,;=%-]+', re.I)
+
+
+def link_in(text):
+    """(BILIBILI) The link a pasted line holds: the line itself when it is one (or a bare `www.…`, which setup makes a
+    link), else the first http(s) link in it — bilibili's Share button copies `【<title>】 https://b23.tv/…`."""
+    line = (text or '').strip()
+    if not line or re.match(r'^https?://', line, re.I) or not re.search(r'https?://', line, re.I):
+        return line
+    found = _LINK.search(line)
+    return found.group(0) if found else line
+
+
+# --- (BILIBILI) bilibili.com's sign-in: `bilibili_cookies` is a browser's name (yt-dlp reads its cookie store at the
+# call: `--cookies-from-browser`) or a cookies.txt file's place (`--cookies`). Neither is a secret's content; the file's
+# place is still never logged (Send report zips the log) — `_quiet` takes it out of every line yt-dlp says.
+BROWSERS = ('firefox', 'chrome', 'edge', 'brave', 'chromium', 'opera', 'vivaldi', 'whale', 'safari')
+
+
+def login_args(cookies):
+    """yt-dlp's sign-in flags for `bilibili_cookies` ([] when none is chosen)."""
+    value = str(cookies or '').strip()
+    if not value:
+        return []
+    if value.lower() in BROWSERS:
+        return ['--cookies-from-browser', value.lower()]
+    return ['--cookies', value]
+
+
+# PROVISIONAL (learner-visible): bilibili.com turned away before any call, and why
+BILIBILI_NO_TICK = ("bilibili.com downloads sign in as you: tick “I understand the risks to my bilibili account” in "
+                    "⋯ first — {url}")
+BILIBILI_NO_LOGIN = ("bilibili.com gives subtitles only to signed-in users: choose how Surasura signs in (Firefox, or "
+                     "a cookies.txt file) in ⋯ › bilibili.com sign-in — {url}")
+BILIBILI_NOT_SIGNED_IN = ("bilibili.com: not signed in, so it gave no subtitles — sign in to bilibili.com in your browser "
+                          "again (or export a new cookies.txt), then download again")
+# yt-dlp's words when the sign-in itself can't be read -> what the learner is told (Anki Miner's three kinds, + the file)
+_LOGIN_TROUBLES = (
+    (('could not copy',), "your browser's sign-in can't be read while the browser is open: close it and download "
+                          "again, or choose a cookies.txt file in ⋯"),
+    (('decrypt', 'dpapi', 'app-bound'), "Windows can't decrypt that browser's sign-in: sign in to bilibili.com in "
+                                        "Firefox, or choose a cookies.txt file in ⋯"),
+    (('could not find firefox',), "no Firefox sign-in was found on this computer: sign in to bilibili.com in Firefox, "
+                                  "or choose a cookies.txt file in ⋯"),
+    (('cookies file', 'netscape', 'load cookies'), "your cookies.txt file can't be read: export it again from your "
+                                                   "browser and choose it in ⋯"),
+)
+_NOT_SIGNED_IN = re.compile(r'available when logged in|only available (?:to|for) logged[- ]in|login required', re.I)
+
+
+def _login_trouble(message):
+    """The plain words for a sign-in yt-dlp couldn't read, or None."""
+    text = str(message or '').lower()
+    for needles, plain in _LOGIN_TROUBLES:
+        if any(n in text for n in needles):
+            return plain
+    return None
+
+
+def _quiet(text, cookies):
+    """yt-dlp's words with the cookies file's place taken out (written either way round)."""
+    text = str(text or '')
+    value = str(cookies or '').strip()
+    if value and value.lower() not in BROWSERS:
+        for form in {value, value.replace('\\', '/'), value.replace('/', '\\')}:
+            text = text.replace(form, 'your cookies.txt file')
+    return text
+
+
+def bilibili_access(settings):
+    """(BILIBILI) The window's settings -> what `extract` asks bilibili.com with: {"cookies", "acknowledged"}."""
+    settings = settings if isinstance(settings, dict) else {}
+    return {'cookies': str(settings.get('bilibili_cookies') or '').strip(),
+            'acknowledged': settings.get('bilibili_risk_acknowledged') is True}
 
 
 # What yt-dlp says, in plain words (alpha 8: the setup line and the window's last line): the first that matches.
@@ -103,13 +187,15 @@ _PLAIN = (
 RATE_LIMITED = "YouTube is turning requests away for now (too many, or its bot check): try again later"
 
 
-def plain_reason(message, youtube=True):
+def plain_reason(message, youtube=True, site=None):
     """yt-dlp's error, in plain words where it is a known one; else its own first 200 characters. `youtube`: the call
-    was YouTube's (a refusal is said as the hold it began, Yt-B); bilibili.tv's is said as it was."""
+    was YouTube's (a refusal is said as the hold it began, Yt-B); bilibili.tv's is said as it was. `site` (BILIBILI):
+    whose hold a refusal began, when it was another held site's (`youtube_hold.BILIBILI`)."""
     text = str(message or '').strip()
-    if _looks_rate_limited(text):
-        until = youtube_hold.held() if youtube else None     # (Yt-B) the hold, with when YouTube is asked again
-        return youtube_hold.words(until) if until else RATE_LIMITED
+    held_site = site or (youtube_hold.YOUTUBE if youtube else None)
+    if _looks_rate_limited(text) or (held_site and youtube_hold.refused(text, held_site)):
+        until = youtube_hold.held(site=held_site) if held_site else None    # (Yt-B) the hold, with its end
+        return youtube_hold.words(until, site=held_site) if until else RATE_LIMITED
     for needles, plain in _PLAIN:
         if any(n in text for n in needles):
             return plain
@@ -262,6 +348,10 @@ def resolve_caption(info, spec):
     for c in spec['native']:
         if c in autos:
             return c, 'native auto'
+    # 2b. (BILIBILI) bilibili.com's own speech recognition (`ai-zh`), filed among its subtitles: automatic (Sonic's B4)
+    for c in spec.get('ai', ()):
+        if c in subs or c in autos:
+            return c, 'native auto'
     # 3. auto-translation, preferring the video's original source language
     prefix = spec['prefix']
     orig = info.get('language')
@@ -351,6 +441,12 @@ def youtube_dir(processed_dir):
     return os.path.join(os.path.dirname(os.path.abspath(processed_dir)), YOUTUBE_FOLDER)
 
 
+def bilibili_dir(processed_dir):
+    """(BILIBILI) The language folder's bilibili.com folder, beside `processed_dir`: `library_store.BILIBILI_FOLDER`."""
+    from app.library_store import BILIBILI_FOLDER
+    return os.path.join(os.path.dirname(os.path.abspath(processed_dir)), BILIBILI_FOLDER)
+
+
 def plan_buckets(probe_results, processed_dir):
     """Turn probe results into download buckets: list of (urls, target_dir).
 
@@ -358,37 +454,39 @@ def plan_buckets(probe_results, processed_dir):
     yt-dlp returned (or None to skip). Pure function — easy to unit-test. A YouTube video goes into its channel's
     folder under the YouTube folder beside `processed_dir` (`youtube_dir`), a playlist into a folder of its own inside
     its channel's; one that names no channel (no `channel`, no `uploader`) loose in the YouTube folder — the library
-    titles it by its name, never one "Unknown" title for every such video; bilibili.tv's into `processed_dir` as before.
+    titles it by its name, never one "Unknown" title for every such video; bilibili.tv's into `processed_dir` as before;
+    bilibili.com's (BILIBILI) as YouTube's, in the bilibili.com folder beside it (`bilibili_dir`), by uploader.
     """
-    channels = youtube_dir(processed_dir)
+    homes = {'youtube': youtube_dir(processed_dir), 'bilibili.com': bilibili_dir(processed_dir)}
     playlists, loose, singletons = [], [], []
     for url, info in probe_results:
         if not info:
             continue
         # bilibili.tv names no uploader at all, so it has no channel to group by or prefix with: a
         # season is simply "<Show> (playlist)" and a loose episode goes straight into Processed.
-        bilibili = site_of(url) == 'bilibili'
+        site = site_of(url)
+        bilibili = site == 'bilibili'
         if info.get('_type') == 'playlist' or info.get('entries') is not None:
             ptitle = info.get('title') or 'Playlist'
             if bilibili:
                 target = os.path.join(processed_dir, slug(f"{ptitle} (playlist)"))
             else:
                 named = info.get('channel') or info.get('uploader')
-                target = os.path.join(channels, *([folder_name(named)] if named else []), folder_name(ptitle, 150))
+                target = os.path.join(homes[site], *([folder_name(named)] if named else []), folder_name(ptitle, 150))
             playlists.append((url, target))
         elif bilibili:
             singletons.append(url)
         else:
-            loose.append((url, info.get('channel') or info.get('uploader')))
+            loose.append((url, site, info.get('channel') or info.get('uploader')))
 
     buckets = [([url], target) for url, target in playlists]
 
     by_channel = {}
-    for url, ch in loose:
-        by_channel.setdefault(ch, []).append(url)
+    for url, site, ch in loose:
+        by_channel.setdefault((site, ch), []).append(url)
 
-    for ch, ch_urls in by_channel.items():          # one folder a channel, however many of its videos
-        buckets.append((ch_urls, os.path.join(channels, folder_name(ch)) if ch else channels))
+    for (site, ch), ch_urls in by_channel.items():  # one folder a channel, however many of its videos
+        buckets.append((ch_urls, os.path.join(homes[site], folder_name(ch)) if ch else homes[site]))
     if singletons:
         buckets.append((singletons, processed_dir))
     return buckets
@@ -417,42 +515,61 @@ def _stopping_now():
 
 
 class Held(Exception):
-    """(Yt-B) YouTube's bot check holds every YouTube call (`app.youtube_hold`): no call made. Its str: the words."""
+    """(Yt-B) YouTube's bot check holds every YouTube call (`app.youtube_hold`): no call made. Its str: the words.
+    (BILIBILI: bilibili.com's refusal holds every bilibili.com call the same way.)"""
 
 
 _YOUTUBE_ARG = re.compile(r'(?:^|[/.])(?:youtube(?:-nocookie)?\.com|youtu\.be)(?::\d+)?/|^ytsearch\d*:', re.I)
+_BILIBILI_COM_ARG = re.compile(r'(?:^|[/.])(?:bilibili\.com|b23\.tv)(?::\d+)?/', re.I)
 
 
-_PATH_FLAGS = ('-o', '--output', '--download-archive', '--cookies', '--config-locations')   # (their values: paths)
+_PATH_FLAGS = ('-o', '--output', '--download-archive', '--cookies', '--config-locations',   # (their values: paths
+               '--cookies-from-browser')                                                     # ... or a browser)
+
+
+def _reaches(args, pattern):
+    """Does this yt-dlp call ask the site `pattern` names — one of its links the site's (a flag's value never counts)?"""
+    return any(not a.startswith('-') and (i == 0 or args[i - 1] not in _PATH_FLAGS) and pattern.search(a)
+               for i, a in enumerate(args))
 
 
 def _reaches_youtube(args):
     """(Yt-B) Does this yt-dlp call ask YouTube — one of its links YouTube's (a path given to a flag never counts)?"""
-    return any(not a.startswith('-') and (i == 0 or args[i - 1] not in _PATH_FLAGS) and _YOUTUBE_ARG.search(a)
-               for i, a in enumerate(args))
+    return _reaches(args, _YOUTUBE_ARG)
+
+
+def _held_site(args):
+    """The held site this call asks (`youtube_hold.YOUTUBE` / `.BILIBILI`), or None (bilibili.tv: never held)."""
+    if _reaches_youtube(args):
+        return youtube_hold.YOUTUBE
+    return youtube_hold.BILIBILI if _reaches(args, _BILIBILI_COM_ARG) else None
 
 
 def _run_ytdlp(args, timeout=1800, tick=None):
     """One yt-dlp call. A YouTube one (Yt-B, `_reaches_youtube`): one at a time on the computer and a little apart
     (`youtube_hold.turn`; the tick's stall clock starts once its turn came), never made while a hold runs (Held), and
     ended at its first refusal ("not a bot", HTTP 429: `--ignore-errors` would ask for every video left), which holds
-    every YouTube call for a day."""
+    every YouTube call for a day. A bilibili.com one (BILIBILI) the same, on bilibili.com's own turn and hold (HTTP
+    412 or 429)."""
     cmd = [ytdlp_manager.get_ytdlp_path()] + args
     extra = {} if tick is None else {"tick": tick}
-    if not _reaches_youtube(args):
+    site = _held_site(args)
+    if site is None:
         return ytdlp_manager.run(cmd, timeout, should_stop=_stopping_now(), **extra)
+    refused = youtube_hold.refused if site == youtube_hold.YOUTUBE else \
+        (lambda text: youtube_hold.refused(text, site))
     try:
-        with youtube_hold.turn(_stopping_now(), on_wait=getattr(tick, 'waiting', None)):
-            until = youtube_hold.held()
+        with youtube_hold.turn(_stopping_now(), on_wait=getattr(tick, 'waiting', None), site=site):
+            until = youtube_hold.held(site=site)
             if until:
-                raise Held(youtube_hold.words(until))
+                raise Held(youtube_hold.words(until, site=site))
             getattr(tick, 'restart', lambda: None)()
-            res = ytdlp_manager.run(cmd, timeout, should_stop=_stopping_now(), stop_on=youtube_hold.refused, **extra)
-            if youtube_hold.refused(getattr(res, 'stderr', '')):
+            res = ytdlp_manager.run(cmd, timeout, should_stop=_stopping_now(), stop_on=refused, **extra)
+            if refused(getattr(res, 'stderr', '')):
                 try:
-                    youtube_hold.hold()
+                    youtube_hold.hold(site=site)
                 except OSError as e:                # the record unwritable: this run still stops; said in the log
-                    print(f"YouTube: the hold couldn't be noted: {e!r}")
+                    print(f"{site}: the hold couldn't be noted: {e!r}")
             return res
     except youtube_hold.Stopped:
         raise ytdlp_manager.Stopped() from None
@@ -464,14 +581,16 @@ SLEEP_REQUESTS = ['--sleep-requests', '0.75']
 SLEEP_CAPTIONS = ['--sleep-subtitles', '5']
 
 
-def _held(log, summary):
-    """(Yt-B) Does YouTube's bot check hold every YouTube call now? Said once a run (`summary['held']`)."""
-    until = youtube_hold.held()
+def _held(log, summary, site=youtube_hold.YOUTUBE):
+    """(Yt-B) Does YouTube's bot check hold every YouTube call now? Said once a run (`summary['held']`). `site`
+    (BILIBILI): bilibili.com's hold instead (`summary['held:bilibili.com']`)."""
+    until = youtube_hold.held(site=site)
     if until is None:
         return False
-    if not summary.get('held'):
-        summary['held'] = True
-        log(f"  ! {youtube_hold.words(until)}")
+    key = 'held' if site == youtube_hold.YOUTUBE else f'held:{site}'
+    if not summary.get(key):
+        summary[key] = True
+        log(f"  ! {youtube_hold.words(until, site=site)}")
     return True
 
 
@@ -519,14 +638,29 @@ def _saying(log):
     return tick
 
 
-def _probe(url, log, single=False, timeout=PROBE_S):
+def _why(url, text, login=None):
+    """yt-dlp's trouble reading `url`, in plain words: bilibili.com's (BILIBILI) a sign-in that can't be read said as
+    such, and the cookies file's place never said (`_quiet`)."""
+    site = site_of(url)
+    if site != 'bilibili.com':
+        return plain_reason(text, site == 'youtube')
+    text = _quiet(text, login)
+    errors = _errors(text)
+    message = errors[0][1] if errors else text
+    return _login_trouble(message) or plain_reason(message, False, youtube_hold.BILIBILI)
+
+
+def _probe(url, log, single=False, timeout=PROBE_S, login=None):
     """Fast metadata probe (flat playlist) — returns parsed JSON or None. `single` (setup's first video): a link that
-    names a video is read as that video, never its playlist."""
+    names a video is read as that video, never its playlist. `login` (BILIBILI): `bilibili_cookies`, for a
+    bilibili.com link only."""
     try:
         # (Mado-Q) each playlist entry's rough date ("3 weeks ago"), which tells its order: `series_order`
-        youtube = site_of(url) == 'youtube'
+        site = site_of(url)
+        paced = site in ('youtube', 'bilibili.com')
         res = _run_ytdlp(['-J', '--flat-playlist', '--no-warnings', '--extractor-args', 'youtubetab:approximate_date']
-                         + (SLEEP_REQUESTS if youtube else []) + (['--no-playlist'] if single else []) + [url],
+                         + (SLEEP_REQUESTS if paced else []) + (login_args(login) if site == 'bilibili.com' else [])
+                         + (['--no-playlist'] if single else []) + [url],
                          timeout=timeout, tick=_saying(log))
     except Held as e:
         log(f"  ! {e}")
@@ -538,10 +672,10 @@ def _probe(url, log, single=False, timeout=PROBE_S):
         log("Stopped.")
         return None
     except Exception as e:
-        log(f"  ! could not read {url}: {plain_reason(e, site_of(url) == 'youtube')}")
+        log(f"  ! could not read {url}: {_why(url, e, login)}")
         return None
     if not res.stdout:
-        log(f"  ! could not read {url}: {plain_reason(res.stderr, site_of(url) == 'youtube')}")
+        log(f"  ! could not read {url}: {_why(url, res.stderr, login)}")
         return None
     try:
         info = json.loads(res.stdout)
@@ -551,6 +685,9 @@ def _probe(url, log, single=False, timeout=PROBE_S):
     if not info:
         # yt-dlp prints 'null' when it couldn't read the link at all (a region-locked bilibili.tv
         # episode, a private video). Say why, instead of the run ending in "No videos found".
+        if site_of(url) == 'bilibili.com':
+            log(f"  – could not read {url}: {_why(url, res.stderr, login)}")
+            return None
         errors = _errors(res.stderr)
         message = errors[0][1] if errors else ''
         plain = _refusal(message) if site_of(url) == 'bilibili' else None
@@ -564,7 +701,12 @@ def _subtitle_args(site, spec):
 
     YouTube serves WebVTT natively. bilibili.tv serves SRT (yt-dlp builds it from Bilibili's JSON);
     converting that to VTT would need ffmpeg, which users don't have, so it is written as SRT and
-    read by clean_vtt_cues, which understands both. bilibili.tv has no auto-captions to ask for."""
+    read by clean_vtt_cues, which understands both. bilibili.tv has no auto-captions to ask for.
+    bilibili.com (BILIBILI) the same, SRT: the uploader's tracks and bilibili's own `ai-<code>`, which yt-dlp files
+    among the subtitles — each by its name, never a pattern, so its comments (`danmaku`) are never asked for."""
+    if site == 'bilibili.com':
+        return ['--write-subs', '--sub-langs', ','.join(spec['native'] + spec.get('ai', [])),
+                '--sub-format', 'srt/best']
     langs = ['--sub-langs', sublang_patterns(spec)]
     if site == 'bilibili':
         return ['--write-subs'] + langs + ['--sub-format', 'srt/best']
@@ -607,13 +749,31 @@ def _refusal(message):
     return None
 
 
-def _report_refusals(stderr, log, summary, site='bilibili'):
+def _report_refusals(stderr, log, summary, site='bilibili', login=None):
     """Tell the learner about every episode yt-dlp refused (bilibili.tv's in its own words). A refused one writes no
     info.json, so without this it would vanish from the run without a word. yt-dlp doesn't name the
-    episode in a refusal, so those are counted per reason."""
+    episode in a refusal, so those are counted per reason. bilibili.com's (BILIBILI): a sign-in yt-dlp couldn't read,
+    and bilibili's "only available when logged in" (a warning: its videos just come without subtitles), said once a
+    run; the cookies file's place never said."""
     refused = {}
+    if site == 'bilibili.com':
+        stderr = _quiet(stderr, login)
+        if _NOT_SIGNED_IN.search(stderr) and not summary.get('not_signed_in'):
+            summary['not_signed_in'] = True
+            log(f"  ! {BILIBILI_NOT_SIGNED_IN}")
     for vid, message in _errors(stderr):
         plain = _refusal(message) if site == 'bilibili' else None
+        if site == 'bilibili.com':
+            trouble = _login_trouble(message)
+            if trouble:
+                if not summary.get('login_trouble'):
+                    summary['login_trouble'] = True
+                    log(f"  ! {trouble}")
+                summary['errors'] += 1
+                continue
+            log(f"  ! {f'video {vid}: ' if vid else ''}{plain_reason(message, False, youtube_hold.BILIBILI)}")
+            summary['errors'] += 1
+            continue
         if plain:
             refused[plain] = refused.get(plain, 0) + 1
             summary['no_transcript'] += 1
@@ -636,7 +796,7 @@ def _subtitle_file(tmp, vid, code):
 
 
 def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, summary, should_stop=None,
-                     counts=None, single=False, skip=None, written=None, places=None, reverse=()):
+                     counts=None, single=False, skip=None, written=None, places=None, reverse=(), login=None):
     """Download captions for a bucket into target_dir, writing clean .txt files. `should_stop()` true (the window
     that asked closed) skips the bucket's yt-dlp calls not yet started. `counts`: the videos behind each link (a
     playlist's, from its probe), for the progress lines. `single` (setup's first videos): each link is its one video,
@@ -645,7 +805,8 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
     reads a video (one request saved per video already in). `written(path)`: told of each transcript as it is written
     (a playlist's rest records it at once: a crash after it never leaves it out of the library). `places`: {video id:
     its playlist place} (`series_places`), written into its sidecar; `reverse`: the playlist links read newest first
-    (`series_reversed`), fetched from their end (`--playlist-reverse`): a run stopped half-way keeps the series' start."""
+    (`series_reversed`), fetched from their end (`--playlist-reverse`): a run stopped half-way keeps the series' start.
+    `login` (BILIBILI): `bilibili_cookies`, on the bilibili.com call only."""
     made, up = [], os.path.abspath(target_dir)      # the folders this call makes (a channel's and its playlist's)
     while not os.path.isdir(up) and os.path.dirname(up) != up:
         made.append(up)
@@ -665,23 +826,25 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
         for site, site_urls in by_site.items():
             if should_stop is not None and should_stop():
                 break
-            youtube = site == 'youtube'
-            if youtube and _held(log, summary):
+            youtube, signed = site == 'youtube', site == 'bilibili.com'
+            paced = youtube or signed                       # (BILIBILI) bilibili.com paced and held as YouTube is
+            if paced and _held(log, summary, site):
                 continue
             total = sum((counts or {}).get(u, 1) for u in site_urls)
-            pace = (SLEEP_REQUESTS + (SLEEP_CAPTIONS if total > 1 else [])) if youtube else []
+            pace = (SLEEP_REQUESTS + (SLEEP_CAPTIONS if total > 1 else [])) if paced else []
             args = ['--skip-download'] + _subtitle_args(site, spec) + pace + [
                 '--write-info-json', '--no-write-playlist-metafiles',   # (a playlist's own info.json was a video read)
-                '--ignore-errors', '--no-warnings', '--quiet',
-                '-o', os.path.join(tmp, '%(id)s.%(ext)s'),
-            ] + (['--no-playlist'] if single else []) + archive + (
+                '--ignore-errors'] + ([] if signed else ['--no-warnings']) + [   # (bilibili.com's "logged in" heard)
+                '--quiet', '-o', os.path.join(tmp, '%(id)s.%(ext)s'),
+            ] + (login_args(login) if signed else []) + (['--no-playlist'] if single else []) + archive + (
                 ['--playlist-reverse'] if site_urls and set(site_urls) <= set(reverse) else []) + list(site_urls)
-            limit = max(1800, 600 + 15 * total) if youtube else 1800     # (Yt-B: ~8-13 s a video with the waits)
+            limit = max(1800, 600 + 15 * total) if paced else 1800       # (Yt-B: ~8-13 s a video with the waits)
             try:
                 res = _run_ytdlp(args, timeout=limit, tick=_watch(tmp, total, log))
             except Held as e:                               # (a hold another program began a moment ago)
-                if not _held(log, summary) and not summary.get('held'):
-                    summary['held'] = True
+                key = 'held' if youtube else f'held:{site}'
+                if not _held(log, summary, site) and not summary.get(key):
+                    summary[key] = True
                     log(f"  ! {e}")
                 continue
             except Stalled:
@@ -696,13 +859,13 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                 log("Stopped.")
                 break
             except Exception as e:
-                log(f"  ! download error: {e}")
+                log(f"  ! download error: {_quiet(e, login) if signed else e}")
                 summary['errors'] += 1
                 continue
             # Every site's errors are said (alpha 8: a YouTube video yt-dlp refused vanished from the run unsaid)
-            _report_refusals(getattr(res, 'stderr', ''), log, summary, site)
-            if youtube and youtube_hold.held():             # (Yt-B) its refusal said the hold: not again this run
-                summary['held'] = True
+            _report_refusals(getattr(res, 'stderr', ''), log, summary, site, login)
+            if paced and youtube_hold.held(site=site):      # (Yt-B) its refusal said the hold: not again this run
+                summary['held' if youtube else f'held:{site}'] = True
 
         for info_path in sorted(glob.glob(os.path.join(tmp, '*.info.json'))):
             try:
@@ -714,7 +877,8 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                 continue
             title = info.get('title') or info.get('id') or 'unknown'
             vid = info.get('id', '')
-            bilibili = site_of(info.get('webpage_url') or info.get('original_url') or '') == 'bilibili'
+            site = site_of(info.get('webpage_url') or info.get('original_url') or '')
+            bilibili = site in ('bilibili', 'bilibili.com')     # (BILIBILI) both sites: one sentence a cue, `[bilibili-…]`
             code, kind = resolve_caption(info, spec)
             if not code:
                 log(f"  – no {lang} captions: {title}")
@@ -747,7 +911,7 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                 # digits too. It is what tells the app this is a bilibili.tv transcript.
                 token = f"[bilibili-{vid}]" if bilibili else f"[{vid}]"
                 stem = f"{title} {token}".strip()
-                if channel_first and not bilibili:     # bilibili.tv names no uploader to prefix
+                if channel_first and site != 'bilibili':   # bilibili.tv names no uploader to prefix
                     stem = f"{slug(channel_of(info), 60)} - {stem}"
                 out_stem = slug(stem)
                 if not out_stem.endswith(token):
@@ -1056,13 +1220,13 @@ def video_id(url):
     return found if re.fullmatch(r'[A-Za-z0-9_-]{11}', found or '') else None
 
 
-def _probe_first(url, log):
+def _probe_first(url, log, login=None):
     """(Setup) A link naming a video in a playlist (`watch?v=X&list=…`) is read as its playlist, so X's place in it is
     known (Mado-Q) — quietly, and for LIST_S seconds at most: when the list can't be read in time or doesn't hold X, X
     alone is read as before (A8B-1)."""
     vid = video_id(url)
     if not vid or playlist_link(url) is None:
-        return _probe(url, log, single=True)
+        return _probe(url, log, single=True, login=login)
     quiet = []
     info = _probe(url, quiet.append, timeout=LIST_S)
     if "Stopped." in quiet:
@@ -1093,7 +1257,8 @@ def first_video(url, info, reverse=None):
 
 
 def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
-            channel_first=True, log=print, should_stop=None, first_only=False, new_only=False, written=None):
+            channel_first=True, log=print, should_stop=None, first_only=False, new_only=False, written=None,
+            bilibili=None):
     """Download transcripts for the given URLs into processed_dir (grouped). `should_stop()` true (the window that
     asked closed, 3.0) ends the run between lookups and between downloads: what finished stays. `first_only` (alpha
     8, setup): each link brings in one video — its own, or its playlist's first in learning order (`first_video`) —
@@ -1102,25 +1267,34 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
     `new_only` (alpha 8, a playlist's rest after setup's first video): a video already anywhere in the language's data
     folder — `processed_dir`'s parent: the tiers, Library, Graduated, Processed and the trash (its id in a transcript's
     name, `ids_in`) — is never read again: a run stopped half-way goes on where it stopped, and a video the learner
-    removed never comes back. `written(path)`: each transcript as it is written."""
+    removed never comes back. `written(path)`: each transcript as it is written. `bilibili` (BILIBILI): the learner's
+    {"cookies", "acknowledged"} (`bilibili_access`) — a bilibili.com link is read only with both, signed in; None (a
+    caller that never asks, Tk's) turns every bilibili.com link away. A line of bilibili's Share text is its link."""
     stopped = (lambda: False) if should_stop is None else should_stop
-    urls = [u.strip() for u in urls if u and u.strip()]
+    urls = [link_in(u) for u in urls if u and u.strip()]
     summary = {'written': 0, 'no_transcript': 0, 'errors': 0}
-    # Turned away before anything is fetched: bilibili.com only gives subtitles to signed-in users.
+    # Turned away before anything is fetched: bilibili.com only gives subtitles to signed-in users, and signs in as
+    # the learner only with their tick (their account) and the sign-in they chose.
+    access = bilibili if isinstance(bilibili, dict) else {}
+    login = str(access.get('cookies') or '').strip()
     for url in [u for u in urls if site_of(u) == 'bilibili.com']:
-        log(f"  ! bilibili.com needs a signed-in account for subtitles — open the show on "
-            f"bilibili.tv and paste that link instead: {url}")
-        summary['errors'] += 1
-    urls = [u for u in urls if site_of(u) != 'bilibili.com']
+        if access.get('acknowledged') is not True:
+            log(f"  ! {BILIBILI_NO_TICK.format(url=url)}")
+            summary['errors'] += 1
+        elif not login:
+            log(f"  ! {BILIBILI_NO_LOGIN.format(url=url)}")
+            summary['errors'] += 1
+    if access.get('acknowledged') is not True or not login:
+        urls = [u for u in urls if site_of(u) != 'bilibili.com']
     if first_only:
         urls = [u if re.match(r'^https?://', u, re.I) else f"https://{u}" for u in urls]
         for url in [u for u in urls if not is_supported(u)]:
-            log(f"  ! not a YouTube or bilibili.tv link: {url}")
+            log(f"  ! not a YouTube or bilibili link: {url}")
             summary['errors'] += 1
         urls = [u for u in urls if is_supported(u)]
     if not urls:
         if not summary['errors']:
-            log("Nothing to do — paste at least one YouTube or bilibili.tv link.")
+            log("Nothing to do — paste at least one YouTube or bilibili link.")
         return summary
 
     spec = LANGS.get(lang, LANGS[DEFAULT_LANG])
@@ -1131,11 +1305,13 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
         if stopped():
             log("Stopped.")
             return summary
-        if site_of(u) == 'youtube' and _held(log, summary):     # (Yt-B) said once; bilibili.tv links go on
+        site = site_of(u)
+        held_site = {'youtube': youtube_hold.YOUTUBE, 'bilibili.com': youtube_hold.BILIBILI}.get(site)
+        if held_site and _held(log, summary, held_site):        # (Yt-B) said once; bilibili.tv links go on
             continue
-        probe_results.append((u, _probe_first(u, log) if first_only else _probe(u, log)))
-        if site_of(u) == 'youtube' and youtube_hold.held():     # (its refusal said the hold: not again this run)
-            summary['held'] = True
+        probe_results.append((u, _probe_first(u, log, login) if first_only else _probe(u, log, login=login)))
+        if held_site and youtube_hold.held(site=held_site):     # (its refusal said the hold: not again this run)
+            summary['held' if site == 'youtube' else f'held:{held_site}'] = True
     places, turned = {}, {}                         # (Mado-Q) each playlist video's place, kept in its sidecar
     root = os.path.dirname(os.path.abspath(processed_dir))
     for u, info in probe_results:
@@ -1168,7 +1344,7 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
             return summary
         _download_bucket(bucket_urls, target_dir, spec, lang,
                          keep_timestamps, channel_first, log, summary, should_stop, counts=counts, single=first_only,
-                         skip=have, written=written, places=places, reverse=reverse)
+                         skip=have, written=written, places=places, reverse=reverse, login=login)
 
     log(f"\nDone — {summary['written']} written, "
         f"{summary['no_transcript']} without {lang} captions, "

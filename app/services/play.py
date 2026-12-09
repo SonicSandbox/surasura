@@ -41,7 +41,8 @@ WHY = {
     "no-link": "its video's address wasn't kept",                 # an online video's: no id, no page (try a9.1)
 }
 # an online item's `source_type` -> its site's name
-SITES = {"youtube": "YouTube", "bilibili": "bilibili.tv", "netflix": "Netflix", "disneyplus": "Disney+"}
+SITES = {"youtube": "YouTube", "bilibili": "bilibili", "netflix": "Netflix", "disneyplus": "Disney+"}   # bilibili:
+# .tv's and .com's alike (BILIBILI, 3.0.27; PROVISIONAL words)
 _UNLISTED = object()                # `runner.beside`'s answer for a folder that can't be listed
 
 

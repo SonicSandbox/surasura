@@ -570,6 +570,8 @@ NOT_SHOWN = {
     "paused": "state: the circles paused with a click at the bar's bottom left (Mado-PZ), resumed the same way",
     "skipped_version": "state: its way back is App's *Offer <version> again*",
     "youtube_risk_acknowledged": "the downloader's own one-time ask",
+    "bilibili_cookies": "the downloader's own ⋯ › bilibili.com sign-in (BILIBILI)",
+    "bilibili_risk_acknowledged": "the downloader's own ⋯ › bilibili.com sign-in tick (BILIBILI)",
     "add_graduated_words": "retired with Graduate (D23)",
     "connect_mine_words": "retired by the mining model (Kantan-MO): Level + *Cards for every new word*; read once",
     "only_i_plus_one": "retired (SETTINGS-PASS, 3.0.22): the sentence score puts an i+1 line first already; read as off",

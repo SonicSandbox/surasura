@@ -127,7 +127,7 @@ def test_the_window_is_condensed_one_way_in_one_action_and_the_rest_folded_into_
     from PyQt6.QtWidgets import QPushButton
     assert [b.text() for b in w.findChildren(QPushButton)] == [S.MORE, S.DOWNLOAD]
     items = [a for a in w.more_menu.actions() if not a.isSeparator()]
-    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK]
+    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK, S.BILIBILI_MENU]
     assert all(a.toolTip() and a.toolTip() != a.text() for a in items)
     assert w.help.toolTip() == S.HELP_TIP and w.help.accessibleName() == S.HELP_NAME
     assert w.more.toolTip() == S.MORE_TIP and w.more.accessibleName() == S.MORE_NAME

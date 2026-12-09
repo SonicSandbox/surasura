@@ -184,9 +184,9 @@ def video_in_library(video_id, language):
         return False
     token = f"[{video_id}]"
     base = get_data_path(language)
-    from app.library_store import YOUTUBE_FOLDER          # 3.0.12: the downloader's channel folders
+    from app.library_store import ONLINE_FOLDERS          # 3.0.12: the downloader's channel folders (+ bilibili.com's)
     for sub in ("HighPriority", "LowPriority", "GoalContent", "Processed", "Graduated",
-                "Library", YOUTUBE_FOLDER):                           # Library: 3.0's copies
+                "Library") + ONLINE_FOLDERS:                          # Library: 3.0's copies
         d = os.path.join(base, sub)
         if not os.path.isdir(d):
             continue

@@ -18,6 +18,10 @@ SETTINGS_DEFAULTS = {
                                           # the module is bundled (users can turn it off in Settings)
     "enable_youtube_preview": False,      # shows the "Preview against library" button + freq-map cache
     "youtube_risk_acknowledged": False,   # one-time acknowledgment for the downloader
+    # (BILIBILI, 3.0.27) bilibili.com, signed in as the learner: a browser's name ("firefox") yt-dlp reads the sign-in
+    # from, or a cookies.txt file's place ("" = none chosen) — never a cookie or a password; and its own tick
+    "bilibili_cookies": "",
+    "bilibili_risk_acknowledged": False,
 }
 
 

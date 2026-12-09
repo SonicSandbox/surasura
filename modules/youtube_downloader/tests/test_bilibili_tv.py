@@ -273,15 +273,17 @@ def test_a_link_that_cannot_be_read_says_why():
 
 
 def test_bilibili_com_links_are_turned_away_before_anything_is_fetched(tmp_path):
+    # (BILIBILI, 3.0.27) unless the learner chose a sign-in and ticked its box: test_bilibili_com.py
     def must_not_run(*_a, **_k):
         raise AssertionError("yt-dlp must not be called for a bilibili.com link")
 
     log = []
     with patch.object(core, "_run_ytdlp", must_not_run):
         summary = core.extract(["https://www.bilibili.com/bangumi/play/ep5137677"], str(tmp_path),
-                               lang="Chinese", log=log.append)
+                               lang="Chinese", log=log.append,
+                               bilibili={"cookies": "", "acknowledged": True})
     assert summary["errors"] == 1 and summary["written"] == 0
-    assert any("bilibili.tv" in line and "signed-in" in line for line in log)
+    assert any("signed-in" in line for line in log)
 
 
 def test_a_season_gets_its_own_folder_and_loose_episodes_no_unknown_folder(tmp_path):

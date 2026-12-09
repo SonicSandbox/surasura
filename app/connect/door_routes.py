@@ -286,6 +286,7 @@ ASK_MAKING = "Connect is making its card now."
 ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
 # SWAP-ASK (PROVISIONAL words): a card Surasura didn't make — held for *Needs you*'s answer, never "on its way"
 ASK_ANSWER = "Card asked: Surasura didn't make its card. Same card or a new one? Answer on Needs you."
+ASK_ANSWER_NEW = "Card asked: Surasura didn't make its card. Make a new one? Answer on Needs you."   # (its note type)
 
 
 def swaps_state(lang, since_ns, app):
@@ -303,7 +304,7 @@ def swaps_state(lang, since_ns, app):
         if held and asking is None:
             asking = swap.not_ours() == swap.ASK        # (the setting, read once a call and only when one is held)
         if held and asking:
-            why = ASK_ANSWER
+            why = ASK_ANSWER_NEW if r["answer"] == swap.ONLY_NEW else ASK_ANSWER
         elif r["state"] == swap.MADE:
             pressed = swap._parse_line_id(r["line_id"])
             item = pressed[0] if pressed else swap._parse_book_id(r["line_id"])

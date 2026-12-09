@@ -661,8 +661,8 @@ def look(steps, ledger, language, store_id=None, anki=None, files=None):
     generated = False                       # ... and the last Generate's time (one stat a look, NEEDS-FIX)
     choice = None                           # SWAP-ASK: *Cards Surasura didn't make*, read once a look (when asked)
     for row in _rows(ledger, "language = ? AND state IN (?, ?)", (language, ASKED, WAITS)):
-        if row.get("answer") in WAITING_ANSWER:
-            choice = choice or not_ours()
+        if row["state"] == ASKED and row.get("answer") in WAITING_ANSWER:     # (a wait is a wait: asked again
+            choice = choice or not_ours()                                       # once it has a line)
             if choice == ASK:
                 continue                    # waits for the learner's answer (*Needs you*): no pick, no Anki read
         if row["state"] == WAITS:
@@ -1694,7 +1694,7 @@ def status_of(conn, language, newest=5):
     make waiting for the learner's answer; `only_new`: its note type takes no rewrite)} — read-only on `conn`."""
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'swaps'").fetchone():
-            return {"made": [], "waits": []}
+            return {"made": [], "waits": [], "asks": []}
         have = {r[1] for r in conn.execute("PRAGMA table_info(swaps)")}     # each ALTER of `ensure` is its own
         kinds = ", ".join(c if c in have else "NULL" for c in ("kind", "kind_why"))
         shown = "COALESCE(card_word, word)" if "card_word" in have else "word"     # the card's word as written

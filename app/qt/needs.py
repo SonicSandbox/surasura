@@ -3022,9 +3022,9 @@ class NeedsYou(QObject):
         lang, ids = self.language, list((entry.data or {}).get("ids") or ())
         every = self.every_time.get(entry.key, True) and "swap_ask_same" in entry.actions     # (the tick shown)
 
-        def done(n):
-            self._say((said + (strings.NEEDS_SWAP_ASK_KEPT if every else "")) if n or every else
-                      strings.NEEDS_SWAP_ASK_GONE)
+        def done(n):                        # (none took it: answered already — by the setting or another press)
+            self._say(said + (strings.NEEDS_SWAP_ASK_KEPT if every else "") if n else
+                      strings.NEEDS_SWAP_ASK_GONE_KEPT if every else strings.NEEDS_SWAP_ASK_GONE)
             self.refresh()
         if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
             self.win.services.settings.set({swap.NOT_OURS: given})

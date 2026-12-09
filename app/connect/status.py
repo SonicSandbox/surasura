@@ -257,7 +257,7 @@ def _language(conn, lang, is_running, words):
     # A2: between two of one look's episodes — never while Connect's own Generate runs (*updating your list* says so)
     _turns(rec["jobs"], is_running, f"working:{lang}" in marks and f"generating:{lang}" not in marks)
 
-    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs})
+    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs if n["kind"] == "error"})   # (only errors fold)
     rec["needs"] = [{"id": n["id"], "kind": n["kind"], "say": n["say"], "item": n["item_id"],
                      "title": items.get(n["item_id"], {}).get("title") if n["item_id"] is not None else None,
                      "at": n["at"], "seen_at": n.get("seen_at"),

@@ -216,11 +216,34 @@ def test_a_swap_that_waited_for_a_line_asks_once_it_has_one_and_its_answer_is_ne
     assert _row(ledger, row["id"])["state"] == swap.QUEUED
 
 
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_swap_that_went_to_wait_under_another_setting_is_looked_at_again_and_asks_once_it_has_a_line(
+        ledger, lang, monkeypatch):
+    # why (review, SWAP-ASK s2): asked, then the setting answered it but no line was left (it waits, its `answer`
+    # still the ask), then the setting back to *Ask* — the look skipped it for good: a swap never made, never asked
+    word, _old, other = CASES[lang]
+    anki = _ours(_card(Anki(), lang), ledger, lang)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    assert row["answer"] == swap.ASK
+    _setting(monkeypatch, swap.SAME)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: None)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    row = _row(ledger, row["id"])
+    assert (row["state"], row["answer"]) == (swap.WAITS, swap.ASK)
+    _setting(monkeypatch, swap.ASK)
+    monkeypatch.setattr(swap, "choose_line", lambda *a, **k: (7, other))
+    swap.look(Steps(), ledger, lang, anki=anki, files=6)                # a new file: the wait is looked at again
+    row = _row(ledger, row["id"])
+    assert (row["state"], row["answer"], row["why"]) == (swap.ASKED, swap.ASK, None)
+    assert [a["id"] for a in swap.status_of(ledger.conn, lang)["asks"]] == [row["id"]]
+
+
 def test_an_answer_is_only_ever_same_or_new_and_only_for_a_swap_still_asked(ledger):
     with pytest.raises(ValueError):
         swap.answer(ledger, "ja", [1], "maybe")
     assert swap.answer(ledger, "ja", [], swap.SAME) == 0
     assert swap.answer(ledger, "ja", [1], swap.SAME) == 0               # nothing asked yet (no swaps table)
+    assert swap.status_of(ledger.conn, "ja") == {"made": [], "waits": [], "asks": []}   # (one shape, every reader)
 
 
 # --------------------------------------------------------------------------- #
@@ -261,8 +284,11 @@ def test_the_record_names_swap_jobs_needs_and_one_dismiss_and_one_look_take_ever
     for i, job in enumerate(jobs):
         ledger.need(lang, "error", SAY, item_id=10 + i, job_id=job)
     ledger.need(lang, "error", SAY, item_id=20, job_id=mine)
+    other = ledger.queue_swap(lang, 13, word, "", "2026-12-08T10:00:00Z")
+    ledger.need(lang, "repick", "another kind", item_id=13, job_id=other)     # a swap job's need of another kind
     rec = status.language_record(status.read([lang], path=ledger_mod.path()), lang)
-    assert sorted(n["swap"] for n in rec["needs"]) == [False, True, True, True]
+    assert sorted(n["swap"] for n in rec["needs"] if n["kind"] == "error") == [False, True, True, True]
+    assert [n["swap"] for n in rec["needs"] if n["kind"] != "error"] == [False]  # (only errors fold: not looked up)
     [folded] = [e for e in service.entries(None, connect=rec) if (e.data or {}).get("need_ids")]
     assert len(folded.data["need_ids"]) == 3 and folded.title.startswith("3 swaps stopped:")
     # *Needs you* shown: every one of them seen (the badge counts none of them again)
@@ -270,7 +296,7 @@ def test_the_record_names_swap_jobs_needs_and_one_dismiss_and_one_look_take_ever
     assert not [n for n in ledger.needs(lang, unseen=True) if n["job_id"] in jobs]
     # *Dismiss*: every one of them leaves the list; the mining job's stays
     assert status.dismiss(list(folded.data["need_ids"]), path=ledger_mod.path()) is True
-    assert [n["job_id"] for n in ledger.needs(lang)] == [mine]
+    assert sorted(n["job_id"] for n in ledger.needs(lang)) == sorted([mine, other])
 
 
 # --------------------------------------------------------------------------- #
@@ -288,10 +314,11 @@ def test_a_journey_swap_waiting_on_the_ask_reads_back_the_question_never_a_card_
     _setting(monkeypatch, swap.ASK)
     got = swap.make_card(lang, word, line_id="7:1000", ledger=ledger, wake=False, by=swap.BY_JOURNEY,
                          page_line="p7")
-    for waiting in swap.WAITING_ANSWER:     # both asks: either answer, or *A new card* alone (its note type)
-        swap._set(ledger, got["id"], state=swap.ASKED, answer=waiting)
+    for waiting, said in ((swap.ASK, door_routes.ASK_ANSWER), (swap.ONLY_NEW, door_routes.ASK_ANSWER_NEW)):
+        swap._set(ledger, got["id"], state=swap.ASKED, answer=waiting)  # (its note type: *A new card* alone)
         (ask,) = door_routes.swaps_state(lang, None, journey_door.App())
-        assert (ask["state"], ask["why"], ask["line"]) == ("pending", door_routes.ASK_ANSWER, "p7")
+        assert (ask["state"], ask["why"], ask["line"]) == ("pending", said, "p7")
+    assert door_routes.ASK_ANSWER_NEW != door_routes.ASK_ANSWER
     # the setting answers it now: the next look takes it — Connect's own words again
     _setting(monkeypatch, swap.SAME)
     assert door_routes.swaps_state(lang, None, journey_door.App())[0]["why"] == door_routes.ASK_SOON

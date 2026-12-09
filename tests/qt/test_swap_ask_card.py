@@ -64,3 +64,16 @@ def test_a_card_of_another_note_type_offers_a_new_card_alone_and_never_writes_th
     button(ny, entry.key, "swap_ask_new").click()
     assert wait_until(lambda: got, 5)
     assert got[0][1:3] == ([9, 10], swap.NEW) and written == []
+
+
+def test_answered_already_the_bar_says_so_and_a_ticked_answer_is_still_kept_for_next_time(world, monkeypatch):
+    # why (review, SWAP-ASK s2): the swaps answered elsewhere (the setting, another press) take nothing — the bar
+    # must never say a card is being made, only that the answer is kept (ticked) or that nothing changed
+    ny, got, written = _world(world, monkeypatch, [{"id": 7, "word": "借りる", "only_new": False}])
+    ny.answer_swap = lambda lang, ids, given: (got.append(given), 0)[1]
+    said = []
+    monkeypatch.setattr(ny.win, "say", said.append)
+    entry = entry_of(ny, service.SWAP_ASK)
+    button(ny, entry.key, "swap_ask_new").click()
+    assert wait_until(lambda: said, 5)
+    assert said[-1] == strings.NEEDS_SWAP_ASK_GONE_KEPT and written == [{swap.NOT_OURS: swap.NEW}]

@@ -1910,6 +1910,7 @@ NEEDS_SWAP_ASK_NEW = "A new card · Surasura makes it from a better sentence"
 NEEDS_SWAP_ASK_SAME = "Same card · Surasura gives it a better sentence and keeps its reviews"
 NEEDS_SWAP_ASK_KEPT = " · from now on too (Settings › Anki & mining › Cards Surasura didn't make)"
 NEEDS_SWAP_ASK_GONE = "Already answered · nothing changed"
+NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Anki & mining)"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"

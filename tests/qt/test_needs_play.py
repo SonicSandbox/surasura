@@ -18,6 +18,7 @@ import threading
 import pytest
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainterPath, QPalette
+from PyQt6.QtWidgets import QStyle, QStylePainter
 
 from app.connect import ledger as book
 from app.connect.ledger import Ledger
@@ -153,6 +154,24 @@ def test_a_glyph_is_painted_where_its_ink_is_fitted_in_the_buttons_text_colour(w
     box = b.ink().boundingRect()
     assert box.left() - 1.5 <= min(xs) and max(xs) <= box.right() + 1.5
     assert box.top() - 1.5 <= min(ys) and max(ys) <= box.bottom() + 1.5
+
+
+def test_the_style_paints_the_frame_only_never_a_second_glyph(world, monkeypatch):
+    # one glyph, not two: the style is asked for the button's frame with its label blanked, so it never draws the
+    # glyph a second time (at the font's own size and place) under the fitted one. Asked of the style itself: the test
+    # platform has no fonts, so a label the style drew would leave no pixel to find (probed, s4)
+    asked = []
+
+    class Spy(QStylePainter):
+        def drawControl(self, element, opt):
+            asked.append((element, opt.text))
+            super().drawControl(element, opt)
+    monkeypatch.setattr(style, "QStylePainter", Spy)
+    win, ny, entry = _card(world)
+    for n in ("check_again", "play_timing", "dismiss"):
+        asked.clear()
+        button(ny, entry.key, n).grab()
+        assert asked == [(QStyle.ControlElement.CE_PushButton, "")], n
 
 
 def _close(a, b, by=40):

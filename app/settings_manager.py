@@ -289,6 +289,11 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
+    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): a swap on a card Surasura didn't make — "ask"
+    # (*Needs you* asks, *A new card* first), "same" (rewritten in place, its reviews kept) or "new" (a new card beside
+    # it). The ask's *Use this every time* writes the answer here. Read through `swap.not_ours` when a swap's job is
+    # made; never in a signature.
+    "swap_not_ours": "ask",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
         # you move, with its AnkiWeb sync), the journey keeper's background Generate and AutoJunban's re-order. The

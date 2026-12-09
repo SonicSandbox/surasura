@@ -427,6 +427,36 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         conn.close()
 
 
+def timing_pick(ledger_path, language, item_id):
+    """NEEDS-PLAY: (video, subtitle) Connect's latest job of the item checked the timing of — its pick's `video` and
+    the library's copy of its subtitle (`copy` once the one beside its video was tried too, else `file`) — read only;
+    (None, None) when there's no ledger or no such job or pick; None when it can't be read now (busy, damaged)."""
+    if not ledger_path or not os.path.isfile(ledger_path) or item_id is None:
+        return None, None
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(ledger_path).as_uri() + "?mode=ro", uri=True, timeout=2.0, isolation_level=None)
+    except (sqlite3.Error, ValueError):
+        return None
+    try:
+        conn.execute("PRAGMA query_only=1")
+        row = conn.execute("SELECT picked FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
+                           (language, item_id)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    try:
+        picked = json.loads(row[0]) if row and row[0] else {}
+    except (TypeError, ValueError):                 # (a pick that can't be read: none)
+        return None, None
+    if not isinstance(picked, dict):
+        return None, None
+    video, subtitle = picked.get("video"), picked.get("copy") or picked.get("file")
+    return (video if isinstance(video, str) and video else None,
+            subtitle if isinstance(subtitle, str) and subtitle else None)
+
+
 def cut_from(picked):
     """{(word, reading): item id} of a job's words cut from another episode's line (its pick's `from`, the JSON text
     the ledger keeps); {} for none, or a pick that can't be read."""

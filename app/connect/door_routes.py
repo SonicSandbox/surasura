@@ -126,15 +126,15 @@ def _ask(body, journey):
     book = swap._parse_book_id(line_id) is not None
     # (the ledger closed: the video look may list folders; a book's card has no video: nothing said of one)
     got["video"] = None if book else _video_here(steps, lang, picked[0])
-    if got.get("new"):
-        _start_connect(settings)
+    _start_connect(settings)        # new or open: a press again is the retry of a start that didn't happen
     return got
 
 
 def _start_connect(settings):
-    """A new ask starts Connect when it isn't running (`kick.kick`: Connect on, not paused, no update staged, one
-    instance). `make_card`'s wake only ends a running Connect's pause: one that had exited (no job left) read the ask
-    only at the next thing that started it — a journey ⇄ said *Queued* and nothing came. Never raises."""
+    """A press's ask, new or still open, starts Connect when it isn't running (`kick.kick`: Connect on, not paused, no
+    update staged, one instance). `make_card`'s wake only ends a running Connect's pause: one that had exited (no job
+    left) read the ask only at the next thing that started it — a journey ⇄ said *Queued* and nothing came. A press
+    on an open ask is the retry of a start that didn't happen. Never raises."""
     try:
         from app.connect import kick
         kick.kick(settings)
@@ -168,7 +168,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None):
             got = swap.make_card(lang, word, old_note=old_note, line_id=line_id, ledger=ledger,
                                  by=swap.BY_JOURNEY if journey else swap.BY_ADD_NOW,
                                  line=picked[1] if swap._parse_book_id(line_id) is not None else None,
-                                 page_line=page_line)
+                                 page_line=page_line, open_ask=True)
             return dict(got, swapped=True) if swapped else got
     except door.RouteError:
         raise

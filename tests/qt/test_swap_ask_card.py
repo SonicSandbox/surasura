@@ -8,7 +8,7 @@ learner unticked it (or never written when ticked), or the answer run on the win
 import threading
 
 from app.connect import swap
-from app.qt import strings
+from app.qt import strings, style
 from app.services import needs as service
 from tests.qt.conftest import wait_until
 from tests.qt.test_needs_you import button, entry_of, world  # noqa: F401  (`world`: the fixture)
@@ -114,6 +114,17 @@ def test_the_asks_cross_drops_the_held_swaps_at_once_and_undo_asks_again(world, 
     ny.win.toasts.card.buttons[0].click()                               # its Undo
     assert wait_until(lambda: len(calls) == 2 and entry.key in {e.key for e in ny.shown_entries()}, 5)
     assert calls[1] == ("restore", "ja", [7, 8], True)
+
+
+def test_the_asks_cross_is_the_same_glyph_button_as_every_cards_dismiss(world, monkeypatch):
+    # one ✕ (NEEDS-PLAY's glyph button, the lead's fold): the ask's ✕ is drawn as every *Needs you* card's Dismiss —
+    # one ink height on the button's middle — its words *Dismiss* its name and its tip's first word
+    ny, got, written, calls = _crossed(world, monkeypatch, [{"id": 7, "word": "借りる", "only_new": False}])
+    cross = button(ny, entry_of(ny, service.SWAP_ASK).key, "swap_ask_drop")
+    assert isinstance(cross, style.GlyphButton)
+    assert (cross.text(), cross.accessibleName(), cross.toolTip()) == ("✕", "Dismiss",
+                                                                       strings.NEEDS_ICONS["swap_ask_drop"][1])
+    assert strings.NEEDS_ICONS["swap_ask_drop"][0] == strings.NEEDS_ICONS["dismiss"][0]
 
 
 def test_the_other_note_type_ask_has_the_cross_too_and_one_swap_says_its_word(world, monkeypatch):

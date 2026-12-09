@@ -216,7 +216,8 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     _click_choice(page, "list")
     assert wait_until(lambda: _settings(w)["strategy_by_language"][language] == "list", 10)
     assert len(asked) == picked and wait_until(lambda: row.grid.isVisibleTo(page), 10)
-    assert page.row("setup_mining").help.text().startswith(S.SETUP_MINE_WORDS["list"])
+    # *Your setup*'s mining line is repainted from the worker's choice a moment after the settings write: wait for it
+    assert wait_until(lambda: page.row("setup_mining").help.text().startswith(S.SETUP_MINE_WORDS["list"]), 10)
 
     # 7. the list's file deleted outside the app, then a Generate ends: the row says so and offers *Choose a list…*,
     # the choice shows the level (what a run reads now), the rows it silenced are lit; the choice on file stays

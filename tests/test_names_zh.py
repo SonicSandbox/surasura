@@ -161,6 +161,25 @@ def test_the_index_records_each_name_the_cue_joined_as_its_run():
     assert "c" not in names.Record().data()
 
 
+
+def test_the_index_records_the_lines_each_run_is_said_in():
+    """Each run keeps the lines it was said in ("l": song_lines.line_key, the line however it is punctuated or spaced):
+    莫雷蒂 said in two lines, one of them twice (the second time spaced and punctuated otherwise), is two lines; a
+    record with no run has no "l", and a Japanese record never carries it (ZH-CUT-2)."""
+    from app import song_lines
+    record = names.Record()
+    tok = analyzer.ChineseTokenizer(library=False)
+    list(tok.tokenize_sentences("莫雷蒂今天来了。\n莫雷蒂 今天来了！\n我看见莫雷蒂。\n", names=record))
+    lines = record.data()["l"]
+    assert sorted(lines["莫雷蒂"]) == sorted({song_lines.line_key("莫雷蒂今天来了"), song_lines.line_key("我看见莫雷蒂")})
+    json.dumps(record.data())       # what the store keeps: plain JSON
+    plain = names.Record()
+    list(tok.tokenize_sentences("我们今天去学校。\n", names=plain))
+    assert "l" not in plain.data()
+    japanese = names.Record()
+    japanese.read_line([])
+    assert "l" not in japanese.data()
+
 # --- the library's table -------------------------------------------------------------------------------------------- #
 def _record(*runs, q=None, auto=False):
     """One file's record as the index writes it: each run (a spelling) once, and each character's run uses."""
@@ -178,6 +197,26 @@ def test_a_run_used_together_three_times_joins_and_two_is_too_few():
     assert tables["lang"] == "zh"
     assert tables["stamp"] == names.stamp_of({"w": tables["w"], "lang": "zh"})
 
+
+
+def _lined(run, *keys):
+    """One file's record with `run` said once in each of the lines `keys` (its "l")."""
+    data = _record(*([run] * len(keys)))
+    data["l"] = {run: sorted(set(keys))}
+    return data
+
+
+def test_a_line_said_again_and_again_teaches_the_table_nothing():
+    """A part joins only from FLOOR distinct lines (ZH-CUT-2; the names-zh-1 register's For the lead 8): 好痛 in one
+    line said in 100 files (a bench's or a show's recap line) is one context, no name; 莫雷蒂 in three lines joins, as
+    does a record written before lines were kept (no "l": each use a line, as before)."""
+    tables = names.zh_tables([_lined("好痛", 7) for _ in range(100)] + [_lined("莫雷蒂", 1, 2), _lined("莫雷蒂", 3)])
+    assert set(tables["w"]) == {"莫雷蒂"}
+    assert set(names.zh_tables([_record("好痛")] * 3)["w"]) == {"好痛"}, "no lines kept: every use counts as one"
+    # Two lines are too few, even said often; a part held from the last table goes as well when it has too few.
+    two = [_lined("带伞", 1, 2)] * 5
+    assert names.zh_tables(two)["w"] == {}
+    assert names.zh_tables(two, previous={"w": {"带伞": [1.0, "带伞", "", "带伞"]}})["w"] == {}
 
 def test_stickiness_and_the_flip_guard():
     """凡森特 three times, but each of its characters used six times in runs (a share of 3/6 = 0.5): below STICKY, so
@@ -361,6 +400,20 @@ def test_the_store_keeps_the_shows_table_and_its_names(tmp_path):
     finally:
         store.close()
 
+
+
+def test_the_store_never_learns_a_line_repeated_across_files(tmp_path):
+    """The show plus a line said again in four more files (记得带伞 from the test library's repeated-lines file): the
+    store's table holds the show's 莫雷蒂 and 魔药 (each said in 3+ lines) and never 带伞 (one line, four times)."""
+    files = dict(EPISODES)
+    for n in range(4):
+        files[f"show/season 2/recap{n}.txt"] = "记得带伞，听说会下雨。\n"
+    store, _paths = _store(tmp_path, files)
+    try:
+        tables = store.names_tables()
+        assert {"莫雷蒂", "魔药"} <= set(tables["w"]) and "带伞" not in tables["w"]
+    finally:
+        store.close()
 
 def test_a_name_the_library_meets_before_an_address_term_joins_everywhere(tmp_path, monkeypatch):
     """阿兹克 three times before 先生 and once alone (阿兹克喝了药): the store's table learns it from the cue's joins,

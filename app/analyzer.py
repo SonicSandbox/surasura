@@ -282,7 +282,10 @@ ENSURE_AUDIO_EXAMPLE = False
 #     its noun is cut off (三本书 is 三 + 本 + 书: chinese_cut's `_guessed_names`, app/cedict_data.py's measure_nouns());
 #     十分 / 非常 / 比较 … + an adjective is read as its two words, and a hand-checked list of literal verb + object
 #     phrases as theirs (喝咖啡 is 喝 + 咖啡) — new rows of app/cedict_data.py's SPLITS. SCHEMA_VERSION 38.
-ENGINE_REVISION = 62
+# 63: a show's Chinese names and terms (ZH-CUT-2): a part of a run joins only from FLOOR distinct lines, never from one
+#     line said again and again (记得带伞 in 100 files made 带伞 a word): each file's record keeps its runs' lines
+#     (app/names.py § Chinese, "l"). SCHEMA_VERSION 39.
+ENGINE_REVISION = 63
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -3301,9 +3304,12 @@ class ChineseTokenizer(Tokenizer):
         if names is not None:
             from app.names import Candidate
 
+        said = []                               # the runs of the sentence being built: its line is theirs ("l")
+
         def close_run():
             if len(run) >= 2:
                 spelling = "".join(w for w, _s in run)
+                said.append(spelling)
                 # Placed by its counted tokens: a sentence's runs are chosen and joined in that order.
                 names.span(yielded, Candidate(run_at, run_at + len(run), "w", spelling, "c" * len(run)), run_at,
                            run_at + len(run), [s for _w, s in run])
@@ -3326,6 +3332,8 @@ class ChineseTokenizer(Tokenizer):
             if ended and (line_end or not _closes(surface, punctuation)):
                 s_text = "".join(current_sentence_surface).strip()
                 # Punctuation-only debris is never a usable example sentence.
+                if said:
+                    _said_in(names, said, s_text)
                 if s_text and has_target_language(s_text, 'zh'):
                     yield s_text, current_sentence_tokens
                     yielded += 1
@@ -3384,8 +3392,22 @@ class ChineseTokenizer(Tokenizer):
         # Flush
         if current_sentence_surface:
             s_text = "".join(current_sentence_surface).strip()
+            if said:
+                _said_in(names, said, s_text)
             if s_text and has_target_language(s_text, 'zh'):
                 yield s_text, current_sentence_tokens
+
+
+def _said_in(names, said, s_text):
+    """Each run of a Chinese sentence (`said`, emptied) was said in its line: `names.l` (ZH-CUT-2: a part joins only from
+    FLOOR distinct lines, app/names.py § Chinese). One line_key a sentence holding a run."""
+    key = song_lines.line_key(s_text)
+    for spelling in said:
+        keys = names.l.get(spelling)
+        if keys is None:
+            keys = names.l[spelling] = set()
+        keys.add(key)
+    said.clear()
 
 
 # How the aggregation ranks a word's candidate examples while it keeps the best 30: (too short, too long, cost).

@@ -121,18 +121,19 @@ def test_lengths_by_path_leaves_out_a_file_the_back_fill_could_not_read(run, tmp
     dst = sqlite3.connect(copy)
     try:
         src.conn.backup(dst)
-        timed = [p for (p,) in dst.execute("SELECT f.path FROM files f JOIN lengths l ON l.path = f.path "
-                                           "AND l.mtime = f.mtime AND l.size = f.size WHERE l.spoken = 1")]
-        assert len(timed) >= 2, "the case needs two timed files"
-        dst.execute("UPDATE lengths SET spoken = ?, seconds = NULL WHERE path = ?", (token_index._UNREAD, timed[0]))
+        read = [p for (p,) in dst.execute("SELECT f.path FROM files f JOIN lengths l ON l.path = f.path "
+                                          "AND l.mtime = f.mtime AND l.size = f.size WHERE l.spoken != ?",
+                                          (token_index._UNREAD,))]
+        assert len(read) >= 2, "the case needs two files with a length"
+        dst.execute("UPDATE lengths SET spoken = ?, seconds = NULL WHERE path = ?", (token_index._UNREAD, read[0]))
         dst.commit()
     finally:
         dst.close()
         src.close()
     store = token_index.open_reader(run.language, copy)
     try:
-        got = store.lengths_by_path(timed)
-        assert timed[0] not in got and timed[1] in got
+        got = store.lengths_by_path(read)
+        assert read[0] not in got and read[1] in got
     finally:
         store.close()
 

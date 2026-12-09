@@ -45,6 +45,7 @@ import threading
 import time
 import unicodedata
 from collections import namedtuple
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 log = logging.getLogger("surasura-cli")
@@ -981,7 +982,8 @@ def source_levels(settings, language):
     and the level-2 list (`analyzer.ListSentences`) read it here, so the list shows what a card would get."""
     from app import sentence_score
     logic = (settings or {}).get("logic")
-    levels = sentence_score.lines_of(logic.get("sentence_sources") if isinstance(logic, dict) else None)
+    # (any mapping: the window's settings service hands out frozen ones, `services.settings.freeze`)
+    levels = sentence_score.lines_of(logic.get("sentence_sources") if isinstance(logic, Mapping) else None)
     if not levels:
         return None, None
     spoken = None

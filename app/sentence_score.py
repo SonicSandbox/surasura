@@ -33,6 +33,7 @@ Nothing imports this module while `plan_rules.SENTENCE_TABLE` is 0.
 import math
 import os
 from collections import namedtuple
+from collections.abc import Mapping
 
 # numpy's BLAS (OpenBLAS, in numpy's own wheels) starts a thread and reserves a buffer for every CPU thread at numpy's
 # first import: 759 MB of private memory on a 24-thread desktop, 20 MB held to one (measured, E-FAST). Nothing the
@@ -488,9 +489,10 @@ def _kind_code(kind):
 
 def lines_of(levels):
     """*Sentences from*'s lines that select, {kind: "more" | "less"} in KINDS' order — a kind or a value it doesn't know
-    is Normal, and so is anything but a dict (an older or hand-edited file): {} is all Normal. The one reading of the
-    setting: the score, Connect's door, the run signature and the Settings page all take it from here."""
-    if not isinstance(levels, dict) or not levels:
+    is Normal, and so is anything but a mapping (an older or hand-edited file; the window's frozen settings are
+    mappings): {} is all Normal. The one reading of the setting: the score, Connect's door, the run signature and the
+    Settings page all take it from here."""
+    if not isinstance(levels, Mapping) or not levels:
         return {}
     return {kind: levels[kind] for kind in KINDS if isinstance(levels.get(kind), str) and levels[kind] in _LEVEL}
 

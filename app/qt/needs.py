@@ -57,7 +57,7 @@ import time
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
+from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
                              QVBoxLayout, QWidget)
 
 from app import library_store, path_utils, settings_manager, theme
@@ -260,6 +260,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap", "leave_swap", "leave_swap_wait",                                 # Kantan-SL
            "undo_swap_same", "leave_swap_same",                                          # FS-2
            "undo_swap_deleted",                                                          # FS-2 2
+           "swap_ask_new", "swap_ask_same",                                              # SWAP-ASK
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
            "sound_not_now",                                                              # AUDIO-FILL
@@ -275,7 +276,8 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
                      "dw_word_wrong", "dw_only_line")                  # mistake only asks its follow-up: Kyou-DW 3)
 # Kyou-DW: the cards whose line stands behind a ? beside the title (the Qt guide: no visible line under a title)
 ABOUT_KINDS = frozenset((service.DELETED, service.OLD_DELETES, service.MORE_CARDS,      # (ONB-4's too,
-                         service.VOICE_SETUP, service.AUTO_MOVED))                       # ... VOICE-SETUP's, AUTO-SAY's)
+                         service.VOICE_SETUP, service.AUTO_MOVED,                        # ... VOICE-SETUP's, AUTO-SAY's,
+                         service.SWAP_ASK))                                              # ... SWAP-ASK's)
 
 
 class NeedsCards(QWidget):
@@ -1008,6 +1010,8 @@ class NeedsYou(QObject):
         self.find_miner = _find_miner                   # row 13: Anki Miner looked for in the gather (a worker)
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
         self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
+        self.answer_swap = _answer_swap         # SWAP-ASK (on a worker; tests replace it)
+        self.every_time = {}                    # SWAP-ASK: the ask's *Use this every time*, by its card (on: unset)
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
                               "ask_hato": _connect_callable("hato", "backfill"),
@@ -2479,6 +2483,9 @@ class NeedsYou(QObject):
         its watch, which takes the light look every few seconds while the card is on screen; its news (Anki answering,
         an Anki opened or closed) is `_anki_answered`'s."""
         data = entry.data or {}
+        if entry.kind == service.SWAP_ASK:
+            self._every_tick(card, box, entry)
+            return
         if entry.kind != service.ANKI_WAIT or not data.get("closed"):
             return
         if data.get("steps") or addon_steps.holding():   # 3.0.1: an install under way stays on its line (Anki closed)
@@ -2493,6 +2500,20 @@ class NeedsYou(QObject):
         watch = card.watch = addon_steps.Watch(card, addon_steps.ticker(self.win), self._anki_url, None)
         watch.answered = lambda w=watch: self._anki_answered(w.news)
         watch.arm(True, data.get("running"))
+
+    def _every_tick(self, card, box, entry):
+        """SWAP-ASK (PROVISIONAL): the ask's *Use this every time*, on (Sonic 2026-12-08: the answer becomes the
+        learner's default) — its state kept by the card's key, so a card rebuilt keeps the learner's untick."""
+        tick = QCheckBox(strings.NEEDS_SWAP_ASK_EVERY, card)
+        tick.setToolTip(strings.NEEDS_SWAP_ASK_EVERY_TIP)
+        tick.setAccessibleName(strings.NEEDS_SWAP_ASK_EVERY)
+        tick.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        tick.setCursor(Qt.CursorShape.PointingHandCursor)
+        tick.setChecked(self.every_time.get(entry.key, True))      # (before it is connected: a restored tick, no click)
+        tick.toggled.connect(lambda on, k=entry.key: self.every_time.__setitem__(k, bool(on)))
+        tick.setProperty("action", "swap_ask_every")
+        box.addWidget(tick)
+        card.every = tick
 
     def _anki_url(self):
         from app import anki_connect
@@ -2517,7 +2538,7 @@ class NeedsYou(QObject):
 
     def _do_dismiss(self, entry, _line):
         dismiss = self.connect_calls["dismiss"]
-        self._press("dismiss", entry, dismiss, entry.data["need_id"],
+        self._press("dismiss", entry, dismiss, entry.data.get("need_ids") or entry.data["need_id"],   # SWAP-ASK: each
                     then=lambda _ok: self._connect_done(strings.NEEDS_DISMISSED))
 
     def _connect_done(self, text):
@@ -2987,6 +3008,26 @@ class NeedsYou(QObject):
     def _do_leave_swap_same(self, entry, line):
         self._do_leave_swap(entry, line, "leave_swap_same", strings.NEEDS_SWAP_SAME_LEFT)
 
+    # SWAP-ASK (PROVISIONAL): a swap on a card Surasura didn't make — the answer for every swap the card lists, and
+    # with *Use this every time* on, *Cards Surasura didn't make* in Settings too (the settings service)
+    def _do_swap_ask_new(self, entry, _line):
+        self._swap_answer("swap_ask_new", entry, "new", strings.NEEDS_SWAP_ASK_NEW)
+
+    def _do_swap_ask_same(self, entry, _line):
+        self._swap_answer("swap_ask_same", entry, "same", strings.NEEDS_SWAP_ASK_SAME)
+
+    def _swap_answer(self, name, entry, given, said):
+        from app.connect import swap
+        lang, ids = self.language, list((entry.data or {}).get("ids") or ())
+        every = self.every_time.get(entry.key, True)
+
+        def done(n):
+            self._say((said + (strings.NEEDS_SWAP_ASK_KEPT if every else "")) if n or every else
+                      strings.NEEDS_SWAP_ASK_GONE)
+            self.refresh()
+        if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
+            self.win.services.settings.set({swap.NOT_OURS: given})
+
     # FS-2 2 (PROVISIONAL): a *Bad card*'s swap — the same `swap.act_undo`; its old card was deleted and stays so
     def _do_undo_swap_deleted(self, entry, line):
         self._do_undo_swap(entry, line, "undo_swap_deleted", strings.NEEDS_SWAP_DELETED_UNDONE)
@@ -3056,6 +3097,12 @@ def _accept_known(language, settings):
 def _decline_known(language):
     from app.connect import known_signal
     return known_signal.decline_offer(language)
+
+
+def _answer_swap(language, ids, given):
+    """SWAP-ASK: the ask's answer for its swaps (`swap.act_answer`: the ledger, then Connect woken) -> how many took it."""
+    from app.connect import swap
+    return swap.act_answer(language, ids, given)
 
 
 def _accept_green(language):

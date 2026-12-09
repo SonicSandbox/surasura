@@ -250,6 +250,19 @@ def test_the_setting_reaches_the_moment_through_one_door():
         assert sentences.source_levels(nothing, "ja") == (None, None)
 
 
+@pytest.mark.parametrize("language, spoken", [("ja", spoken_words.is_spoken), ("zh", None)])
+def test_the_door_reads_the_windows_frozen_settings(language, spoken):
+    # why: inside the window the settings service hands out frozen settings (`services.settings.freeze`: read-only
+    # mappings, the nested ones too) — a door that took only a dict read *Sentences from* there as no preference at all
+    from app.connect import sentences
+    from app.services.settings import freeze
+    held = freeze({"logic": {"sentence_sources": {"movie": "more", "anime": "less"}, "sentence_sources_spoken": True}})
+    assert not isinstance(held["logic"], dict) and not isinstance(held["logic"]["sentence_sources"], dict)
+    assert sentences.source_levels(held, language) == ({"anime": "less", "movie": "more"}, spoken)
+    assert SS.lines_of(held["logic"]["sentence_sources"]) == {"anime": "less", "movie": "more"}
+    assert sentences.source_levels(freeze({"logic": {"sentence_sources": {}}}), language) == (None, None)
+
+
 def test_a_cards_sentence_leans_to_the_kind_the_learner_set(monkeypatch):
     # why: Connect's card asks the same score with the learner's lean — two equal lines, the movie one set ▲ wins
     from app.connect import sentences

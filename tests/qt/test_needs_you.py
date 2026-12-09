@@ -545,7 +545,7 @@ def test_not_timed_offers_check_again_first_and_its_press_checks_that_episode_on
     assert [b.property("action") for b in ny.cards.buttons(entry.key)][:4] == ["check_again", "play_timing",
                                                                                "change_video", "mine_anyway"]   # (B5)
     b = button(ny, entry.key, "check_again")
-    assert b.text() == strings.NEEDS_ACTIONS["check_again"][0] and b.toolTip()
+    assert (b.text(), b.accessibleName()) == (strings.ANKI_RECHECK, "Check again") and b.toolTip()    # ⟳ (Sonic 12-08)
     b.click()
     assert wait_until(lambda: [g[0] for g in got] == ["check_again", "kick"], 5)
     assert got[0][1] == ("ja", 3) and got[0][2] and got[1][2]          # that episode, on a worker; then Connect kicked

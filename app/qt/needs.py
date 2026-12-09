@@ -448,7 +448,10 @@ class NeedsCards(QWidget):
 
     def _button(self, parent, name, entry, line=None, label=None):
         text, tip = strings.NEEDS_ACTIONS[name]
-        b = _small(parent, label or text, tip)
+        icon = strings.NEEDS_ICONS.get(name) if label is None else None
+        b = _small(parent, icon[0] if icon else label or text, icon[1] if icon else tip)
+        if icon:                                # NEEDS-PLAY (Sonic, 12-08): ⟳ · ▶ · ✕, its words its name
+            b.setAccessibleName(text)
         b.setProperty("action", name)
         if line is not None:
             b.setProperty("line", line.key)     # round 8 row 45: a line's own answer (its arc on that line's button)

@@ -1787,6 +1787,14 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "keep_old": ("Keep my old library", "Carry on with this library as it was: its places come back, and the files "
                                         "you removed stay out"),
 }
+# NEEDS-PLAY (Sonic, 12-08): the card buttons shown as an icon — action name -> (icon, tooltip naming itself first); the
+# words in NEEDS_ACTIONS stay their accessible name. ⟳ is the Anki window's re-check, ▶ ▶'s own, ✕ every close's
+NEEDS_ICONS = {
+    "check_again": (ANKI_RECHECK, "Check again: its timing, with a subtitle you re-timed beside its video read first"),
+    "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
+                                 "lines match what's said?"),
+    "dismiss": ("✕", "Dismiss: take this off the list"),
+}
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
 NEEDS_MORE_LINES = "and {n} more"

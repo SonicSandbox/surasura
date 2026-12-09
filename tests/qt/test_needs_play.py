@@ -16,6 +16,7 @@ import shutil
 import threading
 
 import pytest
+from PyQt6.QtCore import Qt
 
 from app.connect import ledger as book
 from app.connect.ledger import Ledger
@@ -89,7 +90,39 @@ def test_not_timed_offers_play_after_check_again_with_its_words(world):
     names = [b.property("action") for b in ny.cards.buttons(entry.key)]
     assert names[:2] == ["check_again", "play_timing"]
     b = button(ny, entry.key, "play_timing")
-    assert (b.text(), b.toolTip()) == strings.NEEDS_ACTIONS["play_timing"] and b.toolTip()
+    assert (b.text(), b.toolTip(), b.accessibleName()) == ("▶", strings.NEEDS_ICONS["play_timing"][1], "Play")
+
+
+def test_check_again_play_and_dismiss_are_icons_named_by_their_words_and_the_rest_stay_words(world):
+    # Sonic (12-08): Play = ▶, Check again = ⟳ (the Anki window's re-check), Dismiss = ✕ — each its words as its
+    # accessible name and the first words of its tip (the Qt guide: an icon names itself first); text answers stay
+    # words. A screen reader or a Tab still meets "Check again", "Play", "Dismiss"
+    win, ny, entry = _card(world)
+    want = {"check_again": ("⟳", "Check again"), "play_timing": ("▶", "Play"), "dismiss": ("✕", "Dismiss")}
+    assert strings.NEEDS_ICONS["check_again"][0] == strings.ANKI_RECHECK          # the prior art, never a new glyph
+    for name, (icon, words) in want.items():
+        b = button(ny, entry.key, name)
+        assert (b.text(), b.accessibleName()) == (icon, words) and b.toolTip().startswith(words + ": ")
+        assert b.focusPolicy() == Qt.FocusPolicy.TabFocus                         # Tab reaches it, as the others
+    for name in ("change_video", "mine_anyway"):
+        b = button(ny, entry.key, name)
+        assert b.text() == b.accessibleName() == strings.NEEDS_ACTIONS[name][0]
+
+
+def test_every_needs_you_card_with_dismiss_shows_the_same_cross(world):
+    # the cards match (the lead's reading of Sonic's ✕): a Connect card of another kind — 第3集 (zh) failed to mine —
+    # has the same ✕, named Dismiss, and its own words stay words
+    connect = {"jobs": [], "gaps": [], "needs": [{"id": 12, "kind": "mine-failed", "item": 4, "seen_at": None,
+                                                  "say": "夜市 第3集: Anki Miner stopped twice on its part 2",
+                                                  "at": "2026-12-08T09:00:00Z"}]}
+    seed, win, writer, ny = world(connect=connect, connect_calls={"dismiss": lambda *a: True,
+                                                                  "try_again": lambda *a: True,
+                                                                  "open_logs": lambda *a: True})
+    entry = next(e for e in ny.entries if (e.data or {}).get("need_id") == 12)
+    b = button(ny, entry.key, "dismiss")
+    assert (b.text(), b.accessibleName(), b.toolTip()) == ("✕", "Dismiss", strings.NEEDS_ICONS["dismiss"][1])
+    others = [b for b in ny.cards.buttons(entry.key) if b.property("action") != "dismiss"]
+    assert others and all(b.text() == strings.NEEDS_ACTIONS[b.property("action")][0] for b in others)
 
 
 def test_a_not_timed_line_about_no_episode_has_no_play(world):
@@ -116,7 +149,7 @@ def test_play_reacts_at_once_then_opens_the_checked_video_in_settings_player_wit
     b.click()                                          # pressed again while it goes: nothing asked twice
     gate.set()
     assert wait_until(lambda: opens, 5)
-    assert opens == [("program", MPV, video, [MPV, "--sub-file=" + copy, "--start=120", video], True)]
+    assert opens == [("program", MPV, video, [MPV, "--sub-file=" + copy, "--start=119.5", video], True)]
     assert len(looks) == 1 and looks[0][:2] == ("ja", 3)
     assert wait_until(lambda: not qpress.live(win, key), 5)
     assert entry.key in {e.key for e in ny.entries}    # the card stays: look, then decide
@@ -128,7 +161,7 @@ def test_no_program_chosen_the_player_windows_opens_videos_with_is_told(world, c
     monkeypatch.setattr(screens, "system_player", lambda path: VLC if path == video else None)
     button(ny, entry.key, "play_timing").click()
     assert wait_until(lambda: opens, 5)
-    assert opens == [("program", VLC, video, [VLC, "--sub-file=" + copy, "--start-time=120", video], True)]
+    assert opens == [("program", VLC, video, [VLC, "--sub-file=" + copy, "--start-time=119.5", video], True)]
 
 
 def test_a_player_that_cant_be_told_opens_it_plainly_and_the_bar_says_what_to_load_and_where(world, checked, opens):
@@ -165,7 +198,7 @@ def test_a_gone_subtitle_opens_the_video_without_it_and_a_plain_open_still_says_
     opens.clear()
     button(ny, entry.key, "play_timing").click()
     assert wait_until(lambda: opens, 5)
-    assert opens == [("program", MPV, video, [MPV, "--start=120", video], True)]
+    assert opens == [("program", MPV, video, [MPV, "--start=119.5", video], True)]
     assert wait_until(lambda: win.bar_line.full() == strings.NEEDS_PLAY_NO_SUBTITLE, 5)
 
 

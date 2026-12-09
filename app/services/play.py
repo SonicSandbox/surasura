@@ -236,24 +236,29 @@ PLAYERS = {"mpv": "mpv", "mpvnet": "mpv", "vlc": "vlc", "mpc-hc": "mpc", "mpc-hc
            "potplayermini64": "pot"}
 
 
+LEAD_IN = 0.5        # NEEDS-PLAY (Sonic, 12-08): a player starts this many seconds before the stretch, never before 0
+
+
 def player_args(program, video, subtitle=None, start=None):
-    """NEEDS-PLAY: the command line that opens `video` in `program` with `subtitle` loaded, at `start` (whole
-    seconds) -> a list, or None when the program isn't one that can be told (`PLAYERS`; a macOS .app neither)."""
+    """NEEDS-PLAY: the command line that opens `video` in `program` with `subtitle` loaded, `LEAD_IN` before `start`
+    (seconds; never before 0:00) -> a list, or None when the program isn't one that can be told (`PLAYERS`; a macOS
+    .app neither). PotPlayer's /seek takes whole seconds: the second before."""
     name = os.path.basename(str(program).rstrip("\\/"))
     stem, ext = os.path.splitext(name)
     kind = PLAYERS.get(stem.lower()) if ext.lower() != ".app" else None
     if kind is None:
         return None
-    start = None if start is None else max(0, int(start))
+    start = None if start is None else max(0.0, float(start) - LEAD_IN)
     if kind == "mpc":                   # MPC-HC's switches come after the file; its start in milliseconds
         return ([program, video] + (["/sub", subtitle] if subtitle else []) +
-                (["/start", str(start * 1000)] if start is not None else []))
+                (["/start", str(round(start * 1000))] if start is not None else []))
     if kind == "pot":
+        whole = None if start is None else int(start)
         return ([program, video] + ([f"/sub={subtitle}"] if subtitle else []) +
-                ([f"/seek={start // 3600:02d}:{start % 3600 // 60:02d}:{start % 60:02d}"] if start is not None else []))
+                ([f"/seek={whole // 3600:02d}:{whole % 3600 // 60:02d}:{whole % 60:02d}"] if start is not None else []))
     timing = "--start" if kind == "mpv" else "--start-time"
     return ([program] + ([f"--sub-file={subtitle}"] if subtitle else []) +
-            ([f"{timing}={start}"] if start is not None else []) + [video])
+            ([f"{timing}={start:.3f}".rstrip("0").rstrip(".")] if start is not None else []) + [video])
 
 
 Timing = namedtuple("Timing", "video subtitle start why")

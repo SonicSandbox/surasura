@@ -667,6 +667,7 @@ class RowView(QWidget):
             self.aside = QHBoxLayout()
             top.addLayout(self.aside)
             line.addLayout(top)
+            self.title_line, self.aside_under = top, False     # (the aside under the title when both don't fit)
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
@@ -719,6 +720,8 @@ class RowView(QWidget):
         slot = self.slot.minimumSizeHint().width()
         if self.row.kind == "links":
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
+        if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
+            slot = max(slot, self.aside.minimumSize().width())
         return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
 
     def arrange(self, width=None):
@@ -727,7 +730,10 @@ class RowView(QWidget):
         if self.row.kind == "links":
             self._arrange_links(self.width() if width is None else width)
             return
-        if self.row.kind in TITLE_ASIDE or self.row.id in catalog.STACKED:
+        if self.row.kind in TITLE_ASIDE:
+            self._arrange_aside(self.width() if width is None else width)
+            return
+        if self.row.id in catalog.STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
         stacked = width < self.side_by_side()
@@ -741,6 +747,26 @@ class RowView(QWidget):
         self._least = least
         self.help.setMinimumWidth(least)
         self._fit_title()
+
+    def _arrange_aside(self, width):
+        """The title's controls (`aside`) beside its words when the row holds both, else on a line of their own under
+        them: the page never cuts a control (B4) — *Sentences from*'s presets and tick are wider than a narrow page."""
+        m = self.layout().contentsMargins()
+        title = [w for w in (self.label, self.tag, self.mark) if not w.isHidden()]
+        words = sum(self.label.maximumWidth() if w is self.label else w.sizeHint().width() for w in title)
+        need = (m.left() + m.right() + words + self.title.spacing() * max(0, len(title) - 1)
+                + self.title_line.spacing() + self.aside.sizeHint().width())
+        under = width < need
+        if under == self.aside_under:
+            return
+        self.aside_under = under
+        (self.title_line if under else self.layout()).removeItem(self.aside)
+        self.aside.setParent(None)
+        if under:
+            self.layout().insertLayout(1, self.aside)
+        else:
+            self.title_line.addLayout(self.aside)
+        self.aside.setAlignment(Qt.AlignmentFlag.AlignLeft if under else Qt.AlignmentFlag(0))
 
     def _arrange_links(self, width):
         m, box = self.layout().contentsMargins(), self.slot.layout()
@@ -831,6 +857,8 @@ class RowView(QWidget):
             logos.show(self)
         if self.row.kind == "links":                                    # a new size: its buttons measured again
             self._arrange_links(self.width())
+        elif self.aside is not None:                                    # a new size: the title's controls too
+            self._arrange_aside(self.width())
         elif self.row.kind not in TITLE_ASIDE and self.row.id not in catalog.STACKED and self.stacked is not None:
             #                                                           a new text size: asked again (a row not
             self.stacked = None                                         # yet laid out is asked at its first resize)
@@ -858,6 +886,41 @@ def auto_change(row, on, slider):
     if on:
         return {row.keys[1]: True}
     return {row.keys[1]: False, row.keys[0]: slider.value()}
+
+
+class _TwoParts(QWidget):
+    """Two lines of controls side by side, or the second under the first when the width can't hold both: the page
+    never cuts a control (B4). Its minimum is the wider part alone."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.parts = (QHBoxLayout(), QHBoxLayout())
+        box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSizeConstraint(QBoxLayout.SizeConstraint.SetNoConstraint)
+        for part in self.parts:
+            part.setContentsMargins(0, 0, 0, 0)
+            box.addLayout(part)
+
+    def _across(self):
+        shown = [p for p in self.parts if p.sizeHint().width() > 0]
+        return sum(p.sizeHint().width() for p in shown) + self.layout().spacing() * max(0, len(shown) - 1)
+
+    def sizeHint(self):
+        return QSize(self._across(), super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(max(p.minimumSize().width() for p in self.parts), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fold(event.size().width())
+
+    def fold(self, width):
+        under = QBoxLayout.Direction.TopToBottom if width < self._across() else QBoxLayout.Direction.LeftToRight
+        if self.layout().direction() != under:
+            self.layout().setDirection(under)
+            self.updateGeometry()
 
 
 class SourceLevels(QWidget):
@@ -904,9 +967,8 @@ class SourceLevels(QWidget):
             self.grid.addWidget(line, n, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.lines[kind], self.dots[kind] = line, dot
         self.grid.setColumnStretch(1, 1)
-        self.head = QWidget()
-        head = QHBoxLayout(self.head)
-        head.setContentsMargins(0, 0, 0, 0)
+        self.head = _TwoParts()                         # the presets, then the tick (under them on a narrow page)
+        pick, spoken = self.head.parts
         words = QLabel(S.SOURCE_PRESETS_NAME, self.head)
         words.setObjectName("settingsaffix")
         self.presets = sc.Choice(self._preset_options("all_normal"), "all_normal", name=S.SOURCE_PRESETS_NAME,
@@ -916,8 +978,10 @@ class SourceLevels(QWidget):
         self.tick.toggled.connect(self._set_tick)
         self.tick_mark = HelpMark(self.head)
         self.tick_mark.set_about(S.SOURCE_SPOKEN, S.SOURCE_SPOKEN_ABOUT)
-        for w in (words, self.presets, self.tick, self.tick_mark):
-            head.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+        for part, ws in ((pick, (words, self.presets)), (spoken, (self.tick, self.tick_mark))):
+            for w in ws:
+                part.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+            part.addStretch(1)
         japanese = language == "ja"                     # Chinese: no spoken words yet (§ 5.4)
         self.tick.setVisible(japanese)
         self.tick_mark.setVisible(japanese)
@@ -1009,7 +1073,8 @@ class SourceLevels(QWidget):
         f = _f()
         self.grid.setHorizontalSpacing(round(8 * f))
         self.grid.setVerticalSpacing(round(2 * f))
-        self.head.layout().setSpacing(round(8 * f))
+        for box in (self.head.layout(), *self.head.parts):
+            box.setSpacing(round(8 * f))
         for control in (self.presets, *self.lines.values()):
             control.restyle()
         self._hold_room()

@@ -1078,6 +1078,8 @@ class SourceLevels(QWidget):
         for control in (self.presets, *self.lines.values()):
             control.restyle()
         self._hold_room()
+        self.head.fold(self.head.width())               # (a new text size: one line or two, measured again)
+        self.head.updateGeometry()
 
 
 class SettingsPage(QWidget):
@@ -1642,6 +1644,8 @@ class SettingsPage(QWidget):
             place = view.aside if view.aside is not None else view.slot.layout()
             place.addWidget(words)
             place.addWidget(auto)
+        if view.aside is not None:              # its title's controls in: beside or under, at the row's width now
+            view.arrange()
 
     def _control(self, row, value, settings, tip, name):
         """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take)."""

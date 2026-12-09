@@ -202,8 +202,14 @@ def test_with_the_settings_tab_open_a_door_follows_the_language_and_a_switch(mai
 
 def test_a_settings_write_that_changes_no_door_repaints_none(main, monkeypatch):
     jiten = windows.Opener("jiten", "Jiten", "Japanese only", lambda s, lang: lang == "ja", lambda s: None)
+    # The modules looked for afresh and their answer waited for before counting: the look is once per process, and
+    # its answer shows every door whose module is here, a repaint this write didn't cause (alone in a process the
+    # answer came inside the window below: 10 paints, not 6 - train 127's --stress-changed)
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
     main.show_tab("settings")
     row = _doors(monkeypatch, main, [jiten])
+    assert wait_until(lambda: {op.module for op in windows.OPENERS if op.module} <= set(windows._FOUND))
     before = row.paints
     main.services.settings.set({"enable_no_door_w34": True})           # an enable_ key no door changes with
     QTest.qWait(400)        # a window, kept on purpose: a write no door changes with must repaint none

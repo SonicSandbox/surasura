@@ -192,14 +192,14 @@ def test_a_token_store_of_another_schema_has_no_library_size(skew):
     conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION + skew}")
     conn.commit()
     conn.close()
-    def on_disk():                              # the database and its -wal, as they stand
-        parts = []
+    def on_disk():                              # the database and its -wal, as they stand (a mode=ro open leaves an
+        parts = []                              # empty -wal behind: none and an empty one are the same nothing)
         for p in (db, db + "-wal"):
             if os.path.exists(p):
                 with open(p, "rb") as f:
                     parts.append(f.read())
             else:
-                parts.append(None)
+                parts.append(b"")
         return parts
     before = on_disk()
     assert patterns_build.library_size("ja") is None

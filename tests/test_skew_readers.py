@@ -56,11 +56,13 @@ def _stamp(path, version):
 
 
 def _bytes(path):
-    """The store's database file and its -wal, as they stand (a reader must change neither)."""
+    """The store's database file and its -wal, as they stand (a reader must change neither). A `mode=ro` open leaves
+    an empty -wal behind (SQLite's way; `open_reader`'s docstring): no -wal and an empty one hold the same nothing, so
+    only a written page counts."""
     def read(p):
         with open(p, "rb") as handle:
             return handle.read()
-    return tuple(read(p) if os.path.exists(p) else None for p in (path, path + "-wal"))
+    return tuple(read(p) if os.path.exists(p) else b"" for p in (path, path + "-wal"))
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

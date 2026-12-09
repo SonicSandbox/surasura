@@ -22,12 +22,17 @@ def test_held_new_is_the_word_cards_new_and_before_together_whatever_the_order(r
     """One rule: a title's words not known yet are what the card lists (new + learned on the way), and the count never
     depends on the order its files are walked in (the density is order-free: a move changes nothing)."""
     plan, eng = _engine(run)
+    unplaced = 0
     for title, names in TITLES[run.language].items():
         ids = _ids(plan, names)
         fs = sorted((eng._f_of[i] for i in ids), key=eng._pos.__getitem__)
         new, before = eng.words_of(ids)
         at = eng.held_new(fs)
         assert set(at) == {w.k for w in new} | {w.k for w in before}, title
+        # a word with no first place (under the list's floor, or marked) is never counted, though its files hold it
+        assert all(eng._first[k] is not None for k in at), title
+        unplaced += sum(1 for f in fs for k in eng._uses[f][0] if eng._first[k] is None)
+    assert unplaced, "the case's titles hold words with no first place (else the rule above proves nothing)"
         assert set(eng.held_new(fs[::-1])) == set(at)
         for k, f in at.items():                  # each word's file: the first of the walk that holds it
             assert k in eng._uses[f][0] and not any(k in eng._uses[g][0] for g in fs[:fs.index(f)])

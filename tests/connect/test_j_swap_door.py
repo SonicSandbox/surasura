@@ -487,7 +487,7 @@ def test_hello_lists_both_routes_so_the_page_shows_swap_and_add_now():
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("route", ["swap/queue", "card/make"])
-def test_a_new_ask_starts_connect_and_a_second_press_starts_nothing(ledger, lang, route, monkeypatch):
+def test_a_new_ask_starts_connect_and_a_second_press_starts_it_once_more(ledger, lang, route, monkeypatch):
     # why: `make_card`'s wake only ends a running Connect's pause; with Connect exited (no job left), a journey ⇄ said
     # *Queued* and nothing came until something else started Connect (Mattias, 2026-11-28: ぐぐっと's swap sat asked)
     from app.connect import kick
@@ -500,7 +500,7 @@ def test_a_new_ask_starts_connect_and_a_second_press_starts_nothing(ledger, lang
     got = _press(route, lang, word, _line(lang, item, other)[0])
     assert not got["already"] and len(started) == 1 and started[0].get("connect_enabled") is True
     _press(route, lang, word, _line(lang, item, other)[0])
-    assert len(started) == 1, "a second press answers the open ask: nothing more to start"
+    assert len(started) == 2, "a second press answers the open ask and tries the start again (kick decides)"
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -533,3 +533,37 @@ def test_a_known_words_press_is_refused_before_any_start_and_records_only_why(le
     assert (e.message, e.kind) == (door_routes.KNOWN.format(word), "known")
     assert started == []
     assert [r["state"] for r in _asks(ledger)] == [swap.DROPPED]               # one record of why, nothing asked
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("route", ["swap/queue", "card/make"])
+def test_a_second_press_on_an_open_ask_tries_connects_start_again(ledger, lang, route, monkeypatch):
+    # The first start can fail (Connect off for a moment, an update staged): pressing again is the learner's retry.
+    from app.connect import kick
+    word, _old, other = CASES[lang]
+    item = _library(lang)
+    if route == "swap/queue":
+        _connects_card(ledger, lang, item)
+    started = []
+    monkeypatch.setattr(kick, "kick", lambda settings, videos=False: started.append(1))
+    _press(route, lang, word, _line(lang, item, other)[0])
+    again = _press(route, lang, word, _line(lang, item, other)[0])
+    assert again["already"] and len(started) == 2 and len(_asks(ledger)) == 1
+
+
+def test_a_start_that_raises_still_answers_the_press_and_the_next_press_tries_again(ledger, monkeypatch):
+    # The start is the press's afterthought: a failing kick never turns a recorded ask into an error.
+    from app.connect import kick
+    lang, (word, _old, other) = "zh", CASES["zh"]
+    item = _library(lang)
+    tries = []
+
+    def failing_kick(settings, videos=False):
+        tries.append(1)
+        raise OSError("the lock couldn't be read")
+
+    monkeypatch.setattr(kick, "kick", failing_kick)
+    first = _press("card/make", lang, word, _line(lang, item, other)[0])
+    again = _press("card/make", lang, word, _line(lang, item, other)[0])
+    assert (first["asked"], again["already"], again["id"]) == (True, True, first["id"]) and len(tries) == 2
+

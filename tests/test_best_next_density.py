@@ -32,10 +32,10 @@ def test_held_new_is_the_word_cards_new_and_before_together_whatever_the_order(r
         # a word with no first place (under the list's floor, or marked) is never counted, though its files hold it
         assert all(eng._first[k] is not None for k in at), title
         unplaced += sum(1 for f in fs for k in eng._uses[f][0] if eng._first[k] is None)
-    assert unplaced, "the case's titles hold words with no first place (else the rule above proves nothing)"
         assert set(eng.held_new(fs[::-1])) == set(at)
         for k, f in at.items():                  # each word's file: the first of the walk that holds it
             assert k in eng._uses[f][0] and not any(k in eng._uses[g][0] for g in fs[:fs.index(f)])
+    assert unplaced, "the case's titles hold words with no first place (else the rule above proves nothing)"
 
 
 def test_a_word_marked_known_leaves_the_count_and_comes_back_with_its_undo(run):

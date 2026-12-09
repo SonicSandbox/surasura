@@ -28,6 +28,8 @@ from tests.qt.test_drag import _stones_sheet, world  # noqa: F401  (the stones' 
 from tests.qt.test_settings_pass_flow import open_settings, saved, shown
 
 REAL = {"drama": "more", "movie": "more", "youtube": "more", "podcast": "more", "anime": "less"}
+CUSTOM = {k: v for k, v in REAL.items() if k != "drama"}     # Real speech, then Drama back to Normal: what is saved
+MOVIE = "LowPriority/phrases_sample.srt"     # rp2-ja's title the learner calls a movie (*What is it?*)
 
 
 def _press(choice, value):
@@ -66,7 +68,49 @@ def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_cust
     _press(levels.presets, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10)
     _press(levels.lines["drama"], "normal")
-    custom = {k: v for k, v in REAL.items() if k != "drama"}
-    assert wait_until(lambda: _lines_saved() == custom, 10), "Drama back to Normal is never kept in the file"
+    assert wait_until(lambda: _lines_saved() == CUSTOM, 10), "Drama back to Normal is never kept in the file"
     assert levels.presets.value() == "custom" and "custom" in levels.presets.values()
     assert catalog.words_of(view.row, saved(), page.language) == "Custom"
+
+
+_SET_MOVIE = r'''
+import sys
+from app import library_store
+from app.path_utils import get_data_path, get_user_files_path
+s = library_store.open_store("ja", get_data_path("ja"), get_user_files_path("ja"))
+work = s.conn.execute("SELECT work_id FROM items WHERE rel_path = ?", (sys.argv[1],)).fetchone()[0]
+s.set_media_type([work], "movie")
+print(s.media_type(work)[0])
+s.close()
+'''
+
+
+def _first_lines(root):
+    """{word: the file of its first line} in the list a Generate wrote (Src 1, the journey's first line)."""
+    with open(os.path.join(root, "results", "priority_learning_list.csv"), encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    n = sum(1 for c in rows[0] if c.startswith("Src "))
+    return ({(r["Word"], r["Reading"]): r["Src 1"] for r in rows},
+            {(r["Word"], r["Reading"]) for r in rows if any(r[f"Src {i}"] == MOVIE for i in range(1, n + 1))})
+
+
+def test_the_lines_the_window_saved_move_a_words_first_line_to_the_movie(tmp_path):
+    """The Generate half: rp2-ja Generated with every line Normal, then one title made a movie through the store and
+    settings.json holding what the window wrote above (Real speech minus Drama): a word met both in that title and
+    elsewhere now shows its first line from the movie, where before it showed it from another title — and no word's
+    first line leaves the movie. Wrong, the setting is saved and never read (the journey unchanged)."""
+    root = str(tmp_path)
+    cases.build(root, "rp2-ja")
+    cases.generate(root, "rp2-ja")
+    before, in_movie = _first_lines(root)
+    assert in_movie, "rp2-ja has words met in the movie's title"
+    p = subprocess.run([sys.executable, "-c", _SET_MOVIE, MOVIE], cwd=cases.REPO, env=cases.child_env(root),
+                       capture_output=True, text=True, encoding="utf-8")
+    assert p.stdout.strip() == "movie", p.stderr[-1500:]
+    with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+        json.dump({"logic": {"sentence_sources": CUSTOM}}, f)
+    cases.generate(root, "rp2-ja")
+    after, _ = _first_lines(root)
+    moved = {w for w in in_movie if before.get(w) != MOVIE and after.get(w) == MOVIE}
+    assert moved, "Movie ▲: some word's first line moves to the movie's title"
+    assert not {w for w in in_movie if before.get(w) == MOVIE and after.get(w) != MOVIE}, "▲ never pushes one away"

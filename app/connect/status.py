@@ -258,9 +258,11 @@ def _language(conn, lang, is_running, words):
     # A2: between two of one look's episodes — never while Connect's own Generate runs (*updating your list* says so)
     _turns(rec["jobs"], is_running, f"working:{lang}" in marks and f"generating:{lang}" not in marks)
 
+    swapping = _swap_jobs(conn, {n.get("job_id") for n in needs if n["kind"] == "error"})   # (only errors fold)
     rec["needs"] = [{"id": n["id"], "kind": n["kind"], "say": n["say"], "item": n["item_id"],
                      "title": items.get(n["item_id"], {}).get("title") if n["item_id"] is not None else None,
-                     "at": n["at"], "seen_at": n.get("seen_at")} for n in reversed(needs)]
+                     "at": n["at"], "seen_at": n.get("seen_at"),
+                     "swap": n.get("job_id") in swapping} for n in reversed(needs)]   # SWAP-ASK: one card a cause
     rec["unseen"] = sum(1 for n in needs if not n.get("seen_at"))
     rec["skipped"] = _skipped(conn, lang)       # T2 (alpha 2's try): refusals you dismissed — no waiting episode
     rec["failed"] = failed                      # Mattias #5: parts Anki Miner stopped on — the rows' *Try again*
@@ -496,6 +498,16 @@ def _needs(conn, lang):
                                                        "ORDER BY id", (lang,))]
 
 
+def _swap_jobs(conn, ids):
+    """SWAP-ASK: the swap jobs among `ids` (the needs' jobs; one read) -> set of ids — *Needs you* folds several swaps
+    stopped by one cause into one card (`services.needs.entries`)."""
+    ids = sorted(int(i) for i in ids if i is not None)
+    if not ids or not _has(conn, "jobs", "kind"):
+        return set()
+    marks = ",".join("?" * len(ids))
+    return {r[0] for r in conn.execute(f"SELECT id FROM jobs WHERE kind = ? AND id IN ({marks})", [book.SWAP, *ids])}
+
+
 def _skipped(conn, lang):
     """The items refused as not timed to their video whose *Needs you* entry you dismissed (open, not fixed: refused
     again at each start until their timing, subtitle or video changes, or *Mine anyway*) — sorted ids. The window
@@ -667,12 +679,14 @@ def mark_seen(ids, path=None):
 
 
 def dismiss(need_id, path=None):
-    """*Dismiss*: the entry leaves the list -> True when it did."""
+    """*Dismiss*: the entry leaves the list -> True when it did. `need_id` may be several (SWAP-ASK: one card for
+    several swaps stopped by one cause dismisses each of them)."""
     path = path or book.path()
     if not os.path.exists(path):
         return False
+    ids = need_id if isinstance(need_id, (list, tuple)) else (need_id,)
     with book.Ledger(path) as ledger:
-        return ledger.dismiss(need_id)
+        return any([ledger.dismiss(i) for i in ids])
 
 
 # --------------------------------------------------------------------------- #

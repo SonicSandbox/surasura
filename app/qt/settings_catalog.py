@@ -342,6 +342,11 @@ ROWS = (
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md),
     # under its flag: *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "anki", "choice", ("swap_in_place",), options=(True, False), sub=True, when=_CONNECT),
+    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): what Swap gives a card Surasura didn't make —
+    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
+    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
+    _row("swap_not_ours", "anki", "choice", ("swap_not_ours",), options=("ask", "same", "new"), sub=True,
+         when=_all(_CONNECT, _on("swap_in_place"))),
     _row("loop_ignore_flag", "anki", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
     _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
     # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark

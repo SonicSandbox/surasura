@@ -33,7 +33,11 @@ def test_swap_them_asks_on_a_worker_and_leave_them_declines(world, monkeypatch):
     assert got[0] == ("accept", "ja", True) and said[0] == strings.NEEDS_SPOILERS_SWAPPED.format(n=11)
     from app.services import press as press_service           # a card's answers are one press (round 8, A-5)
     monkeypatch.setattr(press_service, "LINGER_S", 0.0)
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, entry.key, "leave_spoilers") is not None, 5)
     button(ny, entry.key, "leave_spoilers").click()
+    # *Leave them* only clears its card (as SWAP-GREEN's): off the page and its line said in the press's own frame
+    assert said[-1] == strings.NEEDS_SPOILERS_LEFT and entry.key in ny._hidden_now
     assert wait_until(lambda: len(got) == 2, 5)
     assert got[1] == ("decline", "ja", True)
 

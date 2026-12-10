@@ -2840,10 +2840,7 @@ class NeedsYou(QObject):
         self._press("swap_spoilers", entry, self.accept_spoilers, self.language, then=done)
 
     def _do_leave_spoilers(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_SPOILERS_LEFT)
-            self.refresh()
-        self._press("leave_spoilers", entry, self.decline_spoilers, self.language, then=done)
+        self._clear("leave_spoilers", entry, self.decline_spoilers, self.language, said=strings.NEEDS_SPOILERS_LEFT)
 
     # the shows behind the backlog (Michi-C, A7B-2): New arrivals' own *Soon*, through the window's writer
     def _do_add_shows(self, entry, _line):

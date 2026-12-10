@@ -351,6 +351,9 @@ def test_the_switch_shows_which_side_is_chosen_and_the_rows_sit_on_the_sheets_fa
 
 def test_every_control_on_the_sheet_is_wired_tipped_and_named(world):
     _seed, win, _writer, _services = world()
+    # before its first open too: the window-wide wiring checks (Goal's sheet, search, arrivals) walk the closed sheet
+    found, n = problems(win)
+    assert found == [] and n > 0
     open_sheet(win)
     found, n = problems(win)
     assert found == [] and n > 0

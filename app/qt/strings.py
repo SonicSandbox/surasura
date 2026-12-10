@@ -2695,6 +2695,7 @@ BEST_GONE = "{title} has moved since these ranks were counted: nothing moved"
 BEST_AT_TOP = "{title} is at the top of Current already"
 BEST_SHOW_ALL = "Show all {n} ›"
 BEST_SHOW_ALL_TIP = "Every title, ranked"
+BEST_SHOW_ALL_NAME = "Show every title"          # *Show all*'s name before the first ranks (its text follows them)
 BEST_COUNTING = "Counting your titles' new words…"
 BEST_NOTHING = "Nothing to rank yet: Generate first"
 # --- end WL-5

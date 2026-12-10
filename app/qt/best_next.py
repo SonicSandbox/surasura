@@ -187,7 +187,9 @@ class BestSheet(motion.Overlay):
                              strings.BEST_VIEWS[key], lambda k=key: self.set_view(k))
             b.setCheckable(True)
             self.views[key] = b
-        self.more = self._button("bestnextmore", "", strings.BEST_SHOW_ALL_TIP, "", self.show_all)
+        self.more = self._button("bestnextmore", strings.BEST_SHOW_ALL_NAME, strings.BEST_SHOW_ALL_TIP,
+                                 strings.BEST_SHOW_ALL_NAME, self.show_all)
+        self.more.hide()                                  # (shown by the ranks when there are more than 20)
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName("bestnextscroll")
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)

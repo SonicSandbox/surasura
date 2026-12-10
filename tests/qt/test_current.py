@@ -1525,7 +1525,7 @@ def test_the_same_status_snapshot_published_again_paints_no_widget_and_no_row(se
     qapp.installEventFilter(spy)
     try:
         status._publish()                                   # the same state, delivered again
-        QTest.qWait(500)
+        QTest.qWait(500)        # a window, kept on purpose: the same state again must repaint nothing
     finally:
         qapp.removeEventFilter(spy)
     assert status._snapshot is not before_snapshot          # the publish really happened, so the test isn't a no-op
@@ -1599,7 +1599,8 @@ def test_a_list_at_rest_paints_nothing_on_screen_while_it_paints_ahead(seeded):
     for _ in range(5):
         QApplication.processEvents()
     paints, renders, warmed = lst.delegate.paints, lst.delegate.renders, lst.delegate.warmed
-    QTest.qWait(1200)                                                          # nothing happens for a while
+    # the list rests: its work ahead done (waited for, never a fixed pause: tests/FLAKES.md)
+    assert wait_until(lambda: lst.delegate.warmed > warmed and not lst._warm.isActive(), 10)
     assert lst.delegate.warmed > warmed, (warmed, lst.delegate.warmed)         # it did work ahead, off screen
     assert lst.delegate.paints == paints, (paints, lst.delegate.paints)        # no on-screen row painted again
     assert lst.delegate.renders == renders, (renders, lst.delegate.renders)    # and none drawn afresh
@@ -1659,11 +1660,13 @@ def test_a_look_that_finds_the_store_unchanged_reads_builds_and_paints_nothing(s
     seed, win = seeded()
     reader = win.services.library
     lists = [current(win), win.page_widgets["finished"].list]
-    QTest.qWait(500)                                          # the first looks after the open settle
+    QTest.qWait(500)        # a settle, kept: the first looks after the open (no state says they're over)
     reads, builds = reader.reads, reader.builds
     paints = [lst.delegate.paints for lst in lists]
+    looks = reader.looks
     reader.refresh()
-    QTest.qWait(500)
+    assert wait_until(lambda: reader.looks >= looks + 2, 5)   # a whole look after the refresh (waited for: FLAKES.md)
+    QApplication.processEvents()
     assert reader.reads == reads and reader.builds == builds
     assert [lst.delegate.paints for lst in lists] == paints
     lst = current(win)
@@ -1943,7 +1946,7 @@ def test_a_setting_no_screen_reads_paints_no_widget_and_no_row(seeded, qapp):
         win.services.settings.set({"app_motion": "reduced"})   # queued; it lands on the writer's thread
         assert wait_until(lambda: any("app_motion" in keys for keys in heard))   # it reached the window: no no-op
         assert mode.reduced                                     # and the window read it (the clock's mode)
-        QTest.qWait(500)                                    # nothing happens for a while: any repaint would show here
+        QTest.qWait(500)        # a window, kept on purpose: nothing happens for a while; any repaint would show here
     finally:
         qapp.removeEventFilter(spy)
         mode.set_setting(was)
@@ -2003,7 +2006,7 @@ def test_a_numbers_refresh_compares_only_the_rows_near_the_screen_and_repaints_n
     for _ in range(20):
         QApplication.processEvents()
     lst.viewport().repaint()
-    QTest.qWait(500)                                          # the list rests: the rows ahead are painted
+    assert wait_until(lambda: not lst._warm.isActive(), 10)   # the list rests: the rows ahead are painted (waited for)
     n = model.rowCount()
     first = lst.indexAt(QPoint(4, 1)).row()
     last = lst.indexAt(QPoint(4, lst.viewport().height() - 2)).row()
@@ -2134,7 +2137,7 @@ def test_the_window_turning_active_or_inactive_repaints_no_row(seeded):
     seed, win = seeded()
     lst = current(win)
     assert wait_until(lambda: not lst._warm.isActive(), 10)     # at rest: the rows ahead are painted, nothing more
-    QTest.qWait(400)
+    QTest.qWait(400)        # a settle, kept: the last paints land before the count is taken (no state says so)
     before = lst.delegate.paints
     spy = Paints()
     vp = lst.viewport()
@@ -2142,7 +2145,7 @@ def test_the_window_turning_active_or_inactive_repaints_no_row(seeded):
     try:
         QApplication.sendEvent(vp, QEvent(QEvent.Type.WindowDeactivate))
         QApplication.sendEvent(vp, QEvent(QEvent.Type.WindowActivate))
-        QTest.qWait(500)                                        # nothing happens for a while: any repaint would show here
+        QTest.qWait(500)        # a window, kept on purpose: nothing happens for a while; any repaint would show here
     finally:
         vp.removeEventFilter(spy)
     assert spy.painted == [], spy.painted

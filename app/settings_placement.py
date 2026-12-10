@@ -71,6 +71,7 @@ PLACED = {
     "loop_swap_flag": "neither",             # Mado-LT: the loop's Swap move; what it queues is Connect's
     "swap_in_place_chosen": "neither",       # FS-2: whether *Swap gives* is the learner's pick, never a run
     "swap_in_place": "neither",              # FS-1: how Swap writes a card (in place or a new one), never what runs count
+    "swap_not_ours": "neither",              # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
     "connect_video_folders": "neither",      # P2.5: where Connect looks for a moved video, never a run
     "anki_sync_delay_min": "neither",       # the sync rule's minute (E1.1 04 §3): when Anki syncs, never a run
     "anki_sync_auto": "neither", "anki_sync_decks": "neither", "anki_sync_fields": "neither",
@@ -82,6 +83,8 @@ PLACED = {
     "logic.phrases_and_titles": "analysis:ja", "logic.pronoun_bases": "analysis:ja", "logic.phrase_rows": "analysis:ja",
     "logic.ignore_names": "analysis", "logic.names_zh_terms": "analysis:zh",     # NAMES-ZH-1
     "logic.count_song_lyrics": "analysis",      # Kotoba-OP: a show's opening and ending songs in the counts, or out
+    # SOURCE-PREF: *Sentences from* and *Spoken words count double* — which lines a level-2 Generate's journey shows
+    "logic.sentence_sources": "analysis", "logic.sentence_sources_spoken": "analysis:ja",
     "logic.weights.high": "analysis", "logic.weights.low": "analysis", "logic.weights.goal": "analysis",
     "logic.tiers.thresholds": "analysis",
     "logic.context.search_range": "neither", "logic.context.min_chars": "analysis", "logic.context.max_extra": "neither",

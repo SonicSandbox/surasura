@@ -61,6 +61,9 @@ EVERY_SUITE = ("_guard_real_local_data", "_guard_anki_port", "pytest_collection"
 # hand outside pytest.
 ORIGINAL_BASES = {name: os.environ.get(name) for name in BASE_NAMES}     # as the run was started: None = unset
 _redirect_user_bases = user_bases.redirect
+# A run started by hand in a lane copy with the real bases is refused at configure_guards (TOOLS-1205), read here,
+# before the move below hides them.
+_REFUSAL = user_bases.lane_copy_refusal(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _real_local_data_folder():
@@ -73,10 +76,12 @@ def _real_local_data_folder():
 
 def _real_houseki_roots():
     """The Houseki roots a source run uses: path_utils.local_data_root() and get_persistent_user_data_path() with no
-    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now."""
+    test root (%LOCALAPPDATA%\\Houseki\\Surasura and %APPDATA%\\Houseki\\Surasura), for the bases as they are now. Read
+    through the bases' unchecked twins: in a lane copy started on the real bases (a with-lock.sh ticket) the app's
+    refusal would stop this read before the move (TOOLS-1205); the roots are only watched, never opened."""
     from app import path_utils
     return tuple(os.path.join(base, path_utils.VENDOR, path_utils.DATA_NAME)
-                 for base in (path_utils._local_base(), path_utils._roaming_base()))
+                 for base in (path_utils._local_base_unchecked(), path_utils._roaming_base_unchecked()))
 
 
 _TRUE_HOUSEKI_ROOTS = _real_houseki_roots()     # the user's own, before the move
@@ -997,6 +1002,8 @@ def pytest_configure(config):
 
 
 def configure_guards(config):
+    if _REFUSAL:                                            # before any test: pytest prints it, exit 4
+        raise pytest.UsageError(_REFUSAL)
     config.addinivalue_line("markers", f"{ANKI_PORT_MARK}: the test may reach the AnkiConnect port (a real Anki: the "
                             "live drills only); refused, and the test failed, for every other test")
 

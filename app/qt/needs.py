@@ -57,7 +57,7 @@ import time
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
+from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
                              QVBoxLayout, QWidget)
 
 from app import library_store, path_utils, settings_manager, theme
@@ -65,6 +65,7 @@ from app.qt import addon_steps, bridge, motion, strings, style, toast
 from app.qt import press as qpress
 from app.services import needs as service
 from app.services import phase
+from app.services.jobs import DONE
 from app.services import settings_io
 from app.services import view_rows
 
@@ -223,9 +224,9 @@ def _settings_folders(settings, language):
         return []
 
 
-def _small(parent, text, tip):
-    """A card's button: small, its tip, reached by Tab, the hand over it."""
-    b = QPushButton(text, parent)
+def _small(parent, text, tip, glyph=False):
+    """A card's button: small, its tip, reached by Tab, the hand over it (`glyph`: one glyph, `style.GlyphButton`)."""
+    b = (style.GlyphButton if glyph else QPushButton)(text, parent)
     b.setProperty("size", "sm")
     b.setToolTip(tip)
     b.setAccessibleName(text)
@@ -260,6 +261,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap", "leave_swap", "leave_swap_wait",                                 # Kantan-SL
            "undo_swap_same", "leave_swap_same",                                          # FS-2
            "undo_swap_deleted",                                                          # FS-2 2
+           "swap_ask_new", "swap_ask_same",                                              # SWAP-ASK
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
            "sound_not_now",                                                              # AUDIO-FILL
@@ -271,11 +273,13 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
                      "add_audio",                                                  # Kura-AB3 A2: a line-up asked
                      "add_sound",                                                  # AUDIO-FILL: Anki written
                      "change_video",                                               # Kantan-B5: a picker's start
+                     "play_timing",                                                # NEEDS-PLAY: ▶'s press
                      "dw_known", "dw_ignore", "dw_bad", "dw_forget",    # Kyou-DW: a line's own answer (Parsing
                      "dw_word_wrong", "dw_only_line")                  # mistake only asks its follow-up: Kyou-DW 3)
 # Kyou-DW: the cards whose line stands behind a ? beside the title (the Qt guide: no visible line under a title)
 ABOUT_KINDS = frozenset((service.DELETED, service.OLD_DELETES, service.MORE_CARDS,      # (ONB-4's too,
-                         service.VOICE_SETUP, service.AUTO_MOVED))                       # ... VOICE-SETUP's, AUTO-SAY's)
+                         service.VOICE_SETUP, service.AUTO_MOVED,                        # ... VOICE-SETUP's, AUTO-SAY's,
+                         service.SWAP_ASK))                                              # ... SWAP-ASK's)
 
 
 class NeedsCards(QWidget):
@@ -447,7 +451,10 @@ class NeedsCards(QWidget):
 
     def _button(self, parent, name, entry, line=None, label=None):
         text, tip = strings.NEEDS_ACTIONS[name]
-        b = _small(parent, label or text, tip)
+        icon = strings.NEEDS_ICONS.get(name) if label is None else None
+        b = _small(parent, icon[0] if icon else label or text, icon[1] if icon else tip, glyph=bool(icon))
+        if icon:                                # NEEDS-PLAY (Sonic, 12-08): ⟳ · ▶ · ✕, its words its name
+            b.setAccessibleName(text)
         b.setProperty("action", name)
         if line is not None:
             b.setProperty("line", line.key)     # round 8 row 45: a line's own answer (its arc on that line's button)
@@ -1008,6 +1015,9 @@ class NeedsYou(QObject):
         self.find_miner = _find_miner                   # row 13: Anki Miner looked for in the gather (a worker)
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
         self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
+        self.answer_swap = _answer_swap         # SWAP-ASK (on a worker; tests replace it)
+        self.drop_swaps, self.restore_swaps = _drop_swaps, _restore_swaps       # SWAP-ASK s3: the ask's ✕, its Undo
+        self.every_time = {}                    # SWAP-ASK: the ask's *Use this every time*, by its card (on: unset)
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
                               "ask_hato": _connect_callable("hato", "backfill"),
@@ -1411,6 +1421,8 @@ class NeedsYou(QObject):
             return callable(getattr(getattr(self.win, "looks", None), "fresh", None))
         if name == "generate_again":                 # Kantan-B1: the window's own Generate (the header's)
             return callable(getattr(getattr(self.win, "services", None), "generate", None))
+        if name == "play_timing":                    # NEEDS-PLAY: a line about one episode (Connect's pick of it)
+            return entry is None or (entry.data or {}).get("item_id") is not None
         if name == "auto_level":                     # AUTO-SAY: Settings › Level, the window's own route
             return callable(getattr(self.win, "open_setting", None))
         return True
@@ -1447,12 +1459,63 @@ class NeedsYou(QObject):
         return next((b for b in self.cards.buttons(entry.key) if b.property("action") == name and
                      b.property("line") == key), None)
 
-    def _press(self, name, entry, fn, *args, then, line=None, goes=True, failed=None):
+    def _press(self, name, entry, fn, *args, then, line=None, goes=True, failed=None, busy=None):
         """Round 8 row 45: an answer whose work waits — the arc turns on its button, painted before `fn` goes to the
         worker; the card goes when it's done (`goes`; a line's answer may leave its card), and a failure says why in
-        the bar (`failed`: the caller's own). -> the press, or None: one is live (nothing asked)."""
-        return qpress.run(self._control(name, entry, line), self._press_key(name, entry, line and line.key), fn,
-                          *args, then=then, failed=failed or self._failed, win=self.win, goes=goes)
+        the bar (`failed`: the caller's own). `busy`: the bar's words while it waits (*Undoing…*, after the toast's
+        300 ms). NEEDS-OK-LAG: a card's own answer (`ANSWERS`) takes its card off the page the moment its work
+        answers — never after the next gather (seconds on a busy computer) — unless the answer kept it (`_stays`).
+        -> the press, or None: one is live (nothing asked)."""
+        key = self._press_key(name, entry, line and line.key)
+        if goes and line is None and name in ANSWERS:
+            then = self._goes_when_done(entry.key, key, then)
+        return qpress.run(self._control(name, entry, line), key, fn, *args, busy=busy, then=then,
+                          failed=failed or self._failed, win=self.win, goes=goes)
+
+    def _goes_when_done(self, card, key, then):
+        """(NEEDS-OK-LAG) `then`, and the card off the page with it while its press ended done (not released by
+        `_stays`): hidden until the first gather asked after its answer, which reads it (`_hide`'s `_landed`)."""
+        def done(value):
+            asked = self._asked
+            then(value)
+            p = qpress.presses_of(self.win).find(key)
+            if p is None or p.state != DONE or not self._alive():
+                return                                  # kept (a "couldn't" line): the card stays as it is
+            if self._asked == asked:
+                self.refresh()                          # (`then` asked for none: one that reads the answer)
+            self._hidden_now[card] = None
+            self._landed[card] = asked + 1
+            self._paint()
+        return done
+
+    def _clear(self, name, entry, fn, *args, said=None):
+        """NEEDS-OK-LAG: an answer that only clears its card (*OK*, *Leave them*, *Not now*, *Dismiss*): the card off
+        the page and `said` in the bar in the press's own frame — nothing waited for, no arc — and `fn(*args)` (the
+        seen file, Connect's record: a lock a Connect run may hold) on a worker behind it, the next gather reading
+        it (`_hide`'s way). A write that fails puts the card back and says why. Another answer of the card still
+        going (its Undo): nothing (A-5)."""
+        p = qpress.presses_of(self.win).find(self._press_key(name, entry))
+        if p is not None and p.live():
+            return
+        key = entry.key
+        self._hidden_now[key] = None
+        self._landed.pop(key, None)                     # (its write still to land)
+        self._paint()
+        if said:
+            self._say(said)
+
+        def landed(_value):
+            if key in self._hidden_now:
+                self._landed[key] = self._asked + 1     # the next gather reads it (one running now: its again)
+            if self._alive():
+                self.refresh()
+
+        def failed(info):
+            self._hidden_now.pop(key, None)
+            if self._alive():
+                self._paint()
+            self._failed(info)
+        bridge.run_in_worker(fn, *args, then=landed, failed=failed)
 
     def _stays(self, name, entry):
         """An answer that ended with its card still here (a "couldn't" line): pressed again at once, it asks again
@@ -1674,9 +1737,15 @@ class NeedsYou(QObject):
         self._answer("leave_them", entry, service.answer_keys(entry))
 
     def _answer(self, name, entry, keys, line=None):
-        """The card's answer kept (a worker), its button's arc turning until then (a line's answer: its card may
-        stay, so a press on another line after it asks again)."""
+        """The card's answer kept (a worker): a whole card's off the page at the press (`_clear`, NEEDS-OK-LAG); a
+        line's answer turns its button's arc until then (its card may stay, so a press on another line after it asks
+        again)."""
         lang = self.language
+        if line is None:
+            self._clear(name, entry, service.answer, lang, list(keys))
+            if self._alive():
+                self.win.toasts.show(strings.NEEDS_KEPT)
+            return
 
         def done(_n):
             if self._alive():
@@ -2479,6 +2548,10 @@ class NeedsYou(QObject):
         its watch, which takes the light look every few seconds while the card is on screen; its news (Anki answering,
         an Anki opened or closed) is `_anki_answered`'s."""
         data = entry.data or {}
+        if entry.kind == service.SWAP_ASK:
+            if "swap_ask_same" in entry.actions:        # (one answer offered: nothing chosen, no default written)
+                self._every_tick(card, box, entry)
+            return
         if entry.kind != service.ANKI_WAIT or not data.get("closed"):
             return
         if data.get("steps") or addon_steps.holding():   # 3.0.1: an install under way stays on its line (Anki closed)
@@ -2493,6 +2566,20 @@ class NeedsYou(QObject):
         watch = card.watch = addon_steps.Watch(card, addon_steps.ticker(self.win), self._anki_url, None)
         watch.answered = lambda w=watch: self._anki_answered(w.news)
         watch.arm(True, data.get("running"))
+
+    def _every_tick(self, card, box, entry):
+        """SWAP-ASK (PROVISIONAL): the ask's *Use this every time*, on (Sonic 2026-12-08: the answer becomes the
+        learner's default) — its state kept by the card's key, so a card rebuilt keeps the learner's untick."""
+        tick = QCheckBox(strings.NEEDS_SWAP_ASK_EVERY, card)
+        tick.setToolTip(strings.NEEDS_SWAP_ASK_EVERY_TIP)
+        tick.setAccessibleName(strings.NEEDS_SWAP_ASK_EVERY)
+        tick.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        tick.setCursor(Qt.CursorShape.PointingHandCursor)
+        tick.setChecked(self.every_time.get(entry.key, True))      # (before it is connected: a restored tick, no click)
+        tick.toggled.connect(lambda on, k=entry.key: self.every_time.__setitem__(k, bool(on)))
+        tick.setProperty("action", "swap_ask_every")
+        box.addWidget(tick)
+        card.every = tick
 
     def _anki_url(self):
         from app import anki_connect
@@ -2516,9 +2603,9 @@ class NeedsYou(QObject):
         self.refresh()
 
     def _do_dismiss(self, entry, _line):
-        dismiss = self.connect_calls["dismiss"]
-        self._press("dismiss", entry, dismiss, entry.data["need_id"],
-                    then=lambda _ok: self._connect_done(strings.NEEDS_DISMISSED))
+        self._clear("dismiss", entry, self.connect_calls["dismiss"],
+                    entry.data.get("need_ids") or entry.data["need_id"],     # SWAP-ASK: each
+                    said=strings.NEEDS_DISMISSED)
 
     def _connect_done(self, text):
         self._say(text)
@@ -2530,6 +2617,45 @@ class NeedsYou(QObject):
 
     def _do_try_again(self, entry, _line):             # Mattias #5: the rows' own ask (`mine_actions`)
         self.hooks["try_again"](entry)
+
+    def _do_play_timing(self, entry, _line):
+        """NEEDS-PLAY (Sonic, 12-04: to see a refused timing in his own player): *Play* — ▶'s press (`qpress.open`:
+        its arc turns at once, the look and the open on a worker, a second press meanwhile does nothing) and ▶'s one
+        opener (`screens.play_file`): the video Connect checked, with the subtitle it checked, from the first stretch
+        tsubasa flagged (`play.timing_open`: the line's own words). A player that can't be told them opens it plainly
+        and the bar says what to load and where to look; nothing to open: the bar says why (▶'s words). The card stays
+        (look, then decide)."""
+        from app.qt import screens
+        from app.services import play
+        services = getattr(self.win, "services", None)
+        settings = services.settings.get() if services is not None else {}   # (frozen: read on the worker as it is)
+        lang, item_id, say, found = self.language, entry.data.get("item_id"), entry.title, []
+
+        def look():
+            found.append(play.timing_open(lang, item_id, say))
+            return found[0].video
+
+        def opener(path):
+            timing = found[0]
+            found.append(screens.play_file(settings, path, "video", timing.subtitle, timing.start))
+
+        def opened(path):
+            timing = found[0] if found else None
+            if path is None:
+                self._say(strings.PLAY_FAILED.format(name=entry.data.get("label") or entry.title,
+                                                     why=timing.why if timing else ""))
+            elif timing.subtitle is None:                    # (told the start, or none named: nothing to add)
+                self._say(strings.NEEDS_PLAY_NO_SUBTITLE if found[-1] or timing.start is None else
+                          strings.NEEDS_PLAY_NO_SUBTITLE_AT.format(at=play.clock(timing.start)))
+            elif not found[-1]:
+                name = os.path.basename(timing.subtitle)
+                self._say(strings.NEEDS_PLAY_PLAIN.format(subtitle=name) if timing.start is None else
+                          strings.NEEDS_PLAY_PLAIN_AT.format(subtitle=name, at=play.clock(timing.start)))
+
+        def failed(info):
+            self._say(strings.PLAY_FAILED.format(name=entry.data.get("label") or entry.title, why=str(info[0])))
+        qpress.open(self.win, look, control=self._control("play_timing", entry),
+                    key=self._press_key("play_timing", entry), then=opened, failed=failed, opener=opener)
 
     def _do_change_video(self, entry, _line):          # Kantan-B5 (PR 421): the episode's own (`mine_actions`)
         self.hooks["change_video"](entry)
@@ -2638,10 +2764,8 @@ class NeedsYou(QObject):
 
     def _do_keep_small(self, entry, _line):
         """*Keep it small*: answered for good (the line and *Keep up to* stay as they are)."""
-        def done(_n):
-            self._say(strings.NEEDS_KEPT_SMALL)
-            self.refresh()
-        self._press("keep_small", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("keep_small", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_KEPT_SMALL)
 
     # VOICE-SETUP (PROVISIONAL): *Some cards need the AI voice: set it up*
     def _do_voice_setup(self, entry, _line):
@@ -2661,18 +2785,14 @@ class NeedsYou(QObject):
 
     def _do_voice_not_now(self, entry, _line):
         """*Not now*: answered for good (Settings › Anki & mining › *Card sound* has the voice any time)."""
-        def done(_n):
-            self._say(strings.NEEDS_VOICE_NOT_NOW)
-            self.refresh()
-        self._press("voice_not_now", entry, service.answer, self.language, [service.VOICE_SETUP], then=done)
+        self._clear("voice_not_now", entry, service.answer, self.language, [service.VOICE_SETUP],
+                    said=strings.NEEDS_VOICE_NOT_NOW)
 
     # AUTO-SAY (PROVISIONAL): *Automatic moved to Rare: …*
     def _do_auto_ok(self, entry, _line):
         """*OK*: this move answered for good (the next move asks again); Automatic stays on."""
-        def done(_n):
-            self._say(strings.NEEDS_AUTO_OK)
-            self.refresh()
-        self._press("auto_ok", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("auto_ok", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_AUTO_OK)
 
     def _do_auto_level(self, entry, _line):
         """*Level…*: Settings › Level (`open_setting`), where Automatic and the levels are; the card stays."""
@@ -2693,10 +2813,7 @@ class NeedsYou(QObject):
         self._press("mark_known", entry, accept, lang, settings, then=done)
 
     def _do_leave_known(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_KNOWN_LEFT)
-            self.refresh()
-        self._press("leave_known", entry, self.decline_known, self.language, then=done)
+        self._clear("leave_known", entry, self.decline_known, self.language, said=strings.NEEDS_KNOWN_LEFT)
 
     # SWAP-GREEN b: the cards already green when a flag alone came to mean Swap
     def _do_swap_green(self, entry, _line):
@@ -2710,10 +2827,7 @@ class NeedsYou(QObject):
         self._press("swap_green", entry, self.accept_green, self.language, then=done)
 
     def _do_leave_green(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_GREEN_LEFT)
-            self.refresh()
-        self._press("leave_green", entry, self.decline_green, self.language, then=done)
+        self._clear("leave_green", entry, self.decline_green, self.language, said=strings.NEEDS_GREEN_LEFT)
 
     # the shows behind the backlog (Michi-C, A7B-2): New arrivals' own *Soon*, through the window's writer
     def _do_add_shows(self, entry, _line):
@@ -2721,10 +2835,8 @@ class NeedsYou(QObject):
             self._say(strings.NEEDS_SHOWS_NOT_ADDED)
 
     def _do_leave_shows(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_SHOWS_LEFT)
-            self.refresh()
-        self._press("leave_shows", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("leave_shows", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_SHOWS_LEFT)
 
     # AUDIO-FILL (PROVISIONAL): *Add sound* — real sound on every card that can get it now (`card_sound.press`, on a
     # worker; the AI voice's cards are Connect's, as they come due), then a toast with its Undo (`press_undo`)
@@ -2741,10 +2853,8 @@ class NeedsYou(QObject):
         self._press("add_sound", entry, lambda: add(lang, read_settings() or {}), then=done)
 
     def _do_sound_not_now(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_SOUND_NOT_NOW)
-            self.refresh()
-        self._press("sound_not_now", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("sound_not_now", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_SOUND_NOT_NOW)
 
     # Michi-DK: Connect's cards outside the deck Surasura shows — moved on the press (`connect/decks.move`: under the
     # one Anki writer, a snapshot first), then a toast with its Undo (`decks.move_back`, on a worker too)
@@ -2772,10 +2882,8 @@ class NeedsYou(QObject):
         self._press("move_cards", entry, lambda: decks.move(read_settings() or {}, lang, deck), then=done)
 
     def _do_leave_cards(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_CARDS_LEFT)
-            self.refresh()
-        self._press("leave_cards", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("leave_cards", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_CARDS_LEFT)
 
     # Kyou-SH (PROVISIONAL): Connect's shelf, said — *Put back* is the put-back Connect's switch uses (`switch.put_back`:
     # each restore point through `undo.act`, waiting for Anki's write lock; on a worker)
@@ -2794,10 +2902,8 @@ class NeedsYou(QObject):
         self._press("put_back_shelf", entry, switch.put_back, shelved, then=done)
 
     def _do_leave_shelf(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_SHELF_LEFT)
-            self.refresh()
-        self._press("leave_shelf", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("leave_shelf", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_SHELF_LEFT)
 
     # Kyou-SH2 (PROVISIONAL): Tidy, said — *Undo* puts the tidy's backup back (`tidy.act_undo`: Anki's write lock,
     # waiting up to its 10 s; on a worker)
@@ -2819,15 +2925,12 @@ class NeedsYou(QObject):
                 self._stays("undo_tidy", entry)
             self._say(tidy_back_said(got))
             self.refresh()
-        self._press("undo_tidy", entry, undo_it, then=done)
+        self._press("undo_tidy", entry, undo_it, then=done, busy=strings.UNDOING)
 
     def _do_leave_tidy(self, entry, _line):
         unsaved = bool((entry.data or {}).get("unsaved"))       # Kyou-SH3: a tidy that deleted nothing
-
-        def done(_n):
-            self._say(strings.NEEDS_TIDY_UNSAVED_LEFT if unsaved else strings.NEEDS_TIDY_LEFT)
-            self.refresh()
-        self._press("leave_tidy", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("leave_tidy", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_TIDY_UNSAVED_LEFT if unsaved else strings.NEEDS_TIDY_LEFT)
 
     # Kyou-DW (PROVISIONAL): a deleted card asks why — each answer on a worker (`connect.deleted.answer`: the word
     # lists' one writer, Send report's list, Swap's maker), said in a toast with its Undo (`deleted.undo`); a line's
@@ -2918,10 +3021,8 @@ class NeedsYou(QObject):
         self._deleted_answer("dw_all_bad", entry, None, "bad")
 
     def _do_dw_leave(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_DELETED_LEFT)
-            self.refresh()
-        self._press("dw_leave", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("dw_leave", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_DELETED_LEFT)
 
     # the old deletes, once: *Forget* is the store's `allow_again` through the window's writer (one toast, one Undo:
     # Undo keeps the word deleted and puts its line back on the card)
@@ -2952,10 +3053,7 @@ class NeedsYou(QObject):
         self._forget("dw_forget_all", entry, None, words, [service.old_line_key(w) for w in words] + [entry.key])
 
     def _do_dw_keep_old(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_OLD_KEPT)
-            self.refresh()
-        self._press("dw_keep_old", entry, service.answer, self.language, [entry.key], then=done)
+        self._clear("dw_keep_old", entry, service.answer, self.language, [entry.key], said=strings.NEEDS_OLD_KEPT)
 
     # Kantan-SL (PROVISIONAL): Swap, said — *Undo* deletes the new card with a backup and puts the old one back to study
     # (`swap.act_undo`: Anki's write lock, waiting up to its 10 s; on a worker)
@@ -2972,30 +3070,80 @@ class NeedsYou(QObject):
             else:
                 self._say(undone)
             self.refresh()
-        self._press(name, entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done)
+        self._press(name, entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done,
+                    busy=strings.UNDOING)
 
-    def _do_leave_swap(self, entry, _line, name="leave_swap", left=strings.NEEDS_SWAP_LEFT):
-        def done(_n):
-            self._say(left)
-            self.refresh()
-        self._press(name, entry, service.answer, self.language, service.answer_keys(entry), then=done)
+    def _do_leave_swap(self, entry, _line, left=strings.NEEDS_SWAP_LEFT):
+        self._clear("leave_swap", entry, service.answer, self.language, service.answer_keys(entry), said=left)
 
     # FS-2 (PROVISIONAL): an in-place swap — the same `swap.act_undo` (it reads the swap's own kind), its own words
     def _do_undo_swap_same(self, entry, line):
         self._do_undo_swap(entry, line, "undo_swap_same", strings.NEEDS_SWAP_SAME_UNDONE)
 
     def _do_leave_swap_same(self, entry, line):
-        self._do_leave_swap(entry, line, "leave_swap_same", strings.NEEDS_SWAP_SAME_LEFT)
+        self._do_leave_swap(entry, line, strings.NEEDS_SWAP_SAME_LEFT)
+
+    # SWAP-ASK (PROVISIONAL): a swap on a card Surasura didn't make — the answer for every swap the card lists, and
+    # with *Use this every time* on, *Cards Surasura didn't make* in Settings too (the settings service)
+    def _do_swap_ask_new(self, entry, _line):
+        self._swap_answer("swap_ask_new", entry, "new", strings.NEEDS_SWAP_ASK_NEW)
+
+    def _do_swap_ask_same(self, entry, _line):
+        self._swap_answer("swap_ask_same", entry, "same", strings.NEEDS_SWAP_ASK_SAME)
+
+    def _swap_answer(self, name, entry, given, said):
+        from app.connect import swap
+        lang, ids = self.language, list((entry.data or {}).get("ids") or ())
+        every = self.every_time.get(entry.key, True) and "swap_ask_same" in entry.actions     # (the tick shown)
+
+        def done(n):                        # (none took it: answered already — by the setting or another press)
+            self._say(said + (strings.NEEDS_SWAP_ASK_KEPT if every else "") if n else
+                      strings.NEEDS_SWAP_ASK_GONE_KEPT if every else strings.NEEDS_SWAP_ASK_GONE)
+            self.refresh()
+        if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
+            self.win.services.settings.set({swap.NOT_OURS: given})
+
+    # SWAP-ASK s3 (Sonic 2026-12-09): the ask's ✕ — its held swaps dropped (nothing answered, no default, no Anki); the
+    # card off the page at the press (`_hidden_now`, as *Not now*), the ledger written on a worker, then a toast whose
+    # Undo asks again. A write that fails, or found them answered already, puts the card back and says so.
+    def _do_swap_ask_drop(self, entry, _line):
+        lang, key = self.language, entry.key
+        ids, words = list((entry.data or {}).get("ids") or ()), list((entry.data or {}).get("words") or ())
+        self._hidden_now[key] = None
+        self._landed.pop(key, None)
+        self._paint()
+
+        def back():
+            self._hidden_now.pop(key, None)
+            self._landed.pop(key, None)
+            if self._alive():
+                self.refresh()
+
+        def done(dropped):
+            if not dropped:
+                back()
+                self._say(strings.NEEDS_SWAP_ASK_GONE)
+                return
+            self._landed[key] = self._asked + 1      # the next gather reads it gone
+            if self._alive():
+                self.refresh()
+            said = (strings.NEEDS_SWAP_ASK_DROPPED.format(word=words[0] or "") if len(dropped) == 1 and words else
+                    strings.NEEDS_SWAP_ASK_DROPPED_N.format(n=len(dropped)))
+            self.win.toasts.show(said, undo=lambda: bridge.run_in_worker(
+                lambda: self.restore_swaps(lang, list(dropped)), then=lambda _n: back(), failed=self._failed))
+
+        def failed(info):
+            back()
+            self._failed(info)
+        bridge.run_in_worker(lambda: self.drop_swaps(lang, ids), then=done, failed=failed)
 
     # FS-2 2 (PROVISIONAL): a *Bad card*'s swap — the same `swap.act_undo`; its old card was deleted and stays so
     def _do_undo_swap_deleted(self, entry, line):
         self._do_undo_swap(entry, line, "undo_swap_deleted", strings.NEEDS_SWAP_DELETED_UNDONE)
 
     def _do_leave_swap_wait(self, entry, _line):
-        def done(_n):
-            self._say(strings.NEEDS_SWAP_WAIT_LEFT)
-            self.refresh()
-        self._press("leave_swap_wait", entry, service.answer, self.language, service.answer_keys(entry), then=done)
+        self._clear("leave_swap_wait", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_SWAP_WAIT_LEFT)
 
     def synced(self):
         """A known-words sync ended (the automation's): Known from Anki's question may have come or gone."""
@@ -3056,6 +3204,24 @@ def _accept_known(language, settings):
 def _decline_known(language):
     from app.connect import known_signal
     return known_signal.decline_offer(language)
+
+
+def _answer_swap(language, ids, given):
+    """SWAP-ASK: the ask's answer for its swaps (`swap.act_answer`: the ledger, then Connect woken) -> how many took it."""
+    from app.connect import swap
+    return swap.act_answer(language, ids, given)
+
+
+def _drop_swaps(language, ids):
+    """SWAP-ASK s3: the ask's ✕ (`swap.act_drop`: the ledger, then the swap queue) -> the ids dropped."""
+    from app.connect import swap
+    return swap.act_drop(language, ids)
+
+
+def _restore_swaps(language, ids):
+    """The ✕'s Undo (`swap.act_restore`) -> how many ask again."""
+    from app.connect import swap
+    return swap.act_restore(language, ids)
 
 
 def _accept_green(language):

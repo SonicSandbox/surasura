@@ -247,6 +247,10 @@ def _other(row, settings, language):
         return list(shown) + [r"D:\Anime\ひとり・で・ぽっぷ！"]
     if row.id == "placing_rules":
         return ("hato", "top")
+    if row.kind == "levels":        # *Sentences from*: other lines than shown (anime ▼, or ▲ when it is already ▼)
+        lines_key, tick_key = row.keys
+        lines = {"anime": "more"} if catalog.source_lines(shown[lines_key]) == {"anime": "less"} else {"anime": "less"}
+        return {lines_key: lines, tick_key: shown[tick_key] is True}
     if row.kind == "custom" and len(row.keys) > 1:      # a row of its own controls (the AI voice's): its switch flipped
         return dict(shown, **{row.keys[0]: not shown[row.keys[0]]})
     if row.kind in ("choice", "cards", "select"):
@@ -287,6 +291,26 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         assert (update is not None) == (row.keys[0] in catalog.PER_LANGUAGE), row.id
         for key in changes:
             assert not key.startswith("logic.") or key.count(".") >= 1 and key != "logic"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_sentences_from_writes_only_its_lines_and_its_tick(language):
+    """*Sentences from* (SOURCE-PREF), the one `levels` row: new lines write only its own dotted keys, the ones that
+    changed — the lines as the score reads them (a kind or a level it doesn't know dropped), the tick as a bool. Not `@WITH_MODULES`: GitHub runs
+    it (train 126 found the row missing from the all-rows test above, which only a run with the modules reaches)."""
+    row = catalog.ROW["sentence_sources"]
+    settings = settings_manager.load_settings()
+    settings["target_language"] = language
+    new = _other(row, settings, language)
+    assert new[catalog.SOURCE_LINES_KEY] != catalog.control_value(row, settings, language)[catalog.SOURCE_LINES_KEY]
+    changes, update = catalog.change(row, settings, language, new)
+    # the tick as held: not written again (S19), only the new lines
+    assert changes == {"logic.sentence_sources": new[catalog.SOURCE_LINES_KEY]}
+    assert update is None                                   # one value for both languages, not per language
+    changes, _ = catalog.change(row, settings, language,
+                                {catalog.SOURCE_LINES_KEY: {"movie": "more", "番組": "more", "anime": "loud"},
+                                 catalog.SOURCE_SPOKEN_KEY: True})
+    assert changes == {"logic.sentence_sources": {"movie": "more"}, "logic.sentence_sources_spoken": True}
 
 
 @WITH_MODULES
@@ -1141,7 +1165,8 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
 ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
                               "connect_sentence_dial")),
               ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
-              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag")),
+              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",     # SWAP-ASK
+                        "loop_ignore_flag")),
               ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
                                 "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
                                 "connect_zh_word_audio", "unmined_words")),
@@ -1265,12 +1290,14 @@ def test_every_settings_path_a_line_names_starts_at_a_section_the_page_has():
 def test_the_three_move_cards_sit_together_in_anki_and_mining_known_swap_ignore():
     # why: one formula, one block (*Your daily loop*), in the mock's order; Swap and Ignore are read only while Connect
     # is on (`read_known_signal`), so their cards show only then — Known's always (the plain sync reads it too)
-    # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block)
+    # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block; SWAP-ASK:
+    # *Cards Surasura didn't make* under it)
     ids = [r.id for r in catalog.ROWS]
     at = ids.index("known_from_anki")
-    block = [rid for rid in ids[at:at + 4] if not catalog.ROW[rid].sub]
+    block = [rid for rid in ids[at:at + 5] if not catalog.ROW[rid].sub]
     assert block == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
-    assert ids[at:at + 4] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "loop_ignore_flag"]
+    assert ids[at:at + 5] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",
+                              "loop_ignore_flag"]
     for rid in catalog.MOVE_ROWS[1:]:
         row = catalog.ROW[rid]
         assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "select", (rid,))

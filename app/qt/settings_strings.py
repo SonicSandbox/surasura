@@ -162,6 +162,28 @@ FOLDED_VALUE = "{label}: {value}"
 FOLDED_SEP = " · "
 VALUE_NONE = "none"
 VALUE_COUNT = "{n} added"
+# *Sentences from* (SOURCE-PREF; Sentences' More options; the presets and the tick Sonic's, 2026-12-05 — every other word
+# PROVISIONAL): a line per kind of content (*What is it?*'s names, `strings.ITEM_TYPES`, then Video) with ▲ — ▼, the
+# presets on the title's line (the lit one worked out from the lines: Custom only then, never picked), the tick
+SOURCE_VIDEO = "Video"
+SOURCE_VIDEO_ABOUT = "Videos Surasura can't tell the kind of. Set one in a title's ⋯ › What is it?"
+SOURCE_LEVELS = {"more": "More: its lines win a close call for a card's sentence", "normal": "Normal",
+                 "less": "Less: its lines lose a close call. Never removed"}
+SOURCE_NORMAL = "Normal"
+SOURCE_PRESETS_NAME = "Presets"
+SOURCE_PRESETS = {"all_normal": "All normal", "real_speech": "Real speech", "anime": "Anime",
+                  "spoken": "Spoken words", "custom": "Custom"}
+SOURCE_PRESET_TIPS = {
+    "all_normal": "All normal: every kind of content as the others",
+    "real_speech": "Real speech: movies, drama, YouTube and podcasts more · anime less",
+    "anime": "Anime: anime more · the rest normal",
+    "spoken": "Spoken words: Real speech, and spoken words count double",
+    "custom": "Custom: the lines as you set them",
+}
+SOURCE_SPOKEN = "Spoken words count double"
+SOURCE_SPOKEN_ABOUT = ("Kana words, set phrases and sound words get twice the pull toward the lines you set. "
+                       "Japanese only.")
+SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 # S1 · Settings say why (Kantan-S1; Kantan-X's EXPERIENCE.md §5, mock 03; every word PROVISIONAL): the sections that
 # hide value say their plain name first, the module's name small beside it, and one line on what you get under it; a
 # needs line only while something is missing, with *Show me* where that is (the page's `reveal`)
@@ -266,11 +288,19 @@ ROWS = {
                        "swap different sentence better sentence flag green review loop daily loop move phone"),
     # FS-2 (the full Swap, SCOPE § 4, decisions 5, 6, 9; PROVISIONAL words): what Swap gives the card, under its flag
     "swap_in_place": ("Swap gives",
-                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards you made or "
-                      "changed by hand get a new card. A phone edit before Anki syncs may be lost.",
+                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards changed by hand "
+                      "get a new card; cards Surasura didn't make: the row below. A phone edit before Anki "
+                      "syncs may be lost.",
                       "Same card keeps its reviews; a new card starts the word again.",
                       "swap in place same card new sentence keep reviews due date rewrite full swap better sentence "
                       "new card daily loop"),
+    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make
+    "swap_not_ours": ("Cards Surasura didn't make",
+                      "Cards you made yourself, or another tool did: Surasura asks on Needs you, or does as you chose. "
+                      "Same card works only in the note type Surasura's cards use.",
+                      "Ask, or the same card, or a new card.",
+                      "swap cards you made yourself another tool not made by surasura ask same card new card "
+                      "keep reviews old cards daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
                          "Suspend + flag: never asks why, its word never mined again.",
@@ -684,6 +714,10 @@ ROWS = {
                              "A word always gets one video example, so you can hear it.", "audio example video"),
     "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
                   "hard cap max chars"),
+    "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
+                         "(fewer new words) still always wins.",
+                         "Which kinds of content a card's sentence leans to",
+                         "sentences from kind source anime drama movie youtube podcast real speech spoken preset"),
 
     # Export
     "sentence_dictionary": ("Sentence dictionary for Yomitan",
@@ -791,6 +825,7 @@ OPTIONS = {
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
+    "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
@@ -829,6 +864,9 @@ OPTION_TIPS = {
                           "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
+    "swap_not_ours": {"ask": "Needs you asks at each one: same card or a new card.",                   # SWAP-ASK
+                      "same": "The card keeps its reviews and due date; its sentence, audio and picture change.",
+                      "new": "A new card from the better sentence; the old one leaves your reviews."},
     "junban_order_all": {False: "Your own cards go ahead of the made-for-you cards.",
                          True: "Your own cards go among the made-for-you cards, in list order."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",

@@ -29,12 +29,12 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from app import theme
 from app.qt import freeze, motion, shell
 from app.qt import settings_controls as sc
+from tests.flake_lints import ROOT, _parse
 from tests.qt.conftest import wait_until
 from tests.qt.test_arrivals import _arrive, lift_row, world  # noqa: F401  (`world`: the fixture)
 from tests.qt.test_drag import LEFT, NONE, lift, lst_of, mouse, move_global, release_global, row_point, well_point
@@ -111,7 +111,7 @@ def scan():
     for name in sorted(os.listdir(QT)):
         if not name.endswith(".py"):
             continue
-        tree = ast.parse(open(os.path.join(QT, name), encoding="utf-8").read())
+        tree = _parse(ROOT, f"app/qt/{name}")     # (read and parsed once a run, shared with the other guards)
 
         def walk(node, qual, in_function):
             for child in ast.iter_child_nodes(node):
@@ -331,7 +331,8 @@ def test_sweep_the_list_rows_jump_the_ghost_never_glides_wells_never_rise_but_th
     assert writer.calls and not win.moves.ghost.isVisible() and lst.landing is None
     sweep.still()
     assert wait_until(lambda: writer.saved, 3)
-    QTest.qWait(theme.MOTION["click-swallow-after-drag"] + 30)   # (a press right after a drop is swallowed: not motion)
+    # (a press right after a drop is swallowed: not motion) waited out, never a fixed pause (tests/FLAKES.md)
+    assert wait_until(lambda: time.monotonic() >= win.moves._swallow_until and not win.moves._filtering, 5)
     seen = [n for n, e in enumerate(lst.model().entries) if e[0] == "row"
             and lst.viewport().rect().contains(lst.visualRect(lst.model().index(n, 0)).center())]
     # a drag: the wells up at once, the rows part at once, the slot at once
@@ -826,8 +827,7 @@ def test_sweep_a_decisions_wash_is_steady_for_its_second_then_gone(sweep):
     w = motion.wash(stage, 6)
     sweep.still()
     assert w.isVisible() and w.level == 1.0
-    QTest.qWait(theme.SETTINGS_MOTION["row-wash-steady"] + 200)
-    assert sip.isdeleted(w) or not w.isVisible()
+    assert wait_until(lambda: sip.isdeleted(w) or not w.isVisible(), 5)      # gone (waited for: tests/FLAKES.md)
     stage.close()
 
 

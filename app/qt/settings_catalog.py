@@ -338,6 +338,11 @@ ROWS = (
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md),
     # under its flag: *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "anki", "choice", ("swap_in_place",), options=(True, False), sub=True, when=_CONNECT),
+    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): what Swap gives a card Surasura didn't make —
+    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
+    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
+    _row("swap_not_ours", "anki", "choice", ("swap_not_ours",), options=("ask", "same", "new"), sub=True,
+         when=_all(_CONNECT, _on("swap_in_place"))),
     _row("loop_ignore_flag", "anki", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
     _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
     # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
@@ -518,6 +523,10 @@ ROWS = (
     _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
     _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
     _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
+    # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
+    # count double* (Japanese only) — one row, its two keys
+    _row("sentence_sources", "sentences", "levels", ("logic.sentence_sources", "logic.sentence_sources_spoken"),
+         adv=True),
 
     # Export (P11 wires the three actions)
     _row("sentence_dictionary", "export", "door", door=("sentence-dictionary",)),
@@ -1073,6 +1082,10 @@ def _wanted(row, settings, language, new):
     if row.kind == "tablets" and len(keys) > 1:
         picked = new if isinstance(new, Mapping) else {key: key in set(new) for key in keys}
         return {key: bool(v) for key, v in picked.items()}
+    if row.kind == "levels":                        # *Sentences from*: {lines key: {kind: level}, tick key: bool}
+        if not isinstance(new, Mapping):
+            raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
+        return {keys[0]: source_lines(new.get(keys[0])), keys[1]: bool(new.get(keys[1]))}
     if row.kind == "custom" and len(keys) > 1:      # VOICE-SETUP: a row of its own controls (the AI voice's switch,
         if not isinstance(new, Mapping):            # voice and days): {key: value}, as `value` gives it
             raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
@@ -1113,7 +1126,8 @@ def _wanted(row, settings, language, new):
 
 
 # --- Fine-tune (Mado-EZA: EZ-4, EZ2-9; PROVISIONAL): a row's value now and by default, in words, and a reset ------- #
-VALUE_KINDS = ("toggle", "choice", "cards", "select", "tablets", "list", "slider", "number", "range", "text")
+VALUE_KINDS = ("toggle", "choice", "cards", "select", "tablets", "list", "slider", "number", "range", "text",
+               "levels")
 # What *Reset section* never touches (EZ-4): usage counts, the update check, *Update automatically*, *Run things by
 # themselves* and 順's own switch (each sends data or runs by itself: a reset never turns one back on), the language and
 # every per-language value (the video folders, the cap). Each keeps its own dot and *back to it*.
@@ -1135,6 +1149,8 @@ def control_value(row, settings, language):
         return [key for key in row.keys if found.get(key)]
     if row.kind == "range":
         return tuple(found[key] or 0 for key in row.keys)
+    if row.kind == "levels":            # as the score reads it: a kind or a level it doesn't know is Normal
+        return {row.keys[0]: source_lines(found[row.keys[0]]), row.keys[1]: found[row.keys[1]] is True}
     return found
 
 
@@ -1148,6 +1164,8 @@ def is_default(row, settings, language):
     if not holds_value(row):
         return True
     try:
+        if row.kind == "levels":        # *Sentences from*: changed while a line selects (the tick alone changes nothing)
+            return source_preset(control_value(row, settings, language), language) == "all_normal"
         return control_value(row, settings, language) == default_value(row, language)
     except (ValueError, TypeError, KeyError, AttributeError):
         return True
@@ -1219,7 +1237,56 @@ def words_of(row, settings, language):
         return found or S.VALUE_NONE
     if row.kind == "number":
         return str(found)
+    if row.kind == "levels":
+        return S.SOURCE_PRESETS[source_preset(found, language)]
     return str(labels.get(found, found))
+
+
+# --- *Sentences from* (SOURCE-PREF): its lines, the presets, the lit one ------------------------------------------ #
+SOURCE_LINES_KEY, SOURCE_SPOKEN_KEY = "logic.sentence_sources", "logic.sentence_sources_spoken"
+SOURCE_LEVELS = ("more", "normal", "less")          # ▲ — ▼, in the line's order
+_REAL_SPEECH = {"drama": "more", "movie": "more", "youtube": "more", "podcast": "more", "anime": "less"}
+# Each preset: its lines (only those not Normal) and its tick. Sonic's (2026-12-05): All normal · Real speech · Anime,
+# and Spoken words = Real speech + the tick (Japanese only)
+SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "anime": ({"anime": "more"}, False),
+                  "spoken": (_REAL_SPEECH, True)}
+
+
+def source_kinds():
+    """The lines, in their order: the library's kinds (`library_store.MEDIA_TYPES`), then *Video* (untyped)."""
+    from app.sentence_score import KINDS
+    return KINDS
+
+
+def source_lines(held):
+    """{kind: "more" | "less"} as saved: a known kind's line that isn't Normal, in the lines' order — a kind or a value
+    the score doesn't know is Normal, so it is never written back (an older or hand-edited file): the score's own
+    reading, `sentence_score.lines_of`."""
+    from app.sentence_score import lines_of
+    return lines_of(dict(held) if isinstance(held, Mapping) else None)
+
+
+def source_presets(language):
+    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet)."""
+    return [name for name in SOURCE_PRESETS if name != "spoken" or language == "ja"]
+
+
+def source_preset(value, language):
+    """The preset whose lines and tick are `value`'s (the row's {key: …}), else "custom" — worked out, never stored, so
+    the preset and the lines can't disagree. The tick counts only beside a line (with every line Normal it changes
+    nothing) and only in Japanese."""
+    lines = source_lines(value.get(SOURCE_LINES_KEY))
+    tick = bool(lines) and language == "ja" and value.get(SOURCE_SPOKEN_KEY) is True
+    for name in source_presets(language):
+        if SOURCE_PRESETS[name] == (lines, tick):
+            return name
+    return "custom"
+
+
+def source_value(preset):
+    """The row's value a preset sets: every line, and the tick."""
+    lines, tick = SOURCE_PRESETS[preset]
+    return {SOURCE_LINES_KEY: dict(lines), SOURCE_SPOKEN_KEY: tick}
 
 
 _journey_rows()      # journey v3's Settings (above), the only ones since J-RETIRE

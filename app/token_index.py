@@ -1362,6 +1362,18 @@ class Store:
         """The set-aside files' keys (W-1): tokenized and cached, never counted, the name tables' evidence."""
         return [r[0] for r in self.conn.execute(f"SELECT path FROM files WHERE {_STATE} = 2 ORDER BY rowid")]
 
+    def file_counts(self, path):
+        """{key: count} of the file at `path` as this store counted it (`key` is `make_key(lemma, reading)`), or None
+        when the file isn't in the store, has no counts yet or a damaged blob: its counts blob, never its sentences (Piyo's struggling
+        words coming up in the journey; the title hover's `title_words.counts_of` reads the same)."""
+        row = self.conn.execute("SELECT counts FROM files WHERE path=?", (_norm(path),)).fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+        except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
+            return None
+
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
         of `runs` (a several-word target) — a byte search of each file's counts blob, never its sentences: the cheap
@@ -3287,20 +3299,35 @@ def read_names_tables(language):
     return _read_meta(language, "names_tables")
 
 
-def _read_meta(language, key):
-    """The JSON value `key` the language's store keeps in its meta table, read without writing anything — None when
-    there is no store or no such value."""
+def read_meta_text(language, key):
+    """The text `key` the language's store keeps in its meta table, as written (`Store.set_meta`), read through a
+    `mode=ro` connection — None when there is no store, no such value, or a store of another schema: read as not built,
+    as `open_reader` reads it (SKEW-READERS; its values are that schema's, and the writer builds it again at its next
+    open). Never writes, never raises."""
     path = store_path_for(language)
-    if not os.path.exists(path):
+    if not os.path.isfile(path):
         return None
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        from pathlib import Path
+        conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return None
             row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         finally:
             conn.close()
-        return json.loads(row[0]) if row else None
-    except (sqlite3.Error, ValueError):
+        return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def _read_meta(language, key):
+    """The JSON value `key` the language's store keeps in its meta table (`read_meta_text`), read without writing
+    anything — None when there is no store of this schema or no such value."""
+    text = read_meta_text(language, key)
+    try:
+        return json.loads(text) if text is not None else None
+    except ValueError:
         return None
 
 

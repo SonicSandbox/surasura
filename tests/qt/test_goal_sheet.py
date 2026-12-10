@@ -85,6 +85,7 @@ def two_part(win):
 
 
 def settle(ms=40):
+    """A window (nothing may change in it) or a settle no state marks: the one fixed pause here."""
     QTest.qWait(ms)
     QApplication.processEvents()
 
@@ -307,7 +308,7 @@ def test_B2_1_move_to_soon_lands_after_a_show_the_soon_line_runs_through(world):
     top_of_soon = min(r["ord"] for r in seed.library.items() if r["tier"] == "soon")
     seed.library.commit(items=[{"id": show.episodes[-1].id, "tier": "soon", "ord": top_of_soon - 1024}], order=True)
     assert wait_until(lambda: rows_of(win)[at].soon_from is not None, 5)
-    settle()
+    settle()                                                           # settle: the new rows laid out before the click
     sheet = open_sheet(win)
     work = two_part(win)
     sheet.pick(work, "soon")
@@ -360,7 +361,7 @@ def test_move_to_soon_saved_in_its_shows_episode_order_says_so_never_its_number(
     if joined:
         assert wait_until(lambda: win.toasts.card.base == shown, 3), win.toasts.card.base
     else:
-        settle(300)
+        settle(300)                                                    # window: no show's toast
         assert win.toasts.card.base != shown and "#" in win.toasts.card.base
 
 
@@ -398,9 +399,10 @@ def test_IK11_move_to_finished_takes_the_whole_title_and_offers_the_cards_choice
     sheet.pick(show, "finished")
     op = calls(writer, "set_tier")[0]
     assert op[1] == list(show.item_ids) and op[2]["tier"] == "graduated"
-    settle()
-    labels = [b.text() for b in win.toasts.card.buttons if b.isVisible()]
-    assert strings.DRAG_KEEP in labels and strings.DRAG_TAKE_OUT in labels
+
+    def labels():
+        return [b.text() for b in win.toasts.card.buttons if b.isVisible()]
+    assert wait_until(lambda: {strings.DRAG_KEEP, strings.DRAG_TAKE_OUT} <= set(labels()), 5), labels()
     next(b for b in win.toasts.card.buttons if b.text() == strings.DRAG_TAKE_OUT).click()
     assert wait_until(lambda: calls(writer, "finish"), 5)
     assert calls(writer, "finish")[0][2]["keep_cards"] is False
@@ -442,8 +444,9 @@ def test_remove_asks_naming_the_count_then_trashes_every_file_and_its_toast_undo
     assert op[1] == list(book.item_ids)
     assert win.toasts.card.base == strings.GOAL_REMOVED.format(title=book.title, n=6)
     assert wait_until(lambda: writer.saved, 5)
-    settle()
-    win.toasts.card.buttons[0].click()                                 # Undo
+    undo = win.toasts.card.buttons[0]
+    assert wait_until(lambda: undo.isVisible() and undo.isEnabled(), 5)
+    undo.click()                                                       # Undo
     assert wait_until(lambda: calls(writer, "undo"), 5)
     assert calls(writer, "undo")[0][2]["change"].op == "remove"
 
@@ -502,7 +505,7 @@ def test_N9_a_view_with_goal_unchanged_changes_no_tile_and_never_reanimates_the_
     before = page.view_model
     seed.library.commit(items=[{"id": hero.episodes[-1].id, "watched": 1}])           # an outside change in Current
     assert wait_until(lambda: page.view_model is not before, 5)
-    settle()
+    settle()                                                           # window: no tile changes, no rise
     assert sheet.goal is goal and sheet.builds == builds and [t.sets for t in sheet.order] == sets
     assert sheet.opens == 1 and not sheet.rising() and sheet.isVisible()
     assert sheet.set_goal(page.view_model.goal) is False

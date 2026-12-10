@@ -5700,7 +5700,9 @@ class ListSentences:
             seen = connect_sentences.files_seen(self.language, connect_sentences.ai_voice(settings, self.language))
             _lo, _hi, low, high = sentence_corpus.length_range(settings)
             young = connect_sentences.young_weights(self.language) if self.young is None else dict(self.young)
-            self.moment = sentence_score.Moment(files=seen, young=young, root=get_data_path(self.language))
+            levels, spoken = connect_sentences.source_levels(settings, self.language)    # *Sentences from*: the card's
+            self.moment = sentence_score.Moment(files=seen, young=young, root=get_data_path(self.language),
+                                                levels=levels, spoken=spoken)
             self.length = (low, high)
         root = self.moment.root
         tab = self.table
@@ -6444,22 +6446,10 @@ def _plan_kept(language, sig, results_dir):
 
 def _token_store_meta(language, key):
     """A value the language's token store keeps in its meta table, as written (`Store.set_meta`), read through a
-    `mode=ro` connection — None when there is no store or no such value. Never writes, never raises."""
-    import pathlib
-    import sqlite3
+    `mode=ro` connection (`token_index.read_meta_text`) — None when there is no store, no such value, or a store of
+    another schema (read as not built: SKEW-READERS). Never writes, never raises."""
     from app import token_index as _ti
-    path = _ti.store_path_for(language)
-    if not os.path.isfile(path):
-        return None
-    try:
-        conn = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=5.0)
-        try:
-            row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        finally:
-            conn.close()
-        return row[0] if row else None
-    except sqlite3.Error:
-        return None
+    return _ti.read_meta_text(language, key)
 
 
 def compute_run_signature(language, found_files, args, order_free=False, aside=()):
@@ -6579,6 +6569,7 @@ def settings_signature(settings, language):
         "loop_swap_flag",
         "swap_in_place_chosen",         # FS-2: whether *Swap gives* is the learner's pick, never a run
         "swap_in_place",                # FS-1: Swap rewrites a card in place or makes a new one, never a run
+        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
         "connect_video_folders",        # P2.5: where Connect looks for a moved video, never what a run counts
         "connect_trust_timing",         # P-LF-9: whether Connect mines an episode nothing can time, never a run
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run
@@ -6622,7 +6613,8 @@ def settings_signature(settings, language):
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).
     _JAPANESE_ONLY_LOGIC = {"paren_readings", "names_katakana", "names_recurring", "names_kanji",
-                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows"}
+                            "names_work_terms", "phrases_and_titles", "pronoun_bases", "phrase_rows",
+                            "sentence_sources_spoken"}
     _CHINESE_ONLY_LOGIC = {"names_zh_terms"}       # (NAMES-ZH-1; ignore_names reads both languages since then)
     _sj = dict(settings)
     for _k in _NON_ANALYSIS_SETTINGS:
@@ -6638,6 +6630,17 @@ def settings_signature(settings, language):
     # Chinese (a Japanese run's args carry no script), the Japanese-only switches only for Japanese.
     if isinstance(_logic.get("sentence_boundaries"), dict):
         _logic["sentence_boundaries"] = {language: _logic["sentence_boundaries"].get(language)}
+    # *Sentences from* (SOURCE-PREF) signs only the lines that select (`sentence_score.lines_of`: a Normal or unknown
+    # line changes no output), and *Spoken words count double* only while it is on beside one: at their defaults the
+    # run is the one it was before either existed
+    from app.sentence_score import lines_of
+    _lines = lines_of(_logic.get("sentence_sources"))
+    if _lines:
+        _logic["sentence_sources"] = _lines
+    else:
+        _logic.pop("sentence_sources", None)
+    if not _lines or _logic.get("sentence_sources_spoken") is not True:
+        _logic.pop("sentence_sources_spoken", None)
     if language == "zh":
         _sj.pop("exclude_single", None)
         for _k in _JAPANESE_ONLY_LOGIC:

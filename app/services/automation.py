@@ -78,7 +78,7 @@ LEVEL_KEYS = ("logic.selection", "logic.names_recurring", "logic.names_kanji", "
               "logic.ignore_names", "logic.phrase_rows")
 # What `choice` reads from the settings (WL-4): a write of one of these reads the chip's mode again (the list's file
 # moving is told by its writer, Settings' *Your word list* row)
-CHOICE_KEYS = ("strategy", "strategy_by_language", "target_coverage", "target_coverage_by_language")
+CHOICE_KEYS = ("strategy", "strategy_by_language", "sentence_target", "sentence_target_by_language")
 
 
 def start_timer(delay, call):
@@ -217,7 +217,7 @@ def choice(settings, language):
     from app import settings_manager, word_list
     mode = settings_manager.picks(settings, language)
     if mode == "coverage":
-        return mode, settings_manager.coverage_target(settings, language)
+        return mode, settings_manager.sentence_target(settings, language)     # % of sentences (COVERAGE-SENT)
     if mode != "list":
         return "freq", None
     try:

@@ -33,11 +33,19 @@ DEFAULT_SETTINGS = {
     # language not named reads `strategy` above, which stays every language's default and the only value an older
     # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
     "strategy_by_language": {},
+    # Retired (COVERAGE-SENT, 3.0.27): Coverage %'s old target, a share of the WORDS — never written by this build, kept
+    # for an older build (the only target it reads) and read once, by the move (`coverage_target`, analyzer's
+    # `coverage_move`)
     "target_coverage": 90,
-    # Coverage %'s target, one language's own (WHITELIST Q7: the choice is per language, so its number is too):
-    # {lang: 1-100}; a language not named reads `target_coverage` above (every language's until it has its own, and
-    # the only value an older build reads). Read through `coverage_target()`. Never in a signature (the args carry it).
     "target_coverage_by_language": {},
+    # Coverage %'s target since 3.0.27 (COVERAGE-SENT, Sonic 12-09): the share of SENTENCES with no new word, 1-100,
+    # one language's own ({lang: n}), else `sentence_target` (every language's until it has its own). Read through
+    # `sentence_target()`. Never in a signature (the args carry it).
+    "sentence_target": 80,
+    "sentence_target_by_language": {},
+    # State: each language's word target moved over ({lang: [words %, sentences %]}), written once by the move's run
+    # (analyzer's `save_coverage_move`): never moved again, and the window's one-time note
+    "coverage_moved": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
@@ -1007,8 +1015,33 @@ def picks(settings, language) -> str:
     return value if value in STRATEGIES else "freq"
 
 
+SENTENCE_TARGET = 80        # Coverage %'s default (Sonic 12-09: 80 % of sentences with no new word)
+
+
+def sentence_target(settings, language):
+    """Coverage %'s target for `language` (COVERAGE-SENT): the share of sentences with no new word, 1-100 — the
+    language's own number in `sentence_target_by_language`, else the top-level `sentence_target`, each a whole number
+    1-100 (a hand-edited 0, 101, "80", 92.5 or true is none), else 80. Takes a settings dict, a frozen copy, or None."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("sentence_target_by_language")
+    for value in (own.get(language) if hasattr(own, "get") else None, get("sentence_target")):
+        if value.__class__ is int and 0 < value <= 100:
+            return value
+    return SENTENCE_TARGET
+
+
+def coverage_move_open(settings, language) -> bool:
+    """Whether `language`'s word target may still be moved over (COVERAGE-SENT, once): no sentence target of its own is
+    saved and `coverage_moved` holds none for it. Takes a settings dict, a frozen copy, or None (True)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own, moved = get("sentence_target_by_language"), get("coverage_moved")
+    return not ((hasattr(own, "get") and own.get(language) is not None)
+                or (hasattr(moved, "get") and moved.get(language) is not None))
+
+
 def coverage_target(settings, language):
-    """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
+    """Retired (COVERAGE-SENT): Coverage %'s old WORD target, read by the move alone (`analyzer.coverage_move`).
+    Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
     (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
     the top-level `target_coverage` held to the same check, else 90 (unset, or hand-edited to 0, 101, "80" …). Takes a
     settings dict, a frozen copy, or None (90)."""

@@ -454,8 +454,8 @@ LEVEL_POP_READ_HOURS = "≈{words} words · {coverage}% · every {hours} h"
 LEVEL_POP_READ_MINUTES = "≈{words} words · {coverage}% · every {minutes} min"
 LEVEL_POP_READ_NO_TIME = "≈{words} words · {coverage}%"
 LEVEL_POP_AUTO_WAITING = "Automatic picks your level after your first Generate"
-LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}%"
-LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• Settings › Level."
+LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}% of sentences"    # COVERAGE-SENT
+LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• 💬 Sentences with no new word.\n• Settings › Level."
 # WL-4 (WHITELIST § 3.2, his 8; PROVISIONAL): the menu and the chip while your word list picks the words
 LEVEL_POP_LIST = "Your word list picks your words: {n:,} to learn"
 LEVEL_POP_LIST_NONE = "Your word list picks your words"
@@ -2460,6 +2460,8 @@ HELP_TRY_FIX_TIP = "Settings, where it is set up"
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
+# COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
+HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",
             "first_amber": "Amber: only you can decide; the circle takes you there.",
             "first_auto_generate": "After a move, new known words or files, your journey catches up."}

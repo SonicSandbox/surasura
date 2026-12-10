@@ -442,8 +442,8 @@ def _weave(ordered, weave_of, groups, lift, skip, width=None):
             waits = card.get("waits")
             if waits:                               # a held list card: its list place, once its word is picked
                 order, place = 0, place_of(waits[1], None)
-            elif tier == "multi":
-                order = TIERS["i+1"]
+            # (Kyou-A's other promotion, a `multi` card to i+1 once its words were picked, went with Kyou-D: a pick
+            # off the list carries `waits` or isn't one, and the turns take tier 0 only. TOOLS-SWEEP, JO-3)
         return (order, place, n)                    # n: the planned order breaks every tie
 
     heaps = [[] for _g in range(groups)]

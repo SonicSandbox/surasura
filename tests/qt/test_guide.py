@@ -432,11 +432,14 @@ def test_the_first_place_and_the_open_cost_the_same_at_5_17_and_40_releases(worl
     panel.blockSignals(True)                                # (an open asks no new look here: the same body each time)
     own_ms = _own_ms()
     margin = 1.0 * _speed(own_ms)
-    costs = {}
-    for n in (5, 17, 40):
-        look = _releases(n)
-        place = show = None
-        for _ in range(QUIET_BUILDS):
+    # The sizes take turns, one build each a round (TOOLS-SWEEP, FLAKES.md): measured one size after another, a slow
+    # spell on a shared runner (stolen time counts as the thread's own cycles) fell on all of one size's builds, and
+    # the 40's least read 2.63 ms against the 5's 1.58 with no change in the code. Taking turns, a spell lands on every
+    # size alike, and the least of each is the quiet build's.
+    looks = {n: _releases(n) for n in (5, 17, 40)}
+    least = {n: [None, None] for n in looks}
+    for _ in range(QUIET_BUILDS):
+        for n, look in looks.items():
             panel.look = None
             assert panel.set_look(look)
             assert wait_until(lambda: not panel.building())
@@ -447,9 +450,9 @@ def test_the_first_place_and_the_open_cost_the_same_at_5_17_and_40_releases(worl
             t2 = own_ms()
             panel.hide()
             QApplication.processEvents()
-            place = t1 - t0 if place is None else min(place, t1 - t0)
-            show = t2 - t1 if show is None else min(show, t2 - t1)
-        costs[n] = (round(place, 2), round(show, 2))
+            for k, took in enumerate((t1 - t0, t2 - t1)):
+                least[n][k] = took if least[n][k] is None else min(least[n][k], took)
+    costs = {n: (round(place, 2), round(show, 2)) for n, (place, show) in least.items()}
     panel.blockSignals(False)
     assert costs[40][0] - costs[5][0] < margin, costs          # place(): flat
     assert costs[40][1] - costs[5][1] < margin, costs          # the open's show(): flat

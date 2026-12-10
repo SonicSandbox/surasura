@@ -8,7 +8,8 @@ setup's page 3, alpha 8 — when the user ticks or unticks it: never on open, ne
 until it is given, then in ⋯ (unticked there, back on the window); a run's bar (how many of its videos are read, else
 turning); one row: the caption language, ⋯ (*Fill missing timestamps* — asks first with the count and the time —,
 *Update yt-dlp*, *Open the library folder*, *Open the log*, the risk tick) and *Download* (off until the risk is
-acknowledged); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
+acknowledged — or bilibili's own tick is, BILIBILI s3: each link asks only its own site's tick, so a YouTube or
+bilibili.tv link waits for YouTube's and is left out, said at the run's end); and the status line (the last thing the run said — a transcript written as ✓ its name —; the whole run
 in the log). With *Download covers* on (Settings; Sonic 2026-11-02, Mado-Y2), the video it downloads shows beside the
 bar — the link's video, then each transcript's as it is written —: its thumbnail through the covers' own fetcher
 (`covers_online.Fetcher.video_cover`: the same request a title's cover makes, or the cached file with none), fetched
@@ -29,13 +30,15 @@ that ends after its window closed says its last line in the bottom bar. **The cr
 none and the files wait in the library folder, which the status line says (IK-32).
 """
 import html
+import os
 import re
 import threading
 import time
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QProgressBar, QPushButton
+from PyQt6.QtGui import QActionGroup, QPixmap
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                             QProgressBar, QPushButton)
 
 from app import youtube_hold
 from app.qt import bridge, confirm, windows
@@ -151,6 +154,7 @@ class DownloaderWindow(windows.SecondaryWindow):
         self.risk_item = self._action(menu, S.RISK, S.RISK_TIP, lambda: self.risk.setChecked(self.risk_item.isChecked()))
         self.risk_item.setCheckable(True)
         self.risk_item.setChecked(acknowledged)
+        self._bilibili_menu(menu, shell.services.settings.get())
         self.download = self._button(S.DOWNLOAD, S.DOWNLOAD_TIP, self._download)
         self.download.setProperty("kind", "primary")
         actions.addWidget(caption)
@@ -184,6 +188,55 @@ class DownloaderWindow(windows.SecondaryWindow):
         act.triggered.connect(lambda _c=False: slot())
         return act
 
+    def _bilibili_menu(self, menu, settings):
+        """(BILIBILI) ⋯ › bilibili.com sign-in: how yt-dlp signs in (none, Firefox, a cookies.txt file:
+        `bilibili_cookies`) and bilibili's own tick (`bilibili_risk_acknowledged`), each saved at once."""
+        menu.addSeparator()
+        self.bilibili_menu = sub = menu.addMenu(S.BILIBILI_MENU)
+        sub.setToolTipsVisible(True)
+        sub.menuAction().setToolTip(S.BILIBILI_MENU_TIP)
+        group = QActionGroup(sub)
+        group.setExclusive(True)
+        self.bilibili_none = self._action(sub, S.BILIBILI_NONE, S.BILIBILI_NONE_TIP, lambda: self._sign_in(""))
+        self.bilibili_firefox = self._action(sub, S.BILIBILI_FIREFOX, S.BILIBILI_FIREFOX_TIP,
+                                             lambda: self._sign_in("firefox"))
+        self.bilibili_file = self._action(sub, S.BILIBILI_FILE, S.BILIBILI_FILE_TIP, self._pick_cookies)
+        for act in (self.bilibili_none, self.bilibili_firefox, self.bilibili_file):
+            act.setCheckable(True)
+            group.addAction(act)
+        sub.addSeparator()
+        self.bilibili_risk = self._action(sub, S.BILIBILI_RISK, S.BILIBILI_RISK_TIP, self._bilibili_toggled)
+        self.bilibili_risk.setCheckable(True)
+        self.bilibili_risk.setChecked(settings.get("bilibili_risk_acknowledged") is True)
+        self._show_sign_in(settings.get("bilibili_cookies"))
+
+    def _bilibili_toggled(self):
+        self.shell.services.settings.set({"bilibili_risk_acknowledged": self.bilibili_risk.isChecked()})
+        self._sync()                                        # (s3) bilibili's tick alone turns Download on
+
+    def _ticked(self):
+        """(BILIBILI s3) Is any site's tick given — YouTube's, or bilibili's own (Download asks each link its own)?"""
+        bilibili = getattr(self, "bilibili_risk", None)
+        return self.risk.isChecked() or bool(bilibili is not None and bilibili.isChecked())
+
+    def _show_sign_in(self, cookies):
+        value = str(cookies or "").strip()
+        shown = (self.bilibili_none if not value else
+                 self.bilibili_firefox if value.lower() == "firefox" else self.bilibili_file)
+        shown.setChecked(True)
+
+    def _sign_in(self, cookies):
+        self.shell.services.settings.set({"bilibili_cookies": cookies})
+        self._show_sign_in(cookies)
+
+    def _pick_cookies(self):
+        """A cookies.txt file chosen: its place kept (never its contents); none chosen leaves the sign-in as it was."""
+        path, _filter = QFileDialog.getOpenFileName(self, S.BILIBILI_FILE_TITLE, "", S.BILIBILI_FILE_FILTER)
+        if path:
+            self._sign_in(os.path.normpath(path))
+        else:
+            self._show_sign_in(self.shell.services.settings.get().get("bilibili_cookies"))
+
     def _show_more(self):
         """⋯: its menu under it (Fill missing timestamps, Update yt-dlp, the folder, the log, the risk tick)."""
         self.more_menu.popup(self.more.mapToGlobal(self.more.rect().bottomLeft()))
@@ -194,7 +247,7 @@ class DownloaderWindow(windows.SecondaryWindow):
     # --- state --------------------------------------------------------------------------------------------------- #
     def _sync(self):
         idle = self.running is None
-        for b, on in ((self.download, idle and self.risk.isChecked()), (self.backfill, idle),
+        for b, on in ((self.download, idle and self._ticked()), (self.backfill, idle),
                       (self.update_button, idle)):
             if b.isEnabled() != on:
                 b.setEnabled(on)
@@ -386,6 +439,10 @@ class DownloaderWindow(windows.SecondaryWindow):
             line = self._handed(result or [], on_complete)
         else:
             line = S.FINISHED
+        if kind == "download" and getattr(self, "_left_out", False):   # (BILIBILI s3) the links YouTube's tick kept
+            note = S.YOUTUBE_NOT_TICKED.format(risk=S.RISK)
+            rich = not self.gone and self.status.textFormat() == Qt.TextFormat.RichText
+            line = f"{html.escape(note) if rich else note} {line}"
         if self.gone:                                       # the window closed meanwhile: the bar says it
             windows.say_in_bar(self.shell, line)
             return
@@ -415,15 +472,25 @@ class DownloaderWindow(windows.SecondaryWindow):
         return line
 
     def _download(self):
-        if self.running is not None or not self.risk.isChecked():
+        if self.running is not None or not self._ticked():
             return
         urls = view.links(self.links.toPlainText())
         if not urls:
             self.say(S.NO_LINKS)
             return
+        self._left_out = False
+        if not self.risk.isChecked():                       # (BILIBILI s3) bilibili's tick only: its links alone go
+            kept = [u for u in urls if core.site_of(core.link_in(u)) == "bilibili.com"]
+            self._left_out = len(kept) < len(urls)
+            urls = kept
+            if not urls:
+                self.say(S.YOUTUBE_NOT_TICKED.format(risk=S.RISK))
+                return
         language, caption = self.language, self.caption.currentData()
+        bilibili = core.bilibili_access(self.shell.services.settings.get())     # (BILIBILI) its sign-in, its tick
         self._start("download", lambda log, stop: view.run_extract(urls, language, caption, False, True, log,
-                                                                   should_stop=stop), S.DOWNLOADING)
+                                                                   should_stop=stop, bilibili=bilibili),
+                    S.DOWNLOADING)
         self._show_video(next((v for v in map(core.video_id, urls) if v), None))      # the link's video, at once
 
     def _ask_backfill(self):
@@ -561,8 +628,10 @@ def fetch_links(shell, urls, language, said, ended):
 def _fetch_links(shell, label, urls, language, said, ended, first_only=False):
     """`urls` read in the language's default captions (`run_extract`), on a `youtube` job of its own (`_fetch`)."""
     caption = view.default_caption_language(language)
+    bilibili = core.bilibili_access(shell.services.settings.get())       # (BILIBILI) setup's bilibili.com links
     return _fetch(shell, label, lambda log, stop: view.run_extract(
-        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only), said, ended)
+        urls, language, caption, False, True, log, should_stop=stop, first_only=first_only, bilibili=bilibili),
+        said, ended)
 
 
 def _fetch(shell, label, work, said, ended, settle=None, automatic=False):

@@ -100,7 +100,8 @@ class PreviewWindow(windows.SecondaryWindow):
         language = self.language
         settings = self.shell.services.settings
         registry = self.shell.services.registry
-        app_mode = bool(settings.get().get("open_app_mode", False))
+        current = settings.get()
+        app_mode = bool(current.get("open_app_mode", False))
         self.running = True
         self._press = qpress.begin(self.go, "preview:run", win=self)     # painted before the run's thread starts
         self._sync()
@@ -108,8 +109,10 @@ class PreviewWindow(windows.SecondaryWindow):
             self.begin_write()                              # a language switch waits for the add (never cut)
 
         def run():
-            from modules.youtube_downloader import preview
-            runs = preview.Runs(registry, language, link, S.JOB_PREVIEW, before=lambda: settings.flush(10.0))
+            from modules.youtube_downloader import downloader, preview
+            bilibili = downloader.bilibili_access(current)      # (BILIBILI) its sign-in and tick, as they stand now
+            runs = preview.Runs(registry, language, link, S.JOB_PREVIEW, before=lambda: settings.flush(10.0),
+                                bilibili=bilibili)
             self._runs = runs
             if self.gone:                                   # closed while this run was being set up
                 runs.cancel()
@@ -119,7 +122,8 @@ class PreviewWindow(windows.SecondaryWindow):
             outcome, opened = None, False
             try:
                 outcome = preview.run_preview(link, language, add, self._wait_for_answer, self._steps.call,
-                                              should_stop=stopped, fetch=runs.fetch, score=runs.score)
+                                              should_stop=stopped, fetch=runs.fetch, score=runs.score,
+                                              bilibili=bilibili)
                 if outcome.html and not stopped():
                     preview.open_report(outcome.html, app_mode)
                     opened = True

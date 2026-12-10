@@ -518,6 +518,26 @@ def test_a_waiting_word_outlives_a_top_up_on_its_episode_and_is_made_once_you_wa
         assert [tuple(w) for w in json.loads(job["words"])] == [waits, other]
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_2x_store_upgraded_keeps_its_prestudied_columns_and_has_seen_before_once_it_has_titles(language):
+    # why: #948's GitHub red — *Seen it before*'s column is made with the pre-studied ones, but a 2.x store (schema 1)
+    # has no `works` table: the ALTER failed and took the pre-studied columns' make down with it. Now each is made
+    # where its table is; the store's titles, once made, carry the column
+    import sqlite3
+    from app import library_store as ls
+    from tests.test_library_store_support import library, schema1_store
+    _d, _u, doc = library(language, shows=2, episodes=3)
+    data_dir, user_files_dir, db = schema1_store(language, doc)
+    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
+    conn = sqlite3.connect(db)
+    try:
+        assert set(ls.PRESTUDIED_COLUMNS) <= {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+        works = {r[1] for r in conn.execute("PRAGMA table_info(works)")}
+        assert not works or "seen_before" in works
+    finally:
+        conn.close()
+
+
 def _watch_and_list(store, item, words_of):
     """You mark `item` watched -> (did the mark move what counts: `order_version`, so a Generate follows; the list
     that Generate gives: the words of the episodes that still count, as the library's `keep_watched` says)."""

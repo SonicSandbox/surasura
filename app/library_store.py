@@ -2568,7 +2568,8 @@ class Store:
             if sql.startswith("ALTER") and sql.split()[5] in names:
                 continue
             self.conn.execute(sql)
-        if not any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)")):
+        works = {r[1] for r in self.conn.execute("PRAGMA table_info(works)")}
+        if works and "seen_before" not in works:    # (a 2.x store has no `works` yet: its schema-2 step makes it)
             for sql in SEEN_SQL:                # SPOILER-SAFE: *Seen it before*'s column, the same way
                 self.conn.execute(sql)
         self._prestudied = False                # (read again when next asked: a write rolled back takes them back)
@@ -2580,7 +2581,9 @@ class Store:
         at every other open. A store not made yet, a newer one, a damaged or busy one (or this process inside a write
         already) is left as it is: a later open makes them. Never a version or data change."""
         try:
-            if (self._prestudied_column() and self._seen_column()) or self._wlock.depth:
+            if (self._prestudied_column() and (self._seen_column() or not self.conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'works'").fetchone())) or \
+                    self._wlock.depth:
                 return
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone():
                 return

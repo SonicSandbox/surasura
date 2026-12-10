@@ -89,6 +89,7 @@ class Pipe:
     (f"{VIDEO}?vd_source=ab&p=12", f"bilibili-{BV}_p12"),
     (f"{VIDEO}?spm_id_from=1&up=3", f"bilibili-{BV}"),   # (s3 review) `up=` is not the part
     (f"{VIDEO}#p=2", f"bilibili-{BV}"),                   # (s3 review) the fragment never reaches yt-dlp
+    (f"{VIDEO}?spm_id_from=1#top&p=2", f"bilibili-{BV}"),  # (s4 mutant M22) nor a part named after a `#`
     (f"https://www.bilibili.com/video/bv{BV[2:]}", f"bilibili-{BV}"),     # (s3 review) "BV" as yt-dlp writes it
     ("https://b23.tv/AbCd123", None),                    # a short link names no id until it is read
     ("https://www.bilibili.tv/en/video/2041863208", "bilibili-2041863208"),     # bilibili.tv's, as before

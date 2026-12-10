@@ -29,6 +29,7 @@ known to be timed to its video — a card cut from a subtitle a few seconds off 
   checked by whisper (minutes, not a second: `Speech.timeout`; the row says so, `listening`). CONFIDENT with one
   segment → mine at its offset; two → part-way, re-timed as a track's (`retime` listens to a raw too); a refusal → not
   timed in plain words (`SPEECH_REFUSED`); the speech not measured (another whisper.cpp) → the raw's reason as before.
+  An answer on the speech is kept per subtitle, video and model (`_listen_once`): an episode is listened to once.
   A video with a track is asked exactly as before (one quick run, no `--vad`); Chinese, an audio file, hato's own
   record and *Trust my subtitles' timing* (which mines a raw at once) never listen with `--vad` (a video found timed
   may still be spot-checked: next bullet).
@@ -289,7 +290,7 @@ def fit(pairing, video, subtitle, tsubasa=None, run=None, timeout=TIMEOUT_S, tru
     if raw and trust:               # nothing inside the video to time against, and you trust your subtitles
         return TIMED, "you", None, 0.0
     if raw and speech is not None and _media(video) == "video":
-        heard = _listen(command, speech, run, listening)
+        heard = _listen_once(command, speech, run, listening, video, subtitle)
         if isinstance(heard, tuple):            # no answer this time: asked again
             return heard
         if heard is not None and heard.get("reference_kind") == SPEECH_MASK:
@@ -469,6 +470,22 @@ def _listen(command, speech, run, listening):
     except (OSError, subprocess.SubprocessError) as e:
         return RETRY, "tsubasa", (f"Listening to its audio didn't start this time ({type(e).__name__}); Connect tries "
                                   "again at its next look."), 0.0
+
+
+def _listen_once(command, speech, run, listening, video, subtitle):
+    """`_listen`, once an episode (RR-FIX: a Swap's job listened for 8.5 minutes, then the episode's own mining again):
+    an answer on its speech (`SPEECH_MASK`) is kept per the subtitle's bytes, the video's size and time and the whisper
+    model (`lineup.listen_key`, in `spot.json`) and read by every later job of it. No answer, or speech that couldn't
+    be measured, is never kept: asked again, as before."""
+    from app.connect import lineup
+    key = lineup.listen_key(video, subtitle, (speech.env or {}).get("TSUBASA_ASR_MODEL"))
+    kept = lineup.listen_kept(key) if key else None
+    if kept is not None:
+        return kept
+    heard = _listen(command, speech, run, listening)
+    if key and isinstance(heard, dict) and heard.get("reference_kind") == SPEECH_MASK:
+        lineup.keep_listen(key, heard)
+    return heard
 
 
 def _ask(command, timeout, run=None, env=None):

@@ -809,6 +809,29 @@ def release_kept(key):
     return kept.get("verdict")
 
 
+def listen_key(video, subtitle, model):
+    """RR-FIX: a raw video's listen (tsubasa's `--vad`, `fit_check._listen`) -> its key in `spot.json`: `spot_key`'s
+    (the subtitle's bytes, the video's size and time) and the whisper model's name — any of them changed, it is heard
+    again. None when a file can't be read."""
+    key = spot_key(video, subtitle)
+    return f"listen-{key}-{os.path.basename(str(model or ''))}" if key else None
+
+
+def listen_kept(key):
+    """The kept answer of a listen (`keep_listen`) -> tsubasa's answer (a dict), or None."""
+    answer = _spot_entry(key).get("answer")
+    return answer if isinstance(answer, dict) else None
+
+
+def keep_listen(key, answer):
+    """Keep tsubasa's answer on a raw video's speech: minutes of listening, never asked twice for one episode."""
+    try:
+        _keep_spot(key, answer.get("outcome"), (), {"answer": answer})
+    except (OSError, ValueError, TypeError) as e:     # unwritable: listened to again next time
+        import logging
+        logging.getLogger("surasura-cli").info("Connect couldn't keep what it heard in a video (%s)", e)
+
+
 def spot_check(miner, language, profile, audio, subtitle, timeout=SPOT_TIMEOUT, offset=0.0):
     """(`_spot_check`, its run folder removed after: the clips and transcripts are Anki Miner's for the caller to
     delete — review B-22.)"""

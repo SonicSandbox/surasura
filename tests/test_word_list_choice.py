@@ -105,7 +105,8 @@ def test_an_older_builds_run_reads_the_top_level_key_and_runs_the_level(ja_list)
 def test_the_rows_a_choice_silences_are_these_and_no_others():
     """§ 3.3's table: Level and Automatic's floor go quiet for both; the floor and every-word only for the list."""
     assert catalog.QUIET == {"level": ("coverage", "list"), "auto_max_words": ("coverage", "list"),
-                             "min_count": ("list",), "connect_every_word": ("list",)}
+                             "min_count": ("list",), "connect_every_word": ("list",),
+                             "connect_sentence_dial": ("spoilers",)}         # SPOILER-SAFE: *Spoilers: None* (Q7)
     quiet = lambda mode: {r.id for r in catalog.ROWS if catalog.quiet(r, {"strategy": mode}, "ja")}  # noqa: E731
     assert quiet("freq") == set()
     assert quiet("coverage") == {"level", "auto_max_words"}

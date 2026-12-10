@@ -21,6 +21,7 @@ The subtitle text mirrors yt-dlp's json2srt output for bilibili.tv (BiliIntlBase
 """
 import json
 import os
+import shutil
 import tempfile
 import types
 import unittest
@@ -154,6 +155,7 @@ def test_bilibili_tv_asks_for_srt_and_never_converts():
 class TestBilibiliBucket(unittest.TestCase):
     def setUp(self):
         self.out = tempfile.mkdtemp(prefix="bili_")
+        self.addCleanup(shutil.rmtree, self.out, True)     # (BILIBILI s4: 508 of these were left in the temp folder)
 
     def _run(self, urls, infos, stderr="", keep_ts=False):
         fake, summary, log = FakeYtdlp(infos, stderr), _summary(), []

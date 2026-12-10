@@ -106,6 +106,18 @@ def _listed_words(language, ids):
         return None
 
 
+def _left_words(language, ids):
+    """RR-FIX (C): {item_id: [{"word", "why"}]} — the words of each one's newest pick Connect made no card for, and why
+    (`ledger.left_of`, read-only, what *Words it won't mine again…*'s *Not made from this episode* reads), or None when
+    the ledger can't be read now (the last words stand)."""
+    try:
+        from app.connect import ledger
+        return ledger.left_of(language, ids)
+    except Exception as e:
+        print(f"Card chip: the words with no card couldn't be read ({e!r})")
+        return None
+
+
 def _made_words(language, ids):
     """{item_id: {word}} Connect made a card for that still has a note in Anki, for `ids` — through one store open;
     None when the store can't be read just now (busy, read-only, not built: the last words stand)."""
@@ -137,7 +149,7 @@ class Chips:
 
     def __init__(self, language, on_change=None, worker=None, open_tokens=None, data_dir=None, read_made=None,
                  read_backlog=None, backlog_stamp=None, cache_file=None, clock=None, read_listed=None, tokenize=None,
-                 read_known=None):
+                 read_known=None, read_left=None):
         from app.services.automation import Worker
         self.language = language
         self.on_change = on_change
@@ -146,6 +158,7 @@ class Chips:
         self._data_dir = data_dir
         self._read_made = read_made or _made_words
         self._read_listed = read_listed or _listed_words
+        self._read_left = read_left or _left_words         # RR-FIX (C)
         self._read_backlog = read_backlog or _backlog_words
         self._backlog_stamp = backlog_stamp or _backlog_stamp
         self._cache_file = cache_file
@@ -181,6 +194,7 @@ class Chips:
         self._known = frozenset()          # the ints of the words Surasura counts known (the token store's)
         self._known_sig = None             # the store's `known_sig` they were read at
         self._level = {}                   # item_id -> (at your level, below it) of the cards it made (lean A)
+        self._no_card = {}                 # RR-FIX (C): item_id -> ((word, why), …) its newest pick made no card for
         self._tokens = None
         self._dirty_at = None              # when the answers on disk fell behind
         self._handed = {}
@@ -320,7 +334,7 @@ class Chips:
         """(The worker.) What was counted let go — the next round reads every asked file again and counts it whole;
         the studied words Anki last said are kept (handed in again), the answers handed on stay until then."""
         self._looked, self._files, self._inv, self._made = {}, {}, {}, {}
-        self._rows, self._rows_of, self._ref, self._out, self._level = {}, {}, {}, {}, {}
+        self._rows, self._rows_of, self._ref, self._out, self._level, self._no_card = {}, {}, {}, {}, {}, {}
         self._studied, self._backlog, self._backlog_at = set(), set(), None
         self._backlog_said = frozenset()
         self._known, self._known_sig = frozenset(), None
@@ -434,6 +448,18 @@ class Chips:
         listed = self._read_listed(self.language, made_owed) if made_owed and made is not None else None
         if made_owed and made is not None and listed is None:
             self._failed = True                        # (review L-S1) the ledger busy: its split read again later
+        # RR-FIX (C): the words its pick made no card for, read with its made words (None: the last ones stand) — never
+        # one whose card comes from another line (Best) or that Anki Miner found a card for: those have one
+        left = self._read_left(self.language, made_owed) if made_owed and listed is not None else None
+        if left is not None:
+            from app.connect import ledger
+            for item_id in made_owed:
+                words = tuple((w["word"], w["why"]) for w in left.get(item_id) or ()
+                              if w["why"] not in (ledger.LEFT_ELSEWHERE, ledger.LEFT_WHY["duplicate"]))
+                if words:
+                    self._no_card[item_id] = words
+                else:
+                    self._no_card.pop(item_id, None)
         for item_id in reread:
             window_idle.pause()                        # (Up next 3: a young window stretch waited out, file by file)
             # (CARD-LEFT) the store not normalized the known words yet (built again by an update: the indexer writes the
@@ -628,6 +654,7 @@ class Chips:
         self._looked.pop(item_id, None)
         self._out.pop(item_id, None)
         self._level.pop(item_id, None)
+        self._no_card.pop(item_id, None)
         self._unindex(item_id, self._files.pop(item_id, None))
         for w in self._made.pop(item_id, frozenset()):
             ref(w, -1)
@@ -710,6 +737,17 @@ class Chips:
             parts = [level.get(i) for i in key]
             if all(p is not None for p in parts):
                 out[("level", key)] = (sum(p[0] for p in parts), sum(p[1] for p in parts))
+        # RR-FIX (C): the words with no card — none a card holds now (made since from another episode, studied, synced)
+        ids, ref = self._ids, self._ref
+        left = {}
+        for i, words in self._no_card.items():
+            words = tuple((w, why) for w, why in words if not ref.get(ids.get(w), 0))
+            if words:
+                left[i] = out[("left", i)] = words
+        for key in self._rows:
+            words = tuple({w: (w, why) for i in key for w, why in left.get(i, ())}.values())
+            if words:
+                out[("left", key)] = words
         return out
 
     def _hand(self):
@@ -765,7 +803,7 @@ class Chips:
                             if (w, s) in self._reads],
                   "items": {str(k): list(n) for k, n in handed.items() if not isinstance(k, tuple)},
                   "rows": {",".join(map(str, k)): list(n) for k, n in handed.items()
-                           if isinstance(k, tuple) and k[:1] != ("level",)},
+                           if isinstance(k, tuple) and k[:1] not in (("level",), ("left",))},     # (C: never kept)
                   "levels": {(str(k[1]) if not isinstance(k[1], tuple) else ",".join(map(str, k[1]))): list(n)
                              for k, n in handed.items() if isinstance(k, tuple) and k[:1] == ("level",)}}
         tmp = f"{path}.tmp"

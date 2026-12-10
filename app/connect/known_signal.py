@@ -206,9 +206,11 @@ def _chunked(ask, url, ids):
     return out
 
 
-def _words_of(url, card_ids, fields, language):
+def _words_of(url, card_ids, fields, language, said=None):
     """[(word, card id, note id)] for the cards: their notes' words, read as the known-words sync reads them — note by
-    note, so a word on two notes keeps both its cards (review B #12); asked 150 at a time (adversary B #18)."""
+    note, so a word on two notes keeps both its cards (review B #12); asked 150 at a time (adversary B #18). `said` (a
+    dict): filled {note id: [word, raw sentence]} for each kana card the sync would keep a sentence of
+    (`anki_sync.kana_said`, KANA-KNOWN), from the same notesInfo read."""
     from app import anki_connect, anki_sync
     if not card_ids:
         return []
@@ -223,6 +225,10 @@ def _words_of(url, card_ids, fields, language):
         for term, note_id in anki_sync._terms_from_notes([note], fields, language, result):
             for card_id in by_note.get(note_id, ()):
                 out.append((term, card_id, note_id))
+        if said is not None and language == "ja" and note.get("noteId") is not None:
+            pair = anki_sync.kana_said(note, fields, language)
+            if pair:
+                said[note["noteId"]] = pair
     return out
 
 
@@ -250,7 +256,8 @@ def read(language, url, decks, fields, settings, known=None):
         scope = {"query": q, "profile": anki_connect.invoke("getActiveProfile", url)}
         seen = set(state.get("seen") or ())
         new = [c for c in ids if c not in seen]
-        found = _words_of(url, new, fields, language)
+        said = {}
+        found = _words_of(url, new, fields, language, said)
         now = _now()
         out = {"marked": [], "offered": 0, "skipped": None, "news": False}
         if not state.get("read") or state.get("terms") != terms or state.get("scope") != scope:
@@ -261,8 +268,9 @@ def read(language, url, decks, fields, settings, known=None):
                 kept = [c for c in old.get("cards") or () if old.get("state") == "pending"]
                 have = {c["card"] for c in kept} | set(state.get("declined") or ())   # declined: never again
                 state["offer"] = {"state": "pending", "query": q,
-                                  "cards": kept + [{"word": w, "card": c, "note": n} for w, c, n in found
-                                                   if c not in have]}
+                                  "cards": kept + [dict({"word": w, "card": c, "note": n},
+                                                        **({"said": said[n]} if n in said else {}))
+                                                   for w, c, n in found if c not in have]}
             elif (state.get("offer") or {}).get("state") == "pending":
                 # nothing new, an offer still asked: its cards are checked again under the signal now when you
                 # answer (`accept_offer`), never the one it was made under (Kantan-B3: the old default's plain
@@ -270,7 +278,7 @@ def read(language, url, decks, fields, settings, known=None):
                 state["offer"] = dict(state["offer"], query=q)
             out["offered"] = len(found)
         elif found:
-            out["marked"] = _mark(language, found, state, now, "signal", terms, known=known)
+            out["marked"] = _mark(language, found, state, now, "signal", terms, known=known, said=said)
         seen_now = sorted(set(ids)) if ids or not seen else sorted(seen)    # an empty answer never empties `seen`
                                                                             # (adversary B #1c: a bad reply reads as [])
         if (found or not state.get("read") or state.get("terms") != terms or state.get("seen") != seen_now
@@ -297,11 +305,13 @@ def news(state):
     return bool(_unshown_count(state)) or _offer_pending(state)
 
 
-def _mark(language, found, state, now, why, terms=None, known=None):
+def _mark(language, found, state, now, why, terms=None, known=None, said=None):
     """Append the words not yet known to KnownWord.json (append-only, the sync's lock) and record each -> words. A
     word already there by this signal's own entry (a record save that failed after it) is recorded as added, so undo
     still takes it out (review B #18). Only appends: the sync's recorded view of the file follows the write
-    (`anki_sync.follow_known_write`), so the next sync stays a delta (DSA-SYNC)."""
+    (`anki_sync.follow_known_write`), so the next sync stays a delta (DSA-SYNC). `said` ({note id: [word, raw
+    sentence]}, `_words_of`'s): each marked kana card's sentence kept as the sync keeps a studied one's
+    (`anki_sync.keep_signal_sentences`, KANA-KNOWN: the known words read its word there), known before or not."""
     from app import anki_sync
     with _held(language, "Count as known in Anki"):
         file = known if known is not None else anki_sync.KnownFile(language)
@@ -324,6 +334,8 @@ def _mark(language, found, state, now, why, terms=None, known=None):
                                                    "terms": list(terms) if terms is not None else None})
             if fresh:
                 added.append(word)
+        kana = {n: said[n] for _w, _c, n in found if said and n in said}
+        before_sig = anki_sync.known_signature(file.path) if entries or kana else None
         if entries:
             if data is None:
                 data = anki_sync._fresh_file(entries)
@@ -332,8 +344,13 @@ def _mark(language, found, state, now, why, terms=None, known=None):
             else:
                 data = dict(data)
                 data["words"] = list(words) + entries
-            before_sig = anki_sync.known_signature(file.path)
             file.write(data)
+        kept = False
+        try:
+            kept = anki_sync.keep_signal_sentences(language, kana)
+        except OSError as e:        # the words are known all the same: only how a kana card reads waits
+            print(f"Count as known in Anki: a kana card's sentence wasn't kept ({e})")
+        if entries or kept:
             anki_sync.follow_known_write(language, before_sig)
         return added
 
@@ -353,7 +370,8 @@ def accept_offer(language, url=None, on_wait=None):
             still = set(anki_connect.find_cards(url, offer["query"]))
             cards = [c for c in cards if c["card"] in still]
         found = [(c["word"], c["card"], c["note"]) for c in cards]
-        added = _mark(language, found, state, _now(), "offer", state.get("terms")) if found else []
+        said = {c["note"]: c["said"] for c in cards if isinstance(c.get("said"), list) and len(c["said"]) == 2}
+        added = _mark(language, found, state, _now(), "offer", state.get("terms"), said=said) if found else []
         offer["state"] = "accepted"
         state["offer"] = offer
         _save(language, state)

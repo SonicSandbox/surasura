@@ -68,7 +68,7 @@ def test_a_word_joining_a_pre_studied_episode_is_dotted_stepped_onto_closed_and_
         e.evaluate("window.__J.go(0, -1), true")          # ep01's end card: its words in the rail, none stepped onto
         e.open_wait("document.querySelectorAll('#rail .rw').length === 2")
         assert json.loads(_dots(e)) == [w[1]], "a dot before the word that joined, none before the one gone through"
-        assert e.evaluate("!!document.querySelector('.rs-head [data-stone=\"0\"] .pnd')"), "the stone's sign"
+        assert e.evaluate("!!document.querySelector('.rs-head [data-stone=\"0\"] .pnc')"), "the stone's sign"
         assert "1 new word since you pre-studied it" in e.evaluate("window.__J.tipText(document.querySelector('.rs-head [data-stone=\"0\"]'))")
         e.evaluate("window.__J.go(0, 0), true")           # w0: no dot, nothing sent
         e.evaluate("window.__J.go(0, 1), true")           # w1, shown: the step
@@ -79,7 +79,7 @@ def test_a_word_joining_a_pre_studied_episode_is_dotted_stepped_onto_closed_and_
         assert e.open(url)                                # closed and opened again, still by hand
         e.evaluate("window.__J.go(0, -1), true")
         e.open_wait("document.querySelectorAll('#rail .rw').length === 2")
-        assert json.loads(_dots(e)) == [] and not e.evaluate("!!document.querySelector('.rs-head [data-stone=\"0\"] .pnd')"), \
+        assert json.loads(_dots(e)) == [] and not e.evaluate("!!document.querySelector('.rs-head [data-stone=\"0\"] .pnc')"), \
             "reopened: the step is kept (the view's steps, the waiting queue): no dot, no sign"
         e.evaluate(FAKE)
         e.evaluate("window.__J.hello().then(() => true)")   # opened from Surasura: the queue goes through the door

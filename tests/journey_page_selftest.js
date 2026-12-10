@@ -390,7 +390,7 @@
         ok("a dot before each new word in the left pane, the order unchanged", JSON.stringify(dotted()) === JSON.stringify(want) && want.length === J.newCount(P) && want.length >= 2, `${dotted()} vs ${want}`);
         ok("…each one of the render's pn (offsets in the episode's words)", want.every((id) => H.pn[String(P)].includes(id - H.eps[P][8])));
         const head = () => $(`.rs-head [data-stone="${P}"]`);
-        ok("the stone carries the sign while any is left: a dot at its shoulder, the tip says how many", head() && head().querySelector(".pnd") && new RegExp(`● ${want.length} new words since you pre-studied it`).test(J.tipText(head())), head() && J.tipText(head()));
+        ok("the stone carries the sign while any is left: its lit core, the tip says how many", head() && head().querySelector(".pnc") && new RegExp(`● ${want.length} new words since you pre-studied it`).test(J.tipText(head())), head() && J.tipText(head()));
         const n0 = seenCalls().length, plain = ids.findIndex((id) => !J.isNew(P, id));
         if (plain >= 0) { J.go(P, plain); await settle(6); ok("a step onto a word with no dot sends nothing", seenCalls().length === n0 && !J.QUEUE().some((q) => q.route === "episode/seen")); }
         const k1 = ids.indexOf(want[0]), w1 = J.wordNow(want[0]);
@@ -410,7 +410,7 @@
         ok("the steps are kept with the view, for this render only (its stamp)", view && Array.isArray(view.seen) && view.seen[0] === String(H.stamp) && view.seen[1].includes(page.ep(P).id + "\u0001" + key1[0] + "\u0001" + key1[1]), JSON.stringify(view && view.seen).slice(0, 120));
         for (const id of want.slice(1)) { J.go(P, ids.indexOf(id)); await settle(4); }
         await settle(6);
-        ok("every dot stepped onto: the stone's sign goes, its tip line too", !dotted().length && !J.newCount(P) && head() && !head().querySelector(".pnd") && !/new word/.test(J.tipText(head())), head() && J.tipText(head()));
+        ok("every dot stepped onto: the stone's sign goes, its tip line too", !dotted().length && !J.newCount(P) && head() && !head().querySelector(".pnc") && !/new word/.test(J.tipText(head())), head() && J.tipText(head()));
         if (MODE === "on") ok("≤ 1 call a step, none left waiting", seenCalls().length - n0 <= want.length && !J.QUEUE().some((q) => q.route === "episode/seen"), seenCalls().length - n0);
       }
       if (MODE === "on") {

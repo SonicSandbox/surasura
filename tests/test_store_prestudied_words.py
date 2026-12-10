@@ -298,3 +298,23 @@ def test_a_years_rows_read_well_inside_the_draws_budget():
     assert sum(len(s) for s, _w in got.values()) == 150_000
     assert took <= 1.0, took
     store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_feeds_count_is_the_waiting_words_of_each_marked_episode_alone(language):
+    """The window's lit core reads `prestudy_counts` with its feed: how many words wait in each marked episode — never
+    a word gone through or owed (stepped onto), never an episode un-marked since, and nothing at all on a store whose
+    episodes have no rows."""
+    store, (a, b) = _marked(language, 2)
+    keys = _keys(language)
+    assert store.prestudy_counts() == {}
+    store.record_prestudy(seed={a: keys[:2], b: keys[:2]})
+    store.record_prestudy(add={a: keys[2:5], b: keys[5:6]})
+    assert store.prestudy_counts() == {a: 3, b: 1}
+    store.add_seen(a, [keys[2]])                                    # stepped onto: owed, no longer waiting
+    assert store.prestudy_counts() == {a: 2, b: 1}
+    store.add_seen(b, [keys[5]])
+    assert store.prestudy_counts() == {a: 2}, "every word of b stepped onto: no count, no core"
+    store.set_prestudied([a], False, "press")
+    assert store.prestudy_counts() == {}, "un-marked: its rows stay, its count doesn't show"
+    store.close()

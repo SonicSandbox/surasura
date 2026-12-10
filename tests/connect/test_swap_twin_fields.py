@@ -91,6 +91,13 @@ def test_a_field_only_connects_mapping_names_is_kept():
     ("ふりそそぐ：上から たくさん おちてくること。", "ふりそそぐ：上から たくさん おちてくること。"),     # a ヒント: kept
     ("Frieren - 03 @ 00:04:11", RENDERED["MiscInfo"]),          # Anki Miner's source line: the new line's
     ("Frieren - 03 @ 00:04:11.250", RENDERED["MiscInfo"]),
+    # (review B4) a release group's or a video id's brackets are Anki Miner's own line too (a file's or YouTube's name)
+    ("[SubsPlease] Sousou no Frieren - 03 (1080p) @ 00:04:11", RENDERED["MiscInfo"]),
+    ("ゆっくり日本語 (playlist) — 第3話 天気の話 [dQw4w9WgXcQ] @ 0:01:02", RENDERED["MiscInfo"]),
+    # (review B5) a ヒント of several lines whose last ends like a time is still a ヒント; a sound tag is no source line
+    ("ふりそそぐ：上から たくさん おちてくること。\nFrieren - 03 @ 00:04:11",
+     "ふりそそぐ：上から たくさん おちてくること。\nFrieren - 03 @ 00:04:11"),
+    ("<b>ふりそそぐ</b> @ 00:04:11", "<b>ふりそそぐ</b> @ 00:04:11"),
     ("", RENDERED["MiscInfo"]),                                  # nothing there: the new line's
     ("   ", RENDERED["MiscInfo"]),
 ])
@@ -108,3 +115,11 @@ def test_the_guard_reads_the_old_cards_value_never_the_mappings_name():
     rendered = dict(RENDERED, Source="Dr.Stone New World - 04 @ 00:12:40")
     got = swap.twin_fields(info, rendered, mapping)
     assert got["Source"] == "上から たくさん おちてくること。"
+
+
+def test_an_in_place_swap_rewrites_a_bracketed_source_line_too():
+    # why (review B4): the same rule reads a card's source line in place (decision 4) — a release group's brackets
+    # ([SubsPlease] …) or a YouTube id's ([dQw4w9WgXcQ]) kept the old episode's line on a card swapped to a new one
+    info = _info(SONIC)
+    info["fields"]["MiscInfo"]["value"] = "[SubsPlease] Sousou no Frieren - 03 (1080p) @ 00:04:11"
+    assert swap.new_fields(info, RENDERED, MAPPING)["MiscInfo"] == RENDERED["MiscInfo"]

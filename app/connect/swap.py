@@ -116,7 +116,8 @@ TRANSLATIONS = ("sentence_translation",)
 HINT = "Hint"                   # Lapis: the 翻訳 toggle (`card_translations.HINT`)
 FURIGANA = "SentenceFurigana"   # the layout's sentence furigana (AJT's colours): emptied, Backfill's ふりがな refills it
 # Anki Miner's source line (`<title> - 02 @ 00:17:27`): the source field is rewritten only while it holds one (decision 4)
-MINER_SOURCE = re.compile(r"^[^<>\[\]]* @ \d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\s*$")
+# — one line, no markup; a title's brackets are its own (a release group's `[SubsPlease]`, a YouTube id: RR-FIX review B4)
+MINER_SOURCE = re.compile(r"^[^<>\r\n]* @ \d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?[ \t]*$")
 
 _SQL = """CREATE TABLE IF NOT EXISTS swaps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

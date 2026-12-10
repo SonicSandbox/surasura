@@ -18,7 +18,8 @@ its iris top edge, rising on its spring; ✕, Esc, Back and a click outside clos
 Nothing here counts, reads or writes the store: the figures come from the provider, every move goes through the window's
 writer.
 """
-from PyQt6.QtCore import QRect, QRectF, Qt
+from PyQt6 import sip
+from PyQt6.QtCore import QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QPainter, QPainterPath
 from PyQt6.QtWidgets import QScrollArea, QToolButton, QWidget
 
@@ -27,6 +28,9 @@ from app.qt import frame, motion, rows, shadow, strings, style
 from app.qt.goal_sheet import SHEET, _Away
 
 VIEW_KEY = "best_next_view"
+# Rows made in one turn of the event loop: *Show all* made 1,667 at once in 516 ms on lib20k (WL-5 s3 timings); in
+# turns of 150 the first rows are there at once and the rest follow while the learner looks (~45 ms a turn)
+ROWS_AT_ONCE = 150
 ROW = {"h": 44, "rank": 30, "bar": 96, "rate": 60, "up": 28, "gap": 8, "sub": 22, "more": 30}
 
 
@@ -176,6 +180,7 @@ class BestSheet(motion.Overlay):
         self.view = view_of(self._settings())
         self.all_shown = False
         self.rows_ = []                                   # PickRow widgets, kept and reused
+        self._rows_owed = False                           # a turn of the event loop will make more rows
         self._spring = None
         self.offset = 0.0
         self.opens = self.builds = 0
@@ -258,15 +263,19 @@ class BestSheet(motion.Overlay):
             b.blockSignals(False)
 
     def _sync(self):
-        """The rows to the ranks: the first 20 (all after *Show all*), each kept widget given its pick."""
+        """The rows to the ranks: the first 20 (all after *Show all*), each kept widget given its pick; at most
+        ROWS_AT_ONCE new widgets a turn of the event loop, the rest made in the turns after it."""
         picks = self.picks()
         shown = picks if self.all_shown else picks[:20]
         top = max((p.rate for p in picks if not p.short), default=0.0) or max((p.rate for p in picks), default=0.0)
-        while len(self.rows_) < len(shown):
-            r = PickRow(self, self.body)
-            self.rows_.append(r)
+        for _ in range(min(ROWS_AT_ONCE, len(shown) - len(self.rows_))):
+            self.rows_.append(PickRow(self, self.body))
+        ready = min(len(shown), len(self.rows_))
+        if ready < len(shown) and not self._rows_owed:
+            self._rows_owed = True
+            QTimer.singleShot(0, lambda: None if sip.isdeleted(self) else self._more_rows())
         for i, r in enumerate(self.rows_):
-            if i < len(shown):
+            if i < ready:
                 share = min(1.0, shown[i].rate / top) if top > 0 else 0.0
                 r.set_pick(shown[i], i + 1, share)
                 r.show()
@@ -276,9 +285,14 @@ class BestSheet(motion.Overlay):
         self.more.setText(strings.BEST_SHOW_ALL.format(n=len(picks)))
         self.more.setAccessibleName(self.more.text())
         self.more.setVisible(rest > 0)
-        self._lay_out(len(shown))
+        self._lay_out(ready)
         self.builds += 1
         self.update()
+
+    def _more_rows(self):
+        self._rows_owed = False
+        if self.isVisible():                              # (closed meanwhile: the next open syncs)
+            self._sync()
 
     def show_all(self):
         self.all_shown = True

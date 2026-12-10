@@ -349,6 +349,23 @@ def test_the_switch_shows_which_side_is_chosen_and_the_rows_sit_on_the_sheets_fa
     assert sheet.views["whole"].isChecked() and not sheet.views["next"].isChecked()
 
 
+def test_show_all_makes_its_rows_a_turn_at_a_time_so_the_press_answers_at_once(world):
+    # lib20k's 1,667 titles made in one go held the window 516 ms (WL-5 s3 timings): at most ROWS_AT_ONCE new rows
+    # a turn of the event loop, the first at once and the rest after, every one in its rank
+    _seed, win, _writer, _services = world()
+    sheet = open_sheet(win)
+    n = 2 * best_next.ROWS_AT_ONCE + 30
+    titles = [D.Title(f"w{i}", f"ぼっち・ざ・ろっく！ 第{i}話", "goal", [f"w{i}/0"], None, None) for i in range(n)]
+    counted = [[(t.item_ids[0], 10 + i % 7)] for i, t in enumerate(titles)]
+    sheet.set_ranked(D.ranked(titles, counted, {t.item_ids[0]: 1.0 for t in titles}))
+    made = len(sheet.rows_)
+    sheet.show_all()
+    assert 0 < len(sheet.rows_) - made <= best_next.ROWS_AT_ONCE
+    assert wait_until(lambda: sum(1 for r in sheet.rows_ if not r.isHidden()) == n, 5)
+    assert [r.rank for r in sheet.rows_[:n]] == list(range(1, n + 1))
+    assert [r.pick for r in sheet.rows_[:n]] == list(sheet.picks())
+
+
 def test_every_control_on_the_sheet_is_wired_tipped_and_named(world):
     _seed, win, _writer, _services = world()
     # before its first open too: the window-wide wiring checks (Goal's sheet, search, arrivals) walk the closed sheet

@@ -1300,6 +1300,26 @@ class Store:
         return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
                 "missing": int(row[3] or 0)}
 
+    def lengths_by_path(self, paths):
+        """WL-5: each of `paths`' length (HOURS-REAL's facts, per file: `word_selection.file_hours` turns one into hours)
+        -> {path as given: (seconds, spoken, chars)} — `seconds` None for a file with no times, `spoken` 1 a spoken
+        file, 0 a read one; a path the store doesn't hold, or holds with no length for its stamp (a store from before,
+        until its back-fill) or one it couldn't read, is left out (the caller counts it as a file with no times). One
+        statement for every path: the files joined to their rows by the primary key."""
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), p)
+        if not asked:
+            return {}
+        out = {}
+        for path, seconds, spoken, chars in self.conn.execute(
+                "SELECT f.path, l.seconds, l.spoken, l.chars FROM files f "
+                "JOIN lengths l ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size "
+                "WHERE f.path IN (SELECT value FROM json_each(?)) AND l.spoken != ?",
+                (json.dumps(list(asked)), _UNREAD)):
+            out[asked[path]] = (seconds, spoken, chars or 0)
+        return out
+
     def lengths_missing(self):
         """Does any row (counted, kept or set aside) lack a length for its stamp — the indexer's back-fill has work."""
         return self.conn.execute(_MISSING_LENGTHS + " LIMIT 1").fetchone() is not None

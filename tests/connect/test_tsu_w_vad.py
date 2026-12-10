@@ -338,7 +338,7 @@ def test_a_listening_line_that_cant_be_saved_never_stops_the_check(tmp_path, mon
             real = ledger.set_state
 
             def locked(job_id, state, **kw):
-                if kw.get("progress") == {"step": fit_check.LISTENING}:
+                if (kw.get("progress") or {}).get("step") == fit_check.LISTENING:
                     import sqlite3
                     raise sqlite3.OperationalError("database is locked")
                 return real(job_id, state, **kw)

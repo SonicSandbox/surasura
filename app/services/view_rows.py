@@ -1451,6 +1451,13 @@ def _connected(st, item, word, online=None):
             return Status("mining", STRINGS["stopping"],
                           STRINGS["tip_stopping_cards" if item.writing_cards else "tip_stopping"], "accent")
         stop = item.job if item.stoppable else None
+        if getattr(item, "listening", None):
+            # RR-FIX (B): tsubasa listening to its audio (minutes, the percent can't move) — the pill says so, a Swap
+            # its word (`feed.listening_words`), and the minutes so far
+            tip = STRINGS["tip_mining_doing"].format(doing=item.doing)
+            return Status("mining", item.listening,
+                          tip if stop is not None or item.job is None else tip + STRINGS["tip_finishing"], "accent",
+                          stop)
         if item.progress is not None:       # Anki Miner's run, as it goes (laptop round 5 #23, PROVISIONAL text: lean A)
             tip = STRINGS["tip_mining_doing"].format(doing=item.doing)
             return Status("mining", STRINGS["mining_pct"].format(pct=item.progress),

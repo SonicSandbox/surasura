@@ -2566,7 +2566,8 @@ def _fit(steps, ledger, lang, job):
 
     def listening():                    # Tsu-W: a raw video's speech heard by tsubasa — minutes: the row says so
         try:
-            ledger.set_state(jid, "fit-check", progress={"step": fit_check.LISTENING})
+            # RR-FIX (B): with when it began, so the row counts its minutes (`feed.listening_words`)
+            ledger.set_state(jid, "fit-check", progress={"step": fit_check.LISTENING, "at": round(time.time())})
         except Exception:
             log.warning("Connect couldn't save that it's listening to an episode", exc_info=True)
     steps.on_listening = listening      # read by `Steps.fit` for this job's check only

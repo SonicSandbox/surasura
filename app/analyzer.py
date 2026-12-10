@@ -288,7 +288,10 @@ ENSURE_AUDIO_EXAMPLE = False
 #     第三, 半) counts as a number does (`_counts`: 十几本书 is 十几 + 本 + 书), and hand-checked lists of 十分 / 比较 … +
 #     a verb (十分想念) and of a verb's potential complement (看不到 is 看 + 不 + 到) are read as their words — new rows
 #     of app/cedict_data.py's SPLITS. SCHEMA_VERSION 39.
-ENGINE_REVISION = 63
+# 64: a row break (§ A row break; KOTOBA-ROWBREAK): an ASCII space or tab before kanji, katakana, でも or a cry cuts
+#     the Japanese tagger's reading, set against the glued read (焦るな␣階段 is 焦る + な, ミジャ␣君 キミ); the
+#     transcript splitter reads glued. SCHEMA_VERSION 40.
+ENGINE_REVISION = 64
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -620,11 +623,18 @@ class Tagger:
     dictionary entry: fugashi splits a node's feature string into its 26 fields anew for every token — a library's
     5 million tokens are about 60,000 entries, and that splitting was a fifth of a full re-read."""
 
-    def __init__(self):
+    def __init__(self, row_breaks=True):
         import fugashi   # lazy: only a Japanese run pays this import
         self._tagger = fugashi.Tagger()
+        self._row_breaks = row_breaks   # False: a space never cuts the reading (the transcript splitter's own read)
 
     def __call__(self, text, unread=()):
+        if unread or not self._row_breaks or (" " not in text and "\t" not in text):
+            return self._read(text, unread)
+        return _row_break_read(self, text)
+
+    def _read(self, text, unread=()):
+        """`text` read as one run, as MeCab reads it (an ASCII space or tab cuts nothing: § A row break)."""
         read, at = tagger_text(text, unread)
         nodes = self._tagger(read)
         if not unread and "ー" in read:
@@ -634,7 +644,7 @@ class Tagger:
             if at is not None:
                 lone |= _katakana_stretches(text, read, at)
             if lone:
-                return self(text, lone)
+                return self._read(text, lone)
         out, end = [], 0
         for node in nodes:
             raw = node.feature_raw
@@ -655,6 +665,145 @@ class Tagger:
                 feature = feature._replace(lemma=node.surface, orth=node.surface, orthBase=node.surface)
             out.append(ReadNode(text[at[start]:at[end]], feature, node.is_unk, node.white_space))
         return out
+
+
+# --- A row break (decision SPACE-CUTS; KOTOBA-ROWBREAK, 3.0.27, Sonic's ruling 2026-12-09/10) ---------- #
+# MeCab skips an ASCII space or tab and reads on as if the text were glued, where a full-width space or a line end
+# cuts its reading: a caption's two rows, which `_join_lines` joins with a space, read 焦るな␣階段 as 焦 + るな (ルナ).
+# So a space cuts the reading where the piece after it starts in kanji or katakana, with でも, or — that piece read
+# alone — with an interjection (さあ, ねえ, よし); before any other start the line is read glued, as before (なんて,
+# 二人とも, かけ直す keep their reading). Each piece is then read on its own and set against the glued read (the line
+# as MeCab reads it across the spaces), by rules over the two reads — no word list:
+# - the last word before a cut keeps the glued reading where the glued read has a word on just its span (点で␣私の:
+#   で stays a particle, never a line's end だ);
+# - edge: an interjection cuts only where no glued word begins inside it and runs on past it (おいで: glued お + いで,
+#   never おい + で);
+# - count: no cut after a digit before a counter (2␣杯, 10␣時 stay one count);
+# - first: one kanji read alone as a proper noun where the glued read has a common noun keeps the glued one (金 カネ);
+# - verb: a piece's first word read alone as a noun where the glued read has a verb on just its span stays the verb
+#   before に, a verb or an auxiliary (探しに行こう: 探す);
+# - the guard: a glued word the pieces only split — its edges are theirs (十分 → 十 + 分, とも → と + も) — is put
+#   back; final: never at a piece's end that the cut read ends in a sentence-end particle (終助詞, か) or in
+#   interjections only (そうか, だな, おいおい are the pieces' words, not 爽果, 棚, 追い追い).
+# Measured by KOTOBA-R6 s5–s9 (scorecard 0 broken; lib20k: 0.6 % of lines moved, about 7 in 8 of the changed ones
+# right). The transcript splitter reads glued (`Tagger(row_breaks=False)`), so no transcript sentence is cut
+# elsewhere. A change here changes cached tokenization: SCHEMA_VERSION + ENGINE_REVISION.
+_ROW_START = re.compile(f"[{HAN}ァ-ヺヽ-ヿㇰ-ㇿｦ-ｯｱ-ﾝ]")         # a kanji or katakana start: the space cuts
+_SPACE_RUN = re.compile(r"[ \t]+")
+
+
+def _text_spans(nodes, text, at):
+    """[(start, end)] of each node's surface in `text`, found in order from `at` — or None when one isn't there as
+    written."""
+    out, pos = [], at
+    for node in nodes:
+        start = text.find(node.surface, pos) if node.surface else pos
+        if start < 0:
+            return None
+        pos = start + len(node.surface)
+        out.append((start, pos))
+    return out
+
+
+def _ends_a_sentence(nodes):
+    """Does the cut read of a glued word's span end as a sentence does (§ A row break's final)?"""
+    last = nodes[-1].feature
+    return (last.pos1 == "助詞" and (last.pos2 == "終助詞" or last.lemma == "か")
+            or all(n.feature.pos1 == "感動詞" for n in nodes))
+
+
+def _in_a_count(text, a, at, glued_read):
+    """count: is the space text[a:at] inside a count — a digit before it (2␣杯, 10␣時)?"""
+    return text[a - 1].isdigit()
+
+
+def _row_break_read(tagger, text):
+    """`text`, holding an ASCII space or tab, read by tagger with its row breaks cut (§ A row break). Each stretch
+    is read once a call: the glued line at most once, a piece read alone for its first word is the piece read."""
+    alone = {}                                      # (start, end) -> text[start:end] read on its own
+
+    def read(a, b):
+        nodes = alone.get((a, b))
+        if nodes is None:
+            nodes = alone[a, b] = tagger._read(text[a:b])
+        return nodes
+
+    glued = []                                      # [nodes, spans] of the line read as one run
+
+    def glued_read():
+        if not glued:
+            nodes = tagger._read(text)
+            glued.extend((nodes, _text_spans(nodes, text, 0)))
+        return glued
+
+    cuts = []
+    for m in _SPACE_RUN.finditer(text):
+        a, at = m.start(), m.end()
+        if not a or at == len(text) or _in_a_count(text, a, at, glued_read):
+            continue
+        if text.startswith("でも", at) or _ROW_START.match(text, at):
+            cuts.append(a)
+            continue
+        nxt = _SPACE_RUN.search(text, at)
+        first = read(at, nxt.start() if nxt else len(text))
+        if first and first[0].feature.pos1 == "感動詞":
+            end = at + len(first[0].surface)
+            spans = glued_read()[1]
+            if spans is None or not any(at < s < end < e for s, e in spans):     # edge
+                cuts.append(a)
+    g_nodes, g_spans = glued_read()
+    if not cuts:
+        return g_nodes
+    by_span = {} if g_spans is None else dict(zip(g_spans, g_nodes))
+    out, bounds = [], [0] + cuts + [len(text)]
+    for k in range(len(bounds) - 1):
+        spaces = len(text[bounds[k]:bounds[k + 1]]) - len(text[bounds[k]:bounds[k + 1]].lstrip(" \t"))
+        at = bounds[k] + spaces
+        nodes = list(read(at, bounds[k + 1]))
+        if nodes and k < len(bounds) - 2:           # a cut follows: the piece's last word
+            c_spans = _text_spans(nodes, text, at)
+            g = None if c_spans is None else by_span.get(c_spans[-1])
+            if g is not None:
+                last = nodes[-1]
+                nodes[-1] = ReadNode(last.surface, g.feature, g.is_unk, last.white_space)
+        if nodes and k:                             # a cut precedes: the piece's first word
+            n0 = nodes[0]
+            g = by_span.get((at, at + len(n0.surface)))
+            if (g is not None and len(n0.surface) == 1 and _HAN_RE.match(n0.surface) and n0.feature.pos2 == "固有名詞"
+                  and g.feature.pos2 == "普通名詞"):                            # first
+                nodes[0] = ReadNode(n0.surface, g.feature, g.is_unk, n0.white_space)
+            elif (g is not None and len(nodes) > 1 and n0.feature.pos1 == "名詞" and g.feature.pos1 == "動詞"
+                  and (nodes[1].feature.pos1 in ("動詞", "助動詞")
+                       or (nodes[1].feature.pos1 == "助詞" and nodes[1].surface == "に"))):   # verb
+                nodes[0] = ReadNode(n0.surface, g.feature, g.is_unk, n0.white_space)
+        if nodes and spaces:
+            n0 = nodes[0]
+            nodes[0] = ReadNode(n0.surface, n0.feature, n0.is_unk, text[bounds[k]:at] + (n0.white_space or ""))
+        out.extend(nodes)
+    c_spans = _text_spans(out, text, 0)
+    if g_spans is None or c_spans is None:
+        return out
+    first = {a: i for i, (a, _b) in enumerate(c_spans)}
+    last = {b: i for i, (_a, b) in enumerate(c_spans)}
+    put = {}                                        # a split's first piece -> (its last piece, the glued word)
+    for (a, b), g in zip(g_spans, g_nodes):         # the guard
+        i, j = first.get(a), last.get(b)
+        if i is not None and j is not None and j > i:
+            if (b == len(text) or text[b] in " \t") and _ends_a_sentence(out[i:j + 1]):        # final
+                continue
+            put[i] = (j, g)
+    if not put:
+        return out
+    res, i = [], 0
+    while i < len(out):
+        if i in put:
+            j, g = put[i]
+            res.append(ReadNode(g.surface, g.feature, g.is_unk, out[i].white_space))
+            i = j + 1
+        else:
+            res.append(out[i])
+            i += 1
+    return res
 
 
 # --- What a token counts as ------------------------------------------------------------------------ #
@@ -4687,7 +4836,7 @@ def _caption_ends(stretch):
 def _grammar_ends(stretch):
     """Where a Japanese sentence ends by its grammar (§ above): the offset after each such word."""
     if not _TRANSCRIPT_TAGGER:
-        _TRANSCRIPT_TAGGER.append(Tagger())
+        _TRANSCRIPT_TAGGER.append(Tagger(row_breaks=False))     # its cuts read as before (§ A row break)
     nodes, pos = [], 0
     for node in _TRANSCRIPT_TAGGER[0](stretch):
         at = stretch.find(node.surface, pos)

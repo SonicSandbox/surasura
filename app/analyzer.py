@@ -678,7 +678,8 @@ class Tagger:
 #   で stays a particle, never a line's end だ);
 # - edge: an interjection cuts only where no glued word begins inside it and runs on past it (おいで: glued お + いで,
 #   never おい + で);
-# - count: no cut after a digit before a counter (2␣杯, 10␣時 stay one count);
+# - count: no cut after a digit (2␣杯, 10␣時, 24␣人 stay one count; a number before a line — a cue number left in
+#   its text — reads glued too, as before);
 # - first: one kanji read alone as a proper noun where the glued read has a common noun keeps the glued one (金 カネ);
 # - verb: a piece's first word read alone as a noun where the glued read has a verb on just its span stays the verb
 #   before に, a verb or an auxiliary (探しに行こう: 探す);

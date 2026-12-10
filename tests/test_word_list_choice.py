@@ -86,9 +86,11 @@ def test_choosing_writes_only_this_languages_entry_never_the_top_level_key_an_ol
 
 
 def test_coverage_target_is_written_per_language_held_to_1_to_100():
-    changes, _update = catalog.change(catalog.ROW["target_coverage"], {"target_coverage": 90}, "zh", "140")
-    assert changes == {"target_coverage_by_language": {"zh": 100}}
-    assert catalog.value(catalog.ROW["target_coverage"], {"target_coverage": 85}, "ja") == 85     # the old one stands
+    # COVERAGE-SENT: the row writes the sentence target (the word target's keys retired: never written, never shown)
+    changes, _update = catalog.change(catalog.ROW["target_coverage"], {"sentence_target": 80}, "zh", "140")
+    assert changes == {"sentence_target_by_language": {"zh": 100}}
+    assert catalog.value(catalog.ROW["target_coverage"], {"sentence_target": 75}, "ja") == 75     # the top-level one
+    assert catalog.value(catalog.ROW["target_coverage"], {"target_coverage": 85}, "ja") == 80, "the old word target"
 
 
 def test_an_older_builds_run_reads_the_top_level_key_and_runs_the_level(ja_list):
@@ -166,9 +168,11 @@ def test_no_numbers_under_another_languages_map_and_none_without_a_list(zh_list,
 
 
 def test_the_chip_reads_the_level_coverage_or_the_list_by_the_languages_choice():
-    settings = {"strategy": "coverage", "target_coverage": 88, "target_coverage_by_language": {"zh": 95},
+    settings = {"strategy": "coverage", "sentence_target": 88, "sentence_target_by_language": {"zh": 95},
                 "strategy_by_language": {"ja": "list"}}
     assert automation.choice(settings, "zh") == ("coverage", 95)
+    assert automation.choice({"strategy": "coverage", "target_coverage": 88}, "zh") == ("coverage", 80), \
+        "COVERAGE-SENT: the chip reads the sentence target, never the retired word one"
     assert automation.choice(settings, "ja") == ("freq", None)          # a list chosen, no file: the level
     assert automation.choice({}, "ja") == ("freq", None)
 

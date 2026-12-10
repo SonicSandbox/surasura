@@ -204,6 +204,25 @@ def test_switching_the_order_signs_a_coverage_run_apart_and_a_level_run_not():
     assert parts(args("--coverage-order=content")) == parts(args("--coverage-order=priority")) == parts(args())
 
 
+def test_the_move_run_is_signed_as_the_run_after_it_and_its_saved_keys_sign_nothing():
+    # Why (red first: the window's Generate after a move re-ran the whole library): the move's args, re-signed with the
+    # moved target and no move, are the args the next run signs; the keys the move saves are in no settings signature.
+    def args(*flags, move=None):
+        found = analyzer.parse_analysis_args(["--language=ja", *flags])
+        found.coverage_move = move
+        return found
+    parts = lambda a, settings=None: analyzer.run_signature_parts("ja", [], a, settings=settings or {})   # noqa: E731
+    for order in ("priority", "content"):
+        moving = parts(args("--target-coverage=80", f"--coverage-order={order}", move=90))["args"]
+        after = parts(args("--target-coverage=62", f"--coverage-order={order}"))["args"]
+        assert moving != after and analyzer._moved_args(moving, 62) == after
+    whole = lambda **keys: dict(settings_manager.DEFAULT_SETTINGS, **keys)       # noqa: E731 (a run's read: `loaded`)
+    plain = parts(args("--target-coverage=62"), whole())["settings"]
+    saved = whole(sentence_target=70, sentence_target_by_language={"ja": 62}, coverage_moved={"ja": [90, 62]})
+    assert parts(args("--target-coverage=62"), saved)["settings"] == plain
+    assert parts(args("--target-coverage=62"), whole(exclude_single=False))["settings"] != plain, "(the control)"
+
+
 def test_the_move_is_open_once_per_language():
     assert settings_manager.coverage_move_open({}, "ja")
     assert not settings_manager.coverage_move_open({"sentence_target_by_language": {"ja": 70}}, "ja")
@@ -211,10 +230,64 @@ def test_the_move_is_open_once_per_language():
     assert settings_manager.coverage_move_open({"coverage_moved": {"ja": [90, 63]}}, "zh")
 
 
-@pytest.mark.parametrize("clear,total,want", [(626, 1000, 63), (625, 1000, 63), (624, 1000, 62), (0, 9, 1),
-                                              (9, 9, 100), (3, 0, None)])
-def test_the_moved_target_is_the_sentence_share_to_the_nearest_whole_number(clear, total, want):
+@pytest.mark.parametrize("hand_edited", [None, "62", "abc", 0, 101, 62.5, True, [62]])
+def test_a_hand_edited_target_that_is_no_target_leaves_the_move_open_and_the_move_writes_over_it(hand_edited):
+    # Why (a review finding, red first: the save skipped any key present, the open check only None — so a null moved
+    # again every run, and "abc" closed the move while the list read 80): what `sentence_target` can't read as a target
+    # is none, to all three; a real target the learner set stays theirs.
+    edited = {"sentence_target_by_language": {"ja": hand_edited}, "coverage_moved": {"ja": None}}
+    assert settings_manager.coverage_move_open(edited, "ja")
+    on_file = json.loads(json.dumps(edited))
+    with patch("app.settings_manager.save_keys", lambda update: update(on_file)), \
+         patch("app.settings_manager.flush_keys", lambda timeout=None: True):
+        assert analyzer.save_coverage_move("ja", 90, 62)
+    assert on_file["sentence_target_by_language"] == {"ja": 62} and on_file["coverage_moved"] == {"ja": [90, 62]}
+    assert settings_manager.sentence_target(on_file, "ja") == 62 and not settings_manager.coverage_move_open(on_file, "ja")
+    own = {"sentence_target_by_language": {"ja": 70}}
+    with patch("app.settings_manager.save_keys", lambda update: update(own)), \
+         patch("app.settings_manager.flush_keys", lambda timeout=None: True):
+        assert analyzer.save_coverage_move("ja", 90, 62)
+    assert own["sentence_target_by_language"] == {"ja": 70}, "a target the learner set meanwhile wins"
+
+
+def test_the_move_is_saved_only_once_the_settings_are_written():
+    # Why (a review finding): a write still queued when the wait ends is not saved — the run then signs nothing new.
+    with patch("app.settings_manager.save_keys", lambda update: None), \
+         patch("app.settings_manager.flush_keys", lambda timeout=None: False):
+        assert analyzer.save_coverage_move("ja", 90, 62) is False
+
+
+@pytest.mark.parametrize("clear,total,want", [(626, 1000, 62), (625, 1000, 62), (620, 1000, 62), (619, 1000, 61),
+                                              (999, 1000, 99), (1, 3, 33), (2, 3, 66), (0, 9, 1), (9, 9, 100),
+                                              (3, 0, None)])
+def test_the_moved_target_rounds_the_sentence_share_down_so_a_met_target_stays_met(clear, total, want):
+    # Why (the lead's call on s1's lean, 12-09: "exactly" never asks for more than the old target gave): 62.6 → 62, so
+    # the new cut never needs a word the old list didn't hold; 1 at the least (the setting's range).
     assert analyzer.moved_target(clear, total) == want
+
+
+def test_a_settings_export_carries_the_sentence_target_and_the_move_and_an_old_export_still_imports(tmp_path):
+    # Why (robust: export / import): a learner's sentence % and the move's record travel to another PC (so it is not
+    # moved again there); an export from 3.0.26 (the word keys only) still imports, its word keys kept for the move.
+    from app.services import settings_io
+    held = dict(settings_manager.DEFAULT_SETTINGS, strategy="coverage", sentence_target=75,
+                sentence_target_by_language={"ja": 62, "zh": 69}, coverage_moved={"ja": [90, 62], "zh": [90, 69]})
+    out = tmp_path / "設定.json"
+    out.write_text(json.dumps(settings_io.build(held), ensure_ascii=False), encoding="utf-8")
+    plan = settings_io.read(str(out), isdir=lambda p: True)
+    assert plan.refused is None
+    for key in ("sentence_target", "sentence_target_by_language", "coverage_moved"):
+        assert plan.settings[key] == held[key], key
+        assert key not in plan.dropped
+    older = {k: v for k, v in held.items() if k not in ("sentence_target", "sentence_target_by_language",
+                                                         "coverage_moved")}
+    older.update(target_coverage=85, target_coverage_by_language={"zh": 95})
+    out.write_text(json.dumps(dict(settings_io.build(older), version="3.0.26"), ensure_ascii=False), encoding="utf-8")
+    plan = settings_io.read(str(out), isdir=lambda p: True)
+    assert plan.refused is None and plan.settings["target_coverage"] == 85
+    assert plan.settings["target_coverage_by_language"] == {"zh": 95}
+    assert settings_manager.coverage_move_open(plan.settings, "ja") and settings_manager.coverage_move_open(
+        plan.settings, "zh"), "nothing moved yet: the first Generate there moves it (from its own old plan)"
 
 
 # --- Generate on the sample libraries (books and subtitles; ja + zh) ---------------------------------------------- #
@@ -274,20 +347,25 @@ def test_a_coverage_generate_lists_what_the_prototypes_loops_list_on_the_engines
             assert _rows(root) == list(keys[:len(_rows(root))]), "by Score: the list's first rows, in its order"
 
 
-@pytest.mark.parametrize("library", ["ja"], indirect=True)
-def test_everything_known_lists_no_word_and_says_so(library, capsys):
-    # Why (edge): every word the list could offer is known — 0 words, no crash; the run says which (met, or the rest
-    # hold a word said once).
+@pytest.mark.parametrize("order", ["priority", "content"])
+@pytest.mark.parametrize("library", ["ja", "zh"], indirect=True)
+def test_everything_known_lists_no_word_and_says_so(library, order, capsys):
+    # Why (edge): every word the list could offer is known — 0 words, no crash, by Score and by episode; the run says
+    # so (the analyzer's own line for an empty list, as at the base: no list is written then).
     root, language = library
     assert _generate(root, language, "--target-coverage=100") is None
     known = [{"dictForm": word, "knownStatus": "KNOWN"} for word, _reading in _rows(root)]
     (root / "User Files" / language / "KnownWord.json").write_text(json.dumps({"words": known}, ensure_ascii=False),
                                                                    encoding="utf-8")
     capsys.readouterr()
-    assert _generate(root, language, "--target-coverage=80") is None
+    seen = []
+    assert _generate(root, language, "--target-coverage=80", f"--coverage-order={order}", seen=seen) is None
     said = capsys.readouterr().out
-    assert len(_rows(root)) <= 1, "nothing left to learn but a word the known list can't name"
-    assert "Goal Achieved" in said or "Could only reach" in said
+    assert "No unknown words found!" in said or "Goal Achieved" in said, said[-2000:]
+    if seen:                                          # (a cut was asked: it kept no word)
+        (_sets, _ks, keys, phrase, _np), cover = seen[-1]
+        cut = cover.by_episode(80) if order == "content" else cover.by_score(80)
+        assert [r for r in cut.rows if not phrase[r]] == []
 
 
 def _old_plan(root, language, engine="3.0.26|schema39|rev63", target=90):
@@ -326,10 +404,41 @@ def test_a_learner_on_the_word_target_is_moved_over_exactly_once(library, capsys
     assert 1 <= sentences <= 100 and cover.total == sum(k[0] for k in ks)
     assert len([r for r in _rows(root) if r not in {keys[i] for i, p in enumerate(phrase) if p}]) == \
         len(_naive(_sets, ks, keys, phrase, sentences, False)), "listed by the moved target"
+    # Why (red first: the saved keys and the moved target changed the run's signature, so the window's next Generate —
+    # its args from the saved settings — re-ran the whole library for the same list): the move run is signed as the
+    # run after it, so that Generate reuses it.
+    assert _generate(root, language, f"--target-coverage={sentences}", "--coverage-order=priority") is None
+    assert "reusing existing results" in capsys.readouterr().out
     _old_plan(root, language)                          # an older build ran again in between
     assert _generate(root, language, f"--target-coverage={sentences}", "--coverage-order=priority") is None
     assert "now counts sentences" not in capsys.readouterr().out
     assert json.loads(path.read_text(encoding="utf-8")) == saved, "never again"
+
+
+@pytest.mark.parametrize("library", ["ja", "zh"], indirect=True)
+@pytest.mark.parametrize("order", ["priority", "content"])
+def test_a_met_word_target_moves_to_a_sentence_target_met_with_no_new_word(library, order, capsys):
+    # Why (the lead's call, red first: half up asked a met learner for a few words): a learner whose 50 % of words was
+    # already met (everything known but the list's last three words) moves to the sentence share they have now, rounded
+    # down — the list stays empty, by Score and by episode.
+    root, language = library
+    assert _generate(root, language, "--target-coverage=100") is None
+    rows = _rows(root)
+    assert len(rows) > 3
+    known = [{"dictForm": word, "knownStatus": "KNOWN"} for word, _reading in rows[:-3]]
+    (root / "User Files" / language / "KnownWord.json").write_text(json.dumps({"words": known}, ensure_ascii=False),
+                                                                   encoding="utf-8")
+    _settings(root, strategy="coverage", target_coverage=50)
+    _old_plan(root, language, target=50)
+    capsys.readouterr()
+    seen = []
+    assert _generate(root, language, "--target-coverage=80", f"--coverage-order={order}", seen=seen) is None
+    said = capsys.readouterr().out
+    moved = re.search(r"Coverage % now counts sentences: 50% of words was (\d+)% of sentences", said)
+    assert moved, said[-2000:]
+    (_sets, ks, keys, phrase, _np), cover = seen[-1]
+    assert int(moved.group(1)) == cover.clear * 100 // cover.total, "the share before the list, rounded down"
+    assert [r for r in _rows(root) if r not in {keys[i] for i, p in enumerate(phrase) if p}] == [], "no new word"
 
 
 @pytest.mark.parametrize("library", ["ja"], indirect=True)

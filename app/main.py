@@ -4598,6 +4598,11 @@ class MasterDashboardApp:
             "strategy_by_language": saved.get("strategy_by_language", {}),
             "target_coverage": self.var_target_coverage.get(),
             "target_coverage_by_language": saved.get("target_coverage_by_language", {}),
+            # COVERAGE-SENT (3.0.27): Coverage %'s target counts sentences and the study order picks its words — as
+            # settings.json holds them (no widget here shows them; this window's coverage box is the retired word one)
+            "sentence_target": saved.get("sentence_target"),
+            "sentence_target_by_language": saved.get("sentence_target_by_language", {}),
+            "study_order": saved.get("study_order"), "junban_order": saved.get("junban_order"),
             "target_language": self.var_language.get(),
             "zh_script": self.var_zh_script.get(),
             "ensure_audio_example": self.var_ensure_audio.get(),

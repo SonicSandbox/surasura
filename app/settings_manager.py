@@ -1025,17 +1025,23 @@ def sentence_target(settings, language):
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     own = get("sentence_target_by_language")
     for value in (own.get(language) if hasattr(own, "get") else None, get("sentence_target")):
-        if value.__class__ is int and 0 < value <= 100:
+        if is_target(value):
             return value
     return SENTENCE_TARGET
 
 
+def is_target(value) -> bool:
+    """A Coverage % target as settings.json may hold one: a whole number 1-100 (not a bool, "80" or 92.5)."""
+    return value.__class__ is int and 0 < value <= 100
+
+
 def coverage_move_open(settings, language) -> bool:
     """Whether `language`'s word target may still be moved over (COVERAGE-SENT, once): no sentence target of its own is
-    saved and `coverage_moved` holds none for it. Takes a settings dict, a frozen copy, or None (True)."""
+    saved (a value that is no target — a hand-edited null, "abc", 0 — is none, as `sentence_target` reads it) and
+    `coverage_moved` holds none for it. Takes a settings dict, a frozen copy, or None (True)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     own, moved = get("sentence_target_by_language"), get("coverage_moved")
-    return not ((hasattr(own, "get") and own.get(language) is not None)
+    return not ((hasattr(own, "get") and is_target(own.get(language)))
                 or (hasattr(moved, "get") and moved.get(language) is not None))
 
 

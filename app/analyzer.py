@@ -6644,6 +6644,9 @@ def settings_signature(settings, language):
         # A language's own choice and Coverage target (WHITELIST Q7): the same — run_args turns them into the args
         # (`settings_manager.picks`, `coverage_target`).
         "strategy_by_language", "target_coverage_by_language",
+        # Coverage %'s target by sentences (COVERAGE-SENT): the args carry it (`settings_manager.sentence_target`); the
+        # move's record is state the run reads only to decide the move, which its args sign (`coverage_move`)
+        "sentence_target", "sentence_target_by_language", "coverage_moved",
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",
@@ -7092,30 +7095,43 @@ def coverage_move(settings, language, results_dir, args):
 
 
 def moved_target(clear, total):
-    """The sentence target a moved word target becomes: the % of sentences its list left clear, to the nearest whole
-    number, 1-100 (half up: 62.5 → 63)."""
-    return min(100, max(1, int(clear * 100 / total + 0.5))) if total else None
+    """The sentence target a moved word target becomes: the % of sentences its list left clear, rounded down (62.6 →
+    62: never more than the old target gave, so a met target stays met), 1-100."""
+    return min(100, max(1, clear * 100 // total)) if total else None
 
 
 def save_coverage_move(language, words, sentences):
     """The move kept (COVERAGE-SENT): `language`'s sentence target saved as `sentences`, and `coverage_moved` records
     [words, sentences] for the window's one-time note — each only where the file holds none for the language yet (a
-    target the learner set meanwhile wins). The settings lock's merge (`save_keys`' update): never over another save."""
+    target the learner set meanwhile wins; a value that is no target is none). The settings lock's merge (`save_keys`'
+    update): never over another save. True once written."""
     def update(on_file):
         own = on_file.get("sentence_target_by_language")
         own = dict(own) if isinstance(own, dict) else {}
         moved = on_file.get("coverage_moved")
         moved = dict(moved) if isinstance(moved, dict) else {}
-        if language not in own:
+        if not settings_manager.is_target(own.get(language)):     # (a hand-edited null or "abc" is no target)
             own[language] = sentences
-        if language not in moved:
+        if moved.get(language) is None:
             moved[language] = [words, sentences]
         on_file["sentence_target_by_language"], on_file["coverage_moved"] = own, moved
     try:
         settings_manager.save_keys(update=update)
-        settings_manager.flush_keys(10)
+        if settings_manager.flush_keys(10):
+            return True
+        print("Warning: the moved Coverage % is still waiting to be saved: the next Generate moves it again.")
+        return False
     except Exception as e:
         print(f"Warning: the moved Coverage % couldn't be saved ({e}): set it in Settings.")
+        return False
+
+
+def _moved_args(parts, sentences):
+    """The run signature's args (`run_signature_parts`) as the run after a move signs them: the target `sentences`, no
+    move (its last item, beside the order, when the target is above 0)."""
+    parts = list(parts)
+    parts[2], parts[-1] = sentences, None
+    return parts
 
 
 def cover_before(file_ks):
@@ -9660,8 +9676,11 @@ def main():
             print("Saved priority list to CSV.")
     else:
         print("No unknown words found!")
-    if _cover_moved:                        # COVERAGE-SENT: the move kept, once (`save_coverage_move`)
-        save_coverage_move(language, *_cover_moved[0])
+    if _cover_moved and save_coverage_move(language, *_cover_moved[0]):
+        # COVERAGE-SENT: the move kept, once — and the run signed as the run after it (its target the moved one, no
+        # move), the args the window's next Generate passes, so that Generate reuses this one (as the auto band's)
+        _sig_parts = dict(_sig_parts, args=_moved_args(_sig_parts["args"], _cover_moved[0][1]))
+        _run_sig = signature_digest(_sig_parts, chunked=False)
 
     OUTPUT_STATS_JSON = os.path.join(RESULTS_DIR, "file_statistics.json")
     with open(OUTPUT_STATS, 'w', encoding='utf-8') as f:

@@ -219,15 +219,17 @@ def door_seen(body, app=None):
 def _top_up(store, lang, item):
     """PRESTUDY-NEW: words that waited for a look, stepped onto (this step's and any still owed) — with the switch on,
     Connect's top-up of them and a kick (`_kick`). Never the route's failure: a ledger that can't be written now, or
-    another open job of the episode, leaves them owed (the store's) for Connect's next look (`level.top_up_seen`)."""
+    another open job of the episode, leaves them owed (the store's) for Connect's next look (`level.top_up_seen`).
+    Nothing owed (nearly every step: a mark sends its whole list, and most steps land on words with no dot): one
+    indexed read, no settings read, no ledger opened."""
     try:
+        if not store.prestudy_owed([item]):
+            return
         from app import settings_manager
         if not settings_manager.prestudied_only(settings_manager.load_settings()):
             return
         from app.connect import level
-        from app.connect.ledger import Ledger
-        with Ledger() as ledger:
-            queued = level.top_up_seen(store, ledger, lang, [item])
+        queued = level.top_up_seen(store, None, lang, [item])     # its own ledger, opened only when something is owed
         if queued:
             _kick()
     except Exception:

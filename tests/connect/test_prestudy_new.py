@@ -89,6 +89,9 @@ def test_connects_look_reads_the_waiting_words_only_while_the_switch_is_on(monke
     class Store:
         def prestudy_waiting(self):
             return {7: [("眼鏡", "メガネ")]}
+
+        def prestudy_owed(self, ids=None):      # nothing owed: the look's top-up sweep reads this first
+            return {}
     connect_verbs._level(Store(), "ja", {})
     connect_verbs._level(Store(), "ja", {KEY: True})
     assert seen == [None, {("眼鏡", "メガネ")}]

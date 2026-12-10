@@ -809,12 +809,16 @@ def release_kept(key):
     return kept.get("verdict")
 
 
-def listen_key(video, subtitle, model):
+def listen_key(video, subtitle, model, program=None):
     """RR-FIX: a raw video's listen (tsubasa's `--vad`, `fit_check._listen`) -> its key in `spot.json`: `spot_key`'s
-    (the subtitle's bytes, the video's size and time) and the whisper model's name — any of them changed, it is heard
-    again. None when a file can't be read."""
+    (the subtitle's bytes, the video's size and time), the whisper model's name and tsubasa's own file (its size and
+    time: an update listens again) — any of them changed, it is heard again. None when a file can't be read."""
     key = spot_key(video, subtitle)
-    return f"listen-{key}-{os.path.basename(str(model or ''))}" if key else None
+    if not key:
+        return None
+    built = _stamp(program) if program else None
+    ear = "-".join(map(str, built)) if built else os.path.basename(str(program or ""))
+    return f"listen-{key}-{os.path.basename(str(model or ''))}-{ear}"
 
 
 def listen_kept(key):

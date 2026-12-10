@@ -450,3 +450,18 @@ def test_an_unreadable_keep_never_stops_the_check(raw_episode, monkeypatch):
     assert _fit_on_disk(_Tsubasa(RAW, HEARD), raw_episode) == (fit_check.TIMED, "tsubasa", None, -0.88)
     again = _Tsubasa(RAW, HEARD)
     assert _fit_on_disk(again, raw_episode)[0] == fit_check.TIMED and _listens(again) == 1
+
+
+def test_an_updated_tsubasa_listens_again(raw_episode, tmp_path):
+    # why: a newer tsubasa may hear what the older one refused: its file changed (size or time), the episode is asked
+    video, subtitle = raw_episode
+    exe = tmp_path / "tsubasa.exe"
+    exe.write_bytes(b"MZ 0.1.13")
+    fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=_Tsubasa(RAW, MISHEARD), speech=_speech())
+    same = _Tsubasa(RAW)
+    assert fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=same, speech=_speech())[2] == \
+        fit_check.SPEECH_REFUSED and _listens(same) == 0
+    exe.write_bytes(b"MZ 0.1.14 (newer)")
+    newer = _Tsubasa(RAW, HEARD)
+    assert fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=newer, speech=_speech())[0] == fit_check.TIMED
+    assert _listens(newer) == 1

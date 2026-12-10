@@ -236,7 +236,8 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
             wid = e[8] + k
             word, orth, reading, kana, forms, lines = vocab[(wid * 7 + idx) % len(vocab)]
             marks = (1 if wid % 5 == 0 else 0) | (2 if wid % 11 == 3 else 0) | (4 if wid % 13 == 4 else 0) | \
-                (8 if wid % 4 == 1 else 0)
+                (8 if wid % 4 == 1 else 0) | (16 if lang == "zh" and wid % 7 == 3 else 0)
+            #     16 (PRESTUDY-NEW): a Chinese word whose list Reading is empty, the pinyin shown — its key's Reading is ""
             out_lines = []
             for j, text in enumerate(lines[:sentences]):
                 src_ep = idx if j == 0 else rng.randrange(len(eps))
@@ -285,8 +286,12 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
             yours[k] = ["大辞林", "（名）" + "；".join(meanings[k][0][1])]
     finished = [[shows[0][0] + "f", shows_src[-1][0] + "（完）", shows_src[-1][1], shows_src[-1][2], 12, True]] \
         if n_eps > 10 else []
+    # SHAPE 1.2 (PRESTUDY-NEW): each pre-studied episode's words new since its mark, as offsets in its words — every
+    # third word of it (no draw: the seed's sequence, and so every other field, stays as it was)
+    pn = {str(k): [o for o in range(e[7]) if (e[8] + o) % 3 == 1] for k, e in enumerate(eps) if e[11] and e[7] >= 2}
+    pn = {k: v for k, v in pn.items() if v}
     head = {
-        "v": 1, "minor": 1, "lang": lang, "stamp": stamp, "library": library,
+        "v": 1, "minor": 2, "lang": lang, "stamp": stamp, "library": library,
         "settings": dict({"sentences": sentences, "meanings": meanings},
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
                          **({} if known_score is None else {"known_score": known_score})),
@@ -296,6 +301,8 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         "blobs": ["meanings"] + (["kanji"] if lang == "ja" else []) + (["yours"] if yours else []),
         "counts": {"eps": len(eps), "words": total, "shows": len(shows), "with_new": sum(1 for n in plan if n)},
     }
+    if pn:
+        head["pn"] = pn
     return {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
 
 

@@ -34,7 +34,9 @@ ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "e
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.
 QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open"}
+# + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
+# with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen"}
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 

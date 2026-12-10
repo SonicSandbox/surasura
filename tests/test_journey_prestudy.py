@@ -101,6 +101,9 @@ def test_a_chinese_word_with_an_empty_reading_carries_mark_16_and_a_japanese_one
 
         def of(self, *a, **k):
             return None
+
+        def of_json(self, *a, **k):
+            return ""
     monkeypatch.setattr(jr, "Meanings", Pinyin)
     for language, want in (("ja", False), ("zh", True)):
         rows, plan, w = _setup(language)

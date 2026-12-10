@@ -15,6 +15,7 @@ from tests/Test Resources/, keyed by real list rows: the Japanese list's (Word, 
 an empty Reading (a Chinese list's own; the page shows pinyin there and must send the key as it is).
 """
 import csv
+import json
 import os
 import sqlite3
 import time
@@ -32,9 +33,11 @@ def _keys(language, n=12):
     if language == "ja":
         with open(os.path.join(RESOURCES, "ja", "expected_output.csv"), encoding="utf-8-sig", newline="") as f:
             rows = [(r["Word"], r["Reading"]) for r in csv.DictReader(f) if r["Word"]]
-    else:
+    else:                   # (the subtitles' list holds 8 words: then the library's list, its keys "Word|Reading")
         with open(os.path.join(RESOURCES, "zh", "frequency_list_subtitles.csv"), encoding="utf-8-sig", newline="") as f:
             rows = [(r["Word"], "") for r in csv.DictReader(f) if r["Word"]]
+        with open(os.path.join(RESOURCES, "zh", "word_list", "library_frequency.json"), encoding="utf-8") as f:
+            rows += [tuple(k.split("|", 1)) for k in json.load(f)["words"]]
     out = list(dict.fromkeys(rows))[:n]
     assert len(out) == n, "the real list holds enough words"
     return out

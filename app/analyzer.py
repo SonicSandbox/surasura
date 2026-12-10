@@ -713,8 +713,8 @@ def _ends_a_sentence(nodes):
             or all(n.feature.pos1 == "感動詞" for n in nodes))
 
 
-def _in_a_count(text, a, at, glued_read):
-    """count: is the space text[a:at] inside a count — a digit before it (2␣杯, 10␣時)?"""
+def _in_a_count(text, a):
+    """count: is the space run starting at text[a] inside a count — a digit before it (2␣杯, 10␣時)?"""
     return text[a - 1].isdigit()
 
 
@@ -729,18 +729,19 @@ def _row_break_read(tagger, text):
             nodes = alone[a, b] = tagger._read(text[a:b])
         return nodes
 
-    glued = []                                      # [nodes, spans] of the line read as one run
+    glued = {}                                      # the line read as one run: "nodes", and their "spans" when asked
 
-    def glued_read():
-        if not glued:
-            nodes = tagger._read(text)
-            glued.extend((nodes, _text_spans(nodes, text, 0)))
-        return glued
+    def glued_read(part="nodes"):
+        if "nodes" not in glued:
+            glued["nodes"] = tagger._read(text)
+        if part == "spans" and "spans" not in glued:  # only an interjection's edge and a cut line need them
+            glued["spans"] = _text_spans(glued["nodes"], text, 0)
+        return glued[part]
 
     cuts = []
     for m in _SPACE_RUN.finditer(text):
         a, at = m.start(), m.end()
-        if not a or at == len(text) or _in_a_count(text, a, at, glued_read):
+        if not a or at == len(text) or _in_a_count(text, a):
             continue
         if text.startswith("でも", at) or _ROW_START.match(text, at):
             cuts.append(a)
@@ -749,17 +750,19 @@ def _row_break_read(tagger, text):
         first = read(at, nxt.start() if nxt else len(text))
         if first and first[0].feature.pos1 == "感動詞":
             end = at + len(first[0].surface)
-            spans = glued_read()[1]
+            spans = glued_read("spans")
             if spans is None or not any(at < s < end < e for s, e in spans):     # edge
                 cuts.append(a)
-    g_nodes, g_spans = glued_read()
+    g_nodes = glued_read()
     if not cuts:
         return g_nodes
+    g_spans = glued_read("spans")
     by_span = {} if g_spans is None else dict(zip(g_spans, g_nodes))
     out, bounds = [], [0] + cuts + [len(text)]
     for k in range(len(bounds) - 1):
-        spaces = len(text[bounds[k]:bounds[k + 1]]) - len(text[bounds[k]:bounds[k + 1]].lstrip(" \t"))
-        at = bounds[k] + spaces
+        run = _SPACE_RUN.match(text, bounds[k])
+        at = run.end() if run else bounds[k]
+        spaces = at - bounds[k]
         nodes = list(read(at, bounds[k + 1]))
         if nodes and k < len(bounds) - 2:           # a cut follows: the piece's last word
             c_spans = _text_spans(nodes, text, at)

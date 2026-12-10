@@ -97,8 +97,10 @@ def test_each_rule_keeps_its_line_right_across_the_row_break(tagger, line, built
 ])
 def test_lines_with_nothing_to_cut_read_exactly_as_the_glued_read(tagger, line):
     # Why: the rule cuts only before kanji, katakana, でも or a cry, between two words; the empty and
-    # space-only lines must not fail.
-    assert _built(tagger, line) == _glued(tagger, line)
+    # space-only lines must not fail, and their spaces stay where the glued read puts them.
+    def read(nodes):
+        return [(n.white_space, n.surface, n.feature.lemma, n.feature.pron) for n in nodes]
+    assert read(tagger(line)) == read(tagger._read(line))
 
 
 @pytest.mark.parametrize("line", [l for l, *_rest in FIXED] + [l for l, _b in KEPT] + ["ケン   君の番だ", "ケン \t 君の番だ"])
@@ -107,7 +109,7 @@ def test_the_cut_read_keeps_every_character_and_space_of_the_line(tagger, line):
     # piece into its first word's white_space, so the line reads back whole, as the glued read gives it.
     def joined(nodes):
         return "".join(n.white_space + n.surface for n in nodes)
-    assert joined(tagger(line)) == joined(tagger._read(line))
+    assert joined(tagger(line)) == line == joined(tagger._read(line))
 
 
 def test_a_tagger_made_for_glued_reads_never_cuts(tagger):
@@ -139,7 +141,8 @@ def test_tv_captions_read_whole_with_their_row_breaks(ja_resources_dir):
     assert spaced
     for line in spaced:
         nodes = tagger(line)
-        assert "".join(n.white_space + n.surface for n in nodes) == "".join(
+        # MeCab drops a line's trailing spaces in either read (as before); every other character is kept
+        assert "".join(n.white_space + n.surface for n in nodes) == line.rstrip(" \t") == "".join(
             n.white_space + n.surface for n in tagger._read(line))
 
 

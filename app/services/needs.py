@@ -178,7 +178,11 @@ GENERATE_ACTIONS = ("generate_again", "report")      # Kantan-B1 (A1): a failed 
 # Kantan-B2 (AUDIT B4, Sonic's yes 2026-11-12): *Not timed* offers *Check again* first — a subtitle re-timed by hand
 # Kantan-B5 (Mattias's #421; PROVISIONAL): then *Change its video…* — an episode linked to another episode's video picks
 # again (the rows' own `mine_actions.change_video`: the pick linked, its timing checked again), before *Mine anyway*
-CONNECT_ACTIONS = {"not-timed": ("check_again", "change_video", "mine_anyway"), "no-pairing": ("ask_hato",),
+# NEEDS-PLAY (PROVISIONAL): then *Play* (*Check again* stays first, Sonic's yes) — look before you decide: ▶'s
+# press, the video Connect checked opened in your player with the subtitle it checked, at the stretch tsubasa flagged
+# (the window's `NeedsYou._do_play_timing`)
+CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "mine_anyway"),
+                   "no-pairing": ("ask_hato",),
                    "repick": ("open_logs",),
                    # Mattias #5: a part Anki Miner stopped on twice — *Try again* (the rows' own ask, `mine_actions`)
                    "mine-failed": ("try_again", "open_logs"), "error": ("open_logs",),

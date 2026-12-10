@@ -131,7 +131,7 @@ def test_the_steps_run_in_order_each_with_its_count_then_the_sort_screen(make, e
     hold.set()
     assert wait_until(lambda: _task(wiz) == S.LOAD_INDEX_START, 5)                         # then the words
     assert shell.services.chores.asked == [True]
-    QTest.qWait(1200)
+    QTest.qWait(1200)        # a window, kept on purpose: the earlier run's count must never show
     assert _task(wiz) == S.LOAD_INDEX_START, "never the earlier run's count"
     with open(log, "w", encoding="utf-8") as f:
         f.write("Indexer: starting (ja)\nIndexer: 3 of 7\n")
@@ -158,7 +158,7 @@ def test_runs_that_keep_coming_end_the_step_after_three(make, empty_library, tmp
     wiz._indexed("zh")                                                         # another language's run: not this one
     wiz._indexed("ja")
     wiz._indexed("ja")
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: two of three runs' ends must not end the read
     assert not wiz._read_done and wiz._load["step"] == "index"
     wiz._indexed("ja")
     assert wait_until(lambda: wiz._read_done, 5)
@@ -186,7 +186,7 @@ def test_the_last_step_waits_for_page_twos_sync_and_goes_on_when_it_ends(make, e
     wiz._sync_running = True                                                   # page 2's first sync, still running
     wiz.next()
     assert wait_until(lambda: _task(wiz) == S.LOAD_ANKI, 30)
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the read must not end while page two's sync runs
     assert not wiz._read_done
     wiz._synced_now()
     assert wiz._read_done and wiz.waiting is None
@@ -238,7 +238,7 @@ def test_stop_while_the_words_are_read_ends_the_wait_at_once(make, empty_library
     assert wiz._read_done and wiz.waiting is None and wiz.stack.currentWidget() is wiz.stack.widget(wiz.index)
     wiz._indexed("ja")                                                         # the run ending later changes nothing
     shell.services.chores.running = False
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the run ending later must change nothing
     assert wiz._read_done and wiz.waiting is None and wiz.covered is None and wiz.page.id == "level"
 
 
@@ -291,7 +291,7 @@ def test_the_cards_line_is_checked_only_once_the_sorts_places_are_saved(make, em
     _to_the_sort(wiz, shell)
     QTest.mouseClick(wiz.covered.btn_done, Qt.MouseButton.LeftButton)
     assert wiz.page.id == "level"
-    QTest.qWait(300)
+    QTest.qWait(300)        # a window, kept on purpose: nothing offered while two places are still being saved
     assert seen == []                                                          # two places still being saved
     writer.n = 0
     assert wait_until(lambda: seen == [0], 5)
@@ -370,7 +370,6 @@ def _to_the_pad(wiz, shell):
     wiz.next()
     _to_the_sort(wiz, shell)
     wiz.covered.set_groups(_shows("小林さんちのメイドラゴン", "ぼっち・ざ・ろっく！"))
-    QTest.qWait(50)
 
 
 def test_show_covers_on_is_written_before_the_read_so_the_sort_pad_asks_its_covers(make, empty_library, tmp_path,
@@ -407,7 +406,7 @@ def test_show_covers_off_asks_nothing_online_on_the_sort_pad(make, empty_library
     _to_the_pad(wiz, shell)
     assert settings.data.get("covers_download") is False
     wiz.covered.repaint()
-    QTest.qWait(300)
+    QTest.qWait(300)        # a window, kept on purpose: covers off, nothing may be asked online as the pad paints
     assert f.wanted == [] and qcovers._online["asked"] == set()
     QTest.mouseClick(wiz.covered.btn_done, Qt.MouseButton.LeftButton)
     assert [c for c in settings.calls if "covers_download" in c] == [{"covers_download": False}]

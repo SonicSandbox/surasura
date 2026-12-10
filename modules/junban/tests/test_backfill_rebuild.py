@@ -208,6 +208,46 @@ def test_a_token_store_of_another_schema_has_no_library_size(skew):
     assert on_disk() == before
 
 
+ZH_LIBRARY = ("城南孙中山纪念馆二月四日宣布，将与台北的一家纪念馆联合举办文献展。\n"
+              "两馆馆长当天下午通过视频通话，就展品借用和展览时间交换了意见。\n")
+ZH_MORE = ("周末我们去了城南的夜市，买了一碗热乎乎的牛肉面。\n"
+           "回家的路上下起了小雨，我们在便利店门口躲了一会儿。\n")
+
+
+@pytest.mark.parametrize("store", ["not built", "another schema"])
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_library_build_before_the_store_is_ready_records_its_own_walk_so_the_set_keeps_up(language, store):
+    # SKEW-READERS R5 (JUNBAN-SIZE): a build while the token store isn't ready (none yet, or another Surasura's schema,
+    # read as not built) recorded no library size, so its set was never rebuilt by itself as the library grew. It
+    # records its own walk's words instead — over the tiers the store holds (a Graduated file is read for the set, but
+    # never counted by a Generate), so once the store is built the growth reads 0 and a library that grows rebuilds.
+    ours, theirs = (LIBRARY, MORE) if language == "ja" else (ZH_LIBRARY, ZH_MORE)
+    tier = os.path.join(get_data_path(language), "HighPriority", "山の探検")
+    graduated = os.path.join(get_data_path(language), "Graduated")
+    os.makedirs(tier)
+    os.makedirs(graduated)
+    path = os.path.join(tier, "第1話.txt")
+    for at, text in ((path, ours), (os.path.join(graduated, "海辺の町.txt"), theirs)):
+        with open(at, "w", encoding="utf-8", newline="\r\n" if language == "zh" else "\n") as f:
+            f.write(text)
+    if store == "another schema":
+        import sqlite3
+        token_index.reconcile_language(language, [path])
+        conn = sqlite3.connect(token_index.store_path_for(language))
+        conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION - 1}")
+        conn.commit()
+        conn.close()
+    assert patterns_build.library_size(language) is None
+
+    meta = patterns_build.build(language=language)
+    assert meta["files"] == 2                   # the set still learns from the Graduated file
+    assert meta["library_files"] == 1 and 0 < meta["library_tokens"] < meta["tokens"]
+
+    token_index.reconcile_language(language, [path])     # the window builds the store: the same tier, counted its way
+    assert patterns_build.library_size(language) == (meta["library_tokens"], 1)
+    assert backfill.growth(language) == 0.0
+
+
 def test_a_general_corpus_records_no_library(tmp_path):
     # Its meta is no one's library: a general set is never rebuilt from the library, and never measured against it.
     _store([500, 700])

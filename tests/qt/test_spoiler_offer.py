@@ -19,7 +19,8 @@ def test_swap_them_asks_on_a_worker_and_leave_them_declines(world, monkeypatch):
     got = []
     connect = {"jobs": [], "gaps": [], "needs": [], "spoiler_offer": {"cards": 11, "none": 3, "id": "101,102"}}
     _seed, win, _writer, ny = world(connect=connect)
-    ny.accept_spoilers = lambda lang: (got.append(("accept", lang, threading.current_thread() is not main)), 11)[1]
+    ny.accept_spoilers = lambda lang: (got.append(("accept", lang, threading.current_thread() is not main)),
+                                       (11, []))[1]
     ny.decline_spoilers = lambda lang: got.append(("decline", lang, threading.current_thread() is not main))
     said = []
     monkeypatch.setattr(ny, "_say", lambda text, *a, **k: said.append(text))
@@ -47,3 +48,16 @@ def test_the_spoiler_offer_card_says_one_card_and_never_a_later():
     entry = service._spoiler_entry({"cards": 1, "none": 0, "id": "7"}, frozenset())
     assert entry.title == "A card waiting in Anki has a sentence from something you haven't watched"
     assert "none yet" not in entry.say and entry.unseen and service.SPOILER_OFFER in service.NO_LATER
+
+
+def test_swap_them_says_the_cards_studied_since_the_offer_were_left_as_they_are(world, monkeypatch):
+    # why: CONNECT-SWEEP 1 — a card studied between the offer and the press is never swapped, and the press says so
+    connect = {"jobs": [], "gaps": [], "needs": [], "spoiler_offer": {"cards": 3, "none": 0, "id": "101,102,103"}}
+    _seed, _win, _writer, ny = world(connect=connect)
+    ny.accept_spoilers = lambda lang: (2, ["文化祭"])
+    said = []
+    monkeypatch.setattr(ny, "_say", lambda text, *a, **k: said.append(text))
+    entry = entry_of(ny, service.SPOILER_OFFER)
+    button(ny, entry.key, "swap_spoilers").click()
+    assert wait_until(lambda: said, 5)
+    assert said[0] == strings.NEEDS_SPOILERS_SWAPPED.format(n=2) + strings.NEEDS_SPOILERS_STUDIED_ONE

@@ -2833,9 +2833,14 @@ class NeedsYou(QObject):
 
     # SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from what you haven't watched
     def _do_swap_spoilers(self, entry, _line):
-        def done(n):
-            self._say(strings.NEEDS_SPOILERS_SWAPPED_ONE if n == 1 else strings.NEEDS_SPOILERS_SWAPPED.format(n=n)
-                      if n else strings.NEEDS_GREEN_SWAPPED_NONE)
+        def done(got):
+            n, studied = got
+            said = (strings.NEEDS_SPOILERS_SWAPPED_ONE if n == 1 else strings.NEEDS_SPOILERS_SWAPPED.format(n=n)
+                    if n else strings.NEEDS_GREEN_SWAPPED_NONE)
+            if studied:                     # CONNECT-SWEEP 1: studied since the offer — left as they are
+                k = len(studied)
+                said += strings.NEEDS_SPOILERS_STUDIED_ONE if k == 1 else strings.NEEDS_SPOILERS_STUDIED.format(k=k)
+            self._say(said)
             self.refresh()
         self._press("swap_spoilers", entry, self.accept_spoilers, self.language, then=done)
 
@@ -3249,9 +3254,11 @@ def _decline_green(language):
 
 
 def _accept_spoilers(language):
-    """(A worker.) SPOILER-SAFE D2, *Swap them* -> how many cards were asked for (Connect, woken, swaps them)."""
+    """(A worker.) SPOILER-SAFE D2, *Swap them* -> (how many cards were asked for — Connect, woken, swaps them —, the
+    words of the cards studied since the offer, left as they are: CONNECT-SWEEP 1)."""
     from app.connect import spoiler_offer
-    return spoiler_offer.accept(language)
+    studied = []
+    return spoiler_offer.accept(language, studied=studied), studied
 
 
 def _decline_spoilers(language):

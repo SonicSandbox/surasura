@@ -1881,6 +1881,10 @@ class SettingsPage(QWidget):
             painted = getattr(self.shell, "score_changed", None)
             if painted is not None:
                 painted(changes["known_score"])
+        if "logic.spoilers" in changes:             # SPOILER-SAFE (B2): the stones' dashed ✓ at once
+            painted = getattr(self.shell, "spoilers_changed", None)
+            if painted is not None:
+                painted({"logic": {"spoilers": changes["logic.spoilers"]}})
         from app.qt import settings_store
         settings_store.resume_connect(settings, changes)             # the automation row on: Connect's marks
         settings_store.kick_on_release(settings, changes, self.store, win=self.shell)  # trust turned on: the

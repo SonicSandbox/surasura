@@ -79,6 +79,18 @@ def _press(choice, value):
     QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=choice._rects()[at].center().toPoint())
 
 
+def _hover(choice, value):
+    """The pointer over `choice`'s option `value` (a move, as a person's): the bubble says that option's own tip."""
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtWidgets import QApplication
+    pos = QPointF(choice._rects()[choice.values().index(value)].center())
+    QApplication.sendEvent(choice, QMouseEvent(QEvent.Type.MouseMove, pos, QPointF(choice.mapToGlobal(pos)),
+                                               Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                               Qt.KeyboardModifier.NoModifier))
+    return choice.toolTip()
+
+
 def _spoilers_saved():
     return ((saved() or {}).get("logic") or {}).get("spoilers")
 
@@ -130,6 +142,12 @@ def test_a_learner_turns_spoilers_to_none_swaps_the_offer_marks_a_title_seen_and
     assert wait_until(lambda: _spoilers_saved() == "none", 10), "the press reaches settings.json"
     assert wait_until(lambda: not any(c.isEnabled() for c in dial.controls), 5), "None silences *Card sentences*"
     assert dial.help.text() == S.QUIET["spoilers"]
+    # Sonic (12-09): *None*'s own hover says what ⏳ means and names *Keep studying watched episodes* for a card right
+    # after watching; the other steps keep the row's ?
+    tip = _hover(choice, "none")
+    assert tip == S.OPTION_TIPS["spoilers"]["none"] and tip.startswith("⏳")
+    assert S.ROWS["keep_watched"][0] in tip and len(tip.split()) <= 25
+    assert _hover(choice, "allowed") == S.ROWS["spoilers"][2]
 
     # Connect's next look works the offer out from what was written; *Needs you* reads it
     with book.Ledger() as ledger:

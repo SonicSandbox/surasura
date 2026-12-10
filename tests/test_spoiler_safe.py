@@ -565,28 +565,46 @@ def test_spoilers_none_a_waiting_word_is_made_once_watched_while_watched_episode
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_spoilers_none_a_waiting_word_only_in_its_episode_leaves_with_it_when_watched_episodes_stop_counting(
         tmp_path, language):
-    # why: the lead's question (B) — *Keep studying watched episodes* off (the default): the mark moves what counts,
-    # the Generate that follows drops the episode's words, so the look finds the word off the list: no card is made.
-    # What the code does today (not a ruling): the word is gone with its episode, as the option says — but its
-    # waiting record stays, so the episode's row keeps its *1 word waits* line
+    # why: the lead's question (B) and Sonic's ruling (12-09) — *Keep studying watched episodes* off (the default): the
+    # mark moves what counts, the Generate that follows drops the episode's words, so the look finds the word off the
+    # list: no card. Its waiting record is cleared then, so the watched episode no longer says *1 word waits* for a
+    # word that will never come; the window's *why no card* says it left the list. Should it come back later, the
+    # episode that has it picks it itself (from what you've watched), not this record
     from app.connect import level, status
-    from app.connect.ledger import LEVEL, Ledger, waiting_of
+    from app.connect.ledger import LEFT_OFF_LIST, LEVEL, Ledger, left_of, waiting_of
     from tests.test_library_store_support import migrated
     waits, other = WAITERS[language]
     store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
-    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+    path = str(tmp_path / "ledger.sqlite")
+    with store, Ledger(path) as ledger:
         (eps,) = _episodes(store)
         _waiting_on(store, ledger, language, eps[1], waits)
         moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [other]})
         assert moved and waits not in listed
         assert level.unwait(store, language, ledger, listed, _let_in(store, language)) == []
         assert ledger.job(language, eps[1])["kind"] != LEVEL, "no job made for it"
-        assert waiting_of(ledger.conn, language) == {eps[1]: [waits]}
-        assert status._waits(ledger.conn, language) == [[eps[1], 1]], "the row still says it waits"
-        # that record is what keeps it: once the word is listed again (an episode added later that has it), the next
-        # look makes it from the watched line
-        assert level.unwait(store, language, ledger, listed | {waits}, _let_in(store, language)) == [eps[1]]
-        assert [tuple(w) for w in json.loads(ledger.job(language, eps[1])["words"])] == [waits]
+        assert waiting_of(ledger.conn, language) == {}, "the record is cleared"
+        assert status._waits(ledger.conn, language) == [], "the row no longer says it waits"
+        assert left_of(language, (eps[1],), path)[eps[1]] == [{"word": waits[0], "why": LEFT_OFF_LIST}]
+        assert level.unwait(store, language, ledger, listed | {waits}, _let_in(store, language)) == [], \
+            "listed again later: the episode that has it picks it, not this record"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_waiting_word_of_an_unwatched_episode_that_leaves_the_list_stops_waiting_and_one_still_listed_waits_on(
+        tmp_path, language):
+    # why: Sonic's ruling (12-09) — a word off the list (learned, ignored, its episode no longer counting) never gets a
+    # card, so its *waits* line is cleared whether or not its episode is watched yet; a word still listed keeps waiting
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _mined(ledger, language, eps[2], [_left(waits, LEFT_WAITS), _left(other, LEFT_WAITS)])
+        assert level.unwait(store, language, ledger, {other}, _let_in(store, language)) == []
+        assert waiting_of(ledger.conn, language) == {eps[2]: [other]}
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

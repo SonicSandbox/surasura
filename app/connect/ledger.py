@@ -267,6 +267,9 @@ LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
 # SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
 # watched with no line in anything you have — its card waits until you watch it
 LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
+# SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
+# episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
+LEFT_OFF_LIST = "no longer on your list"
 BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports the ledger: named here too)
 
 
@@ -801,6 +804,30 @@ class Ledger:
                                                 f"({marks})", (language,) + OPEN):
                 found.pop(item_id, None)
         return found
+
+    def unwait_gone(self, language, item_id, keys):
+        """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`
+        entry for one of them that waits says `LEFT_OFF_LIST` instead (the newest pick naming it decides, as
+        `waiting_of` reads; Anki Miner's answers, `outcomes`, untouched) -> the picks rewritten. Inside the caller's
+        transaction; only the item's picks that ever waited are read."""
+        gone, n = set(keys), 0
+        for job_id, raw in self.conn.execute("SELECT id, picked FROM jobs WHERE language = ? AND item_id = ? AND picked "
+                                             "LIKE ?", (language, item_id, f"%{LEFT_WAITS}%")).fetchall():
+            try:
+                picked = json.loads(raw)
+            except ValueError:
+                continue
+            left = picked.get("left") if isinstance(picked, dict) else None
+            hit = False
+            for w in left if isinstance(left, list) else ():
+                if isinstance(w, dict) and w.get("why") == LEFT_WAITS and \
+                        (str(w.get("word")), str(w.get("reading") or "")) in gone:
+                    w["why"], hit = LEFT_OFF_LIST, True
+            if hit:
+                self.conn.execute("UPDATE jobs SET picked = ? WHERE id = ?",
+                                  (json.dumps(picked, ensure_ascii=False), job_id))
+                n += 1
+        return n
 
     def mined_items(self, language):
         """TOP-UP: every item a first mining finished (`mined`, one read for all): a `done` job of any kind but a level

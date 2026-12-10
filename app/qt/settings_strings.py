@@ -877,6 +877,10 @@ OPTION_TIPS = {
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",
                   "program": "▶ opens an EPUB in a program you choose"},
+    # SPOILER-SAFE (Sonic 12-09, PROVISIONAL words): a word under *None* waits for its line; the card right after
+    # watching is *Keep studying watched episodes*' (its row's label, said as it is)
+    "spoilers": {"none": "⏳ A waiting word is learned before its next time. For its card right after watching, "
+                         f"turn on {ROWS['keep_watched'][0]}."},
     "finish_cards": {"ask": "Finishing asks: keep its cards in order, or leave them out.",
                      "keep": "Its new cards stay in your order, as they are",
                      "out": "Its new cards leave your order: suspended and tagged, never deleted."},

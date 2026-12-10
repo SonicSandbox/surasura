@@ -105,7 +105,9 @@ def unwait(store, language, ledger, listed, let_in):
     pre-study, placed by its own words), only the ones still on the list (`listed`: you may have learned or ignored
     one since), never an episode with an open job (its job picks again) nor one taken out of the learning order (D14)
     or gone -> [item ids queued]. A watched mark moves no list, so every look calls it (one read of the jobs; a store
-    read per waiting item let in)."""
+    read per waiting item let in). Sonic (12-09): a waiting word off the list (learned, ignored, its watched episode
+    no longer counting while *Keep studying watched episodes* is off) never gets a card here, so it stops waiting
+    (`Ledger.unwait_gone`), let in or not: no episode says *1 word waits* for a word that will never come."""
     queued = []
     with ledger.transaction():
         waiting = ledger.waiting_words(language)
@@ -113,6 +115,9 @@ def unwait(store, language, ledger, listed, let_in):
             return queued
         store_id = library.store_id(store)
         for item_id, keys in waiting.items():
+            gone = [k for k in keys if k not in listed]
+            if gone:
+                ledger.unwait_gone(language, item_id, gone)
             if let_in is not None and item_id not in let_in:
                 continue
             keys = [k for k in keys if k in listed]

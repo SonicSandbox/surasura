@@ -59,12 +59,14 @@ TOP_UPS = (TOP_UP, TOP_UP_PRESS)
 KEPT = (NEW_FILES, BEST) + TOP_UPS
 
 
-def check(store, language, listed, signature, file_words, ledger=None):
+def check(store, language, listed, signature, file_words, ledger=None, waiting=None):
     """One look at the list -> {"queued": [item ids], "new": n newly listed, "first": bool, "waiting": bool}.
 
     `listed`: the list's keys `{(word, reading), …}` (None: no list of this language in `results/`); `signature`: the
     run that wrote it (`read_run_stamp`); `file_words`: `{file name: [lemma, …]}` (the last Generate's
-    `file_words.json`). Queued: the mined episodes' new words, soonest first (the module's docstring)."""
+    `file_words.json`). Queued: the mined episodes' new words, soonest first (the module's docstring). `waiting`
+    (PRESTUDY-NEW): the words waiting for a look while *Mine only episodes I've pre-studied* is on — named in no job
+    (a step on one tops it up: `top_up_seen`)."""
     out = {"queued": [], "new": 0, "first": False, "waiting": False}
     if listed is None or not signature:
         return out
@@ -88,7 +90,7 @@ def check(store, language, listed, signature, file_words, ledger=None):
             out["new"] = len(new)
             marked = ledger.take_new_files(language)    # taken whatever the raise: a mark is one look's
             if new:                              # TOP-UP: each mined episode ahead of you, its new words (the cap's)
-                out["queued"] = _queue(store, language, ledger, new, file_words or {}, marked)
+                out["queued"] = _queue(store, language, ledger, new - set(waiting or ()), file_words or {}, marked)
             ledger.record_list(language, signature, now)
             ledger.owe_resort(language)
         return out
@@ -148,6 +150,27 @@ def _queue(store, language, ledger, new, file_words, marked):
         if words and ledger.queue_level(language, item_id, words, source=source, store_id=store_id) is not None:
             queued.append(item_id)
     return queued
+
+
+def top_up_seen(store, ledger, language, item_id, keys):
+    """PRESTUDY-NEW (3.0.27): words of `item_id` that waited for a look and that he has now stepped onto (the journey's
+    `episode/seen`, or a held job's end) — a top-up of them, as a raise's (`TOP_UP`, the cap's), when the episode is
+    mined and `wants` it; none Connect ever made nor Anki Miner turned down for it (`new_words`' rule). An episode not
+    mined yet needs none: its first mining reads the waiting set as it is then. -> the job id, or None (nothing to
+    top up, or another open job holds the episode: `Ledger.queue_level`; that job's end looks again)."""
+    keys = {(str(w), str(r)) for w, r in keys or ()}
+    if not keys:
+        return None
+    item = store.item(item_id)
+    if not wants(item) or item_id not in mined_items(store, language, ledger):
+        return None
+    made = library.made_words_all(store)
+    declined = ledger.declined_all(language).get(item_id, ())
+    words = {k for k in keys if k[0] not in made and k not in declined}
+    if not words:
+        return None
+    with ledger.transaction():
+        return ledger.queue_level(language, item_id, words, source=TOP_UP, store_id=library.store_id(store))
 
 
 def forget(language, ledger=None):

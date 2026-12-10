@@ -1098,6 +1098,26 @@ GROWTH_SQL = """CREATE TABLE IF NOT EXISTS growth (
       prior   INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (item_id, kind))"""
 ADDED_TABLES_SQL += (GROWTH_SQL,)
+# PRESTUDY-NEW (3.0.27; Sonic's rulings 12-03 and 12-10, tracks/window/work/prestudy-new/SPEC.md §3-§7): per pre-studied
+# item, the words the learner has gone through — its list as the journey showed it when he marked it, plus each word he
+# has stepped onto since (waiting 0) — and the words Generate's draw found in its list since then that he hasn't
+# (waiting 1: Connect holds them while *Mine only episodes I've pre-studied* is on). Keyed (item, Word, Reading) as the
+# list's rows. A table added as growth (no schema change: an older Surasura never reads it); a plain rowid table, as
+# every added one, so the copy's and the salvage's generic reads (ORDER BY rowid) take it. The partial index keeps
+# Connect's and the door's look to the waiting rows. Rows count only while their item is marked (readers join items);
+# Remove leaves them (Put back keeps the id), the copy carries the seen rows (never the waiting: the next draw makes
+# them), a reset empties it. Dropped as easily: DROP TABLE prestudied_words.
+PRESTUDIED_WORDS = "prestudied_words"
+PRESTUDIED_WORDS_SQL = (
+    """CREATE TABLE IF NOT EXISTS prestudied_words (
+      item_id INTEGER NOT NULL,
+      word    TEXT NOT NULL,
+      reading TEXT NOT NULL,
+      waiting INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (item_id, word, reading))""",
+    "CREATE INDEX IF NOT EXISTS prestudied_words_waiting ON prestudied_words (item_id) WHERE waiting = 1",
+)
+ADDED_TABLES_SQL += PRESTUDIED_WORDS_SQL
 
 # Indexes added without a schema change (SRC perf): an index changes no row and an older Surasura reads the store as it
 # was; a new store makes them in SCHEMA_SQL, an existing one at its first open by a writer (`_added_indexes`)
@@ -1290,7 +1310,10 @@ GROUP_REFUSED = "A group lives in Current, Soon or Goal: move these there first.
 # Every table but meta and items goes out in the copy generically (fields + rows, §6.7); `works` without its derived
 # columns (WORK_NOT_COPIED: a rebuild re-derives them)
 COPY_TABLES = ("roots", "pieces", "trash", "exclusions", "anki_links", "anki_changes", "pairings",
-               "placement_log", "made_words", "made_lines", "works", GROWTH)     # growth: its 'last' rows stay out
+               "placement_log", "made_words", "made_lines", "works", GROWTH,     # growth: its 'last' rows stay out
+               PRESTUDIED_WORDS)                                                  # PRESTUDY-NEW: its waiting rows too
+# The rows of a copy table that stay out of the copy (the next Generate makes them again)
+COPY_LEAVES = {GROWTH: "kind != 'last'", PRESTUDIED_WORDS: "waiting = 0"}
 WORK_NOT_COPIED = ("search_key", "feed_in")
 # Meta keys the copy carries when the store holds them (beside epoch, log_seq, mine_line, arrivals_on and the readers)
 COPY_META_KEYS = ("soon_line", "auto_band", "rename_asks", "kept_apart", "show_groups",   # LM2
@@ -7970,6 +7993,123 @@ class Store:
                                               "prior": bool(prior)}
         return out
 
+    # --- PRESTUDY-NEW (3.0.27): the words gone through of each pre-studied item, and the ones waiting -------------- #
+    def add_seen(self, item_id, keys):
+        """PRESTUDY-NEW: the learner has gone through `keys` [(Word, Reading)] of item `item_id` — the journey's door
+        (`episode/seen`): the list he saw when he marked it, or a word he stepped onto. Each is kept seen (waiting 0):
+        a waiting one turns seen, a new one is added seen. Monotone (it never sets a word waiting), so a step is never
+        undone by a draw (`record_prestudy` touches only waiting rows) and keys sent twice change nothing. An item the
+        store doesn't hold (a reset meanwhile: ids are never reused) is passed by. Bookkeeping: no version moves and
+        no `copy_dirty` (a step a write: the copy takes them at its next write, `record_prestudy`'s seed or any other).
+        One write. -> the keys that were waiting (Connect mines them now: `level.top_up_seen`)."""
+        keys = list(dict.fromkeys((str(w), "" if r is None else str(r)) for w, r in keys or () if w))
+        if not keys:
+            return []
+        item_id = int(item_id)
+        with self._writing():
+            if not self.conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
+                return []
+            for sql in PRESTUDIED_WORDS_SQL:
+                self.conn.execute(sql)
+            waiting = {(w, r) for w, r in self.conn.execute(
+                "SELECT word, reading FROM prestudied_words WHERE item_id = ? AND waiting = 1", (item_id,))}
+            self.conn.executemany("INSERT INTO prestudied_words (item_id, word, reading, waiting) VALUES (?, ?, ?, 0) "
+                                  "ON CONFLICT (item_id, word, reading) DO UPDATE SET waiting = 0 WHERE waiting = 1",
+                                  [(item_id, w, r) for w, r in keys])
+        return [k for k in keys if k in waiting]
+
+    def record_prestudy(self, seed=None, add=None, drop=None):
+        """PRESTUDY-NEW: the draw's write (Generate's own, after its page: `static_html_generator._write_journey`), each
+        {item id: [(Word, Reading)]}: `seed` — a marked item with no rows yet (marked before this shipped, or its mark's
+        keys never arrived): its list now, as gone through, only while it still has none (a mark's keys that arrived
+        first win); `add` — words new in its list since, waiting; `drop` — waiting words no longer in its list. Only
+        waiting rows are ever deleted and a seen row is never set waiting (INSERT OR IGNORE), so a step between the
+        draw's read and this write stays. An item no longer marked is passed by. Bookkeeping: no version moves; a seed
+        sets `copy_dirty` (the copy carries seen rows). Writes of at most GROWTH_CHUNK rows, GROWTH_GAP_S apart
+        (`record_growth`'s way), the last one's lock never held for the set. -> the rows written."""
+        seed, add, drop = seed or {}, add or {}, drop or {}
+        todo = [("seed", i, k) for i, k in seed.items() if k] + [("drop", i, k) for i, k in drop.items() if k] + \
+               [("add", i, k) for i, k in add.items() if k]
+        written, part, size = 0, [], 0
+        for n, job in enumerate(todo):
+            part.append(job)
+            size += len(job[2])
+            if size < GROWTH_CHUNK and n + 1 < len(todo):
+                continue
+            if written:
+                time.sleep(GROWTH_GAP_S)
+            written += self._prestudy_part(part)
+            part, size = [], 0
+        return written
+
+    def _prestudy_part(self, part):
+        """`record_prestudy`'s one write."""
+        rows, seeded = 0, False
+        with self._writing():
+            for sql in PRESTUDIED_WORDS_SQL:
+                self.conn.execute(sql)
+            ids = sorted({int(i) for _what, i, _k in part})
+            marked = set()
+            for chunk in _chunks(ids, 500):
+                marked.update(r[0] for r in self.conn.execute(
+                    f"SELECT id FROM items WHERE prestudied_at IS NOT NULL AND id IN ({','.join('?' * len(chunk))})",
+                    chunk))
+            for what, item, keys in part:
+                item = int(item)
+                if item not in marked:
+                    continue
+                keys = [(item, str(w), "" if r is None else str(r)) for w, r in keys]
+                if what == "seed":
+                    if self.conn.execute("SELECT 1 FROM prestudied_words WHERE item_id = ? LIMIT 1", (item,)).fetchone():
+                        continue
+                    rows += self.conn.executemany("INSERT OR IGNORE INTO prestudied_words (item_id, word, reading, "
+                                                  "waiting) VALUES (?, ?, ?, 0)", keys).rowcount
+                    seeded = True
+                elif what == "add":
+                    rows += self.conn.executemany("INSERT OR IGNORE INTO prestudied_words (item_id, word, reading, "
+                                                  "waiting) VALUES (?, ?, ?, 1)", keys).rowcount
+                else:
+                    rows += self.conn.executemany("DELETE FROM prestudied_words WHERE item_id = ? AND word = ? AND "
+                                                  "reading = ? AND waiting = 1", keys).rowcount
+            if seeded:
+                self._set_meta({"copy_dirty": int(self._meta().get("copy_dirty") or 0) + 1})
+        return rows
+
+    def _prestudy_read(self, sql, ids):
+        """The rows of `sql` (its marked items' rows; `{ids}` where the ids go) — [] on a store without the table or the
+        mark's columns yet."""
+        with self._reading():
+            if not self._prestudied_column() or not self._has_table(PRESTUDIED_WORDS):
+                return []
+            if ids is None:
+                return self.conn.execute(sql.format(ids="")).fetchall()
+            out = []
+            for part in _chunks(list(dict.fromkeys(int(i) for i in ids)), 500):
+                out += self.conn.execute(sql.format(ids=f" AND p.item_id IN ({','.join('?' * len(part))})"),
+                                         part).fetchall()
+            return out
+
+    def prestudy_rows(self, ids=None):
+        """PRESTUDY-NEW: {item id: (seen frozenset, waiting frozenset)} of (Word, Reading) — the marked items with rows
+        (of `ids` only, when given); an item marked with none is missing (the draw seeds it). The draw's read, inside
+        `journey_render.store_facts`' one read transaction."""
+        out = {}
+        for item, word, reading, waiting in self._prestudy_read(
+                "SELECT p.item_id, p.word, p.reading, p.waiting FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+                "WHERE i.prestudied_at IS NOT NULL{ids}", ids):
+            out.setdefault(item, (set(), set()))[1 if waiting else 0].add((word, reading))
+        return {i: (frozenset(s), frozenset(w)) for i, (s, w) in out.items()}
+
+    def prestudy_waiting(self, ids=None):
+        """PRESTUDY-NEW: {item id: [(Word, Reading)]} — the words waiting for a look in each marked item (of `ids` only,
+        when given), as the last draw wrote them: Connect's hold, the door's `state`. Through the partial index."""
+        out = {}
+        for item, word, reading in self._prestudy_read(
+                "SELECT p.item_id, p.word, p.reading FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+                "WHERE p.waiting = 1 AND i.prestudied_at IS NOT NULL{ids} ORDER BY p.item_id, p.rowid", ids):
+            out.setdefault(item, []).append((word, reading))
+        return out
+
     def record_planned(self, order_version, pins_version):
         """At the end of a successful re-plan (2.6; Haya's E2.2). Keeps the larger values."""
         with self._writing():
@@ -8381,8 +8521,8 @@ class Store:
             for name in COPY_TABLES:
                 if name not in present:                            # an added table this store hasn't made yet
                     continue
-                c = self.conn.execute(f"SELECT * FROM {name}" + (" WHERE kind != 'last'" if name == GROWTH else "")
-                                      + " ORDER BY rowid")
+                c = self.conn.execute(f"SELECT * FROM {name}" + (f" WHERE {COPY_LEAVES[name]}" if name in COPY_LEAVES
+                                                                  else "") + " ORDER BY rowid")
                 fields = [d[0] for d in c.description]
                 keep = [n for n, f in enumerate(fields) if not (name == "works" and f in WORK_NOT_COPIED)]
                 tables[name] = {"fields": [fields[n] for n in keep],
@@ -9161,7 +9301,7 @@ def _write_image(store, image, meta):
             col = t["fields"].index("item_id")
             kept = {"fields": t["fields"], "rows": [r for r in t["rows"] if r[col] in have]}
             _insert_rows(conn, name, kept)
-    for name in ("made_words", "made_lines", GROWTH):           # outlive Remove: an item or its trash row
+    for name in ("made_words", "made_lines", GROWTH, PRESTUDIED_WORDS):   # outlive Remove: an item or its trash row
         t = tables.get(name)
         if t and t["rows"]:
             col = t["fields"].index("item_id")
@@ -9456,7 +9596,7 @@ def _rebuild(store, user_files_dir, doc, read_stat, keep_store_id=None):
         if keep_store_id:
             for sql in ADDED_TABLES_SQL:                         # an added table this store may not have made yet
                 store.conn.execute(sql)
-            for name in ("anki_links", "pairings", "made_words", "made_lines", GROWTH, "placement_log", "trash",
+            for name in ("anki_links", "pairings", "made_words", "made_lines", GROWTH, PRESTUDIED_WORDS, "placement_log", "trash",
                          "exclusions", "anki_changes", "gone", "items", "pieces", "works", "roots", "meta"):
                 store.conn.execute(f"DELETE FROM {name}")
         _write_image(store, image, meta)
@@ -16358,7 +16498,8 @@ CONNECT_MINING = "connect-mining"  # `kick.MINING`: held by Connect only while a
 # — but never Connect's never-again sets (`made_words`, `made_lines`, G1.3-4: a word whose card he deleted is never made
 # again; item ids are never reused, so their stale ids meet no new item: I-R1 / LF-5)
 RESET_TABLES = ("anki_links", "pairings", "placement_log", "trash", "anki_changes", "gone", "items", "pieces", "works",
-                GROWTH)          # Kura-GS: a fresh library's snapshots begin with it (`_reset_tables`' GROWTH_SINCE)
+                GROWTH,          # Kura-GS: a fresh library's snapshots begin with it (`_reset_tables`' GROWTH_SINCE)
+                PRESTUDIED_WORDS)   # PRESTUDY-NEW: its marks go, so do the words gone through (Put back brings both)
 # His library options (W-1's `keep_watched` too), and the log's numbering (+ readers)
 RESET_KEEP_META = ("mine_line", "arrivals_on", "keep_watched", "log_seq")
 # Why a reset is refused (nothing changed), in the window's words

@@ -28,7 +28,7 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio")
+          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen")     # + PRESTUDY-NEW
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.

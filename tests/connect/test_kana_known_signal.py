@@ -132,6 +132,34 @@ def test_a_side_file_that_cant_be_read_is_never_written_over_and_the_word_is_sti
     assert open(side, "rb").read() == damaged
 
 
+def test_a_sentence_that_cant_be_written_marks_nothing_and_the_next_read_marks_and_keeps_both(anki, monkeypatch, tok):
+    # why: the card is marked and seen in one read; a sentence lost then is lost for good (the sync never reads a
+    # suspended card while Connect is on). So the side file's write failing (a full disk, a file held) fails the read
+    # as KnownWord.json's own write would: nothing marked, nothing seen — the next read marks the card and keeps its
+    # sentence together
+    path = _known()
+    before = open(path, "rb").read()
+    _baseline(anki)
+    seen = known_signal.load("ja").get("seen")
+    anki.add(201, 11, "かなう", KANAU)
+    anki.found = [201]
+    real = anki_sync._atomic_write_json
+
+    def held(target, *a, **k):
+        if os.path.basename(target) == ti.KANA_SENTENCES_FILE:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(target, *a, **k)
+    monkeypatch.setattr(anki_sync, "_atomic_write_json", held)
+    with pytest.raises(OSError):
+        known_signal.read("ja", URL, ["DevTest"], FIELDS, SETTINGS)
+    assert open(path, "rb").read() == before and _kept() is None, "nothing marked, nothing kept"
+    assert known_signal.load("ja").get("seen") == seen, "the card is not seen: the next read finds it again"
+    monkeypatch.setattr(anki_sync, "_atomic_write_json", real)
+    out = known_signal.read("ja", URL, ["DevTest"], FIELDS, SETTINGS)
+    assert out["marked"] == ["かなう"] and _kept() == {"11": ["かなう", KANAU]}
+    assert ("敵う", "カナウ") in analyzer.load_known_words(path, tok)[0]
+
+
 def test_other_kana_cards_kept_by_the_sync_stay_and_a_one_kana_card_keeps_none(anki):
     # why: the signal adds its card beside the sync's, never in place of them; a one-kana word (か) is no such card
     _known()

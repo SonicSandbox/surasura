@@ -336,6 +336,10 @@ def _mark(language, found, state, now, why, terms=None, known=None, said=None):
                 added.append(word)
         kana = {n: said[n] for _w, _c, n in found if said and n in said}
         before_sig = anki_sync.known_signature(file.path) if entries or kana else None
+        # the sentences first, an OSError raised as KnownWord.json's own would be (as the sync's `_keep_sentences`):
+        # nothing is marked or seen, so the next read marks the card and keeps its sentence together — never a word
+        # known for good with its sentence lost (a sentence kept for a word not known yet is read for no one)
+        kept = anki_sync.keep_signal_sentences(language, kana)
         if entries:
             if data is None:
                 data = anki_sync._fresh_file(entries)
@@ -345,11 +349,6 @@ def _mark(language, found, state, now, why, terms=None, known=None, said=None):
                 data = dict(data)
                 data["words"] = list(words) + entries
             file.write(data)
-        kept = False
-        try:
-            kept = anki_sync.keep_signal_sentences(language, kana)
-        except OSError as e:        # the words are known all the same: only how a kana card reads waits
-            print(f"Count as known in Anki: a kana card's sentence wasn't kept ({e})")
         if entries or kept:
             anki_sync.follow_known_write(language, before_sig)
         return added

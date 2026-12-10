@@ -288,11 +288,12 @@ ENSURE_AUDIO_EXAMPLE = False
 #     第三, 半) counts as a number does (`_counts`: 十几本书 is 十几 + 本 + 书), and hand-checked lists of 十分 / 比较 … +
 #     a verb (十分想念) and of a verb's potential complement (看不到 is 看 + 不 + 到) are read as their words — new rows
 #     of app/cedict_data.py's SPLITS. SCHEMA_VERSION 39.
-# 64: KOTOBA-B — 〜たげ after a verb, where no word taking a 連用形 follows, is the suffix たげ, never たげる 'do for' (§ 〜たげ:
-#     言いたげな); a sound-symbolic adverb of one mora said twice or more, cut short and standing alone, is a sound (§ Sounds
-#     are no words: ぐぐっ, タタッ); the set phrases: 6-12 words now (the phrase build's R3, MAX_WORDS: the proverbs the lists
-#     rank, 鴨が葱を背負って来る), a kana ending for a grammar word's kanji form (しょってくる) and no grammar expression
-#     starting inside another inner phrase (それはそうとして: phrases.MATCHER_VERSION 8). SCHEMA_VERSION 40.
+# 64: KOTOBA-B — 〜たげ after a verb, before だ / です, に / の / さ, a mark, a space or the line's end, is the suffix たげ,
+#     never たげる 'do for' (§ 〜たげ: 言いたげな); a sound-symbolic adverb of one mora said twice or more, cut short and
+#     standing alone, is a sound (§ Sounds are no words: ぐぐっ, タタッ); the set phrases: 6-12 words now (the phrase
+#     build's R3, MAX_WORDS: the proverbs the lists rank, 鴨が葱を背負って来る), a kana ending for a grammar word's kanji
+#     form (しょってくる) and no grammar expression starting inside another inner phrase (それはそうとして:
+#     phrases.MATCHER_VERSION 8). SCHEMA_VERSION 40.
 ENGINE_REVISION = 64
 
 # Load Logic Settings from settings.json
@@ -1001,8 +1002,9 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
     疲れる (§ 〜つかれた: 歩きつかれた); then a verb's "can …" that JMdict lists as a verb of its own is that verb where it
     takes an object or stands alone in the dictionary form (§ A potential that is a verb of its own: 顔を近づける;
     `own_verbs` defaults to `own_verb_table()`, {} reads none so); then kanji 一 + 杯 is 一杯, as kana いっぱい reads (§ Kanji 一杯; `ippai=False`
-    keeps them apart: the reference data build); then a たげ the tagger reads as たげる where no word taking its
-    連用形 follows is the suffix たげ (§ 〜たげ: 言いたげな). These depend on the text alone, so the token store caches them.
+    keeps them apart: the reference data build); then a たげ the tagger reads as たげる's 連用形 after a verb, before
+    だ / です, に / の / さ, a mark, a space or the line's end, is the suffix たげ (§ 〜たげ: 言いたげな). These depend on
+    the text alone, so the token store caches them.
 
     Then a name the tagger cut into pieces is made one word (app/names.py): a katakana name no dictionary
     list spells (logic.names_katakana), and — with `library`, from the library's own tables — a katakana name
@@ -1065,8 +1067,8 @@ def join_affixes(words, joins=None, library=True, compounds=None, cut_words=None
                                    LOGIC.get("names_work_terms", True))
     # Sounds are no words (§ Sounds are no words): only a line holding an interjection, a katakana gasp or an adverb
     # and a っ has one
-    text = "".join(map(_SURFACE, words))
-    if fillers or not _GASP_CHARS.isdisjoint(text) or ("っ" in text and "副詞" in map(_POS1, words)):
+    if (fillers or not _GASP_CHARS.isdisjoint(text := "".join(map(_SURFACE, words)))
+            or ("っ" in text and "副詞" in map(_POS1, words))):
         words = _mark_sounds(words, fillers)
     return words
 
@@ -1510,7 +1512,8 @@ def _morae(surface):
 
 def _sound_shape(surface, kind):
     """Is `surface` a sound's shape (§ above)? `kind`: "i" an interjection, "f" a filler, "n" a katakana proper noun,
-    "a" a sound-symbolic adverb cut short (one mora said twice or more only)."""
+    "a" a sound-symbolic adverb cut short (a laugh's shape, as an interjection's: one mora said twice or more after
+    at most one other — never one mora alone)."""
     held = _SOUND_SHAPES.get((surface, kind))
     if held is None:
         morae = _morae(surface)
@@ -2254,7 +2257,8 @@ def _tage(words):
                 out = list(words)
             out[i] = ReadNode(w.surface, w.feature._replace(
                 pos1="接尾辞", pos2="形状詞的", pos3="*", pos4="*", cType="*", cForm="*", lemma=_TAGE, lForm="タゲ",
-                orth=_TAGE, orthBase=_TAGE, kana="タゲ", kanaBase="タゲ", pron="タゲ", pronBase="タゲ"),
+                orth=_TAGE, orthBase=_TAGE, kana="タゲ", kanaBase="タゲ", pron="タゲ", pronBase="タゲ", form="タゲ",
+                formBase="タゲ"),
                 False, getattr(w, "white_space", ""))
     return words if out is None else out
 

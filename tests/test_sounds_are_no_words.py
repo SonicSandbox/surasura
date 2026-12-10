@@ -272,6 +272,7 @@ def test_a_stretched_interjection_is_a_word(tokenizer, sanitized, line, lemma):
     ("ぐぐっ…", "ぐぐ"),                    # alone, on a line holding no interjection
     ("タタッ！", "たた"),                   # footsteps
     ("ジジッ！　電気が切れた。", "じじ"),    # a buzz
+    ("ぐぐっ とにかく押せ！", "ぐぐ"),       # a space before the と: no と-form, the cry stands alone
 ])
 def test_a_sound_adverb_of_one_mora_said_twice_standing_alone_is_no_word(tokenizer, sanitized, line, gone):
     # Why: a line of grunts made a card for ぐぐ; a cry is said, not learned (as うっ and くっ beside it).

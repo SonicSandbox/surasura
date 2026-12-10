@@ -214,6 +214,11 @@ def _isolate_user_data_root(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(root))
 
 
+# One day for the whole run (`analyzer.drawn_day`, the redraw marker's day): a Generate's child and the test's own look
+# read it from here, so a run crossing midnight never reads two days (tests/FLAKES.md, the midnight tests). Set once, in
+# the environment, so every child a test starts inherits it.
+os.environ.setdefault("SURASURA_TEST_DAY", time.strftime("%Y-%m-%d"))
+
 
 @pytest.fixture(autouse=True)
 def _no_tools_entry_from_the_shell(monkeypatch):

@@ -172,6 +172,8 @@
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+    // a line's marks as words: its tag's text (an ask, the first meeting) + its card icon's hover (STORE-SWEEP 4)
+    const J_MARK = (el) => { if (!el) return ""; const t = el.querySelector(".oc"), c = el.querySelector(".tx .cm"); return [t ? t.textContent : "", c ? c.dataset.tip : ""].filter(Boolean).join(" · "); };
     const headCount = () => { const h = $$("#stage .sh").find((el) => /Sentences/.test(el.textContent)), m = h && /Sentences · (\d+)/.exec(h.textContent); return m ? Number(m[1]) : null; };   // the word's header, "Sentences · N"
     const key = (k, o) => document.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, o || {})));
     const page = J.page, N = page.count();
@@ -753,7 +755,7 @@
       if (f && w && $('#stage [data-act="pick"]')) {
         const ks = J.shownLines(id, w).ks, k = ks[0], ln = w[9][k], lid = J.lineId(ln, J.srcOf(id, ln[1]));
         const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .oc .ak`); return el ? [el.textContent, el.dataset.tip, el.className] : null; };
-        const oc = (p) => { const el = $(`#stage .ln[data-li="${p}"] .oc`); return el ? el.textContent : ""; };
+        const oc = (p) => { const el = $(`#stage .ln[data-li="${p}"]`); return el ? J_MARK(el) : ""; };
         let rec = [];
         const swaps = (body) => ({ ok: true, at: Date.now(), swaps: rec.map((x) => Object.assign({ id: 1, word: w[0], line: lid }, x)) });
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
@@ -963,9 +965,9 @@
       if (found.card) {                                  // PROVISIONAL (J-PAGE 5): the card's sentence never hides
         const w = await at(found.card);
         await press(() => sw("false").click());
-        ok("Hidden, a word with a card whose first line is its first meeting: that line stays, On your card, unmarked", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)) && /On your card/i.test($("#stage .lines > .ln").textContent));
+        ok("Hidden, a word with a card whose first line is its first meeting: that line stays, On your card, unmarked", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)) && /On your card/i.test(J_MARK($("#stage .lines > .ln"))));
         await press(() => sw("true").click());
-        ok("Shown: the card's line carries both", marked().length === 1 && /On your card/i.test(marked()[0].textContent) && marked()[0].textContent.includes(MEET));
+        ok("Shown: the card's line carries both", marked().length === 1 && /On your card/i.test(J_MARK(marked()[0])) && marked()[0].textContent.includes(MEET));
       }
       if (found.only) {                                  // PROVISIONAL (J-PAGE 5): a word never left without a sentence
         const w = await at(found.only);
@@ -1217,8 +1219,16 @@
           if (kind && !kinds[kind] && ks[0] === 0 && (kind !== "second" || ks[1] === 1)) kinds[kind] = { i, wi };
         });
       }
-      const tagOf = (li) => { const el = $(`#stage .lines > .ln[data-li="${li}"] .oc`); return el ? el.textContent : ""; };
-      const tags = () => $$("#stage .lines > .ln .oc").map((el) => el.textContent).join(" | ");
+      const tagOf = (li) => { const el = $(`#stage .lines > .ln[data-li="${li}"]`); return el ? J_MARK(el) : ""; };
+      const tags = () => $$("#stage .lines > .ln").map(J_MARK).filter(Boolean).join(" | ");
+      // STORE-SWEEP 4 (Sonic 12-10: an icon, not text): the card's line and Surasura's pick are one icon at the
+      // sentence's end (★ green, ☆ dashed), the words only in its hover; no line's text tag says them
+      const iconOnly = () => $$("#stage .lines > .ln").every((el) => {
+        const c = el.querySelector(".tx .cm"), t = el.querySelector(".oc");
+        return !(t && /On your card|Surasura's pick/.test(t.textContent)) && (!c || (c.classList.contains("anki") && !c.textContent &&
+          (c.classList.contains("pick") ? /Surasura's pick/.test(c.dataset.tip) : /On your card/.test(c.dataset.tip)) &&
+          getComputedStyle(c, "::before").content.includes(c.classList.contains("pick") ? "☆" : "★")));
+      });
       if (kinds.second) { await goWord(kinds.second.i, kinds.second.wi); ok("#808: the card holds the second line: it says On your card, the first says nothing of the card", /On your card/.test(tagOf(1)) && !/On your card|Surasura's pick/.test(tagOf(0)), tags()); }
       if (kinds.second) {             // Sentences per word stops before the card's line: none shown is the card's
         const was = J.SET.sentences;
@@ -1230,6 +1240,8 @@
       if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("#808: the card holds the first line: On your card there, once", /On your card/.test(tagOf(0)) && (tags().match(/On your card/g) || []).length === 1, tags()); }
       if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("#808: a card none of whose lines is here: the first line says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags()); }
       if (kinds.none) { await goWord(kinds.none.i, kinds.none.wi); ok("#808: a word with no card: neither", !/On your card|Surasura's pick/.test(tags()), tags()); }
+      if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("the pick is a dashed ☆ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm.pick").length === 1, tags()); }
+      if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("the card's line is a green ★ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm:not(.pick)").length === 1, tags()); }
       ok("#808: the kinds of word checked: " + Object.keys(kinds).sort().join(" "), ["first", "none", "pick", "second"].every((k) => kinds[k]));
       // Focus: the meaning column stays by default (In Focus › Keep), goes with Hide it
       await goWord(E, 0);

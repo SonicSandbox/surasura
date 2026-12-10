@@ -132,6 +132,9 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln .tx { font:400 var(--ssz)/1.5 var(--f-ja); } .zh .ln .tx { font-family:var(--f-zh); }
 .ln .tx b { color:var(--accent); font-weight:700; }
 .ln .oc { font:700 10.5px var(--f-ui); letter-spacing:.08em; color:var(--accent); text-transform:uppercase; }
+.ln .tx .cm { width:18px; height:18px; margin-left:8px; vertical-align:2px; font-size:10px; cursor:default; }
+.ln .tx .cm::before { content:"★"; } .ln .tx .cm.pick::before { content:"☆"; }   /* drawn, never the sentence's text */
+.ln .tx .cm.pick { border-style:dashed; opacity:.8; }
 .ln .oc .ak { color:var(--ink-dim); } .ln .oc .ak.waits { color:var(--warn); } .ln .oc .ak.running::after { margin-left:6px; vertical-align:-1px; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
@@ -1042,18 +1045,26 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
   const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
-  const tags = [made || k === cardLine(w) && !MADE_W.has(w[0]) ? "On your card" : ask ? askTag(ask) : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
+  // the line its card holds (or will take): one icon at the sentence's end, the words in its hover (STORE-SWEEP 4, Sonic
+  // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for its card's line, a dashed ☆ for
+  // Surasura's pick (PROVISIONAL)
+  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && !ask && pick;
+  const cm = carded ? `<span class="anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}"></span>`
+    : picked ? `<span class="anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}"></span>` : "";
+  const tags = [carded || picked ? "" : ask ? askTag(ask) : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
   const oc = tags.length ? `<div class="oc">${tags.join(" · ")}</div>` : "";
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}${cm}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
    number), so "On your card" is the card's sentence, never just the first line; -1 when the word has no card or none of
    its lines is the card's (then its first line is marked *Surasura's pick*, PROVISIONAL: the one Surasura would put on
    it, and ⇄'s line until you choose another). */
 const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
+const CARD_TIP = "★ On your card\nYour Anki card holds this sentence";
+const PICK_TIP = "☆ Surasura's pick\nThe sentence its card would take, until you choose another";
 function linesShown(w) { const n = Number(SET.sentences) || 0; return n > 0 ? Math.min(n, w[9].length) : w[9].length; }
 /* The first-meeting line (SPEC § Sentences are the list's; Sonic: its own marked line, shown by default, hideable):
    of the lines shown, the first whose source is the episode the word is first met in (its own, w[5]; outside Only i+1
@@ -1395,7 +1406,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["On your card: the sentence your Anki card holds, when it is one of these.", "Surasura's pick: the one Surasura would put on its card, when none of these is your card's.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["★ at a sentence's end: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the one it would put on its card, when none of these is your card's.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],

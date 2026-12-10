@@ -895,7 +895,7 @@ function lineId(ln, src) {
 /* ⇄ / Add now's asks (JOURNEY-PENDING; his rule: every press reacts at once, pending → running → done): word + the
    line's key → {state, why, word}, read back from Swap's own record (`state`'s `swaps`, door_routes.swaps_state: the
    key the page sent, kept on the ask), so a reload or another window shows them too. The asked line's tag says it
-   (pending · running · waits, its hover what for), then *On your card* once made from it; only that line, never the
+   (pending · running · waits, its hover what for), then the card's ★ once made from it; only that line, never the
    word's others. A press still on its way (`send`) is the page's own until its answer. Words PROVISIONAL. */
 const ASKS = new Map(), MADE_W = new Set();
 const ASK_STATES = ["pending", "running", "waits", "made"];
@@ -1059,8 +1059,8 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}${cm}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
-   number), so "On your card" is the card's sentence, never just the first line; -1 when the word has no card or none of
-   its lines is the card's (then its first line is marked *Surasura's pick*, PROVISIONAL: the one Surasura would put on
+   number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of
+   its lines is the card's (then its first line carries the dashed ☆, *Surasura's pick*, PROVISIONAL: the one Surasura would put on
    it, and ⇄'s line until you choose another). */
 const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
 const CARD_TIP = "★ On your card\nYour Anki card holds this sentence";

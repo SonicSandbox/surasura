@@ -374,7 +374,36 @@ def test_P_LF_4_a_title_joined_onto_another_is_one_title_one_piece_and_one_undo_
     assert {i: _piece(store, i) for i in ma + mb} == pieces
     assert all(_work(store, i) == wa for i in ma) and all(_work(store, i) == wb for i in mb)
     assert works() == works_before, "every title as it was (its feed version apart)"
+    assert json.loads(store.meta().get("kept_apart") or "[]") == [sorted([wa, wb])], "his *Keep apart* back too"
     assert pieces_ok(store) is None
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_undoing_same_show_as_puts_back_the_keep_apart_answers_the_merge_dropped(language):
+    """STORE-SWEEP 1: two titles sharing a name, kept apart by the learner (*Keep apart*); then *Same show as…* joins
+    one of them into a third title (`merge_works`, which forgets the merged-away title's answers: `_drop_apart`). Its
+    Undo gives the title back — and the answer with it, so *Same title?* never asks again what he already answered.
+    An answer he gave after the merge stays (the value check), and one about the merge's own two titles comes back
+    too. Why: before, the Undo left `meta.kept_apart` as the merge wrote it — the pair gone for good."""
+    store = migrated(language, shows=2, episodes=2)
+    data_dir, _u = roots(language)
+    w = names(language)
+    one = _work(store, store.insert([touch(data_dir, f"HighPriority/{w[81]}/{w[82]}.srt")], "now").added[0])
+    two = _work(store, store.insert([touch(data_dir, f"GoalContent/Extra/{w[81]}/{w[83]}.srt")], "goal").added[0])
+    store.rename_work(two, w[81])
+    shows = [i for i in store.ids("goal") if store.item(i)["parent_folder"] and _work(store, i) not in (one, two)]
+    show = _work(store, shows[0])
+    other = next(_work(store, i) for i in shows if _work(store, i) != show)
+    assert store.keep_apart([one, two]) and store.keep_apart([show, two])
+    before = json.loads(store.meta()["kept_apart"])
+    merged = store.merge_works(show, [two])
+    assert json.loads(store.meta().get("kept_apart") or "[]") == [], "the merge forgot the merged-away title's answers"
+    assert store.keep_apart([one, other]), "an answer given after the merge"
+    store.undo(merged)
+    assert store.conn.execute("SELECT 1 FROM works WHERE id = ?", (two,)).fetchone()
+    assert sorted(map(sorted, json.loads(store.meta()["kept_apart"]))) == sorted(before + [sorted([one, other])])
+    assert store.same_titles() == [], "*Same title?* never asks again what he answered"
     store.close()
 
 

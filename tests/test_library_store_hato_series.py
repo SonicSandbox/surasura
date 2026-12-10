@@ -255,7 +255,10 @@ def test_the_old_rules_hato_title_joins_its_show_once_and_one_undo_brings_it_bac
     title = _show(store, data_dir, show)
     items = _old_rule(store, data_dir, monkeypatch, language, show, show, (5, 6, 7))
     old = _work(store, items[0])
+    elsewhere = _show(store, data_dir, names(language)[91])
+    store.keep_apart([old, elsewhere])          # STORE-SWEEP 1: his answer about the old title, carried to the show
     change = store.join_hato_folders()
+    assert json.loads(store.meta()["kept_apart"]) == [sorted([title, elsewhere])]
     assert change is not None
     assert [_work(store, i) for i in items] == [title] * 3
     name, others, _key = _titles(store)[title]
@@ -268,6 +271,7 @@ def test_the_old_rules_hato_title_joins_its_show_once_and_one_undo_brings_it_bac
     store.undo(change)
     assert [_work(store, i) for i in items] == [old] * 3
     assert _titles(store)[old][0] == f"Hato/{show}"
+    assert json.loads(store.meta()["kept_apart"]) == [sorted([old, elsewhere])], "his answer back on the old title"
     assert pieces_ok(store) is None
     store.close()
 

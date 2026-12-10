@@ -582,6 +582,7 @@ NOT_SHOWN = {
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",
+    "best_next_view": "state: *Best to mine next*'s switch, remembered (WL-5); the sheet is the library's, not a setting",
     "paused": "state: the circles paused with a click at the bar's bottom left (Mado-PZ), resumed the same way",
     "skipped_version": "state: its way back is App's *Offer <version> again*",
     "youtube_risk_acknowledged": "the downloader's own one-time ask",
@@ -709,7 +710,7 @@ def defaults():
 
 
 def plain(value):
-    """A plain, changeable copy of a settings value (the service's `get()` is frozen: mappings and tuples)."""
+    """A plain, changeable copy of a settings value (the service's `get()` is frozen: `FrozenDict` / `FrozenList`)."""
     if isinstance(value, Mapping):
         return {k: plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

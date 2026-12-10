@@ -1842,6 +1842,21 @@ class ShellWindow(QMainWindow):
             self.dock.sheet_requested.connect(self.goal_sheet.toggle)
             self.register_overlay(self.goal_sheet)
         # --- end W3.2 Q2
+        # --- WL-5: *Best to mine next* — its link at the right end of Current's heading, shown only while *Word list*
+        # is chosen (`_show_level`), and its sheet; the figures from `services/density.py` on its own worker
+        self.best_next, self.best_link, self._best = None, None, None
+        current = self.page_widgets.get("current")
+        if self.moves is not None and hasattr(current, "head_row"):
+            from app.qt import best_next, bridge as qbridge
+            self.best_link = best_next.Link(current)
+            self.best_link.setVisible(False)
+            current.head_row.addWidget(self.best_link)
+            self.best_next = best_next.BestSheet(self, current, self.best_link)
+            self.best_link.clicked.connect(lambda _c=False: self.best_next.toggle())
+            self.register_overlay(self.best_next)
+            self._best_relay = qbridge.Relay(self.best_next)
+            self._best_relay.said.connect(self.best_next.set_ranked)
+        # --- end WL-5
         # --- W3.2 Q4: Finished's actions (`finished.py`): Put back, ⋯, *What if I added it back?*, the importer and
         # Explorer's files on the Finished tab — given a writer, as the moves are
         self.finished = None
@@ -2100,6 +2115,7 @@ class ShellWindow(QMainWindow):
             if view.goal is not None:
                 sheet.set_goal(view.goal)
             sheet.view_shown(view)                  # --- end W3.2 Q2
+        self._best_ask(view)                        # --- WL-5: its figures, only while its link shows
         if moved:                                   # a view that changed no list paints nothing ahead
             self._warm_hidden_pages()
         star = getattr(self, "star_ask", None)      # Surasura's star ask: once, when your own cards first land
@@ -2206,6 +2222,57 @@ class ShellWindow(QMainWindow):
             self.open_arrivals()
         return True
     # --- end W3.2 Q1
+
+    # --- WL-5: *Best to mine next* ---------------------------------------------------------------------------------- #
+    def _best_shown(self, on):
+        """The link shown while *Word list* is chosen for this language; otherwise no link, no sheet and no provider
+        (nothing is counted for a learner who never sees it)."""
+        link = getattr(self, "best_link", None)
+        if link is None:
+            return
+        if link.isHidden() == bool(on):
+            link.setVisible(bool(on))
+        if on:
+            current = self.page_widgets.get("current")
+            self._best_ask(getattr(current, "view_model", None))
+            return
+        if self.best_next.isVisible():
+            self.best_next.close()
+        held, self._best = self._best, None
+        if held is not None:
+            held[1].close()
+        self.best_next.set_ranked(None)
+        self.best_next.counted = False
+
+    def _best_provider(self):
+        """The sheet's `density.Density` over the numbers the rows show; a language switch's new numbers make a new
+        one, the old one closed. None without numbers."""
+        given = getattr(self.services, "density", None)          # (a test's provider)
+        if given is not None:
+            return given
+        numbers = getattr(getattr(self.services, "writer", None), "numbers", None)
+        if numbers is None or not hasattr(numbers, "held_new"):
+            return None
+        held = self._best
+        if held is not None and held[0] is numbers:
+            return held[1]
+        from app.services.density import Density
+        provider = Density(numbers, self.language, settings=self.services.settings.get)
+        if held is not None:
+            held[1].close()
+        self._best = (numbers, provider)
+        return provider
+
+    def _best_ask(self, view):
+        """A view while the link shows: the ranks asked again (a move or a Done is a lookup there; a Generate or a
+        mark the one walk)."""
+        link = getattr(self, "best_link", None)
+        if view is None or link is None or link.isHidden():
+            return
+        provider = self._best_provider()
+        if provider is not None:
+            provider.ask(view, self._best_relay.call)
+    # --- end WL-5
 
     # --- W3.2 Q2: Goal's sheet at a title (Mado-SH) ------------------------------------------------------------ #
     def show_goal(self, work_id, found=None):
@@ -4199,6 +4266,7 @@ class ShellWindow(QMainWindow):
         word_list = (-1 if n is None else n) if mode == "list" else None
         d.pop.set_level(band, automatic, waiting=waiting, coverage=coverage, word_list=word_list)
         self._paint_level()
+        self._best_shown(mode == "list")             # --- WL-5: the link only while *Word list* picks the words
 
     # W3.1b: the Level menu's slider, Automatic and readout
     def _level_write(self, value):
@@ -4963,6 +5031,12 @@ class ShellWindow(QMainWindow):
         held = getattr(self, "_title_words", None)        # --- Hover-W: the word card's worker and store reader go
         if held is not None:
             self._title_words = None
+            held[1].close()
+        held = getattr(self, "_best", None)               # --- WL-5: *Best to mine next*'s worker and store reader
+        if getattr(self, "best_link", None) is not None:
+            self.best_link.setVisible(False)              # (no view after this asks again: never a new worker)
+        if held is not None:
+            self._best = None
             held[1].close()
         qcovers.stop_scan()                               # --- W3.2 Q6: the disk scan stops between titles
         if getattr(self, "_fetcher", None) is not None:  # --- W3.2 L3: the online covers stop (between requests)

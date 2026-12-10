@@ -209,6 +209,18 @@ QScrollArea#goalsheetscroll {{ background: transparent; border: 0; }}
 QWidget#goalsheetbody {{ background: transparent; }}
 QToolButton#goalsheetclose, QToolButton#goaltilemore {{ color: {c['overlay-ink-dim']}; }}
 /* --- end W3.2 Q2 --- */
+/* --- WL-5: Best to mine next (best_next.py: its face, heading and rows are painted, as Goal's sheet's) --- */
+QScrollArea#bestnextscroll {{ background: transparent; border: 0; }}
+QWidget#bestnextbody {{ background: transparent; }}
+QToolButton#bestnextclose, QToolButton#bestnextmore {{ color: {c['overlay-ink-dim']}; }}
+QToolButton#bestnextview-whole, QToolButton#bestnextview-next {{ background: transparent; border: 0;
+  border-bottom: 2px solid transparent; color: {c['overlay-ink-dim']}; {font('body')} font-weight: 400; }}
+QToolButton#bestnextview-whole:hover, QToolButton#bestnextview-next:hover {{ color: {c['ink']}; }}
+QToolButton#bestnextview-whole:checked, QToolButton#bestnextview-next:checked {{ color: {c['ink']};
+  border-bottom: 2px solid {c['accent']}; }}
+QToolButton#bestnextview-whole:focus, QToolButton#bestnextview-next:focus {{ border: 2px solid {c['accent']};
+  border-radius: 6px; }}
+/* --- end WL-5 --- */
 QTabBar::tab {{ background: transparent; color: {c['ink-dim']}; border: 0; border-bottom: 2px solid transparent;
   padding: {px(10)} {px(14)} {px(9)} {px(14)}; {font('tab')} }}
 QTabBar::tab:selected {{ color: {c['ink']}; border-bottom: 2px solid {iris}; }}

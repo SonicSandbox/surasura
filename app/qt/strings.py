@@ -2679,3 +2679,39 @@ UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on th
 UKAI_ALLOW_NO = "Not now"
 UKAI_ALLOW_NO_TIP = "Nothing is paired: ask again from Ukai's menu (Esc)"
 # --- end Ukai's pairing
+# --- WL-5: *Best to mine next* (WHITELIST SPEC § 5 + Part 2; every word PROVISIONAL): the link at the right end of
+# Current's heading while *Word list* is chosen, and its sheet
+BEST_LINK_TIP = "Best to mine next"
+BEST_LINK_NAME = "Best to mine next"
+BEST_HEADING = "Best to mine next"
+BEST_NAME = "Best to mine next: your titles by new words an hour"
+BEST_CLOSE = "✕"
+BEST_CLOSE_NAME = "Close Best to mine next"
+BEST_CLOSE_TIP = "Close (Esc, or click anywhere outside it)"
+BEST_VIEWS = {"whole": "Whole show", "next": "Next 2 hours"}
+BEST_VIEW_TIPS = {"whole": "New words an hour from where you are to its end\n• Which title to start, if you'll finish it",
+                  "next": "New words an hour in each title's next 2 hours\n• Which title to watch next"}
+BEST_SUB = {"whole": "New words an hour to its end · your word list",
+            "next": "New words an hour in its next 2 hours · your word list"}
+BEST_TIERS = {"now": "Current", "soon": "Soon", "goal": "Goal"}
+BEST_META = "{n} new · {hours}"
+BEST_META_REST = "rest: {n} new · {hours}"
+BEST_RATE = "{rate} /h"
+BEST_ROW_NAME = "{rank}. {title} · {meta} · {rate}"          # a row's accessible name
+BEST_TIP = ("{title}: about {rate} new words an hour\n{n} new in {hours} ({files} files) · counted as if it were at "
+            "the top of Current")
+BEST_TIP_SHORT = "\nUnder 30 minutes in all: listed after the rest"
+BEST_HOURS = "{h} h {m:02d}"
+BEST_MINUTES = "{m} min"
+BEST_UP = "↑"
+BEST_UP_TIP = "To the top of Current"
+BEST_UP_HERE_TIP = "At the top of Current already"
+BEST_UP_NAME = "Move {title} to the top of Current"
+BEST_GONE = "{title} has moved since these ranks were counted: nothing moved"
+BEST_AT_TOP = "{title} is at the top of Current already"
+BEST_SHOW_ALL = "Show all {n} ›"
+BEST_SHOW_ALL_TIP = "Every title, ranked"
+BEST_SHOW_ALL_NAME = "Show every title"          # *Show all*'s name before the first ranks (its text follows them)
+BEST_COUNTING = "Counting your titles' new words…"
+BEST_NOTHING = "Nothing to rank yet: Generate first"
+# --- end WL-5

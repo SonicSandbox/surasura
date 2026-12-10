@@ -13,7 +13,6 @@ import importlib.util
 import os
 import subprocess
 import sys
-from types import MappingProxyType
 
 import pytest
 
@@ -21,7 +20,7 @@ from app import plan_rules, settings_manager, settings_placement
 from app.connect import settings_values
 from app.qt import settings_catalog as catalog
 from app.qt import settings_strings as S
-from app.services.settings import freeze
+from app.services.settings import FrozenDict, FrozenList, freeze
 from app.settings_placement import OWNERS, PLACED
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -639,10 +638,10 @@ def test_a_change_never_writes_a_key_outside_its_own_row():
 
 
 def test_values_read_dotted_paths_per_language_entries_and_defaults_from_a_frozen_copy():
-    """What the page reads is the settings service's frozen copy: mappings and tuples."""
+    """What the page reads is the settings service's frozen copy: read-only dicts and lists (FROZEN-READS)."""
     settings = freeze({"logic": {"selection": {"band": "rare"}}, "anki_sync_decks": {"ja": ["日本語::Mining"]},
                        "connect_backlog_cap": {"zh": 80}})
-    assert isinstance(settings, MappingProxyType)
+    assert type(settings) is FrozenDict and type(settings["anki_sync_decks"]["ja"]) is FrozenList
     assert catalog.value(catalog.ROW["level"], settings, "ja") == {"logic.selection.band": "rare",
                                                                     "logic.selection.auto": False}
     assert catalog.value(catalog.ROW["anki_decks"], settings, "ja") == ["日本語::Mining"]

@@ -76,7 +76,7 @@ def terms(settings):
     value = (settings or {}).get("known_from_anki", settings_manager.DEFAULT_SETTINGS["known_from_anki"])
     if isinstance(value, str):
         value = [value]
-    if isinstance(value, tuple):        # the 3.0 window's settings are frozen: its lists are tuples (review r2 #1)
+    if isinstance(value, tuple):        # a tuple reads as its list (frozen lists were tuples before FROZEN-READS)
         value = list(value)
     if not isinstance(value, list):
         print("Count as known in Anki is off: known_from_anki isn't a list of terms.")

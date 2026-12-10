@@ -8,6 +8,7 @@ What a wrong answer costs: a word called "no card" that has one (made since from
 card coming from a better sentence elsewhere), a hover that never says it, or a ledger read on the window's thread.
 """
 import json
+import time
 
 import pytest
 
@@ -83,6 +84,29 @@ def test_the_ledger_unreadable_keeps_the_last_words_and_never_fails_the_count(tm
         assert chips.idle(10)
         got = chips.answers()
         assert got[("left", 1)] == (("心の声", NO_DEF),)             # the last words stand
+    finally:
+        chips.close()
+        assert chips.idle(10)
+
+
+def test_a_busy_ledger_reads_the_words_again_later_without_a_new_ask(tmp_path, monkeypatch):
+    # why (review S1): the words read once with the cards that moved — a busy ledger then (None) must not leave the ✓
+    # naming nothing until its card count moves again, which may not happen this session
+    monkeypatch.setattr(card_chip, "RETRY_S", 0.05)
+    lib = _NoCard(tmp_path)
+    lib.made, lib.flags, lib.left = {1: {"手紙"}}, {1: {"手紙": True}}, {1: [("心の声", NO_DEF)]}
+    chips = lib.chips()
+    readable = chips._read_left
+    busy = [True]
+    chips._read_left = lambda lang, ids: None if busy and busy.pop() else readable(lang, ids)
+    try:
+        chips.want({1: ("a.srt", 1, 1)})
+        assert chips.idle(10)
+        for _ in range(200):                           # the retry round, by itself: no second ask
+            if chips.answers().get(("left", 1)):
+                break
+            time.sleep(0.05)
+        assert chips.answers().get(("left", 1)) == (("心の声", NO_DEF),)
     finally:
         chips.close()
         assert chips.idle(10)

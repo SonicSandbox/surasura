@@ -451,6 +451,8 @@ class Chips:
         # RR-FIX (C): the words its pick made no card for, read with its made words (None: the last ones stand) — never
         # one whose card comes from another line (Best) or that Anki Miner found a card for: those have one
         left = self._read_left(self.language, made_owed) if made_owed and listed is not None else None
+        if made_owed and listed is not None and left is None:
+            self._failed = True                        # (review S1) the ledger busy: its words read again later
         if left is not None:
             from app.connect import ledger
             for item_id in made_owed:
@@ -504,7 +506,8 @@ class Chips:
             if item_id not in self._files:
                 continue                                       # no count of it yet: looked at again at its next ask
             # its made words owed while the store (or the ledger's marks) can't be read: read again next round
-            cards = None if (made is None or listed is None) and item_id in made_owed else asks[item_id][2]
+            cards = None if (made is None or listed is None or left is None) and item_id in made_owed \
+                else asks[item_id][2]
             self._looked[item_id] = tuple(asks[item_id][:2]) + (cards,)
         # rows: the ones gone, the ones new
         for key in [k for k in self._rows if k not in rows]:

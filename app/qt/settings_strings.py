@@ -341,10 +341,11 @@ ROWS = {
                               "sentence dial best nearest which sentence card sentence line example context young "
                               "words recently learned i+1 better sentence"),
     # Kyou-A (Sonic's answers 1–5, 2026-11-15): the library's own option (settings_store.py) — Mado-PZ2 (Sonic,
-    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name
+    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name.
+    # JUNBAN-ORDER (3.0.27, PROVISIONAL): each title's cards follow the learner's Study order, never Score of its own
     "new_cards_from": ("Learn two shows at once",
-                       "On: your new cards a day split evenly between Current's first two titles, the most useful "
-                       "words first. Off: Current in order. Study its cards first still goes ahead",
+                       "On: your new cards a day split evenly between Current's first two titles, each in your Study "
+                       "order. Off: Current in order. Study its cards first still goes ahead",
                        "On: Current's first two titles side by side. Off: Current in order.",
                        "parallel side by side two shows both shows at the same time new cards top two titles split "
                        "order mine new cards come from"),

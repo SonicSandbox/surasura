@@ -308,6 +308,7 @@ class MasterDashboardApp:
         self.var_open_app_mode = tk.BooleanVar(value=False)
         self.var_strategy = tk.StringVar(value="freq")
         self.var_target_coverage = tk.IntVar(value=90)
+        self.var_sentence_target = tk.StringVar(value="")     # COVERAGE-SENT: the coverage box shows the sentence one
         self.var_split_length = tk.IntVar(value=3000)
         self.var_language = tk.StringVar(value="ja")
         self.var_zh_script = tk.StringVar(value="asis")  # read all Chinese as one script (asis/s/t)
@@ -714,8 +715,14 @@ class MasterDashboardApp:
             self._refresh_band_preview()
         else:
             self.freq_frame.pack_forget()
+            self._show_sentence_target()
             self.coverage_frame.pack(side=tk.TOP, fill=tk.X)
             self.save_settings() # Save on switch
+
+    def _show_sentence_target(self):
+        """The coverage box's number: this language's sentence target as settings.json holds it (COVERAGE-SENT)."""
+        target = settings_manager.sentence_target(getattr(self, "_current_settings", None), self.var_language.get())
+        self.var_sentence_target.set(f"{target} % of sentences")
 
     # --- Density-band selection: slider + live preview (reads the last run's token index) ------
     def _save_band_debounced(self, *args):
@@ -1638,10 +1645,12 @@ class MasterDashboardApp:
         # 2. Coverage Entry (Hidden initially)
         self.coverage_frame = ttk.Frame(self.options_container)
         
-        ttk.Label(self.coverage_frame, text="Target Coverage (%):").pack(side=tk.LEFT)
-        ttk.Entry(self.coverage_frame, textvariable=self.var_target_coverage, width=5).pack(side=tk.LEFT, padx=(5, 0))
-        ttk.Label(self.coverage_frame, text="(e.g. 90, 95)").pack(side=tk.LEFT, padx=(5, 0))
-        ToolTip(self.coverage_frame, "Generate a word list to reach this cumulative coverage % across all selected files.")
+        # COVERAGE-SENT (3.0.27): Coverage % counts sentences with no new word; this box shows the language's sentence
+        # target (set in the 3.0 window's Settings), never the retired word target it used to edit
+        ttk.Label(self.coverage_frame, text="Target Coverage:").pack(side=tk.LEFT)
+        ttk.Label(self.coverage_frame, textvariable=self.var_sentence_target).pack(side=tk.LEFT, padx=(5, 0))
+        ToolTip(self.coverage_frame, "Sentences with no new word, in %.\nSet it in Settings (the 3.0 window).")
+        self.var_language.trace_add("write", lambda *_a: self._show_sentence_target())
 
         # Initialize UI state
         self.update_strategy_ui()

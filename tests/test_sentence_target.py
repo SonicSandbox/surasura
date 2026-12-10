@@ -478,3 +478,72 @@ def test_by_episode_the_progressive_list_learns_each_word_in_the_episode_that_to
         key = (row["Word"], row["Reading"])
         if key in at:
             assert int(row["Sequence"]) - 1 >= at[key], f"{key}: shown before the episode that took it"
+
+
+# --- the window's half of the move: the Generate's end reads the saved move, the note shows once per language -------- #
+class _Settings:
+    """`Services.settings` as `_coverage_moved` reads it: the copy in memory, and the file read again."""
+
+    def __init__(self, held, on_file):
+        self.held, self.on_file, self.reloads = held, on_file, 0
+
+    def get(self):
+        return self.held
+
+    def reload(self):
+        self.reloads += 1
+        return self.on_file
+
+
+@pytest.mark.parametrize("case, held, on_file, outcome, told", [
+    ("moved", {"strategy": "coverage"}, {"coverage_moved": {"ja": [90, 69]}}, "current", [("ja", 90, 69)]),
+    ("a failed run", {"strategy": "coverage"}, {"coverage_moved": {"ja": [90, 69]}}, "failed", []),
+    ("the level", {"strategy": "freq"}, {"coverage_moved": {"ja": [90, 69]}}, "current", []),
+    ("moved before", {"strategy": "coverage", "coverage_moved": {"ja": [90, 69]}}, {}, "current", []),
+    ("own target", {"strategy": "coverage", "sentence_target_by_language": {"ja": 85}}, {}, "current", []),
+    ("nothing saved", {"strategy": "coverage"}, {"coverage_moved": {"zh": [90, 70]}}, "current", []),
+    ("hand-edited", {"strategy": "coverage"}, {"coverage_moved": {"ja": "90→69"}}, "current", []),
+])
+def test_the_window_hears_a_move_once_the_file_holds_it_and_only_after_a_finished_coverage_run(
+        case, held, on_file, outcome, told):
+    """`shell.Services._coverage_moved` (a Generate's thread): the analyzer saved the move in settings.json itself; the
+    window's copy in memory is read again (every later Generate's args come from it) and the note told, only when the
+    run finished, the language is on Coverage %, its move was open, and the file says what it became."""
+    pytest.importorskip("PyQt6")
+    from types import SimpleNamespace
+
+    from app.qt import shell
+    heard = []
+    services = SimpleNamespace(settings=_Settings(held, on_file), coverage_heard=[lambda *v: heard.append(v)])
+    shell.Services._coverage_moved(services, SimpleNamespace(language="ja"), outcome)
+    assert heard == told, case
+    # (the file is read only when the move was open after a finished Coverage % run: never on every Generate)
+    assert services.settings.reloads == (1 if case in ("moved", "nothing saved", "hand-edited") else 0), case
+
+
+def test_the_one_time_note_says_both_numbers_once_per_language_never_per_library():
+    """`Hints.coverage_moved`: the move happens once per language (settings.json's `coverage_moved`), so its note is
+    kept per language, not per library — and says the word % and the sentence % it became."""
+    pytest.importorskip("PyQt6")
+    from types import SimpleNamespace
+
+    from app.qt import hints as hints_module
+    from app.qt import strings
+    settings = {"hints_seen": []}
+    shown = []
+    win = SimpleNamespace(
+        services=SimpleNamespace(settings=SimpleNamespace(get=lambda: settings, set=settings.update), setup_open=None),
+        toasts=SimpleNamespace(dragging=False, alive=False, show=lambda text, **_k: shown.append(text)),
+        moves=SimpleNamespace(reader=SimpleNamespace(store_id=lambda: "lib1")), isMinimized=lambda: False)
+    now = [0.0]
+    h = hints_module.Hints(win, clock=lambda: now[0])
+    h.coverage_moved("ja", 90, 69)
+    assert shown == [strings.HINT_COVERAGE_MOVED.format(words=90, sentences=69)]
+    assert "90% of words" in shown[0] and "69% of sentences" in shown[0]
+    now[0] += hints_module.GAP_S + 1
+    win.moves.reader.store_id = lambda: "lib2"                   # another library: the same language, moved already
+    h2 = hints_module.Hints(win, clock=lambda: now[0])
+    h2.coverage_moved("ja", 90, 69)
+    assert len(shown) == 1
+    h2.coverage_moved("zh", 90, 70)                              # the other language's own move: its own note
+    assert len(shown) == 2 and "70% of sentences" in shown[1]

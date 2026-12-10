@@ -26,7 +26,8 @@ def _counted(tokenizer, text):
     "妹は何か言いたげだった。",                         # before だ
     "言いたげで、でも黙っていた。",                     # before で
     "言いたげ",                                         # the line's end
-    "言いたげ　顔をそむけた",                           # a space
+    "言いたげ　顔をそむけた",                           # a full-width space (a 空白 word)
+    "言いたげ 顔をそむけた",                            # an ASCII space (the next word's white_space)
 ])
 def test_tage_after_a_verb_is_the_suffix_never_tageru(tokenizer, text):
     # Why: 聞きたげに made a card for たげる 'do for (someone)'; the line says 'looking as if wanting to ask'.

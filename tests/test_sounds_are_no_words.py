@@ -288,3 +288,11 @@ def test_a_sound_adverb_of_one_mora_said_twice_standing_alone_is_no_word(tokeniz
 ])
 def test_a_sound_adverb_before_its_to_or_of_one_mora_stays_a_word(tokenizer, sanitized, line, word):
     assert word in [lemma for _s, tokens in _sentences(tokenizer, line) for lemma, _surface in tokens]
+
+
+def test_a_sound_adverb_before_a_glued_to_is_never_a_sound_even_unjoined(tokenizer):
+    # Why: the sound word + と join makes ぐぐっと one word before this step, but the step itself must not take the cry
+    # before its と-form as a sound where the join did not run (the tagger's words as read: ぐぐっ + と + ！).
+    words = tokenizer.tagger("ぐぐっと！")
+    assert [w.surface for w in words][:2] == ["ぐぐっ", "と"]
+    assert not any(isinstance(w, analyzer.SoundNode) for w in analyzer._mark_sounds(words, False))

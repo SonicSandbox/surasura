@@ -8780,6 +8780,10 @@ def _upgrade_1_to_2(store):
     for sql in ADDED_TABLES_SQL + SCHEMA_2_SQL:
         if sql not in later:
             conn.execute(sql)
+    if "seen_before" not in {r[1] for r in conn.execute("PRAGMA table_info(works)")}:
+        for sql in SEEN_SQL:                                   # SPOILER-SAFE: *Seen it before*'s column with its table
+            conn.execute(sql)
+        store._seen = False
     meta = store._meta()
     if "migrated_at" not in meta:
         for sql in later:

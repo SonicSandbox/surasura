@@ -193,9 +193,9 @@ SEEN_MOST = 1000        # keys a call: a mark's list in pieces of this many (≈
 def door_seen(body, app=None):
     """`episode/seen` (PRESTUDY-NEW): the learner has gone through `keys` of episode `id` — the words the page showed
     him when he marked it, or the words he stepped onto (batched by the page's queue) -> {seen, was_waiting}: how
-    many were read, and how many were waiting for a look. Those, while *Mine only episodes I've pre-studied* is on,
-    get their top-up now (`level.top_up_seen`: an episode already mined; never one watched or out of the learning
-    order) and Connect is kicked. Adding to the set is monotone, so a call the page sends twice (a queue retried after
+    many were read, and how many were waiting for a look. Those (and any still owed), while *Mine only episodes I've
+    pre-studied* is on, get their top-up now (`level.top_up_seen`: an episode already mined; never one watched or out
+    of the learning order) and Connect is kicked. Adding to the set is monotone, so a call the page sends twice (a queue retried after
     a closed app) changes nothing."""
     from app import library_store
     lang = _language(body, app)
@@ -210,16 +210,16 @@ def door_seen(body, app=None):
             was = store.add_seen(item, [tuple(k) for k in keys])
         except library_store.StoreBusy:
             _refuse("Surasura's library is busy: try again in a moment.", "busy")
-        if was:
-            _top_up(store, lang, item, was)
+        _top_up(store, lang, item)
     finally:
         store.close()
     return {"seen": len(keys), "was_waiting": len(was)}
 
 
-def _top_up(store, lang, item, keys):
-    """PRESTUDY-NEW: words that waited for a look, stepped onto — with the switch on, Connect's top-up of them and a
-    kick (`_kick`). Never the route's failure: a ledger that can't be written now leaves them to the next raise."""
+def _top_up(store, lang, item):
+    """PRESTUDY-NEW: words that waited for a look, stepped onto (this step's and any still owed) — with the switch on,
+    Connect's top-up of them and a kick (`_kick`). Never the route's failure: a ledger that can't be written now, or
+    another open job of the episode, leaves them owed (the store's) for Connect's next look (`level.top_up_seen`)."""
     try:
         from app import settings_manager
         if not settings_manager.prestudied_only(settings_manager.load_settings()):
@@ -227,8 +227,8 @@ def _top_up(store, lang, item, keys):
         from app.connect import level
         from app.connect.ledger import Ledger
         with Ledger() as ledger:
-            queued = level.top_up_seen(store, ledger, lang, item, keys)
-        if queued is not None:
+            queued = level.top_up_seen(store, ledger, lang, [item])
+        if queued:
             _kick()
     except Exception:
         import logging

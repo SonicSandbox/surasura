@@ -86,6 +86,21 @@ def test_an_unread_store_draws_no_dots_and_never_seeds(language):
     assert "pn" not in out.head and out.prestudy is None
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_episode_marked_with_no_word_of_its_own_is_seeded_so_words_that_join_later_wait(language):
+    """The s2 review's F2: ep 1 is marked while every word in it is first met in an earlier episode (none of its own in
+    the list). Its first draw seeds the empty key, so it has rows; at a later draw two words joined it: both wait
+    (dotted, written waiting) — never seeded as gone through, which would let Connect mine them unlooked at."""
+    pool = [_key(language, w) for w in WORDS[language]][:2]
+    facts = jr.StoreFacts({}, {}, [], {}, {1: ("2026-12-01", "press")}, {}, "e1", None, None, {})
+    pn, write = jr.prestudy([[1] + [None] * 6 + [0, 0] + [None] * 5], [], facts)
+    assert pn == {} and write.seed == {1: [jr.PRESTUDY_EMPTY]} and write.add == {}
+    seen = {1: (frozenset({jr.PRESTUDY_EMPTY}), frozenset())}          # the store's rows after that write
+    words = [(0, {"Word": k[0], "Reading": k[1]}) for k in pool]
+    pn, write = jr.prestudy([[1] + [None] * 6 + [2, 0] + [None] * 5], words, facts._replace(seen=seen))
+    assert pn == {0: [0, 1]} and write.add == {1: pool} and write.seed == {} and write.drop == {}
+
+
 def test_a_chinese_word_with_an_empty_reading_carries_mark_16_and_a_japanese_one_never(monkeypatch):
     """The page shows pinyin for a Chinese word whose list Reading is empty; mark 16 tells it to send "" (the key).
     Japanese readings are the list's own: no mark 16."""
@@ -149,8 +164,7 @@ def test_the_draws_waiting_set_is_the_plain_rule_on_random_lists(seed):
             continue
         keys = [(r["Word"], r["Reading"]) for _e, r in words[ep[8]:ep[8] + ep[7]]]
         if ep[0] not in seen:
-            if keys:
-                want_seed[ep[0]] = keys
+            want_seed[ep[0]] = keys or [jr.PRESTUDY_EMPTY]      # none of its own: the empty key (F2)
             continue
         offs = [n for n, k in enumerate(keys) if k not in seen[ep[0]][0]]
         if offs:

@@ -547,14 +547,20 @@ def _level(store, lang, loaded):
     newly listed words of the episodes already mined, top 20 first, as `level` jobs; None when there's no list of it
     to read (another language's, none yet, a Generate writing it)."""
     from app.connect import level
+    from app import settings_manager
+    held = settings_manager.prestudied_only(loaded)
+    if held:
+        try:                    # PRESTUDY-NEW: the words stepped onto whose top-up a busy ledger or an open job held
+            level.top_up_seen(store, None, lang)
+        except Exception as e:  # left owed for the next look
+            contract.log.info("Connect: the pre-studied words stepped onto weren't topped up now (%s): %s", lang, e)
     try:
         read = _read_list(lang)
         if read is None:
             return None
         signature, listed, file_words = read
         waiting = None
-        from app import settings_manager
-        if settings_manager.prestudied_only(loaded):    # PRESTUDY-NEW: a raise names no word waiting for a look
+        if held:                                        # PRESTUDY-NEW: a raise names no word waiting for a look
             waiting = {k for keys in store.prestudy_waiting().values() for k in keys}
         return level.check(store, lang, listed, signature, file_words, waiting=waiting)
     except Exception as e:      # a busy ledger, a store that can't be read: this look is skipped, never the run

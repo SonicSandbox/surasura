@@ -10,8 +10,8 @@ looked at. One rule, read from the store (`Store.prestudy_waiting`, written by G
     a refusal (no outcome, no *Words it won't mine again*);
   * a press is the yes for that press only (answer 4): *Mine now* / *Mine anyway* / an ask mine them; the hold flag is
     never left on for them, and words that join later wait again (the flag is set per job);
-  * a step (`episode/seen`) on a waiting word tops it up (`level.top_up_seen`) and kicks Connect; a job that held words
-    looks again at its end, for a step made while it was open.
+  * a step (`episode/seen`) on a waiting word tops it up (`level.top_up_seen`) and kicks Connect; a top-up a busy
+    ledger or another open job held stays owed — a job that held words looks again at its end, Connect's look too.
 
 What a wrong answer would cost a learner: cards for words he never looked at (the thing he asked to avoid); a word he
 stepped onto that never gets its card; a *Mine now* that makes fewer cards than he asked for; a held word recorded as
@@ -167,6 +167,45 @@ def test_the_hold_is_set_per_job_on_connects_own_picks_and_never_on_a_press(tmp_
 
 # --- a step, and a held job's end ---------------------------------------------------------------------------------- #
 
+@pytest.mark.parametrize("blocker", ["an open job", "a busy ledger"])
+def test_a_step_whose_top_up_was_blocked_is_queued_by_connects_next_look(monkeypatch, blocker):
+    # why (the s2 review's F1): he steps onto 眼鏡 (waiting in mined, pre-studied a) while *Mine now* on a is still open
+    # (`queue_level` -> None) or while the ledger can't be written. The step turned it seen; no later raise names it
+    # (the list already holds it) — its card was lost for good. Now it is owed, and Connect's next look queues it
+    from app.cli import connect_verbs
+    from app.connect import ledger as ledger_module
+    (a, _fa), _b, _d = _line()
+    with c.store() as s:
+        s.receipt(a, "2026-10-07T09:00:00Z")
+        s.set_prestudied([a], True, "press")
+        s.record_prestudy(seed={a: [("冒険", "ボウケン")]})
+        s.record_prestudy(add={a: [("眼鏡", "メガネ"), ("老婆", "ロウバ")]})
+    monkeypatch.setattr(prestudied, "_kick", lambda: None)
+    monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {KEY: True})
+    asked = None
+    with monkeypatch.context() as m:
+        if blocker == "an open job":
+            with Ledger() as ledger:
+                with ledger.transaction():
+                    asked = ledger.ask("ja", a, "2026-12-10T09:00:00.000000Z", store_id="store-1")[1]
+        else:
+            class Busy:
+                def __init__(self, *a, **k):
+                    raise RuntimeError("database is locked")
+            m.setattr(ledger_module, "Ledger", Busy)
+        assert prestudied.door_seen({"lang": "ja", "id": a, "keys": [["眼鏡", "メガネ"]]})["was_waiting"] == 1
+    assert _level_jobs() == {}, "the step's own top-up couldn't be queued"
+    if asked is not None:
+        with Ledger() as ledger:
+            ledger.set_state(asked, "done", reason=None)
+    monkeypatch.setattr(connect_verbs, "_read_list", lambda lang: None)     # no new list: only the look
+    with c.store() as s:
+        connect_verbs._level(s, "ja", {KEY: True})
+    assert _level_jobs()[a]["words"] == [("眼鏡", "メガネ")], "owed, then queued: 老婆 (not stepped onto) still waits"
+    with c.store() as s:
+        assert s.prestudy_owed() == {} and _waiting(s) == {("老婆", "ロウバ")}
+
+
 def test_a_step_on_a_waiting_word_of_a_mined_episode_queues_its_top_up_only_once_mined():
     (a, fa), (b, _fb), _d = _line()
     with c.store() as s:
@@ -175,12 +214,11 @@ def test_a_step_on_a_waiting_word_of_a_mined_episode_queues_its_top_up_only_once
         for item_id in (a, b):
             s.record_prestudy(seed={item_id: [("冒険", "ボウケン")]})
             s.record_prestudy(add={item_id: [("眼鏡", "メガネ"), ("老婆", "ロウバ")]})
+        assert s.add_seen(a, [("眼鏡", "メガネ")]) == s.add_seen(b, [("眼鏡", "メガネ")]) == [("眼鏡", "メガネ")]
         with Ledger() as ledger:
-            was = s.add_seen(a, [("眼鏡", "メガネ")])
-            assert level.top_up_seen(s, ledger, "ja", a, was) is not None
-            assert level.top_up_seen(s, ledger, "ja", b, s.add_seen(b, [("眼鏡", "メガネ")])) is None, \
-                "not mined yet: its first mining reads the waiting set then"
-            assert level.top_up_seen(s, ledger, "ja", a, []) is None
+            assert len(level.top_up_seen(s, ledger, "ja")) == 1
+            assert s.prestudy_owed() == {}, "a's job queued; b not mined yet: its first mining reads the list then"
+            assert level.top_up_seen(s, ledger, "ja") == [], "nothing owed: nothing queued"
     jobs = _level_jobs()
     assert set(jobs) == {a} and jobs[a]["source"] == level.TOP_UP and jobs[a]["words"] == [("眼鏡", "メガネ")]
 
@@ -197,10 +235,11 @@ def test_the_door_turns_the_words_seen_tops_up_and_kicks_only_with_the_switch_on
     monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {})
     assert prestudied.door_seen({"lang": "ja", "id": a, "keys": [["老婆", "ロウバ"], ["散歩", "サンポ"]]}) == \
         {"seen": 2, "was_waiting": 1}
-    assert kicks == [] and _level_jobs() == {}, "switch off: kept seen, nothing mined"
+    assert kicks == [] and _level_jobs() == {}, "switch off: kept seen (owed), nothing mined"
     monkeypatch.setattr(settings_manager, "load_settings", lambda *a, **k: {KEY: True})
     assert prestudied.door_seen({"lang": "ja", "id": a, "keys": [["眼鏡", "メガネ"]]})["was_waiting"] == 1
-    assert kicks == [1] and _level_jobs()[a]["words"] == [("眼鏡", "メガネ")]
+    assert kicks == [1] and _level_jobs()[a]["words"] == [("眼鏡", "メガネ"), ("老婆", "ロウバ")], \
+        "switch on: this step's word and the one stepped onto while it was off"
     state = prestudied.door_state("ja")
     assert state[a]["at"] and "wait" not in state[a], "nothing waits now"
     for bad in ({"lang": "ja", "id": a, "keys": "眼鏡"}, {"lang": "ja", "id": True, "keys": []},

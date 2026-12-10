@@ -94,6 +94,46 @@ def test_words_joining_wait_and_a_step_turns_each_seen_and_says_it_was_waiting(l
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_a_step_on_a_waiting_word_is_owed_its_top_up_until_connect_settles_it(language):
+    """The s2 review's F1: a step turns a waiting word owed — gone through (no dot, never held; a draw neither drops nor
+    re-adds it) yet listed for Connect's top-up until it is queued (`settle_owed`), so a busy ledger or another open job
+    at the step never loses its card. Owed once however often he steps; an un-marked episode shows none."""
+    store, (ep,) = _marked(language)
+    keys = _keys(language)
+    store.record_prestudy(seed={ep: keys[:3]})
+    store.record_prestudy(add={ep: keys[3:6]})
+    assert store.add_seen(ep, [keys[3], keys[4]]) == [keys[3], keys[4]]
+    assert store.prestudy_owed() == {ep: [keys[3], keys[4]]}
+    assert store.prestudy_waiting() == {ep: [keys[5]]}
+    seen, waiting = store.prestudy_rows()[ep]
+    assert {keys[3], keys[4]} <= seen and waiting == {keys[5]}
+    store.record_prestudy(add={ep: [keys[3]]}, drop={ep: [keys[4]]})   # a draw's write from a read before the step
+    assert store.prestudy_owed() == {ep: [keys[3], keys[4]]}
+    assert store.add_seen(ep, [keys[3]]) == [], "stepped onto again: owed once"
+    assert store.settle_owed(ep, [keys[3], keys[0]]) == 1, "only owed rows settle"
+    assert store.prestudy_owed() == {ep: [keys[4]]} and keys[3] in store.prestudy_rows()[ep][0]
+    assert store.prestudy_owed(ids=[ep + 1]) == {}
+    store.set_prestudied([ep], False, "press")
+    assert store.prestudy_owed() == {}, "un-marked: nothing owed shows"
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_episode_seeded_with_the_empty_key_has_rows_and_nothing_waits_or_is_owed(language):
+    """F2: an episode marked with no word of its own is seeded with the draw's empty key — it has rows (the next draw
+    adds words that join as waiting, never seeds them), and the key is neither waiting, owed, nor a step's."""
+    store, (ep,) = _marked(language)
+    assert store.record_prestudy(seed={ep: [("", "")]}) == 1
+    assert store.prestudy_rows() == {ep: (frozenset({("", "")}), frozenset())}
+    assert store.prestudy_waiting() == {} and store.prestudy_owed() == {}
+    store.record_prestudy(seed={ep: _keys(language)[:2]})
+    assert store.prestudy_rows()[ep][0] == {("", "")}, "rows already: no seed over them"
+    store.record_prestudy(add={ep: _keys(language)[:2]})
+    assert store.prestudy_waiting() == {ep: _keys(language)[:2]}
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_step_between_the_draws_read_and_its_write_is_never_undone(language):
     """The race (SPEC §7): the draw reads the rows, he steps onto a waiting word, then the draw writes from its older
     read — dropping that word from waiting and adding it again. The word stays seen: a draw never deletes a seen row
@@ -156,6 +196,7 @@ def test_the_copy_carries_the_seen_rows_never_the_waiting_through_a_rebuild_and_
     store.record_prestudy(seed={ep: keys[:5]})
     store.record_prestudy(add={ep: keys[5:7]})
     store.add_seen(ep, [keys[9]])
+    store.add_seen(ep, [keys[6]])                                   # owed (its top-up not queued yet): carried too
     seen = store.prestudy_rows()[ep][0]
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
     db = store.db_path
@@ -166,6 +207,7 @@ def test_the_copy_carries_the_seen_rows_never_the_waiting_through_a_rebuild_and_
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
     store = ls.open_store(language, data_dir, user_files_dir)
     assert store.prestudy_rows() == {ep: (seen, frozenset())}
+    assert store.prestudy_owed() == {ep: [keys[6]]}
     store.close()
     ls.mark_damaged(db, "a test")
     assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_DONE
@@ -230,6 +272,10 @@ def test_the_waiting_read_takes_the_partial_index():
         "EXPLAIN QUERY PLAN SELECT p.item_id, p.word, p.reading FROM prestudied_words p JOIN items i ON i.id = "
         "p.item_id WHERE p.waiting = 1 AND i.prestudied_at IS NOT NULL ORDER BY p.item_id, p.rowid"))
     assert "prestudied_words_waiting" in plan, plan
+    plan = " ".join(str(r) for r in store.conn.execute(
+        "EXPLAIN QUERY PLAN SELECT p.item_id, p.word, p.reading FROM prestudied_words p JOIN items i ON i.id = "
+        "p.item_id WHERE p.waiting = 2 AND i.prestudied_at IS NOT NULL ORDER BY p.item_id, p.rowid"))
+    assert "prestudied_words_owed" in plan, plan                   # the owed read at every Connect look: its own
     store.close()
 
 

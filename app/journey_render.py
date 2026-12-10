@@ -1115,6 +1115,7 @@ Render = namedtuple("Render", "head chunks blobs stones prestudy", defaults=(Non
 #   prestudy: the draw's write for the store (`prestudy`'s PrestudyWrite), or None — `_write_journey` writes it after
 #   the page (PRESTUDY-NEW)
 PrestudyWrite = namedtuple("PrestudyWrite", "seed add drop")
+PRESTUDY_EMPTY = ("", "")       # the seed of an episode marked with no word of its own (no list word has this key)
 
 
 def prestudy(eps, words, facts):
@@ -1122,9 +1123,9 @@ def prestudy(eps, words, facts):
     at the draw — every reader (the page's dots, Connect's hold, the door's `state`) reads this result. For each marked
     episode (`facts.pre`) its words now (`eps[e][8]`, `[7]`: each word once, where it is first met), against its rows
     (`facts.seen`): a word not gone through waits. -> ({episode index: [its word offsets waiting]}, PrestudyWrite or
-    None): `seed` an episode with no rows yet (its list now, gone through: answer 7), `add` the words newly waiting,
-    `drop` the waiting ones no longer in its list — only what changed. One set lookup a word of the marked episodes
-    (S2); nothing at all with no mark."""
+    None): `seed` an episode with no rows yet (its list now, gone through: answer 7; none: PRESTUDY_EMPTY), `add` the
+    words newly waiting, `drop` the waiting ones no longer in its list — only what changed. One set lookup a word of
+    the marked episodes (S2); nothing at all with no mark."""
     if facts is None or not facts.pre:
         return {}, None
     rows = facts.seen
@@ -1137,8 +1138,7 @@ def prestudy(eps, words, facts):
             continue
         keys = [(_text(row.get("Word")), _text(row.get("Reading"))) for _e, row in words[ep[8]:ep[8] + ep[7]]]
         if item not in rows:
-            if keys:
-                seed[item] = keys
+            seed[item] = keys or [PRESTUDY_EMPTY]   # none of its own yet: the empty key, so words that join later wait
             continue
         seen, before = rows[item]
         waiting = [n for n, key in enumerate(keys) if key not in seen]

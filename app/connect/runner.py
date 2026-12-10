@@ -1558,16 +1558,16 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
 
 
 def _held_seen(steps, ledger, lang, job):
-    """PRESTUDY-NEW: a job ended whose pick held words waiting for a look (`picked["held"]`) — those he has stepped onto
-    since (no longer waiting) get their top-up now (`level.top_up_seen`): a step during the job found it open, so its
-    own top-up couldn't join it (`Ledger.queue_level` -> None). Best-effort: a store or ledger that can't be read now
-    leaves them to his next step or the next raise."""
+    """PRESTUDY-NEW: a job ended whose pick held words waiting for a look (`picked["held"]`) — the words of its episode
+    he has stepped onto since (owed: a step during the job found it open, so its own top-up couldn't join it,
+    `Ledger.queue_level` -> None) get their top-up now (`level.top_up_seen`). Best-effort: a store or ledger that can't
+    be read now leaves them owed, for Connect's next look or his next step."""
     held = (ledger.picked(job["id"]) or {}).get("held")
     seen = getattr(steps, "seen_since", None)
     if not held or seen is None:
         return
     try:
-        seen(lang, job, [tuple(k) for k in held], ledger)
+        seen(lang, job, ledger)
     except Exception as e:
         log.info("Connect: the words held from job %s weren't looked at again: %s", job["id"], e)
 
@@ -3944,12 +3944,12 @@ class Steps:
 
     hold_waiting = False    # PRESTUDY-NEW: set by `_job` for the job under way (its pick holds the waiting words)
 
-    def seen_since(self, lang, job, held, ledger):
-        """PRESTUDY-NEW (`_held_seen`): of the words a job's pick held, those no longer waiting get their top-up."""
+    def seen_since(self, lang, job, ledger):
+        """PRESTUDY-NEW (`_held_seen`): the words of the job's episode stepped onto while it was open (owed) get their
+        top-up."""
         from app.connect import level
         with self._open(lang) as store:
-            still = {k for keys in store.prestudy_waiting([job["item_id"]]).values() for k in keys}
-            return level.top_up_seen(store, ledger, lang, job["item_id"], [k for k in held if tuple(k) not in still])
+            return level.top_up_seen(store, ledger, lang, [job["item_id"]])
 
     def prestudied(self, lang, item_id):
         """PRESTUDIED-MINE: is the episode marked pre-studied (the journey's end card or a press: `Store.prestudied_marks`,

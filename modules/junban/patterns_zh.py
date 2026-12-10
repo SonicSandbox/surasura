@@ -39,7 +39,10 @@ from app.unicode_ranges import HAN, KANA_LETTERS
 # 4: the cut splits a measure word after a number or 这 / 那 / 哪 / 几 / 每 / 某 from its noun (三本书 is 本 + 书), a
 #    degree adverb from its adjective (十分高兴, 非常简单) and a literal verb + object (看电视, 喝咖啡) — 34 of the
 #    shared set's words are no longer words, up to 482 more lose their counted uses (ZH-CUT-1, 2026-12-05).
-BUILDER_VERSION = 4
+# 5: the cut's next round — a count written as one piece (十几, 三十多, 第三, 半) cuts the measure word off its noun as a
+#    number does, and hand-checked lists of a degree adverb + a verb (十分想念) and of a verb's potential complement
+#    (看不到 is 看 + 不 + 到) are their words (ZH-CUT-2, 2026-12-08).
+BUILDER_VERSION = 5
 
 # One token of a sentence. `text` is its Simplified form, `orig` the same stretch of the text as written
 # (conversion is length-preserving — the alias table's spelling), `tag` the dictionary's tag or None, `word`

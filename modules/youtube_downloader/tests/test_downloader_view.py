@@ -145,11 +145,12 @@ def test_the_run_log_keeps_every_line_and_hands_each_on(tmp_path, monkeypatch):
 
 # --- the core's stop and refusal (downloader.extract) -------------------------------------------------------------- #
 def test_bilibili_com_is_refused_before_anything_is_fetched(monkeypatch, tmp_path):
+    # (BILIBILI, 3.0.27) without the learner's tick and sign-in (a caller that never asks): turned away, saying how
     monkeypatch.setattr(core, "_probe", lambda *a: pytest.fail("looked up"))
     monkeypatch.setattr(core, "_run_ytdlp", lambda *a, **k: pytest.fail("fetched"))
     lines = []
     summary = core.extract(["https://www.bilibili.com/bangumi/play/ep5137677"], str(tmp_path), log=lines.append)
-    assert summary["errors"] == 1 and "bilibili.tv" in lines[0]
+    assert summary["errors"] == 1 and "bilibili account" in lines[0]
 
 
 def test_a_stop_ends_the_run_between_lookups_and_between_downloads(monkeypatch, tmp_path):

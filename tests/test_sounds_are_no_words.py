@@ -265,3 +265,25 @@ def test_a_half_width_sound_is_judged_as_the_tagger_reads_it(tokenizer, sanitize
 def test_a_stretched_interjection_is_a_word(tokenizer, sanitized, line, lemma):
     # the stretch is a mora of its own: へー is へえ 'really?', two morae, a word — never one mora said alone
     assert lemma in [l for _s, tokens in _sentences(tokenizer, line) for l, _surface in tokens]
+
+
+@pytest.mark.parametrize("line, gone", [
+    ("うっ ぐぐっ うっ くっ…", "ぐぐ"),     # a line of grunts: ぐぐっ, which UniDic reads as the adverb ぐぐ, with them
+    ("ぐぐっ…", "ぐぐ"),                    # alone, on a line holding no interjection
+    ("タタッ！", "たた"),                   # footsteps
+    ("ジジッ！　電気が切れた。", "じじ"),    # a buzz
+])
+def test_a_sound_adverb_of_one_mora_said_twice_standing_alone_is_no_word(tokenizer, sanitized, line, gone):
+    # Why: a line of grunts made a card for ぐぐ; a cry is said, not learned (as うっ and くっ beside it).
+    counted = [lemma.translate({c: c - 0x60 for c in range(0x30A1, 0x30F7)})
+               for _s, tokens in _sentences(tokenizer, line) for lemma, _surface in tokens]
+    assert gone not in counted
+
+
+@pytest.mark.parametrize("line, word", [
+    ("ぐぐっと力を込めた。", "ぐぐ"),        # its own と-form: the adverb, a word
+    ("フッ…。", "ふっ"),                    # one mora cut short, read as an adverb: a scoff the lists count
+    ("ふっ。", "ふっ"),
+])
+def test_a_sound_adverb_before_its_to_or_of_one_mora_stays_a_word(tokenizer, sanitized, line, word):
+    assert word in [lemma for _s, tokens in _sentences(tokenizer, line) for lemma, _surface in tokens]

@@ -1045,13 +1045,31 @@ def new_card_row(ledger, job_id):
     return rows[-1] if rows else None
 
 
+# RR-FIX (A; Sonic's yes, 2026-12-10, a tester's Migaku `Notes` copied onto every swap's new card): the fields a new
+# card beside its old one takes from it — those the card layout names (`Anki_Card_Layout_Spec.md` § 2 and § 6, the
+# Lapis note type's) and every field Connect's mapping names (`_twin_keeps`). A field of the learner's own (`Notes`,
+# `MigakuCardId`) stays on the old card only.
+LAYOUT_FIELDS = frozenset((
+    "Expression", "ExpressionFurigana", "ExpressionReading", "ExpressionAudio", "SelectionText", "MainDefinition",
+    "DefinitionPicture", "Sentence", "SentenceFurigana", "SentenceAudio", "Picture", "Glossary", "Hint",
+    "IsWordAndSentenceCard", "IsClickCard", "IsSentenceCard", "IsAudioCard", "PitchPosition", "PitchCategories",
+    "Frequency", "FreqSort", "MiscInfo", "Patterns", "ExampleSentences"))
+
+
+def _twin_keeps(mapping):
+    named = {mapping.word, mapping.sentence, mapping.source, mapping.frequency_sort, mapping.quiet_mark,
+             mapping.sound_mark} | set((mapping.fields or {}).values())
+    return LAYOUT_FIELDS | {n for n in named if n}
+
+
 def twin_fields(info, rendered, mapping):
     """AM-FIX: the simple swap's new card, made beside its old card of the same note type (`add_new_card`) -> {field:
-    value}: the old card's own fields — its word side (the word, its reading, definitions, word audio, pitch, with
-    their media already in Anki) — with the sentence side `render` gave for the new line (`new_fields`, the full Swap's
-    allow-list), the translation render's or none (never the old line's behind `MARK`), and the source render's (the
-    new line's episode)."""
-    out = _values(info)
+    value}: the old card's own fields the layout or Connect's mapping names (`_twin_keeps`; any other field empty) —
+    its word side (the word, its reading, definitions, word audio, pitch, with their media already in Anki) — with the
+    sentence side `render` gave for the new line (`new_fields`, the full Swap's allow-list), the translation render's
+    or none (never the old line's behind `MARK`), and the source render's (the new line's episode)."""
+    keeps = _twin_keeps(mapping)
+    out = {k: (v if k in keeps else "") for k, v in _values(info).items()}
     out.update(new_fields(info, rendered, mapping))
     for name in {mapping.fields.get(r) for r in TRANSLATIONS} | {HINT}:
         if name and name in out and out[name].startswith(MARK):

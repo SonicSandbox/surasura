@@ -30,10 +30,14 @@ a file's number, which a Generate changes.
 
 Nothing imports this module while `plan_rules.SENTENCE_TABLE` is 0.
 """
+import logging
 import math
 import os
+import threading
 from collections import namedtuple
 from collections.abc import Mapping
+
+log = logging.getLogger("surasura-cli")      # (Connect's log: where a run's table read is told)
 
 # numpy's BLAS (OpenBLAS, in numpy's own wheels) starts a thread and reserves a buffer for every CPU thread at numpy's
 # first import: 759 MB of private memory on a 24-thread desktop, 20 MB held to one (measured, E-FAST). Nothing the
@@ -41,22 +45,35 @@ from collections.abc import Mapping
 # through here holds it to one thread; the variables are put back at once, so no child process (Anki Miner's speech
 # model) is given them. One the learner set is left as it is.
 _BLAS_THREADS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+_NUMPY_LOCK = threading.Lock()
 
 
 def numpy_one_thread():
     """numpy, imported once a process with its BLAS held to one thread (`_BLAS_THREADS`) — or as it is when something
-    imported it already. The score's own door to it (`_table`) and Connect's (`connect.sentences.known_since`)."""
+    imported it already. The score's own door to it (`_table`) and Connect's (`connect.sentences.known_since`).
+
+    One thread at a time, and only the module `sys.modules` holds (RR-FIX, a 3.0.26 report: *numpy has no attribute
+    'frombuffer'* in a Connect run): a thread waiting on another thread's first import of numpy is handed that one's
+    module even when its import then fails partway — never finished, out of `sys.modules`. Such a module is imported
+    again; a failure is logged with its thread (the callers take it quietly) and raised."""
     import sys
-    if "numpy" not in sys.modules:
-        mine = [name for name in _BLAS_THREADS if name not in os.environ]
-        try:
-            os.environ.update({name: "1" for name in mine})
-            import numpy  # noqa: F401
-        finally:
-            for name in mine:
-                os.environ.pop(name, None)
-    import numpy
-    return numpy
+    with _NUMPY_LOCK:
+        for _ in range(2):
+            mine = [] if "numpy" in sys.modules else [name for name in _BLAS_THREADS if name not in os.environ]
+            try:
+                os.environ.update({name: "1" for name in mine})
+                import numpy
+            except Exception:
+                log.warning("numpy's import failed (thread %s)", threading.current_thread().name, exc_info=True)
+                raise
+            finally:
+                for name in mine:
+                    os.environ.pop(name, None)
+            if sys.modules.get("numpy") is numpy:
+                return numpy
+            log.warning("numpy's import failed on another thread while thread %s waited on it: imported again",
+                        threading.current_thread().name)
+        raise ImportError("numpy's import didn't finish")
 
 # --------------------------------------------------------------------------------------------------------------- #
 # The rates — every number of the score, in one block (SPEC § 4.1; whose each is: the lane's register)

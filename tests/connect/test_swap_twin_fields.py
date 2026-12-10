@@ -60,7 +60,7 @@ def test_no_field_the_layout_names_is_ever_dropped(names):
     for name in set(names) & swap.LAYOUT_FIELDS - new_line:
         assert got[name] == VALUES[name], name
     assert got["Sentence"] == RENDERED["Sentence"] and got["SentenceAudio"] == "[sound:new-line.mp3]"
-    assert got["MiscInfo"] == RENDERED["MiscInfo"]  # Anki Miner's source field: the new line's episode (as before)
+    assert got["MiscInfo"] == VALUES["MiscInfo"]    # the old card's ヒント kept (the MiscInfo guard, below)
     assert got["Hint"] == ""                        # the old line's translation never goes on the new line
 
 
@@ -69,8 +69,8 @@ def test_sonics_cards_lose_only_the_migaku_id():
     before = {k: v["value"] for k, v in _info(SONIC)["fields"].items()}
     got = swap.twin_fields(_info(SONIC), RENDERED, MAPPING)
     changed = {k for k in SONIC if got[k] != before[k]}
-    assert changed - {"MigakuCardId"} == {"Sentence", "SentenceAudio", "Picture", "SentenceFurigana", "Hint",
-                                          "MiscInfo"}      # the new line's side, as before
+    assert changed - {"MigakuCardId"} == {"Sentence", "SentenceAudio", "Picture", "SentenceFurigana", "Hint"}
+    #                                                        the new line's side, as before; MiscInfo's ヒント kept
     assert got["MigakuCardId"] == ""
 
 
@@ -81,3 +81,30 @@ def test_a_field_only_connects_mapping_names_is_kept():
                                                          "Sentence": {"value": OLD}}}
     got = swap.twin_fields(info, RENDERED, mapping)
     assert got["Vocab"] == WORD and got["Notes"] == ""
+
+
+# --- the MiscInfo guard (Sonic's yes, 2026-12-10) ---------------------------------------------------------------------
+# Anki Miner's default mapping puts the source line in MiscInfo, and /anki-miscinfo fills an empty MiscInfo with an easy
+# Japanese ヒント. A Swap's new card writes the new line's source only where the old card held Anki Miner's own source
+# line (or nothing) — never over a ヒント (the new card keeps it, as every other word-side field).
+@pytest.mark.parametrize("old, want", [
+    ("ふりそそぐ：上から たくさん おちてくること。", "ふりそそぐ：上から たくさん おちてくること。"),     # a ヒント: kept
+    ("Frieren - 03 @ 00:04:11", RENDERED["MiscInfo"]),          # Anki Miner's source line: the new line's
+    ("Frieren - 03 @ 00:04:11.250", RENDERED["MiscInfo"]),
+    ("", RENDERED["MiscInfo"]),                                  # nothing there: the new line's
+    ("   ", RENDERED["MiscInfo"]),
+])
+def test_a_swaps_new_card_never_writes_the_source_over_a_hint(old, want):
+    info = _info(SONIC)
+    info["fields"]["MiscInfo"]["value"] = old
+    assert swap.twin_fields(info, RENDERED, MAPPING)["MiscInfo"] == want
+
+
+def test_the_guard_reads_the_old_cards_value_never_the_mappings_name():
+    # why: a mapping whose source field is another (a learner's own `Source`) follows the same rule there
+    mapping = MAPPING._replace(fields=dict(MAPPING.fields, source="Source"), source="Source")
+    info = {"noteId": 1, "modelName": "Lapis", "fields": {"Expression": {"value": WORD}, "Source": {
+        "value": "上から たくさん おちてくること。"}, "MiscInfo": {"value": "Frieren - 03 @ 00:04:11"}}}
+    rendered = dict(RENDERED, Source="Dr.Stone New World - 04 @ 00:12:40")
+    got = swap.twin_fields(info, rendered, mapping)
+    assert got["Source"] == "上から たくさん おちてくること。"

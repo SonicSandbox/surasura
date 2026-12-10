@@ -1067,15 +1067,19 @@ def twin_fields(info, rendered, mapping):
     value}: the old card's own fields the layout or Connect's mapping names (`_twin_keeps`; any other field empty) —
     its word side (the word, its reading, definitions, word audio, pitch, with their media already in Anki) — with the
     sentence side `render` gave for the new line (`new_fields`, the full Swap's allow-list), the translation render's
-    or none (never the old line's behind `MARK`), and the source render's (the new line's episode)."""
-    keeps = _twin_keeps(mapping)
-    out = {k: (v if k in keeps else "") for k, v in _values(info).items()}
+    or none (never the old line's behind `MARK`), and the source render's (the new line's episode) where the old card
+    held Anki Miner's source line or nothing (never over a ヒント)."""
+    keeps, have = _twin_keeps(mapping), _values(info)
+    out = {k: (v if k in keeps else "") for k, v in have.items()}
     out.update(new_fields(info, rendered, mapping))
     for name in {mapping.fields.get(r) for r in TRANSLATIONS} | {HINT}:
         if name and name in out and out[name].startswith(MARK):
             out[name] = ""
     source = mapping.source
-    if source and source in out and str(rendered.get(source) or "").strip():
+    # RR-FIX (the MiscInfo guard; Sonic's yes, 2026-12-10): only over Anki Miner's own source line or nothing — never
+    # over a ヒント /anki-miscinfo wrote there (the new card keeps it, as `new_fields`' own rule, decision 4)
+    if source and source in out and str(rendered.get(source) or "").strip() and (
+            not str(have.get(source) or "").strip() or MINER_SOURCE.match(have.get(source) or "")):
         out[source] = str(rendered[source])
     return out
 

@@ -169,7 +169,11 @@ from operator import itemgetter
 # v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
 #    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
 #    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
-SCHEMA_VERSION = 39
+# v40 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
+#    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
+#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; a v39 row holds them in the old place — users rebuild
+#    once.
+SCHEMA_VERSION = 40
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -472,7 +476,7 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     ids BLOB,                  -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
     words BLOB                 -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
                                -- once while the sentence table is on (E-INDEX); NULL: the walk counts them. Last
-                               -- (v39): a read of a file's tokens never walks past its overflow pages
+                               -- (v40): a read of a file's tokens never walks past its overflow pages
 );
 -- What reconcile looks at for every file (G2): read from this index alone, never through a row's blobs.
 CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside);

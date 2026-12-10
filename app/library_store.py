@@ -3237,7 +3237,7 @@ class Store:
                     keep = max(members, key=lambda m: (len(unicodedata.normalize("NFKC", m[1] or "")), -m[0]))[0]
                     others = [w for w in ids if w != keep]
                     if self._merge_into(cmd, change, keep, others, users_first=True):
-                        self._carry_apart(keep, others, change)
+                        self._carry_apart(keep, others)
                         gone += others
                 if start + JOIN_BATCH >= len(todo):
                     self._set_meta({SHOWS_JOINED: 1})
@@ -3300,7 +3300,7 @@ class Store:
                     if mine:
                         self._set_work_fields(cmd, change, wid, mine)
                     if self._merge_into(cmd, change, keep, [wid], users_first=True):
-                        self._carry_apart(keep, [wid], change)
+                        self._carry_apart(keep, [wid])
                         titles = json.loads(self._work_row(keep)["titles"] or "[]")
                         kept = [t for t in titles if path_key(t) != w["folder_key"]]
                         if kept != titles:
@@ -3473,7 +3473,7 @@ class Store:
                                              _media_family(self.media_type(keep)[0]) !=
                                              _media_family(self.media_type(wid)[0])):
                     self._merge_into(cmd, change, keep, [wid], users_first=True)
-                    self._carry_apart(keep, [wid], change)
+                    self._carry_apart(keep, [wid])
                     k = self._work_row(keep)
                     fields = {"titles": _dumps([t for t in json.loads(k["titles"] or "[]")
                                                 if not path_key(t).startswith(old)])}      # the path name goes
@@ -3539,7 +3539,7 @@ class Store:
                     change = self._change(cmd, "join_hato_by_video")
                     change.works = {"rows": [], "items": [], "fields": [], "created": []}
                 self._merge_into(cmd, change, keep, [wid], users_first=True)
-                self._carry_apart(keep, [wid], change)
+                self._carry_apart(keep, [wid])
                 self._set_work_fields(cmd, change, keep, {"titles": k["titles"], "folder_key": k["folder_key"]})
             return change
 
@@ -3646,24 +3646,15 @@ class Store:
                                  f"AND i.work_id IN ({marks}) GROUP BY p.id HAVING COUNT(DISTINCT i.work_id) > 1 "
                                  f"LIMIT 1", list(work_ids)).fetchone() is not None
 
-    def _carry_apart(self, keep_id, other_ids, change=None):
+    def _carry_apart(self, keep_id, other_ids):
         """The user's *Keep apart* answers about titles joined into `keep_id` are answers about it now (a pair inside
-        the join goes). `change`: the join's, so its Undo puts them back (`_apart_noted`)."""
+        the join goes)."""
         pairs = json.loads(self._meta().get("kept_apart") or "[]")
         gone = set(other_ids)
         moved = [sorted({keep_id if w in gone else w for w in p}) for p in pairs]
         kept = [p for n, p in enumerate(moved) if len(p) == 2 and p not in moved[:n]]
         if kept != pairs:
             self._set_meta({"kept_apart": _dumps(kept)})
-            self._apart_noted(change, pairs, kept)
-
-    @staticmethod
-    def _apart_noted(change, before, after):
-        """STORE-SWEEP (item 1): the *Keep apart* pairs a works' command took out and wrote, kept in its Change
-        (`works["apart"]`) for `_undo_works_meta`."""
-        if change is not None and change.works is not None:
-            change.works.setdefault("apart", []).append(([p for p in before if p not in after],
-                                                         [p for p in after if p not in before]))
 
     def place_of(self, item_id):
         """(tier, 1-based position in it) of an item, read at once; (None, None) when it's gone."""
@@ -5311,7 +5302,7 @@ class Store:
             change = self._change(cmd, "merge_works")
             if not self._merge_into(cmd, change, keep_id, list(dict.fromkeys(other_ids))):
                 return None
-            self._drop_apart(keep_id, other_ids, change)
+            self._drop_apart(keep_id, other_ids)
             return change
 
     def split_work(self, item_ids, title):
@@ -5377,36 +5368,27 @@ class Store:
             if not self.conn.execute("SELECT 1 FROM items WHERE work_id = ?", (work_id,)).fetchone():
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
-        self._undo_works_meta(works)
+        self._undo_groups(works)
         cmd.touch()
         return out, skipped
 
-    def _undo_works_meta(self, works):
-        """STORE-SWEEP (item 1): what a merge wrote into meta, back by the value check (§6.11), each entry on its own —
-        the *Keep apart* pairs it took out back (unless there again), the ones it wrote out (unless gone since); the
-        kept title's group record back where it still holds what the merge wrote. An answer the learner gave since,
-        and a record Connect or he wrote since (that title's, or any other title's), stay as they are."""
-        apart = works.get("apart") or ()
-        if apart:
-            pairs = json.loads(self._meta().get("kept_apart") or "[]")
-            now = list(pairs)
-            for taken, written in reversed(apart):
-                now = [p for p in now if p not in written]
-                now += [p for p in taken if p not in now]
-            if now != pairs:
-                self._set_meta({"kept_apart": _dumps(now)})
+    def _undo_groups(self, works):
+        """STORE-SWEEP (item 1): the kept title's subtitle group record a merge wrote (`_carry_group`,
+        `works["groups"]`), back by the value check (§6.11), entry by entry: only where it still holds what the merge
+        wrote — a record Connect or the learner wrote since, on that title or any other, stays."""
         noted = works.get("groups") or ()
-        if noted:
-            groups, changed = _groups_read(self), False
-            for work_id, before, after in reversed(noted):
-                if groups.get(work_id) == after:
-                    if before is None:
-                        groups.pop(work_id, None)
-                    else:
-                        groups[work_id] = before
-                    changed = True
-            if changed:
-                self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        if not noted:
+            return
+        groups, changed = _groups_read(self), False
+        for work_id, before, after in reversed(noted):
+            if groups.get(work_id) == after:
+                if before is None:
+                    groups.pop(work_id, None)
+                else:
+                    groups[work_id] = before
+                changed = True
+        if changed:
+            self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
     def keep_apart(self, work_ids):
         """*Keep apart* (05 §5.3): the user's answer that titles sharing a name are different titles — *Same title?*
@@ -5422,13 +5404,12 @@ class Store:
             self._set_meta({"kept_apart": _dumps(pairs + new), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
         return True
 
-    def _drop_apart(self, keep_id, other_ids, change=None):
+    def _drop_apart(self, keep_id, other_ids):
         pairs = json.loads(self._meta().get("kept_apart") or "[]")
         gone = set(other_ids)
         kept = [p for p in pairs if not gone & set(p)]
         if kept != pairs:
             self._set_meta({"kept_apart": _dumps(kept)})
-            self._apart_noted(change, pairs, kept)        # STORE-SWEEP: its Undo puts them back
 
     def same_titles(self):
         """*Same title?* (05 §5.3, G2.2-6): groups of works whose folded titles are one show (a8: `show_key`, so `Show`
@@ -6131,7 +6112,7 @@ class Store:
                 raise ValueError(apart)
             merged = self._change(cmd, "merge_works")
             self._merge_into(cmd, merged, keep, [w for w in works if w != keep])
-            self._drop_apart(keep, works, merged)
+            self._drop_apart(keep, works)
         change = self._change(cmd, "join")
         target, created, carved = parts[0][0], [], []
         if not parts[0][2]:                                     # LM11: the first is rows taken out of their piece
@@ -13407,8 +13388,8 @@ def _carry_group(self, keep_id, other_ids, users_first=False, change=None):
     """(Inside `merge_works`.) A merged title's group record goes to the title kept when that one has none, or only a
     look's: a show Connect or the learner switched keeps its group as *Same title as…* joins it. `users_first` (a
     merge nobody asked for, `_merge_into`'s): the learner's own switch on a merged title wins over the kept title's
-    that isn't the learner's (G4). `change`: the merge's — the kept title's record before and after, in
-    `works["groups"]`, so its Undo gives the kept title its own group back (STORE-SWEEP, `_undo_works_meta`); the
+    that isn't the learner's (G4). `change`: the merge's — the kept title's record before and after go in
+    `works["groups"]`, so its Undo gives the kept title its own group back (STORE-SWEEP, `Store._undo_groups`); the
     merged title's own record is never taken out, so it has it again when the Undo brings it back."""
     groups = _groups_read(self)
     kept = groups.get(str(keep_id)) or {}

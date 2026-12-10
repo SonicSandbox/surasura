@@ -119,6 +119,20 @@ def test_a_held_list_card_takes_its_journey_place_once_the_other_title_picks_its
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_a_held_i_plus_1_card_whose_word_never_comes_takes_no_turn(language):
+    """Only list words take turns (Kyou-D): a held card of the i+1 tier waiting for a word no title gives keeps its
+    planned place after the woven cards — never a turn of its own, however early it is met (mutant M14)."""
+    w = WORDS[language]
+    cards, rank, groups = _two_titles(language)
+    cards.append(dict(_card(6, w[5], 1, 99, tier="i+1"), held=True, waits=((w[7],), (0, -99)), sort=(0,),
+                      impact=None))
+    groups = [[1, 2, 6], [4, 5, 3]]                 # w2 is B's here: B still has a list word when A has only the held one
+    _writes, stats = P.plan([dict(c) for c in cards], rank, weave=groups, width=2)
+    assert _words(stats) == [w[0], w[3], w[1], w[4], w[2], w[5]]
+    assert stats["woven"] == 5
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_under_priority_order_each_turn_follows_score_as_junban_does(language):
     """*Priority* (Score first) is the order Junban follows there: the turns follow it too — the weave never picks its
     own order, it takes turns over Junban's."""
@@ -128,6 +142,7 @@ def test_under_priority_order_each_turn_follows_score_as_junban_does(language):
     rank = {card["word"]: n for n, card in enumerate(sorted(cards, key=lambda c: c["sort"]))}
     _writes, stats = P.plan(cards, rank, weave=groups, width=2)
     assert _words(stats) == [w[2], w[4], w[1], w[3], w[0]]
+    assert [row.weave[0] for row in stats["order"]] == [0, 1, 0, 1, 0], "woven, turn and turn about"
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -178,8 +193,8 @@ def _store_scene(tmp_path, language):
 @pytest.mark.parametrize("order", ["content", "priority"])
 def test_through_every_run_each_titles_cards_come_in_the_learners_own_order(tmp_path, monkeypatch, language, order):
     """The 順 window's preview, its Reorder (what lands in Anki) and — as I'll meet it — the fast re-plan's automatic
-    job. *As I'll meet it*: A's episode-1 words, B's episode-1 word, then the episode-2 words — never the shows'
-    episode-2 words (the best by Score) first. *By leverage*: each show's highest-Score card first, as Junban orders
+    job. *As I'll meet it*: turn and turn about, each show's episode-1 words before its episode-2 word — A's w0, B's
+    w3, A's w5, then B's and A's episode-2 words; never a show's episode-2 word (its best by Score) first. *By leverage*: each show's highest-Score card first, as Junban orders
     without side by side (Sonic 12-09: "keeping that setting in tact, but doing it for the 2 options as split")."""
     monkeypatch.setattr(connect, "PINS", True)
     monkeypatch.setattr(pins, "read", lambda language: ([], {}, {}, set()))

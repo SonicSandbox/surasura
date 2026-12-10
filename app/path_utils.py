@@ -85,7 +85,16 @@ def data_name():
 
 def _local_base():
     """The per-user LOCAL base folder (never roams, never redirected to a network share), one for every system:
-    Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux $XDG_DATA_HOME (else ~/.local/share)."""
+    Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux $XDG_DATA_HOME (else ~/.local/share). A lane
+    copy's run on the real profile raises here (`real_profile_refusal`)."""
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
+    return _local_base_unchecked()
+
+
+def _local_base_unchecked():
+    """`_local_base` without the lane-copy refusal: for the test harness alone, which names the true roots (to watch
+    them, never to open them) before it moves the bases."""
     if sys.platform == "win32":
         return os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
     if sys.platform == "darwin":
@@ -95,7 +104,15 @@ def _local_base():
 
 def _roaming_base():
     """The per-user base folder that survives updates and reinstalls (and roams on Windows): %APPDATA%, else
-    $XDG_DATA_HOME (else ~/.local/share) — 2.x's rule, macOS included."""
+    $XDG_DATA_HOME (else ~/.local/share) — 2.x's rule, macOS included. A lane copy's run on the real profile raises
+    here (`real_profile_refusal`)."""
+    if _LANE_COPY:                  # a frozen program or a checkout without the mark: this one bool
+        _refuse_here()
+    return _roaming_base_unchecked()
+
+
+def _roaming_base_unchecked():
+    """`_roaming_base` without the lane-copy refusal: for the test harness alone (`_local_base_unchecked`)."""
     if sys.platform == "win32":
         return os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
@@ -110,6 +127,75 @@ def _absolute(value):
     if not isinstance(value, str) or not value.strip() or not os.path.isabs(value.strip()):
         return None
     return os.path.normpath(value.strip())
+
+
+# --- A lane copy never runs on the real profile (TOOLS-1205) ------------------------------------------------------ #
+# A development copy made by the developer's copy tools carries LANE_COPY_MARK in its .git folder. Started from source
+# there with this user's own per-user bases, a run (a drill, app_entry.py, surasura-cli, a screenshot run) is refused:
+# at its start (`refuse_real_profile`), and, run by hand (outside with-lock.sh), wherever it would reach the real
+# Houseki folders (`_local_base` / `_roaming_base`), before anything there is opened (2026-12-08: a drill run beside
+# the real profile). Never a frozen program, a checkout without the mark, or a pytest run (the test harness moves the
+# bases and guards the real roots).
+LANE_COPY_MARK = "surasura-lane-copy"
+_LANE_COPY = not is_frozen() and os.path.isfile(
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".git", LANE_COPY_MARK))
+_BASE_NAMES = ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH")  # ~ too
+_REAL_PROFILE = {}      # the bases' values (_BASE_NAMES) -> whether they name this user's own: read once per value set
+
+
+def names_the_real_profile(environ=None):
+    """True when a base is unset, empty or this user's own (the Houseki roots are then the real ones): Windows
+    %APPDATA% / %LOCALAPPDATA% against ~\\AppData\\Roaming / ~\\AppData\\Local, elsewhere XDG_DATA_HOME against
+    ~/.local/share. `environ`: os.environ when None."""
+    environ = os.environ if environ is None else environ
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        pairs = (("APPDATA", ("AppData", "Roaming")), ("LOCALAPPDATA", ("AppData", "Local")))
+    else:
+        pairs = (("XDG_DATA_HOME", (".local", "share")),)
+    for name, parts in pairs:
+        value = environ.get(name)
+        if not value or _same_folder(value, os.path.join(home, *parts)):
+            return True
+    return False
+
+
+def real_profile_refusal(environ=None):
+    """The text a source run in a lane copy is refused with when its per-user bases are this user's own, else None.
+    `environ`: os.environ when None."""
+    environ = os.environ if environ is None else environ
+    if not _LANE_COPY or "PYTEST_CURRENT_TEST" in environ:
+        return None
+    key = tuple(environ.get(name) for name in _BASE_NAMES)
+    real = _REAL_PROFILE.get(key)
+    if real is None:
+        real = _REAL_PROFILE[key] = names_the_real_profile(environ)
+    if not real:
+        return None
+    return ("refused: Surasura started from source in a lane copy with the real %APPDATA% / %LOCALAPPDATA%, where "
+            "it would open the real Houseki folders. Point APPDATA, LOCALAPPDATA and XDG_DATA_HOME at a throwaway "
+            "folder first (`source` the mutants env.sh, the amn one; a drill's runner gives the drill its own).")
+
+
+def refuse_real_profile():
+    """Stop the run here, its text on stderr and exit 4, when `real_profile_refusal` names one: the start of
+    app_entry.py, surasura-cli and every live drill."""
+    text = real_profile_refusal()
+    if text:
+        print(text, file=sys.stderr, flush=True)
+        sys.exit(4)
+
+
+def _refuse_here():
+    """Raise when `real_profile_refusal` names one: nothing under the real per-user bases is named, so none opened.
+    Its callers ask only in a lane copy (`_LANE_COPY`). Not inside a with-lock.sh ticket (GITBASH set for its command):
+    the lock tool's scripts read the real roots on purpose, read only (the parsing scorecard's installed パターン
+    databases); the program, surasura-cli and every drill still stop at their start (`refuse_real_profile`)."""
+    if os.environ.get("GITBASH"):
+        return
+    text = real_profile_refusal()
+    if text:
+        raise RuntimeError(text)
 
 
 def _read_library_note(path, program):

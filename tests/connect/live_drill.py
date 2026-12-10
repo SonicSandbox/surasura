@@ -61,6 +61,9 @@ def refuse(why):
 
 
 def main():
+    sys.path.insert(0, REPO)
+    from app.path_utils import refuse_real_profile
+    refuse_real_profile()           # a lane copy's drill never runs on the real profile (TOOLS-1205)
     a = _args()
     if a.profile != "DevTest" or not a.deck.endswith("DevTest"):
         refuse("the drill runs on the DevTest profile and deck only")

@@ -1340,6 +1340,37 @@ def test_guards_run_each_suite_once_under_the_read_audit_and_name_what_is_missin
     assert "tests/test_gone.py::test_b" in out and "[FAIL]  the guard set" in out
 
 
+def test_the_core_guards_run_in_two_processes_and_every_guard_runs_exactly_once():
+    """--guards held one core process for 73-87 s (TOOLS-1205, 2026-12-05): the window guards share one read and parse
+    of app/qt (tests/flake_lints' cache) and stay together; GUARDS_APART's files read none of it and run in a second
+    process beside the first (46.4 s measured). Every guard still runs, once, and every apart file is a guard's."""
+    groups = run_tests._guard_groups(list(run_tests.GUARDS))
+    ran = [n for nodes in groups.values() for n in nodes]
+    assert sorted(ran) == sorted(run_tests.GUARDS) and len(ran) == len(set(ran))
+    files = {n.split("::", 1)[0] for n in run_tests.GUARDS}
+    assert set(run_tests.GUARDS_APART) <= files, set(run_tests.GUARDS_APART) - files
+    apart = groups[run_tests.GUARDS_APART_LABEL]
+    assert {n.split("::", 1)[0] for n in apart} == set(run_tests.GUARDS_APART)
+    assert groups["tests"] and not {n.split("::", 1)[0] for n in groups["tests"]} & set(run_tests.GUARDS_APART)
+    assert all(n.startswith("modules/") for suite, nodes in groups.items()
+               if suite not in ("tests", run_tests.GUARDS_APART_LABEL) for n in nodes)
+
+
+def test_guards_start_the_apart_files_in_their_own_process_beside_the_core_one(tmp_path, monkeypatch, capsys):
+    (tmp_path / "tests").mkdir()
+    for name in ("test_scan.py", "test_build.py"):
+        (tmp_path / "tests" / name).write_text("def test_a():\n    assert '画'\n", encoding="utf-8")
+    monkeypatch.setattr(run_tests, "GUARDS", {"tests/test_scan.py": ("app/qt/",), "tests/test_build.py": ("app/",)})
+    monkeypatch.setattr(run_tests, "GUARDS_APART", ("tests/test_build.py",))
+    runs = []
+    monkeypatch.setattr(run_tests.subprocess, "run", lambda cmd, **k: runs.append(cmd[3:]) or
+                        subprocess.CompletedProcess(cmd, 0, stdout=b"1 passed in 0.1s"))
+    assert run_tests.run_guards(str(tmp_path)) == 0
+    assert sorted(r[0] for r in runs) == ["tests/test_build.py", "tests/test_scan.py"]
+    assert all(len([a for a in r if a.startswith("tests/")]) == 1 for r in runs)
+    assert run_tests.GUARDS_APART_LABEL in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("argv", [["--guards", "--list"], ["--touched-callers", "--list"],
                                   ["--touched-callers", "origin/2.x-dev", "--list"], ["--stress-changed", "--list"]])
 def test_list_prints_the_picks_and_starts_nothing(monkeypatch, capsys, argv):

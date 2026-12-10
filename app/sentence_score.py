@@ -46,6 +46,7 @@ log = logging.getLogger("surasura-cli")      # (Connect's log: where a run's tab
 # model) is given them. One the learner set is left as it is.
 _BLAS_THREADS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 _NUMPY_LOCK = threading.Lock()
+_NUMPY_TOLD = []                # the thread whose failed numpy import was logged (once a process)
 
 
 def numpy_one_thread():
@@ -64,7 +65,9 @@ def numpy_one_thread():
                 os.environ.update({name: "1" for name in mine})
                 import numpy
             except Exception:
-                log.warning("numpy's import failed (thread %s)", threading.current_thread().name, exc_info=True)
+                if not _NUMPY_TOLD:         # once a process: a numpy broken on the PC would say it at every pick
+                    _NUMPY_TOLD.append(threading.current_thread().name)
+                    log.warning("numpy's import failed (thread %s)", _NUMPY_TOLD[0], exc_info=True)
                 raise
             finally:
                 for name in mine:

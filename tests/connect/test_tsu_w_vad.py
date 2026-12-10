@@ -432,8 +432,9 @@ def test_another_whisper_model_listens_again(raw_episode):
     assert _listens(again) == 1
 
 
-@pytest.mark.parametrize("answer", [UNHEARD, subprocess.TimeoutExpired(["tsubasa"], 1200), OSError("not a program")],
-                         ids=["speech-not-measured", "too-long", "wont-start"])
+@pytest.mark.parametrize("answer", [UNHEARD, tsubasa_answer("ERROR", segments=(), reference_kind="speech mask"),
+                                    subprocess.TimeoutExpired(["tsubasa"], 1200), OSError("not a program")],
+                         ids=["speech-not-measured", "error-on-the-speech", "too-long", "wont-start"])
 def test_no_answer_on_the_speech_is_never_kept(raw_episode, answer):
     # why: speech that couldn't be measured, a listen past its time or one that wouldn't start is asked again, as before
     _fit_on_disk(_Tsubasa(RAW, answer), raw_episode)

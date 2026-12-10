@@ -81,8 +81,9 @@ def test_a_thread_waiting_on_another_threads_failed_numpy_import_gets_a_whole_nu
 
 def test_a_numpy_that_will_not_import_raises_and_names_the_thread_never_a_dead_module(tmp_path):
     # why: a failure that stays (numpy broken on the machine) must be an ImportError the callers already handle (the
-    # table read's "weren't read" path), logged with its thread, not an AttributeError at every later read
+    # table read's "weren't read" path), logged with its thread — once a process, not at every pick — never an
+    # AttributeError at every later read
     got, err = _race(tmp_path, "door", always=True)
     assert got["asker"] == "ImportError"
-    assert "numpy's import failed (thread MainThread)" in err
-    assert "numpy's import failed (thread racer)" in err
+    assert got["failed_on"] == ["racer", "MainThread"]      # both tried
+    assert err.count("numpy's import failed (thread") == 1 and "numpy's import failed (thread racer)" in err

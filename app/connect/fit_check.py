@@ -474,7 +474,7 @@ def _listen(command, speech, run, listening):
 
 def _listen_once(command, speech, run, listening, video, subtitle):
     """`_listen`, once an episode (RR-FIX: a Swap's job listened for 8.5 minutes, then the episode's own mining again):
-    an answer on its speech (`SPEECH_MASK`) is kept per the subtitle's bytes, the video's size and time, the whisper
+    an answer on its speech (`SPEECH_MASK`, CONFIDENT or REFUSED) is kept per the subtitle's bytes, the video's size and time, the whisper
     model and tsubasa's own file (`lineup.listen_key`, in `spot.json`) and read by every later job of it. No answer,
     or speech that couldn't be measured, is never kept: asked again, as before."""
     from app.connect import lineup
@@ -483,7 +483,8 @@ def _listen_once(command, speech, run, listening, video, subtitle):
     if kept is not None:
         return kept
     heard = _listen(command, speech, run, listening)
-    if key and isinstance(heard, dict) and heard.get("reference_kind") == SPEECH_MASK:
+    if key and isinstance(heard, dict) and heard.get("reference_kind") == SPEECH_MASK and heard.get("outcome") in (
+            "CONFIDENT", "REFUSED"):
         lineup.keep_listen(key, heard)
     return heard
 

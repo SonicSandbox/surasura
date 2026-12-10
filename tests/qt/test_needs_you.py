@@ -499,8 +499,9 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
                           "item": None, "seen_at": "2026-10-15T07:00:00Z", "at": "2026-10-15T07:00:00Z"}]}
     seed, win, writer, ny = world(connect=connect, connect_calls=calls)
     by_id = {e.data.get("need_id"): e for e in ny.entries if (e.data or {}).get("connect")}
-    assert {b.property("action") for b in ny.cards.buttons(by_id[11].key)} == {"check_again", "change_video",
-                                                                               "mine_anyway", "dismiss"}  # Kantan-B5
+    assert {b.property("action") for b in ny.cards.buttons(by_id[11].key)} == {"check_again", "play_timing",
+                                                                               "change_video", "mine_anyway",
+                                                                               "dismiss"}  # Kantan-B5, NEEDS-PLAY
     button(ny, by_id[11].key, "mine_anyway").click()
     assert wait_until(lambda: [g[0] for g in got] == ["mine_anyway", "kick"], 5)
     assert got[0][1] == ("ja", 11) and got[0][2] and got[1][2]      # on a worker, then Connect kicked
@@ -519,6 +520,8 @@ def test_connects_kinds_call_their_callables_on_a_worker_and_a_missing_one_is_hi
     assert names == {"leave_them", "make_cards"}                 # P4.1 L2 (4.1.12): *Make their cards* is set now
     # Connect without its *Mine anyway*: the button isn't there (never one that does nothing)
     ny.connect_calls["mine_anyway"] = None
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, by_id[11].key, "dismiss") is not None, 5)     # (`button` builds the hidden page)
     ny.rewire()
     assert button(ny, by_id[11].key, "mine_anyway") is None and button(ny, by_id[11].key, "dismiss") is not None
 
@@ -541,10 +544,10 @@ def test_not_timed_offers_check_again_first_and_its_press_checks_that_episode_on
                           "item": 3, "seen_at": None, "at": "2026-10-15T09:00:00Z"}]}
     seed, win, writer, ny = world(connect=connect, connect_calls=calls)
     entry = next(e for e in ny.entries if (e.data or {}).get("need_id") == 11)
-    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:3] == ["check_again", "change_video",
-                                                                               "mine_anyway"]     # (Kantan-B5)
+    assert [b.property("action") for b in ny.cards.buttons(entry.key)][:4] == ["check_again", "play_timing",
+                                                                               "change_video", "mine_anyway"]   # (B5)
     b = button(ny, entry.key, "check_again")
-    assert b.text() == strings.NEEDS_ACTIONS["check_again"][0] and b.toolTip()
+    assert (b.text(), b.accessibleName()) == (strings.ANKI_RECHECK, "Check again") and b.toolTip()    # ⟳ (Sonic 12-08)
     b.click()
     assert wait_until(lambda: [g[0] for g in got] == ["check_again", "kick"], 5)
     assert got[0][1] == ("ja", 3) and got[0][2] and got[1][2]          # that episode, on a worker; then Connect kicked
@@ -897,6 +900,8 @@ def test_known_from_ankis_question_marks_them_known_or_leaves_them_on_a_worker(w
     assert got[0] == ("accept", "ja", True) and changed == [True]
     from app.services import press as press_service           # (round 8, A-5: a card's answers are one press — the
     monkeypatch.setattr(press_service, "LINGER_S", 0.0)      # question asked again later answers again)
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, entry.key, "leave_known") is not None, 5)
     button(ny, entry.key, "leave_known").click()
     assert wait_until(lambda: len(got) == 2, 5)
     assert got[1] == ("decline", "ja", True)

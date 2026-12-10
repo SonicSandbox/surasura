@@ -109,6 +109,21 @@ def test_coverage_target_reads_a_number_no_target_could_be_as_the_top_level_one(
     assert settings_manager.coverage_target({"target_coverage": 88, "target_coverage_by_language": "ja"}, "ja") == 88
 
 
+_UNSET = object()
+
+
+@pytest.mark.parametrize("hand_edited, read", [(0, 90), (101, 90), ("80", 90), (92.5, 90), (True, 90), (_UNSET, 90),
+                                                (85, 85)])
+def test_the_top_level_coverage_target_is_held_to_a_whole_number_1_to_100_else_90(hand_edited, read):
+    # Why (Sonic, 2026-12-06): the top-level number had no check, so a hand-edited 0, 101 or "80" reached the readout
+    # (and 92.5 the run's int option). It gets the per-language number's check; anything else is 90, the default.
+    settings = {} if hand_edited is _UNSET else {"target_coverage": hand_edited}
+    for language in ("ja", "zh"):
+        assert settings_manager.coverage_target(settings, language) == read
+        assert settings_manager.coverage_target(dict(settings, target_coverage_by_language={language: "x"}),
+                                                language) == read      # a language's own unusable: the same
+
+
 def test_the_default_settings_have_no_coverage_target_of_a_languages_own():
     # Why: an older build reads only `target_coverage`; the per-language map starts empty.
     assert settings_manager.DEFAULT_SETTINGS["target_coverage"] == 90

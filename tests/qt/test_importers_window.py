@@ -1115,11 +1115,15 @@ def test_an_empty_jiten_account_asks_nothing_and_removes_the_fetched_cards(main,
 
 def test_a_deck_read_that_lands_after_another_choice_is_dropped(main, runs, tmp_path):
     w = importers.open_deck(main)
+    landed = []                                                 # the deck's read came back (read or failed)
+    read, unread = w._read, w._unread
+    w._read = lambda path, deck: (landed.append(path), read(path, deck))
+    w._unread = lambda path, error: (landed.append(path), unread(path, error))
     w.choose(DECK)
     text = tmp_path / "本文.txt"
     text.write_text("吾輩は猫である。", encoding="utf-8")
     w.choose(str(text))                                         # chosen before the deck's read came back
-    QTest.qWait(1500)
+    assert wait_until(lambda: landed == [DECK], 10)             # waited for, never a fixed pause (tests/FLAKES.md)
     assert w.deck is None and not w.go.isEnabled() and w.status.text() == strings.APKG_NOT_A_DECK
 
 

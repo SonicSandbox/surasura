@@ -51,6 +51,9 @@ def say(*parts):
 
 
 def main():
+    sys.path.insert(0, REPO)
+    from app.path_utils import refuse_real_profile
+    refuse_real_profile()           # a lane copy's drill never runs on the real profile (TOOLS-1205)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--profile", required=True)
     ap.add_argument("--url", default="http://127.0.0.1:8765")
@@ -62,7 +65,6 @@ def main():
     root = tempfile.mkdtemp(prefix="swap-ask-drill-")
     os.environ["SURASURA_TEST_ROOT"] = root
     os.environ.pop("SURASURA_NO_ANKI_SYNC", None)
-    sys.path.insert(0, REPO)
     from app import anki_connect, path_utils, settings_manager
     from app.connect import fields, library, media_names, sentence_audio, swap, swap_queue
     from app.connect import ledger as ledger_mod

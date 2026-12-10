@@ -510,7 +510,7 @@ def test_put_back_is_refused_while_the_windows_reorder_runs(main, engine, monkey
     win.on_reorder()
     assert wait_until(lambda: win.busy())
     win.on_put_back()
-    QTest.qWait(200)
+    QTest.qWait(200)                                 # window: no plan, no question, no flow under a Reorder
     assert planned == [] and card(win) is None and getattr(win, "flow", None) is None
     engine.run_gate.set()
     assert wait_until(lambda: not win.busy())
@@ -925,7 +925,7 @@ def test_pressing_settings_door_while_its_flow_asks_raises_it_with_junban_open(m
     assert wait_until(lambda: card(door) is not None)
     first = card(door)
     assert qt_put_back.open(main) is door
-    QTest.qWait(50)
+    QTest.qWait(50)                                  # window: no second card and no refusal
     assert card(door) is first and main.bar_line.full() != qs.JUNBAN_PUT_BACK_REFUSED
     QTest.keyClick(first, Qt.Key.Key_Escape)
     assert wait_until(lambda: not door.working) and wrote == []
@@ -977,7 +977,7 @@ def test_someone_elses_generate_leaves_a_working_preview_alone(main, engine):
     main.services.controller = controller
     win = previewed(opened(main))
     controller.end("current")
-    QTest.qWait(50)
+    QTest.qWait(50)                                  # window: no second preview
     assert win.btn_reorder.isEnabled() and engine.dry == 1
 
 
@@ -1193,7 +1193,7 @@ def test_a_language_switch_at_a_follow_up_question_ends_the_put_back_unwritten(m
     main.services.settings.set({"target_language": "zh"})
     assert wait_until(lambda: win.language == "zh")
     assert wait_until(lambda: not win.is_busy())
-    QTest.qWait(100)
+    QTest.qWait(100)                                 # window: nothing written
     assert wrote == [] and card(win) is None and qs.PUT_BACK_NOTHING in win.messages.texts()
 
 
@@ -1211,7 +1211,7 @@ def test_settings_put_back_window_follows_a_language_switch_unwritten(main, engi
     main.services.settings.set({"target_language": "zh"})
     assert wait_until(lambda: door.language == "zh")
     assert wait_until(lambda: card(door) is None and not door.working)
-    QTest.qWait(100)
+    QTest.qWait(100)                                 # window: nothing written
     assert wrote == [] and qs.PUT_BACK_NOTHING in door.lines.texts()
 
 
@@ -1284,7 +1284,10 @@ def test_a_language_switch_previews_by_itself_only_the_new_languages_own_deck(ma
     monkeypatch.delenv("SURASURA_NO_UI_TIMERS")
     main.services.settings.set({"target_language": "zh"})
     assert wait_until(lambda: win.language == "zh")
-    QTest.qWait(300)
+    if previews:
+        assert wait_until(lambda: engine.dry > before)
+    else:
+        QTest.qWait(300)                                  # window: the timers' re-probe may preview nothing
     settled(win)
     assert (engine.dry > before) is previews
     if not previews:
@@ -1302,7 +1305,7 @@ def test_the_lines_never_share_the_tables_space(main, engine):
                          "flag them purple; the overwrite of the FreqSort sort number comes with them.", "warning")
     for width in (900, 640):
         win.resize(width, 1)                                   # as small as it lets itself be
-        QTest.qWait(50)
+        QTest.qWait(50)                              # settle: the resize and its layout delivered (no state marks it)
 
         def box(w):
             return QRect(w.mapTo(win, QPoint(0, 0)), w.size())
@@ -1331,7 +1334,7 @@ def test_a_window_whose_opening_fails_holds_no_lock(main, engine, monkeypatch):
                         lambda self: (_ for _ in ()).throw(RuntimeError("first touch broke")))
     with pytest.raises(RuntimeError):
         qt_junban.JunbanWindow(main)
-    QTest.qWait(300)
+    QTest.qWait(300)                                 # window: the lock may not be held after
     assert not auto.window_open()
 
 
@@ -1453,7 +1456,10 @@ def test_a_put_back_that_changed_settings_reloads_the_service(main, engine, monk
     assert wait_until(lambda: card(win) is not None)
     card(win).yes.click()
     assert wait_until(lambda: "Put back." in win.messages.texts())
-    QTest.qWait(200)
+    if reloads:
+        assert wait_until(lambda: reloaded)
+    else:
+        QTest.qWait(200)                                  # window: no reload
     assert bool(reloaded) is reloads
 
 
@@ -1493,7 +1499,7 @@ def test_settings_window_never_starts_a_second_flow_while_one_asks(main, engine,
     assert wait_until(lambda: card(door) is not None)
     first = door.flow
     door.start()
-    QTest.qWait(100)
+    QTest.qWait(100)                                 # window: a second start plans nothing
     assert door.flow is first and len(plans) == 1
     QTest.keyClick(card(door), Qt.Key.Key_Escape)
     assert wait_until(lambda: not door.working)
@@ -1509,7 +1515,7 @@ def test_a_yes_landing_after_the_language_moved_writes_nothing(main, engine, mon
     flow, plan = door.flow, {"ok": True, "cards_back": 11, "profile": "User 1"}
     door.language = "zh"                                   # moved, as `_switch` sets it
     flow._main(True, plan, {"fields": None, "older": None})
-    QTest.qWait(100)
+    QTest.qWait(100)                                 # window: nothing written
     assert wrote == [] and qs.PUT_BACK_NOTHING in door.lines.texts()
     door.language = "ja"
     QTest.keyClick(card(door), Qt.Key.Key_Escape)
@@ -1526,7 +1532,7 @@ def test_restore_paints_its_arc_before_its_question_is_read_and_is_never_greyed(
     win = opened(main)
     assert QTest.qWaitForWindowExposed(win)
     win.body_scroll.ensureWidgetVisible(win.btn_restore)  # (scrolled to, as a hand does on a short screen: Fresh-U 3)
-    QTest.qWait(20)
+    QTest.qWait(20)                                  # settle: the scroll painted before the counter goes in
     paints, seen, real = Paints(win.btn_restore), [], qt_junban.spawn
 
     def watched(window, fn, *args, **kw):
@@ -1549,7 +1555,7 @@ def test_show_earlier_paints_its_arc_before_the_planner_has_it_until_the_plan_la
     win.btn_earlier.show()
     assert QTest.qWaitForWindowExposed(win) and wait_until(lambda: win.btn_earlier.isVisible())
     win.body_scroll.ensureWidgetVisible(win.btn_earlier)  # (scrolled to, as a hand does on a short screen: Fresh-U 3)
-    QTest.qWait(20)
+    QTest.qWait(20)                                  # settle: the scroll painted before the counter goes in
     monkeypatch.setattr(win.session, "toggle_earlier", lambda: True)
     paints, seen, real = Paints(win.btn_earlier), [], win._replanner.ask
 

@@ -846,18 +846,6 @@ def library_size(language="ja"):
         return None
 
 
-def _generate_files(language):
-    """The files a Generate counts — the indexer's own list (`indexer._content_files`: the library store's three tiers,
-    never Graduated), the files `library_size` sums once the token store is built — as normalized paths; None when it
-    can't be read (JUNBAN-SIZE: what a build records while the store isn't ready)."""
-    try:
-        from app import indexer
-        from app.path_utils import get_data_path
-        return {os.path.normcase(os.path.abspath(p)) for p in indexer._content_files(get_data_path(language), language)}
-    except Exception:
-        return None
-
-
 def corpus_files(corpus_dir=None, language="ja"):
     """-> (kind, root, [paths]). `corpus_dir` empty = the user's library (F13); a folder, or a list
     of folders read as one corpus (a general set made of several sources, WP-P10)."""
@@ -1016,16 +1004,12 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     (Patterns_Chinese_Spec.md §8); `reinforce` is retired and ignored (an old command line may pass it).
     A library build records how big the library was as it read it, as the token store counts it (`library_tokens`,
     `library_files`): Backfill builds the set again once the library has grown well past that (`backfill.growth`).
-    While the store isn't ready (none yet, another schema) it records its own walk's words of the files a Generate
-    counts instead (JUNBAN-SIZE), so the set still keeps up once the store is built."""
+    While the store isn't ready (none yet, another schema: `library_size` None) it records its own walk's words and
+    files instead (JUNBAN-SIZE) — the store keeps a row for every library item, counted, set aside or kept — so the set
+    still keeps up with the library once the store is built."""
     db_path = db_path or default_db_path(language, name)
     kind, root, paths = corpus_files(corpus_dir, language)
     size = library_size(language) if kind == "library" else None     # a general corpus is no one's library
-    counted = _generate_files(language) if kind == "library" and size is None else None
-    walked = [0, 0]                     # (words, files) this walk read of `counted`
-
-    def _is_counted(path):
-        return counted is not None and os.path.normcase(os.path.abspath(path)) in counted
     if floor is None:
         floor = FLOOR_GENERAL if kind == "general" else FLOOR_LIBRARY
 
@@ -1046,11 +1030,7 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     if workers <= 1:
         _init_worker(language, reinforce, kind)
         for n, path in enumerate(unique, 1):
-            before = counts.tokens
             _count_file(path, counts)
-            if _is_counted(path):
-                walked[0] += counts.tokens - before
-                walked[1] += 1
             if progress:
                 progress(n, len(unique))
     else:
@@ -1063,16 +1043,9 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
         done = 0
         with ProcessPoolExecutor(workers, multiprocessing.get_context("spawn"),
                                  _init_worker, (language, reinforce, kind)) as pool:
-            mine = [p for p in unique if _is_counted(p)]        # batched apart, so each batch's words are one side's
-            rest = [p for p in unique if not _is_counted(p)]
-            futures = {pool.submit(_count_paths, b): True for b in _batches(mine)}
-            futures.update({pool.submit(_count_paths, b): False for b in _batches(rest)})
-            for future in as_completed(futures):
+            for future in as_completed([pool.submit(_count_paths, b) for b in _batches(unique)]):
                 part, n = future.result()
                 merge(counts, part)
-                if futures[future]:
-                    walked[0] += part.tokens
-                    walked[1] += n
                 done += n
                 if progress:
                     progress(done, len(unique))
@@ -1083,8 +1056,8 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     if language == "zh":            # keyed in Simplified, cut as the analyzer cuts (Chinese spec §7)
         from modules.junban import patterns_zh
         meta.update(builder_version=patterns_zh.BUILDER_VERSION, script="s", reinforce=False)   # retired
-    if size is None and counted is not None:
-        size = walked
+    if size is None and kind == "library":
+        size = counts.tokens, len(seen)
     if size is not None:
         meta.update(library_tokens=size[0], library_files=size[1])
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)

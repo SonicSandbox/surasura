@@ -219,20 +219,18 @@ ZH_MORE = ("周末我们去了城南的夜市，买了一碗热乎乎的牛肉�
 def test_a_library_build_before_the_store_is_ready_records_its_own_walk_so_the_set_keeps_up(language, store):
     # SKEW-READERS R5 (JUNBAN-SIZE): a build while the token store isn't ready (none yet, or another Surasura's schema,
     # read as not built) recorded no library size, so its set was never rebuilt by itself as the library grew. It
-    # records its own walk's words instead — over the tiers the store holds (a Graduated file is read for the set, but
-    # never counted by a Generate), so once the store is built the growth reads 0 and a library that grows rebuilds.
+    # records its own walk's words and files instead, counted as the store counts them: once the store is built the
+    # growth reads 0, and a library that grows rebuilds. Two tiers, a nested folder, CRLF in Chinese.
     ours, theirs = (LIBRARY, MORE) if language == "ja" else (ZH_LIBRARY, ZH_MORE)
-    tier = os.path.join(get_data_path(language), "HighPriority", "山の探検")
-    graduated = os.path.join(get_data_path(language), "Graduated")
-    os.makedirs(tier)
-    os.makedirs(graduated)
-    path = os.path.join(tier, "第1話.txt")
-    for at, text in ((path, ours), (os.path.join(graduated, "海辺の町.txt"), theirs)):
+    paths = [os.path.join(get_data_path(language), "HighPriority", "山の探検", "第1話.txt"),
+             os.path.join(get_data_path(language), "LowPriority", "海辺の町.txt")]
+    for at, text in zip(paths, (ours, theirs)):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
         with open(at, "w", encoding="utf-8", newline="\r\n" if language == "zh" else "\n") as f:
             f.write(text)
     if store == "another schema":
         import sqlite3
-        token_index.reconcile_language(language, [path])
+        token_index.reconcile_language(language, paths)
         conn = sqlite3.connect(token_index.store_path_for(language))
         conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION - 1}")
         conn.commit()
@@ -240,11 +238,10 @@ def test_a_library_build_before_the_store_is_ready_records_its_own_walk_so_the_s
     assert patterns_build.library_size(language) is None
 
     meta = patterns_build.build(language=language)
-    assert meta["files"] == 2                   # the set still learns from the Graduated file
-    assert meta["library_files"] == 1 and 0 < meta["library_tokens"] < meta["tokens"]
+    assert (meta["library_tokens"], meta["library_files"]) == (meta["tokens"], 2) and meta["tokens"] > 20
 
-    token_index.reconcile_language(language, [path])     # the window builds the store: the same tier, counted its way
-    assert patterns_build.library_size(language) == (meta["library_tokens"], 1)
+    token_index.reconcile_language(language, paths)      # the window builds the store: the same library, its own count
+    assert patterns_build.library_size(language) == (meta["library_tokens"], 2)
     assert backfill.growth(language) == 0.0
 
 

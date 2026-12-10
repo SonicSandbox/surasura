@@ -49,6 +49,9 @@ class Stop(Exception):
 
 
 def main():
+    sys.path.insert(0, REPO)
+    from app.path_utils import refuse_real_profile
+    refuse_real_profile()           # a lane copy's drill never runs on the real profile (TOOLS-1205)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--profile", required=True)
     ap.add_argument("--url", default="http://127.0.0.1:8765")

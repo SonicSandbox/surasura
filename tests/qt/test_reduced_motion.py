@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from app import theme
 from app.qt import freeze, motion, shell
 from app.qt import settings_controls as sc
+from tests.flake_lints import ROOT, _parse
 from tests.qt.conftest import wait_until
 from tests.qt.test_arrivals import _arrive, lift_row, world  # noqa: F401  (`world`: the fixture)
 from tests.qt.test_drag import LEFT, NONE, lift, lst_of, mouse, move_global, release_global, row_point, well_point
@@ -111,7 +112,7 @@ def scan():
     for name in sorted(os.listdir(QT)):
         if not name.endswith(".py"):
             continue
-        tree = ast.parse(open(os.path.join(QT, name), encoding="utf-8").read())
+        tree = _parse(ROOT, f"app/qt/{name}")     # (read and parsed once a run, shared with the other guards)
 
         def walk(node, qual, in_function):
             for child in ast.iter_child_nodes(node):

@@ -701,7 +701,7 @@ def defaults():
 
 
 def plain(value):
-    """A plain, changeable copy of a settings value (the service's `get()` is frozen: mappings and tuples)."""
+    """A plain, changeable copy of a settings value (the service's `get()` is frozen: `FrozenDict` / `FrozenList`)."""
     if isinstance(value, Mapping):
         return {k: plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

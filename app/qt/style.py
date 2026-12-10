@@ -10,16 +10,20 @@
   Fusion draws the arrows with it. **The dark colour scheme**, asked for on every apply: Windows 10's caption follows
   the scheme, not the palette (P-title, W2.1 row 0: the same dark palette under Light drew a white bar).
 - Set on the **QApplication**, never on a window: a dialog or a menu made later is themed too.
+- **A one-glyph button** (⟳ ▶ ✕: `GlyphButton`) draws its glyph's ink at one height (`icon-glyph`) on its middle,
+  whichever font the glyph comes from: ⟳ falls back to a symbol font that drew it smaller and lower (NEEDS-PLAY s3).
 
 No colour is spelled here (tests/qt/test_style.py reads this folder): every one comes from `app/theme.py`.
 """
+import math
 import time
 from functools import lru_cache
 
 from PyQt6 import sip
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PyQt6.QtWidgets import QFrame, QProxyStyle, QStyle, QStyleFactory
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QTransform
+from PyQt6.QtWidgets import (QFrame, QProxyStyle, QPushButton, QStyle, QStyleFactory, QStyleOptionButton,
+                             QStylePainter)
 
 from app import theme
 
@@ -654,3 +658,64 @@ def styled(widget, name):
     widget.setObjectName(name)
     widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     return widget
+
+
+def fit_ink(path, height, centre):
+    """`path` (a glyph's outline) scaled so its ink is `height` px tall, its ink's middle on `centre` (a QPointF):
+    one size and one middle for every glyph, whatever font drew it. -> a new QPainterPath (empty for no ink)."""
+    ink = path.boundingRect()
+    if ink.height() <= 0:
+        return QPainterPath()
+    k = height / ink.height()
+    t = QTransform.fromTranslate(centre.x(), centre.y())
+    t.scale(k, k)
+    t.translate(-ink.center().x(), -ink.center().y())
+    return t.map(path)
+
+
+class GlyphButton(QPushButton):
+    """A button that is one glyph (⟳ ▶ ✕): the stylesheet paints its frame, hover and focus as any button's; its glyph's
+    ink is drawn `icon-glyph` px tall on the button's middle, in the button's text colour (NEEDS-PLAY s3: ⟳ comes from
+    a fallback font that drew it smaller and lower than ▶ / ✕). Its text stays the glyph (the press arc measures it;
+    tests read it): its words are its accessible name and its tip's first words, set by the caller."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self._ink = None                    # (what it was fitted for, the fitted outline): fitted again when that changes
+
+    def _height(self):
+        return theme.size("icon-glyph", current()[1])
+
+    def sizeHint(self):
+        """A button around an `icon-glyph` square, as the style sizes any button around its words: every glyph button
+        one width, whatever each glyph's advance."""
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        side = math.ceil(self._height())
+        return self.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, opt,
+                                             QSize(side, max(side, self.fontMetrics().height())), self)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def ink(self):
+        """The glyph's outline as it is drawn, in the button's coordinates (tests, captures)."""
+        key = (self.text(), self.font().key(), self._height(), self.width(), self.height())
+        if self._ink is None or self._ink[0] != key:
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), self.font(), self.text())
+            self._ink = (key, fit_ink(path, key[2], QRectF(self.rect()).center()))
+        return self._ink[1]
+
+    def paintEvent(self, _event):
+        p = QStylePainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        p.drawControl(QStyle.ControlElement.CE_PushButton, opt)     # the frame, hover, focus: the stylesheet's
+        group = QPalette.ColorGroup.Active if self.isEnabled() else QPalette.ColorGroup.Disabled
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.palette().color(group, QPalette.ColorRole.ButtonText))
+        p.drawPath(self.ink())
+        p.end()

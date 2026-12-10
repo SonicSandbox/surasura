@@ -83,6 +83,8 @@ PLACED = {
     "logic.phrases_and_titles": "analysis:ja", "logic.pronoun_bases": "analysis:ja", "logic.phrase_rows": "analysis:ja",
     "logic.ignore_names": "analysis", "logic.names_zh_terms": "analysis:zh",     # NAMES-ZH-1
     "logic.count_song_lyrics": "analysis",      # Kotoba-OP: a show's opening and ending songs in the counts, or out
+    # SOURCE-PREF: *Sentences from* and *Spoken words count double* — which lines a level-2 Generate's journey shows
+    "logic.sentence_sources": "analysis", "logic.sentence_sources_spoken": "analysis:ja",
     "logic.weights.high": "analysis", "logic.weights.low": "analysis", "logic.weights.goal": "analysis",
     "logic.tiers.thresholds": "analysis",
     "logic.context.search_range": "neither", "logic.context.min_chars": "analysis", "logic.context.max_extra": "neither",

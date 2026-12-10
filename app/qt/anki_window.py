@@ -137,8 +137,8 @@ class AnkiWindow(windows.SecondaryWindow):
                 "fields": self.chosen(), "suspended": self.suspended}
 
     # --- building ----------------------------------------------------------------------------------------------- #
-    def _button(self, text, tip, slot, parent=None, kind=None, name=None):
-        b = QPushButton(text, parent or self)
+    def _button(self, text, tip, slot, parent=None, kind=None, name=None, glyph=False):
+        b = (style.GlyphButton if glyph else QPushButton)(text, parent or self)     # glyph: ⟳, as *Needs you*'s
         b.setToolTip(tip)
         b.setAccessibleName(name or text)
         b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -182,7 +182,7 @@ class AnkiWindow(windows.SecondaryWindow):
         self.state.setAccessibleName(strings.ANKI_STATE_NAME)
         head.addWidget(self.state)
         self.btn_recheck = self._button(strings.ANKI_RECHECK, strings.ANKI_RECHECK_TIP, self.refresh_connection,
-                                        name=strings.ANKI_RECHECK_NAME)
+                                        name=strings.ANKI_RECHECK_NAME, glyph=True)
         head.addWidget(self.btn_recheck)
         self.body.addLayout(head)
 

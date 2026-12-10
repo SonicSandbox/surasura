@@ -239,6 +239,11 @@ def other_value(page, view, control, settings):
     if isinstance(control, sc.TextField):
         new = (current or "") + "日本"
         return new, new
+    if type(control).__name__ == "SourceLevels":       # *Sentences from* (SOURCE-PREF): a line set ▼
+        lines = dict(current[row.keys[0]])
+        lines["anime"] = "normal" if lines.get("anime") == "less" else "less"
+        new = {row.keys[0]: {k: v for k, v in lines.items() if v != "normal"}, row.keys[1]: current[row.keys[1]]}
+        return new, new
     raise AssertionError(f"no way to change {type(control).__name__} of {row.id}")
 
 

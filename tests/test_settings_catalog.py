@@ -248,6 +248,10 @@ def _other(row, settings, language):
         return list(shown) + [r"D:\Anime\ひとり・で・ぽっぷ！"]
     if row.id == "placing_rules":
         return ("hato", "top")
+    if row.kind == "levels":        # *Sentences from*: other lines than shown (anime ▼, or ▲ when it is already ▼)
+        lines_key, tick_key = row.keys
+        lines = {"anime": "more"} if catalog.source_lines(shown[lines_key]) == {"anime": "less"} else {"anime": "less"}
+        return {lines_key: lines, tick_key: shown[tick_key] is True}
     if row.kind == "custom" and len(row.keys) > 1:      # a row of its own controls (the AI voice's): its switch flipped
         return dict(shown, **{row.keys[0]: not shown[row.keys[0]]})
     if row.kind in ("choice", "cards", "select"):
@@ -288,6 +292,26 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         assert (update is not None) == (row.keys[0] in catalog.PER_LANGUAGE), row.id
         for key in changes:
             assert not key.startswith("logic.") or key.count(".") >= 1 and key != "logic"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_sentences_from_writes_only_its_lines_and_its_tick(language):
+    """*Sentences from* (SOURCE-PREF), the one `levels` row: new lines write only its own dotted keys, the ones that
+    changed — the lines as the score reads them (a kind or a level it doesn't know dropped), the tick as a bool. Not `@WITH_MODULES`: GitHub runs
+    it (train 126 found the row missing from the all-rows test above, which only a run with the modules reaches)."""
+    row = catalog.ROW["sentence_sources"]
+    settings = settings_manager.load_settings()
+    settings["target_language"] = language
+    new = _other(row, settings, language)
+    assert new[catalog.SOURCE_LINES_KEY] != catalog.control_value(row, settings, language)[catalog.SOURCE_LINES_KEY]
+    changes, update = catalog.change(row, settings, language, new)
+    # the tick as held: not written again (S19), only the new lines
+    assert changes == {"logic.sentence_sources": new[catalog.SOURCE_LINES_KEY]}
+    assert update is None                                   # one value for both languages, not per language
+    changes, _ = catalog.change(row, settings, language,
+                                {catalog.SOURCE_LINES_KEY: {"movie": "more", "番組": "more", "anime": "loud"},
+                                 catalog.SOURCE_SPOKEN_KEY: True})
+    assert changes == {"logic.sentence_sources": {"movie": "more"}, "logic.sentence_sources_spoken": True}
 
 
 @WITH_MODULES

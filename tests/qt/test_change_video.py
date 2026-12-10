@@ -89,10 +89,10 @@ def test_not_timed_offers_change_its_video_between_check_again_and_mine_anyway(a
     i, row = _not_timed_row(lst_of(win))
     entry = _card(win, row.episodes[0])
     names = [b.property("action") for b in win.needs_you.cards.buttons(entry.key)]
-    assert names == ["check_again", "change_video", "mine_anyway", "dismiss"]
+    assert names == ["check_again", "play_timing", "change_video", "mine_anyway", "dismiss"]   # (NEEDS-PLAY)
     b = button(win.needs_you, entry.key, "change_video")
     assert b.text() == strings.ROWS_CHANGE_VIDEO == "Change its video…" and b.toolTip()
-    assert service.CONNECT_ACTIONS["not-timed"] == ("check_again", "change_video", "mine_anyway")
+    assert service.CONNECT_ACTIONS["not-timed"] == ("check_again", "play_timing", "change_video", "mine_anyway")
 
 
 def test_no_window_routing_hides_change_its_video_never_a_button_that_does_nothing(act):

@@ -7007,7 +7007,11 @@ def _drawn_another_day(results_dir, run_signature):
 
 
 def drawn_day():
-    """Today, as the redraw marker names the day it was drawn for (release 2, SPEC § 7 row 36): the local date."""
+    """Today, as the redraw marker names the day it was drawn for (release 2, SPEC § 7 row 36): the local date. A test
+    run pins it (`SURASURA_TEST_DAY`, read only beside `SURASURA_TEST_ROOT`; tests/conftest.py): its Generates run in
+    child processes, and one crossing midnight read a day the test's own look didn't (tests/FLAKES.md)."""
+    if os.environ.get("SURASURA_TEST_ROOT") and os.environ.get("SURASURA_TEST_DAY"):
+        return os.environ["SURASURA_TEST_DAY"]
     import datetime
     return datetime.date.today().isoformat()
 

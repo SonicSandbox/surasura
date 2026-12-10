@@ -345,6 +345,10 @@ def test_a_coverage_generate_lists_what_the_prototypes_loops_list_on_the_engines
             {keys[i] for i in want}, f"{target} %"
         if order == "priority":
             assert _rows(root) == list(keys[:len(_rows(root))]), "by Score: the list's first rows, in its order"
+        else:       # (mutant M20) by episode, a phrase row is kept above the last word kept, as by Score
+            last = max(want) if want else -1
+            assert {k for k in listed if k in {keys[i] for i, p in enumerate(phrase) if p}} == \
+                {keys[i] for i in range(last) if phrase[i]}, f"{target} %: phrase rows"
 
 
 @pytest.mark.parametrize("order", ["priority", "content"])
@@ -442,15 +446,17 @@ def test_a_met_word_target_moves_to_a_sentence_target_met_with_no_new_word(libra
 
 
 @pytest.mark.parametrize("library", ["ja"], indirect=True)
-@pytest.mark.parametrize("case", ["own-target", "level-plan", "new-plan", "level-chosen"])
+@pytest.mark.parametrize("case", ["own-target", "level-plan", "new-plan", "level-chosen", "other-language-plan"])
 def test_no_move_without_an_old_word_plan_on_coverage(library, case, capsys):
     # Why: a fresh pick of Coverage % (a Level plan before), a learner who set a sentence % already, a plan by
     # sentences, or a language not on Coverage % — the target as given, nothing saved.
     root, language = library
     path = _settings(root, strategy="level" if case == "level-chosen" else "coverage", target_coverage=85,
                      **({"sentence_target_by_language": {language: 70}} if case == "own-target" else {}))
-    _old_plan(root, language, **({"target": 0} if case == "level-plan" else
-                                 {"engine": "3.0.27|schema39|rev64"} if case == "new-plan" else {}))
+    # (mutant M13) results/ holds one language's run: another language's word plan moves nothing here
+    _old_plan(root, "zh" if case == "other-language-plan" else language,
+              **({"target": 0} if case == "level-plan" else {"engine": "3.0.27|schema39|rev64"} if case == "new-plan"
+                 else {}))
     before = path.read_text(encoding="utf-8")
     assert _generate(root, language, "--target-coverage=80") is None
     assert "now counts sentences" not in capsys.readouterr().out

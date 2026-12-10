@@ -44,7 +44,8 @@ WHY = {
     "ledger-busy": "Connect's record can't be read just now",     # NEEDS-PLAY: busy or damaged (`timing_open`)
 }
 # an online item's `source_type` -> its site's name
-SITES = {"youtube": "YouTube", "bilibili": "bilibili.tv", "netflix": "Netflix", "disneyplus": "Disney+"}
+SITES = {"youtube": "YouTube", "bilibili": "bilibili", "netflix": "Netflix", "disneyplus": "Disney+"}   # bilibili:
+# .tv's and .com's alike (BILIBILI, 3.0.27; PROVISIONAL words)
 _UNLISTED = object()                # `runner.beside`'s answer for a folder that can't be listed
 
 

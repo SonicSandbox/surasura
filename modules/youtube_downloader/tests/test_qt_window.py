@@ -114,8 +114,9 @@ def test_the_downloader_is_wired_tipped_and_named(main):
     w = _downloader(main)
     found, walked = problems(w)
     # try a9.1: the risk tick, ⋯ and Download on the window; ⋯'s five items (Fill, Update, Open folder, Open the log,
-    # the risk tick), its two separators and its own menu action
-    assert walked == 11 and found == []
+    # the risk tick), its two separators and its own menu action; (BILIBILI) its bilibili.com sign-in menu: a
+    # separator, the menu and its action, its three sign-ins, a separator and its tick
+    assert walked == 18 and found == []
     assert w.windowTitle() == "Video Transcripts — Surasura" and w.parentWidget() is main
 
 
@@ -127,7 +128,7 @@ def test_the_window_is_condensed_one_way_in_one_action_and_the_rest_folded_into_
     from PyQt6.QtWidgets import QPushButton
     assert [b.text() for b in w.findChildren(QPushButton)] == [S.MORE, S.DOWNLOAD]
     items = [a for a in w.more_menu.actions() if not a.isSeparator()]
-    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK]
+    assert [a.text() for a in items] == [S.BACKFILL, S.UPDATE, S.OPEN_FOLDER, S.OPEN_LOG, S.RISK, S.BILIBILI_MENU]
     assert all(a.toolTip() and a.toolTip() != a.text() for a in items)
     assert w.help.toolTip() == S.HELP_TIP and w.help.accessibleName() == S.HELP_NAME
     assert w.more.toolTip() == S.MORE_TIP and w.more.accessibleName() == S.MORE_NAME

@@ -441,6 +441,8 @@ PROCESSED_FOLDER = "Processed"
 # a channel folder holds ONE title: everything below it is that channel's (a playlist joins its channel's title, as its
 # record's channel id already made it). Never walked or watched, as `Processed`: the downloader hands its files over
 YOUTUBE_FOLDER = "YouTube"
+BILIBILI_FOLDER = "Bilibili"       # (BILIBILI, 3.0.27; Sonic's B5) the downloader's bilibili.com videos, by uploader
+ONLINE_FOLDERS = (YOUTUBE_FOLDER, BILIBILI_FOLDER)      # the downloader's own folders, each `<channel>/…` below it
 WALK_FOLDERS = tuple(TIERS[t][1] for t in ANALYSED) + (CONTENT_FOLDER,)   # what the disk sync walks and watches
 SOURCE_PRODUCER = "source"       # an origin record's producer, and the placement log's name for a scan's take-in
 SOURCE_KEY = "src:"              # an origin row's `pairings.content_key`: "src:" + path_key(<absolute origin>) (B1)
@@ -621,7 +623,7 @@ def _below_tier(rel):
     if not folder or path_key(folder) in (path_key(HATO_FOLDER), path_key(PROCESSED_FOLDER)):
         return ""
     parts = folder.split("/")
-    if path_key(parts[0]) == path_key(YOUTUBE_FOLDER):        # `YouTube/<channel>/…`: the channel's folder alone
+    if _online_top(parts[0]):           # `YouTube/<channel>/…`, `Bilibili/<uploader>/…`: the channel's folder alone
         return parts[1] if len(parts) > 1 else ""
     hato = HATO_FOLDER.count("/") + 1
     if len(parts) > hato and path_key("/".join(parts[:hato])) == path_key(HATO_FOLDER):    # `Hato/<series>/…`
@@ -631,9 +633,16 @@ def _below_tier(rel):
     return "/".join(parts)
 
 
+def _online_top(folder):
+    """Is `folder` (a top folder's name) one of the downloader's own (`ONLINE_FOLDERS`), as the file system compares
+    it?"""
+    return any(path_key(folder) == path_key(top) for top in ONLINE_FOLDERS)
+
+
 def _in_youtube(rel):
-    """A file in the downloader's `YOUTUBE_FOLDER` (or a folder below it), as the file system compares it."""
-    return path_key(_strip(rel).split("/", 1)[0]) == path_key(YOUTUBE_FOLDER)
+    """A file in one of the downloader's folders (`ONLINE_FOLDERS`: YouTube's, bilibili.com's) or a folder below it,
+    as the file system compares it."""
+    return _online_top(_strip(rel).split("/", 1)[0])
 
 
 def _in_hato(rel):

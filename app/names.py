@@ -782,6 +782,7 @@ class Record:
         self.spans, self.ks, self.k1, self.p = [], {}, Counter(), Counter()
         self.jc, self.jb, self.q, self.auto = Counter(), {}, Counter(), False
         self.n, self.c = Counter(), Counter()
+        self.l = {}                 # Chinese: each run's lines (song_lines.line_key; FLOOR at most), a set a spelling
         self.clues = None           # the file's own name clues (file_clues), kept with its record ("w")
 
     def read_line(self, words):
@@ -833,6 +834,8 @@ class Record:
             data["a"] = 1
         if self.c:
             data["c"] = self.c          # Chinese: the names the address cue joined (§ Chinese)
+        if self.l:
+            data["l"] = {spelling: sorted(keys) for spelling, keys in self.l.items()}  # Chinese: each run's lines
         if self.clues:
             data["w"] = self.clues      # the file's own name clues: a file read back from its sentences reads with them
         return data
@@ -1409,8 +1412,12 @@ class WorkNames:
 # a number, a sound or a pronoun / preposition / conjunction / particle character (`analyzer._zh_run_piece`), nor a
 # measure word right after a number or 这 / 那 … (`analyzer._zh_counted`: 十九个钱 makes no 个钱), and no part made only of
 # characters jieba tags a verb or an adverb joins (还欠, 都如) — NAMES-ZH-1 15a, Sonic 2026-12-05.
-# The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w"; "c": each name the
-# address cue joined, analyzer._address_names, counted as a run — a name met only before 先生 joins without it too;
+# A part joins only from FLOOR distinct lines (ZH-CUT-2, the lead's call on NAMES-ZH-1's For the lead 8): a show's name
+# or term is said in many lines, while a line said again and again (a recap, a catchphrase, a bench's repeated line:
+# 记得带伞 in 100 files made 带伞 a word) is one context, however often — so the floor counts lines, not uses.
+# The same tables as Japanese's: the token store records each file's runs (`Record`, kind "w"; "l": the lines each run
+# was said in, `song_lines.line_key`; "c": each name the address cue joined, analyzer._address_names, counted as a run —
+# a name met only before 先生 joins without it too, each join a line of its own: the cue is its evidence;
 # "q": each of their characters' uses) as it indexes it, computes the table after indexing (`zh_tables`), applies it
 # as its cache is read (`apply_spans`), and live text joins through `join_zh` (analyzer.ChineseTokenizer). Shared data
 # never sees it.
@@ -1425,14 +1432,18 @@ def zh_tables(records, previous=None):
     (阿兹 in 阿兹克: STICKY of its uses) is left to that one; no spelling jieba's dictionary or CC-CEDICT holds, and none
     made only of characters jieba tags a verb or an adverb (还欠, 有念, 都如: NAMES-ZH-1 15a, Sonic 2026-12-05). A name
     the address cue joined ("c") counts as its run, and one that joins is listed a person's ("p": `zh_name_words`). A
-    record of auto-generated captions ("a") counts toward nothing.
-    One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST)."""
+    record of auto-generated captions ("a") counts toward nothing. Every part, held or new, needs FLOOR distinct lines
+    ("l": a run said in one line in 100 files is one; a record kept before lines were — no "l" — counts each use as a
+    line, and so does each cue join).
+    One pass over the records' runs and cue names: O((runs + names) × ZH_LONGEST), each part's lines kept up to FLOOR."""
     uses, lone, cued = Counter(), Counter(), set()
+    lines, unlined = {}, Counter()      # a part -> its distinct lines (up to FLOOR); uses no line is known for
     for data in records:
         if data.get("a"):
             continue
         for c, n in data.get("q", {}).items():
             lone[c] += n
+        said = data.get("l")
         for span in data.get("s", ()):
             if span[5] != "w":
                 continue
@@ -1441,17 +1452,31 @@ def zh_tables(records, previous=None):
             for a in range(size - 1):
                 for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
                     uses[spelling[a:b]] += 1
+                    if said is None:
+                        unlined[spelling[a:b]] += 1
+        for spelling, keys in (said or {}).items():         # each run's lines: once a spelling, not once a use
+            size = len(spelling)
+            for a in range(size - 1):
+                for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
+                    held = lines.get(spelling[a:b])
+                    if held is None:
+                        held = lines[spelling[a:b]] = set()
+                    if len(held) < FLOOR:
+                        held.update(keys[:FLOOR])
         for spelling, n in data.get("c", {}).items():       # a name the address cue joined: its run, n times
             cued.add(spelling)
             size = len(spelling)
             for a in range(size - 1):
                 for b in range(a + 2, min(size, a + ZH_LONGEST) + 1):
                     uses[spelling[a:b]] += n
+                    unlined[spelling[a:b]] += n
     before = (previous or {}).get("w", {})
     passed = {}
     for spelling, n in uses.items():
         if n < FLOOR and spelling not in before:
             continue
+        if len(lines.get(spelling, ())) + unlined[spelling] < FLOOR:
+            continue                # one line said again and again is one context: no name, held or new
         least = min(lone[c] for c in spelling)
         if least <= 0:
             continue

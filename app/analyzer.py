@@ -282,7 +282,13 @@ ENSURE_AUDIO_EXAMPLE = False
 #     its noun is cut off (三本书 is 三 + 本 + 书: chinese_cut's `_guessed_names`, app/cedict_data.py's measure_nouns());
 #     十分 / 非常 / 比较 … + an adjective is read as its two words, and a hand-checked list of literal verb + object
 #     phrases as theirs (喝咖啡 is 喝 + 咖啡) — new rows of app/cedict_data.py's SPLITS. SCHEMA_VERSION 38.
-ENGINE_REVISION = 62
+# 63: a show's Chinese names and terms (ZH-CUT-2): a part of a run joins only from FLOOR distinct lines, never from one
+#     line said again and again (记得带伞 in 100 files made 带伞 a word): each file's record keeps its runs' lines
+#     (app/names.py § Chinese, "l"); and the Chinese cut's next round: a count jieba writes as one piece (十几, 三十多,
+#     第三, 半) counts as a number does (`_counts`: 十几本书 is 十几 + 本 + 书), and hand-checked lists of 十分 / 比较 … +
+#     a verb (十分想念) and of a verb's potential complement (看不到 is 看 + 不 + 到) are read as their words — new rows
+#     of app/cedict_data.py's SPLITS. SCHEMA_VERSION 39.
+ENGINE_REVISION = 63
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -2986,17 +2992,25 @@ def _guessed_names(pieces, splits):
 
 # What a measure word counts after (ZH-CUT-1, Sonic 2026-12-04): a number, or one of these demonstratives.
 _COUNTERS_AFTER = frozenset("这那哪几每某")
+# The round numerals an approximate count's 多 / 余 / 来 follows (三十多, 一百多, 二十余, 十来 — ZH-CUT-2): never another
+# numeral (一来 'firstly', 二来 'secondly').
+_ZH_ROUND = frozenset("十百千万亿萬億")
 
 
 def _counts(piece):
     """Does a measure word right after `piece` count something — `piece` a number (numerals or digits) or 这 / 那 /
     哪 / 几 / 每 / 某? A word made of numerals that counts nothing is none (万一本书 is 万一 'just in case' + 本书 'this
-    book': NOT_COUNTS, as `chinese_word` reads it)."""
+    book': NOT_COUNTS, as `chinese_word` reads it). A count jieba writes as one piece counts as a number does (ZH-CUT-2,
+    the Japanese anchor 十数冊 / 三冊目: the counter stands apart): an approximate one — numerals with 几 (十几, 几十), or
+    a round number + 多 / 余 / 来 (三十多, 二十余, 十来) —, an ordinal (第三) and 半 'half'."""
     if not piece:
         return False
-    if piece in _COUNTERS_AFTER or piece.isdecimal():
+    if piece in _COUNTERS_AFTER or piece.isdecimal() or piece == "半":
         return True
-    return not piece.strip(_ZH_NUMERALS) and piece not in _cedict_table("not_counts")
+    body = piece[1:] if piece[0] == "第" else piece
+    if len(body) > 1 and body[-1] in "多余来" and body[-2] in _ZH_ROUND:
+        body = body[:-1]
+    return bool(body.strip("几")) and not body.strip(_ZH_COUNT_CHARS) and piece not in _cedict_table("not_counts")
 
 
 def _zh_counted(before, piece):
@@ -3160,6 +3174,7 @@ def chinese_base(piece, form=None):
 # 两 / 兩, the numeral a count takes. Unicode's numeric property is no test: it numbers 拾 'pick up' and 陆 'land' (their
 # financial forms) and gives 两 no value.
 _ZH_NUMERALS = "〇零一二三四五六七八九十百千万亿萬億两兩"
+_ZH_COUNT_CHARS = _ZH_NUMERALS + "几"      # an approximate count's characters (十几, 几十: `_counts`)
 
 
 def chinese_word(word):
@@ -3301,9 +3316,12 @@ class ChineseTokenizer(Tokenizer):
         if names is not None:
             from app.names import Candidate
 
+        said = []                               # the runs of the sentence being built: its line is theirs ("l")
+
         def close_run():
             if len(run) >= 2:
                 spelling = "".join(w for w, _s in run)
+                said.append(spelling)
                 # Placed by its counted tokens: a sentence's runs are chosen and joined in that order.
                 names.span(yielded, Candidate(run_at, run_at + len(run), "w", spelling, "c" * len(run)), run_at,
                            run_at + len(run), [s for _w, s in run])
@@ -3326,6 +3344,8 @@ class ChineseTokenizer(Tokenizer):
             if ended and (line_end or not _closes(surface, punctuation)):
                 s_text = "".join(current_sentence_surface).strip()
                 # Punctuation-only debris is never a usable example sentence.
+                if said:
+                    _said_in(names, said, s_text)
                 if s_text and has_target_language(s_text, 'zh'):
                     yield s_text, current_sentence_tokens
                     yielded += 1
@@ -3384,8 +3404,24 @@ class ChineseTokenizer(Tokenizer):
         # Flush
         if current_sentence_surface:
             s_text = "".join(current_sentence_surface).strip()
+            if said:
+                _said_in(names, said, s_text)
             if s_text and has_target_language(s_text, 'zh'):
                 yield s_text, current_sentence_tokens
+
+
+def _said_in(record, said, s_text):
+    """Each run of a Chinese sentence (`said`, emptied) was said in its line: `record.l` (ZH-CUT-2: a part joins only from
+    FLOOR distinct lines, app/names.py § Chinese). One line_key a sentence holding a run; a run keeps FLOOR lines at
+    most — a spelling with FLOOR of them passes the count alone, so more would only grow the store."""
+    key = song_lines.line_key(s_text)
+    for spelling in said:
+        keys = record.l.get(spelling)
+        if keys is None:
+            keys = record.l[spelling] = set()
+        if len(keys) < names.FLOOR:
+            keys.add(key)
+    said.clear()
 
 
 # How the aggregation ranks a word's candidate examples while it keeps the best 30: (too short, too long, cost).
@@ -6593,6 +6629,7 @@ def settings_signature(settings, language):
         # (`enable_youtube_preview` joined them at ENGINE_REVISION 11: every run now writes the
         # library_frequency.json it used to switch on.)
         "hide_satoru", "enable_youtube_transcripts", "youtube_risk_acknowledged",
+        "bilibili_cookies", "bilibili_risk_acknowledged",      # BILIBILI: the downloader's sign-in, never a run
         "enable_youtube_preview", "enable_koe", "enable_junban", "enable_reels", "enable_irodori",
         # The app's own and the importers': telemetry, automatic updates, the welcome guide, the
         # EPUB importer's part size and how a book is split, the Content Manager's "Add Words on 'Graduate'". No run

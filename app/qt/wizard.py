@@ -1869,6 +1869,16 @@ def _youtube_fetcher():
     return fetch_first
 
 
+def _links_asking(links, settings):
+    """(BILIBILI s3) Which ticks the pasted links ask (`modules.youtube_downloader.links_asking`: each link only its
+    own site's); without the module (the links box is never shown then), YouTube's, as before."""
+    try:
+        from modules.youtube_downloader import links_asking
+        return links_asking(links, settings)
+    except Exception:
+        return {"youtube"}
+
+
 def _youtube_risk_words():
     """(label, tip) of the downloader's risk tick, from the module; without it (the links box is never shown then),
     the label alone."""
@@ -3559,8 +3569,12 @@ class SetupWizard(QWidget):
                 page.refuse(S.VIDEO_STILL_LOOKING)
                 return
             links = page.link_lines() if not page.links_part.isHidden() else []
-            if links and not page.yt_risk.switch.isChecked():
+            asking = _links_asking(links, self.services.settings.get()) if links else set()
+            if "youtube" in asking and not page.yt_risk.switch.isChecked():
                 page.refuse(S.YOUTUBE_NEEDS_RISK.format(risk=page.yt_risk.name.text()))          # (the downloader's own guard: asked here, never skipped)
+                return
+            if "bilibili.com" in asking:                   # (BILIBILI s3) no second sign-in here: where it is set
+                page.refuse(S.YOUTUBE_BILIBILI_SIGN_IN)
                 return
             if page.files:                                 # alpha 8: brought in now, nothing waits for them
                 if not self._bring_in_files(list(page.files)):

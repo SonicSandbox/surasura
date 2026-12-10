@@ -127,3 +127,20 @@ def test_keep_up_to_per_language_reads_its_own_number_from_the_frozen_copy(langu
     pytest.importorskip("PyQt6")
     from app.qt import needs
     assert needs._cap(frozen, language) == CAP[language]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_list_that_holds_dicts_and_lists_is_frozen_all_the_way_down(language):
+    # No default setting nests a dict or a list inside a list today, but settings.json is the learner's to edit and a
+    # module's to extend: a list of {deck, fields} handed out with its inner dicts changeable would let one reader
+    # change what every other reader sees. freeze() walks lists as deep as dicts.
+    held = {"ja": [{"deck": "日本語::Mining", "fields": ["Expression", "Sentence"]}, [["ぼっち", "ぼっち・ざ・ろっく！"]]],
+            "zh": [{"deck": "中文::生词", "fields": ["Hanzi", "Sentence"]}, [["繁花", "繁花 第1集"]]]}[language]
+    frozen = service_module.freeze({"nested": held})
+    for path, c in containers(frozen):
+        assert type(c) in (FrozenDict, FrozenList), f"{path} is a {type(c).__name__}, not read-only"
+    with pytest.raises(TypeError):
+        frozen["nested"][0]["fields"].append("Audio")
+    with pytest.raises(TypeError):
+        frozen["nested"][1][0].append("x")
+    assert service_module.thaw(frozen) == {"nested": held}

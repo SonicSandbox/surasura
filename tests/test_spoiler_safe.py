@@ -518,6 +518,100 @@ def test_a_waiting_word_outlives_a_top_up_on_its_episode_and_is_made_once_you_wa
         assert [tuple(w) for w in json.loads(job["words"])] == [waits, other]
 
 
+def _watch_and_list(store, item, words_of):
+    """You mark `item` watched -> (did the mark move what counts: `order_version`, so a Generate follows; the list
+    that Generate gives: the words of the episodes that still count, as the library's `keep_watched` says)."""
+    from app.connect import library
+    before = store.versions().get("order_version")
+    store.set_watched([item])
+    moved = store.versions().get("order_version") != before
+    listed = {key for item_id, keys in words_of.items() if library.counts(store, store.item(item_id)) for key in keys}
+    return moved, listed
+
+
+def _waiting_on(store, ledger, language, item, waits):
+    """Under *None*: `item` (unwatched) was mined and its pick left `waits` waiting; not let in yet."""
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, waiting_of
+    _mined(ledger, language, item, [_left(waits, LEFT_WAITS)])
+    assert waiting_of(ledger.conn, language) == {item: [waits]}
+    assert level.unwait(store, language, ledger, {waits}, _let_in(store, language)) == [], "not watched yet"
+
+
+def _let_in(store, language):
+    return frozenset(i for i, (ok, _next) in _flags(store, language).items() if ok)
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_spoilers_none_a_waiting_word_is_made_once_watched_while_watched_episodes_keep_counting(tmp_path, language):
+    # why: the lead's question (A) — *Keep studying watched episodes* on: the mark moves no list (no Generate), the
+    # word is still listed, so the next look queues its episode's own job (Best, on the watched line)
+    from app.connect import level
+    from app.connect.ledger import Ledger
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        store.set_library_options(keep_watched=True)
+        _waiting_on(store, ledger, language, eps[1], waits)
+        moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [other]})
+        assert not moved and waits in listed
+        assert level.unwait(store, language, ledger, listed, _let_in(store, language)) == [eps[1]]
+        job = ledger.job(language, eps[1])
+        assert [tuple(w) for w in json.loads(job["words"])] == [waits] and job["source"] == level.BEST
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_spoilers_none_a_waiting_word_only_in_its_episode_leaves_with_it_when_watched_episodes_stop_counting(
+        tmp_path, language):
+    # why: the lead's question (B) — *Keep studying watched episodes* off (the default): the mark moves what counts,
+    # the Generate that follows drops the episode's words, so the look finds the word off the list: no card is made.
+    # What the code does today (not a ruling): the word is gone with its episode, as the option says — but its
+    # waiting record stays, so the episode's row keeps its *1 word waits* line
+    from app.connect import level, status
+    from app.connect.ledger import LEVEL, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _waiting_on(store, ledger, language, eps[1], waits)
+        moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [other]})
+        assert moved and waits not in listed
+        assert level.unwait(store, language, ledger, listed, _let_in(store, language)) == []
+        assert ledger.job(language, eps[1])["kind"] != LEVEL, "no job made for it"
+        assert waiting_of(ledger.conn, language) == {eps[1]: [waits]}
+        assert status._waits(ledger.conn, language) == [[eps[1], 1]], "the row still says it waits"
+        # that record is what keeps it: once the word is listed again (an episode added later that has it), the next
+        # look makes it from the watched line
+        assert level.unwait(store, language, ledger, listed | {waits}, _let_in(store, language)) == [eps[1]]
+        assert [tuple(w) for w in json.loads(ledger.job(language, eps[1])["words"])] == [waits]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_spoilers_none_a_waiting_word_also_in_a_later_episode_is_made_from_the_watched_line_before_it(
+        tmp_path, language):
+    # why: the lead's question (C) — off as in B, but the word is also in the next episode, which still counts: the
+    # list keeps it, so the look queues the watched episode's own job for it before you reach the later one (which is
+    # not let in)
+    from app.connect import level
+    from app.connect.ledger import Ledger
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _waiting_on(store, ledger, language, eps[1], waits)
+        moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [waits, other]})
+        assert moved and waits in listed
+        let_in = _let_in(store, language)
+        assert eps[1] in let_in and eps[2] not in let_in
+        assert level.unwait(store, language, ledger, listed, let_in) == [eps[1]]
+        job = ledger.job(language, eps[1])
+        assert [tuple(w) for w in json.loads(job["words"])] == [waits] and job["source"] == level.BEST
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_later_pick_that_names_a_waiting_word_decides_it_and_one_that_doesnt_leaves_it_waiting(tmp_path, language):
     # why: the pick that names a word last says what it is — sent to Anki Miner (made, or turned down: its own reason)

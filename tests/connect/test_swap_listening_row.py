@@ -34,29 +34,30 @@ def test_a_swaps_row_names_the_swap_its_word_and_the_minutes_it_has_listened():
     # why: the report's row — *Mining · 4%* for 8.5 minutes on a Swap's one card
     item = feed.build(_record(), "ja", now=NOW).items[41]
     assert item.listening == "Swap · 「降り注ぐ」 · Listening to its audio · 3 min"
-    # the pill's short form: an open row's pill ends at the ▶ before it (the whole line would run over it)
-    assert item.listening_pill == "Swap · Listening · 3 min"
+    # the pill's short form (Sonic, 12-10: "the swap icon listening 3 min"): ⇄ the app's swap mark, 👂 listening — an
+    # open row's pill ends at the ▶ before it (the whole line would run over it)
+    assert item.listening_pill == "⇄ 👂 3 min"
 
 
 def test_a_plain_episodes_row_says_it_listens_and_for_how_long():
     item = feed.build(_record(kind="mine", word=None), "ja", now=NOW).items[41]
-    assert (item.listening, item.listening_pill) == ("Listening to its audio · 3 min", "Listening · 3 min")
+    assert (item.listening, item.listening_pill) == ("Listening to its audio · 3 min", "👂 3 min")
 
 
 def test_the_first_minute_says_under_a_minute_never_zero():
     item = feed.build(_record(at=NOW - 20), "ja", now=NOW).items[41]
-    assert item.listening.endswith("Listening to its audio · < 1 min") and item.listening_pill.endswith("· < 1 min")
+    assert item.listening.endswith("Listening to its audio · < 1 min") and item.listening_pill == "⇄ 👂 < 1 min"
 
 
 def test_a_listen_with_no_start_time_names_it_without_minutes():
     # why: a job saved by an older Connect (no start time) — never *0 min* for ever
     item = feed.build(_record(at=None), "ja", now=NOW).items[41]
-    assert (item.listening, item.listening_pill) == ("Swap · 「降り注ぐ」 · Listening to its audio", "Swap · Listening")
+    assert (item.listening, item.listening_pill) == ("Swap · 「降り注ぐ」 · Listening to its audio", "⇄ 👂")
 
 
 def test_a_swap_whose_word_cant_be_read_still_says_swap():
     item = feed.build(_record(word=""), "ja", now=NOW).items[41]
-    assert (item.listening, item.listening_pill) == ("Swap · Listening to its audio · 3 min", "Swap · Listening · 3 min")
+    assert (item.listening, item.listening_pill) == ("Swap · Listening to its audio · 3 min", "⇄ 👂 3 min")
 
 
 def test_a_start_time_from_the_future_or_unreadable_is_no_minutes():
@@ -64,6 +65,12 @@ def test_a_start_time_from_the_future_or_unreadable_is_no_minutes():
     for at in (NOW + 600, "soon", True):
         assert feed.build(_record(at=at), "ja", now=NOW).items[41].listening == (
             "Swap · 「降り注ぐ」 · Listening to its audio")
+
+
+def test_the_pill_never_uses_the_audiobooks_headphones():
+    # why: 🎧 already means an audiobook before a title (rows.HEADPHONES); listening is the episode's own audio
+    for kind in ("swap", "mine"):
+        assert "🎧" not in feed.build(_record(kind=kind), "ja", now=NOW).items[41].listening_pill
 
 
 def test_a_row_not_listening_keeps_its_percent():
@@ -111,7 +118,7 @@ def test_the_rows_pill_and_the_status_bar_show_it_without_a_percent():
     from app.services import view_rows
     item = feed.build(_record(), "ja", now=NOW).items[41]
     st = view_rows._connected(view_rows.Status("mining", "", "", "accent"), item, "episode")
-    assert st.label == "Swap · Listening · 3 min" and st.stop == 7
+    assert st.label == "⇄ 👂 3 min" and st.stop == 7
     assert st.tip == "Making its cards now: Swap · 「降り注ぐ」 · Listening to its audio · 3 min"
 
     from app.services import jobs

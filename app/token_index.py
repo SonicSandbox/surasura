@@ -1632,16 +1632,17 @@ class Store:
         (`sentence_table.FileWords`, E-INDEX) — words None when the row keeps none (written while the sentence table
         was off, by a build before them, by another rule, or unreadable): the walk counts every line, as before. A
         sentence a name table joined is left to the walk (its tokens are not the indexed ones)."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
+        row = self.conn.execute("SELECT names, texts, ids, words FROM files WHERE path=?",   # (the row's order: read
+                                (_norm(path),)).fetchone()                                  # forward, never back)
         if not row:
             return [], None
         joined = set()
-        sentences = self._named(self._stored(row[2], row[3]), row[0], joined)
+        sentences = self._named(self._stored(row[1], row[2]), row[0], joined)
         words = None
-        if row[1]:
+        if row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                words = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
         return sentences, words
@@ -1654,10 +1655,10 @@ class Store:
         `file_words` gives them — None, never read, when `words` is False (the sentence table's workers read their
         own: LINEWORDS-WASTE). None when the file isn't indexed or its row can't be read (the walk reads
         `file_words`). `names.chosen` reads only the spans and the sentences' count, so no token is decoded here."""
-        row = self.conn.execute(f"SELECT names, {'words' if words else 'NULL'}, texts, ids FROM files WHERE path=?",
-                                (_norm(path),)).fetchone()
-        held = _ids_bytes(row[3]) if row and row[3] else None
-        if held is None or not row[2]:
+        row = self.conn.execute(f"SELECT names, texts, ids{', words' if words else ''} FROM files WHERE path=?",
+                                (_norm(path),)).fetchone()      # (the row's order: its blobs read forward, never back)
+        held = _ids_bytes(row[2]) if row and row[2] else None
+        if held is None or not row[1]:
             return None
         n, raw = held
         values = _from_int32s(raw)
@@ -1678,14 +1679,14 @@ class Store:
                 if by_sentence:
                     starts, ids = _spliced(starts, ids, by_sentence, intern)
                     joined.update(by_sentence)
-        words = None
-        if row[1]:
+        kept = None
+        if words and row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                kept = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
-        return starts, ids, joined, row[2], words
+        return starts, ids, joined, row[1], kept
 
     def file_lines(self, paths):
         """{path: lines} of the files of `paths` the store holds: each sentence's [line key, marks]

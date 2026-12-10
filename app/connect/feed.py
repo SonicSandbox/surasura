@@ -44,15 +44,18 @@ Feed = namedtuple("Feed", Feed._fields + ("miner",), defaults=(None,))
 # `source` (Kantan-SD 6): the other episode a mining item's sentence is being cut from just now (Best), else None
 Item = namedtuple("Item", "kind words tip job made total progress doing stoppable stopping moved title writing_cards "
                           "since source", defaults=(None, None, None, None, None, None, None, None, None))
-# --- RR-FIX (B; Sonic's yes, 2026-12-10, a 3.0.26 Send report's *Mining · 4%* for 8.5 minutes): `listening`, a MINING
-# job's words while tsubasa listens to its audio (`listening_words`: the Swap and its word, the minutes so far), shown
-# in place of its percent; else None
-Item = namedtuple("Item", Item._fields + ("listening",), defaults=(None,) * 10)
+# --- RR-FIX (B; Sonic's yes, 2026-12-10, a 3.0.26 Send report's *Mining · 4%* for 8.5 minutes): a MINING job's words
+# while tsubasa listens to its audio (`listening_words`), shown in place of its percent, else None: `listening` the
+# whole line (the hover, the bottom line: the Swap and its word, the minutes so far), `listening_pill` the pill's short
+# one (an open row's pill ends at the ▶ before it: the whole line is ~316 px at 100 %, its room ~184)
+Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"), defaults=(None,) * 11)
 # The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`)
 LISTEN_ROW = "Listening to its audio"
+LISTEN_PILL = "Listening"
 LISTEN_MINUTES = "{doing} · {n} min"
 LISTEN_UNDER_A_MINUTE = "{doing} · < 1 min"
 SWAP_ROW = "Swap · 「{word}」 · {doing}"
+SWAP_PILL = "Swap · {doing}"
 
 # ANKI waits on Anki for you to act (closed, a prompt, another profile or none: `runner.anki_needs_you`, amber);
 # ANKI_WAIT waits on Anki for something that clears by itself (you reviewing, Anki busy, another writer, one slow
@@ -167,6 +170,7 @@ def build(record, language, now=None):
                      and actions.stoppable(job.get("state"), job.get("resume"), job.get("progress"))
                      and reason != runner.STOPPED_BY_YOU and not stopping else None)
         tip = reason or (_next(running, rec) if kind == WAITING else WORDS[kind])
+        line, pill = listening_words(step, job, now) if step else (None, None)      # RR-FIX (B)
         items[item_id] = Item(kind=kind, words=WORDS[kind], tip=tip, job=job.get("job"),
                               made=job.get("made") or 0, total=job.get("words") or 0, progress=progress, doing=doing,
                               stoppable=stoppable, stopping=stopping,
@@ -174,7 +178,7 @@ def build(record, language, now=None):
                               title=job.get("title") or None,
                               writing_cards=writing_cards, since=job.get("since") if reason else None,
                               source=(step.get("source") or None) if step else None,
-                              listening=listening_words(step, job, now) if step else None)
+                              listening=line, listening_pill=pill)
     for failed in rec.get("failed") or ():     # Mattias #5: after the open jobs — a new try's stone is its own
         item_id = failed.get("item")
         if item_id is None or item_id in items:
@@ -196,22 +200,27 @@ def build(record, language, now=None):
 
 
 def listening_words(step, job, now=None):
-    """RR-FIX (B): a MINING job's row words while tsubasa listens to its audio (`status._progress`: the step's
-    `LISTENING` words) -> *Swap · 「降り注ぐ」 · Listening to its audio · 3 min* (a Swap names its one word; minutes
-    from the saved start, *< 1 min* in the first; none without a start, or with one in the future or unreadable), or
-    None while it isn't listening."""
+    """RR-FIX (B): a MINING job's words while tsubasa listens to its audio (`status._progress`: the step's `LISTENING`
+    words) -> (the whole line, the pill's) — *Swap · 「降り注ぐ」 · Listening to its audio · 3 min* and *Swap ·
+    Listening · 3 min* (a Swap names itself, the line its one word too; minutes from the saved start, *< 1 min* in the
+    first; none without a start, or with one in the future or unreadable) — or (None, None) while it isn't
+    listening."""
     from app.connect import status
     from app.connect import ledger as book
     if step.get("doing") != status.LISTENING[1]:
-        return None
-    doing, at = LISTEN_ROW, step.get("listening_at")
+        return None, None
+    line, pill, at = LISTEN_ROW, LISTEN_PILL, step.get("listening_at")
     if isinstance(at, (int, float)) and not isinstance(at, bool):
         gone = (time.time() if now is None else now) - at
         if gone >= 0:
             n = int(gone // 60)
-            doing = (LISTEN_MINUTES if n else LISTEN_UNDER_A_MINUTE).format(doing=doing, n=n)
-    word = job.get("word") if job.get("kind") == book.SWAP else None
-    return SWAP_ROW.format(word=word, doing=doing) if word else doing
+            words = LISTEN_MINUTES if n else LISTEN_UNDER_A_MINUTE
+            line, pill = words.format(doing=line, n=n), words.format(doing=pill, n=n)
+    if job.get("kind") != book.SWAP:
+        return line, pill
+    word = job.get("word")
+    return (SWAP_ROW.format(word=word, doing=line) if word else SWAP_PILL.format(doing=line)), SWAP_PILL.format(
+        doing=pill)
 
 
 def miner_of(stamp):

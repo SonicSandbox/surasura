@@ -138,9 +138,9 @@ body:not(.zh) .rd { margin-top:12px; }
    (warn) · the pin, where you'll first meet it (accent) */
 .ln .tx .cm::before { content:"★"; } .ln .tx .cm.pick::before { content:"☆"; }
 .ln .tx .cm.pick { border-style:dashed; opacity:.8; }
-.ln .tx .ak { color:var(--ink-dim); } .ln .tx .ak.pending::before { content:"⧗"; font-size:13px; font-weight:400; }
+.ln .tx .ak { color:var(--ink-dim); } .ln .tx .li svg.i { vertical-align:0; }
 .ln .tx .ak.waits { width:14px; height:14px; margin-left:8px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .tx .ak.waits::before { content:"!"; }
-.ln .tx .meet { color:var(--accent); } .ln .tx .meet svg.i { vertical-align:0; }
+.ln .tx .meet { color:var(--accent); }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
 .wf-icon .src .sn { display:none; }
@@ -910,12 +910,13 @@ const ASK_STATES = ["pending", "running", "waits", "made"];
 const ASK_SENT = "Card asked: sending it to Surasura…";
 const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps` alone, read again (slower while nothing changes)
 const askKey = (word, lid) => word + "\u0001" + lid;
+const GLASS = `<svg class="i" viewBox="0 0 16 16"><path d="M4.5 2.5h7L4.5 13.5h7z"/></svg>`;   // ⧗, drawn
 const ASK_LOOK = { pending: ["Card asked", "⧗ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
 function askTag(x) {
   const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = x.why || (x.state === "pending" ? ASK_SENT : "");
   const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
   const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
-  return `<span class="li ak ${x.state}${x.state === "running" ? " wait" : ""}" role="img" aria-label="${name}" data-tip="${esc(tip)}"></span>`;
+  return `<span class="li ak ${x.state}${x.state === "running" ? " wait" : ""}" role="img" aria-label="${name}" data-tip="${esc(tip)}">${x.state === "pending" ? GLASS : ""}</span>`;
 }
 /* `seq`: the asks' answer count when the read was sent — a read sent before a press was answered can't know of it, so it
    is dropped (the press's own read-back follows it) */

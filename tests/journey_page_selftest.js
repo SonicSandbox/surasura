@@ -177,12 +177,13 @@
     const J_MARK = (el) => el ? [...el.querySelectorAll(".oc")].map((t) => t.textContent).concat([...el.querySelectorAll(".tx .li")].map((c) => c.dataset.tip)).filter(Boolean).join(" · ") : "";
     // each line icon's look (its drawn glyph, its spinner, its colour, its border, a drawn picture): no two the same
     const DRAWN = {
-      asked: (c, b) => b === '"⧗"', making: (c, b, a) => b === "none" && a === '""' && (getComputedStyle(c, "::after").animationName !== "none" || matchMedia("(prefers-reduced-motion: reduce)").matches),
+      asked: (c, b, a) => b === "none" && a === "none" && [...c.querySelectorAll("svg path")].map((p) => p.getAttribute("d")).join() === "M4.5 2.5h7L4.5 13.5h7z", making: (c, b, a) => b === "none" && a === '""' && (getComputedStyle(c, "::after").animationName !== "none" || matchMedia("(prefers-reduced-motion: reduce)").matches),
       nocard: (c, b) => b === '"!"' && getComputedStyle(c).borderTopStyle === "solid" && getComputedStyle(c).borderRadius === "50%",
-      meet: (c, b, a) => b === "none" && a === "none" && c.querySelectorAll("svg path").length === 1 && c.querySelectorAll("svg circle").length === 1,
+      meet: (c, b, a) => b === "none" && a === "none" && c.querySelectorAll("svg path").length === 1 && c.querySelectorAll("svg circle").length === 1 && getComputedStyle(c).color === accentNow(),
       card: (c, b) => b === '"★"' && getComputedStyle(c).borderTopStyle === "solid", pick: (c, b) => b === '"☆"' && getComputedStyle(c).borderTopStyle === "dashed" };
+    const accentNow = () => { const p = document.createElement("span"); p.style.color = "var(--accent)"; document.body.append(p); const v = getComputedStyle(p).color; p.remove(); return v; };
     const drawn = (kind, c) => !!c && DRAWN[kind](c, getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content);
-    const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, !!c.querySelector("svg")].join("|"); };
+    const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, [...c.querySelectorAll("svg *")].map((e) => e.tagName + (e.getAttribute("d") || "")).join()].join("|"); };
     const headCount = () => { const h = $$("#stage .sh").find((el) => /Sentences/.test(el.textContent)), m = h && /Sentences · (\d+)/.exec(h.textContent); return m ? Number(m[1]) : null; };   // the word's header, "Sentences · N"
     const key = (k, o) => document.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, o || {})));
     const page = J.page, N = page.count();

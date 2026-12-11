@@ -172,8 +172,11 @@
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
-    // a line's marks as words: its tag's text (an ask, the first meeting) + its card icon's hover (STORE-SWEEP 4)
-    const J_MARK = (el) => { if (!el) return ""; const t = el.querySelector(".oc"), c = el.querySelector(".tx .cm"); return [t ? t.textContent : "", c ? c.dataset.tip : ""].filter(Boolean).join(" · "); };
+    // a line's marks as words: each icon's hover at the sentence's end (STORE-SWEEP 4's ★ / ☆; JOURNEY-ICONS: the ask
+    // and the first meeting too, Sonic 12-10: an icon, never a text tag)
+    const J_MARK = (el) => el ? [...el.querySelectorAll(".tx .li")].map((c) => c.dataset.tip).filter(Boolean).join(" · ") : "";
+    // each line icon's look (its drawn glyph, its spinner, its colour, its border, a drawn picture): no two the same
+    const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, !!c.querySelector("svg")].join("|"); };
     const headCount = () => { const h = $$("#stage .sh").find((el) => /Sentences/.test(el.textContent)), m = h && /Sentences · (\d+)/.exec(h.textContent); return m ? Number(m[1]) : null; };   // the word's header, "Sentences · N"
     const key = (k, o) => document.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, o || {})));
     const page = J.page, N = page.count();
@@ -754,7 +757,10 @@
       const id = J.curWordId(), w = id != null && J.wordNow(id);
       if (f && w && $('#stage [data-act="pick"]')) {
         const ks = J.shownLines(id, w).ks, k = ks[0], ln = w[9][k], lid = J.lineId(ln, J.srcOf(id, ln[1]));
-        const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .oc .ak`); return el ? [el.textContent, el.dataset.tip, el.className] : null; };
+        // the ask's mark is an icon at the sentence's end (JOURNEY-ICONS, Sonic 12-10): its name its accessible name, its
+        // words only in its hover, none in the line's text
+        const tag = (p) => { const el = $(`#stage .ln[data-li="${p}"] .tx .ak`); return el ? [el.getAttribute("aria-label"), el.dataset.tip, el.className] : null; };
+        const bare = (p) => { const el = $(`#stage .ln[data-li="${p}"]`), a = el && el.querySelector(".tx .ak"); return !!a && a.getAttribute("role") === "img" && !a.textContent && !/Card asked|Making its card|No card yet/.test(el.textContent); };
         const oc = (p) => { const el = $(`#stage .ln[data-li="${p}"]`); return el ? J_MARK(el) : ""; };
         let rec = [];
         const swaps = (body) => ({ ok: true, at: Date.now(), swaps: rec.map((x) => Object.assign({ id: 1, word: w[0], line: lid }, x)) });
@@ -765,11 +771,12 @@
         const n0 = CALLS.length;
         const done = J.pickLine(k);                      // not awaited: the mark is drawn before the door answers
         const now = tag(0);
-        ok("⇄ / Add now: the asked line shows ⧗ Card asked at once, before the door answers", now && now[0] === "⧗ Card asked" && /sending it to Surasura/.test(now[1]), JSON.stringify(now));
+        ok("⇄ / Add now: the asked line shows ⧗ Card asked at once, before the door answers", now && now[0] === "Card asked" && now[1] === "⧗ Card asked\nSending it to Surasura…" && bare(0), JSON.stringify(now));
+        if (now) LOOKS.asked = lookOf($('#stage .ln[data-li="0"] .tx .ak'));
         await done; await new Promise((res) => setTimeout(res, 120)); window.__J_DOOR_DELAY = 0; await settle(6);   // (its read-back too)
         const pressed = CALLS.slice(n0).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
         ok("…one ask sent, with the line's own key", pressed.length === 1 && pressed[0][2].line_id === lid, JSON.stringify(pressed.map((c) => c[2].line_id)));
-        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["⧗ Card asked", "Card asked: Connect makes it within 2 minutes.", "ak pending "]) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
+        ok("…then read back from Surasura (`state`'s swaps alone): its hover says what it waits for", JSON.stringify(tag(0)) === JSON.stringify(["Card asked", "⧗ Card asked\nConnect makes it within 2 minutes.", "li ak pending"]) && bare(0) && CALLS.slice(n0).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), JSON.stringify(tag(0)));
         ok("…only that line: the word's other lines show no ask", ks.slice(1).every((_, p) => !tag(p + 1)), JSON.stringify(ks.slice(1).map((_, p) => tag(p + 1))));
         const n1 = CALLS.length;
         await J.pickLine(k); await settle();
@@ -783,7 +790,8 @@
         await J.pickLine(k); await settle(6);
         const again = CALLS.slice(n1b).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
         ok("a press again on a line marked *next start* goes to Surasura (F4 tries Connect's start again)", again.length === 1 && again[0][2].line_id === lid, JSON.stringify(again.map((c) => c[1])));
-        ok("…its toast says it was asked again, and the line keeps its mark", /Asked again/.test($("#toast").textContent) && tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify([$("#toast").textContent, tag(0)]));
+        // the toast in plain words, no English possessive after the Japanese word (Sonic 12-10: "'s" read as a stray "t")
+        ok("…its toast says Connect is asked again to make its card, in plain words, and the line keeps its mark", $("#toast").textContent.startsWith(`${w[0]}: asking Connect again to make its card`) && !/'s\b|Asked again/.test($("#toast").textContent) && tag(0) && tag(0)[0] === "Card asked", JSON.stringify([$("#toast").textContent, tag(0)]));
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
         rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes." }];
         await J.readSwaps(); await settle();
@@ -800,7 +808,8 @@
         ok("while it waits the page looks again (`swaps` alone, on its timer)", CALLS.slice(n2).some(([, rt, b]) => rt === "state" && JSON.stringify(b.only) === '["swaps"]'), CALLS.slice(n2).map((c) => c[1]).join());
         ok("…nothing changed at the next look: it looks again later (twice the wait), never faster", landNow(J.ASK_POLL_MS) && (await settle(6), landNow(2 * J.ASK_POLL_MS)));
         await settle(6);
-        ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Connect is making its card now.", JSON.stringify(tag(0)));
+        ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Making its card\nConnect is making its card now." && bare(0), JSON.stringify(tag(0)));
+        if (tag(0)) LOOKS.making = lookOf($('#stage .ln[data-li="0"] .tx .ak'));
         rec = [{ state: "made", why: "" }];
         const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
         let r = await press(() => J.readSwaps());
@@ -810,7 +819,8 @@
         ok("made: the line is its card's (On your card), no ask tag", !tag(0) && /On your card/.test(oc(0)) && ks.slice(1).every((_, p) => !/On your card/.test(oc(p + 1))), JSON.stringify(ks.map((_, p) => oc(p))));
         rec = [{ state: "waits", why: "No card yet: your library says it in one sentence only, the one on its card." }];
         await J.readSwaps(); await settle();
-        ok("can't be made: No card yet, with Needs you's reason as its hover", tag(0) && tag(0)[0] === "No card yet" && /one sentence only/.test(tag(0)[1]) && /\bwaits\b/.test(tag(0)[2]), JSON.stringify(tag(0)));
+        ok("can't be made: No card yet, with Needs you's reason as its hover", tag(0) && tag(0)[0] === "No card yet" && tag(0)[1] === "No card yet\nYour library says it in one sentence only, the one on its card." && /\bwaits\b/.test(tag(0)[2]) && bare(0), JSON.stringify(tag(0)));
+        if (tag(0)) LOOKS.nocard = lookOf($('#stage .ln[data-li="0"] .tx .ak'));
         rec = [];
         await J.readSwaps(); await settle();
         ok("an ask gone from the record (undone, dropped): its mark goes", !tag(0) && J.ASKS.size === 0);
@@ -837,7 +847,7 @@
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: true, queued: true, asked: true, already: true } : null);
         rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes.", line: "p00000000" }];
         await J.pickLine(k); await settle(6);
-        ok("already asked from another line: the toast says so, the line pressed keeps no mark", /Already asked/.test($("#toast").textContent) && !tag(0), JSON.stringify([$("#toast").textContent, tag(0)]));
+        ok("already asked from another line: the toast says so (no possessive after the word), the line pressed keeps no mark", $("#toast").textContent.startsWith(`${w[0]}: already asked`) && !/'s\b/.test($("#toast").textContent) && !tag(0), JSON.stringify([$("#toast").textContent, tag(0)]));
         // the press's redraw: the asked line's part (and the toast), nothing else
         window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
         rec = [{ state: "pending", why: "Card asked: Connect makes it at its next start." }];
@@ -922,6 +932,9 @@
       const at = async (f) => { await goWord(f.i, f.wi); return J.wordNow(J.curWordId()); };
       const shown = () => $$("#stage .lines > .ln").map((el) => el.querySelector(".tx").textContent);
       const marked = () => $$("#stage .lines > .ln.fm");
+      // JOURNEY-ICONS (Sonic 12-10): the first meeting is an icon (a pin) at the sentence's end, never a text tag; its
+      // name is its accessible name and its hover's first line
+      const pin = (el) => { const c = el && el.querySelector(".tx .li.meet"); if (c) LOOKS.meet = lookOf(c); return !!c && c.getAttribute("role") === "img" && c.getAttribute("aria-label") === MEET && c.dataset.tip.split("\n")[0] === MEET && !c.textContent && !!c.querySelector("svg") && !el.textContent.includes(MEET) && !el.querySelector(".oc"); };
       const counted = (what) => ok(`${what}: the header counts only the lines shown (J-FIX, PROVISIONAL)`, headCount() === shown().length, JSON.stringify([headCount(), shown().length]));
       const keep = (w, hide) => { const o = []; for (let k = 0; k < w[9].length && o.length < nOf(w); k++) if (k !== hide) o.push(w[9][k][0]); return o; };
       const listed = (w) => w[9].slice(0, nOf(w)).map((ln) => ln[0]);
@@ -934,13 +947,13 @@
         if (!f) continue;
         const w = await at(f);
         ok(`${kind === "first" ? "the first line" : "a later line"} from the first meeting's episode: marked ${MEET}, the lines as the list has them`,
-          marked().length === 1 && marked()[0].querySelector(".tx").textContent === w[9][f.m][0] && marked()[0].textContent.includes(MEET) && JSON.stringify(shown()) === JSON.stringify(listed(w)), JSON.stringify(shown()));
+          marked().length === 1 && marked()[0].querySelector(".tx").textContent === w[9][f.m][0] && pin(marked()[0]) && $$("#stage .lines .li.meet").length === 1 && JSON.stringify(shown()) === JSON.stringify(listed(w)), JSON.stringify(shown()));
         J.selLine(nOf(w) - 1); await settle();          // the last line chosen: one fewer shows once the marked one hides
         const lines0 = $("#stage [data-r=lines]"), rest0 = ["reading", "acts"].map((r) => $(`#stage [data-r=${r}]`)).concat([$("#stage .wrow")]);
         let r = await press(() => sw("false").click());
         ok(`Hidden (${kind}): a chosen line is still one of the lines shown, and drawn chosen`, J.S.line < J.shownLines(f.id, w).ks.length && $$("#stage .lines > .ln.sel").length === 1, J.S.line);
         const call = CALLS.filter(([, rt]) => rt === "settings/set").pop();
-        ok(`Hidden (${kind}): the marked line goes, the next show in the list's order, nothing marked`, !marked().length && JSON.stringify(shown()) === JSON.stringify(keep(w, f.m)), JSON.stringify(shown()));
+        ok(`Hidden (${kind}): the marked line goes, the next show in the list's order, nothing marked`, !marked().length && !$$("#stage .lines .li.meet").length && JSON.stringify(shown()) === JSON.stringify(keep(w, f.m)), JSON.stringify(shown()));
         ok(`Hidden (${kind}): written through settings/set, J-SET's key, a switch`, call && call[2].key === "journey_first_meeting" && call[2].value === false, call && JSON.stringify(call[2]));
         ok(`Hidden (${kind}): only the word's lines redrawn (the rest of the word pane is the same nodes)`, !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         counted(`Hidden (${kind})`);
@@ -980,7 +993,7 @@
         await press(() => sw("false").click());
         ok("Hidden, a word with a card whose first line is its first meeting: that line stays, On your card, unmarked", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)) && /On your card/i.test(J_MARK($("#stage .lines > .ln"))));
         await press(() => sw("true").click());
-        ok("Shown: the card's line carries both", marked().length === 1 && /On your card/i.test(J_MARK(marked()[0])) && marked()[0].textContent.includes(MEET));
+        ok("Shown: the card's line carries both icons, ★ then the pin", marked().length === 1 && /On your card/i.test(J_MARK(marked()[0])) && pin(marked()[0]) && JSON.stringify([...marked()[0].querySelectorAll(".tx .li")].map((c) => c.getAttribute("aria-label"))) === JSON.stringify(["On your card", MEET]), J_MARK(marked()[0]));
       }
       if (found.only) {                                  // PROVISIONAL (J-PAGE 5): a word never left without a sentence
         const w = await at(found.only);
@@ -1237,8 +1250,9 @@
       // STORE-SWEEP 4 (Sonic 12-10: an icon, not text): the card's line and Surasura's pick are one icon at the
       // sentence's end (★ green, ☆ dashed), the words only in its hover; no line's text tag says them
       const iconOnly = () => $$("#stage .lines > .ln").every((el) => {
-        const c = el.querySelector(".tx .cm"), t = el.querySelector(".oc");
-        return !(t && /On your card|Surasura's pick/.test(t.textContent)) && (!c || (c.classList.contains("anki") && !c.textContent &&
+        const c = el.querySelector(".tx .cm");
+        if (c) LOOKS[c.classList.contains("pick") ? "pick" : "card"] = lookOf(c);
+        return !el.querySelector(".oc") && !/On your card|Surasura's pick/.test(el.textContent) && (!c || (c.classList.contains("anki") && c.classList.contains("li") && !c.textContent &&
           (c.classList.contains("pick") ? /Surasura's pick/.test(c.dataset.tip) : /On your card/.test(c.dataset.tip)) &&
           getComputedStyle(c, "::before").content.includes(c.classList.contains("pick") ? "☆" : "★")));
       });
@@ -1256,6 +1270,9 @@
       if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("the pick is a dashed ☆ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm.pick").length === 1, tags()); }
       if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("the card's line is a green ★ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm:not(.pick)").length === 1, tags()); }
       ok("#808: the kinds of word checked: " + Object.keys(kinds).sort().join(" "), ["first", "none", "pick", "second"].every((k) => kinds[k]));
+      // JOURNEY-ICONS: every sentence tag is an icon, and each differs at a glance from the others (glyph, colour, border)
+      const seen = Object.keys(LOOKS).sort(), want = only.size ? seen : ["asked", "card", "making", "meet", "nocard", "pick"];
+      ok("every line icon drawn differs from the others: " + seen.join(" "), JSON.stringify(seen) === JSON.stringify(want) && new Set(Object.values(LOOKS)).size === seen.length, JSON.stringify(LOOKS));
       // Focus: the meaning column stays by default (In Focus › Keep), goes with Hide it
       await goWord(E, 0);
       J.toggleFocus(true); await settle();

@@ -15,7 +15,7 @@ from app import analyzer, phrase_data, phrases, settings_manager
 # verb, one whose word lives only inside it.
 SAMPLE = ("気がする", "腑に落ちる", "もしかしたら", "首を傾げる", "気がつく", "本題に入る", "眉根を寄せる", "歯を食いしばる",
           "手っ取り早い", "かけがえのない", "間違いない", "申し訳ない", "気をつける", "耳を傾ける", "あっという間",
-          "お帰りなさい", "お気に入り", "興味を持つ", "途方に暮れる", "目を向ける")
+          "お帰りなさい", "お気に入り", "興味を持つ", "途方に暮れる", "目を向ける", "鴨が葱を背負って来る")
 
 
 @pytest.fixture(scope="module")
@@ -28,13 +28,13 @@ def test_the_table_decodes_and_holds_what_its_header_says(rows):
     assert phrase_data.REVISION and phrase_data.JMDICT_CREATED
 
 
-def test_every_phrase_is_two_to_five_words_in_the_matchers_shape(rows):
+def test_every_phrase_is_two_to_twelve_words_in_the_matchers_shape(rows):
     """Lemmas and readings `|`-joined, one role per word, a spelling and a reading to show, the pre-noun mark, the
     grammar mark; no key holds a space or an empty lemma; every phrase has a real word in it — a grammar expression's
     every word that isn't grammar is the expression's (b), and it starts with grammar."""
     for key, readings, roles, shown, reading, prenoun, grammar in rows:
         lemmas = key.split("|")
-        assert 2 <= len(lemmas) <= 5 and all(lemmas) and " " not in key, key
+        assert 2 <= len(lemmas) <= 12 and all(lemmas) and " " not in key, key
         assert len(readings.split("|")) == len(lemmas) == len(roles), key
         assert set(roles) <= set("cblg") and set(roles) & set("cb"), key
         assert shown and reading and prenoun in (0, 1, 2) and grammar in (0, 1, 2), key

@@ -912,7 +912,7 @@ const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps
 const askKey = (word, lid) => word + "\u0001" + lid;
 const ASK_LOOK = { pending: ["Card asked", "⧗ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
 function askTag(x) {
-  const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = x.why || ASK_SENT;
+  const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = x.why || (x.state === "pending" ? ASK_SENT : "");
   const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
   const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
   return `<span class="li ak ${x.state}${x.state === "running" ? " wait" : ""}" role="img" aria-label="${name}" data-tip="${esc(tip)}"></span>`;
@@ -1421,7 +1421,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["★ at a sentence's end: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the one it would put on its card, when none of these is your card's.", "The pin: where you'll first meet it.", "⧗ card asked · the spinner: making it · ! no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["★ at a sentence's end: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the one it would put on its card, when none of these is your card's.", "The pin: where you'll first meet it.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],

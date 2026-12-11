@@ -1023,7 +1023,7 @@
       if (found.only) {                                  // PROVISIONAL (J-PAGE 5): a word never left without a sentence
         const w = await at(found.only);
         await press(() => sw("false").click());
-        ok("Hidden, a word with one line, its first meeting: the line stays, unmarked", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)));
+        ok("Hidden, a word with one line, its first meeting: the line stays, unmarked, ☆ on it (no card)", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)) && pickFirst());
         await press(() => sw("true").click());
       }
       {                                                  // List: only the cards whose word has a first-meeting line shown
@@ -1299,7 +1299,9 @@
         ok("#808: a word with no card: its first line says Surasura's pick (the card to be made), that line alone, none says On your card", /Surasura's pick/.test(tagOf(0)) && (tags().match(/Surasura's pick/g) || []).length === 1 && !/On your card/.test(tags()), tags());
         ok("the pick is a dashed ☆ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm.pick").length === 1, tags());
         // once its card is asked (from any line, one not shown too) or made, the card to be made is that one: no ☆
-        const id = J.curWordId(), w = J.wordNow(id), other = "p00000000";
+        const id = J.curWordId(), w = J.wordNow(id), other = "p00000000", first = J.lineId(w[9][0], J.srcOf(id, w[9][0][1]));
+        J.setAsks([{ word: w[0], line: first, state: "waits", why: "No card yet: Connect isn't running." }]); J.drawWord(); await settle();
+        ok("a word with no card, its card asked from its first line: that line shows the ask, no ☆ anywhere", !$$("#stage .lines .cm").length && !!$('#stage .lines > .ln[data-li="0"] .tx .ak.waits'), tags());
         J.setAsks([{ word: w[0], line: other, state: "waits", why: "No card yet: Connect isn't running." }]); J.drawWord(); await settle();
         ok("a word with no card, its card asked from a line not shown: no ☆", !$$("#stage .lines .cm").length, tags());
         J.setAsks([{ word: w[0], line: other, state: "made", why: "" }]); J.drawWord(); await settle();

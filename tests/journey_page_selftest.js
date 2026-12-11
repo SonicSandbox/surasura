@@ -379,6 +379,12 @@
       const seenCalls = () => CALLS.filter(([, rt]) => rt === "episode/seen");
       const PNS = Object.keys(H.pn || {}).map(Number).filter((i) => page.ep(i).pre.on && !page.ep(i).watched && !page.ep(i).pre.wait);
       ok("the fixture has pre-studied episodes with words new since the mark (the render's pn)", PNS.length > 0, JSON.stringify(H.pn || {}).slice(0, 80));
+      if (PNS.length >= 2) {                            // the row's count before its words are read: the door's answer caps it
+        const X = PNS[PNS.length - 1], had = J.PNWAIT.get(X);
+        J.PNWAIT.set(X, new Set());                     // the state said nothing waits there now (another page stepped onto them)
+        ok("an episode not opened yet: its count follows the door's waiting set (none left: no sign)", J.newCount(X) === 0, J.newCount(X));
+        if (had) J.PNWAIT.set(X, had); else J.PNWAIT.delete(X);
+      }
       for (const i of PNS) await J.loadEp(i);
       const P = PNS.find((i) => J.newCount(i) >= 2);
       ok("…one with two dots or more left", P != null, PNS.map((i) => J.newCount(i)).join());
@@ -413,6 +419,23 @@
         await settle(6);
         ok("every dot stepped onto: the stone's sign goes, its tip line too", !dotted().length && !J.newCount(P) && head() && !head().querySelector(".pnc") && !/new word/.test(J.tipText(head())), head() && J.tipText(head()));
         if (MODE === "on") ok("≤ 1 call a step, none left waiting", seenCalls().length - n0 <= want.length && !J.QUEUE().some((q) => q.route === "episode/seen"), seenCalls().length - n0);
+      }
+      if (H.lang === "zh") {                            // mark 16: pinyin shown, the list's Reading empty — the key goes as the list holds it
+        let Z = null, zid = null;
+        for (const i of PNS) {
+          if (i === P) continue;
+          const id = J.seq(i).find((d) => J.isNew(i, d) && (J.wordNow(d)[6] & 16));
+          if (id != null) { Z = i; zid = id; break; }
+        }
+        ok("the Chinese fixture has a new word with pinyin shown (mark 16)", Z != null);
+        if (Z != null) {
+          const w = J.wordNow(zid), c0 = seenCalls().length;
+          await goWord(Z, -1);
+          J.go(Z, J.seq(Z).indexOf(zid)); await settle(6);
+          const bodies = MODE === "on" ? seenCalls().slice(c0).map((c) => c[2]) : J.QUEUE().filter((q) => q.route === "episode/seen" && q.body.id === page.ep(Z).id).map((q) => q.body);
+          const ks = bodies.flatMap((bd) => bd.keys).filter((k) => k[0] === w[0]);
+          ok("Chinese, pinyin shown (mark 16): the step's key is [Word, \"\"], never the pinyin", ks.length >= 1 && ks.every((k) => k[1] === ""), JSON.stringify(ks));
+        }
       }
       if (MODE === "on") {
         /* the door's state is the truth while Surasura runs: a word another page stepped onto shows no dot here */

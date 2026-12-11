@@ -318,3 +318,29 @@ def test_the_feeds_count_is_the_waiting_words_of_each_marked_episode_alone(langu
     store.set_prestudied([a], False, "press")
     assert store.prestudy_counts() == {}, "un-marked: its rows stay, its count doesn't show"
     store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_store_from_before_the_table_reads_nothing_until_the_first_write_makes_it(language):
+    """Every learner's store after the update: 3.0.26 made no prestudied_words table, and nothing makes it before the
+    first mark's words or a draw's write. Meanwhile Connect's hold, the door's state, the feed's count and a step's owed
+    read all run — each answers nothing, never an error (a raise there would stop Connect's look or the window's feed).
+    The first write makes the table."""
+    store, (ep,) = _marked(language)
+    db = store.db_path
+    store.close()
+    conn = sqlite3.connect(db)
+    conn.execute("DROP TABLE IF EXISTS prestudied_words")             # as 3.0.26 left it
+    conn.commit()
+    conn.close()
+    store = ls.open_store(language, *roots(language))
+    try:
+        assert not store._has_table(ls.PRESTUDIED_WORDS), "nothing at the open makes it"
+        assert store.prestudy_rows() == {} and store.prestudy_waiting() == {}
+        assert store.prestudy_counts() == {} and store.prestudy_owed() == {}
+        assert store.prestudy_waiting([ep]) == {} and store.prestudy_owed([ep]) == {}
+        keys = _keys(language)
+        store.record_prestudy(seed={ep: keys[:1]}, add={ep: keys[1:2]})
+        assert store.prestudy_waiting() == {ep: keys[1:2]}, "the first write made it"
+    finally:
+        store.close()

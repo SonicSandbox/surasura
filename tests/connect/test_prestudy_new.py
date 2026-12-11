@@ -227,6 +227,27 @@ def test_a_step_on_a_waiting_word_of_a_mined_episode_queues_its_top_up_only_once
     assert set(jobs) == {a} and jobs[a]["source"] == level.TOP_UP and jobs[a]["words"] == [("眼鏡", "メガネ")]
 
 
+def test_a_step_on_a_word_connect_already_made_a_card_for_settles_it_and_queues_nothing():
+    # why (mutant C6): 眼鏡 already has its card from another episode (b's; G1.3-4: a word made once is never made
+    # again automatically). Stepped onto in pre-studied a, it is owed; the top-up must leave it out and settle it —
+    # else he gets a second card for a word he already has
+    (a, _fa), (b, _fb), _d = _line()
+    with c.store() as s:
+        s.receipt(a, "2026-10-07T09:00:00Z")
+        s.set_prestudied([a], True, "press")
+        s.record_prestudy(seed={a: [("冒険", "ボウケン")]})
+        s.record_prestudy(add={a: [("眼鏡", "メガネ"), ("老婆", "ロウバ")]})
+        s.record_made(b, [("眼鏡", [1789712000001])], batch="job-7")
+        assert s.add_seen(a, [("眼鏡", "メガネ")]) == [("眼鏡", "メガネ")]
+        with Ledger() as ledger:
+            assert level.top_up_seen(s, ledger, "ja") == [], "its card is made: nothing to queue"
+        assert s.prestudy_owed() == {}, "settled: no later look tries it again"
+        s.add_seen(a, [("老婆", "ロウバ")])
+        with Ledger() as ledger:
+            assert len(level.top_up_seen(s, ledger, "ja")) == 1
+    assert _level_jobs()[a]["words"] == [("老婆", "ロウバ")]
+
+
 def test_the_door_turns_the_words_seen_tops_up_and_kicks_only_with_the_switch_on(monkeypatch):
     (a, _fa), _b, _d = _line()
     with c.store() as s:

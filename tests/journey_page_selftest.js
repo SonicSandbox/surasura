@@ -772,6 +772,19 @@
         const n1 = CALLS.length;
         await J.pickLine(k); await settle();
         ok("a second press on the asked line does nothing (no second ask)", !CALLS.slice(n1).some(([, rt]) => rt === "swap/queue" || rt === "card/make"), CALLS.slice(n1).map((c) => c[1]).join());
+        // 19c (F4): a mark that says *next start* (Connect isn't running) lets a press again through — the door answers
+        // the ask still open and tries Connect's start again (F4), so the learner's natural retry is the retry
+        rec = [{ state: "pending", why: "Card asked: Connect makes it at its next start.", retry: true }];
+        await J.readSwaps(); await settle();
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : rt === "swap/queue" || rt === "card/make" ? { ok: true, queued: true, asked: true, already: true } : null);
+        const n1b = CALLS.length;
+        await J.pickLine(k); await settle(6);
+        const again = CALLS.slice(n1b).filter(([, rt]) => rt === "swap/queue" || rt === "card/make");
+        ok("a press again on a line marked *next start* goes to Surasura (F4 tries Connect's start again)", again.length === 1 && again[0][2].line_id === lid, JSON.stringify(again.map((c) => c[1])));
+        ok("…its toast says it was asked again, and the line keeps its mark", /Asked again/.test($("#toast").textContent) && tag(0) && /Card asked/.test(tag(0)[0]), JSON.stringify([$("#toast").textContent, tag(0)]));
+        window.__J_DOOR_HOOK = (rt, body) => (rt === "state" ? swaps(body) : null);
+        rec = [{ state: "pending", why: "Card asked: Connect makes it within 2 minutes." }];
+        await J.readSwaps(); await settle();
         // a reload (or another window): the page starts with nothing of its own; hello's state draws it again
         J.ASKS.clear(); J.drawWord(); await settle();
         ok("(the reload's page: no mark before Surasura answers)", !tag(0));

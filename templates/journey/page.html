@@ -914,7 +914,7 @@ function setAsks(list, seq) {                          // the record's asks -> t
   for (const x of list) {
     if (!x || typeof x.word !== "string" || typeof x.line !== "string" || !ASK_STATES.includes(x.state)) continue;   // vet: ok — four states
     const k = askKey(x.word, x.line);
-    if (!next.has(k)) next.set(k, { state: x.state, why: typeof x.why === "string" ? x.why : "", word: x.word });
+    if (!next.has(k)) next.set(k, { state: x.state, why: typeof x.why === "string" ? x.why : "", word: x.word, retry: x.retry === true });
   }
   const words = new Set();
   for (const [k, x] of ASKS) { const y = next.get(k); if (!y || y.state !== x.state || y.why !== x.why) words.add(x.word); }
@@ -1696,7 +1696,8 @@ async function pickLine(k) {                            // ⇄ for a carded word
   if (!built(route)) return;
   if (!live()) { toast("Surasura is closed: this needs Surasura open (nothing kept)."); return; }
   const src = srcOf(id, ln[1]), lid = lineId(ln, src), key = askKey(w[0], lid), had = ASKS.get(key);
-  if (had && had.state !== "made") return;              // asked already: one press, one ask (its tag says what it waits for)
+  const again = !!had && had.state === "pending" && had.retry && !had.send;   // 19c: its card waits for Connect's next start
+  if (had && had.state !== "made" && !again) return;    // asked already: one press, one ask (its tag says what it waits for)
   const mine = { state: "pending", why: ASK_SENT, word: w[0], send: true };
   putAsk(key, mine);                                     // the line shows it at once, before the door answers
   const a = await doorCall(route, { word: w[0], line_id: lid, item: lineItem(src), line: ln[0], at: Date.now() });
@@ -1705,7 +1706,9 @@ async function pickLine(k) {                            // ⇄ for a carded word
   if (ASKS.get(key) === mine) { if (a && a.ok) mine.send = false; else { if (had) ASKS.set(key, had); else ASKS.delete(key); drawPart("lines", w[0]); } }   // refused: as it was
   // already: the word's card was asked before (another line, or the review loop's flag) — that ask stands, its own line
   // keeps its mark (PROVISIONAL words)
-  if (a && a.ok && a.already) toast(`Already asked: ${w[0]}'s card is on its way from the line asked first.` + far);
+  // again: the door answered the ask still open and tried Connect's start again (F4); the mark read back says the rest
+  if (a && a.ok && again) toast(`Asked again: Surasura tries to start Connect for ${w[0]}'s card.` + far);   // PROVISIONAL
+  else if (a && a.ok && a.already) toast(`Already asked: ${w[0]}'s card is on its way from the line asked first.` + far);
   else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ Queued: ${w[0]}'s card gets this line.` : `⇄ Queued: Swap makes ${w[0]}'s new card from this line.`) : `Asked: Connect makes ${w[0]}'s card from this line, first in your order.`) + far);
   else if (a && a.kind === "not_yet") { D.routes = (D.routes || []).filter((r) => r !== route); drawPart("acts"); }
   else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");

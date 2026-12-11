@@ -525,8 +525,10 @@ ROWS = {
                  "Your level, a coverage target, or a list you bring",
                  "coverage mode strategy whitelist white list word list my list only these words import list tmw "
                  "jlpt"),
-    "target_coverage": ("Coverage", "The share of your content you aim to know", "Target coverage, in percent",
-                        "coverage percent target"),
+    # COVERAGE-SENT (Sonic 12-09, his 6; PROVISIONAL words): the name stays, its ? says what it counts
+    "target_coverage": ("Coverage", "💬 Sentences with no new word, in %",
+                        "The share of your sentences to make clear: no new word left in them",
+                        "coverage percent target sentences known sentences no new word clear"),
     # WL-4 (PROVISIONAL): the list's own row under the choice — drawn by `settings_word_list`
     "word_list": ("Your word list", "Only the words on your list are picked: those in your library you don't know yet",
                   "Your own list of words, for this language", "whitelist white list word list my list only these words import list tmw jlpt change remove"),
@@ -900,7 +902,7 @@ SETUP_AUTOMATIC = "Automatic"
 SETUP_WORDS = "≈{words:,} words"
 SETUP_COVERAGE = "{coverage}% of your content"                                  # S4: never "% known"
 # WL-4 (PROVISIONAL): Your setup › Level while Coverage % or your word list picks (in place of the band and ≈ words)
-SETUP_BY = {"coverage": "Coverage % · {n}%", "list": "Your word list · {n:,} to learn"}
+SETUP_BY = {"coverage": "Coverage % · {n}% of sentences", "list": "Your word list · {n:,} to learn"}
 SETUP_BY_LIST = "Your word list"                                # its count not read yet (no Generate of this language)
 SETUP_ORDER = {"content": "ordered as you’ll meet them", "priority": "ordered by leverage"}
 SETUP_NOT_ORDERED = "not reordered"
@@ -1202,7 +1204,7 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
          "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
-READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
+READOUT_BY = {"coverage": "Coverage % picks your words: {n}% of sentences", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet
 READOUT_CHANGE = "Change ›"
 WL_WORDS = "{n:,} words"
@@ -1410,8 +1412,8 @@ ROWS.update({
                          "meanings dictionary definition english jmdict cc-cedict yours anki miner gloss"),
     "journey_source": ("Where each line is from", "", "How each sentence shows the episode it came from",
                        "source where from file episode icon name hover badge"),
-    "journey_first_meeting": ("Where you'll first meet it", "The sentence you first meet the word in, marked",
-                              "Show the line you first meet each word in", "first meeting meet sentence line marked"),
+    "journey_first_meeting": ("Where you'll first meet it", "The sentence you first meet the word in",
+                              "Show the line you first meet each word in", "first meeting meet sentence line"),
     "journey_word_size": ("Word size", "", "How big the word is on your journey", "word size text font big small"),
     "journey_sentence_size": ("Sentence size", "", "How big the sentences are on your journey",
                               "sentence size text font big small"),

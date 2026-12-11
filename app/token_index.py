@@ -171,7 +171,11 @@ from operator import itemgetter
 #    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
 # v40 Japanese: 〜たげ after a verb is the suffix たげ, and a sound adverb of one mora said twice standing alone is a
 #    sound (KOTOBA-B, ENGINE_REVISION 64): a v39 row counts たげる and ぐぐ there — users rebuild once.
-SCHEMA_VERSION = 40
+# v42 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
+#    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
+#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; an older row holds them in the old place — users rebuild
+#    once.
+SCHEMA_VERSION = 42
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -470,10 +474,11 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     bound  BLOB,               -- zlib(json {"lemma|reading": n}) — one-kanji words' uses as pieces (Japanese)
     names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (both languages)
     lines BLOB,                -- zlib(json [key << 2 | marks, ...]) — each sentence's line (app/song_lines.py)
-    words BLOB,                -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
-                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them
     texts BLOB,                -- the sentences' texts (`_encode_texts`)
-    ids BLOB                   -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    ids BLOB,                  -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    words BLOB                 -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
+                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them. Last
+                               -- (v42): a read of a file's tokens never walks past its overflow pages
 );
 -- What reconcile looks at for every file (G2): read from this index alone, never through a row's blobs.
 CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside);
@@ -984,9 +989,10 @@ class Walk:
     doesn't hold (a name join's, a file read without the store) get the run's own ids, `_RUN` up — never a store id,
     whatever another process adds to the vocabulary meanwhile."""
 
-    def __init__(self, store, classify):
+    def __init__(self, store, classify, words=True):
         np = self.np = _np()
         self.store, self.classify = store, classify
+        self.words = words              # read each file's kept line words (`Store.file_ids`): only when they are used
         self.types = [None]             # store type id -> token; read whole once (every file of a run is walked)
         if store is not None:
             one = {}.setdefault         # each string held once (a lemma is mostly its surface and orth: 20k 62 -> 25 MB)
@@ -1081,7 +1087,7 @@ class Walk:
         """A file of the store as the walk reads it (`WalkFile`), the name tables' joins made (`Store.file_ids`) and the
         sentences of `blank` (a set of sentence numbers: a show's song lines) holding no words; None when the store
         can't give it (not indexed, unreadable, no sentence): the caller reads it as tokens (`read`)."""
-        held = self.store.file_ids(path, self.intern) if self.store is not None else None
+        held = self.store.file_ids(path, self.intern, self.words) if self.store is not None else None
         if held is None:
             return None
         starts, ids, joined, texts, words = held
@@ -1648,30 +1654,33 @@ class Store:
         (`sentence_table.FileWords`, E-INDEX) — words None when the row keeps none (written while the sentence table
         was off, by a build before them, by another rule, or unreadable): the walk counts every line, as before. A
         sentence a name table joined is left to the walk (its tokens are not the indexed ones)."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
+        row = self.conn.execute("SELECT names, texts, ids, words FROM files WHERE path=?",   # (the row's order: read
+                                (_norm(path),)).fetchone()                                  # forward, never back)
         if not row:
             return [], None
         joined = set()
-        sentences = self._named(self._stored(row[2], row[3]), row[0], joined)
+        sentences = self._named(self._stored(row[1], row[2]), row[0], joined)
         words = None
-        if row[1]:
+        if row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                words = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
         return sentences, words
 
-    def file_ids(self, path, intern):
+    def file_ids(self, path, intern, words=True):
         """The walk's read of a file (G1): (starts, ids, joined, texts, words) — `starts` / `ids` int32 arrays (sentence
         n's tokens are ids[starts[n]:starts[n + 1]]), with the library's name tables applied as `file_tokens` applies
         them: each join a splice, its token's id `intern(token)` (the run's own numbering for a token the store may not
         hold); `joined` the sentences a join changed; `texts` the row's texts blob (`_read_texts`); `words` as
-        `file_words` gives them. None when the file isn't indexed or its row can't be read (the walk reads
+        `file_words` gives them — None, never read, when `words` is False (the sentence table's workers read their
+        own: LINEWORDS-WASTE). None when the file isn't indexed or its row can't be read (the walk reads
         `file_words`). `names.chosen` reads only the spans and the sentences' count, so no token is decoded here."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
-        held = _ids_bytes(row[3]) if row and row[3] else None
-        if held is None or not row[2]:
+        row = self.conn.execute(f"SELECT names, texts, ids{', words' if words else ''} FROM files WHERE path=?",
+                                (_norm(path),)).fetchone()      # (the row's order: its blobs read forward, never back)
+        held = _ids_bytes(row[2]) if row and row[2] else None
+        if held is None or not row[1]:
             return None
         n, raw = held
         values = _from_int32s(raw)
@@ -1692,14 +1701,14 @@ class Store:
                 if by_sentence:
                     starts, ids = _spliced(starts, ids, by_sentence, intern)
                     joined.update(by_sentence)
-        words = None
-        if row[1]:
+        kept = None
+        if words and row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                kept = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
-        return starts, ids, joined, row[2], words
+        return starts, ids, joined, row[1], kept
 
     def file_lines(self, paths):
         """{path: lines} of the files of `paths` the store holds: each sentence's [line key, marks]

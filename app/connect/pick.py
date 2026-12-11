@@ -119,6 +119,9 @@ REASONS = {
     # Tsu-U (based on Mattias's Tsubasa-sync #2): said only where a cut in the recording leaves the timing unsure
     "unsure": "said only near a cut in the recording, where its line's timing is unsure",
     "only-line": "said only in the line its card already has",
+    # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
+    # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
+    "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
 }
 
 
@@ -675,7 +678,7 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
 
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
-         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None):
+         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
@@ -917,6 +920,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             spellings |= {anki_match.fold_kana(s) for s in spellings if s} if language == "ja" else set()
             if not carded.isdisjoint(spellings):
                 reason = "has-card" if carded_source == "anki" else "in-backlog"
+        if reason is None and waiting and key in waiting:
+            reason = "waiting"      # PRESTUDY-NEW: `waiting`, the store's words waiting for a look (Connect's hold)
         heard = [o for o in uses if not cues[o.cue].sung and (mode != "i1" or others(o) == 0)]
         usable = [o for o in heard if timed(o)]
         old = never.get(key)

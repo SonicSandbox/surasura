@@ -570,7 +570,9 @@ def test_media_gets_only_what_is_left_of_the_press_and_too_little_says_so_withou
         return real(*a, timeout=timeout, **k)
     monkeypatch.setattr(add_audio, "cut", cut)
     path, _took = _press(ep, ep["lines"][0], 8)
-    assert isinstance(path, str) and 0 < asked[0] <= clips.PRESS_S    # never past the press's own time
+    # never past the press's own time — to the float: `until - monotonic()` read in the same clock tick as `until`'s
+    # own read (Windows' ~16 ms tick) is (t + 4.0) - t, which rounds to 4.000000000000028 (FLAKES.md)
+    assert isinstance(path, str) and 0 < asked[0] <= clips.PRESS_S + 1e-9
     # a press that waited on another's cut until less than MEDIA_MIN_S was left: said at once, Anki Miner not started
     cue = ep["lines"][1]
     key = clips._key("ja", ep["video"], cue)

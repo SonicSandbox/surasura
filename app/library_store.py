@@ -1322,8 +1322,11 @@ GROUP_REFUSED = "A group lives in Current, Soon or Goal: move these there first.
 # Every table but meta and items goes out in the copy generically (fields + rows, §6.7); `works` without its derived
 # columns (WORK_NOT_COPIED: a rebuild re-derives them)
 COPY_TABLES = ("roots", "pieces", "trash", "exclusions", "anki_links", "anki_changes", "pairings",
-               "placement_log", "made_words", "made_lines", "works", GROWTH,     # growth: its 'last' rows stay out
-               PRESTUDIED_WORDS)                                                  # PRESTUDY-NEW: its waiting rows too
+               "placement_log", "made_words", "made_lines", "works", GROWTH)     # growth: its 'last' rows stay out
+# PRESTUDY-NEW: out in the copy only when it has rows to carry, so a library with nothing pre-studied copies byte for
+# byte as before; an older build's reader keeps only the table names it knows (`_image_from_manifest`), and the copy's
+# content_sha never covers `surasura_library` — it reads such a copy as before
+COPY_WHEN_ROWS = (PRESTUDIED_WORDS,)                                             # its waiting rows stay out too
 # The rows of a copy table that stay out of the copy (the next Generate makes them again)
 COPY_LEAVES = {GROWTH: "kind != 'last'", PRESTUDIED_WORDS: "waiting != 1"}     # PRESTUDY-NEW: seen and owed
 WORK_NOT_COPIED = ("search_key", "feed_in")
@@ -8606,15 +8609,16 @@ class Store:
             rows = [dict(zip(names, r)) for r in cur.fetchall()]
             tables = {}
             present = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-            for name in COPY_TABLES:
+            for name in COPY_TABLES + COPY_WHEN_ROWS:
                 if name not in present:                            # an added table this store hasn't made yet
                     continue
                 c = self.conn.execute(f"SELECT * FROM {name}" + (f" WHERE {COPY_LEAVES[name]}" if name in COPY_LEAVES
                                                                   else "") + " ORDER BY rowid")
                 fields = [d[0] for d in c.description]
                 keep = [n for n, f in enumerate(fields) if not (name == "works" and f in WORK_NOT_COPIED)]
-                tables[name] = {"fields": [fields[n] for n in keep],
-                                "rows": [[r[n] for n in keep] for r in c.fetchall()]}
+                found = c.fetchall()
+                if found or name not in COPY_WHEN_ROWS:
+                    tables[name] = {"fields": [fields[n] for n in keep], "rows": [[r[n] for n in keep] for r in found]}
             log_seq = self._log_seq()
         rows.sort(key=lambda r: (TIERS[r["tier"]][3], r["ord"], r["id"]))
         by_tier = {t: [] for t in TIERS}
@@ -9510,7 +9514,7 @@ def _image_from_copy(norm, data_dir, by_records=False):
             items.append(item)
     tables = {}
     for name, table in ((norm.lib.get("tables") or {}).items()):
-        if name in COPY_TABLES and isinstance(table, dict) and isinstance(table.get("fields"), list):
+        if name in COPY_TABLES + COPY_WHEN_ROWS and isinstance(table, dict) and isinstance(table.get("fields"), list):
             tables[name] = {"fields": table["fields"], "rows": [r for r in table.get("rows") or [] if isinstance(r, list)]}
     return {"items": items, "tables": tables}
 
@@ -16454,7 +16458,7 @@ def _image_from_db(path):
         except sqlite3.DatabaseError:
             return {}
         try:
-            for name in ("meta", "items") + COPY_TABLES:
+            for name in ("meta", "items") + COPY_TABLES + COPY_WHEN_ROWS:
                 try:
                     cur = conn.execute(f"SELECT * FROM {name} ORDER BY rowid")
                     out[name] = {"fields": [d[0] for d in cur.description], "rows": [list(r) for r in cur.fetchall()]}
@@ -16537,7 +16541,7 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             image["items"].append(item)
     else:
         image["items"] = copy_image["items"]
-    for name in COPY_TABLES:
+    for name in COPY_TABLES + COPY_WHEN_ROWS:
         if from_db(name) and not plain:
             image["tables"][name] = damaged[name]
         elif name in copy_image["tables"]:

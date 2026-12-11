@@ -217,6 +217,46 @@ def test_the_copy_carries_the_seen_rows_never_the_waiting_through_a_rebuild_and_
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_the_table_is_in_the_copy_only_with_rows_and_an_older_build_reads_such_a_copy_as_before(language, monkeypatch):
+    """master_manifest.json keeps its shape for older builds and every reader (CLAUDE.md §4): a library with nothing
+    pre-studied (the table made, no rows) copies byte for byte as before — no `prestudied_words` key. One with rows
+    carries them; an older build, which knows only its own table names, rebuilds from that copy as from one without
+    them (the content hash never covers the tables), and its next draw seeds the marked episodes (answer 7)."""
+    store, (ep,) = _marked(language)
+    data_dir, user_files_dir = roots(language)
+    path = ls.manifest_path(user_files_dir)
+
+    def copy():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    assert ls.maintain(language, data_dir, user_files_dir) in (ls.EXIT_DONE, ls.EXIT_NOTHING)
+    assert ls.PRESTUDIED_WORDS not in copy()["surasura_library"]["tables"]      # marked, nothing recorded yet
+    keys = _keys(language)
+    store.record_prestudy(seed={ep: keys[:4]})
+    store.record_prestudy(add={ep: keys[4:6]})                                 # waiting: never in the copy
+    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
+    doc = copy()
+    table = doc["surasura_library"]["tables"][ls.PRESTUDIED_WORDS]
+    assert len(table["rows"]) == 4 and all(r[table["fields"].index("waiting")] != 1 for r in table["rows"])
+    without = json.loads(json.dumps(doc))
+    del without["surasura_library"]["tables"][ls.PRESTUDIED_WORDS]
+    assert ls.content_sha(without) == ls.content_sha(doc) == doc["surasura_library"]["content_sha"]
+    order = {tier: store.ids(tier) for tier in ("now", "soon", "goal")}
+    db = store.db_path
+    store.close()
+    for suffix in ("", "-wal", "-shm"):
+        if os.path.exists(db + suffix):
+            os.rename(db + suffix, db + suffix + ".elsewhere")
+    monkeypatch.setattr(ls, "COPY_WHEN_ROWS", ())                    # an older build: the name isn't one it knows
+    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
+    store = ls.open_store(language, data_dir, user_files_dir)
+    assert {tier: store.ids(tier) for tier in order} == order
+    assert store.prestudy_rows() == {}                                # read as a store from before the table
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_removed_episode_put_back_keeps_its_words_and_a_reset_empties_them(language):
     """Remove leaves the rows (readers join items: a removed episode holds nothing); Put back keeps the id, so they
     count again. A fresh library (*Start over*) empties them with its marks."""

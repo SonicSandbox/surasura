@@ -11,7 +11,7 @@ import pytest
 
 from modules.junban import connect, pins, reposition, spaced
 from modules.junban.tests.connect_scene import CONNECT_TAG, scene, settings, without_connect
-from modules.junban.tests.test_reposition import _patched
+from modules.junban.tests.test_reposition import _patched, _results
 
 A_SOURCE = "星の旅人 — 星の旅人 - 05 @ 00:04:31"
 B_SOURCE = "夜の図書館 — 夜の図書館 - 02 @ 00:11:02"
@@ -56,15 +56,15 @@ def test_off_the_order_is_the_journeys(tmp_path, monkeypatch):
 
 
 def test_on_the_two_titles_take_turns_and_the_run_writes_what_it_previewed(tmp_path, side):
-    """A's 冒険 (its best by Score), B's 老婆 (Score 30 beats 眼鏡's 10, though 眼鏡 is met first), A's 散歩, then B
-    alone: 眼鏡 (placed with the list); B's 図書館 is off the list (i+1), so it is not woven (Kyou-D, choice 2) — it
-    keeps its planned place, before 須藤, no title's."""
+    """A's 冒険 (met first, file 1), B's 眼鏡 (file 2: met before 老婆's file 3, though 老婆's Score 30 beats its 10 —
+    JUNBAN-ORDER: each title in Junban's own order), A's 散歩, then B alone: 老婆; B's 図書館 is off the list (i+1),
+    so it is not woven (Kyou-D, choice 2) — it keeps its planned place, before 須藤, no title's."""
     fake = _fake(tmp_path)
     with _patched(fake):
         _writes, stats = reposition.dry_run(settings(preview=False, connect_every_word=True))
         report = reposition.run(settings(preview=False, connect_every_word=True))
     assert report["ok"], report["problems"]
-    want = ["冒険", "老婆", "散歩", "眼鏡", "図書館", "須藤"]
+    want = ["冒険", "眼鏡", "散歩", "老婆", "図書館", "須藤"]
     assert [row.word for row in stats["order"]] == want
     assert stats["woven"] == 4
     # the window's run also puts away the cards not on your list (図書館, 須藤: suspended, as without the weave)
@@ -107,22 +107,23 @@ OFF_LIST = ([("冒険", "冒険が始まった。", 2000), ("図書館", "図書
 
 def test_a_word_with_cards_in_both_titles_takes_one_slot_and_its_twin_waits_after_the_turns(tmp_path, side):
     """Rule 1 through a run: B's own 冒険 card (another sentence) takes no turn and no early slot — B's turns go to
-    老婆 and 眼鏡, and the twin waits after the turns, ahead of 須藤 (no title's)."""
+    眼鏡 and 老婆 (in the order met), and the twin waits after the turns, ahead of 須藤 (no title's)."""
     fake = _fake_with(tmp_path, *TWIN)
     with _patched(fake):
         _writes, stats = reposition.dry_run(settings(preview=False, connect_every_word=True))
     words = [row.word for row in stats["order"]]
-    assert words == ["冒険", "老婆", "散歩", "眼鏡", "冒険", "須藤"]
+    assert words == ["冒険", "眼鏡", "散歩", "老婆", "冒険", "須藤"]
     assert stats["order"][4].weave[0] == 1 and stats["woven"] == 5
 
 
 def test_both_titles_list_words_come_before_a_titles_card_off_the_list(tmp_path, side):
-    """Rule 2 through a run: A's 図書館 is off the list (i+1); it waits while B still has list words (老婆, 眼鏡, 散歩)."""
+    """Rule 2 through a run: A's 図書館 is off the list (i+1); it waits while B still has list words (散歩, 眼鏡, 老婆,
+    in the order met)."""
     fake = _fake_with(tmp_path, *OFF_LIST)
     with _patched(fake):
         _writes, stats = reposition.dry_run(settings(preview=False, connect_every_word=True))
     words = [row.word for row in stats["order"]]
-    assert words[:2] == ["冒険", "老婆"] and set(words[2:4]) == {"眼鏡", "散歩"}
+    assert words[:2] == ["冒険", "散歩"] and words[2:4] == ["眼鏡", "老婆"]
     assert words[4:] == ["図書館", "須藤"]
 
 
@@ -169,7 +170,7 @@ def test_when_a_title_runs_out_the_next_one_steps_in_through_every_run(tmp_path,
     assert report["ok"], report["problems"]
     woven = [row for row in window["order"] if row.weave is not None]
     assert [row.weave[0] for row in woven] == [0, 1, 1, 2, 2]
-    assert [row.word for row in woven][:2] == ["冒険", "老婆"] and window["order"][-1].word == "須藤"
+    assert [row.word for row in woven][:2] == ["冒険", "眼鏡"] and window["order"][-1].word == "須藤"
     want = [row.word for row in window["order"]]
     assert fake.queue_order() == [w for w in want if w in fake.queue_order()]
     again = _fake_with(tmp_path / "job", *HIS)
@@ -190,20 +191,26 @@ def test_a_card_two_titles_claim_by_different_rules_is_in_both_groups_as_before(
     assert got == [[10], [10], [11]]
 
 
-def test_each_turn_takes_the_word_with_the_most_impact_not_the_one_met_first(tmp_path, monkeypatch):
-    """Decision 3 (the word's place on the whole list), with Junban in content order: title A holds 散歩 (met first,
-    in file 1, Score 20) and 老婆 (file 3, Score 30) — A's turn takes 老婆 first; B's 冒険 between them."""
+@pytest.mark.parametrize("order, want", [("content", ["散歩", "冒険", "老婆"]), ("priority", ["老婆", "冒険", "散歩"])])
+def test_each_titles_turn_follows_the_learners_own_order_where_it_and_score_disagree(tmp_path, monkeypatch, order,
+                                                                                    want):
+    """JUNBAN-ORDER (Sonic 12-09: "if they have leverage, it picks the highest leverage for that show, and if they have
+    the order, then it does it that way"): title A holds 散歩 (met first, in file 1, Score 20) and 老婆 (file 3, Score
+    30); B holds 冒険. *As I'll meet it*: A's turn takes 散歩 first; *By leverage*: 老婆 first — B's 冒険 between them
+    either way. Before, every study order wove by Score (the content case took 老婆 first: the bug)."""
     monkeypatch.setattr(connect, "PINS", True)
     monkeypatch.setattr(pins, "read", lambda language: ([], {}, {}, set()))
     monkeypatch.setattr(pins, "read_side", lambda language: SIDE)
     fake = scene(tmp_path, without_connect([("散歩", "毎朝<b>散歩</b>に出かける。", 3000, [], 0),
                                             ("老婆", "老婆が笑った。", 7000, [], 0),
                                             ("冒険", "冒険が始まった。", 2000, [], 0)]))
+    _results(tmp_path, priority=[("冒険", "冒険", 50, 5), ("老婆", "老婆", 30, 3), ("散歩", "散歩", 20, 2)])
     for word, source in (("散歩", A_SOURCE), ("老婆", A_SOURCE), ("冒険", B_SOURCE)):
         fake.notes[fake.card_of(word)["note"]]["fields"]["MiscInfo"]["value"] = source
     with _patched(fake):
-        _writes, stats = reposition.dry_run(settings(preview=False, connect_every_word=True))
-    assert [row.word for row in stats["order"]] == ["老婆", "冒険", "散歩"]
+        _writes, stats = reposition.dry_run(settings(preview=False, connect_every_word=True, study_order=order))
+    assert [row.word for row in stats["order"]] == want
+    assert stats["woven"] == 3
 
 
 # --- Kyou-C: Junban's count, the rule the store follows -------------------------------------------------------------- #

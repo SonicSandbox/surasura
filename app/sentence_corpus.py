@@ -740,10 +740,13 @@ def has_sources(language):
 
 def library_files(language):
     """The library as `build` lists it, in order: Generate's files (a missing item still counts, its cached
-    sentences), then what is set aside as reference (Finished, watched episodes). Stats every file: a worker's call."""
+    sentences), then what is set aside as reference (Finished, watched episodes). Stats every file: a worker's call.
+    Only the files the learner's *Spoilers* lets a sentence come from (`connect.sentences.spoiler_filter`; at Allowed,
+    every one): the library search, Piyo and Backfill's 例文 read it here."""
     from app import analyzer
+    from app.connect.sentences import spoiler_filter
     counted, aside = analyzer.resolve_sentence_files(language)
-    return counted + (aside or [])
+    return spoiler_filter(language, counted + (aside or []))
 
 
 def files_holding(language, files, wanted, runs=(), most=None):
@@ -789,6 +792,10 @@ def best_for(language, wanted, progress=None, young=None, phrases=None, prefer=N
         return {}
     store = token_index.open_store(language)
     try:
+        # *Spoilers*: the dictionary's sentences only from what the learner lets in (the indexer's lists above are
+        # the whole library's: a file not let in is still indexed, never shown)
+        from app.connect.sentences import spoiler_filter
+        files = spoiler_filter(language, files, settings)
         words = collect(files, store.file_tokens, language, known_sets(language, store, settings),
                         length_range(settings), progress=progress, wanted=set(wanted or ()),
                         young=set(young or ()), phrases=phrases, prefer=prefer, library=library_counts(language),
@@ -847,6 +854,10 @@ def build(language, save_path, progress=print, show_source=False):
             progress(f"Your library is being indexed right now ({e}); using what is ready — files "
                      "added in the last few minutes may be missing.")
 
+        # *Spoilers*: the dictionary's sentences only from what the learner lets in (the indexer's lists above are
+        # the whole library's: a file not let in is still indexed, never shown)
+        from app.connect.sentences import spoiler_filter
+        files = spoiler_filter(language, files, settings)
         words = collect(files, store.file_tokens, language, known_sets(language, store, settings),
                         window, progress=progress, library=library_counts(language),
                         singles=bool(settings.get("exclude_single", True)))

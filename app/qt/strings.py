@@ -2660,6 +2660,8 @@ REPORT_CARD_BY = {"flag": "flagged in Anki {when}", "deleted": "deleted {when}"}
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied on the window's stones, and *1 card* (the plural fix)
 ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE["raw"]` for one card: never *1 cards*
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
+ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
+                      True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names

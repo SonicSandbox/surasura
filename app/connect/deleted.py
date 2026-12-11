@@ -12,7 +12,9 @@ that asks why — **Known · Ignore · Parsing mistake · Bad card**, one line a
 - **Never asked:** a card whose word was already Known or Ignored when the look saw it gone (kept as `state`
   `known` / `ignored`: WL-6, WL-44), one deleted more than `ASK_DAYS` ago (WL-31: it goes, unanswered), and one whose
   word has a newer card from Connect (a later note id whose card may still be in Anki: neither one the
-  look saw gone nor one Surasura's Tidy deleted — a Bad card's new card its Undo took back asks again).
+  look saw gone nor one Surasura's Tidy deleted — a Bad card's new card its Undo took back asks again), and a Swap's
+  new card whose replaced card Anki still holds (RR-FIX, from a Send report: the learner kept their old card and
+  deleted the new one; one Anki look at the old cards, `state` `kept-old`; Anki not answering → asked, as before).
 - **The answers** (`answer`, on the window's worker): Known → the word lists' one writer (`word_marks.apply`, Kyou-LR's
   rules); Ignore → the loop's Ignore (`unknow=True`); Parsing mistake → that Ignore + the card's line into Send report's
   list (`flags.add(source="loop")`, J-FLAGS: shown and untickable before anything is sent); Bad card → Swap's one maker
@@ -45,6 +47,7 @@ LINE = "line"                   # Kyou-DW 3: Parsing mistake › *Only in this s
 WHYS = (KNOWN, IGNORE, PARSING, BAD, LINE)
 SEVERAL = 3                     # Kyou-DW 3 (PROVISIONAL): "said in several other files" — the guess's count
 WAS_KNOWN, WAS_IGNORED = "known", "ignored"     # `state`: never asked (the word was already so when the card went)
+KEPT_OLD = "kept-old"           # `state`: never asked — a Swap's new card whose replaced card is still in Anki (RR-FIX)
 ASK_DAYS = 14                   # WL-31 (PROVISIONAL): an unanswered card goes after this long, never asked again
 OLD_KEY = "old-deletes:{lang}"  # ledger meta: the one-time list of deletes from before the loop asked
 FLAG_KEY = "note:{note}"        # Send report's line key for a card's line (`flags.add`'s `key`)
@@ -99,13 +102,35 @@ def _made(conn, language, note_id):
         (language, int(note_id))).fetchone()
 
 
-def seen(language, gone, store=None, state_of=None, ledger=None, now=None, likely_of=None):
+def _old_still_there(conn, language, notes, anki):
+    """RR-FIX: the notes of `notes` that are a made Swap's new card whose old card (the one it replaced) Anki still
+    holds — one `shelf.gone_notes` look at those old cards -> set; set() with no such Swap or when Anki can't answer
+    (logged: asked, as before)."""
+    if not notes or anki is None or not _has(conn, "swaps"):
+        return set()
+    from app.connect import shelf, swap
+    pairs = conn.execute(
+        f"SELECT new_note, old_note FROM swaps WHERE language = ? AND state = ? AND old_note IS NOT NULL AND "
+        f"new_note IN ({','.join('?' * len(notes))})", [language, swap.MADE] + list(notes)).fetchall()
+    if not pairs:
+        return set()
+    try:
+        gone = set(shelf.gone_notes(anki, [old for _new, old in pairs]))
+    except Exception:
+        log.info("Kyou-DW: Anki couldn't say whether a Swap's old cards are still there; their new cards are asked",
+                 exc_info=True)
+        return set()
+    return {int(new) for new, old in pairs if int(old) not in gone}
+
+
+def seen(language, gone, store=None, state_of=None, ledger=None, now=None, likely_of=None, anki=None):
     """The deleted-card look's notes (`gone`, taken out of the store just now) remembered as deleted by you: each one
     Connect made gets its row (word, sentence, line, episode), its `state` `known` / `ignored` when its word already
     was (`state_of(word, reading)`, default Swap's — the pick's own test; unreadable → asked), and the follow-up's
     guess (`likely_of(language, [(note, word, reading, sentence)])`, default `likely`; none → *The word is wrong*
-    first). Then, once ever per language, the old deletes kept (`store`: its `unmined_words` minus the ones just
-    stamped). -> how many stamped."""
+    first). A Swap's new card whose old card `anki` (the look's own) still holds is stamped `kept-old`: never asked.
+    Then, once ever per language, the old deletes kept (`store`: its `unmined_words` minus the ones just stamped).
+    -> how many stamped."""
     from app.connect import ledger as ledger_mod
     own = ledger is None
     ledger = ledger or ledger_mod.Ledger()
@@ -126,6 +151,7 @@ def seen(language, gone, store=None, state_of=None, ledger=None, now=None, likel
                 guess = (likely_of or likely)(language, [(r[0], r[1], r[2] or "", r[3] or "") for r in rows]) or {}
             except Exception:
                 log.info("Kyou-DW: no guess for the deleted cards' follow-up", exc_info=True)
+        kept = _old_still_there(ledger.conn, language, [r[0] for r in rows], anki)
         stamped = 0
         with ledger.transaction():
             for note, word, reading, sentence, start, item_id in rows:
@@ -139,7 +165,7 @@ def seen(language, gone, store=None, state_of=None, ledger=None, now=None, likel
                     "INSERT OR IGNORE INTO deleted (language, note_id, word, reading, item_id, sentence, line_start, "
                     "gone_at, state, likely) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (language, note, word, reading or "", item_id, sentence, start, at,
-                     state if state in (WAS_KNOWN, WAS_IGNORED) else None,
+                     state if state in (WAS_KNOWN, WAS_IGNORED) else KEPT_OLD if note in kept else None,
                      guess.get(note) if guess.get(note) in (LINE, PARSING) else None))
                 stamped += cur.rowcount
         if store is not None:

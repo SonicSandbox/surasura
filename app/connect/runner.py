@@ -5043,14 +5043,15 @@ class Steps:
         from app.connect import anki_session, library, shelf
         with self._open(lang) as store:
             ids = library.note_ids(store)
-        gone = shelf.gone_notes(self._anki(), ids)
+        anki = self._anki()
+        gone = shelf.gone_notes(anki, ids)
         if gone and anki_session.waiting(self.url, self.loaded) is not None:
             return []                       # another profile now: nothing marked, asked again (never `looked`)
         if gone and len(gone) == len(ids) >= ALL_GONE_MIN:
             log.warning("Connect's deleted-card check: Anki has none of the %d notes the library holds; nothing "
                         "marked gone", len(ids))
             gone = []
-        if gone and not self._ask_why(lang, gone):
+        if gone and not self._ask_why(lang, gone, anki):
             return []                       # not remembered: nothing marked, asked again next run (Kyou-DW)
         if gone:
             with self._open(lang) as store:
@@ -5059,13 +5060,13 @@ class Steps:
         self._keep_old(lang)
         return gone
 
-    def _ask_why(self, lang, gone):
+    def _ask_why(self, lang, gone, anki=None):
         """Kyou-DW: the look's gone notes remembered as deleted by you (`deleted.seen`: *Needs you* asks why), before
         the store forgets them -> False when they couldn't be (logged: the look marks nothing and asks again next run,
-        so no delete goes unasked)."""
+        so no delete goes unasked). `anki`: the look's own, for a Swap's old card (RR-FIX)."""
         try:
             from app.connect import deleted
-            deleted.seen(lang, gone)
+            deleted.seen(lang, gone, anki=anki)
             return True
         except Exception:
             log.warning("Connect couldn't keep the cards you deleted to ask why; it looks again next run",

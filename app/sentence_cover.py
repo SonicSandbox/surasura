@@ -32,21 +32,15 @@ Cut = namedtuple("Cut", "rows clear total at reached")
 
 class Sets:
     """Each counted sentence with a word left to learn, as the walk finds it (one `add`), file by file (`end_file`)."""
-    __slots__ = ("ids", "ends", "file_ends", "key_id", "_id", "_ids_of")
+    __slots__ = ("ids", "ends", "file_ends", "key_id", "_id")
 
     def __init__(self):
         self.ids, self.ends, self.file_ends = array("i"), array("i"), array("i")
         self.key_id = defaultdict(count().__next__)     # (lemma, reading) -> its id, numbered as first met
         self._id = self.key_id.__getitem__
-        self._ids_of = None
-
-    def numbered_by(self, packer):
-        """The walk's sentence table numbers the keys (`sentence_table.Packer.ids_of`): the sentence's lines, offered
-        next with the same set as their co-words, reuse its ids (COVERAGE-SPEED A). Before the first `add`."""
-        self.key_id, self._ids_of = packer.key_ids, packer.ids_of
 
     def add(self, keys):
-        self.ids.extend(map(self._id, keys) if self._ids_of is None else self._ids_of(keys))
+        self.ids.extend(map(self._id, keys))
         self.ends.append(len(self.ids))
 
     def end_file(self):

@@ -8406,8 +8406,6 @@ def main():
     if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
         from app import sentence_table
         _table = sentence_table.Packer()
-        if _cover_sets is not None:
-            _cover_sets.numbered_by(_table)     # one numbering for the sentences and their lines (COVERAGE-SPEED A)
         _people = frozenset()       # the library's people's names, as Ignore names reads them (arrivals: the same meta)
         if language == "ja" and _store is not None:
             try:
@@ -8810,22 +8808,7 @@ def main():
                 unk_freqs = _unknown_counts(unique_lrs)
             if s_hash is None:
                 s_hash = plan_rules.text_hash_of(s_text)
-            if not _shortlists:
-                # (release 2: the table alone) each word's line here — over the hard cap only its first in this file —
-                # offered in one call a sentence (COVERAGE-SPEED A: the same lines, in the same order)
-                offered = []
-                for key in targets:
-                    if _reachable is not None and key not in _reachable:
-                        continue            # never a row: no example sentence of its is ever shown
-                    entry = word_stats[key]
-                    if not is_over_hard_max or entry.get("_fsq") != seq_idx:
-                        offered.append(key)
-                    entry["_fsq"] = seq_idx
-                if offered and _table is not None:
-                    _table.add_lines(offered, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (),
-                                     _line_words(s_text, s_tokens, s_no), over=is_over_hard_max)
-                continue
-            n_unknown = len(unk_freqs)
+            n_unknown = len(unk_freqs) if _shortlists else 0
             audio_too = ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max
 
             for key in targets:
@@ -9136,11 +9119,7 @@ def main():
                                                     lrs, s_text, src_idx, marks, len(freqs), s_hash, s_no, rank),
                                          plan_rules.FINISHED_POOL, 7, 5, per_file=plan_rules.FINISHED_POOL,
                                          text_at=4)
-                if targets and not _shortlists:
-                    if _table is not None:          # (release 2: the table alone; one call a sentence, as above)
-                        _table.add_lines(targets, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (),
-                                         _line_words(s_text, s_tokens, s_no))
-                elif targets:
+                if targets:
                     unk_freqs = _unknown_counts(unique_lrs) if _shortlists else None
                     for key in targets:
                         if _table is not None:

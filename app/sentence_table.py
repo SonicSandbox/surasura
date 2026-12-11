@@ -292,7 +292,6 @@ class Packer:
         # ids for 15,897 sentences at a 400-file Chinese library, packed once a line)
         self._grp, self._gat = array("i"), array("i")
         self._held = (object(), -1, 0)          # the last group's co-words (as passed), its number and length
-        self._asked = (object(), [])            # the last `ids_of`'s keys (as passed) and their ids
 
     def _id(self, key):
         found = self._ids.get(key)
@@ -304,11 +303,6 @@ class Packer:
     def __len__(self):
         return len(self._lines) // _LINE.size
 
-    @property
-    def key_ids(self):
-        """{key: its id} (read-only to the caller: `sentence_cover.Sets`' numbering when it shares this one's)."""
-        return self._ids
-
     def add(self, word, src, number, chars, text_hash, cowords=(), phrases=(), besides=0, starts=0, over=False):
         """One candidate line of `word` (the key its row is found by): sentence `number` of source `src`, `chars`
         long, its text's `text_hash` (`plan_rules.text_hash_of`), its other new words `cowords` (keys: a collection
@@ -319,64 +313,19 @@ class Packer:
             w = self._id(word)
         held = self._held
         if held[0] is not cowords:
-            held = self._group(cowords)
+            get = self._ids.get
+            ids = [get(c) for c in cowords]
+            if None in ids:
+                ids = [self._id(c) for c in cowords]
+            held = self._held = (cowords, len(self._gat), len(ids))
+            self._gat.append(len(self._cow))
+            self._cow.extend(ids)
         self._lines += _LINE.pack(w, src, number, chars, held[2], len(phrases), text_hash & 0xFFFFFFFF,
                                   OVER if over else 0, besides if besides < 255 else 255,
                                   starts if starts < STARTS_PAST else STARTS_PAST)
         self._grp.append(held[1])                # (after the line: one each, whatever pack raised)
         if phrases:
             self._phr.extend(phrases)
-
-    def add_lines(self, words, src, number, chars, text_hash, cowords=(), phrases=(), numbers=None, over=False):
-        """`add` for each of `words` in turn — one sentence's lines, which share everything but the word and its two
-        numbers (`numbers.of_word(word)`: `line_words`' object, or `Cores`') — in one call: the same bytes, groups and
-        ids as one `add` a word (COVERAGE-SPEED A: a Coverage % walk offers ~3.4× Level's lines)."""
-        ids, held = self._ids, self._held
-        pack, lines, grp, phr = _LINE.pack, self._lines, self._grp, self._phr
-        of_word = numbers.of_word
-        text_hash &= 0xFFFFFFFF
-        mark = OVER if over else 0
-        n_phr = len(phrases)
-        for word in words:
-            w = ids.get(word)
-            if w is None:
-                w = self._id(word)
-            if held[0] is not cowords:
-                held = self._group(cowords)
-            besides, starts = of_word(word)
-            lines += pack(w, src, number, chars, held[2], n_phr, text_hash, mark, besides if besides < 255 else 255,
-                          starts if starts < STARTS_PAST else STARTS_PAST)
-            grp.append(held[1])
-            if phrases:
-                phr.extend(phrases)
-
-    def ids_of(self, keys):
-        """The ids of `keys` (a collection the caller does not change once passed), numbered here as `add` numbers
-        co-words: `sentence_cover.Sets` takes the walk's sentences in these ids, and the sentence's lines, offered next
-        with the same `keys` as their co-words, reuse them (one lookup a word, not two)."""
-        held = self._asked
-        if held[0] is not keys:
-            get = self._ids.get
-            ids = [get(c) for c in keys]
-            if None in ids:
-                ids = [self._id(c) for c in keys]
-            held = self._asked = (keys, ids)
-        return held[1]
-
-    def _group(self, cowords):
-        """A new group for `cowords` (the line's co-words, as passed): its ids after the groups before it."""
-        asked = self._asked
-        if asked[0] is cowords:
-            ids = asked[1]
-        else:
-            get = self._ids.get
-            ids = [get(c) for c in cowords]
-            if None in ids:
-                ids = [self._id(c) for c in cowords]
-        held = self._held = (cowords, len(self._gat), len(ids))
-        self._gat.append(len(self._cow))
-        self._cow.extend(ids)
-        return held
 
     def fill(self, first, numbers):
         """The two numbers of the lines from `first` on (`numbers`: two bytes a line, as `numbers_of` makes them),

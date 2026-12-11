@@ -251,9 +251,9 @@ def file_digest(entry):
 # The progressive pass
 # --------------------------------------------------------------------------------------------------------------- #
 
-def progressive_pass(files, known, lemmas, lemma_of, keep, rank, target_coverage=0):
+def progressive_pass(files, known, lemmas, lemma_of, keep, rank):
     """The progressive list, file by file in the order given: the words met there not yet known, learned in the file
-    where they are met, most useful first, until the file is read (or its coverage target met). `analyzer.main()` runs
+    where they are met, most useful first, until the file is read. `analyzer.main()` runs
     it over its caches, the re-plan over the plan file's per-file records (E1.1 01 §7).
 
     `files`: per file, in the order, `(total, baseline, tokens, siblings, credits, phrases)` —
@@ -297,8 +297,6 @@ def progressive_pass(files, known, lemmas, lemma_of, keep, rank, target_coverage
         rows = []
         for key in listed:
             start_pct = (current / total * 100) if total > 0 else 0
-            if target_coverage > 0 and start_pct >= target_coverage:
-                break                                   # the file's target met: the rest stay unknown for later files
             count = unknown[key]
             current += count - credited.get(key, 0)
             end_pct = (current / total * 100) if total > 0 else 0

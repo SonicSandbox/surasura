@@ -24,10 +24,13 @@ def analyzer_args(settings, language=None, headless=False, opens=True):
     if not settings.get("exclude_single", True):
         args.append('--include-single-chars')
 
-    from app.settings_manager import coverage_target, picks      # *Choose words by*, this language's (WHITELIST Q7)
+    from app.settings_manager import picks, sentence_target, study_order    # *Choose words by*, this language's (Q7)
     chosen = picks(settings, language)
     if chosen == "coverage":
-        args.append(f'--target-coverage={coverage_target(settings, language)}')
+        # COVERAGE-SENT: the share of sentences with no new word, and the study order that picks the words for it (only
+        # here: under Level and Word list the order stays the journey's alone, never a run's)
+        args.append(f'--target-coverage={sentence_target(settings, language)}')
+        args.append(f'--coverage-order={study_order(settings)}')
     elif chosen == "list":
         # *Your word list*: the analyzer finds this language's list itself (`word_list.path`); its contents sign the
         # run with the other lists. Without a list file `picks` reads the level, so the args are the level's.

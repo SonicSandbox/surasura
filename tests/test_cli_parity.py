@@ -19,7 +19,8 @@ from tests.test_settings_signatures import _argv as window_argv
 
 VARIANTS = [
     {},
-    {"strategy": "coverage", "target_coverage": 85},
+    {"strategy": "coverage", "sentence_target": 85},
+    {"strategy": "coverage", "sentence_target": 70, "study_order": "priority"},     # COVERAGE-SENT: the order's arg
     {"exclude_single": False, "only_i_plus_one": True, "ensure_audio_example": True},
     {"logic": {"context": {"min_chars": 6, "preferred_max_chars": 70, "max_contexts": 5}}},
     {"open_app_mode": True, "theme": "Zen Mode", "zen_limit": 30},          # presentation only: never in the hash
@@ -27,7 +28,7 @@ VARIANTS = [
 ]
 
 
-@pytest.mark.parametrize("values", VARIANTS, ids=["defaults", "coverage", "switches", "context", "presentation",
+@pytest.mark.parametrize("values", VARIANTS, ids=["defaults", "coverage", "coverage by leverage", "switches", "context", "presentation",
                                                   "chinese, traditional"])
 def test_the_window_and_the_command_line_hash_the_same_run(values):
     lang = values.get("target_language", "ja")

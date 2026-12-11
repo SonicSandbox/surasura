@@ -19,8 +19,12 @@ import importlib.util
 PLACED = {
     "exclude_single": "analysis:ja", "open_app_mode": "neither", "theme": "neither", "strategy": "analysis",
     "strategy_by_language": "analysis",      # *Choose words by*, a language's own (WHITELIST Q7): the args carry it
-    "target_coverage_by_language": "analysis",      # Coverage %'s target, a language's own (Q7): the args carry it
-    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
+    # Coverage %'s target, by sentences (COVERAGE-SENT): the args carry it, the language's own and every language's
+    "sentence_target_by_language": "analysis", "sentence_target": "analysis",
+    # retired (COVERAGE-SENT): the old word target and the move's record — read only by the move, which its own args
+    # sign (`coverage_move`), so no signature reads them
+    "target_coverage": "neither", "target_coverage_by_language": "neither", "coverage_moved": "neither",
+    "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
     "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
@@ -41,7 +45,8 @@ PLACED = {
     "connect_enabled": "neither", "placing_rules": "neither", "connect_mine_words": "neither",
     "connect_every_word": "neither",         # Cards for every new word (Kantan-MO): what Connect mines, never a run
     "connect_sentence_dial": "neither",      # the sentence dial (Kantan-SD): which line a card is cut from
-    "study_order": "neither",                # the study order (Kantan-MO): which list the old journey opened on
+    "study_order": "analysis",               # the study order (Kantan-MO); under Coverage % it picks the words (the
+                                             # args' --coverage-order, COVERAGE-SENT): no run signs it otherwise
     "connect_send_grammar": "neither", "connect_anki_miner_path": "neither", "connect_anki_miner_profile": "neither",
     "connect_trust_timing": "neither",       # Trust my subtitles' timing (P-LF-9): what Connect mines, never a run
     "connect_spot_every_episode": "neither",     # Michi-T1: when Connect hears a video's audio, never a run

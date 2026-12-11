@@ -513,7 +513,7 @@ def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_
 
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
                "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
-               "target_coverage_by_language"}
+               "target_coverage_by_language", "sentence_target_by_language", "coverage_moved"}
 
 
 def _paths(settings, prefix=""):
@@ -636,17 +636,25 @@ def test_rarity_or_coverage_reaches_the_run_through_its_args(library):
     their whole effect is the --target-coverage the dashboard passes in coverage mode, and the args are in the
     signature. So in Rarity mode the coverage target (its field hidden there) is no new run; switching to coverage, or
     changing the target in coverage mode, is."""
+    # COVERAGE-SENT (3.0.27): the target counts sentences (`sentence_target`, default 80), with the study order beside
+    # it; the old word target (`target_coverage`) is read by no run's args
     _write({"target_language": "ja"})
     rarity = _run_sig("ja")
-    _write({"target_language": "ja", "target_coverage": 80})
-    assert "--target-coverage=80" not in _argv("ja")
-    assert _run_sig("ja") == rarity, "Rarity mode reads no coverage target"
+    _write({"target_language": "ja", "sentence_target": 70, "study_order": "priority"})
+    assert not any(a.startswith(("--target-coverage", "--coverage-order")) for a in _argv("ja"))
+    assert _run_sig("ja") == rarity, "Rarity mode reads no coverage target and no order"
     _write({"target_language": "ja", "strategy": "coverage"})
-    assert "--target-coverage=90" in _argv("ja")
-    at_90 = _run_sig("ja")
-    assert at_90 != rarity, "switching to coverage is a new analysis"
-    _write({"target_language": "ja", "strategy": "coverage", "target_coverage": 80})
-    assert _run_sig("ja") not in (at_90, rarity), "a new coverage target in coverage mode is a new analysis"
+    assert "--target-coverage=80" in _argv("ja")
+    at_80 = _run_sig("ja")
+    assert at_80 != rarity, "switching to coverage is a new analysis"
+    _write({"target_language": "ja", "strategy": "coverage", "target_coverage": 70})
+    assert _run_sig("ja") == at_80, "the retired word target moves nothing"
+    _write({"target_language": "ja", "strategy": "coverage", "sentence_target": 70})
+    at_70 = _run_sig("ja")
+    assert at_70 not in (at_80, rarity), "a new coverage target in coverage mode is a new analysis"
+    flipped = "priority" if settings_manager.study_order({}) != "priority" else "content"
+    _write({"target_language": "ja", "strategy": "coverage", "sentence_target": 70, "study_order": flipped})
+    assert _run_sig("ja") not in (at_70, at_80, rarity), "the order picks the words under coverage: a new analysis"
 
 
 # === 4. The report's own settings ================================================================================== #
@@ -874,14 +882,18 @@ from app.settings_placement import OWNERS, PLACED, _installed  # noqa: E402  (mo
 
 
 # A setting read only in some state is flipped from that state.
-WHILE = {"target_coverage": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
-         "target_coverage_by_language": {"strategy": "coverage"},
+WHILE = {"sentence_target": {"strategy": "coverage"},     # coverage mode only (Rarity mode reads no target: above)
+         "sentence_target_by_language": {"strategy": "coverage"},
+         # COVERAGE-SENT: the word target is retired — flipped in coverage mode it still moves no run
+         "target_coverage": {"strategy": "coverage"}, "target_coverage_by_language": {"strategy": "coverage"},
+         "study_order": {"strategy": "coverage"},         # it picks the words under Coverage % only (--coverage-order)
          "koe_port": {"enable_koe": True},                 # in the report only while Speech is on
          # *Spoken words count double* counts only beside a line of *Sentences from* that selects (a dotted path)
          "logic.sentence_sources_spoken": {"logic.sentence_sources": {"anime": "more"}}}
 # A valid other value, where "not" or "add one" wouldn't be one.
 FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language": {"ja": "coverage", "zh": "coverage"},
-         "target_coverage_by_language": {"ja": 80, "zh": 80},
+         "target_coverage_by_language": {"ja": 80, "zh": 80}, "sentence_target_by_language": {"ja": 70, "zh": 70},
+         "coverage_moved": {"ja": [90, 62], "zh": [90, 69]},
          "target_language": "zh", "zh_script": "s",
          "source_display": "icon", "word_search_category": "anime", "logic.paren_readings": "any",
          "logic.selection.band": "rare", "logic.selection.bands_ppm": {"very_rare": 3},

@@ -134,15 +134,15 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln .lt { flex:1; min-width:0; }
 /* the marks' own column (JOURNEY-ICONS s3, Sonic 12-11: "consistent and right justified"): one slot at the row's right
    edge, the same x on every row whatever the sentence's length, as tall as its first line; empty on a row with none */
-.ln .mk { flex:none; width:22px; height:calc(var(--ssz) * 1.5); display:flex; align-items:center; justify-content:center; }
-.ln .mk .li { display:inline-grid; place-items:center; width:18px; height:18px; font:700 10px var(--f-ui); cursor:default; }
+.ln .lm { flex:none; width:22px; height:calc(var(--ssz) * 1.5); display:flex; align-items:center; justify-content:center; }
+.ln .lm .li { display:inline-grid; place-items:center; width:18px; height:18px; font:700 10px var(--f-ui); cursor:default; }
 /* each mark drawn, never the sentence's text (JOURNEY-ICONS, Sonic 12-10: an icon, its words in the hover): ★ the
    card's (green box) · ☆ Surasura's pick (dashed box) · ⧗ card asked · the spinner, making it · ! in a ring, no card yet
    (warn). The first meeting has none (Sonic 12-11: its setting already puts it first) */
-.ln .mk .cm::before { content:"★"; } .ln .mk .cm.pick::before { content:"☆"; }
-.ln .mk .cm.pick { border-style:dashed; opacity:.8; }
-.ln .mk .ak { color:var(--ink-dim); } .ln .mk .li svg.i { vertical-align:0; }
-.ln .mk .ak.waits { width:14px; height:14px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .mk .ak.waits::before { content:"!"; }
+.ln .lm .cm::before { content:"★"; } .ln .lm .cm.pick::before { content:"☆"; }
+.ln .lm .cm.pick { border-style:dashed; opacity:.8; }
+.ln .lm .ak { color:var(--ink-dim); } .ln .lm .li svg.i { vertical-align:0; }
+.ln .lm .ak.waits { width:14px; height:14px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .lm .ak.waits::before { content:"!"; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
 .wf-icon .src .sn { display:none; }
@@ -1069,7 +1069,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div><span class="mk">${cm}</span>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div><span class="lm">${cm}</span>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
    number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of

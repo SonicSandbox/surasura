@@ -826,11 +826,12 @@ def shoulder(ops):
     return x1 + SPARK_AT[0], y0 + SPARK_AT[1]
 
 
-# --- PRESTUDY-NEW (3.0.27; Sonic's pick (b), 12-10): a pre-studied stone whose episode has words new since its mark
-# carries a lit core inlaid in it — flat discs (no gradient shade: the sheet's rule) of the theme's second accent round
-# a pale heart, on the stone's own centre, clipped to its outline; drawn between the sheen and the sparkle
-PRE_CORE = ((.36, .5), (.24, 1.0))              # (radius as a share of the stone's box height, alpha): the halo, the core
-PRE_CORE_HEART = .1                             # the pale heart's radius (a share of the height)
+# --- PRESTUDY-NEW (3.0.27; Sonic's pick (b), 12-10; its colour (a), 12-11): a pre-studied stone whose episode has words
+# new since its mark carries a lit core inlaid in it — flat discs (no gradient shade: the sheet's rule), the stone's
+# own blue lit from inside (theme.STONE's pre-core-halo, pre-core, pre-core-heart), on the stone's own centre, clipped
+# to its outline; drawn between the sheen and the sparkle
+PRE_CORE = ((.36, "pre-core-halo", .5), (.24, "pre-core", 1.0), (.1, "pre-core-heart", 1.0))
+#           (radius as a share of the stone's box height, its colour, alpha): the halo, the core, the heart
 PRE_CORE_SIDES = 20                             # a disc is a polygon of this many sides
 
 
@@ -843,9 +844,8 @@ def core_ops(ops):
     """The lit core inside a stone (`ops`, its display list): the halo, the core, the heart, clipped to its facets."""
     x0, y0, x1, y1 = _box(ops)
     cx, cy, h = (x0 + x1) / 2, (y0 + y1) / 2, y1 - y0
-    core = _fixed("pre-core")
     out = [("clip", [op[1] for op in ops if op[0] in ("fill", "plane")])]
-    discs = [(h * r, core, alpha) for r, alpha in PRE_CORE] + [(h * PRE_CORE_HEART, _fixed("pre-spark"), 1.0)]
+    discs = [(h * r, _fixed(name), alpha) for r, name, alpha in PRE_CORE]
     for r, rgb, alpha in discs:                 # each cut to the stone's box, as the sheen's bands: never a bigger picture
         out.append(("fill", _in_box(_disc(cx, cy, r), x0, y0, x1, y1), rgb, alpha))
     return out + [("unclip",)]

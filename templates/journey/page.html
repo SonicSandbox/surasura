@@ -25,7 +25,8 @@
   --f-ja:"Segoe UI","Yu Gothic UI","Yu Gothic",Meiryo,"Hiragino Sans","Noto Sans CJK JP",sans-serif;
   --f-zh:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;
   --fast:120ms; --pop:140ms; --slow:260ms; --glide:160ms; --ease:cubic-bezier(.2,.7,.3,1);
-  --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff; --pre-core:#b894ff;
+  --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff;
+  --pre-core-halo:#4b8ff0; --pre-core:#98c0fa; --pre-core-heart:#ffffff;
   color-scheme:dark;
 }
 :root[data-theme="light"] {
@@ -34,7 +35,8 @@
   --accent-wash:#e6f0f8; --frame:#eef1f4; --cut:#eceff3; --overlay:#ffffff; --overlay-hover:#eef3f9; --ring:#0f8f8d;
   --ok:#2e8b57; --warn:#a86b00; --row-hover:#eef2f6; --scrim:#1b223066;
   --sapphire:#1d4fae; --emerald:#13744f; --ruby:#98203a; --graphite:#5b6577;
-  --m-p:#b8860b; --m-l:#00897b; --m-r:#7c4dff; --t5:#6b7486; --pre:#5a6fd6; --pre-spark:#3b4fc4; --pre-core:#7c4dff;
+  --m-p:#b8860b; --m-l:#00897b; --m-r:#7c4dff; --t5:#6b7486; --pre:#5a6fd6; --pre-spark:#3b4fc4;
+  --pre-core-halo:#4b8ff0; --pre-core:#84b3f8; --pre-core-heart:#ffffff;
   --sh-pop:0 24px 50px -16px #1b223040; --sh-tip:0 14px 32px -12px #1b223040;
   color-scheme:light;
 }
@@ -386,10 +388,11 @@ const SHAPES = {
 };
 /* ready to watch (READY-WATCH, the flag's 8): a small ▶ at the stone's foot, an add as pre-studied is, never a state */
 const READY_ADD = `<circle cx="17.5" cy="17" r="5.2" fill="var(--surface)"/><circle cx="17.5" cy="17" r="4.4" fill="none" stroke="var(--ok)" stroke-width="1"/><path d="M16.2 14.7 20 17 16.2 19.3z" fill="var(--ok)"/>`;
-/* new words since the mark (PRESTUDY-NEW; Sonic's pick (b), 12-10): a lit core inlaid in the stone, as the window's
-   (`stone_shapes.core_ops`): a halo and a core of the second accent round a pale heart, clipped to the stone's outline */
+/* new words since the mark (PRESTUDY-NEW; Sonic's pick (b), 12-10; its colour (a), 12-11): a lit core inlaid in the
+   stone, as the window's (`stone_shapes.core_ops`): the stone's own blue lit from inside — the sapphire's light face
+   (halo), mixed toward its edge (core: theme.STONE, oklab 45/55; Light 60/40), a white heart — clipped to its outline */
 const shapeOf = (state) => state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
-const PN_CORE = (sh) => `<g class="pnc" clip-path="url(#pn-clip-${sh})"><circle cx="10" cy="10.5" r="5.4" fill="var(--pre-core)" opacity=".5"/><circle cx="10" cy="10.5" r="3.6" fill="var(--pre-core)"/><circle cx="10" cy="10.5" r="1.5" fill="var(--pre-spark)"/></g>`;
+const PN_CORE = (sh) => `<g class="pnc" clip-path="url(#pn-clip-${sh})"><circle cx="10" cy="10.5" r="5.4" fill="var(--pre-core-halo)" opacity=".5"/><circle cx="10" cy="10.5" r="3.6" fill="var(--pre-core)"/><circle cx="10" cy="10.5" r="1.5" fill="var(--pre-core-heart)"/></g>`;
 function stoneSvg(state, gem, pre, missing, ready, core) {
   const svg = stoneBody(state, gem, pre, missing);
   const add = (core ? PN_CORE(shapeOf(state)) : "") + (ready ? READY_ADD : "");

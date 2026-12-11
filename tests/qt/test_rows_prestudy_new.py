@@ -11,6 +11,9 @@ them), a core that stays after he looked at them all, an un-marked episode lit, 
 
 On the window's synthetic seed (invented titles; Japanese and Chinese libraries), through the stand-in store.
 """
+import os
+import re
+
 import pytest
 
 pytest.importorskip("PyQt6")
@@ -134,7 +137,33 @@ def test_every_pre_studied_stone_has_its_lit_twin_on_the_sheet_and_the_core_stay
             assert min(xs) >= x0 - 1e-9 and max(xs) <= x1 + 1e-9 and min(ys) >= y0 - 1e-9 and max(ys) <= y1 + 1e-9
             if op is ops[-2]:                       # the heart, never cut: on the stone's centre
                 assert abs(cx - (x0 + x1) / 2) < 1e-6 and abs(cy - (y0 + y1) / 2) < 1e-6
-        assert ops[1][2] == stone_shapes._fixed("pre-core")
+        # Sonic's pick (a), 12-11: the stone's own blue lit from inside — the halo, the core, the white heart
+        assert [op[2] for op in ops[1:-1]] == [stone_shapes._fixed(n) for n in ("pre-core-halo", "pre-core",
+                                                                                 "pre-core-heart")]
+
+
+def test_the_lit_core_is_the_stones_own_blue_on_the_window_and_the_journey_page_alike():
+    """Sonic's pick (a), 12-11 (the second accent read as the wrong colour): the core is the sapphire's light face lit
+    toward its edge round a white heart, worked out from the gem's tokens — and the journey page spells the same
+    three in Night (its Light: the same halo and heart, the core 60/40). Never the teal ring, the learned green or the
+    second accent it replaced: a lit core must not read as *next*, *learned* or the purple it was."""
+    from app import theme
+    light, base, edge = theme.GEM["sapphire"][1], theme.GEM["sapphire"][0], theme.GEM["sapphire"][2]
+    night = {"pre-core-halo": light, "pre-core": theme.mix(light, 45, edge, 55), "pre-core-heart": theme.STONE["white"]}
+    assert {k: theme.STONE[k] for k in night} == night
+    assert base not in night.values()
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "templates", "journey", "page.html"),
+              encoding="utf-8") as f:
+        css = f.read()
+    blocks = css.split(':root[data-theme="light"] {', 1)
+    root, light_block = blocks[0].rsplit(":root {", 1)[1].split("}", 1)[0], blocks[1].split("}", 1)[0]
+
+    def tokens(block):
+        return dict(re.findall(r"--(pre-core(?:-halo|-heart)?):(#[0-9a-f]{6})", block))
+    assert tokens(root) == night
+    assert tokens(light_block) == dict(night, **{"pre-core": theme.mix(light, 60, edge, 40)})
+    for colour in set(night.values()) | set(tokens(light_block).values()):
+        assert colour not in (theme.ROOM["ring"], theme.STATUS["ok"], theme._OWN["night"]["accent-2"])
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

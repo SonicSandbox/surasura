@@ -94,7 +94,6 @@ STONE = MappingProxyType({
     "crystal-0": "#0a0e14", "crystal-1": "#1e2530", "crystal-2": "#3e4858",
     "unlinked-base": "#2a313c", "unlinked-light": "#56627a", "unlinked-edge": "#9aa6b8",
     "pre": "#b3c8ff", "pre-spark": "#eef3ff",     # J-STONES: pre-studied's cool sheen and its sparkle (the mock's --pre)
-    "pre-core": _OWN["night"]["accent-2"],       # PRESTUDY-NEW: the lit core of a pre-studied stone with new words
 })
 # Hard-coded, not tokens: the same whatever the theme. Tooltips and toasts are overlays: slate navy, solid (brief §4).
 FIXED = MappingProxyType({
@@ -236,6 +235,14 @@ def over(color, ground):
     r, g, b, a = parse(color) if isinstance(color, str) else color
     gr, gg, gb, _ = parse(ground)
     return hex_of(r * a + gr * (1 - a), g * a + gg * (1 - a), b * a + gb * (1 - a))
+
+
+# PRESTUDY-NEW (3.0.27; Sonic's pick (a), 12-11): the lit core of a pre-studied stone with words new since its mark —
+# the stone's own blue lit from inside: the sapphire's light face (halo), mixed toward its edge (core), a white heart.
+# Worked out once here from the gem's tokens (`mix` is defined above); the journey page spells the same three.
+STONE = MappingProxyType({**STONE, "pre-core-halo": GEM["sapphire"][1],
+                          "pre-core": mix(GEM["sapphire"][1], 45, GEM["sapphire"][2], 55),
+                          "pre-core-heart": STONE["white"]})
 
 
 def contrast(c1, c2):

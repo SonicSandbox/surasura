@@ -172,16 +172,14 @@
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
     const groupAt = (t) => { let g = "start"; for (const [t0, name] of GROUPS) if (t0 <= t) g = name; return g; };
     const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
-    // a line's marks as words: each icon's hover at the sentence's end (STORE-SWEEP 4's ★ / ☆; JOURNEY-ICONS: the ask
-    // and the first meeting too, Sonic 12-10: an icon, never a text tag)
+    // a line's marks as words: each icon's hover at the sentence's end (STORE-SWEEP 4's ★ / ☆; JOURNEY-ICONS: the ask's
+    // too, Sonic 12-10: an icon, never a text tag; the first meeting has none, Sonic 12-11)
     const J_MARK = (el) => el ? [...el.querySelectorAll(".oc")].map((t) => t.textContent).concat([...el.querySelectorAll(".tx .li")].map((c) => c.dataset.tip)).filter(Boolean).join(" · ") : "";
     // each line icon's look (its drawn glyph, its spinner, its colour, its border, a drawn picture): no two the same
     const DRAWN = {
       asked: (c, b, a) => b === "none" && a === "none" && [...c.querySelectorAll("svg path")].map((p) => p.getAttribute("d")).join() === "M4.5 2.5h7L4.5 13.5h7z", making: (c, b, a) => b === "none" && a === '""' && (getComputedStyle(c, "::after").animationName !== "none" || matchMedia("(prefers-reduced-motion: reduce)").matches),
       nocard: (c, b) => b === '"!"' && getComputedStyle(c).borderTopStyle === "solid" && getComputedStyle(c).borderRadius === "50%",
-      meet: (c, b, a) => b === "none" && a === "none" && c.querySelectorAll("svg path").length === 1 && c.querySelectorAll("svg circle").length === 1 && getComputedStyle(c).color === accentNow(),
       card: (c, b) => b === '"★"' && getComputedStyle(c).borderTopStyle === "solid", pick: (c, b) => b === '"☆"' && getComputedStyle(c).borderTopStyle === "dashed" };
-    const accentNow = () => { const p = document.createElement("span"); p.style.color = "var(--accent)"; document.body.append(p); const v = getComputedStyle(p).color; p.remove(); return v; };
     const drawn = (kind, c) => !!c && DRAWN[kind](c, getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content);
     const LOOKS = {}, lookOf = (c) => { const s = getComputedStyle(c); return [getComputedStyle(c, "::before").content, getComputedStyle(c, "::after").content, s.color, s.borderStyle, [...c.querySelectorAll("svg *")].map((e) => e.tagName + (e.getAttribute("d") || "")).join()].join("|"); };
     const headCount = () => { const h = $$("#stage .sh").find((el) => /Sentences/.test(el.textContent)), m = h && /Sentences · (\d+)/.exec(h.textContent); return m ? Number(m[1]) : null; };   // the word's header, "Sentences · N"
@@ -947,9 +945,11 @@
       const at = async (f) => { await goWord(f.i, f.wi); return J.wordNow(J.curWordId()); };
       const shown = () => $$("#stage .lines > .ln").map((el) => el.querySelector(".tx").textContent);
       const marked = () => $$("#stage .lines > .ln.fm");
-      // JOURNEY-ICONS (Sonic 12-10): the first meeting is an icon (a pin) at the sentence's end, never a text tag; its
-      // name is its accessible name and its hover's first line
-      const pin = (el) => { const c = el && el.querySelector(".tx .li.meet"); if (c) LOOKS.meet = lookOf(c); return !!c && c.getAttribute("role") === "img" && c.getAttribute("aria-label") === MEET && c.dataset.tip.split("\n")[0] === MEET && !c.textContent && !!c.querySelector("svg") && !el.textContent.includes(MEET) && !el.querySelector(".oc") && drawn("meet", c); };
+      // JOURNEY-ICONS s2 (Sonic 12-11: "Why have the pin at all?"): the first meeting carries no mark of its own — no
+      // icon, no text tag, its name nowhere in the line (its setting already puts it first)
+      const unmarked = (el) => !!el && !el.querySelector(".li.meet, .oc") && ![...el.querySelectorAll(".tx .li")].some((c) => c.getAttribute("aria-label") === MEET || (c.dataset.tip || "").includes(MEET)) && !el.textContent.includes(MEET);
+      // Surasura's pick (☆, the card to be made): on the first line shown of a word with no card, that line alone
+      const pickFirst = () => { const p = $$("#stage .lines .cm.pick"); return p.length === 1 && p[0].closest(".ln").dataset.li === "0"; };
       const counted = (what) => ok(`${what}: the header counts only the lines shown (J-FIX, PROVISIONAL)`, headCount() === shown().length, JSON.stringify([headCount(), shown().length]));
       const keep = (w, hide) => { const o = []; for (let k = 0; k < w[9].length && o.length < nOf(w); k++) if (k !== hide) o.push(w[9][k][0]); return o; };
       const listed = (w) => w[9].slice(0, nOf(w)).map((ln) => ln[0]);
@@ -961,14 +961,16 @@
         const f = found[kind];
         if (!f) continue;
         const w = await at(f);
-        ok(`${kind === "first" ? "the first line" : "a later line"} from the first meeting's episode: marked ${MEET}, the lines as the list has them`,
-          marked().length === 1 && marked()[0].querySelector(".tx").textContent === w[9][f.m][0] && pin(marked()[0]) && $$("#stage .lines .li.meet").length === 1 && JSON.stringify(shown()) === JSON.stringify(listed(w)), JSON.stringify(shown()));
+        ok(`${kind === "first" ? "the first line" : "a later line"} from the first meeting's episode: no mark (no pin), the lines as the list has them`,
+          marked().length === 1 && marked()[0].querySelector(".tx").textContent === w[9][f.m][0] && $$("#stage .lines > .ln").every(unmarked) && JSON.stringify(shown()) === JSON.stringify(listed(w)), JSON.stringify(shown()));
+        ok(`…a word with no card (${kind}): ☆ Surasura's pick on the first line shown, that line alone`, pickFirst(), J_MARK($("#stage .lines")));
         J.selLine(nOf(w) - 1); await settle();          // the last line chosen: one fewer shows once the marked one hides
         const lines0 = $("#stage [data-r=lines]"), rest0 = ["reading", "acts"].map((r) => $(`#stage [data-r=${r}]`)).concat([$("#stage .wrow")]);
         let r = await press(() => sw("false").click());
         ok(`Hidden (${kind}): a chosen line is still one of the lines shown, and drawn chosen`, J.S.line < J.shownLines(f.id, w).ks.length && $$("#stage .lines > .ln.sel").length === 1, J.S.line);
         const call = CALLS.filter(([, rt]) => rt === "settings/set").pop();
-        ok(`Hidden (${kind}): the marked line goes, the next show in the list's order, nothing marked`, !marked().length && !$$("#stage .lines .li.meet").length && JSON.stringify(shown()) === JSON.stringify(keep(w, f.m)), JSON.stringify(shown()));
+        ok(`Hidden (${kind}): the marked line goes, the next show in the list's order, nothing marked`, !marked().length && $$("#stage .lines > .ln").every(unmarked) && JSON.stringify(shown()) === JSON.stringify(keep(w, f.m)), JSON.stringify(shown()));
+        ok(`Hidden (${kind}): ☆ on the first line shown now, that line alone`, pickFirst(), J_MARK($("#stage .lines")));
         ok(`Hidden (${kind}): written through settings/set, J-SET's key, a switch`, call && call[2].key === "journey_first_meeting" && call[2].value === false, call && JSON.stringify(call[2]));
         ok(`Hidden (${kind}): only the word's lines redrawn (the rest of the word pane is the same nodes)`, !lines0.isConnected && rest0.every((el) => el && el.isConnected));
         counted(`Hidden (${kind})`);
@@ -1008,7 +1010,7 @@
         await press(() => sw("false").click());
         ok("Hidden, a word with a card whose first line is its first meeting: that line stays, On your card, unmarked", !marked().length && JSON.stringify(shown()) === JSON.stringify(listed(w)) && /On your card/i.test(J_MARK($("#stage .lines > .ln"))));
         await press(() => sw("true").click());
-        ok("Shown: the card's line carries both icons, ★ then the pin", marked().length === 1 && /On your card/i.test(J_MARK(marked()[0])) && pin(marked()[0]) && JSON.stringify([...marked()[0].querySelectorAll(".tx .li")].map((c) => c.getAttribute("aria-label"))) === JSON.stringify(["On your card", MEET]), J_MARK(marked()[0]));
+        ok("Shown: the card's line, also the first meeting, carries ★ alone (no pin, no ☆ anywhere)", marked().length === 1 && unmarked(marked()[0]) && JSON.stringify([...marked()[0].querySelectorAll(".tx .li")].map((c) => c.getAttribute("aria-label"))) === JSON.stringify(["On your card"]) && !$$("#stage .lines .cm.pick").length, J_MARK(marked()[0]));
       }
       if (found.only) {                                  // PROVISIONAL (J-PAGE 5): a word never left without a sentence
         const w = await at(found.only);
@@ -1250,7 +1252,8 @@
         for (const r of rules) if (r.selectorText && /:hover/.test(r.selectorText) && /\.(ln|pr|ri|rw)\b/.test(r.selectorText)) hovers.push(r);
       }
       ok("no hover draws the accent bar (the chosen item's mark is its own)", hovers.length >= 4 && hovers.every((r) => !/border-left|box-shadow|accent/.test(r.style.cssText)), hovers.map((r) => r.selectorText + " {" + r.style.cssText + "}").join(" | "));
-      // #808: "On your card" is the line the card holds; a card none of whose lines is here: Surasura's pick
+      // #808: "On your card" is the line the card holds. Surasura's pick (☆) is the card that will be made, ★ the one
+      // that is (Sonic 12-11): a word with a card never shows ☆; one without shows it on the first line shown
       const kinds = {};
       for (const i of big.slice(0, 60)) {
         await J.loadEp(i);
@@ -1277,20 +1280,31 @@
       if (kinds.second) {             // Sentences per word stops before the card's line: none shown is the card's
         const was = J.SET.sentences;
         J.setSetting("sentences", 1); await settle();
-        ok("#808: the card's line not shown (Sentences per word 1): the first says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags());
+        ok("#808: the card's line not shown (Sentences per word 1): no ☆ (the word has a card), none says On your card", !/On your card|Surasura's pick/.test(tags()) && !$$("#stage .lines .cm").length, tags());
         J.setSetting("sentences", was); await settle();
         ok("#808: shown again, the card's line says On your card again", /On your card/.test(tagOf(1)) && !/Surasura's pick/.test(tags()), tags());
       }
       if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("#808: the card holds the first line: On your card there, once", /On your card/.test(tagOf(0)) && (tags().match(/On your card/g) || []).length === 1, tags()); }
-      if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("#808: a card none of whose lines is here: the first line says Surasura's pick, none says On your card", /Surasura's pick/.test(tagOf(0)) && !/On your card/.test(tags()), tags()); }
-      if (kinds.none) { await goWord(kinds.none.i, kinds.none.wi); ok("#808: a word with no card: neither", !/On your card|Surasura's pick/.test(tags()), tags()); }
-      if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("the pick is a dashed ☆ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm.pick").length === 1, tags()); }
+      if (kinds.pick) { await goWord(kinds.pick.i, kinds.pick.wi); ok("#808: a card none of whose lines is here: no ☆ (it has its card), none says On your card", !/On your card|Surasura's pick/.test(tags()) && !$$("#stage .lines .cm").length, tags()); }
+      if (kinds.none) {
+        await goWord(kinds.none.i, kinds.none.wi);
+        ok("#808: a word with no card: its first line says Surasura's pick (the card to be made), that line alone, none says On your card", /Surasura's pick/.test(tagOf(0)) && (tags().match(/Surasura's pick/g) || []).length === 1 && !/On your card/.test(tags()), tags());
+        ok("the pick is a dashed ☆ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm.pick").length === 1, tags());
+        // once its card is asked (from any line, one not shown too) or made, the card to be made is that one: no ☆
+        const id = J.curWordId(), w = J.wordNow(id), other = "p00000000";
+        J.setAsks([{ word: w[0], line: other, state: "waits", why: "No card yet: Connect isn't running." }]); J.drawWord(); await settle();
+        ok("a word with no card, its card asked from a line not shown: no ☆", !$$("#stage .lines .cm").length, tags());
+        J.setAsks([{ word: w[0], line: other, state: "made", why: "" }]); J.drawWord(); await settle();
+        ok("…its card made from a line not shown: no ☆, no ★ on these lines", !$$("#stage .lines .cm").length, tags());
+        J.setAsks([]); J.drawWord(); await settle();
+        ok("…the ask gone: ☆ back on its first line", /Surasura's pick/.test(tagOf(0)) && $$("#stage .lines .cm.pick").length === 1, tags());
+      }
       if (kinds.first) { await goWord(kinds.first.i, kinds.first.wi); ok("the card's line is a green ★ at the sentence's end, its words in the hover", iconOnly() && $$("#stage .lines > .ln .cm:not(.pick)").length === 1, tags()); }
       ok("#808: the kinds of word checked: " + Object.keys(kinds).sort().join(" "), ["first", "none", "pick", "second"].every((k) => kinds[k]));
       // JOURNEY-ICONS: every sentence tag is an icon, and each differs at a glance from the others (glyph, colour, border)
       // (the kinds of the groups that ran: asks gives way when Swap / Connect's route isn't built, `notyet=`)
       const ran = new Set(GROUPS.map((g) => g[1])), seen = Object.keys(LOOKS).sort();
-      const want = [...(ran.has("asks") ? ["asked", "making", "nocard"] : []), "card", ...(ran.has("meet") ? ["meet"] : []), "pick"].sort();
+      const want = [...(ran.has("asks") ? ["asked", "making", "nocard"] : []), "card", "pick"].sort();
       ok("every line icon drawn differs from the others: " + seen.join(" "), JSON.stringify(seen) === JSON.stringify(want) && new Set(Object.values(LOOKS)).size === seen.length, JSON.stringify(LOOKS));
       // Focus: the meaning column stays by default (In Focus › Keep), goes with Hide it
       await goWord(E, 0);

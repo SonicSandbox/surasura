@@ -16,6 +16,7 @@ Real Japanese subtitles from tests/Test Resources/, made-up show names, a real s
 source folders sit beside the data folder ("elsewhere"), never inside it.
 """
 import os
+import sqlite3
 import threading
 import time
 
@@ -883,17 +884,14 @@ def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_wh
     opened = []
     monkeypatch.setattr(screens, "open_with_system", opened.append)                # never a real player
     monkeypatch.setattr(screens.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
-    held, lock = [], threading.Lock()
+    busy_until = [0.0]                                  # the busy case's writer's moment: "locked" until then
+    real_read_only = ls._read_only
 
-    def let_go():                                       # the busy case's writer lets go: once, from any thread
-        with lock:
-            while held:
-                hold = held.pop()
-                try:
-                    hold.execute("ROLLBACK")
-                except Exception:
-                    pass                                # (no transaction begun: the close lets go all the same)
-                hold.close()
+    def read_only(path, busy_ms):                       # every probe's first look (`_probe`), on any thread
+        if time.perf_counter() < busy_until[0]:
+            raise sqlite3.OperationalError("database is locked")
+        return real_read_only(path, busy_ms)
+    monkeypatch.setattr(ls, "_read_only", read_only)
     reader = library_reader.LibraryReader(moves_module.store_opener("ja"), "ja", poll=0.02)
     services = shell.Services(library=reader)
     win = shell.open_window(qapp, services)
@@ -913,20 +911,14 @@ def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_wh
         same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))  # noqa: E731
         # the row's own ▶: its next episode (09), whose video the scan found beside the original
         if busy_at_press:
-            import sqlite3
-            hold = sqlite3.connect(ls.library_db_path("ja", data_dir), isolation_level=None, check_same_thread=False)
-            held.append(hold)                                          # let go in `finally` whatever happens
-            hold.execute("PRAGMA busy_timeout=10000")                  # (its turn behind the window's own writes)
-            hold.execute("PRAGMA locking_mode=EXCLUSIVE")               # readers too are held off while it is on
-            hold.execute("BEGIN EXCLUSIVE")
+            # a writer's moment (a commit, a close's checkpoint under load). A lock taken here can't stand for it: the
+            # window's reader keeps the WAL store open, so an exclusive hold fails at once. The probe's look says so.
+            busy_until[0] = time.perf_counter() + 0.3
             assert ls.check_mode("ja", data_dir, busy_wait=0.0) == ("read-only", "busy")
-            letting_go = threading.Timer(0.3, let_go)                  # (the timer is the only one to touch it next)
-            letting_go.start()
         QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=_part(lst, 0, "play")[1].center())
         assert wait_until(lambda: opened or lines, 10)
         if busy_at_press:
-            letting_go.join(5)
-            assert not held                                            # let go by the timer, as a writer would
+            assert time.perf_counter() >= busy_until[0]                # it waited the moment out, never gave up
         assert lines == [] and len(opened) == 1 and same(opened[0], video_09)
         # an episode's ▶ in the opened row: 10's video came after its subtitle — found beside the original by name
         lst.toggle(lst.model().index(0, 0))
@@ -943,7 +935,6 @@ def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_wh
         assert lines[0] == strings.PLAY_FAILED.format(name=ep11.label, why=play.WHY["no-media"].format(word="video"))
         assert win.bar_line.full() == lines[0]
     finally:
-        let_go()                                        # (a red before the timer's turn leaves no store held)
         win.close()
         services.shutdown(2.0)
     QApplication.processEvents()

@@ -211,7 +211,7 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     assert not page.row("word_list").isVisibleTo(page)
     assert _greyed(page, "level") and _lit(page, "min_count") and _lit(page, "connect_every_word")
     assert page.row("auto_max_words").help.text() == S.QUIET["coverage"]
-    assert wait_until(lambda: page.row("setup_level").help.text() == S.SETUP_BY["coverage"].format(n=90), 10)
+    assert wait_until(lambda: page.row("setup_level").help.text() == S.SETUP_BY["coverage"].format(n=80), 10)   # (COVERAGE-SENT: 80 % of sentences)
     picked = len(asked)
     _click_choice(page, "list")
     assert wait_until(lambda: _settings(w)["strategy_by_language"][language] == "list", 10)

@@ -84,7 +84,8 @@ def test_each_files_tokens_are_kept_once_as_ids_into_one_vocabulary(made):
     language, store, paths = made
     columns = [r[1] for r in store.conn.execute("PRAGMA table_info(files)")]
     assert "tokens" not in columns and {"ids", "texts"} <= set(columns), columns
-    assert columns.index("ids") == len(columns) - 1, "the biggest column last: every small one read before it"
+    assert columns.index("ids") == len(columns) - 2, "the big columns last: every small one read before them"
+    assert columns[-1] == "words", "the line words after the tokens: a read of a file's tokens never walks them"
     rows = store.conn.execute("SELECT id, lemma, reading, surface, orth FROM types").fetchall()
     assert len({r[1:] for r in rows}) == len(rows), "each distinct token once"
     met = {tuple(token) for p in paths for _text, tokens in _truth(language, p) for token in tokens}
@@ -252,6 +253,33 @@ def test_the_walks_read_on_ids_joins_the_names_as_file_tokens_joins_them(tmp_pat
         assert store.file_ids(str(tmp_path / "no such file.txt"), intern) is None
     finally:
         store.close()
+
+
+def test_the_walk_reads_a_files_line_words_only_when_it_uses_them(made):
+    # why: LINEWORDS-WASTE — with the sentence table's workers on (E-CORES) the walk drops the line words it read, so
+    # reading them cost the main process a decode a file for nothing (lib20k ~0.6 s of a Generate), and sitting before
+    # `texts` / `ids` their bytes were walked past by every read of a file's tokens (~0.6 s more): `words` is the last
+    # column, read only when asked
+    language, store, paths = made
+    columns = [r[1] for r in store.conn.execute("PRAGMA table_info(files)")]
+    assert columns[-2:] == ["ids", "words"], columns
+    walk = ti.Walk(store, _classes([tuple(t) for p in paths for _s, tokens in store.file_tokens(p) for t in tokens]))
+    lazy = ti.Walk(store, walk.classify, words=False)
+    held = [p for p in paths if store.file_tokens(p) and store.file_words(p)[1] is not None]   # (empty: no walk)
+    assert held, "the store keeps the line words (the tree's sentence table is on)"
+    sql = []
+    store.conn.set_trace_callback(sql.append)
+    try:
+        for p in held:
+            got = lazy.file(p)
+            assert got is not None and got.words is None, p
+            assert store.file_ids(p, walk.intern, words=False)[4] is None, p
+    finally:
+        store.conn.set_trace_callback(None)
+    assert sql and not any("words" in statement for statement in sql), sql
+    for p in held:                          # asked (one process: the walk counts the lines with them), they are there
+        assert walk.file(p).words is not None, p
+        assert store.file_ids(p, walk.intern)[4] is not None, p
 
 
 def test_a_splice_moves_every_later_sentences_start():

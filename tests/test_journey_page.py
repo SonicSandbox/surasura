@@ -28,13 +28,15 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio")
+          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen")     # + PRESTUDY-NEW
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.
 QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open"}
+# + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
+# with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen"}
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 
@@ -432,8 +434,8 @@ def test_a_hand_edited_first_meeting_switch_reaches_the_page_as_shown():
 # (lang, sentences per word, the head's first_meeting, the kinds of word each case must reach). Every sixth fixture
 # word's first line is from another episode (Only i+1's case), so the first meeting is second or not shown at all.
 MEET_CASES = [
-    ("ja", 3, None, {"first", "later", "none", "card"}),
-    ("zh", 3, None, {"first", "later", "none", "card"}),
+    ("ja", 3, None, {"first", "later", "none", "card", "cardx"}),
+    ("zh", 3, None, {"first", "later", "none", "card", "cardx"}),
     ("ja", 1, "false", {"only", "none"}),             # one line a word, and a hand-edited head value
     ("zh", 1, "false", {"only", "none"}),
 ]
@@ -441,10 +443,11 @@ MEET_CASES = [
 
 @needs_edge
 @pytest.mark.parametrize("lang,sentences,head,kinds", MEET_CASES, ids=[f"{c[0]}-{c[1]}" for c in MEET_CASES])
-def test_the_first_meeting_line_is_marked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
-    # Sonic's ruling: the first-meeting sentence is its own marked line, shown by default, hideable. The page marks the
-    # line already shown whose source is the word's own episode and adds, drops or moves no other: the checks work
-    # out each word's expected lines from its own data, and count what each press of the switch redrew
+def test_the_first_meeting_line_shows_unmarked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
+    # Sonic's ruling: the first-meeting sentence is its own line, shown by default, hideable — with no mark of its own
+    # (12-11: "Why have the pin at all?"). The page finds the line already shown whose source is the word's own episode
+    # and adds, drops or moves no other: the checks work out each word's expected lines from its own data, count what
+    # each press of the switch redrew, and see ☆ (the card to be made) on a card-less word's first line shown
     import journey_page_run as runner
     parts = fx.build(lang, 200, sentences=sentences, first_meeting=head)
     path = runner.page_file(str(tmp_path), lang, 200, parts=parts)

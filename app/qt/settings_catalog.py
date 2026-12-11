@@ -50,10 +50,11 @@ Row = namedtuple("Row",
 
 MODULES = ("modules.junban", "modules.koe", "modules.youtube_downloader", "modules.irodori")
 LANGUAGES = ("ja", "zh")
-PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "target_coverage_by_language")
+PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "sentence_target_by_language")
 # WL-4 (WHITELIST Q7): *Choose words by* and Coverage %'s target, each language's own — {language: value}, a language
-# not named reading the top-level key (`settings_manager.picks` / `coverage_target`; an older build reads only that)
-BY_LANGUAGE = {"strategy_by_language": "strategy", "target_coverage_by_language": "target_coverage"}
+# not named reading the top-level key (`settings_manager.picks` / `sentence_target`; an older build reads only `strategy`);
+# Coverage %'s target counts sentences since COVERAGE-SENT (3.0.27): the word target's keys are retired (NOT_SHOWN)
+BY_LANGUAGE = {"strategy_by_language": "strategy", "sentence_target_by_language": "sentence_target"}
 CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside its pick (`change`)
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
 
@@ -439,7 +440,8 @@ ROWS = (
     # WL-4 (WHITELIST § 3.1, Q7): *Choose words by* Level · Coverage % · Word list, each language its own; one sub-row
     # shows for the choice — Coverage %'s target, or the list's own row (drawn by `settings_word_list`)
     _row("strategy", "level", "choice", ("strategy_by_language",), options=settings_manager.STRATEGIES),
-    _row("target_coverage", "level", "number", ("target_coverage_by_language",), sub=True, when=_coverage,
+    # COVERAGE-SENT: the share of sentences with no new word (the row keeps its id: its strings, its reveal)
+    _row("target_coverage", "level", "number", ("sentence_target_by_language",), sub=True, when=_coverage,
          bounds=(1, 100)),
     _row("word_list", "level", "custom", sub=True, when=_list),
     _row("min_count", "level", "number", ("logic.selection.min_count",), adv=True, bounds=(1, None)),
@@ -570,7 +572,10 @@ NOT_SHOWN = {
     "app_theme": "one theme in 3.0 (RS-1): no theme picker",
     "strategy": "every language's *Choose words by* until it has its own (`strategy_by_language`, WL-4 writes only "
                 "that): what an older build reads, so a list never reaches it",
-    "target_coverage": "every language's Coverage % until it has its own (`target_coverage_by_language`, WL-4)",
+    "target_coverage": "retired (COVERAGE-SENT): the old word target, never written; an older build's, read by the move",
+    "target_coverage_by_language": "retired (COVERAGE-SENT): the old word target, a language's own; read by the move",
+    "sentence_target": "every language's Coverage % until it has its own (`sentence_target_by_language`)",
+    "coverage_moved": "state: each language's word target moved over once (COVERAGE-SENT), and its one-time note",
     "onboarding_completed": "state: the first start's",
     "setup_seen": "state: the version whose setup pages were seen (the wizard, WZ-8)",
     "setup_passed": "state: the setup pages saved before setup finished (the wizard)",
@@ -750,9 +755,9 @@ def _one(settings, key, language):
         if found not in settings_manager.STRATEGIES:
             found = value_of(settings, "strategy")
         return found if found in settings_manager.STRATEGIES else "freq"
-    if key == "target_coverage_by_language":
+    if key == "sentence_target_by_language":
         from app import settings_manager
-        return settings_manager.coverage_target(settings, language)
+        return settings_manager.sentence_target(settings, language)
     if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
         from app import settings_manager            # (a local name in this function: below)
         return settings_manager.card_pace(settings)

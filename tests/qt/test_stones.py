@@ -284,11 +284,13 @@ def test_a_stone_variant_is_the_string_plans_one_hash():
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied's add, baked in the same sheet ---------------------------- #
 
 def test_the_sheet_holds_the_add_for_every_single_group_and_ore(qapp):
-    """One add per single (state × variant × size), one per cut group and ore picture, and the sparkle alone."""
+    """One add per single (state × variant × size) and its twin with the lit core (PRESTUDY-NEW), one per cut group
+    and ore picture, and the sparkle alone."""
     sheet = stones.build(1.0, "M")
     pres = [w for w in sheet.entries if w[0] == "pre"]
     singles = [w for w in pres if w[1] in stones.STATES]
-    assert len(singles) == 3 * stones.VARIANTS * 3
+    assert len([w for w in singles if len(w) == 4]) == 3 * stones.VARIANTS * 3
+    assert sorted(w[:4] for w in singles if w[-1] == "core") == sorted(w for w in singles if len(w) == 4)
     assert len([w for w in pres if w[1] == "group"]) == 3 and len([w for w in pres if w[1] == "ore"]) == 4 * 4 * 2
     assert ("pre", "spark") in sheet.entries
 
@@ -302,9 +304,10 @@ def test_the_add_leaves_the_stones_box_where_it_was_and_hangs_its_sparkle_outsid
         for v in range(stones.VARIANTS):
             for size in stones.SIZES:
                 stone = sheet.rect_of(("stone", state, "emerald", v, size), QPointF(100, 100))
-                add = sheet.rect_of(("pre", state, v, size), QPointF(100, 100))
-                assert add.left() >= stone.left() - 1 / dpr and add.bottom() <= stone.bottom() + 1 / dpr
-                assert add.right() > stone.right() and add.top() < stone.top(), (state, v, size)
+                for add in (("pre", state, v, size), ("pre", state, v, size, "core")):     # PRESTUDY-NEW's twin too
+                    add = sheet.rect_of(add, QPointF(100, 100))
+                    assert add.left() >= stone.left() - 1 / dpr and add.bottom() <= stone.bottom() + 1 / dpr
+                    assert add.right() > stone.right() and add.top() < stone.top(), (state, v, size)
 
 
 def test_the_add_is_drawn_on_the_stone_never_instead_of_it(qapp):
@@ -342,4 +345,4 @@ def test_the_geometry_imports_without_qt():
     proc = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr[-2000:]
     total, pre = (int(x) for x in proc.stdout.split())
-    assert pre == 3 * stones.VARIANTS * 3 + 3 + 32 + 1 and total > pre
+    assert pre == 2 * 3 * stones.VARIANTS * 3 + 3 + 32 + 1 and total > pre     # each single's add and its lit twin

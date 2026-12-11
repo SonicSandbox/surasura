@@ -164,6 +164,7 @@ class Services:
         self.replan_heard = []                  # finish-pending: told each line the host says (its worker) — the
         #                                         window's drag controller's: a press waiting for its re-order ends
         #                                         with some
+        self.coverage_heard = []                # COVERAGE-SENT: told (language, words %, sentences %) by `_coverage_moved`
         self.words_heard = []                   # BRIDGE-2: told (language) each time a word list's write lands (any
         #                                         thread: `_words_marked`) — Settings' level numbers read again
         self.language = self.settings.get().get("target_language") or "ja"
@@ -276,6 +277,27 @@ class Services:
             self._known_moved(self.language)    # (its own step, after the numbers': never in their way)
         except Exception as e:
             applog.log("shell", f"the card chip after a Generate: {e!r}")
+        try:                              # COVERAGE-SENT: a Generate that moved a word target over saved its sentence %
+            self._coverage_moved(_run, outcome)
+        except Exception as e:
+            applog.log("shell", f"the moved Coverage % after a Generate: {e!r}")
+
+    def _coverage_moved(self, run, outcome):
+        """(A Generate's thread.) COVERAGE-SENT: the run that moved a learner's word target over saved the sentence %
+        in settings.json itself (`analyzer.save_coverage_move`) — read again here, since every later Generate's args are
+        built from the settings in memory, and `coverage_heard` told once the file says so (the window's one-time note).
+        Only after a finished run of a language on Coverage % whose move is still open in memory: else nothing is read."""
+        from app import settings_manager
+        language = getattr(run, "language", None)
+        held = self.settings.get()
+        if (outcome != "current" or language is None or settings_manager.picks(held, language) != "coverage"
+                or not settings_manager.coverage_move_open(held, language)):
+            return
+        moved = self.settings.reload().get("coverage_moved")
+        found = moved.get(language) if isinstance(moved, dict) else None
+        if isinstance(found, (list, tuple)) and len(found) == 2:
+            for heard in list(self.coverage_heard):
+                heard(language, found[0], found[1])
 
     @staticmethod
     def _wake_connect():
@@ -1711,6 +1733,11 @@ class ShellWindow(QMainWindow):
         self.bridge.jobs_changed.connect(self._jobs_changed)
         self.bridge.jobs_changed.connect(self.phase.set_jobs)
         self.bridge.jobs_changed.connect(self.hints.jobs)    # HC-3: the first card wait, the first background Generate
+        coverage_heard = getattr(services, "coverage_heard", None)      # COVERAGE-SENT: the move's one-time note
+        if coverage_heard is not None:
+            self._coverage_relay = bridge.Relay(self)
+            self._coverage_relay.said.connect(lambda value: self.hints.coverage_moved(*value))
+            coverage_heard.append(lambda *value: self._coverage_relay.call(value))
         self.phase.on_states = self.hints.strip              # ... and the first amber circle
         self.phase.set_jobs(services.registry.snapshot())
         self._library_needs = 0

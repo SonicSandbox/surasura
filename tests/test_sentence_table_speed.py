@@ -275,3 +275,63 @@ def test_the_finish_lets_go_of_the_packed_lines_and_works_in_little_more_memory_
     assert peak < 8 * packed, (peak, packed)
     p.add(keys[0], 0, 99, 5, 1)                 # no view of the packed lines is left behind
     assert len(p) == 40001
+
+
+def _state(p):
+    """Everything a packer holds: its lines, groups, co-word and phrase ids and the keys in their id order."""
+    return (bytes(p._lines), p._grp.tobytes(), p._gat.tobytes(), p._cow.tobytes(), p._phr.tobytes(), list(p._keys))
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_one_call_a_sentence_packs_what_one_call_a_word_packs(language, tmp_path):
+    # why (COVERAGE-SPEED A): a Coverage % walk offers ~3.4x Level's lines; `add_lines` offers a sentence's in one
+    # call, so it must leave the packer byte for byte as one `add` a word does — the lines, their groups, the ids in
+    # the order numbered — over the hard cap or not, with phrases or none, a set seen before or new, and the ids
+    # `Sets` asked for first (`ids_of`) reused, never another sentence's
+    lines = _frozen(language)
+    said = {}
+    for _text, tokens in lines:
+        for k in {(t[0], t[1]) for t in tokens}:
+            said[k] = said.get(k, 0) + 1
+    common = sorted(k for k, n in said.items() if n >= 3)[:3]
+    one, batch = st.Packer(), st.Packer()
+    held = None
+    for number, (text, tokens) in enumerate(lines):
+        words = st.LineWords(tokens, text, language)
+        keys = list(dict.fromkeys((t[0], t[1]) for t in tokens))
+        unknown = held if number % 5 == 1 and held else set(keys) - set(common)   # (every 5th: the last set again)
+        held = unknown
+        phrases, over, h = (number % 3,) * (number % 2), len(text) > 40, plan_rules.text_hash_of(text)
+        if number % 4 == 0:
+            assert batch.ids_of(unknown) == batch.ids_of(unknown)    # (Sets' question first: its ids kept for the lines)
+        for key in keys:
+            one.add(key, number % 7, number, len(text), h, unknown, phrases, *words.of_word(key), over=over)
+        batch.add_lines(keys, number % 7, number, len(text), h, unknown, phrases, words, over=over)
+        assert len(batch) == len(one)
+    # the same lines and groups; only the ids' order may differ (`ids_of` numbers a set before its line's word),
+    # which the table never shows: its co-words are numbered by key
+    a, b = _state(one), _state(batch)
+    assert len(a[0]) == len(b[0]) and a[1:3] == b[1:3] and set(a[5]) == set(b[5]) and a[5] != b[5]
+    row = {k: i for i, k in enumerate(sorted(one._keys))}
+    for p in (one, batch):
+        t = p.finish(sorted(one._keys), row.get, lambda k: ((row[k],),), row.get, lambda k: k, lambda i: None,
+                     [[f"show/{n}.srt", "subtitle", None] for n in range(7)],
+                     {"engine": "e47", "run_signature": "sig", "language": language})
+        t.write(str(tmp_path / f"{id(p)}.bin"))
+    assert _content(str(tmp_path / f"{id(one)}.bin")) == _content(str(tmp_path / f"{id(batch)}.bin"))
+
+
+def test_one_call_a_sentence_without_ids_asked_first_is_the_same_bytes_and_ids():
+    # why: with no `ids_of` (Level, Word list: no `Sets`) the packer must be byte for byte, ids included, as before
+    lines = _frozen("ja")
+    one, batch = st.Packer(), st.Packer()
+    for number, (text, tokens) in enumerate(lines):
+        words = st.LineWords(tokens, text, "ja")
+        keys = list(dict.fromkeys((t[0], t[1]) for t in tokens))
+        unknown = set(keys)
+        for key in keys:
+            one.add(key, 0, number, len(text), number * 7, unknown, (), *words.of_word(key), over=number % 9 == 0)
+        batch.add_lines(keys, 0, number, len(text), number * 7, unknown, (), words, over=number % 9 == 0)
+    assert _state(one) == _state(batch)
+    batch.add_lines([], 0, 0, 1, 1, unknown, (), words)        # (no word: nothing packed, no group)
+    assert _state(one) == _state(batch)

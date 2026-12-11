@@ -54,6 +54,7 @@ PLACED = {
     "subs_with_hato": "neither",             # Michi-NS: hato finds the waiting videos' subtitles, never a run
     "subs_with_hato_zh": "neither",          # Zh-H: the same for the Chinese library's videos, never a run
     "paused": "neither",                     # Mado-PZ: the circles paused at the bar, never a run
+    "best_next_view": "neither",             # WL-5: *Best to mine next*'s switch, the window's look, never a run
     "open_video": "neither", "open_video_program": "neither",   # what ▶ opens a video with (Content): never a run
     "open_book": "neither", "open_book_program": "neither",     # what ▶ opens an EPUB with (Content): never a run
     "finish_cards": "neither",               # When you finish something (Content): its cards' choice, never a run
@@ -85,6 +86,7 @@ PLACED = {
     "logic.count_song_lyrics": "analysis",      # Kotoba-OP: a show's opening and ending songs in the counts, or out
     # SOURCE-PREF: *Sentences from* and *Spoken words count double* — which lines a level-2 Generate's journey shows
     "logic.sentence_sources": "analysis", "logic.sentence_sources_spoken": "analysis:ja",
+    "logic.spoilers": "analysis",               # SPOILER-SAFE: which files a level-2 Generate's journey lines come from
     "logic.weights.high": "analysis", "logic.weights.low": "analysis", "logic.weights.goal": "analysis",
     "logic.tiers.thresholds": "analysis",
     "logic.context.search_range": "neither", "logic.context.min_chars": "analysis", "logic.context.max_extra": "neither",

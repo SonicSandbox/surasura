@@ -189,7 +189,8 @@ def _list(settings, language, ctx):
 QUIET = {"level": ("coverage", "list"),             # the band picks nothing
          "auto_max_words": ("coverage", "list"),    # Automatic's floor
          "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
-         "connect_every_word": ("list",)}           # the list beats it
+         "connect_every_word": ("list",),           # the list beats it
+         "connect_sentence_dial": ("spoilers",)}    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
 
 
 def quiet(row, settings, language, ctx=None):
@@ -197,6 +198,9 @@ def quiet(row, settings, language, ctx=None):
     modes = QUIET.get(row.id)
     if not modes:
         return None
+    if "spoilers" in modes:
+        from app.connect.sentences import spoilers_of, NONE
+        return "spoilers" if spoilers_of(settings) == NONE else None
     mode = chosen(settings, language, ctx)
     return mode if mode in modes else None
 
@@ -522,6 +526,8 @@ ROWS = (
          bounds=(0, None)),
     _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
     _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
+    # SPOILER-SAFE (Sonic 2026-12-08): *Spoilers* — how far past what you've watched a chosen sentence may come from
+    _row("spoilers", "sentences", "choice", ("logic.spoilers",), options=("allowed", "next", "none")),
     _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
     # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
     # count double* (Japanese only) — one row, its two keys
@@ -576,6 +582,7 @@ NOT_SHOWN = {
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",
+    "best_next_view": "state: *Best to mine next*'s switch, remembered (WL-5); the sheet is the library's, not a setting",
     "paused": "state: the circles paused with a click at the bar's bottom left (Mado-PZ), resumed the same way",
     "skipped_version": "state: its way back is App's *Offer <version> again*",
     "youtube_risk_acknowledged": "the downloader's own one-time ask",
@@ -703,7 +710,7 @@ def defaults():
 
 
 def plain(value):
-    """A plain, changeable copy of a settings value (the service's `get()` is frozen: mappings and tuples)."""
+    """A plain, changeable copy of a settings value (the service's `get()` is frozen: `FrozenDict` / `FrozenList`)."""
     if isinstance(value, Mapping):
         return {k: plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

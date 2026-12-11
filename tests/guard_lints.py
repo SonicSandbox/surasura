@@ -214,6 +214,9 @@ NAME_SEAMS = {
     ("app/qt/shell.py", "ShellWindow.arrivals_worker", "arrivals"):
         "a test seam: a test's `services.arrivals` first, in place of the `ArrivalsWorker` process the real window "
         "starts (tests/qt/test_arrivals.py and others hand one)",
+    ("app/qt/shell.py", "ShellWindow._best_provider", "density"):
+        "a test seam: a test's `services.density` (a provider made to measure, tests/qt/test_best_next.py) in place "
+        "of the `density.Density` the real window makes over its numbers",
     ("app/qt/shell.py", "ShellWindow._fetcher_for", "cover_fetcher_factory"):
         "a test seam: tests/qt/test_covers_wiring.py's factory in place of `covers_online.Fetcher`, which would reach "
         "AniList / YouTube; the real window always takes the real Fetcher",

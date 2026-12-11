@@ -253,11 +253,13 @@ def test_the_setting_reaches_the_moment_through_one_door():
 @pytest.mark.parametrize("language, spoken", [("ja", spoken_words.is_spoken), ("zh", None)])
 def test_the_door_reads_the_windows_frozen_settings(language, spoken):
     # why: inside the window the settings service hands out frozen settings (`services.settings.freeze`: read-only
-    # mappings, the nested ones too) — a door that took only a dict read *Sentences from* there as no preference at all
+    # dicts, the nested ones too; mapping proxies before FROZEN-READS) — a door that took only a dict read *Sentences
+    # from* there as no preference at all
     from app.connect import sentences
     from app.services.settings import freeze
     held = freeze({"logic": {"sentence_sources": {"movie": "more", "anime": "less"}, "sentence_sources_spoken": True}})
-    assert not isinstance(held["logic"], dict) and not isinstance(held["logic"]["sentence_sources"], dict)
+    with pytest.raises(TypeError):                  # frozen all the way down: a reader can't change what others read
+        held["logic"]["sentence_sources"]["movie"] = "less"
     assert sentences.source_levels(held, language) == ({"anime": "less", "movie": "more"}, spoken)
     assert SS.lines_of(held["logic"]["sentence_sources"]) == {"anime": "less", "movie": "more"}
     assert sentences.source_levels(freeze({"logic": {"sentence_sources": {}}}), language) == (None, None)

@@ -205,6 +205,9 @@ DEFAULT_SETTINGS = {
     # the learner resumes it — kept across a restart, never resumed by itself. Read through `paused(settings)`. This
     # PC's state, not a choice: never exported (`settings_io`). Never in a signature.
     "paused": [],
+    # WL-5: *Best to mine next*'s switch, remembered — "whole" (*Whole show*, the default) or "next" (*Next 2 hours*). The
+    # window's look, read only by `app/qt/best_next.py`. Never in a signature.
+    "best_next_view": "whole",
     # Keep practice rounds (A6, H9; Settings → Connections; app/practice_rounds.py): the practice server keeps each round
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
@@ -362,6 +365,11 @@ DEFAULT_SETTINGS = {
         # Spoken words count double (the same place), Japanese only, off: a spoken word's lean (`spoken_words`) counts
         # twice. Signed only while it is on (the page greys it while every line is Normal: it changes nothing then).
         "sentence_sources_spoken": False,
+        # Spoilers (Settings -> Sentences; SPOILER-SAFE), both languages: how far past what the learner has watched a
+        # chosen sentence may come from — "allowed" (every file: today), "next" (what you've watched and the next
+        # episode of each show you've started), "none" (only what you've watched). Read by every chooser through
+        # `connect.sentences.spoilers_of`; in the run signature only while it isn't "allowed".
+        "spoilers": "allowed",
         "weights": {
             "_comment": "Multipliers for word scores based on folder. Higher = more important.",
             "high": 10,

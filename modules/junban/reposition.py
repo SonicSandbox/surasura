@@ -311,7 +311,8 @@ def journey_sort(order, numbers, rank=None):
 def impact(numbers, rank=None):
     """Kyou-A: a word's place on the whole list as one sortable key — the priority list's own order (Score, then
     occurrences, both highest first; a listed word first on a tie, then its row): the SCOPE's decision 3, "the word's
-    place on your whole list", whichever order Junban follows (`journey_sort("priority", …)`'s key)."""
+    place on your whole list", whichever order Junban follows (`journey_sort("priority", …)`'s key). Carried on the
+    weave's rows only: since JUNBAN-ORDER (3.0.27) each title's turn follows the planned order (`sort`), not this."""
     return journey_sort("priority", numbers, rank)
 
 
@@ -2130,7 +2131,7 @@ def _plan_scope(settings, decks, url, job=None, unattended=False, front=None, ou
         if key and tiers:
             card["sort"] = journey_sort(order, index.journey_of.get(key), rank_of[key])
         if key:
-            card["impact"] = impact(index.journey_of.get(key), rank_of[key])      # Kyou-A: the weave's "most useful"
+            card["impact"] = impact(index.journey_of.get(key), rank_of[key])  # Kyou-A (the weave: `sort`, JUNBAN-ORDER)
         if key and index.journey_of.get(key):
             card["file"] = index.journey_of[key][0]     # #50: the show it's for (`show_tags`)
         if not key and library and card["card_id"] in made_ids:

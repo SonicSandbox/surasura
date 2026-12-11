@@ -169,11 +169,13 @@ from operator import itemgetter
 # v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
 #    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
 #    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
-# v40 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
+# v40 Japanese: 〜たげ after a verb is the suffix たげ, and a sound adverb of one mora said twice standing alone is a
+#    sound (KOTOBA-B, ENGINE_REVISION 64): a v39 row counts たげる and ぐぐ there — users rebuild once.
+# v42 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
 #    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
-#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; a v39 row holds them in the old place — users rebuild
+#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; an older row holds them in the old place — users rebuild
 #    once.
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 42
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -476,7 +478,7 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     ids BLOB,                  -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
     words BLOB                 -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
                                -- once while the sentence table is on (E-INDEX); NULL: the walk counts them. Last
-                               -- (v40): a read of a file's tokens never walks past its overflow pages
+                               -- (v42): a read of a file's tokens never walks past its overflow pages
 );
 -- What reconcile looks at for every file (G2): read from this index alone, never through a row's blobs.
 CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside);
@@ -1305,6 +1307,26 @@ class Store:
             "ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size WHERE f.counted = 1").fetchone()
         return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
                 "missing": int(row[3] or 0)}
+
+    def lengths_by_path(self, paths):
+        """WL-5: each of `paths`' length (HOURS-REAL's facts, per file: `word_selection.file_hours` turns one into hours)
+        -> {path as given: (seconds, spoken, chars)} — `seconds` None for a file with no times, `spoken` 1 a spoken
+        file, 0 a read one; a path the store doesn't hold, or holds with no length for its stamp (a store from before,
+        until its back-fill) or one it couldn't read, is left out (the caller counts it as a file with no times). One
+        statement for every path: the files joined to their rows by the primary key."""
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), p)
+        if not asked:
+            return {}
+        out = {}
+        for path, seconds, spoken, chars in self.conn.execute(
+                "SELECT f.path, l.seconds, l.spoken, l.chars FROM files f "
+                "JOIN lengths l ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size "
+                "WHERE f.path IN (SELECT value FROM json_each(?)) AND l.spoken != ?",
+                (json.dumps(list(asked)), _UNREAD)):
+            out[asked[path]] = (seconds, spoken, chars or 0)
+        return out
 
     def lengths_missing(self):
         """Does any row (counted, kept or set aside) lack a length for its stamp — the indexer's back-fill has work."""

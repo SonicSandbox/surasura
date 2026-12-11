@@ -1167,6 +1167,13 @@ PRESTUDIED_SQL = (
     "CREATE INDEX IF NOT EXISTS items_prestudied_at ON items (prestudied_at) WHERE prestudied_at IS NOT NULL",
 )
 PRESTUDIED_COLUMNS = ("prestudied_at", "prestudied_by")
+# SPOILER-SAFE (Q4, Sonic 2026-12-08): ⋯ *Seen it before* on a title — you've seen it before (a rewatch): under
+# Settings' *Spoilers* its sentences count as safe (`connect.sentences._safe`); nothing else changes — it is still mined,
+# its stones, the list and the order stay as they are. One added column on `works`, the pre-studied columns' way (no
+# schema version, no row rewritten; made with them, `_make_prestudied`): `seen_before`, when it was marked (NULL: it
+# isn't). Carried by the copy (works go out whole) and the feed (`feed_work_cols`: NULL on a store still without it);
+# Undo by the works' value check (`_undo_works`). Dropped as easily: the column.
+SEEN_SQL = ("ALTER TABLE works ADD COLUMN seen_before TEXT",)
 PRESTUDIED_BY = ("end", "press", "off")
 # F13b (3.0.1): which items' origins changed, logged by SQLite itself — whoever writes, an older Surasura too — so a
 # look reads only what changed since the origins it kept (`origins_kept`; reading every origin cost a look ~0.25–0.45 s
@@ -1270,7 +1277,8 @@ FEED_ITEM_FIELDS = ("id", "tier", "ord", "rel_path", "title", "parent_folder", "
 #   without the column (`feed_item_cols`). `prestudied_by` isn't the window's: a press feeds only a changed date
 FEED_WORK_FIELDS = ("id", "title", "title_by_user", "titles", "folder_key", "anilist_id", "tmdb_id", "youtube_channel",
                     "media_type", "media_type_by", "cover_source", "cover_ref", "cover_path", "cover_fetched_at",
-                    "cover_locked", "feed_in")
+                    "cover_locked", "feed_in", "seen_before")
+#   seen_before (SPOILER-SAFE): ⋯ *Seen it before*'s date, read as NULL on a store still without it (`feed_work_cols`)
 FEED_PIECE_FIELDS = ("id", "title", "kind")    # LM11: a full read every piece; a delta the pieces of its changed rows
 
 # --- LM11 (Sonic's G1–G4, 2026-10-21): ONE piece rule — `Store.join(..., how=)` ------------------------------------- #
@@ -2532,6 +2540,19 @@ class Store:
             self._prestudied = set(PRESTUDIED_COLUMNS) <= names
         return self._prestudied
 
+    def _seen_column(self):
+        """SPOILER-SAFE: whether this store has `works.seen_before` yet (a busy first open leaves it to a later one)."""
+        if not getattr(self, "_seen", False):                  # a reader made with `Store.__new__` has none
+            self._seen = any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)"))
+        return self._seen
+
+    def feed_work_cols(self):
+        """SPOILER-SAFE: FEED_WORK_FIELDS as a SELECT's columns — `seen_before` read as NULL on a store still without
+        it, so every reader of the feed's works reads either store."""
+        if self._seen_column():
+            return ", ".join(FEED_WORK_FIELDS)
+        return ", ".join("NULL" if f == "seen_before" else f for f in FEED_WORK_FIELDS)
+
     def feed_item_cols(self):
         """J-STONES: FEED_ITEM_FIELDS as a SELECT's columns — `prestudied_at` read as NULL on a store still without it
         (a busy first open leaves the column to a later one), so every reader of the feed's rows reads either store."""
@@ -2547,7 +2568,12 @@ class Store:
             if sql.startswith("ALTER") and sql.split()[5] in names:
                 continue
             self.conn.execute(sql)
+        works = {r[1] for r in self.conn.execute("PRAGMA table_info(works)")}
+        if works and "seen_before" not in works:    # (a 2.x store has no `works` yet: its schema-2 step makes it)
+            for sql in SEEN_SQL:                # SPOILER-SAFE: *Seen it before*'s column, the same way
+                self.conn.execute(sql)
         self._prestudied = False                # (read again when next asked: a write rolled back takes them back)
+        self._seen = False
 
     def _added_prestudied(self):
         """J-STORE: the pre-studied columns and their index, made at the first open by a writer of a store made before
@@ -2555,7 +2581,9 @@ class Store:
         at every other open. A store not made yet, a newer one, a damaged or busy one (or this process inside a write
         already) is left as it is: a later open makes them. Never a version or data change."""
         try:
-            if self._prestudied_column() or self._wlock.depth:
+            if (self._prestudied_column() and (self._seen_column() or not self.conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'works'").fetchone())) or \
+                    self._wlock.depth:
                 return
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone():
                 return
@@ -2565,6 +2593,7 @@ class Store:
                 self._make_prestudied()
         except (StoreError, sqlite3.Error):
             self._prestudied = False
+            self._seen = False
 
     def close(self):
         """Close the handle, never checkpointing outside the write lock (`_close`, §6.12). Inside `held()`, nothing
@@ -3067,9 +3096,9 @@ class Store:
         changed rows sit in (a piece's kind or name written feeds its rows: `_set_piece`). A piece no row names is gone.
         A group's `title` None: the window derives "<first item's work's title> + N more"; a run's title is never shown
         (its work's is)."""
-        work_cols = ", ".join(FEED_WORK_FIELDS)
         piece_cols = ", ".join(FEED_PIECE_FIELDS)
         with self._reading():
+            work_cols = self.feed_work_cols()
             item_cols = self.feed_item_cols()
             meta = self._meta()
             version, now_epoch = meta["state_version"], meta["epoch"]
@@ -5266,7 +5295,7 @@ class Store:
         self.conn.executemany("UPDATE works SET anilist_id = NULL, tmdb_id = NULL, youtube_channel = NULL WHERE id = ?",
                               [(o["id"],) for o in others])           # the unique ids free before the kept takes them
         self._set_work_fields(cmd, change, keep_id, fields)
-        self._carry_group(keep_id, [o["id"] for o in others], users_first)   # LM2: the show's group goes with it
+        self._carry_group(keep_id, [o["id"] for o in others], users_first, change)   # LM2: the show's group goes with it
         self.conn.executemany("DELETE FROM works WHERE id = ?", [(o["id"],) for o in others])
         cmd.gone += [("work", o["id"]) for o in others]
         cmd.fed_works.add(keep_id)
@@ -5368,8 +5397,27 @@ class Store:
             if not self.conn.execute("SELECT 1 FROM items WHERE work_id = ?", (work_id,)).fetchone():
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
+        self._undo_groups(works)
         cmd.touch()
         return out, skipped
+
+    def _undo_groups(self, works):
+        """STORE-SWEEP (item 1): the kept title's subtitle group record a merge wrote (`_carry_group`,
+        `works["groups"]`), back by the value check (§6.11), entry by entry: only where it still holds what the merge
+        wrote — a record Connect or the learner wrote since, on that title or any other, stays."""
+        noted = works.get("groups") or ()
+        if not noted:
+            return
+        groups, changed = _groups_read(self), False
+        for work_id, before, after in reversed(noted):
+            if groups.get(work_id) == after:
+                if before is None:
+                    groups.pop(work_id, None)
+                else:
+                    groups[work_id] = before
+                changed = True
+        if changed:
+            self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
     def keep_apart(self, work_ids):
         """*Keep apart* (05 §5.3): the user's answer that titles sharing a name are different titles — *Same title?*
@@ -7210,6 +7258,29 @@ class Store:
                     for w in dict.fromkeys(work_ids)]
             return change if any(done) else None
 
+    def set_seen_before(self, work_ids, on):
+        """SPOILER-SAFE (Q4): ⋯ *Seen it before* on the titles (`on`), or off — its date, or NULL (`SEEN_SQL`). A
+        title's field (`_set_work_fields`): its Undo the works' value check; a title marked already keeps its date. ->
+        the change, None when nothing changed (or the store has no column yet)."""
+        if not self._seen_column():
+            return None
+        with self._command("set_seen_before") as cmd:
+            change = self._change(cmd, "set_seen_before")
+            stamp = _now()
+            done = []
+            for w in dict.fromkeys(work_ids):
+                row = self.conn.execute("SELECT seen_before FROM works WHERE id = ?", (w,)).fetchone()
+                if row is None or bool(row[0]) == bool(on):
+                    continue
+                done.append(self._set_work_fields(cmd, change, w, {"seen_before": stamp if on else None}))
+            return change if any(done) else None
+
+    def seen_before_works(self):
+        """SPOILER-SAFE: the ids of the titles marked *Seen it before* (a set; empty on a store without the column)."""
+        if not self._seen_column():
+            return set()
+        return {r[0] for r in self.conn.execute("SELECT id FROM works WHERE seen_before IS NOT NULL")}
+
     def media_type(self, work_id):
         """(type, by) a title shows (05 §5.4): its stored type ('user' or 'hato'), else the guess with by None — or
         (None, None), which the window shows as *Video* (G2.2-5)."""
@@ -8728,6 +8799,10 @@ def _upgrade_1_to_2(store):
     for sql in ADDED_TABLES_SQL + SCHEMA_2_SQL:
         if sql not in later:
             conn.execute(sql)
+    if "seen_before" not in {r[1] for r in conn.execute("PRAGMA table_info(works)")}:
+        for sql in SEEN_SQL:                                   # SPOILER-SAFE: *Seen it before*'s column with its table
+            conn.execute(sql)
+        store._seen = False
     meta = store._meta()
     if "migrated_at" not in meta:
         for sql in later:
@@ -9104,8 +9179,8 @@ def _write_image(store, image, meta):
     if not store._dates_column():               # Kura-WD: a rebuild in place of a store a busy open left without it
         for sql in ADDED_DATES_SQL:
             conn.execute(sql)
-    if not store._prestudied_column():          # J-STORE: the same, for the pre-studied columns
-        store._make_prestudied()
+    if not store._prestudied_column() or not store._seen_column():  # J-STORE: the same, for the pre-studied columns
+        store._make_prestudied()                                    # (and SPOILER-SAFE's *Seen it before*)
     tables = image["tables"]
     roots = tables.get("roots")
     if roots and roots["rows"]:
@@ -13365,26 +13440,31 @@ def _store_note_groups(self, found, change):
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
 
-def _carry_group(self, keep_id, other_ids, users_first=False):
+def _carry_group(self, keep_id, other_ids, users_first=False, change=None):
     """(Inside `merge_works`.) A merged title's group record goes to the title kept when that one has none, or only a
     look's: a show Connect or the learner switched keeps its group as *Same title as…* joins it. `users_first` (a
     merge nobody asked for, `_merge_into`'s): the learner's own switch on a merged title wins over the kept title's
-    that isn't the learner's (G4)."""
+    that isn't the learner's (G4). `change`: the merge's — the kept title's record before and after go in
+    `works["groups"]`, so its Undo gives the kept title its own group back (STORE-SWEEP, `Store._undo_groups`); the
+    merged title's own record is never taken out, so it has it again when the Undo brings it back."""
     groups = _groups_read(self)
     kept = groups.get(str(keep_id)) or {}
     chosen = [groups[str(o)] for o in other_ids if _group_value((groups.get(str(o)) or {}).get("group"))]
     mine = users_first and kept.get("by") != "user"
     users = next((r for r in chosen if r.get("by") == "user"), None) if mine else None
     if users is not None:
-        groups[str(keep_id)] = dict(users)
-        self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        record = users
+    elif _group_value(kept.get("group")) is not None and kept.get("by") != "look":
         return
-    if _group_value(kept.get("group")) is not None and kept.get("by") != "look":
-        return
-    record = next((r for r in chosen if r.get("by") != "look"), None) or         (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
+    else:
+        record = next((r for r in chosen if r.get("by") != "look"), None) or \
+            (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
     if record is not None:
+        before = groups.get(str(keep_id))
         groups[str(keep_id)] = dict(record)
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        if change is not None and change.works is not None:
+            change.works.setdefault("groups", []).append((str(keep_id), before, json.loads(_dumps(record))))
 
 
 def _store_group_of(self, work_id):

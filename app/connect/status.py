@@ -157,7 +157,7 @@ def _store_path(lang):
 def _empty(lang):
     return {"line": "Up to date", "state": "idle", "jobs": [], "needs": [], "unseen": 0, "undo": [],
             "shelf": {"on_shelf": 0, "runs": [], "swap_ins": 0}, "made_today": 0, "updating": False, "failed": [],
-            "nothing": [], "tidied": None, "tidy_unsaved": None,
+            "nothing": [], "waits": [], "tidied": None, "tidy_unsaved": None,
             "deleted": {"asked": [], "known": 0, "ignored": 0, "old": []},
             "swaps": {"made": [], "waits": []}}
 
@@ -224,7 +224,8 @@ def _language(conn, lang, is_running, words):
                            f"ORDER BY j.updated_at DESC, j.id DESC LIMIT ?", (lang,) + FINISHED_WITH_CARDS + (UNDO_SHOWN,))
     needs = _needs(conn, lang)
     failed = _failed(conn, lang)
-    nothing = _nothing(conn, lang)
+    waiting = book.waiting_of(conn, lang)       # SPOILER-SAFE: read once, for `_nothing` and `_waits`
+    nothing = _nothing(conn, lang, waiting)
     topped = _topped(conn, lang)
     items = _items(lang, {j["item_id"] for j in open_jobs} | {u["item_id"] for u in undoable}
                    | {n["item_id"] for n in needs if n["item_id"] is not None})
@@ -268,6 +269,7 @@ def _language(conn, lang, is_running, words):
     rec["skipped"] = _skipped(conn, lang)       # T2 (alpha 2's try): refusals you dismissed — no waiting episode
     rec["failed"] = failed                      # Mattias #5: parts Anki Miner stopped on — the rows' *Try again*
     rec["nothing"] = nothing                    # Kura-NT: parts mined with nothing new to make — *Nothing new to mine*
+    rec["waits"] = _waits(conn, lang, waiting)  # SPOILER-SAFE (D1): words that wait for what you've watched
     rec["topped"] = topped                      # SWAP-WHEN: a *Mine the new words* press that made nothing — the same
     rec["undo"] = [{"job": u["id"], "item": u["item_id"], "title": items.get(u["item_id"], {}).get("title"),
                     "kind": u["kind"] or "mine", "made": u["made"], "at": u["updated_at"],
@@ -307,7 +309,7 @@ def _failed(conn, lang):
              "reason": r["reason"]} for r in rows]
 
 
-def _nothing(conn, lang):
+def _nothing(conn, lang, waiting=None):
     """Kura-NT (based on Mattias's #454, his 3.0.10 report): the items whose newest job — a first mining or an ask's,
     never a level raise's (it mines only an item's newly listed words) — ended `done` with no word to make a card from
     (`runner.NO_WORDS`: every word it holds has a card in Anki already, one an earlier episode of the same run made
@@ -315,16 +317,26 @@ def _nothing(conn, lang):
     deleted: *No cards in Anki* stays true): [item id], the newest first. Its row read *No cards in Anki* — "cards you
     deleted" — when none was ever made. One pass over the language's jobs (grouped, never a look per job: such parts
     are common in a library of familiar shows, and a per-job look was 14 s over 5,000 of them; the record is read at
-    every stamp that moved)."""
+    every stamp that moved). SPOILER-SAFE: never an item whose words wait for a sentence from what you've watched
+    (`waiting`: `ledger.waiting_of`'s answer, read here when None) — Anki had nothing: they wait for you (`_waits`)."""
     from app.connect import runner
     marks = ",".join("?" * len(book.OPEN))
+    waiting = book.waiting_of(conn, lang) if waiting is None else waiting
     return [r["item_id"] for r in _rows(
         conn, "SELECT j.item_id FROM jobs j JOIN (SELECT MAX(id) AS id FROM jobs WHERE language = ? AND kind != ? "
               "GROUP BY item_id) n ON j.id = n.id WHERE j.state = 'done' AND j.reason = ? AND j.item_id NOT IN "
               f"(SELECT item_id FROM jobs WHERE language = ? AND state IN ({marks})) AND j.item_id NOT IN "
               "(SELECT k.item_id FROM jobs k JOIN outcomes o ON o.job_id = k.id AND o.outcome = 'made' WHERE "
               "k.language = ?) ORDER BY j.id DESC",
-        (lang, book.LEVEL, runner.NO_WORDS, lang) + book.OPEN + (lang,))]
+        (lang, book.LEVEL, runner.NO_WORDS, lang) + book.OPEN + (lang,)) if r["item_id"] not in waiting]
+
+
+def _waits(conn, lang, waiting=None):
+    """SPOILER-SAFE (D1): [[item id, n], …] — each item with `n` words waiting for a sentence from
+    what you've watched (`ledger.waiting_of`; `waiting` its answer, read here when None), by item id: the episode's one
+    line (the feed's `WAITS`)."""
+    waiting = book.waiting_of(conn, lang) if waiting is None else waiting
+    return [[item_id, len(keys)] for item_id, keys in sorted(waiting.items())]
 
 
 def _topped(conn, lang):

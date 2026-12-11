@@ -44,11 +44,13 @@ Feed = namedtuple("Feed", Feed._fields + ("miner",), defaults=(None,))
 # `source` (Kantan-SD 6): the other episode a mining item's sentence is being cut from just now (Best), else None
 Item = namedtuple("Item", "kind words tip job made total progress doing stoppable stopping moved title writing_cards "
                           "since source", defaults=(None, None, None, None, None, None, None, None, None))
+# `waits` (SPOILER-SAFE, D1): how many of its words wait for a sentence from what you've watched (a `WAITS` item's)
+Item = namedtuple("Item", Item._fields + ("waits",), defaults=tuple(Item._field_defaults.values()) + (None,))
 # --- RR-FIX (B; Sonic's yes, 2026-12-10, a 3.0.26 Send report's *Mining · 4%* for 8.5 minutes): a MINING job's words
 # while tsubasa listens to its audio (`listening_words`), shown in place of its percent, else None: `listening` the
 # whole line (the hover, the bottom line: the Swap and its word, the minutes so far), `listening_pill` the pill's short
 # one (an open row's pill ends at the ▶ before it: the whole line is ~316 px at 100 %, its room ~184)
-Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"), defaults=(None,) * 11)
+Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"), defaults=tuple(Item._field_defaults.values()) + (None, None))
 # The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`). The
 # pill in marks (Sonic, 12-10: "the swap icon listening 3 min"): ⇄ the app's swap mark (`loop_swap_flag`), 👂 listening
 # to the episode's audio — never 🎧, an audiobook's (`rows.HEADPHONES`)
@@ -80,8 +82,12 @@ FAILED = "failed"
 # (`view_rows._connected`), never "cards you deleted". The strip and *Needs you* pass it by (no slot, no entry)
 NOTHING = "nothing"
 TOPPED = "top-up-press"     # a NOTHING item's `source`: a *Mine the new words* press made nothing (`level.TOP_UP_PRESS`)
+# SPOILER-SAFE (D1, PROVISIONAL words): an item no open job holds whose newest pick left words waiting for a sentence
+# from what you've watched (`status`'s `waits`) — its row says how many (`view_rows`); the strip and *Needs you* pass it
+# by: Connect makes them by itself once their episode's lines are let in (`level.unwait`)
+WAITS = "waits"
 KINDS = (MINING, WAITING, ANKI, ANKI_WAIT, NO_VIDEO, NOT_TIMED, HELD, SKIPPED, BATTERY, ASKED, LINING_UP, FAILED,
-         NOTHING)
+         NOTHING, WAITS)
 # A7N-3 (Sonic 2026-10-30): Connect's needs that are faults, nothing to decide — its own Generate failed. Red, never
 # amber: ス says it as a Generate you start does (the window, `shell._connect_fault`); its card stays on *Needs you*,
 # and an episode it holds is a plain wait (never HELD)
@@ -102,6 +108,7 @@ WORDS = {
     LINING_UP: "Lining up its audiobook",
     FAILED: "Anki Miner stopped before its cards were made",
     NOTHING: "Nothing new to mine",
+    WAITS: "Its words wait for a sentence from what you've watched",
 }
 # *Mine anyway* on a pairing hato placed by its name only (`verdict: untimed`, 09-hato-layer v2 §1.2; hato's
 # wrong-episode finding): the warning W3.2's *Needs you* entry carries (row 4.1.9)
@@ -199,6 +206,10 @@ def build(record, language, now=None):
             continue
         items[item_id] = Item(kind=NOTHING, words=WORDS[NOTHING], tip=WORDS[NOTHING], job=None, made=0, total=0,
                               source=TOPPED)
+    for item_id, n in rec.get("waits") or ():    # SPOILER-SAFE (D1): after the rest — an open job speaks first
+        if item_id is None or item_id in items:
+            continue
+        items[item_id] = Item(kind=WAITS, words=WORDS[WAITS], tip=WORDS[WAITS], job=None, made=0, total=0, waits=n)
     return Feed(on=True, mining=frozenset(mining), items=items, line=rec.get("line"), state=rec.get("state"),
                 unseen=rec.get("unseen") or 0, updating=bool(rec.get("updating")),
                 miner=miner_of((record or {}).get("stamp")))

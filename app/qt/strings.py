@@ -127,6 +127,10 @@ ITEM_MENU = {
     # Kura-HJ (Sonic 2026-11-19): a row that looks like a show already there ({title}: that show) — one press, Undo
     "join-show": ("Join {title}", "Make this part of {title}: it and its new episodes go into that show\n"
                                   "• Undo takes it back"),
+    # SPOILER-SAFE (Q4; PROVISIONAL words): a title you saw elsewhere — its sentences count as watched under *Spoilers*
+    # (only while it filters); nothing else changes
+    "seen": ("Seen it before", "You've seen it before: its sentences count as watched\n"
+                               "• Still mined; its marks stay as they are"),
 }
 # a submenu longer than a page (`item_menu.MENU_PAGE`) goes on in a submenu of its own, page by page
 MENU_MORE = ("More…", "The rest of this list")
@@ -178,6 +182,8 @@ ITEM_RANGE_ONE = "Ep {a}"
 ITEM_RANGE_FILES = "{n} files"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
+ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
+ITEM_SEEN_OFF = "{title}: not seen before"
 ITEM_REMOVE_ASK = "Remove {title}?"
 ITEM_REMOVE_BODY = "Its {n} files go to the trash for 30 days. Undo puts them back where they were."
 ITEM_REMOVE_BODY_ONE = "Its file goes to the trash for 30 days. Undo puts it back where it was."
@@ -1675,6 +1681,10 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # SWAP-GREEN b (PROVISIONAL): the cards already green when a flag alone came to mean Swap
     "swap_green": ("Swap them", "Each gets a better sentence, as a flag does now: Surasura reads them at once"),
     "leave_green": ("Leave them", "They keep their flag and stop asking. Flags you put on from now on still swap"),
+    # SPOILER-SAFE D2 (PROVISIONAL): *Spoilers* switched on — the cards made before it, asked once
+    "swap_spoilers": ("Swap them", "Each gets a sentence from what you've watched: the same card, its sentence side "
+                                   "changes (Undo on each)"),
+    "leave_spoilers": ("Leave them", "They keep their sentences and stop asking. New cards already follow Spoilers"),
     # Michi-C (A7B-2 / A7B-3): the shows behind the backlog
     "add_shows": ("Add them", "Put these shows from New arrivals into your list, at Soon: their cards go in the order "
                               "you'll meet the words. Undo puts them back"),
@@ -1868,6 +1878,9 @@ NEEDS_GREEN_SWAPPED = "{n} cards asked for a better sentence · Surasura reads t
 NEEDS_GREEN_SWAPPED_ONE = "A card asked for a better sentence · Surasura reads it now"
 NEEDS_GREEN_SWAPPED_NONE = "Nothing left to swap"
 NEEDS_GREEN_LEFT = "Left as they are · flags you put on from now on still swap"
+NEEDS_SPOILERS_SWAPPED = "{n} cards asked for a sentence from what you've watched · Surasura swaps them now"  # D2
+NEEDS_SPOILERS_SWAPPED_ONE = "A card asked for a sentence from what you've watched · Surasura swaps it now"
+NEEDS_SPOILERS_LEFT = "Left as they are · new cards already follow Spoilers"
 NEEDS_SHOWS_ADDED = "Added {n} shows from your Anki backlog"
 NEEDS_SHOWS_ADDED_ONE = "Added a show from your Anki backlog"
 NEEDS_SHOWS_LEFT = "Left in New arrivals · a show that comes in later asks again"
@@ -2648,6 +2661,9 @@ ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
 ROWS_STONE_PRE_SHOWN = 6
 # --- end J-STONES
+# --- SPOILER-SAFE (B2, mock B2; PROVISIONAL words): a stone's tip while *Spoilers* counts its sentences as watched
+ROWS_STONE_COUNTED = "Before {label}: its sentences can be used"     # unwatched, before its show's newest watched one
+ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title marked ⋯ *Seen it before*
 
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)

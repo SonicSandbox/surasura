@@ -286,6 +286,17 @@ Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("prestudied
 Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("ks", "string"),
                  defaults=tuple(Row._field_defaults.values())[:-1] + (None, None))
 Episode = namedtuple("Episode", Episode._fields + ("ks",), defaults=tuple(Episode._field_defaults.values()) + (None,))
+# --- SPOILER-SAFE (Q4): `seen`, the row's title marked ⋯ *Seen it before* (its sentences count as watched under
+# *Spoilers*): the menu's tick; False on a group's row (the entry is a title's) and in a cache from before (its `string`,
+# None, lands here: read as False)
+Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("seen", "string"),
+                 defaults=tuple(Row._field_defaults.values())[:-1] + (False, None))
+# --- SPOILER-SAFE (B2, mock B2): `counted`, whether *Spoilers* counts the episode as watched without its mark
+# (`connect.sentences._safe`'s read rules, as the row holds them: `_counted`) — the label of its show's newest watched
+# episode in the row when it lies before it unwatched (B2), "" for every episode of a title marked *Seen it before*
+# (Q4), else None. Its stone wears the dashed ✓ while the setting filters (`rows.RowDelegate.spoilers`); None in a
+# cache from before
+Episode = namedtuple("Episode", Episode._fields + ("counted",), defaults=tuple(Episode._field_defaults.values()) + (None,))
 # --- RR-FIX (C; Sonic's yes, 2026-12-10, a 3.0.26 Send report: a word under a ✓ that never got a card, unsaid): `left`,
 # ((word, why), …) of its newest pick that got no card and never will by itself (`card_chip`'s ("left", key) answer),
 # else None — its ✓'s hover names them (`status_of`); a cache from before lands its `string` (None) here
@@ -323,6 +334,11 @@ STRINGS = {
     # had one in Anki or is one you know (`feed.NOTHING`; the tip's truer words, Kura-PR2 2026-11-15, PROVISIONAL)
     "nothing": "Nothing new to mine", "nothing_n": "Nothing new to mine · {n}",
     "tip_nothing": "It was mined, but every word in it already has a card or is one you know, so no card was made",
+    # SPOILER-SAFE (D1, PROVISIONAL words; Settings › Sentences' *Spoilers*): its words with no sentence in anything
+    # you've watched — no card yet; Connect makes them after you watch it (`level.unwait`)
+    "waits": "{n} words wait", "waits_one": "1 word waits",
+    "tip_waits": "{n} words wait for a sentence from what you've watched: their cards are made after you watch it",
+    "tip_waits_one": "1 word waits for a sentence from what you've watched: its card is made after you watch it",
     "tip_in_anki": "Mined · {n} cards in Anki", "tip_in_anki_k": "{k} mined · {n} cards in Anki",
     # CARD-LEFT (Sonic § 113, 2026-11-27; PROVISIONAL words): the ✓ counts the cards holding its words still left to
     # study (none left: the ✓ alone); the hover keeps the record — left, its words on cards in all, the known ones,
@@ -1439,6 +1455,8 @@ def _connected(st, item, word, online=None):
     — Connect downloads it; a *No video* a Connect from before left is a wait for its next start."""
     if item is BY_YOU:                      # Michi-EO: no job, none coming — `status_of` said so (*Mine*)
         return st
+    if item is not None and item.kind == connect_feed.WAITS:
+        return _waits(st, item.waits or 0)
     if item is not None and item.kind == connect_feed.FAILED:
         # Mattias #5: Anki Miner stopped on it twice — over its ✓ (the words it never made aren't on cards) and over
         # *No cards in Anki* (none made: nothing was deleted): *Try again*, whatever it made
@@ -1536,6 +1554,19 @@ def _nothing(n):
                   "faint")
 
 
+def _waits(st, n):
+    """SPOILER-SAFE (D1): an episode's (a row's) words waiting for a sentence from what you've watched — one line on
+    its ✓'s hover while it has cards; with none made (every word waits), its own quiet status says so: never *Waiting*
+    nor *Mine* (Connect makes them by itself once you've watched it), never *Nothing new to mine*. A *Mining* or an ask
+    keeps its own."""
+    if n <= 0 or st.kind in ("mining", "asked"):
+        return st
+    line = STRINGS["tip_waits_one"] if n == 1 else STRINGS["tip_waits"].format(n=n)
+    if st.kind == "in_anki":
+        return st._replace(tip=f"{st.tip}\n{line}" if st.tip else line)
+    return Status("waits", STRINGS["waits_one"] if n == 1 else STRINGS["waits"].format(n=n), line, "faint")
+
+
 def since_words(utc_text, now=None):
     """*since 14:02* for a ledger time (`reason_at`: UTC, "2026-11-06T22:02:00Z"), in the one time rule
     (`causes.when`); "" when there is none or it can't be read."""
@@ -1589,6 +1620,11 @@ def _row_connected(st, eps, connect, word):
         topped = sum(1 for e in eps if getattr(connect.get(e.id), "source", None) == connect_feed.TOPPED)
         if topped:
             return _nothing(topped)
+        # SPOILER-SAFE (D1): its parts' words that wait for a sentence from what you've watched, one line over its ✓
+        waits = sum(getattr(connect.get(e.id), "waits", None) or 0 for e in eps
+                    if getattr(connect.get(e.id), "kind", None) == connect_feed.WAITS)
+        if waits:
+            return _waits(st, waits)
     return retry or st
 # --- end P4.1 L2
 
@@ -1702,6 +1738,22 @@ def _chips(eps, next_index, audio):
                  for i, e in enumerate(eps[:CHIPS_SHOWN])), max(0, len(eps) - CHIPS_SHOWN)
 
 
+def _counted(eps, seen):
+    """SPOILER-SAFE (B2): `eps` with each one's `counted` (see `Episode`): `seen`, the work ids marked *Seen it before*
+    (every episode of them ""); else an unwatched one before its show's newest watched one in the row (by `show_key`:
+    a group's shows apart), that episode's label. One pass to find each show's newest watched one, one to mark."""
+    newest = {}
+    for i, e in enumerate(eps):
+        if e.watched:
+            newest[e.show_key] = i
+    out = []
+    for i, e in enumerate(eps):
+        top = newest.get(e.show_key)
+        c = "" if e.work_id in seen else eps[top].label if top is not None and i < top and not e.watched else None
+        out.append(e if e.counted == c else e._replace(counted=c))
+    return out
+
+
 def _string(eps, next_index, media, key, hato):
     """A Current row's string: its stones' plan and their need (`stone_plan`)."""
     plan = stone_plan.plan(eps, next_index, media, key, hato)
@@ -1718,6 +1770,7 @@ def marked(row, marks, hero=False, keep=False):
         return row
     eps = tuple(e._replace(watched=marks[e.id]) if e.id in marks and e.watched != marks[e.id] else e
                 for e in row.episodes)
+    eps = tuple(_counted(eps, {e.work_id for e in row.episodes if e.counted == ""}))      # SPOILER-SAFE (B2)
     group = getattr(row, "group", False)
     if row.media == "youtube" and not group and len(eps) > 1:
         line = _channel_line(eps)
@@ -1753,6 +1806,8 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
         media = _media(work, piece, guessed)
         eps = [_episode(it, work, media, numbers, cards, mining, it["id"] in in_top_ids, line_n, connect,
                         playable=playable, elsewhere=elsewhere) for it in piece]
+    eps = _counted(eps, {it.get("work_id") for it in piece                                  # SPOILER-SAFE (B2, Q4)
+                         if (works.get(it.get("work_id")) or {}).get("seen_before")})
     word = MEDIA_WORD.get(media, "video")
     said = _status_word(eps) if group else word      # LM11b G1: never "No video" for a group's EPUB
     away = row_elsewhere(elsewhere, eps)             # Michi-CK2
@@ -1818,7 +1873,8 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
                audio=audio,                                                            # a5-2
                n_top=0 if finished else sum(1 for e in eps if counts_toward_top(e, tier, keep)),   # 3.0.1 item 12
                elsewhere=away, level=level, left=left,                                 # Michi-CK2, RR-FIX (C)
-               prestudied=tuple(e.label for e in eps if e.prestudied))                 # J-STONES
+               prestudied=tuple(e.label for e in eps if e.prestudied),                 # J-STONES
+               seen=not group and bool(work.get("seen_before")))                       # SPOILER-SAFE (Q4)
 
 
 class RowCache:
@@ -2942,7 +2998,8 @@ def _row_from(data):
                    new_faded=bool(r.new_faded),                    # U-1 (U-A4): a cache from before held None there
                    cover=CoverRef(*r.cover) if r.cover else None,                  # W3.2 Q6
                    works=tuple(r.works or ()),                                     # LM11b G1
-                   prestudied=tuple(r.prestudied or ()))                           # J-STONES (JSON: a list)
+                   prestudied=tuple(r.prestudied or ()),                           # J-STONES (JSON: a list)
+                   seen=bool(r.seen))                                              # SPOILER-SAFE (a cache from before)
     plan = stone_plan.plan(r.episodes, r.next_index, r.media, r.key, r.source == "hato")     # planned again, not kept
     return r._replace(string=(plan, max(stone_plan.tightest(plan), stone_plan.ahead(plan))))
 

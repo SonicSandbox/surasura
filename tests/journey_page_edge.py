@@ -35,6 +35,25 @@ def find_edge():
     return None
 
 
+# A development copy made by the developer's copy tools (its .git holds app/path_utils.py's LANE_COPY_MARK) starts
+# Edge only inside a with-lock.sh ticket, which sets TICKET_ENV for its command: a headless Edge started beside a timed
+# booking spoils its numbers (2026-12-11: page self-checks run by hand over a site booking). Any other checkout —
+# GitHub's runs, a contributor's — is never refused.
+LANE_COPY_MARK = "surasura-lane-copy"
+TICKET_ENV = "SURASURA_LOCK_TICKET"
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def lock_refusal(environ=None, root=None):
+    """The one-line refusal for an Edge started outside a with-lock ticket in a lane copy, else None."""
+    environ = os.environ if environ is None else environ
+    root = _ROOT if root is None else root
+    if environ.get(TICKET_ENV) or not os.path.isfile(os.path.join(root, ".git", LANE_COPY_MARK)):
+        return None
+    return ("REFUSED: headless Edge outside a with-lock ticket (a lane copy): run it through "
+            "locks/with-lock.sh (all-tests, or timed --book for a timing), never by hand")
+
+
 class _Socket:
     """One WebSocket connection (client side: masked text frames out, any frames in)."""
 
@@ -107,6 +126,9 @@ class Edge:
     """A headless Edge with one page, driven by `call` / `evaluate`."""
 
     def __init__(self, width=1280, height=800, scale=1.0):
+        refused = lock_refusal()
+        if refused:
+            raise RuntimeError(refused)
         self.path = find_edge()
         if not self.path:
             raise RuntimeError("Edge isn't installed")

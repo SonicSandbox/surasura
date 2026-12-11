@@ -130,6 +130,7 @@ FIRST_CARDS = "first-cards"         # D1: setup's first scan took shows in; thei
 FIRST_CARDS_NOT_NOW = "first-cards:not-now"
 KNOWN_OFFER = "known-offer"         # #43: Known from Anki's first read, asked once (B3-1 A)
 GREEN_OFFER = "green-offer"         # SWAP-GREEN b: cards already green when green alone meant Swap, asked once
+SPOILER_OFFER = "spoiler-offer"     # SPOILER-SAFE D2: never-studied cards with a sentence from what you haven't watched
 # A3W-6 (Sonic, 2026-10-24 night): Connect's episodes wait on Anki for you (closed, a permission prompt, another
 # profile or none: `runner.anki_needs_you`) — one line, read from Connect's record, gone by itself once Anki opens
 ANKI_WAIT = "anki-wait"
@@ -168,7 +169,7 @@ LIBRARY_MIN = 20                # gone files (of two shows or more) before the l
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_ASK)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_ASK, SPOILER_OFFER)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -331,6 +332,12 @@ STRINGS = {
     "green_title": "{n} cards already had a {colour} flag: swap them too?",
     "green_title_one": "A card already had a {colour} flag: swap it too?",
     "green_say": "A {colour} flag alone now means Swap. These had it before, so Surasura asks once.",
+    # SPOILER-SAFE D2 (PROVISIONAL; SCOPE's mock): *Spoilers* switched on — the cards made before it, asked once
+    "spoiler_title": "{n} cards waiting in Anki have a sentence from something you haven't watched",
+    "spoiler_title_one": "A card waiting in Anki has a sentence from something you haven't watched",
+    "spoiler_say": "None studied yet. Give them a sentence from what you've watched? Each stays the same card.",
+    "spoiler_say_none": "None studied yet. Give {n} a sentence from what you've watched? {k} have none yet: they stay "
+                        "as they are.",
     # Michi-C (A7B-1…A7B-3 PROVISIONAL): the shows behind the backlog
     "behind_cards": "Your {n:,} new cards", "behind_cards_one": "Your new card",
     "behind_cards_some": "{n:,} of your new cards",
@@ -479,7 +486,7 @@ REASON_AT = 3                       # cards of one reason that bring its line (t
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
                       DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED,
-                      SWAP_ASK))                # (SWAP-ASK: a later or a *Stop asking* would strand its swaps)
+                      SWAP_ASK, SPOILER_OFFER))  # (SWAP-ASK: a later or a *Stop asking* would strand its swaps)
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -640,6 +647,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     green = (connect or {}).get("green_offer")
     if green:
         out.append(_green_entry(green, seen))
+    spoiled = (connect or {}).get("spoiler_offer")
+    if spoiled:
+        out.append(_spoiler_entry(spoiled, seen))
     behind = _backlog_entry(backlog, view, seen, answered) if backlog else None
     if behind is not None:
         out.append(behind)
@@ -1464,6 +1474,17 @@ def _green_entry(offer, seen):
                  unseen=key not in seen, say=STRINGS["green_say"].format(colour=colour), data={"cards": n})
 
 
+def _spoiler_entry(offer, seen):
+    """SPOILER-SAFE D2: *Spoilers*' one offer at switch-on (`connect/spoiler_offer.offer`) — *Swap them* / *Leave
+    them*; the cards with no line from what you've watched yet are counted in the title and said to stay."""
+    n, k = int(offer.get("cards") or 0), int(offer.get("none") or 0)
+    title = STRINGS["spoiler_title_one"] if n + k == 1 else STRINGS["spoiler_title"].format(n=n + k)
+    say = STRINGS["spoiler_say_none"].format(n=n, k=k) if k else STRINGS["spoiler_say"]
+    key = f"{SPOILER_OFFER}:{offer.get('id') or n}"       # the offer's own cards: a new offer counts again
+    return Entry(key=key, kind=SPOILER_OFFER, title=title, lines=(), actions=("swap_spoilers", "leave_spoilers"),
+                 unseen=key not in seen, say=say, data={"cards": n})
+
+
 def backlog_offer(language, settings=None):
     """The shows behind 順's deck's new cards (`modules/junban/backlog_shows`'s last offer, read-only), or None (no
     offer, 順 not in this Surasura or switched off, no deck saved, or an offer worked out for another deck — setup's
@@ -1979,7 +2000,7 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
     if not store and lines is None:
         return 0
     judged = ({"item", "gone", "files", "library"} | ({"offline"} if offline_roots is not None else set()) |
-              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, "anki"} if connect is not None else set()) |
+              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, SPOILER_OFFER, "anki"} if connect is not None else set()) |
               ({"ask"} if asks is not None else set()) |
               ({"folder"} if gone_folders is not None else set())) if store else set()
     if lines is not None:
@@ -2113,6 +2134,7 @@ def read_connect(language, path=None):
         rec["gaps"] = _gaps(language, path or ledger.path())
         rec["known_offer"] = known_offer(language)
         rec["green_offer"] = green_offer(language)
+        rec["spoiler_offer"] = spoiler_offer(language)
         if _anki_closed() in _anki_waits(rec):          # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)
@@ -2180,6 +2202,15 @@ def green_offer(language):
     if not got:
         return None
     return {"cards": got["cards"], "flag": got.get("flag"), "id": _digest(got["ids"])}
+
+
+def spoiler_offer(language):
+    """SPOILER-SAFE D2: the switch-on offer still to answer (`connect/spoiler_offer.offer`, read-only) or None."""
+    try:
+        from app.connect import spoiler_offer as offered
+        return offered.offer(language)
+    except Exception:
+        return None
 
 
 def _gaps(language, path):

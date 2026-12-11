@@ -964,6 +964,7 @@ def _language(steps, ledger, lang, prepared, parked, out):
     if wait is not None:
         return _waiting_all(ledger, lang, parked, out, wait.reason, wait.look)
     _swap_look(steps, ledger, lang, store_now)     # Kantan-SL: the swap queue's asks become jobs before the rest
+    _spoiler_offer(steps, ledger, lang)             # SPOILER-SAFE D2: switched on, its one offer worked out once
     only_marked = _prestudied_switch(steps, lang)   # PRESTUDIED-MINE: read once a pass (its change kicks a new look)
     outside = False
     tried = set()
@@ -1087,6 +1088,20 @@ def _swap_look(steps, ledger, lang, store_now):
         swap.look(steps, ledger, lang, store_id=store_now)
     except Exception:
         log.warning("Connect's swap look didn't go this time (%s)", lang, exc_info=True)
+
+
+def _spoiler_offer(steps, ledger, lang):
+    """SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from something you haven't
+    watched, offered once on *Needs you* (`spoiler_offer.check`: worked out once a switch-on, never raises). A Steps
+    without settings (a stand-in) has none to read."""
+    read = getattr(steps, "_settings", None)
+    if read is None:
+        return
+    try:
+        from app.connect import spoiler_offer
+        spoiler_offer.check(ledger, lang, read(lang), getattr(steps, "url", None))
+    except Exception:
+        log.info("Connect: the spoilers offer wasn't looked at this time (%s)", lang, exc_info=True)
 
 
 def _swap_due(ledger, lang):
@@ -2019,6 +2034,7 @@ def _pick(steps, ledger, lang, job, record=True):
             pairing.get("producer") == "source" and steps.heard(lang, job))):
         picked["from_audio"] = True                 # Michi-NS (Q5): its subtitle was made from its audio: tagged
         #                                             (Hato-SP: and one another tool made, by its name: `library.heard`)
+    best = [w for w in best if not w.get("waits")]  # (SPOILER-SAFE: a waiting word is `left`'s alone)
     if best:
         picked["elsewhere"] = best                  # Kantan-SD: words whose card comes from a better sentence elsewhere
     if web is not None:
@@ -2099,11 +2115,15 @@ def _best(steps, ledger, lang, job, words, here):
     and it leaves this job's words -> (the words kept, [{word, reading, item_id, text}] moved). Nearest, an ask
     (*Mine this*, *Mine now*: that episode's own lines), a level job, or any failure: the words as they are (a book
     or a text never calls it)."""
-    if not words or not here or job.get("asked_at") or job.get("kind") in (ASKED, LEVEL):
+    if not words or not here or job.get("asked_at") or job.get("kind") == ASKED:
         return words, []
+    spoiled = False
     try:
         from app.connect import sentences
-        if sentences.dial_of(steps._settings(lang)) != sentences.BEST:
+        # *Spoilers* (SPOILER-SAFE): an episode past what you've watched gives no line — each word is cut from its safe
+        # line wherever it is, whatever the dial (a level job too: a top-up ahead of you); one with none waits
+        spoiled = _spoiled(steps._settings(lang), lang, here)
+        if not spoiled and (job.get("kind") == LEVEL or sentences.dial_of(steps._settings(lang)) != sentences.BEST):
             return words, []
         own = job["item_id"]
         mines = getattr(steps, "mines", None)
@@ -2111,9 +2131,9 @@ def _best(steps, ledger, lang, job, words, here):
         found = sentences.choose(lang, [(w["word"], w["reading"]) for w in words], here=here, dial=sentences.BEST,
                                  reach=lambda item_id: item_id != own and steps.video(lang, {"item_id": item_id})
                                  is not None, books=bool(mines is not None and mines(lang, "books")), top=1)
-    except Exception as e:      # never the mining's fault: the episode's own lines, as Nearest
+    except Exception as e:      # never the mining's fault: the episode's own lines, as Nearest (an unwatched one: wait)
         log.info("Connect: Best sentences not read (%s): %s", lang, e)
-        return words, []
+        return _all_wait(words) if spoiled else (words, [])
     kept, moved, own_weight = [], [], None
     try:
         with ledger.transaction():
@@ -2121,27 +2141,45 @@ def _best(steps, ledger, lang, job, words, here):
                 key = (w["word"], w["reading"])
                 choices = found.get(key) or []
                 top = choices[0] if choices else None
-                mine = next((c for c in choices if c.here), None)
-                if mine is None:        # the list keeps no line of this episode: its own line, weighed as its episode
+                if spoiled:
+                    if top is None:                 # no line in anything you've watched: it waits (D1 counts it)
+                        moved.append({"word": key[0], "reading": key[1], "waits": True})
+                        continue
+                    mine = None                     # never the episode's own line: the safe one, however it compares
+                else:
+                    mine = next((c for c in choices if c.here), None)
+                if mine is None and not spoiled:    # the list keeps no line of this episode: its own, as its episode
                     if own_weight is None:
                         own_weight = sentences.context_of(lang, here)
                     mine = sentences.Choice(here, own, w.get("line_text"), int(w.get("other_new") or 0),
                                             round(own_weight + float(w.get("young") or 0), 4), True, True)
-                if top is None or top.here or top.item_id is None or not sentences.better(top, mine):
+                if not spoiled and (top is None or top.here or top.item_id is None or not sentences.better(top, mine)):
                     kept.append(w)
                     continue
+                if spoiled and top.item_id is None:
+                    moved.append({"word": key[0], "reading": key[1], "waits": True})
+                    continue                        # (a safe line outside the library: no job can cut it)
                 if steps.video(lang, {"item_id": top.item_id}) is not None:
                     kept.append(dict(w, **{"from": top.item_id}))       # Kantan-SD 6: cut there, made by this job
                     continue
                 if ledger.queue_level(lang, top.item_id, [key], source=level.BEST,
                                       store_id=job.get("store_id")) is None:
+                    if spoiled:                     # (an open job there picks it, from what you've watched)
+                        moved.append({"word": key[0], "reading": key[1], "item_id": top.item_id, "text": top.text})
+                        continue
                     kept.append(w)      # an open job there already picks from the list as it is: it stays here
                     continue
                 moved.append({"word": key[0], "reading": key[1], "item_id": top.item_id, "text": top.text})
     except Exception as e:              # the ledger busy: nothing moved (its transaction undone), as Nearest
         log.info("Connect: Best sentences not kept (%s): %s", lang, e)
-        return words, []
+        return _all_wait(words) if spoiled else (words, [])
     return kept, moved
+
+
+def _all_wait(words):
+    """*Spoilers*: a failure once the mined episode is known past what you've watched -> every word waits (no card
+    now, never that episode's own line; made once a safe line comes)."""
+    return [], [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words]
 
 
 def _borrow(steps, lang, job, words):
@@ -2251,13 +2289,28 @@ def _back_home(picked, outcomes):
 CARDED_REASONS = ("has-card", "in-backlog")
 
 
+def _spoiled(settings, lang, here):
+    """Is the mined episode `here` past what *Spoilers* lets a line come from (`connect.sentences.spoiler_files`)?
+    False at Allowed; a failure to tell: True (never a spoiler — its words wait or take a safe line)."""
+    from app.connect import sentences
+    mode = sentences.spoilers_of(settings)
+    if mode == sentences.ALLOWED or not here:
+        return False
+    try:
+        allowed = sentences.spoiler_files(lang, sentences.ai_voice(settings, lang), mode)
+    except Exception:
+        log.info("Connect: the spoiler-safe files weren't read (%s)", lang, exc_info=True)
+        return True
+    return os.path.normcase(os.path.abspath(here)) not in allowed
+
+
 def _left_out(got, declined, outcomes, skipped, elsewhere=()):
     """Kantan-MA (*Mine again* made no card and said nothing): the words of the pick that get no card from it, each
     with why, in plain words — the pick's own reason (`pick.REASONS`: a name, a grammar word, only sung, only near a
     cut), or Anki Miner's earlier answer for it (`ledger.LEFT_WHY`: not found, no definition, skipped …). A word with
     a card already is no such word; a word Best cuts from another episode's line (`_best`'s moved) says so
     (`ledger.LEFT_ELSEWHERE`, Kantan-SD). -> [{"word", "reading", "why"}]"""
-    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_OTHER, LEFT_WHY
+    from app.connect.ledger import LEFT_ELSEWHERE, LEFT_OTHER, LEFT_WAITS, LEFT_WHY
     out = []
     for w in got.get("words") or ():
         key = (w.get("word"), w.get("reading"))
@@ -2267,7 +2320,8 @@ def _left_out(got, declined, outcomes, skipped, elsewhere=()):
     for w in got.get("not_offered") or ():
         if isinstance(w, dict) and w.get("reason") not in CARDED_REASONS and w.get("why"):
             out.append({"word": w.get("word"), "reading": w.get("reading"), "why": w["why"]})
-    out.extend({"word": w["word"], "reading": w["reading"], "why": LEFT_ELSEWHERE} for w in elsewhere)
+    out.extend({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS if w.get("waits") else LEFT_ELSEWHERE}
+               for w in elsewhere)
     return out
 
 

@@ -60,10 +60,13 @@ class Tier(namedtuple("Tier", "start n variant pre", defaults=((),))):
     kind = "tier"
 
 
-class Stone(namedtuple("Stone", "index state big dim variant missing removed pre core", defaults=(False, False))):
+class Stone(namedtuple("Stone", "index state big dim variant missing removed pre counted core",
+                              defaults=(False, False, False))):
     """One file of the twelve in play (or a one-file row): `state` cut · raw · rock; `pre` (J-STONES): it was
-    pre-studied — an add over any state, never a state of its own (journey v3 SPEC §2.4); `core` (PRESTUDY-NEW): and
-    words joined it since, waiting for a look (`is_new`: the add's lit core)."""
+    pre-studied — an add over any state, never a state of its own (journey v3 SPEC §2.4); `counted` (SPOILER-SAFE B2):
+    not watched, yet *Spoilers* counts its sentences as watched (`view_rows.Episode.counted`) — the dashed ✓, an add
+    the window paints only while the setting filters; `core` (PRESTUDY-NEW): and words joined it since, waiting for
+    a look (`is_new`: the add's lit core)."""
     __slots__ = ()
     kind = "stone"
 
@@ -152,6 +155,7 @@ def _pre(eps):
 def _stone(ep, i, key, big):
     dim = not _looks_mined(ep) and not ep.watched and not ep.in_top
     return Stone(i, state_of(ep), big, dim, variant(key, i), bool(ep.missing), bool(ep.removed), is_pre(ep),
+                 not ep.watched and getattr(ep, "counted", None) is not None,
                  is_new(ep))
 
 

@@ -139,8 +139,13 @@ def page_settings(settings):
     and ⌕'s switch and category (`journey_settings.lookup_values`: Settings' rows, not the page's ⚙)."""
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
-    return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
-            "known_score": known_score(settings)}
+    out = {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
+           "known_score": known_score(settings)}
+    from app.connect.sentences import ALLOWED, spoilers_of
+    mode = spoilers_of(settings)
+    if mode != ALLOWED:         # SPOILER-SAFE: a word with no line says it waits (C1); Allowed, no key: the page as before
+        out["spoilers"] = mode  # (signed: the run signature holds `logic.spoilers` while it filters)
+    return out
 
 
 def known_score(settings):

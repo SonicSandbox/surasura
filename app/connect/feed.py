@@ -50,19 +50,18 @@ Item = namedtuple("Item", Item._fields + ("waits",), defaults=tuple(Item._field_
 # while tsubasa listens to its audio (`listening_words`), shown in place of its percent, else None: `listening` the
 # whole line (the hover, the bottom line: the Swap and its word, the minutes so far), `listening_pill` the pill's short
 # one (an open row's pill ends at the ▶ before it: the whole line is ~316 px at 100 %, its room ~184)
-Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"), defaults=tuple(Item._field_defaults.values()) + (None, None))
-# The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`). The
-# pill in marks (Sonic, 12-10: "the swap icon listening 3 min"): ⇄ the app's swap mark (`loop_swap_flag`), 👂 listening
-# to the episode's audio — never 🎧, an audiobook's (`rows.HEADPHONES`)
-LISTEN_ROW = "Listening to its audio"
-LISTEN_PILL = "👂"
-LISTEN_MINUTES = "{doing} · {n} min"
-LISTEN_UNDER_A_MINUTE = "{doing} · < 1 min"
-PILL_MINUTES = "{doing} {n} min"
-PILL_UNDER_A_MINUTE = "{doing} < 1 min"
+Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"),
+                  defaults=tuple(Item._field_defaults.values()) + (None, None))
+# The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`),
+# only on the hover and the bottom line. The pill (Sonic, 12-10: just the swap icon): ⇄ the app's swap mark
+# (`loop_swap_flag`) — no ear, no minutes, never 🎧 (an audiobook's, `rows.HEADPHONES`); a plain job's pill one word
+LISTEN_ROW = "Checking its subtitles match the audio"
+LISTEN_PILL = "Checking"
+LISTEN_MINUTES = "{doing} · {n} min so far"
+LISTEN_UNDER_A_MINUTE = "{doing} · < 1 min so far"
 SWAP_ROW = "Swap · 「{word}」 · {doing}"
 SWAP_ROW_NO_WORD = "Swap · {doing}"
-SWAP_PILL = "⇄ {doing}"
+SWAP_PILL = "⇄"
 
 # ANKI waits on Anki for you to act (closed, a prompt, another profile or none: `runner.anki_needs_you`, amber);
 # ANKI_WAIT waits on Anki for something that clears by itself (you reviewing, Anki busy, another writer, one slow
@@ -217,10 +216,10 @@ def build(record, language, now=None):
 
 def listening_words(step, job, now=None):
     """RR-FIX (B): a MINING job's words while tsubasa listens to its audio (`status._progress`: the step's `LISTENING`
-    words) -> (the whole line, the pill's) — *Swap · 「降り注ぐ」 · Listening to its audio · 3 min* and *⇄ 👂 3 min*
-    (a Swap names itself, the line its one word too; minutes from the saved start, *< 1 min* in the
-    first; none without a start, or with one in the future or unreadable) — or (None, None) while it isn't
-    listening."""
+    words) -> (the whole line, the pill's) — *Swap · 「降り注ぐ」 · Checking its subtitles match the audio · 3 min so
+    far* and *⇄* (a Swap names itself, the line its one word too; minutes from the saved start, *< 1 min* in the first;
+    none without a start, or with one in the future or unreadable; the pill never counts) — or (None, None) while it
+    isn't listening."""
     from app.connect import status
     from app.connect import ledger as book
     if step.get("doing") != status.LISTENING[1]:
@@ -231,12 +230,10 @@ def listening_words(step, job, now=None):
         if gone >= 0:
             n = int(gone // 60)
             line = (LISTEN_MINUTES if n else LISTEN_UNDER_A_MINUTE).format(doing=line, n=n)
-            pill = (PILL_MINUTES if n else PILL_UNDER_A_MINUTE).format(doing=pill, n=n)
     if job.get("kind") != book.SWAP:
         return line, pill
     word = job.get("word")
-    return (SWAP_ROW.format(word=word, doing=line) if word else SWAP_ROW_NO_WORD.format(doing=line)), SWAP_PILL.format(
-        doing=pill)
+    return (SWAP_ROW.format(word=word, doing=line) if word else SWAP_ROW_NO_WORD.format(doing=line)), SWAP_PILL
 
 
 def miner_of(stamp):

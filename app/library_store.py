@@ -8116,6 +8116,13 @@ class Store:
             out.setdefault(item, []).append((word, reading))
         return out
 
+    def prestudy_counts(self):
+        """PRESTUDY-NEW: {item id: how many words wait for a look} of the marked items — the window's feed reads it
+        with each look the store moved (`LibraryReader._pn_counts`: a stone's lit core). Through the partial index."""
+        return dict(self._prestudy_read(
+            "SELECT p.item_id, COUNT(*) FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+            "WHERE p.waiting = 1 AND i.prestudied_at IS NOT NULL{ids} GROUP BY p.item_id", None))
+
     def prestudy_owed(self, ids=None):
         """PRESTUDY-NEW: {item id: [(Word, Reading)]} — the words of each marked item stepped onto while they waited,
         whose top-up Connect hasn't queued yet (`level.top_up_seen`; of `ids` only, when given). Through its partial

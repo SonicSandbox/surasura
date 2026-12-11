@@ -266,6 +266,7 @@ class LibraryReader:
         self._view = None
         # the reader thread's own copy of the library (touched only there)
         self._items, self._works, self._cards = {}, {}, {}
+        self._pn = {}                       # PRESTUDY-NEW: {item_id: words waiting for a look} (`Store.prestudy_counts`)
         self._pieces = {}                  # LM11b G1: the feed's pieces {id: {id, title, kind}} (a group's kind and name)
         self._book_audio = {}              # a9.1: a paired book's part -> its audiobook's 🎧 summary (`_audio_hovers`)
         self._book_audio_of = set()        # ... and the audiobook items that hold one
@@ -850,7 +851,9 @@ class LibraryReader:
             if gone:
                 self._tell_gone(gone)
         cards = self._card_counts(h)
+        pn = self._pn_counts(h)
         changed = (feed["full"] or feed["items"] or feed["works"] or feed["gone"] or changed_mode
+                   or pn != self._pn                    # PRESTUDY-NEW: a Generate's draw or a step moved a count
                    or feed.get("pieces")                # LM11b G1: a group's kind or name
                    or self._options != options_before or version != self._numbers_version
                    or cards != self._cards or self._view is None or self._view.busy or self._view.cached or released
@@ -860,6 +863,7 @@ class LibraryReader:
         numbers_only = dv == self._data_version and version != self._numbers_version
         estimates_only = numbers_new and dv == self._data_version and version == self._numbers_version    # IK-2
         self._cards = cards
+        self._pn = pn
         self._data_version = dv
         self._numbers_version = version
         self._moved(h)
@@ -1111,6 +1115,19 @@ class LibraryReader:
             if work is not None and (old is None or old.get("work_id") != work or old.get("rel_path") != r.get("rel_path")):
                 out.add(work)
         return sorted(out)
+
+    def _pn_counts(self, h):
+        """PRESTUDY-NEW: {item_id: words waiting for a look} of the pre-studied items (`Store.prestudy_counts`: one
+        read through the waiting rows' partial index, only when the store moved); the same dict object while nothing
+        changed. {} when the store can't say (an older one, a read that fails: no lit core, never a failed look)."""
+        count = getattr(h, "prestudy_counts", None)
+        if count is None:
+            return {}
+        try:
+            got = count()
+        except Exception:
+            return self._pn
+        return self._pn if got == self._pn else got
 
     def _card_counts(self, h):
         """{item_id: cards} for the items whose rows show cards (Current, Finished). A card made for an item doesn't
@@ -1364,7 +1381,8 @@ class LibraryReader:
                                pieces=self._pieces,           # LM11b G1
                                playable=self._playable,       # row 55
                                folders=folders,               # A4B-8
-                               elsewhere=self._elsewhere)     # Michi-CK2
+                               elsewhere=self._elsewhere,     # Michi-CK2
+                               pn=self._pn)                   # PRESTUDY-NEW
         view = view._replace(epoch=self._epoch)         # LM11b: a library rebuilt or reset lets the window's picks go
         asking, titles = self._ask_airing(view)         # 3.0.1 item 5
         view = view._replace(airing=airing_module.of_rows(view.rows, self._works, self._airing_kept.shows(),

@@ -826,6 +826,31 @@ def shoulder(ops):
     return x1 + SPARK_AT[0], y0 + SPARK_AT[1]
 
 
+# --- PRESTUDY-NEW (3.0.27; Sonic's pick (b), 12-10): a pre-studied stone whose episode has words new since its mark
+# carries a lit core inlaid in it — flat discs (no gradient shade: the sheet's rule) of the theme's second accent round
+# a pale heart, on the stone's own centre, clipped to its outline; drawn between the sheen and the sparkle
+PRE_CORE = ((.36, .5), (.24, 1.0))              # (radius as a share of the stone's box height, alpha): the halo, the core
+PRE_CORE_HEART = .1                             # the pale heart's radius (a share of the height)
+PRE_CORE_SIDES = 20                             # a disc is a polygon of this many sides
+
+
+def _disc(cx, cy, r):
+    return [(cx + r * math.cos(2 * math.pi * k / PRE_CORE_SIDES), cy + r * math.sin(2 * math.pi * k / PRE_CORE_SIDES))
+            for k in range(PRE_CORE_SIDES)]
+
+
+def core_ops(ops):
+    """The lit core inside a stone (`ops`, its display list): the halo, the core, the heart, clipped to its facets."""
+    x0, y0, x1, y1 = _box(ops)
+    cx, cy, h = (x0 + x1) / 2, (y0 + y1) / 2, y1 - y0
+    core = _fixed("pre-core")
+    out = [("clip", [op[1] for op in ops if op[0] in ("fill", "plane")])]
+    discs = [(h * r, core, alpha) for r, alpha in PRE_CORE] + [(h * PRE_CORE_HEART, _fixed("pre-spark"), 1.0)]
+    for r, rgb, alpha in discs:                 # each cut to the stone's box, as the sheen's bands: never a bigger picture
+        out.append(("fill", _in_box(_disc(cx, cy, r), x0, y0, x1, y1), rgb, alpha))
+    return out + [("unclip",)]
+
+
 def pre_ops(state, seed):
     """A single stone's add — the sheen on its outline and the sparkle at its shoulder; its shape is the state's and
     the seed's (`stone_ops`: a gem colours a stone, never shapes it)."""
@@ -835,8 +860,9 @@ def pre_ops(state, seed):
 
 def pre_pictures():
     """The add's pictures, as `pictures()` lists them: one per single (state × variant × size, on the stone's own
-    anchor, so a blit on the stone's point lands on it), one per cut group and per ore picture (the sparkle at its
-    shoulder, on its anchor), and the sparkle alone (centred on its point)."""
+    anchor, so a blit on the stone's point lands on it) and its twin with the lit core (PRESTUDY-NEW: `+ ("core",)`),
+    one per cut group and per ore picture (the sparkle at its shoulder, on its anchor), and the sparkle alone (centred
+    on its point)."""
     out = []
     for state in STATES:
         for v, seed in enumerate(SEEDS):
@@ -844,8 +870,10 @@ def pre_pictures():
             ys = [p[1] for op in stone if op[0] == "fill" for p in op[1]]
             anchor = (0.0, (min(ys) + max(ys)) / 2)
             ops = sheen_ops(stone) + sparkle_ops(*shoulder(stone))
+            lit = sheen_ops(stone) + core_ops(stone) + sparkle_ops(*shoulder(stone))
             for size, s in SIZES.items():
                 out.append((("pre", state, v, size), ops, ROW_SCALE * s, anchor))
+                out.append((("pre", state, v, size, "core"), lit, ROW_SCALE * s, anchor))
     for tier in TIERS:
         out.append((("pre", "group", tier), sparkle_ops(*shoulder(group_ops(GEMS[0], tier, GROUP_SEED))), ROW_SCALE,
                     (0.0, 0.0)))

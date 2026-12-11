@@ -25,7 +25,7 @@
   --f-ja:"Segoe UI","Yu Gothic UI","Yu Gothic",Meiryo,"Hiragino Sans","Noto Sans CJK JP",sans-serif;
   --f-zh:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;
   --fast:120ms; --pop:140ms; --slow:260ms; --glide:160ms; --ease:cubic-bezier(.2,.7,.3,1);
-  --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff;
+  --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff; --pre-core:#b894ff;
   color-scheme:dark;
 }
 :root[data-theme="light"] {
@@ -34,7 +34,7 @@
   --accent-wash:#e6f0f8; --frame:#eef1f4; --cut:#eceff3; --overlay:#ffffff; --overlay-hover:#eef3f9; --ring:#0f8f8d;
   --ok:#2e8b57; --warn:#a86b00; --row-hover:#eef2f6; --scrim:#1b223066;
   --sapphire:#1d4fae; --emerald:#13744f; --ruby:#98203a; --graphite:#5b6577;
-  --m-p:#b8860b; --m-l:#00897b; --m-r:#7c4dff; --t5:#6b7486; --pre:#5a6fd6; --pre-spark:#3b4fc4;
+  --m-p:#b8860b; --m-l:#00897b; --m-r:#7c4dff; --t5:#6b7486; --pre:#5a6fd6; --pre-spark:#3b4fc4; --pre-core:#7c4dff;
   --sh-pop:0 24px 50px -16px #1b223040; --sh-tip:0 14px 32px -12px #1b223040;
   color-scheme:light;
 }
@@ -182,9 +182,6 @@ button.st { width:32px; height:32px; margin:-6px; }
 button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:var(--raised); }
 .st.ring::after { content:""; position:absolute; inset:-2px; border-radius:50%; border:2px solid var(--ring); pointer-events:none; }
 .st.wait::after, .st.queued::after { position:absolute; right:-8px; bottom:-6px; }
-/* new words since the mark (PRESTUDY-NEW): a small accent dot at the stone's shoulder, beside the sparkle, outside its box */
-.st .pnd { position:absolute; top:-1px; right:-6px; width:5px; height:5px; border-radius:50%; background:var(--accent); pointer-events:none; }
-button.st .pnd { top:5px; right:0; }
 /* list view */
 .lv .lc { border-bottom:1px solid var(--line); padding:18px 0 14px; }
 .lv .lc.cur { border-left:2px solid var(--accent); padding-left:14px; margin-left:-16px; }
@@ -230,6 +227,7 @@ button.st .pnd { top:5px; right:0; }
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <clipPath id="pn-clip-rock"><polygon points="4,14 6,7 11,4 16,7 17,13 12,17 6,17"/></clipPath><clipPath id="pn-clip-raw"><polygon points="10,2.5 14.5,7 13,17.5 7,17.5 5.5,7"/></clipPath><clipPath id="pn-clip-cut"><polygon points="10,2.5 16,7.5 16,12.5 10,17.5 4,12.5 4,7.5"/></clipPath>
   <linearGradient id="j-sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".5" stop-color="#b3c8ff" stop-opacity=".18"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
 </defs></svg>
 <div id="app">
@@ -387,14 +385,19 @@ const SHAPES = {
 };
 /* ready to watch (READY-WATCH, the flag's 8): a small ▶ at the stone's foot, an add as pre-studied is, never a state */
 const READY_ADD = `<circle cx="17.5" cy="17" r="5.2" fill="var(--surface)"/><circle cx="17.5" cy="17" r="4.4" fill="none" stroke="var(--ok)" stroke-width="1"/><path d="M16.2 14.7 20 17 16.2 19.3z" fill="var(--ok)"/>`;
-function stoneSvg(state, gem, pre, missing, ready) {
+/* new words since the mark (PRESTUDY-NEW; Sonic's pick (b), 12-10): a lit core inlaid in the stone, as the window's
+   (`stone_shapes.core_ops`): a halo and a core of the second accent round a pale heart, clipped to the stone's outline */
+const shapeOf = (state) => state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
+const PN_CORE = (sh) => `<g class="pnc" clip-path="url(#pn-clip-${sh})"><circle cx="10" cy="10.5" r="5.4" fill="var(--pre-core)" opacity=".5"/><circle cx="10" cy="10.5" r="3.6" fill="var(--pre-core)"/><circle cx="10" cy="10.5" r="1.5" fill="var(--pre-spark)"/></g>`;
+function stoneSvg(state, gem, pre, missing, ready, core) {
   const svg = stoneBody(state, gem, pre, missing);
-  return ready ? svg.replace(/<\/svg>\s*$/, READY_ADD + "</svg>") : svg;
+  const add = (core ? PN_CORE(shapeOf(state)) : "") + (ready ? READY_ADD : "");
+  return add ? svg.replace(/<\/svg>\s*$/, add + "</svg>") : svg;
 }
 function stoneBody(state, gem, pre, missing) {
   const key = `${state}.${gem}${pre ? ".pre" : ""}`;
   if (STONES[key]) return STONES[key];
-  const sh = state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
+  const sh = shapeOf(state);
   const pts = SHAPES[sh];
   let body;
   if (missing) body = `<polygon points="${pts}" fill="none" stroke="var(--ink-faint)" stroke-dasharray="2 2"/>`;
@@ -1298,9 +1301,9 @@ function growthHtml(i, big) {
 }
 function stoneBtn(i, ring) {
   const e = EPS[i], p = preOf(i), press = canPre(i);
-  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i));
-  const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`, dot = newCount(i) ? `<i class="pnd"></i>` : "";   // PRESTUDY-NEW: new since the mark
-  return press ? `<button class="${cls}" data-pre="${i}" data-stone="${i}" aria-label="${esc(epPart(i))}: pre-studied ${p.on ? "on" : "off"}">${st}${dot}</button>` : `<span class="${cls}" data-stone="${i}">${st}${dot}</span>`;
+  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i), newCount(i) > 0);   // PRESTUDY-NEW: the lit core
+  const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`;
+  return press ? `<button class="${cls}" data-pre="${i}" data-stone="${i}" aria-label="${esc(epPart(i))}: pre-studied ${p.on ? "on" : "off"}">${st}</button>` : `<span class="${cls}" data-stone="${i}">${st}</span>`;
 }
 function stoneTip(i) {
   const e = EPS[i], p = preOf(i), v = verb(e[5]);

@@ -446,6 +446,18 @@ def test_a_met_word_target_moves_to_a_sentence_target_met_with_no_new_word(libra
 
 
 @pytest.mark.parametrize("library", ["ja"], indirect=True)
+@pytest.mark.parametrize("revision", [64, 65])
+def test_a_word_plan_from_the_revisions_just_before_is_still_moved(library, revision, capsys):
+    # Why: the number Coverage % by sentences took moved at train 132's fold (64 → 66) — a plan written by a build
+    # between (KOTOBA-B's 64, KOTOBA-ROWBREAK's 65) still counted words, so its learner is moved over all the same.
+    root, language = library
+    _settings(root, strategy="coverage", target_coverage=85)
+    _old_plan(root, language, engine=f"3.0.27|schema40|rev{revision}")
+    assert _generate(root, language, "--target-coverage=80") is None
+    assert "Coverage % now counts sentences: 85% of words was" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("library", ["ja"], indirect=True)
 @pytest.mark.parametrize("case", ["own-target", "level-plan", "new-plan", "level-chosen", "other-language-plan"])
 def test_no_move_without_an_old_word_plan_on_coverage(library, case, capsys):
     # Why: a fresh pick of Coverage % (a Level plan before), a learner who set a sentence % already, a plan by
@@ -455,8 +467,8 @@ def test_no_move_without_an_old_word_plan_on_coverage(library, case, capsys):
                      **({"sentence_target_by_language": {language: 70}} if case == "own-target" else {}))
     # (mutant M13) results/ holds one language's run: another language's word plan moves nothing here
     _old_plan(root, "zh" if case == "other-language-plan" else language,
-              **({"target": 0} if case == "level-plan" else {"engine": "3.0.27|schema39|rev64"} if case == "new-plan"
-                 else {}))
+              **({"target": 0} if case == "level-plan"
+                 else {"engine": f"3.0.27|schema40|rev{analyzer.COVERAGE_SENTENCES_REV}"} if case == "new-plan" else {}))
     before = path.read_text(encoding="utf-8")
     assert _generate(root, language, "--target-coverage=80") is None
     assert "now counts sentences" not in capsys.readouterr().out

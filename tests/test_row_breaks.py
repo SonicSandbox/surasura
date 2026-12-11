@@ -65,6 +65,7 @@ KEPT = [
     ("こっちよ おいで。", "お[御,オ] | いで[出でる,イデ]"),                         # edge: おい + で crosses the glued お + いで
     ("大丈夫だよ おいで。", "お[御,オ] | いで[出でる,イデ]"),
     ("もちろん 金は返す。", "金[金,カネ]"),                                        # first: never the name キン
+    ("おお 山田", "山田[ヤマダ,ヤマダ]"),                                          # first: one kanji only — 山田 stays a name
     ("あと 2 杯だ", "杯[杯,バイ]"),                                                # count: never 杯 サカズキ
     ("10 時に会おう", "時[時,ジ]"),                                                # count: never 時 トキ
     ("犯人を 探しに行こう。", "探し[探す,サガシ]"),                                # verb: never the noun 探し
@@ -110,6 +111,23 @@ def test_the_cut_read_keeps_every_character_and_space_of_the_line(tagger, line):
     def joined(nodes):
         return "".join(n.white_space + n.surface for n in nodes)
     assert joined(tagger(line)) == line == joined(tagger._read(line))
+
+
+def test_a_cry_whose_glued_word_starts_with_it_still_cuts(tagger):
+    # Why: edge holds a cut back only when a glued word starts *inside* the cry and runs past it (お + いで); a glued
+    # word starting where the cry starts doesn't hold it, so うんと read alone stays the adverb, not the glued filler.
+    nodes = tagger("あの子達に うんと わがままを")
+    assert [(n.surface, n.feature.pos1) for n in nodes if n.surface == "うんと"] == [("うんと", "副詞")]
+
+
+def test_spaces_before_a_line_s_first_word_read_the_line_once(tagger, monkeypatch):
+    # Why: a run at the line's start is no row break (nothing before it), so the line is read glued, once — never
+    # cut there and read again piece by piece.
+    reads = []
+    real = tagger._read
+    monkeypatch.setattr(tagger, "_read", lambda *a: reads.append(a[0]) or real(*a))
+    assert _shown(tagger(" 君の番だ")) == _shown(real(" 君の番だ"))
+    assert reads == [" 君の番だ"]
 
 
 def test_a_tagger_made_for_glued_reads_never_cuts(tagger):

@@ -1003,7 +1003,10 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     counts Chinese (patterns_zh.py) into `patterns_zh[_<name>].db`, keyed as the token store keys it
     (Patterns_Chinese_Spec.md §8); `reinforce` is retired and ignored (an old command line may pass it).
     A library build records how big the library was as it read it, as the token store counts it (`library_tokens`,
-    `library_files`): Backfill builds the set again once the library has grown well past that (`backfill.growth`)."""
+    `library_files`): Backfill builds the set again once the library has grown well past that (`backfill.growth`).
+    While the store isn't ready (none yet, another schema: `library_size` None) it records its own walk's words and
+    files instead (JUNBAN-SIZE) — the store keeps a row for every library item, counted, set aside or kept — so the set
+    still keeps up with the library once the store is built."""
     db_path = db_path or default_db_path(language, name)
     kind, root, paths = corpus_files(corpus_dir, language)
     size = library_size(language) if kind == "library" else None     # a general corpus is no one's library
@@ -1053,6 +1056,8 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     if language == "zh":            # keyed in Simplified, cut as the analyzer cuts (Chinese spec §7)
         from modules.junban import patterns_zh
         meta.update(builder_version=patterns_zh.BUILDER_VERSION, script="s", reinforce=False)   # retired
+    if size is None and kind == "library":
+        size = counts.tokens, len(seen)
     if size is not None:
         meta.update(library_tokens=size[0], library_files=size[1])
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)

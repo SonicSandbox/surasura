@@ -1270,6 +1270,8 @@
           const w = J.wordNow(id), ks = J.shownLines(id, w).ks, carded = (w[6] & 8) === 8;
           const kind = !carded ? "none" : w[10] === 1 ? "second" : w[10] === 0 ? "first" : w[10] == null ? "pick" : null;
           if (kind && !kinds[kind] && ks[0] === 0 && (kind !== "second" || ks[1] === 1)) kinds[kind] = { i, wi };
+          // the marks' column (s3) wants three rows or more on the card-less word: the first such, else the first one
+          if (kind === "none" && kinds.none && !kinds.none.rows && ks[0] === 0 && ks.length >= 3) kinds.none = { i, wi, rows: ks.length };
         });
       }
       const tagOf = (li) => { const el = $(`#stage .lines > .ln[data-li="${li}"]`); return el ? J_MARK(el) : ""; };

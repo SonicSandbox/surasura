@@ -568,11 +568,15 @@ def pre_names(labels):
     return strings.ROWS_STONE_PRE_NAMES.format(names=shown + more)
 
 
-def stone_tip(ep, state, leaves):
+def stone_tip(ep, state, leaves, counted=False):
     """A stone's tip, the string's and an opened row's alike (W-1): when a mark takes its words off the list
-    (`leaves`: `view_rows.mark_moves_list`), the line that says so; a file pre-studied, the day it was (J-STONES)."""
+    (`leaves`: `view_rows.mark_moves_list`), the line that says so; a file pre-studied, the day it was (J-STONES);
+    `counted` (SPOILER-SAFE B2: `RowDelegate.counts`), why its sentences count as watched."""
     if stone_plan.is_pre(ep):
         state += strings.ROWS_STONE_PRE.format(date=pre_day(ep.prestudied))
+    if counted:
+        state += "\n" + (strings.ROWS_STONE_SEEN if ep.counted == "" else
+                         strings.ROWS_STONE_COUNTED.format(label=ep.counted))
     if leaves:
         state += strings.ROWS_STONE_LEAVES
     return strings.ROWS_STONE_TIP.format(label=ep.label, state=state, action=strings.ROWS_STONE_ACTION[ep.watched])
@@ -805,7 +809,7 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
         p.setPen(QPen(style.qcolor(col["warn"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)
-    elif status.kind in ("mine", "deleted", "nothing", "no_subs"):      # Kura-NT: *Nothing new* as *No cards*
+    elif status.kind in ("mine", "deleted", "nothing", "no_subs", "waits"):    # Kura-NT: *Nothing new* as *No cards*
         p.setPen(QPen(style.qcolor(col["line-hi"]), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(r, radius, radius)
@@ -1178,6 +1182,7 @@ class RowDelegate(QStyledItemDelegate):
         self.growth = None                           # Kura-GS: (item id) -> its growth snapshots or None (the window's
         #                                              numbers, `Numbers.growth`): the % hover's one line
         self.score = "words"                         # COMPREHENSION-1: `known_score`, the score painted (`set_score`)
+        self.spoilers = False                        # SPOILER-SAFE (B2): *Spoilers* filters — the dashed ✓ painted
 
     def set_score(self, score):
         """COMPREHENSION-1: `known_score` ("words" / "sentences") painted from now on — every picture keyed on it, so
@@ -1187,6 +1192,20 @@ class RowDelegate(QStyledItemDelegate):
             return False
         self.score = score
         return True
+
+    def set_spoilers(self, on):
+        """SPOILER-SAFE (B2): whether *Spoilers* filters (not *Allowed*) — the stones it counts as watched wear the dashed
+        ✓ from now on, every picture keyed on it. -> whether it changed."""
+        on = bool(on)
+        if on == self.spoilers:
+            return False
+        self.spoilers = on
+        return True
+
+    def counts(self, ep):
+        """SPOILER-SAFE (B2): does `ep`'s stone say *Spoilers* counts its sentences as watched (unwatched, counted by a
+        read rule: `view_rows.Episode.counted`, and the setting filters)?"""
+        return self.spoilers and not ep.watched and getattr(ep, "counted", None) is not None
 
     def _pct_tip(self, ep):
         """Up next's % hover (Kantan-B1), and Kura-GS's one line under it: what it was when added
@@ -1235,7 +1254,8 @@ class RowDelegate(QStyledItemDelegate):
         name = "ep" if kind == "ep" else "row"
         cache, kept = self._sprites[name], EPISODES_KEPT if kind == "ep" else SPRITES_KEPT
         key = (kind, payload.key if ident is None else ident, size.width(), size.height(), dpr, style.current(),
-               hovered, extra, scrub.drawing(), self.score)    # (a picture being taken: its own, scrubbed)
+               hovered, extra, scrub.drawing(), self.score, self.spoilers)    # (a picture being taken: its own,
+        #                                                                          scrubbed)
         hit = cache.get(key)
         if hit is not None and (hit[0] is payload or _same_face(hit[0], payload, kind)):
             if hit[0] is not payload:
@@ -1638,7 +1658,7 @@ class RowDelegate(QStyledItemDelegate):
             state = stone_state(ep)
             if ep.missing:
                 state += strings.ROWS_STONE_MISSING.format(word=ep.media_word or row.media_word)   # LM11b G1
-            tip = stone_tip(ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()))
+            tip = stone_tip(ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()), self.counts(ep))
             out.append(("stone", QRect(round(room.left() + x - 13), round(mid - 15), 26, 30), tip, ep))
         return out
 
@@ -1907,7 +1927,7 @@ class RowDelegate(QStyledItemDelegate):
                 out.append((NEW_PART, cols["diff"], None, ep))   # too, Mado-UN: a part, so its click is never Qt's)
             state = stone_state(ep)
             out.append(("stone", cols["tick"], stone_tip(
-                ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched())), ep))
+                ep, state, view_rows.mark_moves_list(row.tier, ep, self._keep_watched()), self.counts(ep)), ep))
         return out
 
     # --- W3.2 Q8: the ✂ seam between two episodes of an opened row (A3 `split`), and drop-to-join's outline (G3) --- #
@@ -2382,6 +2402,8 @@ class RowDelegate(QStyledItemDelegate):
             pre = self._pre_what(item, what)              # J-STONES: pre-studied's add, at full strength (the
             if pre is not None:                           # learner's own mark: never dimmed with its stone)
                 sheet.draw(p, at, pre)
+            if single and item.counted and self.spoilers:  # SPOILER-SAFE (B2): never dimmed either
+                self._paint_counted(p, sheet.rect_of(what, at))
             if single and (item.missing or item.removed):
                 below = sheet.rect_of(what, at).bottom() + 2.5
                 p.setPen(Qt.PenStyle.NoPen)
@@ -2390,6 +2412,25 @@ class RowDelegate(QStyledItemDelegate):
             if single and item.big and ring:
                 sheet.draw(p, at, ("ring", what[4]))
         p.restore()
+
+    @staticmethod
+    def _paint_counted(p, rect):
+        """SPOILER-SAFE (B2, mock B2): the add over a stone *Spoilers* counts as watched without its mark — a dashed ring
+        round it and a faint ✓ at its shoulder, in the quiet ink (an add over any state, as pre-studied's)."""
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(c("ink-dim"), 1.2)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        r = QRectF(rect)
+        side = min(r.width(), r.height())
+        ring = QRectF(r.center().x() - side / 2 - 1.5, r.center().y() - side / 2 - 1.5, side + 3, side + 3)
+        p.drawEllipse(ring)
+        p.restore()
+        tick = max(6.0, side * 0.42)
+        icon(p, "check", QRectF(ring.right() - tick * 0.7, ring.top() - tick * 0.35, tick, tick), c("ink-dim"),
+             width=1.3)
 
     def _paint_stat(self, p, status, r, mid, dpr):
         """What a row shows at rest right of its string: the Anki count (its mark and N in the learned green), or
@@ -2871,9 +2912,10 @@ class RowDelegate(QStyledItemDelegate):
             item = stone_plan._stone(ep, i, row.key, big)
             what = self._stone_what(item, plan.gem)
             pre = self._pre_what(item, what)         # J-STONES: its add, keyed with its picture
-            stone = (what, item.dim, big, pre)
+            counted = item.counted and self.spoilers       # SPOILER-SAFE (B2): the dashed ✓, keyed with it too
+            stone = (what, item.dim, big, pre, counted)
             out.append((r, ep, lambda q, ep=ep, w=w, h=h, stone=stone: self._paint_episode(
-                q, QRect(0, 0, w, h), ep, dpr, audio, stone, sheet), (ep.id, hero, audio, what, item.dim, pre),
+                q, QRect(0, 0, w, h), ep, dpr, audio, stone, sheet), (ep.id, hero, audio, what, item.dim, pre, counted),
                 (sheet is not None,)))
         return out
 
@@ -3008,6 +3050,8 @@ class RowDelegate(QStyledItemDelegate):
             p.restore()
             if pre is not None:                          # J-STONES: the add, never dimmed (as on the string)
                 sheet.draw(p, at, pre)
+            if len(stone) > 4 and stone[4]:              # SPOILER-SAFE (B2): the dashed ✓ (as on the string)
+                self._paint_counted(p, sheet.rect_of(what, at))
             if big:
                 sheet.draw(p, at, ("ring", what[4]))
         elif watched:

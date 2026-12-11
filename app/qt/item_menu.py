@@ -6,6 +6,8 @@ A3 `split`, 06 E4, E22).
 - *Study its cards first* ↔ *Done with its cards* (`Writer.pin`, the row's `studying` the state shown);
 - *What is it?* › the store's media types (`library_store.MEDIA_TYPES`), the row's own checked, and *Let Surasura tell*
   (`Writer.set_media_type` for its title; None goes back to the guess);
+- *Seen it before* (SPOILER-SAFE, Q4; only while *Spoilers* filters), ticked by the row's `seen`: its title's sentences
+  count as watched (`Writer.set_seen_before`; its toast's Undo);
 - *Split here…* (a part with 2+ files): on an opened row the hand was last on an episode of, after that episode; else a
   small list asks after which (`Writer.split`); the same split from the ✂ seam between two episodes of an opened row
   (`rows.RowsView.split_requested`);
@@ -482,6 +484,8 @@ class ItemActions(QObject):
             kinds.append(entry("type-to", label=strings.ITEM_TYPE_GUESS[0], tip=strings.ITEM_TYPE_GUESS[1],
                                checked=False, payload=None))
             out.append(entry("type", children=kinds))
+            if self._spoilers_filter():                 # SPOILER-SAFE (Q4): a title's mark, only while it counts
+                out.append(entry("seen", checked=bool(getattr(row, "seen", False))))
         if joinable(row) and len(row.episodes) >= 2:
             after = self._hovered_after(row)
             cuts = [k for k in range(1, len(row.episodes)) if view_rows.split_piece(row, k) is not None]   # B2-2
@@ -701,6 +705,8 @@ class ItemActions(QObject):
             self.pin(row, name == "pin")
         elif name == "type-to":
             self.set_type(row, payload)
+        elif name == "seen":                             # SPOILER-SAFE (Q4): the tick turns over
+            self.set_seen(row, not getattr(row, "seen", False))
         elif name == "split" and payload is not None:
             self.split(row, payload)
         elif name == "join" and payload is not None:
@@ -831,6 +837,23 @@ class ItemActions(QObject):
         work = row.work_id
         return self.moves._give(drag.Ticket(text, (row.key,), drag.ids_of(row)),
                                 lambda t: self.writer.set_media_type([work], media, label=t))
+
+    def set_seen(self, row, on):
+        """*Seen it before* (SPOILER-SAFE, Q4): the title's sentences count as watched (`on`), or no longer."""
+        if row.work_id is None or self.moves.refused() is not None:
+            return None
+        text = (strings.ITEM_SEEN_ON if on else strings.ITEM_SEEN_OFF).format(title=row.title)
+        work = row.work_id
+        return self.moves._give(drag.Ticket(text, (row.key,), drag.ids_of(row)),
+                                lambda t: self.writer.set_seen_before([work], on, label=t))
+
+    def _spoilers_filter(self):
+        """Whether the learner's *Spoilers* filters (not *Allowed*): *Seen it before* means something only then."""
+        try:
+            from app.connect.sentences import ALLOWED, spoilers_of
+            return spoilers_of(self._settings()) != ALLOWED
+        except Exception:               # (a settings read that fails: the entry stays out, as at Allowed)
+            return False
 
     def split(self, row, ep):
         """✂ *Split here*: a new part from `ep` to the end of `ep`'s own piece (a show the Soon line runs through holds

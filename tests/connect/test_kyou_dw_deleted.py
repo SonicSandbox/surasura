@@ -153,7 +153,7 @@ def test_a_deleted_card_whose_word_has_a_new_card_since_is_not_asked(lang, ledge
 OWN = NOTE - 5_000                  # the learner's own card for the word, older than anything Connect made
 
 
-def _swapped(lang, ledger, new_note, old_note=OWN, state="made"):
+def _swapped(lang, ledger, new_note, old_note=OWN, state="made", by=None):
     """A Swap that made `new_note` beside the learner's `old_note` (decision 6: the old one suspended, not deleted)."""
     from app.connect import swap
     swap.ensure(ledger)
@@ -161,7 +161,7 @@ def _swapped(lang, ledger, new_note, old_note=OWN, state="made"):
     with ledger.transaction():
         ledger.conn.execute("INSERT INTO swaps (language, word, reading, old_note, by, state, kind, new_note, at, "
                             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (lang, word, reading, old_note, swap.BY_SWAP, state, swap.NEW_CARD, new_note,
+                            (lang, word, reading, old_note, by or swap.BY_SWAP, state, swap.NEW_CARD, new_note,
                              "2026-11-22T10:00:00Z", "2026-11-22T10:00:00Z"))
 
 
@@ -187,17 +187,33 @@ def test_a_swaps_new_card_deleted_while_the_card_it_replaced_is_still_in_anki_is
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-@pytest.mark.parametrize("case", ["old-gone-too", "anki-down", "no-anki", "swap-undone"])
+@pytest.mark.parametrize("case", ["old-gone-too", "anki-down", "no-anki", "swap-undone", "bad-card"])
 def test_a_swaps_new_card_is_asked_as_before_when_its_old_card_is_gone_or_anki_cant_say(lang, ledger, case):
     # why: the old card deleted too (or a Bad card's, whose old card is the one deleted), Anki not answering, no Anki
     # handed to the look, or a Swap taken back: nothing proves the word is held — asked, today's behaviour
     from tests.connect.test_deleted_cards_every_run import FakeAnki
     _item, notes = _made(lang, ledger, n=1)
-    _swapped(lang, ledger, notes[0], state="undone" if case == "swap-undone" else "made")
+    from app.connect import swap
+    if case == "bad-card":                      # a Bad card's old card is the Connect card the learner deleted
+        _swapped(lang, ledger, notes[0], old_note=NOTE - 1, by=swap.BY_BAD_CARD)
+    else:
+        _swapped(lang, ledger, notes[0], state="undone" if case == "swap-undone" else "made")
     anki = {"old-gone-too": FakeAnki(still_there=()), "anki-down": FakeAnki(still_there={OWN}, down=1),
-            "no-anki": None, "swap-undone": FakeAnki(still_there={OWN})}[case]
+            "no-anki": None, "swap-undone": FakeAnki(still_there={OWN}), "bad-card": FakeAnki(still_there={OWN})}[case]
     assert _gone_with(lang, ledger, notes, anki) == 1
     assert [a["note_id"] for a in _asked(lang, ledger)["asked"]] == notes
+
+
+def test_a_big_look_reads_every_swap_in_parts(ledger, monkeypatch):
+    # why (review): the swaps are read in parts (SQLite's variable limit): a card in a later part is held back too
+    from app.connect import shelf
+    from tests.connect.test_deleted_cards_every_run import FakeAnki
+    monkeypatch.setattr(shelf, "GONE_CHUNK", 1)
+    _item, notes = _made("ja", ledger, n=3)
+    _swapped("ja", ledger, notes[0])
+    _swapped("ja", ledger, notes[2], old_note=OWN - 1)
+    _gone_with("ja", ledger, notes, FakeAnki(still_there={OWN, OWN - 1}))
+    assert [a["note_id"] for a in _asked("ja", ledger)["asked"]] == [notes[1]]
 
 
 def test_the_real_look_hands_anki_to_the_swap_check(real_look):

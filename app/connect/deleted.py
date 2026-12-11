@@ -109,9 +109,12 @@ def _old_still_there(conn, language, notes, anki):
     if not notes or anki is None or not _has(conn, "swaps"):
         return set()
     from app.connect import shelf, swap
-    pairs = conn.execute(
-        f"SELECT new_note, old_note FROM swaps WHERE language = ? AND state = ? AND old_note IS NOT NULL AND "
-        f"new_note IN ({','.join('?' * len(notes))})", [language, swap.MADE] + list(notes)).fetchall()
+    pairs = []
+    for at in range(0, len(notes), shelf.GONE_CHUNK):       # a big look stays under SQLite's variable limit
+        part = list(notes[at:at + shelf.GONE_CHUNK])
+        pairs += conn.execute(
+            f"SELECT new_note, old_note FROM swaps WHERE language = ? AND state = ? AND old_note IS NOT NULL AND "
+            f"new_note IN ({','.join('?' * len(part))})", [language, swap.MADE] + part).fetchall()
     if not pairs:
         return set()
     try:

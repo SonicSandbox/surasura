@@ -732,6 +732,40 @@ def test_undoing_a_merge_gives_the_kept_title_its_own_group_back_and_keeps_every
         assert store.group_of(keep) == since and store.group_of(work)["label"] == "SubsB"
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_one_change_of_two_merges_into_one_title_is_undone_last_first(language):
+    """STORE-SWEEP 1 (its mutant M17): `join_hato_folders` makes every merge of its pass ONE Change, so two merges into
+    one show record two group entries for it — Connect's switch from the first title, then (nobody asked for the
+    merge: `users_first`) the learner's own switch from the second over it. The Undo puts them back last first: the
+    kept title ends with its own group again, never the first merge's."""
+    store, data_dir = _empty(language)
+    src = _drive("Anime")
+    show, a, b, v = _show(language, src, video=False)
+    other, second = _SHOWS[language][0], _SHOWS[language][0] + " 2"
+    _write(os.path.join(src, other, f"{other} - 01.{_OURS[language]}.srt"), _text(language, 3, " other"))
+    for n in (1, 2):                                   # (texts of its own: a copy of the first show's is no episode)
+        for g, ext in (("A", "ass"), ("B", "srt")):
+            _write(os.path.join(src, second, f"[Subs{g}] {second} - {n:02d}.{_OURS[language]}.{ext}"),
+                   _text(language, n + 3, f" {g}{ext} second"))
+    with store:
+        _look(store, language, store.add_source(src), first=True)
+        works = dict(store.conn.execute("SELECT parent_folder, work_id FROM items"))
+        work, keep, his = works[show], works[other], works[second]
+        for wid, by in ((work, "connect"), (his, "user")):
+            ep2 = sorted(i for (i,) in store.conn.execute("SELECT id FROM items WHERE work_id = ?", (wid,)))[1]
+            assert ep2 in store.switch_group(wid, store.other_subtitles(ep2)[0]["group"], by=by).switched
+        mine = store.group_of(keep)
+        with store._command("join_hato_folders", "sync") as cmd:        # as the helper's pass: one Change, two merges
+            change = store._change(cmd, "join_hato_folders")
+            change.works = {"rows": [], "items": [], "fields": [], "created": []}
+            assert store._merge_into(cmd, change, keep, [work], users_first=True)
+            assert store._merge_into(cmd, change, keep, [his], users_first=True)
+        assert store.group_of(keep)["by"] == "user" and len(change.works["groups"]) == 2, "both merges recorded"
+        store.undo(change)
+        assert store.group_of(keep) == mine
+        assert store.group_of(work)["by"] == "connect" and store.group_of(his)["by"] == "user"
+
+
 def test_hatos_text_is_held_by_a_switch_never_written_over():
     """An episode whose text is hato's (its pairing row, K3): a switch leaves it as it is, listed held (LM3 reads
     hato's items), and counts every other episode as before."""

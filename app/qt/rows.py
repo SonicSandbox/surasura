@@ -47,6 +47,7 @@ from PyQt6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDel
 from app import scrub, theme, unicode_ranges
 from app.qt import motion, stones, strings, style
 from app.qt import covers as qcovers                 # --- W3.2 Q6: a title's own picture, decoded off the GUI thread
+from app.connect import feed as connect_feed     # RR-FIX (B): the swap pill's mark (no Qt, no Tk)
 from app.services import stone_plan, view_rows
 
 ROW_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -741,6 +742,13 @@ def status_tip(status):
     return strings.ROWS_WAITING_TIP.format(label=status.label, tip=status.tip)
 
 
+def mark_alone(status):
+    """RR-FIX (B; Sonic 2026-12-10: "does it even need the spinner if it has the swap icon?"): a Swap's pill while
+    tsubasa checks its subtitles against the audio is its swap mark alone (`feed.SWAP_PILL`), no mining icon before it
+    — its title's row keeps the spinner, its hover the whole line."""
+    return status.kind == "mining" and status.label == connect_feed.SWAP_PILL
+
+
 def pill_size(status, dpr=1.0):
     f = fz()
     text = pill_text(status)
@@ -749,6 +757,9 @@ def pill_size(status, dpr=1.0):
         h = round(theme.SIZES["status-pill"] * f)
         return QSize(max(h, round(13 + 12 * f)), h)
     w_text = TEXT.metrics("status-pill", dpr=dpr).horizontalAdvance(text)
+    if mark_alone(status):                          # RR-FIX (B): the mark alone, no icon's room
+        h = round(theme.SIZES["status-pill"] * f)
+        return QSize(max(h, round(pad * 2 * f + w_text)), h)
     return QSize(round(pad * 2 * f + 13 + 6 * f + w_text), round(theme.SIZES["status-pill"] * f))
 
 
@@ -821,6 +832,13 @@ def paint_pill(p, status, rect, dpr=1.0, audio=False):
         p.drawRoundedRect(r, radius, radius)
     pad = (8 if status.kind == "no_media" else 9) * f
     text = pill_text(status)
+    if mark_alone(status):                          # RR-FIX (B): the swap mark alone, centred, no spinner
+        colour = style.qcolor(col[ink])
+        w_text = TEXT.metrics("status-pill", dpr=dpr).horizontalAdvance(text)
+        TEXT.draw(p, rect.center().x() - w_text / 2, rect.center().y(), text, "status-pill", w_text + 2, colour,
+                  dpr=dpr)
+        p.restore()
+        return
     if text:
         ic = QRectF(rect.x() + pad, rect.center().y() - 6.5, 13, 13)
     else:                                           # row 38: the icon alone, centred

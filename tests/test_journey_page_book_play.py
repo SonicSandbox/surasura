@@ -152,7 +152,8 @@ def test_a_learner_plays_a_book_line_from_its_chapter_then_asks_its_card_from_it
     assert played["src"] == chapter, (played, chapter)
     start, _end = _cue(book["srts"][1], said)
     assert len(played["at"]) == 1 and abs(played["at"][0] - start) < 0.01, (played, start)
-    assert toast.startswith("Asked: Connect makes ") and at["word"] in toast, toast
+    # the toast in plain words: the word first, no English possessive after it (JOURNEY-ICONS)
+    assert toast.startswith(at["word"] + ": asked, Connect makes its card from this line") and "'s" not in toast, toast
     [row] = swap._rows(ledger, "1 = 1")
     assert (row["word"], row["line_id"], row["line"], row["state"]) == (at["word"], swap.book_line_id(
         jr_item(language, book)), said, swap.ASKED)

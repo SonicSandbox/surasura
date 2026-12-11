@@ -434,8 +434,8 @@ def test_a_hand_edited_first_meeting_switch_reaches_the_page_as_shown():
 # (lang, sentences per word, the head's first_meeting, the kinds of word each case must reach). Every sixth fixture
 # word's first line is from another episode (Only i+1's case), so the first meeting is second or not shown at all.
 MEET_CASES = [
-    ("ja", 3, None, {"first", "later", "none", "card"}),
-    ("zh", 3, None, {"first", "later", "none", "card"}),
+    ("ja", 3, None, {"first", "later", "none", "card", "cardx"}),
+    ("zh", 3, None, {"first", "later", "none", "card", "cardx"}),
     ("ja", 1, "false", {"only", "none"}),             # one line a word, and a hand-edited head value
     ("zh", 1, "false", {"only", "none"}),
 ]
@@ -443,10 +443,11 @@ MEET_CASES = [
 
 @needs_edge
 @pytest.mark.parametrize("lang,sentences,head,kinds", MEET_CASES, ids=[f"{c[0]}-{c[1]}" for c in MEET_CASES])
-def test_the_first_meeting_line_is_marked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
-    # Sonic's ruling: the first-meeting sentence is its own marked line, shown by default, hideable. The page marks the
-    # line already shown whose source is the word's own episode and adds, drops or moves no other: the checks work
-    # out each word's expected lines from its own data, and count what each press of the switch redrew
+def test_the_first_meeting_line_shows_unmarked_and_its_switch_redraws_only_those_lines(tmp_path, lang, sentences, head, kinds):
+    # Sonic's ruling: the first-meeting sentence is its own line, shown by default, hideable — with no mark of its own
+    # (12-11: "Why have the pin at all?"). The page finds the line already shown whose source is the word's own episode
+    # and adds, drops or moves no other: the checks work out each word's expected lines from its own data, count what
+    # each press of the switch redrew, and see ☆ (the card to be made) on a card-less word's first line shown
     import journey_page_run as runner
     parts = fx.build(lang, 200, sentences=sentences, first_meeting=head)
     path = runner.page_file(str(tmp_path), lang, 200, parts=parts)

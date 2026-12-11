@@ -121,7 +121,7 @@ DEFAULT_SETTINGS = {
     # `source_display`, `logic.context.max_contexts`). Unused until the cut-over (J-CUT). Look settings, applied in the
     # page — never in a signature (analyzer._NON_ANALYSIS_SETTINGS): *Pitch and tones* "shown" · "hidden" (until F);
     # *Word size* / *Sentence size* "s" · "m" · "l"; *Keys* "qwerty" · "dvorak" · the learner's own {action: key};
-    # *Where you'll first meet it* (the sentence you first meet the word in, its own marked line) shown or not. A data
+    # *Where you'll first meet it* (the sentence you first meet the word in, its own line) shown or not. A data
     # setting, the render's (never a run's): *Meanings* "en" (JMdict / CC-CEDICT) · "yours_en" (yours, then English) · "yours"
     # (J-CUT puts it in the render signature with the render that reads it); no default here (None: not chosen), so
     # `journey_settings.meanings_unchosen` reads Yours, then English once Anki Miner's dictionaries are found and a

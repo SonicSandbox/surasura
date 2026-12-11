@@ -1059,7 +1059,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // the line its card holds (or will take): one icon at the sentence's end, the words in its hover (STORE-SWEEP 4, Sonic
   // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for the card that is made, a dashed ☆
   // for the card that will be made (Surasura's pick; Sonic 12-11, PROVISIONAL)
-  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && !ask && pick;
+  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && pick;   // (`pick`: never an asked word's)
   // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
   const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}"></span>`
     : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}"></span>` : ask ? askTag(ask) : "";
@@ -1125,8 +1125,9 @@ function linesPart(id, w, list) {
   let h = "";
   const sel = !list ? S.line : CHOSEN.has(id) ? Math.min(CHOSEN.get(id), ks.length - 1) : -1;   // List: only a line chosen on its card
   // Surasura's pick, the dashed ☆ (Sonic 12-11): the card that will be made — only a word with no card (none in Anki,
-  // none made or asked here), on the first line shown (the one ⇄ / Add now takes until you choose another)
-  const pk = !(w[6] & 8) && !MADE_W.has(w[0]) && !(ASKS.size && [...ASKS.values()].some((x) => x.word === w[0])) ? ks[0] : -1;
+  // none asked or made here: a made one is an ask too), on the first line shown (the one ⇄ / Add now takes until you
+  // choose another)
+  const pk = !(w[6] & 8) && !(ASKS.size && [...ASKS.values()].some((x) => x.word === w[0])) ? ks[0] : -1;
   ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
   // SPOILER-SAFE (C1, PROVISIONAL words): under Settings' *Spoilers* a word with no line in what you've watched waits

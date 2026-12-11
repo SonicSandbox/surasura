@@ -169,3 +169,23 @@ def test_the_count_is_read_only_when_the_store_moved_and_a_failed_read_is_read_a
     assert reader._pn_counts(h, False) == {} and h.calls == 3, "read again though the store didn't move"
     assert not reader._pn_failed
     assert reader._pn_counts(h, False) is reader._pn and h.calls == 3, "read once: nothing more until the store moves"
+
+
+def test_a_count_read_that_failed_lights_the_core_at_the_next_look_with_no_other_write(window, monkeypatch):
+    """The draw wrote 2 waiting words, and the window's count read hit a busy moment: the next look reads it again
+    though nothing else wrote since — the core lights without waiting for another store write."""
+    seed, win = window("ja")
+    lst = current(win)
+    i, row, item, ep = _marked(seed, lst)
+    from tests.fixtures import standin_store
+    real, failed = standin_store.StandinStore.prestudy_counts, []
+
+    def once_busy(self):
+        if not failed:
+            failed.append(1)
+            raise RuntimeError("database is locked")
+        return real(self)
+    monkeypatch.setattr(standin_store.StandinStore, "prestudy_counts", once_busy)
+    seed.library.set_waiting({ep.id: 2})
+    assert wait_until(lambda: lst.model().entries[i][1].episodes[item.index].pn_new == 2), "read again, lit"
+    assert failed == [1]

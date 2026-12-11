@@ -255,6 +255,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "put_back_shelf", "leave_shelf",                                              # Kyou-SH
            "undo_tidy", "leave_tidy",                                                    # Kyou-SH2
            "swap_green", "leave_green",                                                  # SWAP-GREEN b
+           "swap_spoilers", "leave_spoilers",                                            # SPOILER-SAFE D2
            "dw_all_known", "dw_all_ignore", "dw_all_bad", "dw_leave",  # Kyou-DW: the whole card (All parsing
            "dw_forget_all", "dw_keep_old",                             # mistakes only asks its follow-up: Kyou-DW 3)
            "dw_all_word_wrong", "dw_all_only_line",
@@ -1018,6 +1019,7 @@ class NeedsYou(QObject):
         self.answer_swap = _answer_swap         # SWAP-ASK (on a worker; tests replace it)
         self.drop_swaps, self.restore_swaps = _drop_swaps, _restore_swaps       # SWAP-ASK s3: the ask's ✕, its Undo
         self.every_time = {}                    # SWAP-ASK: the ask's *Use this every time*, by its card (on: unset)
+        self.accept_spoilers, self.decline_spoilers = _accept_spoilers, _decline_spoilers    # SPOILER-SAFE D2
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
                               "ask_hato": _connect_callable("hato", "backfill"),
@@ -2829,6 +2831,17 @@ class NeedsYou(QObject):
     def _do_leave_green(self, entry, _line):
         self._clear("leave_green", entry, self.decline_green, self.language, said=strings.NEEDS_GREEN_LEFT)
 
+    # SPOILER-SAFE D2: *Spoilers* switched on — the never-studied cards with a sentence from what you haven't watched
+    def _do_swap_spoilers(self, entry, _line):
+        def done(n):
+            self._say(strings.NEEDS_SPOILERS_SWAPPED_ONE if n == 1 else strings.NEEDS_SPOILERS_SWAPPED.format(n=n)
+                      if n else strings.NEEDS_GREEN_SWAPPED_NONE)
+            self.refresh()
+        self._press("swap_spoilers", entry, self.accept_spoilers, self.language, then=done)
+
+    def _do_leave_spoilers(self, entry, _line):
+        self._clear("leave_spoilers", entry, self.decline_spoilers, self.language, said=strings.NEEDS_SPOILERS_LEFT)
+
     # the shows behind the backlog (Michi-C, A7B-2): New arrivals' own *Soon*, through the window's writer
     def _do_add_shows(self, entry, _line):
         if give_shows(self.win, (entry.data or {}).get("ids"), (entry.data or {}).get("shows"), self.language) is None:
@@ -3233,6 +3246,17 @@ def _accept_green(language):
 def _decline_green(language):
     from app.connect import review_loop
     return review_loop.decline_offer(language)
+
+
+def _accept_spoilers(language):
+    """(A worker.) SPOILER-SAFE D2, *Swap them* -> how many cards were asked for (Connect, woken, swaps them)."""
+    from app.connect import spoiler_offer
+    return spoiler_offer.accept(language)
+
+
+def _decline_spoilers(language):
+    from app.connect import spoiler_offer
+    return spoiler_offer.decline(language)
 
 
 def _settings_switch_on(settings, log):

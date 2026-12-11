@@ -143,6 +143,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .fl { margin-left:auto; opacity:0; border:0; background:none; color:var(--ink-faint); cursor:pointer; font-size:14px; min-width:32px; min-height:32px; border-radius:6px; flex:none; }
 .ln:hover .fl, .fl.lit, .fl.wait, .fl.queued { opacity:1; } .fl.lit { color:var(--warn); }
 .more { color:var(--ink-dim); font-size:12px; padding:6px 12px; }
+.nos { color:var(--ink-dim); font-size:13px; padding:9px 12px; border:1px dashed var(--line-hi); border-radius:7px; } .nos b { color:var(--ink); font-weight:600; }
 /* the desk */
 .card { border:1px solid var(--line-hi); border-radius:12px; background:var(--surface); padding:14px 16px; margin-bottom:18px; }
 .card h4 { margin:0; display:flex; align-items:center; gap:8px; font:700 13.5px var(--f-ui); }
@@ -1108,7 +1109,9 @@ function linesPart(id, w, list) {
   const pk = (w[6] & 8) && !ks.includes(cardLine(w)) ? ks[0] : -1;
   ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
-  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}</div>`;
+  // SPOILER-SAFE (C1, PROVISIONAL words): under Settings' *Spoilers* a word with no line in what you've watched waits
+  const nos = !w[9].length && HEAD.settings && HEAD.settings.spoilers ? `<div class="nos"><b>No sentence yet</b> from what you've watched. Its card comes after you watch its episode.</div>` : "";
+  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}${nos}</div>`;
 }
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];

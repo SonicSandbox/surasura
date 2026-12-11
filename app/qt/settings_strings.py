@@ -341,10 +341,11 @@ ROWS = {
                               "sentence dial best nearest which sentence card sentence line example context young "
                               "words recently learned i+1 better sentence"),
     # Kyou-A (Sonic's answers 1–5, 2026-11-15): the library's own option (settings_store.py) — Mado-PZ2 (Sonic,
-    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name
+    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name.
+    # JUNBAN-ORDER (3.0.27, PROVISIONAL): each title's cards follow the learner's Study order, never Score of its own
     "new_cards_from": ("Learn two shows at once",
-                       "On: your new cards a day split evenly between Current's first two titles, the most useful "
-                       "words first. Off: Current in order. Study its cards first still goes ahead",
+                       "On: your new cards a day split evenly between Current's first two titles, each in your Study "
+                       "order. Off: Current in order. Study its cards first still goes ahead",
                        "On: Current's first two titles side by side. Off: Current in order.",
                        "parallel side by side two shows both shows at the same time new cards top two titles split "
                        "order mine new cards come from"),
@@ -712,6 +713,9 @@ ROWS = {
     "max_contexts": ("Up to", "", "Most example sentences per word", "max sentences per word"),
     "ensure_audio_example": ("Always include one with audio", "",
                              "A word always gets one video example, so you can hear it.", "audio example video"),
+    # SPOILER-SAFE (PROVISIONAL words but the three steps, Sonic's): *Spoilers*
+    "spoilers": ("Spoilers", "", "How far past what you've watched a sentence may come from",
+                 "spoilers spoiler watched unwatched next episode none safe"),
     "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
                   "hard cap max chars"),
     "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
@@ -828,6 +832,7 @@ OPTIONS = {
     "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
+    "spoilers": {"allowed": "Allowed", "next": "Next episode only", "none": "None"},     # SPOILER-SAFE (Sonic's words)
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
     "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
@@ -873,6 +878,10 @@ OPTION_TIPS = {
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",
                   "program": "▶ opens an EPUB in a program you choose"},
+    # SPOILER-SAFE (Sonic 12-09, PROVISIONAL words): a word under *None* waits for its line; the card right after
+    # watching is *Keep studying watched episodes*' (its row's label, said as it is)
+    "spoilers": {"none": "⏳ A waiting word is learned before its next time. For its card right after watching, "
+                         f"turn on {ROWS['keep_watched'][0]}."},
     "finish_cards": {"ask": "Finishing asks: keep its cards in order, or leave them out.",
                      "keep": "Its new cards stay in your order, as they are",
                      "out": "Its new cards leave your order: suspended and tagged, never deleted."},
@@ -1190,7 +1199,8 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 
 # --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
 # A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
-QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words"}
+QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
+         "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
 READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet

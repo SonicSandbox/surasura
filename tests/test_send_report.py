@@ -203,7 +203,11 @@ def test_it_goes_with_telemetry_on_or_off_and_the_headers_are_the_same(saved, re
     assert probe_person.TELEMETRY_ID not in json.dumps(receiver.got[0]["headers"])
 
 
-def test_a_sent_report_leaves_the_list_and_its_zip_is_kept_on_this_pc(saved, receiver):
+def test_a_sent_report_leaves_the_list_and_its_zip_is_kept_on_this_pc(saved, receiver, monkeypatch):
+    # the day the send writes and the day sent_today reads, pinned (the seam `_today`): a run crossing midnight between
+    # them read two days (tests/FLAKES.md, the midnight tests)
+    day = send_report._today()
+    monkeypatch.setattr(send_report, "_today", lambda now=None: day)
     send_report.build("ja")
     send_report.send()
     assert report.listed() == [] and send_report.waiting() is None

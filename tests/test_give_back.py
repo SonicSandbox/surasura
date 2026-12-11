@@ -274,6 +274,13 @@ def test_in_a_sentence_a_rare_compound_is_its_parts_unless_one_is_bound(library,
         held.setdefault((tuple(word), text_hash), set()).update(map(tuple, cowords))
         return real(self, word, src, number, chars, text_hash, cowords, *rest, **options)
     monkeypatch.setattr(sentence_table.Packer, "add", add)
+    real_lines = sentence_table.Packer.add_lines
+
+    def add_lines(self, words, src, number, chars, text_hash, cowords=(), *rest, **options):
+        for word in words:              # (the walk offers a sentence's lines in one call: COVERAGE-SPEED A)
+            held.setdefault((tuple(word), text_hash), set()).update(map(tuple, cowords))
+        return real_lines(self, words, src, number, chars, text_hash, cowords, *rest, **options)
+    monkeypatch.setattr(sentence_table.Packer, "add_lines", add_lines)
     _run(library, "--min-freq", "3")
 
     def units_with(word, text):

@@ -252,6 +252,91 @@ def test_a_sentence_not_heard_or_a_cue_without_the_word_is_the_books_card_never_
     assert lineup.place("或春の日暮です。", "日暮", lineup.cues(state)).start == 17.882, "a short line, its own cue"
 
 
+# 鉄冠子's speech in 杜子春: one paragraph, one 「…」 of five sentences, 188 characters — one unit (one cue) for Anki
+# Miner's sync, which never ends a sentence inside 「…」
+SPEECH = ("「おれはこれから天上へ行つて、西王母に御眼にかかつて来るから、お前はその間ここに坐つて、おれの帰るのを待つてゐるが好い。"
+          "多分おれがゐなくなると、いろいろな魔性が現れて、お前をたぶらかさうとするだらうが、たといどんなことが起らうとも、"
+          "決して声を出すのではないぞ。もし一言でも口を利いたら、お前は到底仙人にはなれないものだと覚悟をしろ。好いか。"
+          "天地が裂けても、黙つてゐるのだぞ。」")
+
+
+def _speech_state(tmp_path):
+    """A line-up of one file whose cues are a short sentence of the book and 鉄冠子's whole speech."""
+    audio = _audio_files(tmp_path, n=1)
+    srt = tmp_path / "toshisyun_01.srt"
+    srt.write_text(_srt_of(["杜子春はすぐに返事をしました。", SPEECH]), encoding="utf-8")
+    return {"status": lineup.DONE, "grade": "A",
+            "files": [{"audio_file": audio[0], "subtitle_file": str(srt), "status": "synced"}]}, audio, str(srt)
+
+
+def test_a_word_whose_spoken_unit_runs_past_never_longer_than_goes_as_the_books_card_cut_to_its_sentence(tmp_path):
+    """LONGSENT-FIX (Sonic's C2, 12-11): an audio card is the cue's whole unit — 鉄冠子's 188-character speech for a
+    word of one of its sentences (70 and 17 characters). With *Never longer than* 100 the word goes as the book (Anki Miner cuts that
+    card to the sentence, #148; no sentence audio); a word whose unit is within the cap keeps its clip; a sentence
+    past the cap itself keeps its clip (the book's card would be no shorter: the pick's fallback); no cap (0), as
+    before."""
+    state, audio, srt = _speech_state(tmp_path)
+    assert len(SPEECH) == 188
+    words = [
+        {"word": "魔性", "reading": "マショウ", "surface": "魔性",
+         "line_text": "多分おれがゐなくなると、いろいろな魔性が現れて、お前をたぶらかさうとするだらうが、たといどんなことが起らうとも、"
+                      "決して声を出すのではないぞ。"},
+        {"word": "返事", "reading": "ヘンジ", "surface": "返事", "line_text": "杜子春はすぐに返事をしました。"},
+        {"word": "天地", "reading": "テンチ", "surface": "天地", "line_text": "天地が裂けても、黙つてゐるのだぞ。"},
+        {"word": "仙人", "reading": "センニン", "surface": "仙人", "line_text": SPEECH},
+    ]
+    assert len(words[0]["line_text"]) == 70 and len(SPEECH) == 188
+
+    def cut(cap):
+        groups, rest = lineup.split(words, state, cap=cap)
+        return [w["word"] for ws in groups.values() for w in ws], [w["word"] for w in rest]
+    assert cut(0) == (["魔性", "返事", "天地", "仙人"], []), "no cap: every word its clip, as before"
+    assert cut(100) == (["返事", "仙人"], ["魔性", "天地"])
+    assert cut(200) == (["魔性", "返事", "天地", "仙人"], []), "the unit within the cap: its clip"
+    assert cut(188) == cut(200), "188 is not past a cap of 188"
+    assert cut(70) == (["返事", "仙人"], ["魔性", "天地"]), "a 70-character sentence is within a cap of 70"
+    assert cut(69) == (["魔性", "返事", "仙人"], ["天地"]), "past a cap of 69 itself: its clip (B's case)"
+    assert lineup.split(words, state) == lineup.split(words, state, cap=0), "the cap is 0 unless handed in"
+
+
+def test_a_cue_made_elsewhere_with_no_size_is_never_sent_as_the_book_for_its_length(tmp_path, monkeypatch):
+    """`Cue.size` None (a cue another reader built, a clip's): `split` never reads a length it doesn't have."""
+    state, audio, srt = _speech_state(tmp_path)
+    real = lineup.cues
+    sized = real(state)
+    assert [c.size for c in sized] == [15, 188], "a cue's size is its text as the card shows it"
+    words = [{"word": "魔性", "reading": "マショウ", "surface": "魔性", "line_text": "いろいろな魔性が現れて、"}]
+    monkeypatch.setattr(lineup, "cues", lambda s: [c._replace(size=None) for c in real(s)])
+    groups, rest = lineup.split(words, state, cap=100)
+    assert rest == [] and [w["word"] for ws in groups.values() for w in ws] == ["魔性"]
+
+
+def test_mine_hands_the_learners_never_longer_than_to_the_line_ups_cut(tmp_path, monkeypatch):
+    """`Steps.mine` (and a swap's render) cut a lined-up book with the learner's *Never longer than* as settings.json
+    has it now (`verbs._sentence_length`: 150 by default, 0 none)."""
+    from app.cli import verbs
+    state, audio, srt = _speech_state(tmp_path)
+    lined = dict(state, key="k")
+    seen = []
+    real = lineup.split
+
+    def split(words, st, cap=0):
+        seen.append(cap)
+        return real(words, st, cap=cap)
+    monkeypatch.setattr(lineup, "split", split)
+    steps = runner.Steps({})
+    monkeypatch.setattr(steps, "_mine_one", lambda lang, job, run, ws, attempt: {
+        "outcomes": [{"word": w["word"], "reading": w["reading"], "outcome": "made"} for w in ws], "app": "3.11.0",
+        "doubt": False, "tag_pending": [], "stopped": False})
+    words = [{"word": "返事", "reading": "ヘンジ", "surface": "返事", "line_text": "杜子春はすぐに返事をしました。"}]
+    picked = {"reading": "book.epub", "book": "book.epub", "video": None, "subtitle": None, "lineup": lined}
+    for logic, want in (({"context": {"max_chars": 100}}, 100), ({}, 150), ({"context": {"max_chars": 0}}, 0)):
+        monkeypatch.setattr(verbs, "settings", lambda logic=logic: {"target_language": "ja", "logic": logic})
+        seen.clear()
+        steps.mine("ja", {"id": 3}, picked, words, 1)
+        assert seen == [want]
+
+
 def test_a_file_anki_miner_couldnt_match_gives_no_cue_and_an_srt_that_cant_be_read_gives_none(tmp_path):
     state, audio = _state_of_resources(tmp_path)
     state["files"][0]["status"] = "no_match"

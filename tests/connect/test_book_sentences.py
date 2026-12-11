@@ -179,6 +179,55 @@ def test_a_books_word_is_cut_from_a_sentence_within_the_learners_length_before_a
     assert line((40, 45, 0)).startswith("空には、"), "no cap: too long before too short"
 
 
+SPIDER = os.path.join(RESOURCES, "ja", "books", "split_2x", "蜘蛛の糸_02.txt")
+
+
+@pytest.mark.parametrize("cap, past", [(100, False), (0, True)])
+def test_a_books_word_with_a_sentence_within_never_longer_than_never_gets_one_past_it_though_others_took_it(cap, past):
+    # why (LONGSENT-FIX, a tester's 154-character card; RR-LONGSENT F2): *Never longer than* is the learner's own
+    # "never", so it goes before "a line no other word took". 芥川「蜘蛛の糸」: 血の池 is in three sentences, 59, 84
+    # and 102 characters; 甲斐 and 這い上る take the 59 and the 84 first — today 血の池 then got the 102. With a cap
+    # of 100 it shares the 59 (a shared sentence is a preference); with no cap (0) the pick is as before
+    read, tokens = cues.reading(SPIDER, "ja")
+    keys = {t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma in ("甲斐", "這い上る", "血の池")}
+    listed = {keys["甲斐"]: 0, keys["這い上る"]: 1, keys["血の池"]: 2}
+    got = pick.pick(read, tokens, "ja", lambda k: k not in listed, mode="list", listed=listed,
+                    sentence_length=(14, 25, cap))
+    lines = {w["word"]: w["line_text"] for w in got["words"]}
+    assert [len(lines["甲斐"]), len(lines["這い上る"])] == [59, 84], "the setup: they took the two within 100"
+    assert sorted(len(pick.book_line(read[t.cue].text)) for t in tokens if t.lemma == "血の池") == [59, 84, 102]
+    assert len(lines["血の池"]) == (102 if past else 59)
+
+
+def test_a_chinese_books_word_with_a_sentence_within_never_longer_than_never_gets_one_past_it(tmp_path):
+    # why (LONGSENT-FIX): the cap reads a book's sentence in either language — 图书馆 is in a 42-character sentence
+    # and a 14-character one that 老朋友 took first; with a cap of 20 it shares the short one, without a cap it takes
+    # the line no other word took, as before
+    book = tmp_path / "图书馆.txt"
+    book.write_text("　他说图书馆旁边新开了一家咖啡店，每天下午都有很多学生坐在窗边一边喝咖啡一边复习功课。\n"
+                    "　昨天我在图书馆遇到了老朋友。\n", encoding="utf-8")
+    read, tokens = cues.reading(str(book), "zh")
+    keys = {t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma in ("图书馆", "老朋友")}
+    listed = {keys["老朋友"]: 0, keys["图书馆"]: 1}
+
+    def line(lengths):
+        got = pick.pick(read, tokens, "zh", lambda k: k not in listed, mode="list", listed=listed,
+                        sentence_length=lengths)
+        return {w["word"]: w["line_text"] for w in got["words"]}
+    assert line((5, 15, 20)) == {"老朋友": "昨天我在图书馆遇到了老朋友。", "图书馆": "昨天我在图书馆遇到了老朋友。"}
+    assert line((5, 15, 0))["图书馆"].startswith("他说图书馆"), "no cap: the line no other word took"
+    assert line(None)["图书馆"].startswith("他说图书馆")
+
+
+def test_a_books_word_whose_every_sentence_is_past_never_longer_than_is_still_sent_on_one(tmp_path):
+    # why (LONGSENT-FIX keeps B1 until Sonic answers B): the cap only orders a word's sentences — a word with none
+    # within it is still sent, on the one the other rules choose
+    read, tokens = cues.reading(SPIDER, "ja")
+    key = next((t.lemma, t.reading) for t in tokens if t.lemma == "血の池")
+    got = pick.pick(read, tokens, "ja", lambda k: k != key, mode="list", listed={key: 0}, sentence_length=(14, 25, 50))
+    assert [w["word"] for w in got["words"]] == ["血の池"] and len(got["words"][0]["line_text"]) == 59
+
+
 def test_a_videos_card_lines_never_read_the_length():
     # why: video and audio cards keep Michi-CL's rules (the line, its expansion, the 8 s cap) — a sentence length
     # there would move a learner's video mining

@@ -1,7 +1,7 @@
 """RR-FIX (C; Sonic's yes, 2026-12-10, after a 3.0.26 Send report): an episode in Anki (its ✓) can hold a word its pick
 never made a card for — 心の声 in the report: Anki Miner's dictionary has no entry for it — and nothing said so. The ✓'s
-hover now names such words and why (PROVISIONAL words): *1 word got no card: 「心の声」 (Anki Miner's dictionary has no
-entry for it)*. What it reads is what *Words it won't mine again…*'s *Not made from this episode* reads
+hover now names such words and why (PROVISIONAL words): *1 word got no card: 「心の声」 — Anki Miner's dictionary has no
+entry for it*. What it reads is what *Words it won't mine again…*'s *Not made from this episode* reads
 (`ledger.left_of`), on the ✓ counter's own worker beside the pick's list marks (`card_chip`'s ("left", key) answer).
 
 What a wrong answer costs: a word called "no card" that has one (made since from another episode, studied, or its
@@ -165,13 +165,13 @@ def test_the_check_hover_names_a_word_that_got_no_card_and_why(_works):
                ("left", (1, 2, 3)): (("心の声", NO_DEF), ("鏡", NOT_FOUND))}
     row = vr.build(items, WORKS, {}, cards=cards, elsewhere=answers, language="ja").rows[0]
     e1, e2, e3 = row.episodes
-    assert e1.status.tip.endswith("\n1 word got no card: 「心の声」 (Anki Miner's dictionary has no entry for it)")
-    assert e2.status.tip.endswith("\n4 words got no card: 「鏡」 (Anki Miner couldn't find it in its line) · 「心の声」 "
-                                  "(Anki Miner's dictionary has no entry for it) · 「城」 (Anki Miner's dictionary has "
-                                  "no entry for it) · and 1 more")
+    assert e1.status.tip.endswith("\n1 word got no card: 「心の声」 — Anki Miner's dictionary has no entry for it")
+    assert e2.status.tip.endswith("\n4 words got no card: 「鏡」 — Anki Miner couldn't find it in its line · 「心の声」 "
+                                  "— Anki Miner's dictionary has no entry for it · 「城」 — Anki Miner's dictionary has "
+                                  "no entry for it · and 1 more")
     assert "got no card" not in e3.status.tip
-    assert row.status.tip.endswith("\n2 words got no card: 「心の声」 (Anki Miner's dictionary has no entry for it) · "
-                                   "「鏡」 (Anki Miner couldn't find it in its line)")
+    assert row.status.tip.endswith("\n2 words got no card: 「心の声」 — Anki Miner's dictionary has no entry for it · "
+                                   "「鏡」 — Anki Miner couldn't find it in its line")
     assert e1.status.label == "3", "the ✓'s count is unchanged"
 
 

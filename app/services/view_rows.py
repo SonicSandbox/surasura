@@ -347,8 +347,8 @@ STRINGS = {
     "tip_left": "{left} cards left to study", "tip_left_one": "1 card left to study",
     "tip_left_none": "No cards left to study",
     # RR-FIX (C; PROVISIONAL words): under its ✓, the words its pick made no card for and why (`ledger.LEFT_WHY`)
-    "tip_no_card_one": "\n1 word got no card: 「{word}」 ({why})",
-    "tip_no_card": "\n{n} words got no card: {words}", "tip_no_card_word": "「{word}」 ({why})",
+    "tip_no_card_one": "\n1 word got no card: 「{word}」 — {why}",
+    "tip_no_card": "\n{n} words got no card: {words}", "tip_no_card_word": "「{word}」 — {why}",
     "tip_no_card_more": " · and {n} more",
     "tip_in_anki_chip": "{left_line} · {all} of its words have cards, {done} known · {own} made from this episode",
     "tip_in_anki_chip_k": "{left_line} · {all} of its words have cards, {done} known · {own} made from its {k} "
@@ -1535,7 +1535,7 @@ def _connected(st, item, word, online=None):
 
 def no_card_words(left, shown=3):
     """RR-FIX (C): the ✓ hover's line for the words its pick made no card for ((word, why), …): *1 word got no card:
-    「心の声」 (Anki Miner's dictionary has no entry for it)*, several each with why (the first `shown`, then *and N
+    「心の声」 — Anki Miner's dictionary has no entry for it*, several each with why (the first `shown`, then *and N
     more*); "" for none."""
     words = [tuple(w) for w in left or () if len(w) == 2 and w[0]]
     if not words:

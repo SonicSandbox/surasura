@@ -335,3 +335,19 @@ def test_one_call_a_sentence_without_ids_asked_first_is_the_same_bytes_and_ids()
     assert _state(one) == _state(batch)
     batch.add_lines([], 0, 0, 1, 1, unknown, (), words)        # (no word: nothing packed, no group)
     assert _state(one) == _state(batch)
+
+
+def test_one_call_a_sentence_caps_the_two_numbers_as_one_call_a_word_does():
+    # why: a line's two numbers are one byte each — 255 words besides it or more, or a word starting at or past 255
+    # characters (a long book line), are kept as 255, never a struct error that stops the Generate's table
+    class Far:
+        def of_word(self, key):
+            return (300, 400) if key[0] == "遠" else (254, 254)
+    keys = [("遠", "トオ"), ("近", "チカ")]
+    one, batch, same = st.Packer(), st.Packer(), set(keys)
+    for key in keys:
+        one.add(key, 0, 0, 900, 5, same, (), *Far().of_word(key))
+    batch.add_lines(keys, 0, 0, 900, 5, same, (), Far())
+    assert _state(one) == _state(batch)
+    lines = st._np().frombuffer(bytes(batch._lines), st._LINE_COLUMNS)
+    assert lines["besides"].tolist() == [255, 254] and lines["starts"].tolist() == [st.STARTS_PAST, 254]

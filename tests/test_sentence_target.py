@@ -568,17 +568,17 @@ def test_a_met_target_writes_an_empty_journey_never_the_last_generates(library, 
     # reader of the progressive list (Junban, Connect, surasura-cli) must read that — no words — never the words an
     # earlier Generate listed. The empty list keeps the progressive list's own header.
     root, language = library
-    assert _generate(root, language, "--target-coverage=30", f"--coverage-order={order}") is None
+    assert _generate(root, language, "--target-coverage=20", f"--coverage-order={order}") is None
     head, words = _progressive(root)
     learned = _rows(root)
-    assert words and learned, "30 %: words to learn, and a journey with them"
+    assert words and learned, "20 %: words to learn, and a journey with them"
     assert [c for c in head if not c.startswith(("Context ", "Src "))] == list(analyzer.PROGRESSIVE_HEAD), \
         "the empty list's header is a written one's, but the sentences"
     known = [{"dictForm": word, "knownStatus": "KNOWN"} for word, _reading in learned]
     (root / "User Files" / language / "KnownWord.json").write_text(json.dumps({"words": known}, ensure_ascii=False),
                                                                    encoding="utf-8")
-    assert _generate(root, language, "--target-coverage=30", f"--coverage-order={order}") is None
-    assert _rows(root) == [], "those words known: 30 % is met before any word"
+    assert _generate(root, language, "--target-coverage=20", f"--coverage-order={order}") is None
+    assert _rows(root) == [], "those words known: 20 % is met before any word"
     assert _progressive(root) == (list(analyzer.PROGRESSIVE_HEAD), []), "the journey's list: written, empty"
     from app import journey_render
     assert journey_render._records(str(root / "results" / "progressive_learning_list.csv")) == [], \

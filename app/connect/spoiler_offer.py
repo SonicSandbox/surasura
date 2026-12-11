@@ -97,23 +97,26 @@ def _line_items(language, notes, store=None):
             store.close()
 
 
-def _never_studied(url, notes):
-    """{note id: card id} of `notes`' cards never reviewed (`reps` 0); raises AnkiError when Anki can't be read."""
+def _never_studied(url, notes, studied=None):
+    """{note id: card id} of `notes`' cards never reviewed (`reps` 0); raises AnkiError when Anki can't be read.
+    `studied` (a set): filled with the notes a card of which was reviewed (a note in neither is gone from Anki)."""
     from app import anki_connect
     ids = sorted(notes)
     cards = []
     for at in range(0, len(ids), CHUNK):
         cards += anki_connect.find_cards(url, "nid:" + ",".join(str(n) for n in ids[at:at + CHUNK]))
-    studied, out = set(), {}
+    seen, out = set(), {}
     for c in anki_connect.cards_info(url, cards):
         if not isinstance(c, dict) or c.get("note") is None:
             continue
         note = int(c["note"])
         if c.get("reps"):
-            studied.add(note)                   # a note any card of which you studied is never touched
+            seen.add(note)                      # a note any card of which you studied is never touched
         else:
             out.setdefault(note, c.get("cardId"))
-    return {n: c for n, c in out.items() if n not in studied}
+    if studied is not None:
+        studied.update(seen)
+    return {n: c for n, c in out.items() if n not in seen}
 
 
 def check(ledger, language, settings, url, store=None):
@@ -185,9 +188,12 @@ def _read_only():
     return sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=2.0)
 
 
-def accept(language, ledger=None):
+def accept(language, ledger=None, url=None, studied=None):
     """*Swap N sentences*: one Swap ask a card offered (`swap.make_card`, the old card named: the full Swap, in place
-    by its own setting), Connect woken once -> how many were asked (0: nothing pending)."""
+    by its own setting), Connect woken once -> how many were asked (0: nothing pending). Anki is asked again first
+    (CONNECT-SWEEP 1; `url` None: Settings' address): a card studied since the offer is never swapped (`studied`, a
+    list: filled with its word, for the press's words), nor one gone from Anki; Anki closed raises AnkiError with
+    nothing asked (the offer stays on *Needs you*)."""
     from app.connect import ledger as book, swap
     own = ledger is None
     ledger = ledger or book.Ledger()
@@ -195,10 +201,22 @@ def accept(language, ledger=None):
         state = _load(ledger.conn, language) or {}
         if state.get("state") != PENDING:
             return 0
+        todo = [c for c in state.get("cards") or () if isinstance(c, dict) and c.get("word") and not c.get("asked")
+                and c.get("note") is not None]
+        if url is None:
+            from app import anki_connect, settings_manager
+            url = anki_connect.address(settings_manager.load_settings())
+        was = set()             # the notes studied since the offer
+        now = _never_studied(url, {int(c["note"]) for c in todo}, was) if todo else {}
         asked = 0
         try:                    # each card asked once: one that fails leaves the rest pending, never asks one twice
             for c in state.get("cards") or ():
                 if not isinstance(c, dict) or not c.get("word") or c.get("asked"):
+                    continue
+                if c.get("note") is not None and int(c["note"]) not in now:
+                    c["studied" if int(c["note"]) in was else "gone"] = True    # left as it is, never asked
+                    if int(c["note"]) in was and studied is not None:
+                        studied.append(c["word"])
                     continue
                 got = swap.make_card(language, c["word"], c.get("reading") or None, old_note=c.get("note"),
                                      old_card=c.get("card"), by=swap.BY_SWAP, ledger=ledger, wake=False)

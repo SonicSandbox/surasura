@@ -712,6 +712,18 @@ def _text_spans(nodes, text, at):
     return out
 
 
+def _pieces_spans(pieces):
+    """The spans `_text_spans` finds for the pieces' nodes read on from the line's start, made from each piece's own
+    spans ([(start, end, its spans)], in order) — or None where those might differ: a piece whose words aren't all
+    there as written, starts with an empty word or, a cut after it, doesn't end at the cut's spaces."""
+    out = []
+    for k, (_a, b, spans) in enumerate(pieces):
+        if not spans or spans[0][0] == spans[0][1] or (k < len(pieces) - 1 and spans[-1][1] != b):
+            return None
+        out += spans
+    return out
+
+
 def _ends_a_sentence(nodes):
     """Does the cut read of a glued word's span end as a sentence does (§ A row break's final)?"""
     last = nodes[-1].feature
@@ -726,14 +738,22 @@ def _in_a_count(text, a):
 
 def _row_break_read(tagger, text):
     """`text`, holding an ASCII space or tab, read by tagger with its row breaks cut (§ A row break). Each stretch
-    is read once a call: the glued line at most once, a piece read alone for its first word is the piece read."""
+    is read once a call: the glued line at most once, a piece read alone for its first word is the piece read; and
+    each read's spans are found once (a piece's, the glued line's), the cut line's made from its pieces'."""
     alone = {}                                      # (start, end) -> text[start:end] read on its own
+    alone_spans = {}                                # (start, end) -> its nodes' spans in `text`
 
     def read(a, b):
         nodes = alone.get((a, b))
         if nodes is None:
             nodes = alone[a, b] = tagger._read(text[a:b])
         return nodes
+
+    def read_spans(a, b):
+        spans = alone_spans.get((a, b), ())
+        if spans == ():
+            spans = alone_spans[a, b] = _text_spans(read(a, b), text, a)
+        return spans
 
     glued = {}                                      # the line read as one run: "nodes", and their "spans" when asked
 
@@ -742,6 +762,7 @@ def _row_break_read(tagger, text):
             glued["nodes"] = tagger._read(text)
         if part == "spans" and "spans" not in glued:  # only an interjection's edge and a cut line need them
             glued["spans"] = _text_spans(glued["nodes"], text, 0)
+            glued["starts"] = None if glued["spans"] is None else [s for s, _e in glued["spans"]]
         return glued[part]
 
     cuts = []
@@ -757,22 +778,26 @@ def _row_break_read(tagger, text):
         if first and first[0].feature.pos1 == "感動詞":
             end = at + len(first[0].surface)
             spans = glued_read("spans")
-            if spans is None or not any(at < s < end < e for s, e in spans):     # edge
+            # edge: no glued word starts inside the cry and runs on past it — the words don't overlap, so only the
+            # last one starting before the cry's end can
+            i = -1 if spans is None else bisect.bisect_left(glued["starts"], end) - 1
+            if i < 0 or not (at < spans[i][0] and end < spans[i][1]):
                 cuts.append(a)
     g_nodes = glued_read()
     if not cuts:
         return g_nodes
     g_spans = glued_read("spans")
     by_span = {} if g_spans is None else dict(zip(g_spans, g_nodes))
-    out, bounds = [], [0] + cuts + [len(text)]
+    out, bounds, pieces = [], [0] + cuts + [len(text)], []
     for k in range(len(bounds) - 1):
         run = _SPACE_RUN.match(text, bounds[k])
         at = run.end() if run else bounds[k]
         spaces = at - bounds[k]
         nodes = list(read(at, bounds[k + 1]))
+        p_spans = read_spans(at, bounds[k + 1])
+        pieces.append((at, bounds[k + 1], p_spans))
         if nodes and k < len(bounds) - 2:           # a cut follows: the piece's last word
-            c_spans = _text_spans(nodes, text, at)
-            g = None if c_spans is None else by_span.get(c_spans[-1])
+            g = None if p_spans is None else by_span.get(p_spans[-1])
             if g is not None:
                 last = nodes[-1]
                 nodes[-1] = ReadNode(last.surface, g.feature, g.is_unk, last.white_space)
@@ -790,8 +815,12 @@ def _row_break_read(tagger, text):
             n0 = nodes[0]
             nodes[0] = ReadNode(n0.surface, n0.feature, n0.is_unk, text[bounds[k]:at] + (n0.white_space or ""))
         out.extend(nodes)
-    c_spans = _text_spans(out, text, 0)
-    if g_spans is None or c_spans is None:
+    if g_spans is None:
+        return out
+    c_spans = _pieces_spans(pieces)
+    if c_spans is None:
+        c_spans = _text_spans(out, text, 0)
+    if c_spans is None:
         return out
     first = {a: i for i, (a, _b) in enumerate(c_spans)}
     last = {b: i for i, (_a, b) in enumerate(c_spans)}

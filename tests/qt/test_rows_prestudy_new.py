@@ -135,3 +135,37 @@ def test_every_pre_studied_stone_has_its_lit_twin_on_the_sheet_and_the_core_stay
             if op is ops[-2]:                       # the heart, never cut: on the stone's centre
                 assert abs(cx - (x0 + x1) / 2) < 1e-6 and abs(cy - (y0 + y1) / 2) < 1e-6
         assert ops[1][2] == stone_shapes._fixed("pre-core")
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_count_is_read_only_when_the_store_moved_and_a_failed_read_is_read_again(language):
+    """The review of the row (s5): a look that the store didn't move (an estimate, a card count due, a release) reads
+    no count — the draw's write and a step's both move the store; and a count read that fails (a busy moment) keeps
+    the last counts and is read at the next look, even one the store didn't move: else, after he stepped onto the
+    last word, the core stayed lit until something else wrote. Through the reader's own count step."""
+    from app.services import library_reader
+    from tests.fixtures import window_seed
+
+    class Handle:
+        def __init__(self):
+            self.calls, self.fail, self.counts = 0, False, {7: 3}
+
+        def prestudy_counts(self):
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError("database is locked")
+            return dict(self.counts)
+
+    seed = window_seed.build(language=language)
+    reader = library_reader.LibraryReader(seed.opener, language=language, numbers=seed.numbers, mining=seed.mining)
+    h = Handle()
+    reader._pn = reader._pn_counts(h, True)
+    assert reader._pn == {7: 3} and h.calls == 1
+    assert reader._pn_counts(h, False) is reader._pn and h.calls == 1, "the store didn't move: nothing read"
+    h.fail, h.counts = True, {}
+    assert reader._pn_counts(h, True) == {7: 3} and h.calls == 2, "a failed read keeps the last counts"
+    assert reader._pn_failed, "…and opens the next look's gate"
+    h.fail = False
+    assert reader._pn_counts(h, False) == {} and h.calls == 3, "read again though the store didn't move"
+    assert not reader._pn_failed
+    assert reader._pn_counts(h, False) is reader._pn and h.calls == 3, "read once: nothing more until the store moves"

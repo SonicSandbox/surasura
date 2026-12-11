@@ -169,9 +169,11 @@ from operator import itemgetter
 # v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
 #    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
 #    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
-# v40 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 64):
-#    a v39 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
-SCHEMA_VERSION = 40
+# v40 Japanese: 〜たげ after a verb is the suffix たげ, and a sound adverb of one mora said twice standing alone is a
+#    sound (KOTOBA-B, ENGINE_REVISION 64): a v39 row counts たげる and ぐぐ there — users rebuild once.
+# v41 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 65):
+#    a v40 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
+SCHEMA_VERSION = 41
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

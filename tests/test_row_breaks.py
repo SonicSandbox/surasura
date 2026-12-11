@@ -1,4 +1,4 @@
-"""A row break cuts the Japanese tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE 64 / SCHEMA 40).
+"""A row break cuts the Japanese tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE 65 / SCHEMA 41).
 
 MeCab skips an ASCII space or tab and reads on as if the text were glued, so a caption's two rows — which
 `_join_lines` joins with a space — were read across the break: ケン␣君の番だ took 君 as the suffix クン, 準備はできた␣さあ

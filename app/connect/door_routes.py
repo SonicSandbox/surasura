@@ -294,8 +294,10 @@ def swaps_state(lang, since_ns, app):
     (`swap.journey_asks`: no second store) -> [{"id", "word", "line" (the key the page sent), "state", "why"}]:
     `pending` (asked, or its job waiting, or held for *Needs you*'s answer — SWAP-ASK: `why` says for what), `running`
     (Connect making its card now), `waits` (no line can make it: Needs you's reason and words) or `made` (made since
-    the page's render from the line pressed: the page marks that line its card's). [] when there are none; raises when the record can't be read now (left out:
-    the page keeps what it shows)."""
+    the page's render from the line pressed: the page marks that line its card's). A pending one whose card waits for
+    Connect's next start (`ASK_NEXT_START`) also says `retry`: True (19c) — the page lets a press again through, and the
+    door answers the ask still open and tries Connect's start again (F4, `_start_connect`). [] when there are none;
+    raises when the record can't be read now (left out: the page keeps what it shows)."""
     from app.connect import ledger as ledger_mod, swap
     out, running, asking = [], None, None
     for r in swap.journey_asks(lang, since_ns):
@@ -323,7 +325,10 @@ def swaps_state(lang, since_ns, app):
                 state, why = "running", ASK_MAKING
             else:
                 why = ASK_SOON if running else ASK_NEXT_START
-        out.append({"id": r["id"], "word": r["word"], "line": r["line"], "state": state, "why": why})
+        row = {"id": r["id"], "word": r["word"], "line": r["line"], "state": state, "why": why}
+        if why == ASK_NEXT_START:
+            row["retry"] = True                 # 19c: a press again is let through — F4's retry of Connect's start
+        out.append(row)
     return out
 
 

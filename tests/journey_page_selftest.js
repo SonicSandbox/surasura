@@ -1325,14 +1325,19 @@
           }
           return out;
         };
-        const colOk = (o) => !!o && o.length > 1 && o.every((r) => Math.abs(r.x - o[0].x) < 0.5 && r.left >= r.txr - 0.5 && r.top);
+        const colOk = (o) => !!o && o.length > 1 && o.every((r) => Math.abs(r.x - o[0].x) < 0.5 && Math.abs(r.left - o[0].left) < 0.5 && r.left >= r.txr - 0.5 && r.top);   // one width: each icon centred at the same x
         const shownIds = $$("#stage .lines > .ln").map((el) => { const k = w[9].findIndex((ln) => ln[0] === el.querySelector(".tx").textContent); return k >= 0 ? J.lineId(w[9][k], J.srcOf(id, w[9][k][1])) : null; });
         J.setAsks(shownIds.slice(0, 3).map((line, p) => ({ word: w[0], line, state: ["pending", "running", "waits"][p], why: "" })).filter((x) => x.line)); J.drawWord(); await settle();
         const wide = colAt();
         ok("the marks (⧗ · the spinner · ! in a ring) in one column at the rows' right edge, top-aligned with the first line", colOk(wide) && $$("#stage .lines > .ln > .lm .ak").length >= 2, JSON.stringify(wide));   // never passed with no icon drawn
         const stg = document.getElementById("stage"), was = stg.style.cssText; stg.style.flex = "none"; stg.style.width = "460px"; await settle();
+        // a short row and a long one whatever the fixture's sentences (zh 2k's all fit one line, ja 20k's all wrap): the
+        // first row cut to its word, the last one's text four times over, measured at once (layout is synchronous); the
+        // redraw below puts them back
+        const txs = $$("#stage .lines > .ln .tx");
+        if (txs.length > 1) { const b = txs[0].querySelector("b"); txs[0].innerHTML = b ? b.outerHTML : "一"; txs[txs.length - 1].innerHTML = txs[txs.length - 1].innerHTML.repeat(4); }
         const narrow = colAt();
-        ok("…narrow, a sentence on two lines: the same column, beside its first line", colOk(narrow) && narrow.some((r) => r.lines >= 2) && wide.concat(narrow).some((r) => r.lines === 1), JSON.stringify([wide, narrow]));
+        ok("…narrow, a sentence on two lines and one on one: the same column, beside its first line", colOk(narrow) && narrow.some((r) => r.lines >= 2) && narrow.some((r) => r.lines === 1), JSON.stringify([wide, narrow]));
         J.setAsks([]); J.drawWord(); await settle();
         const pick = colAt();
         ok("…the ☆ in the same column, the rows without a mark keep it", colOk(pick) && $$("#stage .lines > .ln > .lm .cm.pick").length === 1, JSON.stringify(pick));

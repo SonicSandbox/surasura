@@ -1829,6 +1829,10 @@ class ShellWindow(QMainWindow):
             self.score_changed(services.settings.get().get("known_score"))
         except Exception as e:                                   # (a settings read that fails: the words, as before)
             applog.log("window", f"Known sentences: the setting couldn't be read: {e!r}")
+        try:                                                     # SPOILER-SAFE (B2): the dashed ✓ on the stones
+            self.spoilers_changed(services.settings.get())
+        except Exception as e:                                   # (a settings read that fails: none, as at Allowed)
+            applog.log("window", f"Spoilers: the setting couldn't be read: {e!r}")
         # --- W3.1a: the drag, the moves, Done and Undo (`drag.py`), given a writer beside the library ---------------- #
         self.moves = None
         if services.library is not None and services.writer is not None:
@@ -3772,6 +3776,17 @@ class ShellWindow(QMainWindow):
             if card.isVisible():
                 card._relayout()
                 card.update()
+
+    def spoilers_changed(self, settings):
+        """SPOILER-SAFE (B2): *Spoilers* as `settings` hold it — every page's rows paint the dashed ✓ while it filters
+        (the stones counted as watched without their mark are on every row already: no build, no Generate)."""
+        from app.connect.sentences import ALLOWED, spoilers_of
+        on = spoilers_of(settings) != ALLOWED
+        for page in self.page_widgets.values():
+            lst = getattr(page, "list", None)
+            delegate = getattr(lst, "delegate", None)
+            if delegate is not None and hasattr(delegate, "set_spoilers") and delegate.set_spoilers(on):
+                lst.viewport().update()
 
     def _growth_of(self, item_id):
         """Kura-GS: an item's growth snapshots from the numbers the rows show (a language switch's new ones), or

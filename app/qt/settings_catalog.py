@@ -190,7 +190,8 @@ def _list(settings, language, ctx):
 QUIET = {"level": ("coverage", "list"),             # the band picks nothing
          "auto_max_words": ("coverage", "list"),    # Automatic's floor
          "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
-         "connect_every_word": ("list",)}           # the list beats it
+         "connect_every_word": ("list",),           # the list beats it
+         "connect_sentence_dial": ("spoilers",)}    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
 
 
 def quiet(row, settings, language, ctx=None):
@@ -198,6 +199,9 @@ def quiet(row, settings, language, ctx=None):
     modes = QUIET.get(row.id)
     if not modes:
         return None
+    if "spoilers" in modes:
+        from app.connect.sentences import spoilers_of, NONE
+        return "spoilers" if spoilers_of(settings) == NONE else None
     mode = chosen(settings, language, ctx)
     return mode if mode in modes else None
 
@@ -524,6 +528,8 @@ ROWS = (
          bounds=(0, None)),
     _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
     _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
+    # SPOILER-SAFE (Sonic 2026-12-08): *Spoilers* — how far past what you've watched a chosen sentence may come from
+    _row("spoilers", "sentences", "choice", ("logic.spoilers",), options=("allowed", "next", "none")),
     _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
     # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
     # count double* (Japanese only) — one row, its two keys

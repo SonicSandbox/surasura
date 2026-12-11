@@ -902,7 +902,8 @@ FLIPS = {"theme": "Modern Light", "strategy": "coverage", "strategy_by_language"
          "anki_sync_decks": {"ja": ["日本語::Mining"]}, "anki_sync_fields": {"ja": ["Expression"]},
          "study_order": "priority",
          "journey_meanings": "yours_en",       # a value the page offers ("enx" reads as the default, English)
-         "logic.sentence_sources": {"anime": "more"}}     # a line that selects ({"x": "y"} selects nothing: all Normal)
+         "logic.sentence_sources": {"anime": "more"},     # a line that selects ({"x": "y"} selects nothing: all Normal)
+         "logic.spoilers": "none"}              # SPOILER-SAFE: a step that filters ("allowedx" reads Allowed)
 
 
 def _flip(path, value):

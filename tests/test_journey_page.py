@@ -432,8 +432,8 @@ def test_a_hand_edited_first_meeting_switch_reaches_the_page_as_shown():
 # (lang, sentences per word, the head's first_meeting, the kinds of word each case must reach). Every sixth fixture
 # word's first line is from another episode (Only i+1's case), so the first meeting is second or not shown at all.
 MEET_CASES = [
-    ("ja", 3, None, {"first", "later", "none", "card"}),
-    ("zh", 3, None, {"first", "later", "none", "card"}),
+    ("ja", 3, None, {"first", "later", "none", "card", "cardx"}),
+    ("zh", 3, None, {"first", "later", "none", "card", "cardx"}),
     ("ja", 1, "false", {"only", "none"}),             # one line a word, and a hand-edited head value
     ("zh", 1, "false", {"only", "none"}),
 ]

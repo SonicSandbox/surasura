@@ -819,6 +819,10 @@
         ok("…running: Making its card, its spinner, its hover", tag(0) && tag(0)[0] === "Making its card" && /\bwait\b/.test(tag(0)[2]) && tag(0)[1] === "Making its card\nConnect is making its card now." && bare(0), JSON.stringify(tag(0)));
         if (tag(0)) LOOKS.making = lookOf($('#stage .ln[data-li="0"] .tx .ak'));
         ok("…drawn as the spinner alone, never words", drawn("making", $('#stage .ln[data-li="0"] .tx .ak')));
+        // a mark with no reason: its name alone (the press's own "sending" words are only a pending press's)
+        J.setAsks([{ word: w[0], line: lid, state: "running", why: "" }]); J.drawWord(); await settle();
+        ok("…running with no reason: its hover is its name alone", tag(0) && tag(0)[1] === "Making its card", JSON.stringify(tag(0)));
+        J.setAsks(rec.map((x) => Object.assign({ id: 1, word: w[0], line: lid }, x))); J.drawWord(); await settle();
         rec = [{ state: "made", why: "" }];
         const rest0 = ["reading", "acts"].map((part) => $(`#stage [data-r="${part}"]`)), lines0 = $('#stage [data-r="lines"]');
         let r = await press(() => J.readSwaps());

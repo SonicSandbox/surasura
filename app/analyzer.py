@@ -8464,7 +8464,7 @@ def main():
         if state & 4:
             return (_token_index.W_NAMED if state & 16 else _token_index.W_ONE), key
         return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
-    _walk = _token_index.Walk(_store, _class_of)
+    _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
     _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
     file_id_cache = {}          # file path -> its multiset as the walk's arrays (key numbers, uses), for the pass (G5)
 

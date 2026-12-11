@@ -1340,10 +1340,11 @@ def test_guards_run_each_suite_once_under_the_read_audit_and_name_what_is_missin
     assert "tests/test_gone.py::test_b" in out and "[FAIL]  the guard set" in out
 
 
-def test_the_core_guards_run_in_two_processes_and_every_guard_runs_exactly_once():
+def test_the_core_guards_run_in_three_processes_and_every_guard_runs_exactly_once():
     """--guards held one core process for 73-87 s (TOOLS-1205, 2026-12-05): the window guards share one read and parse
     of app/qt (tests/flake_lints' cache) and stay together; GUARDS_APART's files read none of it and run in a second
-    process beside the first (46.4 s measured). Every guard still runs, once, and every apart file is a guard's."""
+    process beside the first (46.4 s measured); the plan-file hash guards' Generates (~56 s, TOOLS-QUEUE) in a third.
+    Every guard still runs, once, and every apart or generates file is a guard's."""
     groups = run_tests._guard_groups(list(run_tests.GUARDS))
     ran = [n for nodes in groups.values() for n in nodes]
     assert sorted(ran) == sorted(run_tests.GUARDS) and len(ran) == len(set(ran))
@@ -1351,9 +1352,28 @@ def test_the_core_guards_run_in_two_processes_and_every_guard_runs_exactly_once(
     assert set(run_tests.GUARDS_APART) <= files, set(run_tests.GUARDS_APART) - files
     apart = groups[run_tests.GUARDS_APART_LABEL]
     assert {n.split("::", 1)[0] for n in apart} == set(run_tests.GUARDS_APART)
-    assert groups["tests"] and not {n.split("::", 1)[0] for n in groups["tests"]} & set(run_tests.GUARDS_APART)
+    generates = groups[run_tests.GUARDS_GENERATES_LABEL]
+    assert {n.split("::", 1)[0] for n in generates} == set(run_tests.GUARDS_GENERATES) <= files
+    assert groups["tests"] and not ({n.split("::", 1)[0] for n in groups["tests"]}
+                                    & (set(run_tests.GUARDS_APART) | set(run_tests.GUARDS_GENERATES)))
     assert all(n.startswith("modules/") for suite, nodes in groups.items()
-               if suite not in ("tests", run_tests.GUARDS_APART_LABEL) for n in nodes)
+               if suite not in ("tests", run_tests.GUARDS_APART_LABEL, run_tests.GUARDS_GENERATES_LABEL) for n in nodes)
+
+
+def test_what_github_caught_after_train_131_is_in_the_guard_set():
+    """Five lanes went red on GitHub on the plan-file hashes after train 131 (a merged 3.0-dev moved an output their
+    recorded hashes didn't hold), and one on a tooltip's brackets: --guards meets them before the push now (TOOLS-QUEUE,
+    2026-12-11), and a change to what a Generate reads picks the hash guards as the area's guard."""
+    hashes = ["tests/test_plan_file.py::test_every_output_a_generate_wrote_before_is_byte_identical",
+              "tests/test_replan_off.py::test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"]
+    tip = "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets"
+    for node in hashes:
+        assert node in run_tests.GUARDS
+        assert {"app/", "modules/", "templates/", "tests/Test Resources/"} <= set(run_tests.GUARDS[node])
+    assert {"app/services/", "app/qt/"} <= set(run_tests.GUARDS[tip])
+    groups = run_tests._guard_groups(list(run_tests.GUARDS))
+    assert sorted(groups[run_tests.GUARDS_GENERATES_LABEL]) == sorted(hashes)
+    assert tip in groups["tests"]                    # (a string check: the window guards' own process, no Generate)
 
 
 def test_guards_start_the_apart_files_in_their_own_process_beside_the_core_one(tmp_path, monkeypatch, capsys):

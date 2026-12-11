@@ -46,14 +46,20 @@ def test_the_press_without_an_address_reads_anki_at_the_learners_own(monkeypatch
     from app import anki_connect
     (fw, fr), _other = WAITERS[language]
     offer_mod, ledger, anki, asked = _offer_world(monkeypatch, tmp_path, language, frozenset(), {fw})
-    monkeypatch.setattr(anki_connect, "address", lambda _settings=None: URL)
+    own = "http://127.0.0.1:8766"                           # the learner's own AnkiConnect port, not the default
+    monkeypatch.setattr(anki_connect, "address", lambda _settings=None: own)
+    urls = []
+    find = anki.find_cards
+    monkeypatch.setattr(anki_connect, "find_cards", lambda url, query: urls.append(url) or find(url, query))
     with ledger:
         _made(ledger, language, 2, [(101, fw, fr, "a")])
         offer_mod.check(ledger, language, ON, URL)
         anki.reps[101] = 1
         anki.asked.clear()
+        urls.clear()
         assert offer_mod.accept(language, ledger) == 0 and asked == []
         assert anki.asked, "Anki was asked at the press"
+        assert urls and set(urls) == {own}, "the press reads Anki at the address Settings names"
 
 
 def test_anki_closed_at_the_press_asks_nothing_and_the_offer_waits(monkeypatch, tmp_path):

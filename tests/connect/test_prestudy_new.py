@@ -196,6 +196,7 @@ def test_a_step_whose_top_up_was_blocked_is_queued_by_connects_next_look(monkeyp
                 def __init__(self, *a, **k):
                     raise RuntimeError("database is locked")
             m.setattr(ledger_module, "Ledger", Busy)
+            m.setattr(level, "Ledger", Busy)     # the step's top-up opens its own (`level.top_up_seen(…, None, …)`)
         assert prestudied.door_seen({"lang": "ja", "id": a, "keys": [["眼鏡", "メガネ"]]})["was_waiting"] == 1
     assert _level_jobs() == {}, "the step's own top-up couldn't be queued"
     if asked is not None:

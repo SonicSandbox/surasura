@@ -391,8 +391,9 @@
         ok("…each one of the render's pn (offsets in the episode's words)", want.every((id) => H.pn[String(P)].includes(id - H.eps[P][8])));
         const head = () => $(`.rs-head [data-stone="${P}"]`);
         ok("the stone carries the sign while any is left: a dot at its shoulder, the tip says how many", head() && head().querySelector(".pnd") && new RegExp(`● ${want.length} new words since you pre-studied it`).test(J.tipText(head())), head() && J.tipText(head()));
-        const n0 = seenCalls().length, plain = ids.findIndex((id) => !J.isNew(P, id));
-        if (plain >= 0) { J.go(P, plain); await settle(6); ok("a step onto a word with no dot sends nothing", seenCalls().length === n0 && !J.QUEUE().some((q) => q.route === "episode/seen")); }
+        const queuedSeen = () => J.QUEUE().reduce((n, q) => n + (q.route === "episode/seen" ? q.body.keys.length : 0), 0);   // keys waiting: an earlier group's mark may wait there (door off / by hand)
+        const n0 = seenCalls().length, q0 = queuedSeen(), plain = ids.findIndex((id) => !J.isNew(P, id));
+        if (plain >= 0) { J.go(P, plain); await settle(6); ok("a step onto a word with no dot sends nothing", seenCalls().length === n0 && queuedSeen() === q0, `${seenCalls().length - n0} sent, ${queuedSeen() - q0} queued`); }
         const k1 = ids.indexOf(want[0]), w1 = J.wordNow(want[0]);
         J.go(P, k1); await settle(6);
         const sent = seenCalls().slice(n0);
@@ -423,7 +424,7 @@
         }
         /* a mark turning on sends the episode's words as gone through, after the mark */
         const M = big.find((i) => !page.ep(i).pre.on && !page.ep(i).pre.wait && !page.ep(i).pre.by && i !== P && page.ep(i).new >= 3);
-        if (M != null) {
+        if (M != null && !NOTYET.has("episode/prestudied")) {   // no mark route: the stone is no press (the notyet group)
           const c0 = CALLS.length;
           J.prestudied(M, "press"); await J.loadEp(M); await settle(8);
           const after = CALLS.slice(c0), at = after.findIndex(([, rt]) => rt === "episode/seen"), mk = after.findIndex(([, rt]) => rt === "episode/prestudied");

@@ -689,12 +689,81 @@ def test_a_shows_switched_group_goes_with_it_into_another_title(language):
         work, keep = works[show], works[other]
         ep2 = sorted(i for (i,) in store.conn.execute("SELECT id FROM items WHERE work_id = ?", (work,)))[1]
         assert store.switch_group(work, store.other_subtitles(ep2)[0]["group"]).switched == [ep2]
-        store.merge_works(keep, [work])
+        mine, groups = store.group_of(keep), store.show_groups()
+        merged = store.merge_works(keep, [work])
         assert store.group_of(keep)["label"] == "SubsB"
+        store.undo(merged)                           # STORE-SWEEP 1: one Undo, two titles — each with its own group
+        assert store.group_of(keep) == mine and store.group_of(work)["label"] == "SubsB"
+        assert store.show_groups() == groups, "the other show's next episode is its own group's again"
+        store.merge_works(keep, [work])
         _sub(src, show, "A", 4, "ass", language)
         b4 = _sub(src, show, "B", 4, "srt", language)
         _look(store, language, root)
         assert _sha(b4) in _picks(store, data_dir)[0].values()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_undoing_a_merge_gives_the_kept_title_its_own_group_back_and_keeps_every_record_written_since(language):
+    """STORE-SWEEP 1: the Undo of *Same title as…* puts back the kept title's group record by the value check, entry
+    by entry: Connect's check on a third show between the merge and the Undo never stops it (that show keeps its
+    check); and a record Connect wrote on the kept title itself since the merge is the newer answer — it stays."""
+    store, data_dir = _empty(language)
+    src = _drive("Anime")
+    show, a, b, v = _show(language, src, video=False)
+    os.remove(b[1])
+    other, third = _SHOWS[language][0], _SHOWS[language][0] + " 2"
+    _write(os.path.join(src, other, f"{other} - 01.{_OURS[language]}.srt"), _text(language, 3, " other"))
+    _write(os.path.join(src, third, f"{third} - 01.{_OURS[language]}.srt"), _text(language, 2, " third"))
+    with store:
+        _look(store, language, store.add_source(src), first=True)
+        works = dict(store.conn.execute("SELECT parent_folder, work_id FROM items"))
+        work, keep, beside = works[show], works[other], works[third]
+        ep2 = sorted(i for (i,) in store.conn.execute("SELECT id FROM items WHERE work_id = ?", (work,)))[1]
+        store.switch_group(work, store.other_subtitles(ep2)[0]["group"])
+        mine = store.group_of(keep)
+        merged = store.merge_works(keep, [work])
+        assert store.keep_group(beside) and store.group_of(beside)["checked"], "Connect's check on a third show"
+        store.undo(merged)
+        assert store.group_of(keep) == mine and store.group_of(beside)["checked"]
+        merged = store.merge_works(keep, [work])
+        assert store.keep_group(keep, tried=[["subsc", "x"]])          # Connect's check on the kept title since
+        since = store.group_of(keep)
+        store.undo(merged)
+        assert store.group_of(keep) == since and store.group_of(work)["label"] == "SubsB"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_one_change_of_two_merges_into_one_title_is_undone_last_first(language):
+    """STORE-SWEEP 1 (its mutant M17): `join_hato_folders` makes every merge of its pass ONE Change, so two merges into
+    one show record two group entries for it — Connect's switch from the first title, then (nobody asked for the
+    merge: `users_first`) the learner's own switch from the second over it. The Undo puts them back last first: the
+    kept title ends with its own group again, never the first merge's."""
+    store, data_dir = _empty(language)
+    src = _drive("Anime")
+    show, a, b, v = _show(language, src, video=False)
+    other, second = _SHOWS[language][0], _SHOWS[language][0] + " 2"
+    _write(os.path.join(src, other, f"{other} - 01.{_OURS[language]}.srt"), _text(language, 3, " other"))
+    for n in (1, 2):                                   # (texts of its own: a copy of the first show's is no episode)
+        for g, ext in (("A", "ass"), ("B", "srt")):
+            _write(os.path.join(src, second, f"[Subs{g}] {second} - {n:02d}.{_OURS[language]}.{ext}"),
+                   _text(language, n + 3, f" {g}{ext} second"))
+    with store:
+        _look(store, language, store.add_source(src), first=True)
+        works = dict(store.conn.execute("SELECT parent_folder, work_id FROM items"))
+        work, keep, his = works[show], works[other], works[second]
+        for wid, by in ((work, "connect"), (his, "user")):
+            ep2 = sorted(i for (i,) in store.conn.execute("SELECT id FROM items WHERE work_id = ?", (wid,)))[1]
+            assert ep2 in store.switch_group(wid, store.other_subtitles(ep2)[0]["group"], by=by).switched
+        mine = store.group_of(keep)
+        with store._command("join_hato_folders", "sync") as cmd:        # as the helper's pass: one Change, two merges
+            change = store._change(cmd, "join_hato_folders")
+            change.works = {"rows": [], "items": [], "fields": [], "created": []}
+            assert store._merge_into(cmd, change, keep, [work], users_first=True)
+            assert store._merge_into(cmd, change, keep, [his], users_first=True)
+        assert store.group_of(keep)["by"] == "user" and len(change.works["groups"]) == 2, "both merges recorded"
+        store.undo(change)
+        assert store.group_of(keep) == mine
+        assert store.group_of(work)["by"] == "connect" and store.group_of(his)["by"] == "user"
 
 
 def test_hatos_text_is_held_by_a_switch_never_written_over():

@@ -443,6 +443,7 @@ def test_a_waiting_word_is_made_from_its_own_episode_once_its_lines_are_let_in(t
     store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         item = eps[2]
         _mined(ledger, language, item, [_left(waits, LEFT_WAITS), _left(other, LEFT_ELSEWHERE)])
         listed = {waits, other}
@@ -467,6 +468,7 @@ def test_allowed_again_lets_every_waiting_word_in_and_a_word_off_the_list_stays_
     store = migrated(language, shows=1, episodes=2, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         _mined(ledger, language, eps[0], [_left(waits, LEFT_WAITS)])
         _mined(ledger, language, eps[1], [_left(other, LEFT_WAITS)])
         assert level.unwait(store, language, ledger, {waits}, None) == [eps[0]]
@@ -484,6 +486,7 @@ def test_only_the_newest_pick_says_what_waits(tmp_path, language):
     store = migrated(language, shows=1, episodes=2, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         _mined(ledger, language, eps[0], [_left(waits, LEFT_WAITS)])
         assert waiting_of(ledger.conn, language) == {eps[0]: [waits]}
         again = ledger.queue_level(language, eps[0], [waits], source="best-sentence")    # its words let in now
@@ -504,6 +507,7 @@ def test_a_waiting_word_outlives_a_top_up_on_its_episode_and_is_made_once_you_wa
     store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         item = eps[2]
         _mined(ledger, language, item, [_left(waits, LEFT_WAITS)])
         topped = ledger.queue_level(language, item, [other])             # the list grew: a top-up on that episode
@@ -513,6 +517,7 @@ def test_a_waiting_word_outlives_a_top_up_on_its_episode_and_is_made_once_you_wa
         safe = lambda: frozenset(i for i, (ok, _next) in _flags(store, language).items() if ok)
         assert level.unwait(store, language, ledger, {waits, other}, safe()) == [], "not watched yet"
         store.set_watched([item])                                         # you watch it
+        _generated(store)                       # the Generate the mark owes (keep off): the list as handed
         assert level.unwait(store, language, ledger, {waits, other}, safe()) == [item]
         job = ledger.job(language, item)
         assert [tuple(w) for w in json.loads(job["words"])] == [waits, other]
@@ -545,8 +550,15 @@ def _watch_and_list(store, item, words_of):
     before = store.versions().get("order_version")
     store.set_watched([item])
     moved = store.versions().get("order_version") != before
+    _generated(store)
     listed = {key for item_id, keys in words_of.items() if library.counts(store, store.item(item_id)) for key in keys}
     return moved, listed
+
+
+def _generated(store):
+    """A Generate read the store as it stands (`record_analysed`, at its end): the list a look is handed is its list,
+    as current as the order (CONNECT-SWEEP 2: `level.unwait` holds while the list is older than the order)."""
+    store.record_analysed(store.versions()["order_version"])
 
 
 def _waiting_on(store, ledger, language, item, waits):
@@ -574,6 +586,7 @@ def test_spoilers_none_a_waiting_word_is_made_once_watched_while_watched_episode
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
         store.set_library_options(keep_watched=True)
+        _generated(store)
         _waiting_on(store, ledger, language, eps[1], waits)
         moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [other]})
         assert not moved and waits in listed
@@ -598,6 +611,7 @@ def test_spoilers_none_a_waiting_word_only_in_its_episode_leaves_with_it_when_wa
     path = str(tmp_path / "ledger.sqlite")
     with store, Ledger(path) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         _waiting_on(store, ledger, language, eps[1], waits)
         moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [other]})
         assert moved and waits not in listed
@@ -622,6 +636,7 @@ def test_a_waiting_word_of_an_unwatched_episode_that_leaves_the_list_stops_waiti
     store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         _mined(ledger, language, eps[2], [_left(waits, LEFT_WAITS), _left(other, LEFT_WAITS)])
         assert level.unwait(store, language, ledger, {other}, _let_in(store, language)) == []
         assert waiting_of(ledger.conn, language) == {eps[2]: [other]}
@@ -640,6 +655,7 @@ def test_spoilers_none_a_waiting_word_also_in_a_later_episode_is_made_from_the_w
     store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
     with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         (eps,) = _episodes(store)
+        _generated(store)
         _waiting_on(store, ledger, language, eps[1], waits)
         moved, listed = _watch_and_list(store, eps[1], {eps[0]: [other], eps[1]: [waits], eps[2]: [waits, other]})
         assert moved and waits in listed
@@ -648,6 +664,118 @@ def test_spoilers_none_a_waiting_word_also_in_a_later_episode_is_made_from_the_w
         assert level.unwait(store, language, ledger, listed, let_in) == [eps[1]]
         job = ledger.job(language, eps[1])
         assert [tuple(w) for w in json.loads(job["words"])] == [waits] and job["source"] == level.BEST
+
+
+# --- CONNECT-SWEEP 2: the race — Connect's look before the Generate a watched mark owes ----------------------------- #
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("also_later", [False, True])
+def test_a_look_before_the_marks_generate_neither_makes_nor_clears_a_waiting_word_and_the_look_after_it_decides(
+        tmp_path, language, also_later):
+    # why: keep off (the default), a watched mark bumps the order and owes a Generate; Connect's run looks (its inbox,
+    # the level look, `unwait`) before `prepare` and before the Generate after mining, so its look still holds the OLD
+    # list — the word listed (its episode counted then) and its episode let in (the mark, now): a Best job on the
+    # watched episode for a word the Generate drops (Sonic's (B): no card). The look while the list is older than the
+    # order makes nothing and clears nothing; the look after the Generate decides: (B) gone and cleared, or (C) the
+    # word also in a later episode, still listed, made from the watched line
+    from app.connect import level
+    from app.connect.ledger import LEVEL, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _generated(store)
+        _waiting_on(store, ledger, language, eps[1], waits)
+        words_of = {eps[0]: [other], eps[1]: [waits], eps[2]: [waits, other] if also_later else [other]}
+        old = {key for keys in words_of.values() for key in keys}           # the list before the mark: eps[1] counts
+        store.set_watched([eps[1]])
+        let_in = _let_in(store, language)
+        assert store.journey_pending() and eps[1] in let_in, "the mark lets it in and owes a Generate"
+        assert level.unwait(store, language, ledger, old, let_in) == [], "a word from the old list"
+        assert ledger.job(language, eps[1])["kind"] != LEVEL
+        assert waiting_of(ledger.conn, language) == {eps[1]: [waits]}, "still waiting: nothing decided on a stale list"
+        _generated(store)                                                   # the Generate ends
+        new = {key for item_id, keys in words_of.items() if item_id != eps[1] for key in keys}
+        assert (waits in new) == also_later
+        if also_later:
+            assert level.unwait(store, language, ledger, new, let_in) == [eps[1]]
+            job = ledger.job(language, eps[1])
+            assert [tuple(w) for w in json.loads(job["words"])] == [waits] and job["source"] == level.BEST
+        else:
+            assert level.unwait(store, language, ledger, new, let_in) == []
+            assert ledger.job(language, eps[1])["kind"] != LEVEL and waiting_of(ledger.conn, language) == {}
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_list_older_than_the_order_clears_no_waiting_word_it_lacks(tmp_path, language):
+    # why: the other half of the stale list — a word it lacks is not "off the list" yet (any move since it may bring
+    # it back): `unwait_gone` waits for the Generate's list as `unwait`'s making does
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store, Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        (eps,) = _episodes(store)
+        _generated(store)
+        _mined(ledger, language, eps[2], [_left(waits, LEFT_WAITS), _left(other, LEFT_WAITS)])
+        store.set_watched([eps[0]])                                         # the order moves (keep off)
+        assert level.unwait(store, language, ledger, {other}, _let_in(store, language)) == []
+        assert waiting_of(ledger.conn, language) == {eps[2]: [waits, other]}, "nothing cleared on a stale list"
+        _generated(store)
+        assert level.unwait(store, language, ledger, {waits, other}, _let_in(store, language)) == []
+        assert waiting_of(ledger.conn, language) == {eps[2]: [waits, other]}, "listed by the Generate: still waits"
+
+
+def test_a_store_that_cant_say_whether_its_list_is_current_decides_nothing(tmp_path):
+    # why: the staleness read failing (a busy store) raises out of the look (`connect_verbs._level` skips it, the next
+    # look reads again): no job, the waiting record untouched
+    import sqlite3 as _sqlite3
+    from app.connect import level
+    from app.connect.ledger import LEFT_WAITS, Ledger, waiting_of
+    waits, other = WAITERS["ja"]
+
+    class Busy:
+        def journey_pending(self):
+            raise _sqlite3.OperationalError("database is locked")
+
+    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
+        _mined(ledger, "ja", 7, [_left(waits, LEFT_WAITS)])
+        with pytest.raises(_sqlite3.OperationalError):
+            level.unwait(Busy(), "ja", ledger, {other}, None)
+        assert waiting_of(ledger.conn, "ja") == {7: [waits]} and ledger.job("ja", 7)["state"] == "done"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_connects_look_after_the_generate_makes_the_word_the_look_before_it_held(monkeypatch, tmp_path, language):
+    # why: Connect's own look (`connect_verbs._level`, each look reading `results/` and the safe items afresh) — the
+    # look between the mark and its Generate queues nothing; the first look after it makes the word (no word lost),
+    # once (its job holds it: no job again at every look)
+    from app.cli import connect_verbs
+    from app.connect import ledger as book, level
+    from app.connect.ledger import Ledger
+    from tests.test_library_store_support import migrated
+    waits, other = WAITERS[language]
+    path = str(tmp_path / "ledger.sqlite")
+    store = migrated(language, shows=1, episodes=3, loose=0, tiers=("now",))
+    with store:
+        (eps,) = _episodes(store)
+        _generated(store)
+        with Ledger(path) as ledger:
+            _waiting_on(store, ledger, language, eps[1], waits)
+        lists = {"now": ("sig-1", {waits, other}, {})}
+        monkeypatch.setattr(connect_verbs, "_read_list", lambda lang: lists["now"])
+        monkeypatch.setattr(level, "check", lambda *a, **k: {"queued": [], "new": 0, "first": False, "waiting": False})
+        monkeypatch.setattr(sentences, "spoiler_items", lambda lang, ai, mode: _let_in(store, lang))
+        monkeypatch.setattr(book, "Ledger", lambda *a, **k: Ledger(path))
+        loaded = {"logic": {"spoilers": "none"}}
+        store.set_watched([eps[1]])
+        assert connect_verbs._level(store, language, loaded)["unwaited"] == []
+        _generated(store)
+        lists["now"] = ("sig-2", {waits, other}, {})        # also in eps[2], which still counts: listed
+        assert connect_verbs._level(store, language, loaded)["unwaited"] == [eps[1]]
+        assert connect_verbs._level(store, language, loaded)["unwaited"] == []
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

@@ -109,11 +109,14 @@ def unwait(store, language, ledger, listed, let_in):
     or gone -> [item ids queued]. A watched mark moves no list, so every look calls it (one read of the jobs; a store
     read per waiting item let in). Sonic (12-09): a waiting word off the list (learned, ignored, its watched episode
     no longer counting while *Keep studying watched episodes* is off) never gets a card here, so it stops waiting
-    (`Ledger.unwait_gone`), let in or not: no episode says *1 word waits* for a word that will never come."""
+    (`Ledger.unwait_gone`), let in or not: no episode says *1 word waits* for a word that will never come.
+    CONNECT-SWEEP 2: `listed` is the last Generate's list, so while the order moved since it (`journey_pending`: the
+    watched mark that let an episode in may also have taken its words off the list, keep off) the list is older than
+    what lets in — this look neither makes nor clears a word; the first look after the Generate decides."""
     queued = []
     with ledger.transaction():
         waiting = ledger.waiting_words(language)
-        if not waiting:
+        if not waiting or store.journey_pending():
             return queued
         store_id = library.store_id(store)
         for item_id, keys in waiting.items():

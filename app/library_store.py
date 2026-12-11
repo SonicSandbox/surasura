@@ -5325,7 +5325,7 @@ class Store:
         self.conn.executemany("UPDATE works SET anilist_id = NULL, tmdb_id = NULL, youtube_channel = NULL WHERE id = ?",
                               [(o["id"],) for o in others])           # the unique ids free before the kept takes them
         self._set_work_fields(cmd, change, keep_id, fields)
-        self._carry_group(keep_id, [o["id"] for o in others], users_first)   # LM2: the show's group goes with it
+        self._carry_group(keep_id, [o["id"] for o in others], users_first, change)   # LM2: the show's group goes with it
         self.conn.executemany("DELETE FROM works WHERE id = ?", [(o["id"],) for o in others])
         cmd.gone += [("work", o["id"]) for o in others]
         cmd.fed_works.add(keep_id)
@@ -5427,8 +5427,27 @@ class Store:
             if not self.conn.execute("SELECT 1 FROM items WHERE work_id = ?", (work_id,)).fetchone():
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
+        self._undo_groups(works)
         cmd.touch()
         return out, skipped
+
+    def _undo_groups(self, works):
+        """STORE-SWEEP (item 1): the kept title's subtitle group record a merge wrote (`_carry_group`,
+        `works["groups"]`), back by the value check (§6.11), entry by entry: only where it still holds what the merge
+        wrote — a record Connect or the learner wrote since, on that title or any other, stays."""
+        noted = works.get("groups") or ()
+        if not noted:
+            return
+        groups, changed = _groups_read(self), False
+        for work_id, before, after in reversed(noted):
+            if groups.get(work_id) == after:
+                if before is None:
+                    groups.pop(work_id, None)
+                else:
+                    groups[work_id] = before
+                changed = True
+        if changed:
+            self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
     def keep_apart(self, work_ids):
         """*Keep apart* (05 §5.3): the user's answer that titles sharing a name are different titles — *Same title?*
@@ -13601,26 +13620,31 @@ def _store_note_groups(self, found, change):
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
 
-def _carry_group(self, keep_id, other_ids, users_first=False):
+def _carry_group(self, keep_id, other_ids, users_first=False, change=None):
     """(Inside `merge_works`.) A merged title's group record goes to the title kept when that one has none, or only a
     look's: a show Connect or the learner switched keeps its group as *Same title as…* joins it. `users_first` (a
     merge nobody asked for, `_merge_into`'s): the learner's own switch on a merged title wins over the kept title's
-    that isn't the learner's (G4)."""
+    that isn't the learner's (G4). `change`: the merge's — the kept title's record before and after go in
+    `works["groups"]`, so its Undo gives the kept title its own group back (STORE-SWEEP, `Store._undo_groups`); the
+    merged title's own record is never taken out, so it has it again when the Undo brings it back."""
     groups = _groups_read(self)
     kept = groups.get(str(keep_id)) or {}
     chosen = [groups[str(o)] for o in other_ids if _group_value((groups.get(str(o)) or {}).get("group"))]
     mine = users_first and kept.get("by") != "user"
     users = next((r for r in chosen if r.get("by") == "user"), None) if mine else None
     if users is not None:
-        groups[str(keep_id)] = dict(users)
-        self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        record = users
+    elif _group_value(kept.get("group")) is not None and kept.get("by") != "look":
         return
-    if _group_value(kept.get("group")) is not None and kept.get("by") != "look":
-        return
-    record = next((r for r in chosen if r.get("by") != "look"), None) or         (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
+    else:
+        record = next((r for r in chosen if r.get("by") != "look"), None) or \
+            (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
     if record is not None:
+        before = groups.get(str(keep_id))
         groups[str(keep_id)] = dict(record)
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        if change is not None and change.works is not None:
+            change.works.setdefault("groups", []).append((str(keep_id), before, json.loads(_dumps(record))))
 
 
 def _store_group_of(self, work_id):

@@ -432,11 +432,21 @@ def test_the_first_place_and_the_open_cost_the_same_at_5_17_and_40_releases(worl
     panel.blockSignals(True)                                # (an open asks no new look here: the same body each time)
     own_ms = _own_ms()
     margin = 1.0 * _speed(own_ms)
-    costs = {}
-    for n in (5, 17, 40):
-        look = _releases(n)
-        place = show = None
-        for _ in range(QUIET_BUILDS):
+    # The sizes take turns, one build each a round, in a new order each round (TOOLS-SWEEP, FLAKES.md): measured one
+    # size after another, a slow spell on a shared runner (stolen time counts as the thread's own cycles) fell on all
+    # of one size's builds, and the 40's least read 2.63 ms against the 5's 1.58 with no change in the code; in a
+    # fixed order, a spell beside the stress run's shards fell on the 40's turn three rounds running (2.33 vs 1.28;
+    # 0.1-0.3 ms apart in 8 rounds under the same load). Past QUIET_BUILDS rounds, more are taken (up to three times
+    # as many) only while a gap is over the margin: a quiet round settles it; a cost that grows never does.
+    looks = {n: _releases(n) for n in (5, 17, 40)}
+    least = {n: [None, None] for n in looks}
+    gaps = lambda: [least[40][k] - least[5][k] for k in (0, 1)]                 # noqa: E731
+    for turn in range(QUIET_BUILDS * 3):
+        if turn >= QUIET_BUILDS and max(gaps()) < margin:
+            break
+        order = list(looks)
+        for n in order[turn % 3:] + order[:turn % 3]:
+            look = looks[n]
             panel.look = None
             assert panel.set_look(look)
             assert wait_until(lambda: not panel.building())
@@ -447,9 +457,9 @@ def test_the_first_place_and_the_open_cost_the_same_at_5_17_and_40_releases(worl
             t2 = own_ms()
             panel.hide()
             QApplication.processEvents()
-            place = t1 - t0 if place is None else min(place, t1 - t0)
-            show = t2 - t1 if show is None else min(show, t2 - t1)
-        costs[n] = (round(place, 2), round(show, 2))
+            for k, took in enumerate((t1 - t0, t2 - t1)):
+                least[n][k] = took if least[n][k] is None else min(least[n][k], took)
+    costs = {n: (round(place, 2), round(show, 2)) for n, (place, show) in least.items()}
     panel.blockSignals(False)
     assert costs[40][0] - costs[5][0] < margin, costs          # place(): flat
     assert costs[40][1] - costs[5][1] < margin, costs          # the open's show(): flat

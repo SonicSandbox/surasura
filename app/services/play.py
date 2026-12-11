@@ -86,8 +86,9 @@ def _pairings(language, ids, moved=None, handed=None):
             store = handed
         else:
             # the mode is probed once (R2-5): a store that turns read-only between two probes never reads as a 2.x
-            # library
-            mode = library_store.check_mode(language, data_dir, busy_wait=0.0)[0]
+            # library. Busy is waited for as at any open (BUSY_AT_OPEN): this runs on a worker, and a writer's moment
+            # (a commit, a close's checkpoint) said "can't be read just now" to a ▶ press (TOOLS-SWEEP, FLAKES.md)
+            mode = library_store.check_mode(language, data_dir)[0]
             if mode != "store":
                 return dict.fromkeys(ids, None if mode == "read-only" else {})
             store = library_store.open_store(language, data_dir, path_utils.get_user_files_path(language),

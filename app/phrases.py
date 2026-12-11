@@ -69,8 +69,11 @@ TE_AUXILIARIES = frozenset(("居る", "有る", "仕舞う", "置く"))
 # words again (a known sentence's phrases are known: analyzer.load_known_words, Store._known_key). 6: a phrase ending
 # in a form of its own is that form whatever its last word (`fixed_form`: ごめんなさい, 何にせよ, だけでなく), and
 # `spellings` writes such a match as it is and keeps the voicing the text gives its last word (いつもどおり). 7: a match
-# is also a use of each shorter phrase inside it (`_inside`: 身に余る光栄 of 身に余る), listed after it.
-MATCHER_VERSION = 7
+# is also a use of each shorter phrase inside it (`_inside`: 身に余る光栄 of 身に余る), listed after it. 8: a phrase whose
+# spelling ends in its last grammar word's dictionary form (鴨が葱を背負って来る: 来る) also ends as the text's kana
+# spelling of that form (しょってくる: `ends_as`), and a grammar expression inside a longer phrase never starts inside
+# another phrase found there (それはそうとして holds それはそうと, never として 'as': `_inside`).
+MATCHER_VERSION = 8
 
 # Phrase.prenoun: a pre-noun adjectival JMdict says is usually written in kana (its "uk" on every sense).
 KANA_ONLY = 2
@@ -147,13 +150,17 @@ def own_form(phrase, base):
 
 def ends_as(phrase, surface):
     """Does a match whose last word the text spells `surface` end as `phrase`'s own form does (`own_form`)? Grammar:
-    its spelling ends in `surface` (そういうことなら, never そういうことだ). Any other word: `surface` ends in the kana
-    the spelling ends in, katakana read as hiragana — the form is the ending, the kanji or kana before it the writer's
-    (あっち行け and あっちいけ; ちょい待ち, never ちょい待って)."""
+    its spelling ends in `surface` (そういうことなら, never そういうことだ) — or, where the spelling ends in that word's
+    dictionary form written in kanji (鴨が葱を背負って来る: 来る after て), `surface` is that form in kana (しょってくる;
+    never しょってきた). Any other word: `surface` ends in the kana the spelling ends in, katakana read as hiragana —
+    the form is the ending, the kanji or kana before it the writer's (あっち行け and あっちいけ; ちょい待ち, never ちょい待って)."""
     display = phrase.display
     if display.endswith(surface):
         return True
-    return phrase.roles[-1] != GRAMMAR and surface[-1:].translate(_HIRAGANA) == display[-1:].translate(_HIRAGANA)
+    if phrase.roles[-1] == GRAMMAR:
+        return (display.endswith(phrase.key[-1])
+                and surface.translate(_HIRAGANA) == phrase.readings[-1].translate(_HIRAGANA))
+    return surface[-1:].translate(_HIRAGANA) == display[-1:].translate(_HIRAGANA)
 
 
 class PhraseSet:
@@ -194,9 +201,9 @@ class PhraseSet:
             # in a row in its words, said in it too — the shorter one's reading, its last kana aside (a form of its
             # own there), in the longer one's (身に余る in 身に余る光栄, 痛い目に遭う in 痛い目に遭わせる; never どやる
             # 'look smug' in どうやって: the tagger reads どやる as どう + やる). None in a grammar expression (`_inside`).
-            # 582 of the 13,216 hold one.
+            # 728 of the 13,782 hold one.
             by_key = {entry.key: index for index, entry in enumerate(self.entries)}    # as the trie: the last wins
-            entries, none = self.entries, frozenset()      # one empty set for the 12,634 that hold none
+            entries, none = self.entries, frozenset()      # one empty set for the 13,054 that hold none
             self._nests = [none if entry.grammar else frozenset(
                 inner for a in range(len(entry.key)) for b in range(a + 1, len(entry.key) + (a > 0))
                 for inner in (by_key.get(entry.key[a:b]),)
@@ -293,13 +300,20 @@ class PhraseSet:
         one inside an inner phrase found already (that one's own, in turn) — and those inside each of them: a use of
         the longer phrase is a use of each (身に余る光栄 of 身に余る, 痛い目に遭わせる of 痛い目に遭う, 痛い目 and 目に遭う,
         場合による of による). Two inside one may overlap (どうもありがとうございます: どうもありがとう and
-        ありがとうございます). A grammar expression gives none (`Phrase.grammar`: every word in it is the expression's
-        there — として is never a use of とする)."""
-        trie, nests, n = self._trie, self._nests, len(lemmas)
+        ありがとうございます) — but never a grammar expression starting inside another found there: its first word is
+        that phrase's (それはそうとして holds それはそうと, whose と is no として 'as'). A grammar expression gives none
+        (`Phrase.grammar`: every word in it is the expression's there — として is never a use of とする)."""
+        trie, nests, n, entries = self._trie, self._nests, len(lemmas), self.entries
         among, reach = nests[index], start          # reach: where the inner phrases found so far end
+        free = None                                 # `among` without its grammar expressions, made when first asked
         for p in range(start, end):
             node = trie.get(lemmas[p])
-            hit = None if node is None else self._longest(node, tokens, lemmas, p, end, text, n, among)
+            if node is not None and p < reach:
+                if free is None:
+                    free = frozenset(inner for inner in among if not entries[inner].grammar)
+                hit = self._longest(node, tokens, lemmas, p, end, text, n, free) if free else None
+            else:
+                hit = None if node is None else self._longest(node, tokens, lemmas, p, end, text, n, among)
             if hit is None or hit[0] <= reach:
                 continue                # none here, or inside one found already (its own walk)
             inner_end, inner = hit

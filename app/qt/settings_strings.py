@@ -718,7 +718,9 @@ ROWS = {
     # SPOILER-SAFE (PROVISIONAL words but the three steps, Sonic's): *Spoilers*
     "spoilers": ("Spoilers", "", "How far past what you've watched a sentence may come from",
                  "spoilers spoiler watched unwatched next episode none safe"),
-    "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
+    # LONGSENT-FIX B2 (PROVISIONAL words): a book's card waits for a shorter sentence
+    "max_chars": ("Never longer than", "",
+                  "Longer sentences are never examples (a word's own is kept; a book's card waits for a shorter one)",
                   "hard cap max chars"),
     "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
                          "(fewer new words) still always wins.",

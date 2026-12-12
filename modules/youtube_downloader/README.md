@@ -84,7 +84,6 @@ Two opt-in YouTube features (which also take **bilibili.tv** links), in one self
 | `downloader.py` | Core: caption parsing, naming, grouping, CLI driving |
 | `ytdlp_manager.py` | Locate / download / self-update the yt-dlp binary |
 | `preview.py` | Preview engine: scoring, library-context merge, report generation, commit-to-front |
-| `preview_gui.py` | Preview Toplevel (link input, branded playlist prompt) |
 | `tests/` | Pure-logic unit tests (no network): `pytest modules/youtube_downloader/tests` |
 
 ## Settings & build

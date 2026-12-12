@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The public surface `app/main.py` is allowed to depend on.
+"""The public surface the core is allowed to depend on.
 
-The core reaches this module through exactly two names — `SETTINGS_DEFAULTS` and `open_junban`.
-Changing either silently breaks a caller that cannot import this package to check.
+The core reaches this module through `SETTINGS_DEFAULTS` and the window's openers, `open_junban_qt` and
+`open_backfill_qt` (`app/qt/windows.py`). Changing one silently breaks a caller that cannot import this package to
+check.
 
 The behavioural clauses matter more than the shapes. `SETTINGS_DEFAULTS` is read by
 `settings_manager` on EVERY settings load (feature on or off, module bundled or not), so importing
-this package must stay cheap; and `open_junban` is a button callback, so it must fail into a
-messagebox rather than up into the dashboard's event loop.
+this package must stay cheap; and the openers are button callbacks, so they must fail into a
+message rather than up into the window's event loop.
 """
 import os
 
@@ -192,6 +193,7 @@ def test_no_key_or_value_looks_like_a_credential():
 
 # --- entry points --------------------------------------------------------------------------------- #
 def test_launch_entry_point_is_callable():
-    """The core dashboard calls this; it must exist and be callable."""
-    assert callable(junban.open_junban)
+    """The window's doors call these (`app/qt/windows.py`); they must exist and be callable."""
+    assert callable(junban.open_junban_qt)
+    assert callable(junban.open_backfill_qt)
 

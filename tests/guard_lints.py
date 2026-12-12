@@ -532,7 +532,6 @@ SHARED_READERS = {
     ("the deck", "app/replan_preview.py", "*"): "the fast re-plan: the deck recorded for a language, its set-aside "
                                                 "line",
     ("the deck", "modules/junban/auto.py", "*"): "順's automatic run: its scope",
-    ("the deck", "modules/junban/gui.py", "*"): "順's 2.x window: its own setting's field",
     ("the deck", "modules/junban/junban_view.py", "*"): "順's window: its own setting's field",
     ("the deck", "modules/junban/reposition.py", "*"): "順's run: its scope's deck",
     # --- the side-by-side pair

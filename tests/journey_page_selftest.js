@@ -16,7 +16,7 @@
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { STORE.push([performance.now(), k]); return setItem.call(this, k, v); };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) LONG.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); } catch (e) {}
-  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio"];
+  const ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen"];
   const PREBY = {};
   let undoN = 0;
   window.__J_FAKE_DOOR = async (route, body) => {
@@ -41,6 +41,7 @@
         return { ok: true, on: body.on, at: body.on ? "2026-11-22" : null, by: PREBY[body.id], undo_id: ++undoN };
       }
       case "episode/undo": return { ok: true, done: true };
+      case "episode/seen": return { ok: true, seen: body.keys.length, was_waiting: 0 };   // (PRESTUDY-NEW: words gone through)
       case "line/flag": return { ok: true, flagged: body.on };
       case "settings/set": return { ok: true, saved: true };
       case "swap/queue": return { ok: true, queued: true };
@@ -164,7 +165,7 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
       : OFFLINE ? ["marks", "pre", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
     if (NOTYET.has("episode/prestudied")) SKIP.add("pre");
     if (NOTYET.has("line/flag")) SKIP.add("flag");
@@ -208,6 +209,7 @@
       ok("no localStorage write before the first word is drawn", STORE.every(([t]) => t >= t0.firstWord), JSON.stringify(STORE.slice(0, 3)));
       ok("nothing asked of the door before the first word (hello comes after)", CALLS.every(([t]) => t >= t0.firstWord), CALLS.length && CALLS[0][0].toFixed(0));
       ok("hello first, then state", MODE !== "on" || (CALLS[0] && CALLS[0][1] === "hello" && CALLS[1] && CALLS[1][1] === "state"), CALLS.slice(0, 2).map((c) => c[1]).join(","));
+      ok("the open sends no word as gone through: no episode/seen before a step (PRESTUDY-NEW)", !CALLS.some(([, rt]) => rt === "episode/seen"), CALLS.map((c) => c[1]).join(","));
       ok("the meanings and kanji blobs decoded at idle, not before the first word", !J.blobNow("meanings") || true);
       const content = H.counts.eps === 0;
       ok(content ? "an empty library says how to start, with no error" : "the shown episode is the first one not watched with new words (or where you were)", content ? /Nothing in your journey yet/.test($("#stage").textContent) : J.S.ep >= 0);
@@ -379,6 +381,92 @@
       ok("a watched episode's stone is never a press (the page never touches watched)", W < 0 || !page.canPre(W));
       ok("the page never marks watched: no Watched / Done button anywhere", !$$("button").some((b) => /mark watched|^done$|^watched$/i.test(b.textContent.trim())));
       ok("D12: a book is read, audio listened to, video watched (the stone's words)", (() => { for (let i = 0; i < N; i++) { const e = page.ep(i); if (e.watched) { const t = page.stoneTip(i); const v = { book: "read", lightnovel: "read", audiobook: "listened to", podcast: "listened to" }[e.kind] || "watched"; if (!new RegExp(`You ${v}|^${v[0].toUpperCase() + v.slice(1)}`, "m").test(t)) return false; } } return true; })());
+    }
+
+    /* ---- new since the mark (PRESTUDY-NEW): a dot on each word that joined a pre-studied episode after its mark, gone
+       when he steps onto it (one episode/seen a step, never on open); the stone's sign while any is left ---- */
+    if (group("pn")) {
+      const seenCalls = () => CALLS.filter(([, rt]) => rt === "episode/seen");
+      const PNS = Object.keys(H.pn || {}).map(Number).filter((i) => page.ep(i).pre.on && !page.ep(i).watched && !page.ep(i).pre.wait);
+      ok("the fixture has pre-studied episodes with words new since the mark (the render's pn)", PNS.length > 0, JSON.stringify(H.pn || {}).slice(0, 80));
+      if (PNS.length >= 2) {                            // the row's count before its words are read: the door's answer caps it
+        const X = PNS[PNS.length - 1], had = J.PNWAIT.get(X);
+        J.PNWAIT.set(X, new Set());                     // the state said nothing waits there now (another page stepped onto them)
+        ok("an episode not opened yet: its count follows the door's waiting set (none left: no sign)", J.newCount(X) === 0, J.newCount(X));
+        if (had) J.PNWAIT.set(X, had); else J.PNWAIT.delete(X);
+      }
+      for (const i of PNS) await J.loadEp(i);
+      const P = PNS.find((i) => J.newCount(i) >= 2);
+      ok("…one with two dots or more left", P != null, PNS.map((i) => J.newCount(i)).join());
+      if (P != null) {
+        J.setFilter(0); J.setOrder("meet");
+        await goWord(P, -1);                            // its end card: the rail lists its words, nothing stepped onto
+        const ids = J.seq(P), dotted = () => $$("#rail .rw").filter((el) => el.querySelector(".pnd")).map((el) => Number(el.dataset.id));
+        const want = ids.filter((id) => J.isNew(P, id));
+        ok("a dot before each new word in the left pane, the order unchanged", JSON.stringify(dotted()) === JSON.stringify(want) && want.length === J.newCount(P) && want.length >= 2, `${dotted()} vs ${want}`);
+        ok("…each one of the render's pn (offsets in the episode's words)", want.every((id) => H.pn[String(P)].includes(id - H.eps[P][8])));
+        const head = () => $(`.rs-head [data-stone="${P}"]`);
+        ok("the stone carries the sign while any is left: its lit core, the tip says how many", head() && head().querySelector(".pnc") && new RegExp(`● ${want.length} new words since you pre-studied it`).test(J.tipText(head())), head() && J.tipText(head()));
+        const queuedSeen = () => J.QUEUE().reduce((n, q) => n + (q.route === "episode/seen" ? q.body.keys.length : 0), 0);   // keys waiting: an earlier group's mark may wait there (door off / by hand)
+        const n0 = seenCalls().length, q0 = queuedSeen(), plain = ids.findIndex((id) => !J.isNew(P, id));
+        if (plain >= 0) { J.go(P, plain); await settle(6); ok("a step onto a word with no dot sends nothing", seenCalls().length === n0 && queuedSeen() === q0, `${seenCalls().length - n0} sent, ${queuedSeen() - q0} queued`); }
+        const k1 = ids.indexOf(want[0]), w1 = J.wordNow(want[0]);
+        J.go(P, k1); await settle(6);
+        const sent = seenCalls().slice(n0);
+        const key1 = [w1[0], w1[6] & 16 ? "" : w1[2] || ""];
+        ok(MODE === "on" ? "a step onto a dotted word: one episode/seen {id, keys: [[Word, Reading]]}, the list's own key" : "Surasura closed: the step waits in the queue as episode/seen, the list's own key",
+          MODE === "on" ? sent.length === 1 && sent[0][2].id === page.ep(P).id && JSON.stringify(sent[0][2].keys) === JSON.stringify([key1])
+            : J.QUEUE().some((q) => q.route === "episode/seen" && q.body.id === page.ep(P).id && JSON.stringify(q.body.keys) === JSON.stringify([key1])), JSON.stringify(sent.map((c) => c[2])));
+        if (H.lang === "zh" && w1[6] & 16) ok("Chinese, pinyin shown (mark 16): the key's Reading sent empty", key1[1] === "");
+        ok("…its dot gone at once, the others stay", !dotted().includes(want[0]) && dotted().length === want.length - 1, `${dotted()}`);
+        J.go(P, k1); await settle(6);
+        ok("stepping onto it again sends nothing more", seenCalls().length === n0 + (MODE === "on" ? 1 : 0));
+        await new Promise((r) => setTimeout(r, 360));   // the view's write (saveSoon)
+        let view = null;
+        try { view = JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("surasura_journey_view_")) || "") || "null"); } catch (e) {}
+        ok("the steps are kept with the view, for this render only (its stamp)", view && Array.isArray(view.seen) && view.seen[0] === String(H.stamp) && view.seen[1].includes(page.ep(P).id + "\u0001" + key1[0] + "\u0001" + key1[1]), JSON.stringify(view && view.seen).slice(0, 120));
+        for (const id of want.slice(1)) { J.go(P, ids.indexOf(id)); await settle(4); }
+        await settle(6);
+        ok("every dot stepped onto: the stone's sign goes, its tip line too", !dotted().length && !J.newCount(P) && head() && !head().querySelector(".pnc") && !/new word/.test(J.tipText(head())), head() && J.tipText(head()));
+        if (MODE === "on") ok("≤ 1 call a step, none left waiting", seenCalls().length - n0 <= want.length && !J.QUEUE().some((q) => q.route === "episode/seen"), seenCalls().length - n0);
+      }
+      if (H.lang === "zh") {                            // mark 16: pinyin shown, the list's Reading empty — the key goes as the list holds it
+        let Z = null, zid = null;
+        for (const i of PNS) {
+          if (i === P) continue;
+          const id = J.seq(i).find((d) => J.isNew(i, d) && (J.wordNow(d)[6] & 16));
+          if (id != null) { Z = i; zid = id; break; }
+        }
+        ok("the Chinese fixture has a new word with pinyin shown (mark 16)", Z != null);
+        if (Z != null) {
+          const w = J.wordNow(zid), c0 = seenCalls().length;
+          await goWord(Z, -1);
+          J.go(Z, J.seq(Z).indexOf(zid)); await settle(6);
+          const bodies = MODE === "on" ? seenCalls().slice(c0).map((c) => c[2]) : J.QUEUE().filter((q) => q.route === "episode/seen" && q.body.id === page.ep(Z).id).map((q) => q.body);
+          const ks = bodies.flatMap((bd) => bd.keys).filter((k) => k[0] === w[0]);
+          ok("Chinese, pinyin shown (mark 16): the step's key is [Word, \"\"], never the pinyin", ks.length >= 1 && ks.every((k) => k[1] === ""), JSON.stringify(ks));
+        }
+      }
+      if (MODE === "on") {
+        /* the door's state is the truth while Surasura runs: a word another page stepped onto shows no dot here */
+        const Q2 = PNS.find((i) => i !== P && J.newCount(i) >= 1);
+        if (Q2 != null) {
+          window.__J_DOOR_HOOK = (rt) => (rt === "state" ? { ok: true, at: Date.now(), swaps: [], prestudied: Object.fromEntries([...Array(N).keys()].filter((i) => page.ep(i).pre.on).map((i) => [page.ep(i).id, { at: page.ep(i).pre.at || "2026-11-20", by: page.ep(i).pre.by || "press", wait: [] }])) } : null);
+          await J.readState(); window.__J_DOOR_HOOK = null;
+          ok("the state answer says nothing waits: no dot, no sign", J.newCount(Q2) === 0 && !J.seq(Q2).some((id) => J.isNew(Q2, id)));
+        }
+        /* a mark turning on sends the episode's words as gone through, after the mark */
+        const M = big.find((i) => !page.ep(i).pre.on && !page.ep(i).pre.wait && !page.ep(i).pre.by && i !== P && page.ep(i).new >= 3);
+        if (M != null && !NOTYET.has("episode/prestudied")) {   // no mark route: the stone is no press (the notyet group)
+          const c0 = CALLS.length;
+          J.prestudied(M, "press"); await J.loadEp(M); await settle(8);
+          const after = CALLS.slice(c0), at = after.findIndex(([, rt]) => rt === "episode/seen"), mk = after.findIndex(([, rt]) => rt === "episode/prestudied");
+          const keys = at >= 0 ? after[at][2].keys : [];
+          ok("a mark turning on: the mark, then its whole list as episode/seen (the words he saw)", mk >= 0 && at > mk && after[at][2].id === page.ep(M).id && keys.length === H.eps[M][7], `${after.map((c) => c[1])} ${keys.length}/${H.eps[M][7]}`);
+          J.prestudied(M, "press"); await settle(6);      // un-marked again (an un-mark sends no words)
+          ok("an un-mark sends no words", CALLS.slice(c0).filter(([, rt]) => rt === "episode/seen").length === 1);
+        }
+      }
     }
 
     /* ---- the picker (Stepper's): windowed, its stones presses ---- */

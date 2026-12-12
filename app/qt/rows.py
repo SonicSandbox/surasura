@@ -574,6 +574,8 @@ def stone_tip(ep, state, leaves, counted=False):
     `counted` (SPOILER-SAFE B2: `RowDelegate.counts`), why its sentences count as watched."""
     if stone_plan.is_pre(ep):
         state += strings.ROWS_STONE_PRE.format(date=pre_day(ep.prestudied))
+        if stone_plan.is_new(ep):                   # PRESTUDY-NEW: the lit core's line
+            state += strings.ROWS_STONE_PRE_NEW[ep.pn_new == 1].format(n=ep.pn_new)
     if counted:
         state += "\n" + (strings.ROWS_STONE_SEEN if ep.counted == "" else
                          strings.ROWS_STONE_COUNTED.format(label=ep.counted))
@@ -1634,8 +1636,8 @@ class RowDelegate(QStyledItemDelegate):
         names it — None when nothing in it was pre-studied."""
         if not item.pre:
             return None
-        if item.kind == "stone":
-            return ("pre", item.state, what[3], what[4])
+        if item.kind == "stone":                     # PRESTUDY-NEW: with words new since its mark, the lit core's twin
+            return ("pre", item.state, what[3], what[4]) + (("core",) if getattr(item, "core", False) else ())
         if item.kind == "tier":
             return ("pre", "group", item.n)
         return ("pre", "ore") + what[2:]

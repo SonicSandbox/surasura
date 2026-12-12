@@ -237,6 +237,14 @@ def over(color, ground):
     return hex_of(r * a + gr * (1 - a), g * a + gg * (1 - a), b * a + gb * (1 - a))
 
 
+# PRESTUDY-NEW (3.0.27; Sonic's pick (a), 12-11): the lit core of a pre-studied stone with words new since its mark —
+# the stone's own blue lit from inside: the sapphire's light face (halo), mixed toward its edge (core), a white heart.
+# Worked out once here from the gem's tokens (`mix` is defined above); the journey page spells the same three.
+STONE = MappingProxyType({**STONE, "pre-core-halo": GEM["sapphire"][1],
+                          "pre-core": mix(GEM["sapphire"][1], 45, GEM["sapphire"][2], 55),
+                          "pre-core-heart": STONE["white"]})
+
+
 def contrast(c1, c2):
     """WCAG 2 contrast ratio of two opaque colours."""
     def lum(c):

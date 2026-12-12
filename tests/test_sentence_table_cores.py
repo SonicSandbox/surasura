@@ -379,6 +379,65 @@ def test_a_generate_with_workers_writes_every_file_of_results_as_one_process_doe
     assert _outputs_now()[st.TABLE_FILE] == one[st.TABLE_FILE]
 
 
+# The line words' spy: as sitecustomize, it wraps the store's `file_ids` in the Generate's own process and writes how
+# many files the walk read and how many came with their line words decoded
+_WORDS_SPY = """
+import atexit, importlib.machinery, json, os, sys
+_seen = {"read": 0, "with_words": 0}
+class _Spy:
+    def find_spec(self, name, path=None, target=None):
+        if name != "app.token_index":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        run = spec.loader.exec_module
+        def exec_module(module):
+            run(module)
+            real = module.Store.file_ids
+            def file_ids(self, *args, **kwargs):
+                got = real(self, *args, **kwargs)
+                if got is not None:
+                    _seen["read"] += 1
+                    _seen["with_words"] += got[4] is not None
+                return got
+            module.Store.file_ids = file_ids
+        spec.loader.exec_module = exec_module
+        return spec
+sys.meta_path.insert(0, _Spy())
+def _write():
+    import multiprocessing
+    if multiprocessing.parent_process() is None and _seen["read"]:
+        with open(os.path.join(%r, "%%d.json" %% os.getpid()), "w") as f:
+            json.dump(_seen, f)
+atexit.register(_write)
+"""
+
+
+@pytest.mark.parametrize("workers", [2, 0])
+def test_with_workers_the_walk_never_decodes_the_line_words_and_alone_it_uses_them(workers, tmp_path, monkeypatch):
+    # why: LINEWORDS-WASTE — with workers the walk drops every file's line words (the workers read their own), so the
+    # main process decoding them was lib20k ~0.6 s of a Generate for nothing; one process counts its lines with them
+    from tests import services_helpers as h
+    from tests.test_generate_finished import _shows
+    from tests.test_services_progress import _analyzer
+    monkeypatch.delenv("SURASURA_SENTENCE_TABLE", raising=False)
+    _shows("ja", names=True)[0].close()
+    h.write_settings({"target_language": "ja", "anki_connect_url": "http://127.0.0.1:9", "index_pool_workers": workers})
+    spy = tmp_path / "spy"
+    spy.mkdir()
+    (spy / "sitecustomize.py").write_text(_WORDS_SPY % str(spy), encoding="utf-8")
+    proc = _analyzer("ja", env={"PYTHONHASHSEED": "0", "SURASURA_FORCE_RUN": "1",
+                                "PYTHONPATH": str(spy) + os.pathsep + h.PROJECT_ROOT})
+    log = proc.stdout.decode("utf-8", "replace")
+    assert proc.returncode == 0, log[-3000:]
+    assert ("Sentence table: the lines' words in 2 processes." in log) == bool(workers)
+    (seen,) = [json.loads(p.read_text(encoding="utf-8")) for p in spy.glob("*.json")]
+    assert seen["read"] > 0, "the walk read the files from the store"
+    if workers:
+        assert seen["with_words"] == 0, seen
+    else:
+        assert seen["with_words"] > 0, seen
+
+
 def test_at_level_0_a_generate_starts_no_worker(monkeypatch):
     # why: the switch is off in the tree — nothing of this may run, even with workers asked for
     from tests import services_helpers as h

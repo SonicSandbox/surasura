@@ -28,13 +28,15 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio")
+          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen")     # + PRESTUDY-NEW
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.
 QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open"}
+# + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
+# with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen"}
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 

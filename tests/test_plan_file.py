@@ -610,14 +610,15 @@ def test_a_phrase_counts_only_on_a_phrase_row():
 def test_a_coverage_mode_plan_lists_rows_as_the_csv_does():
     """Coverage mode (--target-coverage) cuts the list after it is sorted: the plan's rows are the CSV's words, and
     every other list word's row is null — the header says the run was in coverage mode, where the preview stands
-    aside (D7)."""
+    aside (D7). (COVERAGE-SENT: a share of sentences — 15 % is a cut inside the sample's list, whose words clear at
+    most 23.49 % of its sentences.)"""
     root = os.environ["SURASURA_TEST_ROOT"]
     cases.build(root, "samples-zh")
-    _run_in_process(root, "samples-zh", ["--target-coverage", "60"])
+    _run_in_process(root, "samples-zh", ["--target-coverage", "15"])
     run = read_run(root)
     plan = run["plan"]
     listed = {(w, r) for (w, r, *_rest), row in zip(plan["keys"], plan["rows"]) if row is not None}
-    assert plan["header"]["target_coverage"] == 60
+    assert plan["header"]["target_coverage"] == 15
     assert listed == {(r["Word"], r["Reading"]) for r in run["priority"]}
     assert 0 < len(listed) < len(plan["keys"])
 

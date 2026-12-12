@@ -154,6 +154,12 @@ class Hints:
         if any(v.kind == "generate" and v.automatic and v.state == "running" for v in live):
             self.once("first_auto_generate", self.toast("first_auto_generate", strings.HINT_AUTO_GENERATE), owe=False)
 
+    def coverage_moved(self, language, words, sentences):
+        """COVERAGE-SENT: once per language, the note that Coverage % now counts sentences, and what the learner's word
+        target became (the Generate that moved it, `Services._coverage_moved`)."""
+        self.once(f"coverage_moved:{language}", lambda: self.win.toasts.show(
+            strings.HINT_COVERAGE_MOVED.format(words=words, sentences=sentences)), per_library=False)
+
     def strip(self, states):
         """(The strip's states, each refresh.) The first amber circle."""
         if any(st.needs and st.go is not None for st in states.values()):

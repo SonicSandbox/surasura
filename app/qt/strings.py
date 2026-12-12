@@ -460,8 +460,8 @@ LEVEL_POP_READ_HOURS = "≈{words} words · {coverage}% · every {hours} h"
 LEVEL_POP_READ_MINUTES = "≈{words} words · {coverage}% · every {minutes} min"
 LEVEL_POP_READ_NO_TIME = "≈{words} words · {coverage}%"
 LEVEL_POP_AUTO_WAITING = "Automatic picks your level after your first Generate"
-LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}%"
-LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• Settings › Level."
+LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}% of sentences"    # COVERAGE-SENT
+LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• 💬 Sentences with no new word.\n• Settings › Level."
 # WL-4 (WHITELIST § 3.2, his 8; PROVISIONAL): the menu and the chip while your word list picks the words
 LEVEL_POP_LIST = "Your word list picks your words: {n:,} to learn"
 LEVEL_POP_LIST_NONE = "Your word list picks your words"
@@ -2475,6 +2475,8 @@ HELP_TRY_FIX_TIP = "Settings, where it is set up"
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
+# COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
+HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",
             "first_amber": "Amber: only you can decide; the circle takes you there.",
             "first_auto_generate": "After a move, new known words or files, your journey catches up."}
@@ -2658,6 +2660,8 @@ REPORT_CARD_BY = {"flag": "flagged in Anki {when}", "deleted": "deleted {when}"}
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied on the window's stones, and *1 card* (the plural fix)
 ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE["raw"]` for one card: never *1 cards*
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
+ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
+                      True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names

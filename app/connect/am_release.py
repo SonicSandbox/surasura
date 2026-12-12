@@ -78,11 +78,12 @@ def read_state():
     return _load() or {}
 
 
-def _load():
-    """The kept state; {} when there is none or it is torn (not an object); None when the file is there but can't be
-    opened just now (another program holding it), which `_claim` reads as not due. Never raises."""
+def _load(target=None):
+    """The kept state (`target`'s: hato's daily check keeps its own; else this one's); {} when there is none or it is
+    torn (not an object); None when the file is there but can't be opened just now (another program holding it),
+    which `_claim` reads as not due. Never raises."""
     try:
-        with open(path(), "r", encoding="utf-8") as f:
+        with open(target or path(), "r", encoding="utf-8") as f:
             state = json.load(f)
         return state if isinstance(state, dict) else {}
     except FileNotFoundError:

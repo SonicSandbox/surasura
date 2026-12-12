@@ -30,7 +30,6 @@ at once). network.md, *Tool-driven*, has the call in full.
 `keep(settings, stop)` is the window's daemon thread (`Chores.started`): `attempt` now and then until the window
 closes. Light: the standard library; the scheduler, the tools entry and the process list are imported when used.
 """
-import datetime
 import json
 import os
 import re
@@ -38,6 +37,9 @@ import subprocess
 import sys
 import threading
 import time
+
+from app.connect import am_release   # the daily check's record: its read and its times (standard library only)
+from app.connect.am_release import _iso, _seconds
 
 STATE = "hato_update.json"
 KIND = "hato-update"            # the scheduler's kind (`gentle.BACKGROUND`)
@@ -72,18 +74,6 @@ def path():
     return os.path.join(get_local_data_path(), STATE)
 
 
-def _iso(at):
-    return datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _seconds(text):
-    try:
-        return datetime.datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").replace(
-            tzinfo=datetime.timezone.utc).timestamp()
-    except (TypeError, ValueError):
-        return None
-
-
 def read_state():
     """The kept state, or {} (none yet, torn, unreadable just now). Never raises."""
     return _load() or {}
@@ -92,16 +82,7 @@ def read_state():
 def _load():
     """The kept state; {} when there is none or it is torn; None when it is there but can't be opened just now (read as
     not due). Never raises."""
-    try:
-        with open(path(), "r", encoding="utf-8") as f:
-            state = json.load(f)
-        return state if isinstance(state, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except ValueError:
-        return {}
-    except Exception:
-        return None
+    return am_release._load(path())
 
 
 def _write(state):

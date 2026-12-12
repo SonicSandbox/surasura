@@ -671,13 +671,7 @@ class HelpCard(motion.Overlay):
         return False
 
     def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(style.colours()["surface"]))
-        radius = theme.RADII["dialog"]
-        p.drawRoundedRect(QRectF(self.rect()), radius, radius)
-        p.end()
+        style.paint_dialog(self)
 
 
 def _live(host):

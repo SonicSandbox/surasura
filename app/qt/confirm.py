@@ -17,7 +17,7 @@ answer instead of let go, and asked again with `again(on_answer)` — built once
 The looks are the stylesheet's (`QLabel#confirmtitle` / `#confirmline`, `kind="primary"` / `kind="danger"`) and the
 theme's tokens (the `scrim` colour, the `dialog` radius and shadow): re-skinned with W3.3's surfaces.
 """
-from PyQt6.QtCore import QEvent, QRectF, Qt
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
                              QWidget)
@@ -279,13 +279,7 @@ class Confirm(motion.Overlay):
         return False
 
     def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(style.colours()["surface"]))
-        radius = theme.RADII["dialog"]
-        p.drawRoundedRect(QRectF(self.rect()), radius, radius)
-        p.end()
+        style.paint_dialog(self)
 
 
 def _register(window, overlay):

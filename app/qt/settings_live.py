@@ -40,7 +40,7 @@ import html
 import os
 import time
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
 
@@ -605,13 +605,7 @@ class CreditsCard(_Card):
         self.setGeometry((w.width() - width) // 2, max(0, (w.height() - height) // 2), width, height)
 
     def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(style.colours()["surface"]))
-        radius = theme.RADII["dialog"]
-        p.drawRoundedRect(QRectF(self.rect()), radius, radius)
-        p.end()
+        style.paint_dialog(self)
 
 
 LEVEL_AFTER_MS = 500    # BRIDGE-2: the level read this long after the first news that moves it (a word's write is

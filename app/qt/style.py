@@ -653,6 +653,18 @@ def paint_overlay(p, rect, radius):
     p.restore()
 
 
+def paint_dialog(widget):
+    """A card's face (the confirm card, the help card, a live setting's card): the surface colour, rounded at the
+    dialog's radius."""
+    p = QPainter(widget)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(qcolor(colours()["surface"]))
+    radius = theme.RADII["dialog"]
+    p.drawRoundedRect(QRectF(widget.rect()), radius, radius)
+    p.end()
+
+
 def separator(parent=None, vertical=False):
     """A plain separator (the stack pack: a QFrame with a frameShape paints its own palette frame over the stylesheet's
     background): no frameShape, a fixed 1 px, the frame's edge colour (`frame-edge`) from the stylesheet."""

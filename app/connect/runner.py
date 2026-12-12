@@ -5961,8 +5961,11 @@ class Steps:
                 # (a clip may start up to `browser.COVER_SLACK` after its line: its .srt's cue is cut to start at 0
                 # too — never a negative start, which Anki Miner's run file refuses)
         else:
+            from app.cli import verbs
             from app.connect import lineup
-            groups, rest = lineup.split(words, lined)
+            # LONGSENT-FIX (C2): a word whose sentence is within *Never longer than* but whose spoken unit runs past
+            # it goes as the book (Anki Miner cuts it to the sentence; no sentence audio)
+            groups, rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
             # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
             lines = os.path.join(self.run_dir(job), "lines")
@@ -6065,8 +6068,9 @@ class Steps:
         if lined:
             # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
             # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            from app.cli import verbs
             from app.connect import lineup
-            groups, _rest = lineup.split(words, lined)
+            groups, _rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             if groups:
                 (audio, srt), words = next(iter(groups.items()))
                 picked = dict(picked, reading=None, video=audio, offset=0.0,

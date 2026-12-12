@@ -122,6 +122,9 @@ REASONS = {
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
+    # LONGSENT-FIX B2 (Sonic, 12-11; words PROVISIONAL): a book's word with no sentence here within *Never longer than*
+    # — held, never a refusal: nothing is kept of it, and a later file with a shorter sentence sends it
+    "too-long": "every sentence here is past Never longer than: it waits for a shorter one",
 }
 
 
@@ -694,8 +697,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     A book's or a text's sentences (`cues.units`, Michi-BS): each word's `line_text` is `book_line`'s, and
     `sentence_length` ((min, preferred max, never longer than) characters: the learner's *Length* and *Never longer
     than*, logic.context min_chars / preferred_max_chars / max_chars; PROVISIONAL lean, 2026-11-12: cards honour them
-    too) ranks its sentences (`length`) where the 8 s cap ranks a video's lines — a preference only, never cut, a word
-    with only sentences outside it still sent. A video's lines never read it.
+    too) ranks its sentences (`length`) where the 8 s cap ranks a video's lines — Length a preference only, never cut;
+    but *Never longer than* goes first of every rule (LONGSENT-FIX, 12-11): a word with a sentence within it never gets
+    one past it, though another word took that one, and a word with none within it is not sent (`too-long`, B2, Sonic
+    12-11: it stays new, and a later file with a shorter sentence sends it; a Swap's own chosen line excepted). A
+    video's lines never read it.
 
     `view` (Kantan-MA): the list's own `analyzer.LearningView` (the last Generate's counts), so a word the list counted
     only inside a rare compound of this episode (大衆 in 大衆食堂) is found there (`occurrences`).
@@ -714,11 +720,12 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     `ranked` (the sentence choice at `plan_rules.SENTENCE_TABLE` >= 1: `sentences.lines_in` for this file): called once
     with the words it may send -> {key: [line text, …]} the score's lines of each inside this file, best first, or
     None; never for a Swap with its `line` (chosen already). The score weighs the Length and the cap itself, so its
-    order goes before `length` and `fits` here. The score chooses the line and the cut refuses what it can't make (SPEC § 11, overlap 78): of the lines its
+    order goes before `length`'s preferences and `fits` here (a book's *Never longer than* alone before it). The score chooses the line and the cut refuses what it can't make (SPEC § 11, overlap 78): of the lines its
     refusals leave (sung, inside tsubasa's undetermined spans, Swap's old card's), the score's first it holds whose
     card fits the 8 s cap uncut (`CAP_MS`), else its first (SPEC §§ 11-12) — its line, or one inside the other (Swap's
-    `same_line`), the same line first — after "a line no other word took" only (no two cards share a sentence:
-    PROVISIONAL); none of them there, or a word the score holds no line of, and its own rule below, as today."""
+    `same_line`), the same line first — after a book's *Never longer than* and "a line no other word took" only (no
+    two cards share a sentence: PROVISIONAL); none of them there, or a word the score holds no line of, and its own
+    rule below, as today."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -801,8 +808,9 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     def length(at):
         """A book's sentence against the learner's Length (`sentence_length`: (min, preferred max, never longer than)
         characters) -> (past the cap, too short, too long): inside it first, then longer up to the cap, then shorter,
-        then past the cap — the report's examples' order (a sentence past max_chars is only ever a word's fallback);
-        (0, 0, 0) for a video's line or with no Length handed in. Based on the approach in #372 by Mattias."""
+        then past the cap — the report's examples' order ("past the cap" goes first of the pick's every rule, and a
+        word with only such sentences is not sent: LONGSENT-FIX); (0, 0, 0) for a video's line or with no
+        Length handed in. Based on the approach in #372 by Mattias."""
         if not units or not sentence_length:
             return (0, 0, 0)
         low, high, cap = sentence_length
@@ -928,17 +936,23 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "unsure"
         elif reason is None and not other:
             reason = "only-line"
+        own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
         usable = ([o for o in other if wanted(o)] or other) if wanted else other
+        if reason is None and not own_line and all(length(o.cue)[0] for o in usable):
+            reason = "too-long"     # LONGSENT-FIX B2: no sentence here within *Never longer than*: it waits
         if reason is not None:
             not_offered.append({"word": key[0], "reading": key[1], "orth": first.orth, "reason": reason,
                                 "why": REASONS[reason]})
             continue
-        # a line no other word took; the score's line (`ranked`) — of its lines, the best that fits the 8 s cap uncut,
+        # a book's sentence within *Never longer than* (LONGSENT-FIX: the learner's own cap goes before every rule
+        # below; one past it only on a Swap's own chosen line, B2); a line no other word took; the score's line
+        # (`ranked`) — of its lines, the best that fits the 8 s cap uncut,
         # else its first (SPEC §§ 11-12); the word on its own (not inside a rare compound, Kantan-MA); no other new
         # word; audio the subtitle gives no reason to doubt; a card that fits the cap uncut (else the shortest);
         # written out
         texts, at = scored(key)
-        best = min(usable, key=lambda o: (not taken.isdisjoint(span(o.cue)), chosen(o, texts, at), o.inside,
+        best = min(usable, key=lambda o: (length(o.cue)[0],
+                                          not taken.isdisjoint(span(o.cue)), chosen(o, texts, at), o.inside,
                                           others(o) > 0, doubts(o.cue),
                                           not fits(o.cue),
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],

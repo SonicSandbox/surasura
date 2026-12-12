@@ -193,8 +193,8 @@ def test_a_lined_up_books_swap_cuts_a_placed_word_from_the_audio_else_renders_th
     state = {"lined": "the line-up's own state"}
     split = []
 
-    def fake_split(words, given):
-        split.append(given)
+    def fake_split(words, given, cap=0):
+        split.append((given, cap))
         if not placed:
             return {}, list(words)
         return {(audio, srt): [dict(w, line_start=190.0, line_end=193.5, line_expansion=[0, 0], line_skip=[])
@@ -204,7 +204,7 @@ def test_a_lined_up_books_swap_cuts_a_placed_word_from_the_audio_else_renders_th
     steps, render = _steps(tmp_path, monkeypatch, anki, lang)
     steps.swap_in_place(lang, job, _picked(text, lineup_state=state), _book_words(lang), 1, ledger,
                         swap.in_place_row(ledger, row["job_id"]))
-    assert split == [state]
+    assert split == [(state, 150)], "the learner's *Never longer than* (150 by default: LONGSENT-FIX's C2)"
     episode = _episode(render)[1]
     if placed:
         assert (episode.get("audio_file"), episode.get("subtitle_file")) == (os.path.abspath(audio),
@@ -234,7 +234,7 @@ def test_a_book_swap_with_an_anki_miner_that_cant_read_it_waits_never_falls_back
     features = ("render", "media", "reading") if lined else ("render", "media", "audio-episodes")
     if lined:
         audio, srt = str(tmp_path / "book.m4b"), str(tmp_path / "book.srt")
-        monkeypatch.setattr(lineup, "split", lambda words, given: ({(audio, srt): [
+        monkeypatch.setattr(lineup, "split", lambda words, given, cap=0: ({(audio, srt): [
             dict(w, line_start=4.0, line_end=6.0, line_expansion=[0, 0], line_skip=[]) for w in words]}, []))
         monkeypatch.setattr(lineup, "lines_only", lambda subtitle, words, folder: subtitle)
     render = _Render(tmp_path / "run", lang, features=features)

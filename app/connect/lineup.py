@@ -78,7 +78,9 @@ MATCHES = 3
 SPOT_TIMEOUT = 20 * 60.0        # the spot-check's two calls, each (the model loads, three clips heard)
 MATCHED, NOT_MATCHED = "match", "no-match"
 
-Cue = namedtuple("Cue", "audio subtitle start end text unit", defaults=(None,))
+# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its rows joined), the
+# length *Never longer than* reads (`split`); None where it isn't known (a cue made elsewhere: never sent as the book)
+Cue = namedtuple("Cue", "audio subtitle start end text unit size", defaults=(None, None))
 
 
 # --------------------------------------------------------------------------- #
@@ -427,7 +429,7 @@ def cues(state):
             continue
         units = f.get("units") or {}
         for n, (start, end, text) in enumerate(srt_cues(f["subtitle_file"]), 1):
-            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n))))
+            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(text)))
     return out
 
 
@@ -668,16 +670,21 @@ def said(found, line_text):
                for t in found.heads.get(want[i:i + MIN_CHARS], ()))
 
 
-def split(words, state):
+def split(words, state, cap=0):
     """A book's picked words cut from its line-up -> ({(audio, subtitle): [word, …]}, [the rest]): each word placed
     (`place`, its spelling as the line writes it) goes as its file's audio episode, its `line_start` the cue's start;
-    a word not placed, or every word of a line-up not `usable`, goes as the book."""
+    a word not placed, or every word of a line-up not `usable`, goes as the book. `cap` (*Never longer than*, the
+    learner's max_chars; 0 none; LONGSENT-FIX, Sonic's C2 12-11): a word whose own sentence (`line_text`) is within
+    it but whose cue runs past it (the cue is Anki Miner's whole unit, a 「…」 speech of several sentences) goes as
+    the book too — Anki Miner cuts that card to the sentence (#148), with no sentence audio. A sentence past the cap
+    itself keeps its clip (no shorter card as the book: the pick's own fallback)."""
     groups, rest = {}, []
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
         cue = place(word.get("line_text"), word.get("surface") or word.get("orth") or word.get("word"), found,
                     word.get("unit_index")) if found else None
-        if cue is None:
+        if cue is None or (cap and cue.size is not None and word.get("line_text") and
+                           cue.size > cap >= len(word["line_text"])):
             rest.append(word)
             continue
         groups.setdefault((cue.audio, cue.subtitle), []).append(

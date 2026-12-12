@@ -368,7 +368,7 @@ def test_a_lined_up_books_later_files_wait_when_a_review_paused_the_first(monkey
     # sends none of the later ones — their words wait, not attempted, the batch carries the pause
     from app.connect import lineup
     words = [{"word": w, "reading": r} for w, r in WORDS[1]]
-    monkeypatch.setattr(lineup, "split", lambda ws, lined: ({("a.mp3", "a.srt"): ws[:1], ("b.mp3", "b.srt"): ws[1:]},
+    monkeypatch.setattr(lineup, "split", lambda ws, lined, cap=0: ({("a.mp3", "a.srt"): ws[:1], ("b.mp3", "b.srt"): ws[1:]},
                                                             []))
     calls = []
 

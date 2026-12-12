@@ -1,0 +1,227 @@
+{
+  "version": "3.0.27",
+  "date": "2026-12-12",
+  "items": [
+    {
+      "id": "read-again",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "The first Generate after this update reads your library again, once."
+    },
+    {
+      "id": "spoilers",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Spoilers: None takes card sentences only from what you've watched; a word without one waits.",
+      "where": "settings:spoilers"
+    },
+    {
+      "id": "sentences-from",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Sentences from: lean card sentences toward kinds of content (Real speech, Anime, …).",
+      "where": "settings:sentence_sources"
+    },
+    {
+      "id": "coverage-sentences",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "Coverage % now counts sentences with no new word (80 % to start); your old target moves over.",
+      "where": "settings:target_coverage"
+    },
+    {
+      "id": "best-next",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "With Word list chosen, Best to mine next ranks your titles by new words an hour.",
+      "where": "tab:current"
+    },
+    {
+      "id": "swap-not-ours",
+      "kind": "new",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "⇄ on a card Surasura didn't make asks: Same card, new sentence or A new card.",
+      "where": "settings:swap_not_ours"
+    },
+    {
+      "id": "prestudy-new",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Words new since you pre-studied an episode get a ● and can wait until you step onto them.",
+      "where": "settings:connect_prestudied_only"
+    },
+    {
+      "id": "bilibili-com",
+      "kind": "new",
+      "for": [
+        "shows"
+      ],
+      "text": "Video Transcripts takes bilibili.com links, signed in through ⋯ › bilibili.com sign-in.",
+      "where": "control:add"
+    },
+    {
+      "id": "needs-play",
+      "kind": "new",
+      "for": [
+        "miner"
+      ],
+      "text": "▶ on a timing line in Needs you opens the video in your player, with its subtitle.",
+      "where": "tab:needs"
+    },
+    {
+      "id": "book-long-sentences",
+      "kind": "tweak",
+      "for": [
+        "books",
+        "audiobooks"
+      ],
+      "text": "A book word whose sentences all exceed Never longer than waits for a shorter one.",
+      "where": "settings:max_chars"
+    },
+    {
+      "id": "journey-icons",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "The journey's sentence marks are icons (★ ☆ ⧗) in one column at the right, words on hover.",
+      "where": "control:journey"
+    },
+    {
+      "id": "junban-order",
+      "kind": "tweak",
+      "for": [
+        "junban"
+      ],
+      "text": "Learn two shows at once: each show's cards follow your Study order.",
+      "where": "settings:new_cards_from"
+    },
+    {
+      "id": "piyo-coming-up",
+      "kind": "new",
+      "for": [
+        "piyo"
+      ],
+      "text": "Piyo practises the cards you struggle with that come up in your next episodes."
+    },
+    {
+      "id": "needs-at-press",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "Needs you: OK and Undo react the moment you press.",
+      "where": "tab:needs"
+    },
+    {
+      "id": "connect-checking",
+      "kind": "tweak",
+      "for": [
+        "miner"
+      ],
+      "text": "An episode shows Checking while Connect listens to its audio, once; ✓'s hover names words left out."
+    },
+    {
+      "id": "zh-patterns-v5",
+      "kind": "tweak",
+      "for": [
+        "zh",
+        "junban"
+      ],
+      "text": "Chinese パターン data is version 5: in Anki Backfill, Get data… then Download."
+    },
+    {
+      "id": "ja-row-break",
+      "kind": "fix",
+      "for": [
+        "ja"
+      ],
+      "text": "Japanese lines with a space where the row broke are read on each side of it (焦るな)."
+    },
+    {
+      "id": "ja-words",
+      "kind": "fix",
+      "for": [
+        "ja"
+      ],
+      "text": "Japanese: 言いたげ, a sound said twice (タタッ) and more set phrases are read right."
+    },
+    {
+      "id": "zh-words",
+      "kind": "fix",
+      "for": [
+        "zh"
+      ],
+      "text": "Chinese: 十几本书, 十分想念 and 看不到 are read as their words; a repeated line no longer joins."
+    },
+    {
+      "id": "swap-new-fields",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "⇄ A new card no longer copies another tool's fields, and a ヒント stays."
+    },
+    {
+      "id": "connect-fails-end",
+      "kind": "fix",
+      "for": [
+        "miner"
+      ],
+      "text": "A Connect part that keeps failing ends with Try again, instead of retrying for ever."
+    },
+    {
+      "id": "audiobook-markup",
+      "kind": "fix",
+      "for": [
+        "audiobooks",
+        "miner"
+      ],
+      "text": "An audiobook's own subtitle markup (<i>, {\\an8}) no longer costs a card its sentence audio."
+    },
+    {
+      "id": "keep-up-to",
+      "kind": "fix",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "A per-language Keep up to reads right on Needs you and keeps the other language's number."
+    },
+    {
+      "id": "kana-known",
+      "kind": "fix",
+      "for": [
+        "ja",
+        "anki"
+      ],
+      "text": "A kana card marked known from Anki keeps its sentence, so かなう reads as 敵う."
+    },
+    {
+      "id": "coverage-met",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "Coverage % with its target met: the journey shows no new words, not the last Generate's."
+    }
+  ]
+}

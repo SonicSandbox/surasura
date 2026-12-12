@@ -835,9 +835,7 @@ def test_a_door_shows_only_while_its_opener_is_registered_and_available(qapp, mo
     ok[0] = False
     page.refresh()
     assert not anki.isVisibleTo(page)
-    # a door no opener holds yet (PENDING_OPENERS: W3.4's rows) doesn't show, nor does a door row with none of its
-    # doors there (FX-page S1: never a bare label)
-    assert "migaku" in catalog.PENDING_OPENERS
+    # a door row with none of its doors there doesn't show (FX-page S1: never a bare label)
     change(page.rows["known_road"].controls[0], "import")
     view = page.rows["known_import"]
     assert not view.isVisibleTo(page)
@@ -864,12 +862,11 @@ def test_a_door_opens_through_the_shell_or_asks(qapp, monkeypatch):
     shell.deleteLater()
 
 
-def test_every_door_a_row_names_has_its_words_and_pending_doors_are_named():
+def test_every_door_a_row_names_has_its_words_and_an_opener():
     for row in catalog.ROWS:
         for name in row.door:
             assert name in S.DOORS or name in S.ROW_DOORS.get(row.id, {}), (row.id, name)
-    registered = {op.name for op in windows.OPENERS}
-    assert set(catalog.pending(registered)) <= set(catalog.PENDING_OPENERS)
+    assert catalog.doors() <= {op.name for op in windows.OPENERS}
 
 
 @pytest.mark.parametrize("section, opener, row_id", [("junban", "junban", "junban_scope"),

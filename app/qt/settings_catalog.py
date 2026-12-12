@@ -72,14 +72,6 @@ _ICONS = {"setup": "star", "known": "words", "anki": "anki", "junban": "order", 
 SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_])
                  for id_ in ("setup",) + tuple(s for _head, sections in HEADS for s in sections))
 
-# Doors no `OPENERS` entry held when this was written, and who brings each (the intent keeper's S8: none pending at
-# release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
-PENDING_OPENERS = {
-    "apkg_known": "W3.4 row 2", "migaku": "W3.4 row 2", "jiten": "W3.4 row 2",
-    "anki": "W3.4 row 3", "youtube-preview": "W3.4 row 4", "koe": "W3.4 row 4",
-    "backfill": "W3.4 row 5", "junban": "W3.4 row 6", "put-back": "W3.4 row 6",
-}
-
 # Who fills each empty slot the page leaves (a summary, status, custom or action row: `SettingsPage.custom_row`): the
 # module that draws it, or "pending: <who>" for a row still to come (the intent keeper's B2: a slot nobody fills is a
 # row with nothing to click — the test fails on one missing here). PL's logos sit beside the words, never in a slot.
@@ -907,12 +899,6 @@ def installed_modules():
 def doors():
     """Every opener name a row opens."""
     return {name for row in ROWS for name in row.door}
-
-
-def pending(registered):
-    """The doors a row opens that no opener in `registered` (the names of `windows.OPENERS`) holds yet: {name: who
-    brings it}. Empty at release (S8)."""
-    return {name: PENDING_OPENERS.get(name, "nobody") for name in sorted(doors() - set(registered))}
 
 
 def reachable():

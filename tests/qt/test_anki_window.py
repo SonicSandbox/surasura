@@ -195,10 +195,9 @@ def test_the_recheck_is_the_same_glyph_button_as_needs_yous(main, anki):
     assert not any(isinstance(x, style.GlyphButton) for x in (w.btn_sync, w.btn_replace, w.btn_backfill))
 
 
-def test_the_anki_door_is_on_the_settings_tab_and_opens_one_window(main):
+def test_the_anki_door_is_always_shown_and_opens_one_window(main):
     op = next(o for o in windows.OPENERS if o.name == "anki")
-    row = windows.launchers(main, main.page_widgets["settings"])      # the Settings tab's doors, as the shell will build them
-    assert not row.buttons["anki"].isHidden()
+    assert windows.available(op, main.services.settings.get(), "ja")
     a = windows.launch(main, op)
     b = windows.launch(main, op)
     assert a is b and isinstance(a, QAW.AnkiWindow)

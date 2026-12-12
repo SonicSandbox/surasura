@@ -121,10 +121,10 @@ def _anki():
 # --- the door, one window, the wiring --------------------------------------------------------------------------- #
 def test_the_door_shows_while_junban_is_on_and_opens_one_window(main):
     door = next(op for op in windows.OPENERS if op.name == "backfill")
-    row = windows.launchers(main, main.page_widgets["settings"])    # the base looks for modules on a worker
+    told = type("Told", (), {"refresh": lambda self: None})()
+    windows.follow_doors(told)                                       # the base looks for modules on a worker
     assert wait_until(lambda: "junban" in windows._FOUND)
     assert door.module == "junban" and windows.available(door, {}, "ja")
-    assert wait_until(lambda: not row.buttons["backfill"].isHidden())
     assert not windows.available(door, {"enable_junban": False}, "ja")
     a = windows.launch(main, door)
     b = windows.launch(main, door)

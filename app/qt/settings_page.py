@@ -12,7 +12,7 @@ change writes are `settings_catalog`'s; the page paints it and hands every chang
 - **Rows** from the catalog, one widget each (`RowView`): its label in bold and its one-line help under it, its control
   on the right (`settings_controls`); a `sub` row indented, group names above their rows. A door row's buttons open
   `windows.OPENERS` (each shown only while its opener is registered and `windows.available` says so; the modules looked
-  for on a worker, as `windows._Doors` does). Status, summary, custom and action rows are laid out with an empty slot
+  for on a worker: `windows.follow_doors`). Status, summary, custom and action rows are laid out with an empty slot
   their own package fills (`custom_row(row_id)`: P4, P5, P8, P9, P11).
 - **Saving:** a control's `changed(v)` → `catalog.change(row, settings, language, v)` → `services.settings.set(changes)`
   — only when there is something to write; nothing at build, search, fold or reveal, nothing for the same value. A

@@ -36,7 +36,11 @@ app = QApplication(["w34-modules-absent"])
 services = shell.Services()
 win = shell.open_window(app, services)
 win.show()
-row = windows.launchers(win, win.page_widgets["settings"])   # the Settings tab's doors (the shell's hook: its owner's step)
+class Told:                                          # a window with doors: told when the modules were looked for
+    def refresh(self):
+        pass
+row = Told()
+windows.follow_doors(row)
 win.show_tab("settings")
 import time
 app.processEvents()
@@ -48,7 +52,7 @@ while looking() and time.monotonic() < deadline:
     time.sleep(0.01)
 doors, opened = {}, {}
 for op in windows.OPENERS:
-    shown = not row.buttons[op.name].isHidden()
+    shown = windows.available(op, services.settings.get(), "ja")
     doors[op.name] = [shown, op.module]
     if shown:
         w = windows.launch(win, op)

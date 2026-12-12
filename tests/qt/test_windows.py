@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import QApplication
 
 from app.qt import shell, strings, windows
 from tests.qt.conftest import wait_until
-from tests.qt.test_wiring import problems
 
 
 @pytest.fixture
@@ -129,33 +128,24 @@ def test_a_closed_window_hears_no_switch(main):
     assert reads == []
 
 
-# --- the openers and the Settings tab's list (IK-16) ---------------------------------------------------------------- #
-def _settings_row(main):
-    # The Settings tab's list of doors. Until the shell's own hook lands (its owner's step), the test builds the row on
-    # the tab's page itself, as `ShellWindow._page("settings")` will.
-    return windows.launchers(main, main.page_widgets["settings"])
+# --- the openers and the modules' look (IK-16; the waiting page's own list retired in lean 2) ------------------------ #
+class _Told:
+    """A window with doors of its own, as `windows.follow_doors` holds it: told when the modules were looked for."""
 
+    def __init__(self):
+        self.told = 0
 
-def test_the_settings_tab_lists_every_door_wired_tipped_and_named(main):
-    row = _settings_row(main)
-    assert set(row.buttons) == {op.name for op in windows.OPENERS}
-    assert row.parentWidget() is main.page_widgets["settings"]
-    for op in windows.OPENERS:
-        b = row.buttons[op.name]
-        assert b.text() == op.label and b.toolTip() == op.tip
-    found, _walked = problems(main)
-    assert found == []
+    def refresh(self):
+        self.told += 1
 
 
 def test_row_ones_doors_open_their_windows_once(main):
-    row = _settings_row(main)
     main.show_tab("settings")
     for name in ("frequency-lists", "sentence-dictionary"):
-        row.buttons[name].click()
-        first = windows.opened(main, name)
-        assert first is not None and first.isVisible()
-        row.buttons[name].click()
-        assert windows.opened(main, name) is first
+        op = next(o for o in windows.OPENERS if o.name == name)
+        first = windows.launch(main, op)
+        assert first is not None and first is windows.opened(main, name) and first.isVisible()
+        assert windows.launch(main, op) is first
 
 
 def test_a_door_shows_only_while_its_rule_and_its_module_say_so(main, monkeypatch):
@@ -170,52 +160,15 @@ def test_a_door_shows_only_while_its_rule_and_its_module_say_so(main, monkeypatc
     # answered), and this one would then never ask for its modules (GitHub's core shard, 2026-10-20).
     monkeypatch.setattr(windows, "_FOUND", {})
     monkeypatch.setattr(windows, "_LOOKING", set())
-    page = main.page_widgets["settings"]
-    row = windows.launchers(main, page)
-    assert row.buttons["probe"].isHidden() and row.buttons["ghost"].isHidden()
+    row = _Told()
+    windows.follow_doors(row)
+    assert not windows.available(probe, {}, "ja") and not windows.available(absent, {}, "ja")
     assert wait_until(lambda: {"no_such_module_w34", "junban"} <= set(windows._FOUND))
-    assert row.buttons["ghost"].isHidden()
-    assert row.buttons["koe"].isHidden() != windows.module_present("junban")
+    assert row.told, "the window told when the look ended"
+    assert not windows.available(absent, {}, "ja")
+    assert windows.available(present, {}, "ja") == windows.module_present("junban")
     switch["on"] = True
-    main.show_tab("current")
-    main.show_tab("settings")                              # asked again each time the page shows
-    assert not row.buttons["probe"].isHidden() and row.buttons["ghost"].isHidden()
-
-
-# --- the fix round: the doors follow the settings (IK-20, IK-25), a refused close (AD1-11), the bar (AD1-3) -------- #
-def _doors(monkeypatch, main, extra):
-    monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + extra)
-    return windows.launchers(main, main.page_widgets["settings"])
-
-
-def test_with_the_settings_tab_open_a_door_follows_the_language_and_a_switch(main, monkeypatch):
-    jiten = windows.Opener("jiten", "Jiten", "Japanese only", lambda s, lang: lang == "ja", lambda s: None)
-    koe = windows.Opener("koe", "Koe", "Only when revealed", lambda s, lang: "enable_koe" in s, lambda s: None)
-    main.show_tab("settings")
-    row = _doors(monkeypatch, main, [jiten, koe])
-    assert not row.buttons["jiten"].isHidden() and row.buttons["koe"].isHidden()
-    main.services.settings.set({"target_language": "zh"})
-    assert wait_until(lambda: row.buttons["jiten"].isHidden())          # no tab switch needed
-    main.services.settings.set({"enable_koe": True})
-    assert wait_until(lambda: not row.buttons["koe"].isHidden())
-
-
-def test_a_settings_write_that_changes_no_door_repaints_none(main, monkeypatch):
-    jiten = windows.Opener("jiten", "Jiten", "Japanese only", lambda s, lang: lang == "ja", lambda s: None)
-    # The modules looked for afresh and their answer waited for before counting: the look is once per process, and
-    # its answer shows every door whose module is here, a repaint this write didn't cause (alone in a process the
-    # answer came inside the window below: 10 paints, not 6 - train 127's --stress-changed)
-    monkeypatch.setattr(windows, "_FOUND", {})
-    monkeypatch.setattr(windows, "_LOOKING", set())
-    main.show_tab("settings")
-    row = _doors(monkeypatch, main, [jiten])
-    assert wait_until(lambda: {op.module for op in windows.OPENERS if op.module} <= set(windows._FOUND))
-    before = row.paints
-    main.services.settings.set({"enable_no_door_w34": True})           # an enable_ key no door changes with
-    QTest.qWait(400)        # a window, kept on purpose: a write no door changes with must repaint none
-    main.show_tab("current")
-    main.show_tab("settings")                                          # the page shown again: nothing changed
-    assert row.paints == before
+    assert windows.available(probe, {}, "ja") and not windows.available(probe, {}, "zh")
 
 
 def test_the_modules_are_looked_for_once_and_never_on_the_windows_thread(main, monkeypatch):
@@ -231,19 +184,18 @@ def test_the_modules_are_looked_for_once_and_never_on_the_windows_thread(main, m
     monkeypatch.setattr(windows, "_FOUND", {})
     monkeypatch.setattr(windows, "_LOOKING", set())
     ghost = windows.Opener("ghost", "Ghost", "x", lambda s, lang: True, lambda s: None, "no_such_module_w34")
-    row = _doors(monkeypatch, main, [ghost])
-    assert row.buttons["ghost"].isHidden()                             # hidden until the look says it's there
+    monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [ghost])
+    first = _Told()
+    windows.follow_doors(first)
+    assert not windows.available(ghost, {}, "ja")                      # hidden until the look says it's there
     assert wait_until(lambda: "no_such_module_w34" in windows._FOUND)
-    for _ in range(3):
-        main.show_tab("current")
-        main.show_tab("settings")
     # each module a door names looked for once, on a worker (the rows' own doors name modules too)
     assert sorted(looks) == sorted({(op.module, False) for op in windows.OPENERS if op.module})
-    assert row.buttons["ghost"].isHidden()
     seen = len(looks)
-    again = windows.launchers(main, main.page_widgets["settings"])     # a row made after the look ended: no new look
+    again = _Told()
+    windows.follow_doors(again)                                        # a window after the look ended: no new look
     assert not wait_until(lambda: len(looks) > seen, timeout=1.0)          # (a second look would run on a worker)
-    assert again.buttons["ghost"].isHidden()
+    assert not windows.available(ghost, {}, "ja")
 
 
 def test_a_close_the_window_refuses_leaves_it_open_and_the_only_one_of_its_kind(main):

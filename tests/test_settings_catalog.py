@@ -193,20 +193,13 @@ def test_the_catalogs_modules_are_the_ones_the_placement_rule_knows():
 
 
 # --- doors ------------------------------------------------------------------------------------------------------------ #
-def test_every_door_opens_a_registered_window_or_one_still_to_come():
-    """A door row's opener is in `windows.OPENERS` or listed as pending with the row that brings it (S8: `pending()` is
-    empty at release). A landed one may linger in the table — the rows land on their own clocks — but never a door
-    nobody brings."""
+def test_every_door_opens_a_registered_window():
+    """A door row's opener is in `windows.OPENERS` (S8: no door nobody brings; the pending table retired in lean 2)."""
     pytest.importorskip("PyQt6")
     from app.qt import windows
     registered = {opener.name for opener in windows.OPENERS}
-    waiting = catalog.pending(registered)
-    assert "nobody" not in waiting.values(), f"doors no opener holds and nothing brings: {waiting}"
-    assert {"frequency-lists", "sentence-dictionary"} <= registered and not set(waiting) & registered
-    # Speech's door (koe) has no row since the Settings before the cut-over retired (J-RETIRE; D15: speaking left the
-    # journey; the shelved Koe module's own window)
-    doors = catalog.doors() | {"koe"}
-    assert set(catalog.PENDING_OPENERS) <= doors
+    assert {"frequency-lists", "sentence-dictionary"} <= registered
+    assert catalog.doors() <= registered, catalog.doors() - registered
 
 
 def test_settings_held_by_a_window_are_reached_through_its_door_row():

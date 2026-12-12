@@ -8,10 +8,9 @@ started is in flight waits for that write (never cut) — its result goes to the
 again for the new language (`language_changed`, a subclass's re-read).
 
 `OPENERS`: the one registry of the ported windows' doors — `Opener(name, label, tip, available(settings, language),
-open(shell), module)`. **Until W3.3 (the Settings page) and W3.2 (the + Add menu, Finished) give each door its row,
-the Settings tab's waiting page lists them** (`launchers`, the shell's one hook) as a row of buttons, each shown only
-while `available` says so and its module (when it names one) imports — the Tk dashboard's visibility rules. W3.3 and
-W3.2 attach the same openers to their rows and **retire the list** (IK-16: it never ships by default).
+open(shell), module)`, each shown only while `available` says so and its module (when it names one) imports — the Tk
+dashboard's visibility rules. The Settings page's door rows and the + Add menu open them (W3.3 / W3.2; the waiting
+page's own list, `launchers`, retired in lean 2: IK-16).
 `show(shell, name, make)`: one window of a kind per main window, kept and raised if open.
 
 **A minimised window goes into its icon** (try a9 #5, Sonic: "When I minimize the Junban screen, it goes to the bottom
@@ -42,8 +41,8 @@ from collections import namedtuple
 
 from PyQt6.QtCore import QEvent, QObject, QSize, QStandardPaths, QTimer, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QGuiApplication
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QPushButton,
-                             QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QLabel, QScrollArea, QSizePolicy, QStyle,
+                             QVBoxLayout, QWidget)
 
 from app import path_utils, theme
 from app.qt import applog, bridge, strings, style
@@ -844,7 +843,7 @@ def available(opener, settings, language):
         return False
 
 
-# --- the Settings tab's list, until W3.3 / W3.2 (IK-16) --------------------------------------------------------- #
+# --- the modules' look: the windows whose doors name a module are told when it ends ------------------------------ #
 def _found(found):
     _FOUND.update(found)
     _LOOKING.difference_update(found)
@@ -871,79 +870,3 @@ def follow_doors(widget):
     look started now if no one asked yet (the Settings tab's row may not exist)."""
     _ROWS.add(widget)
     _look()
-
-
-class _Doors(QWidget):
-    """The Settings tab's row of doors. Asked again when the page shows, when a settings write can move a door, and
-    when the modules were looked for; repaints only the buttons whose answer changed (S19)."""
-
-    def __init__(self, shell, page):
-        super().__init__(page)
-        self.shell, self.page = shell, page
-        self.buttons = {}
-        self.paints = 0
-        page.installEventFilter(self)
-        _ROWS.add(self)
-
-    def refresh(self):
-        try:
-            settings = self.shell.services.settings.get()
-            language = settings.get("target_language") or "ja"
-            for op in OPENERS:
-                b = self.buttons.get(op.name)
-                show_it = available(op, settings, language)
-                if b is not None and b.isHidden() == show_it:
-                    b.setVisible(show_it)
-                    self.paints += 1
-        except RuntimeError:                              # gone with its window
-            pass
-
-    def attach(self):
-        """After the window's first pass: the settings' writes heard, the modules looked for on a worker."""
-        heard = getattr(self.shell, "bridge", None)
-        if heard is not None:
-            heard.settings_written.connect(self._written)
-        _look()
-
-    def _written(self, keys):
-        if _moves_doors(keys):
-            self.refresh()
-
-    def eventFilter(self, obj, event):
-        if obj is self.page and event.type() == QEvent.Type.Show:
-            self.refresh()
-        return False
-
-
-def launchers(shell, page):
-    """The ported windows' doors on `page` (the Settings tab's waiting page): one button each, shown while its door is
-    available. -> the row (its `buttons`: name -> button)."""
-    row = _Doors(shell, page)
-    row.setObjectName("launchers")
-    row.setAccessibleName(strings.LAUNCHERS_NAME)
-    line = QHBoxLayout(row)
-    line.setContentsMargins(0, 0, 0, 0)
-    line.addStretch(1)
-    for op in OPENERS:
-        b = QPushButton(op.label, row)
-        b.setToolTip(op.tip)
-        b.setAccessibleName(op.label)
-        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        b.clicked.connect(lambda _c=False, o=op: launch(shell, o))
-        line.addWidget(b)
-        row.buttons[op.name] = b
-    line.addStretch(1)
-    row.refresh()
-    QTimer.singleShot(0, row.attach)
-    box = page.layout()
-    box.insertWidget(max(0, box.count() - 1), row)        # under the page's line, above its closing stretch
-    return row
-
-
-def launch(shell, opener):
-    try:
-        return opener.open(shell)
-    except Exception as e:                                # a door that can't open says so in the bar, never a box
-        applog.log("windows", f"{opener.name} didn't open: {e}")
-        say_in_bar(shell, strings.OPEN_FAILED.format(name=opener.label, why=e))
-        return None

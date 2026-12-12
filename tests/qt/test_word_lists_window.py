@@ -130,8 +130,6 @@ def test_the_door_is_registered_and_opens_one_window(main):
     first = windows.launch(main, door)
     assert isinstance(first, WordListsWindow) and first.isVisible()
     assert windows.launch(main, door) is first
-    row = windows.launchers(main, main.page_widgets["settings"])
-    assert row.buttons["word-lists"].text() == s.WORD_LISTS_NAME
 
 
 def test_esc_closes_it_and_never_the_main_window(main):

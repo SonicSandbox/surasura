@@ -9,7 +9,7 @@ import os
 import shutil
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton
+from PyQt6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem
 
 from app import frequency_lists
 from app.qt import bridge, confirm, strings
@@ -44,17 +44,6 @@ class FrequencyListsWindow(SecondaryWindow):
                                                                           control=self.credit_button), row, "chip"))
         self.body.addLayout(row)
         self.read()
-
-    def _button(self, label, tip, slot, row, kind=None):
-        b = QPushButton(label, self)
-        b.setToolTip(tip)
-        b.setAccessibleName(label)
-        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        if kind:
-            b.setProperty("kind", kind)
-        b.clicked.connect(lambda _c=False: slot())
-        row.addWidget(b)
-        return b
 
     # --- reading ---------------------------------------------------------------------------------------------- #
     def read(self, then_say=None):

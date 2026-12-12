@@ -12,7 +12,7 @@ import os
 import time
 
 from PyQt6.QtCore import QDir, Qt
-from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QPushButton
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel
 
 from app import sentence_corpus
 from app.qt import bridge, confirm, strings
@@ -71,17 +71,6 @@ class SentenceDictionaryWindow(SecondaryWindow):
         heard = getattr(shell, "bridge", None)
         if heard is not None:
             heard.jobs_changed.connect(self._follow)
-
-    def _button(self, label, tip, slot, row, kind=None):
-        b = QPushButton(label, self)
-        b.setToolTip(tip)
-        b.setAccessibleName(label)
-        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        if kind:
-            b.setProperty("kind", kind)
-        b.clicked.connect(lambda _c=False: slot())
-        row.addWidget(b)
-        return b
 
     def _settings(self):
         return self.shell.services.settings.get()

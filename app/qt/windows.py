@@ -41,8 +41,8 @@ from collections import namedtuple
 
 from PyQt6.QtCore import QEvent, QObject, QSize, QStandardPaths, QTimer, QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QGuiApplication
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QLabel, QScrollArea, QSizePolicy, QStyle,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QLabel, QPushButton, QScrollArea, QSizePolicy,
+                             QStyle, QVBoxLayout, QWidget)
 
 from app import path_utils, theme
 from app.qt import applog, bridge, strings, style
@@ -291,6 +291,18 @@ class SecondaryWindow(QWidget):
     def gone(self):
         """Closed, or destroyed with its main window: nothing paints it any more."""
         return self._closed or not self._alive[0]
+
+    def _button(self, label, tip, slot, row, kind=None):
+        """A text button at the end of `row`: its tip, its name read aloud, Tab's focus, `kind` its look."""
+        b = QPushButton(label, self)
+        b.setToolTip(tip)
+        b.setAccessibleName(label)
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if kind:
+            b.setProperty("kind", kind)
+        b.clicked.connect(lambda _c=False: slot())
+        row.addWidget(b)
+        return b
 
     # --- what it says ------------------------------------------------------------------------------------------- #
     def say(self, text, hold=None):

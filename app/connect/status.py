@@ -249,6 +249,8 @@ def _language(conn, lang, is_running, words):
                                   and book.stoppable(job["state"], job.get("resume"), job.get("progress"))
                                   and conn.execute("SELECT 1 FROM meta WHERE key = ?",
                                                    (f"{book.STOP}{int(job['id'])}",)).fetchone() is not None)}
+        if entry["kind"] == book.SWAP:     # RR-FIX (B): the row names a Swap's one word (`queue_swap`'s)
+            entry["word"] = next(iter(book._words(job.get("words")) or ()), ("",))[0] or None
         if words:
             entry["not_made_words"] = _rows(conn, "SELECT word, reading, outcome FROM outcomes WHERE job_id = ? AND "
                                                   "outcome != 'made' ORDER BY rowid", (job["id"],))
@@ -432,6 +434,9 @@ def _progress(job):
             got = _saved(job)
             if isinstance(got, dict) and got.get("step") == LISTENING[0]:
                 doing = LISTENING[1]
+                at = got.get("at")      # RR-FIX (B): when it began (the runner's `listening`), for the row's minutes
+                if isinstance(at, (int, float)) and not isinstance(at, bool):
+                    return {"percent": percent, "doing": doing, "listening_at": at}
         return {"percent": percent, "doing": doing}
     try:
         got = json.loads(job.get("progress") or "null")

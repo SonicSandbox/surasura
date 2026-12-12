@@ -1727,7 +1727,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "dw_all_only_line": ("Only in these sentences", "Every card here: real words read wrong; new cards from other "
                                                     "sentences, these in Send report's list and never used again"),
     "dw_all_bad": ("All bad cards", "Every card here: a new card for each word from another sentence"),
-    "dw_leave": ("Leave them", "They stay deleted and are never made again; this card goes"),
+    "dw_leave": ("Leave them", "Nothing changes: your words stay as they are, and these cards aren't made again"),
     "dw_forget": ("Forget", "Forget this delete: its card may be made again once the word is cut right"),
     "dw_forget_all": ("Forget all", "Forget every delete here: their cards may be made again"),
     "dw_keep_old": ("Keep them", "They all stay deleted; this card goes for good"),

@@ -21,6 +21,7 @@
 The window's own strings stay Mado's: `WORDS` are the words for what Connect is doing. Light (02 §5): the standard
 library, the status record and the runner's names; no Qt, no Tk.
 """
+import time
 from collections import namedtuple
 
 EVERY_S = 3                     # the window's tick while Connect is on (the Tk row's; `services.status.TICKS`)
@@ -45,6 +46,22 @@ Item = namedtuple("Item", "kind words tip job made total progress doing stoppabl
                           "since source", defaults=(None, None, None, None, None, None, None, None, None))
 # `waits` (SPOILER-SAFE, D1): how many of its words wait for a sentence from what you've watched (a `WAITS` item's)
 Item = namedtuple("Item", Item._fields + ("waits",), defaults=tuple(Item._field_defaults.values()) + (None,))
+# --- RR-FIX (B; Sonic's yes, 2026-12-10, a 3.0.26 Send report's *Mining · 4%* for 8.5 minutes): a MINING job's words
+# while tsubasa listens to its audio (`listening_words`), shown in place of its percent, else None: `listening` the
+# whole line (the hover, the bottom line: the Swap and its word, the minutes so far), `listening_pill` the pill's short
+# one (an open row's pill ends at the ▶ before it: the whole line is ~316 px at 100 %, its room ~184)
+Item = namedtuple("Item", Item._fields + ("listening", "listening_pill"),
+                  defaults=tuple(Item._field_defaults.values()) + (None, None))
+# The words (PROVISIONAL): the minutes counted from the runner's saved start (`status._progress`'s `listening_at`),
+# only on the hover and the bottom line. The pill (Sonic, 12-10: just the swap icon): ⇄ the app's swap mark
+# (`loop_swap_flag`) — no ear, no minutes, never 🎧 (an audiobook's, `rows.HEADPHONES`); a plain job's pill one word
+LISTEN_ROW = "Checking its subtitles match the audio"
+LISTEN_PILL = "Checking"
+LISTEN_MINUTES = "{doing} · {n} min so far"
+LISTEN_UNDER_A_MINUTE = "{doing} · < 1 min so far"
+SWAP_ROW = "Swap · 「{word}」 · {doing}"
+SWAP_ROW_NO_WORD = "Swap · {doing}"
+SWAP_PILL = "⇄"
 
 # ANKI waits on Anki for you to act (closed, a prompt, another profile or none: `runner.anki_needs_you`, amber);
 # ANKI_WAIT waits on Anki for something that clears by itself (you reviewing, Anki busy, another writer, one slow
@@ -118,8 +135,9 @@ def _off(settings):
     return Feed(on=False, mining=frozenset(), items={}, line=why, state="off", unseen=0, updating=False)
 
 
-def build(record, language):
-    """The Feed of one language's status record (`status.read`'s) -> Feed (on)."""
+def build(record, language, now=None):
+    """The Feed of one language's status record (`status.read`'s) -> Feed (on). `now`: the clock a listening row's
+    minutes are counted to (`listening_words`; a test's stand-in), else the time now."""
     from app.connect import actions, anki_miner, runner
     from app.connect import ledger as book
     rec = ((record or {}).get("languages") or {}).get(language) or {}
@@ -163,13 +181,15 @@ def build(record, language):
                      and actions.stoppable(job.get("state"), job.get("resume"), job.get("progress"))
                      and reason != runner.STOPPED_BY_YOU and not stopping else None)
         tip = reason or (_next(running, rec) if kind == WAITING else WORDS[kind])
+        line, pill = listening_words(step, job, now) if step else (None, None)      # RR-FIX (B)
         items[item_id] = Item(kind=kind, words=WORDS[kind], tip=tip, job=job.get("job"),
                               made=job.get("made") or 0, total=job.get("words") or 0, progress=progress, doing=doing,
                               stoppable=stoppable, stopping=stopping,
                               moved=runner.moved_folder(reason) if kind == NO_VIDEO else None,
                               title=job.get("title") or None,
                               writing_cards=writing_cards, since=job.get("since") if reason else None,
-                              source=(step.get("source") or None) if step else None)
+                              source=(step.get("source") or None) if step else None,
+                              listening=line, listening_pill=pill)
     for failed in rec.get("failed") or ():     # Mattias #5: after the open jobs — a new try's stone is its own
         item_id = failed.get("item")
         if item_id is None or item_id in items:
@@ -192,6 +212,28 @@ def build(record, language):
     return Feed(on=True, mining=frozenset(mining), items=items, line=rec.get("line"), state=rec.get("state"),
                 unseen=rec.get("unseen") or 0, updating=bool(rec.get("updating")),
                 miner=miner_of((record or {}).get("stamp")))
+
+
+def listening_words(step, job, now=None):
+    """RR-FIX (B): a MINING job's words while tsubasa listens to its audio (`status._progress`: the step's `LISTENING`
+    words) -> (the whole line, the pill's) — *Swap · 「降り注ぐ」 · Checking its subtitles match the audio · 3 min so
+    far* and *⇄* (a Swap names itself, the line its one word too; minutes from the saved start, *< 1 min* in the first;
+    none without a start, or with one in the future or unreadable; the pill never counts) — or (None, None) while it
+    isn't listening."""
+    from app.connect import status
+    from app.connect import ledger as book
+    if step.get("doing") != status.LISTENING[1]:
+        return None, None
+    line, pill, at = LISTEN_ROW, LISTEN_PILL, step.get("listening_at")
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        gone = (time.time() if now is None else now) - at
+        if gone >= 0:
+            n = int(gone // 60)
+            line = (LISTEN_MINUTES if n else LISTEN_UNDER_A_MINUTE).format(doing=line, n=n)
+    if job.get("kind") != book.SWAP:
+        return line, pill
+    word = job.get("word")
+    return (SWAP_ROW.format(word=word, doing=line) if word else SWAP_ROW_NO_WORD.format(doing=line)), SWAP_PILL
 
 
 def miner_of(stamp):
@@ -236,10 +278,11 @@ class Provider:
     """Connect's feed for one window and language. `settings_get()`: the settings now (the settings service's `get`);
     `stamp` / `read`: `status.stamp` / `status.read` (a test's stand-ins). One look at a time (the window's worker)."""
 
-    def __init__(self, language, settings_get, stamp=None, read=None):
+    def __init__(self, language, settings_get, stamp=None, read=None, clock=None):
         self.language, self.settings_get = language, settings_get
         self._stamp, self._read = stamp, read
-        self._last = None           # (the stamp the read took, its Feed)
+        self._clock = clock or time.time    # RR-FIX (B): a listening row's minutes (a test's stand-in)
+        self._last = None           # (the stamp the read took, its Feed, the record read)
         self._on = True
         # P4.1 L2 (W1): the window's side. `latest()` the Feed the last look found (the library reader builds with it:
         # no second stamp a tick, row 4.1.13); `on_change()` called by a look that found another Feed (the reader's
@@ -286,10 +329,15 @@ class Provider:
             now = (self._stamp or status.stamp)(languages=[self.language])
             self._follow(settings, now)
             if self._last is not None and self._last[0] == now:
-                return self._last[1]
+                _, last, record = self._last
+                if not any(item.listening for item in last.items.values()):
+                    return last
+                # RR-FIX (B): tsubasa listening moves nothing Connect keeps — its row's minutes are counted again
+                # from the record already read (no read; `feed()` keeps the last object while the words are equal)
+                return build(record, self.language, now=self._clock())
             record = (self._read or status.read)(languages=[self.language]) or {}
-            feed = build(record, self.language)
-            self._last = (record.get("stamp", now), feed)
+            feed = build(record, self.language, now=self._clock())
+            self._last = (record.get("stamp", now), feed, record)
             return feed
         except Exception as e:
             print(f"Connect's status wasn't read: {e}")      # the last good read stays keyed on its own stamp

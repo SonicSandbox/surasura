@@ -238,6 +238,43 @@ def test_under_none_a_restart_after_the_failed_line_never_sends_the_unwatched_li
     _assert_waits(path, lang, [waits, far])
 
 
+@pytest.mark.xfail(strict=True, reason="PROVISIONAL (s5): a pick the old fallback already put back on the unwatched "
+                                       "line is resumed from there — the lead's call (LONGSENT-FIX s5's board NOTE)")
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("kind", ["new", "level"])
+@pytest.mark.parametrize("failure", ["not_found", "run-error"])
+def test_a_pick_the_old_fallback_already_sent_home_is_not_resumed_on_the_unwatched_line(tmp_path, monkeypatch, lang,
+                                                                                         kind, failure):
+    # why: the lead's s4 card — a build before this fix restored 冒険's own line in place (no `from`, no `own`, no mark)
+    # and saved that pick before its next batch; stopped there (an update staged between two batches), the fixed
+    # build resumes the saved pick and sends 冒険 from unwatched episode 7. Run 1 is the old writer: this file's
+    # harness with `_unwatched_of` answering "allowed" (fa960c19's `_back_home` had no such check; its saved pick is
+    # the same, checked against fa960c19's own runner by the s5 evidence script), the mark stripped as it never wrote it
+    far, waits, ok = WORDS[lang]
+    _watched(monkeypatch)
+    _sentences(monkeypatch, lang)
+    path, MARK = str(tmp_path / "ledger.sqlite"), getattr(runner, "UNWATCHED", None)
+    with monkeypatch.context() as old:
+        old.setattr(runner, "_unwatched_of", lambda *a: (lambda w: False))
+        first = _Steps(str(tmp_path), dict(_plan(lang, kind, failure), staged_after="mine"))
+        _run(first, path, lang)
+    with Ledger(path) as ledger:
+        (job,) = ledger.jobs(lang)
+        picked = ledger.picked(job["id"])
+        for w in picked["words"]:
+            w.pop(MARK, None)
+            (w.get("own") or {}).pop(MARK, None)
+        ledger.set_state(job["id"], job["state"], picked=picked)
+        assert [w for w in picked["words"] if w["word"] == far[0]][0].get("from") is None, "the bare own line saved"
+    assert [pair for pair in _tried(first) if pair[1] == HERE] == [], "run 1 stopped before its next batch"
+    again = _Steps(str(tmp_path), _plan(lang, kind))
+    _run(again, path, lang)
+    tried = _tried(again)
+    assert [pair for pair in tried if pair[1] == HERE] == [], f"an attempt cut from unwatched episode 7: {tried}"
+    assert _cards(tmp_path) == [ok[0]]
+    _assert_waits(path, lang, [waits, far])
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_an_older_saved_pick_without_the_mark_still_waits(tmp_path, monkeypatch, lang):
     # why: a job picked by a Surasura before this fix (its saved pick carries no word of its own line being unwatched)

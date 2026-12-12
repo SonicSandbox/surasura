@@ -30,7 +30,7 @@ PLACED = {
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
     "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)
     "ensure_audio_example": "analysis",
-    "add_graduated_words": "neither", "auto_update_enabled": "neither", "update_check_enabled": "neither", "skipped_version": "neither",
+    "auto_update_enabled": "neither", "update_check_enabled": "neither", "skipped_version": "neither",
 "source_display": "neither", "word_search_enabled": "report", "line_player": "report",
     "word_search_category": "report", "sentence_dictionary_source": "neither", "index_pool_workers": "neither",
     "use_every_core": "neither",
@@ -98,7 +98,6 @@ PLACED = {
     "logic.context.preferred_max_chars": "analysis", "logic.context.max_contexts": "analysis",
     "logic.context.max_chars": "analysis", "logic.context.recency_files": "analysis",
     "logic.sentence_boundaries.ja": "analysis:ja", "logic.sentence_boundaries.zh": "analysis:zh",
-    "logic.gui.tooltip_delay": "neither",
     "logic.priority_markers.priority_threshold": "report", "logic.priority_markers.priority_min": "report",
     "logic.priority_markers.lopsided_threshold": "report",
     "logic.selection.band": "analysis", "logic.selection.auto": "analysis", "logic.selection.auto_max_words": "analysis",

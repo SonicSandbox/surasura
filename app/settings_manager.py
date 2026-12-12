@@ -77,7 +77,6 @@ DEFAULT_SETTINGS = {
     "open_count": 0,
     "only_i_plus_one": False,      # retired (SETTINGS-PASS, 3.0.22): read as off — no run reads it (`run_args`)
     "ensure_audio_example": False,
-    "add_graduated_words": True,
     "update_check_enabled": True,  # ask GitHub at start whether a new version is out (off: no request at all)
     "auto_update_enabled": True,   # one-click in-place updates for minor releases
     "skipped_version": "",          # a version the user skipped — never offered again
@@ -402,10 +401,6 @@ DEFAULT_SETTINGS = {
             "_comment": "Characters that trigger a sentence split for each language. Includes the HALFWIDTH ideographic full stop \uff61, which anime subtitles use throughout (alongside halfwidth katakana) \u2014 without it their sentences never end and run together into one huge block \u2014 and, for Japanese, the FULLWIDTH full stop \uff0e of horizontal technical and official writing (a decimal point or an abbreviation's is told apart in code: \uff13\uff0e\uff11\uff14). Chinese ends a sentence at its full stops, ! and ? and a line end, never at \u2026\u2026 or \uff1b (GB/T 15834-2011: an ellipsis is a pause or an omission, a semicolon joins the clauses of one sentence).",
             "ja": "\u3002\uff61\uff0e\uff01\uff1f!?\n",
             "zh": "\u3002\uff61\uff01\uff1f!?\n"
-        },
-        "gui": {
-            "_comment": "tooltip_delay: ms before tooltip appears.",
-            "tooltip_delay": 500
         },
         "priority_markers": {
             "_comment": "Star (Priority): (High+Low)/Total >= priority_threshold AND Total >= priority_min. Scale (Lopsided): High/Total >= lopsided_threshold.",

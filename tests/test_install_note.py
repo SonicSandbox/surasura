@@ -166,34 +166,6 @@ def test_a_folder_that_cannot_be_written_never_blocks(frozen_install, monkeypatc
     assert path_utils.write_install_note() is False
 
 
-def test_the_dashboard_starts_when_the_note_cannot_be_written(monkeypatch):
-    """The dashboard's start writes the note off its thread; a failure there is printed, never raised."""
-    from app.main import MasterDashboardApp
-    def boom(frozen=None):
-        raise OSError("read-only")
-    monkeypatch.setattr(path_utils, "write_install_note", boom)
-    MasterDashboardApp._write_install_note()       # no exception
-
-
-def test_the_dashboard_start_writes_the_note(monkeypatch):
-    import tkinter as tk
-    from app.main import MasterDashboardApp
-    calls = []
-    monkeypatch.setattr(MasterDashboardApp, "_write_install_note", staticmethod(lambda: calls.append(1)))
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        MasterDashboardApp(root)
-        for _ in range(50):
-            if calls:
-                break
-            import time
-            time.sleep(0.02)
-    finally:
-        root.destroy()
-    assert calls == [1]
-
-
 # --- local_data_root(): one root for every system -------------------------------------------------------------------
 
 def _outside_pytest(monkeypatch):

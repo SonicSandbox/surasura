@@ -363,11 +363,12 @@ def test_the_per_file_line_is_the_reports_own_style_and_dictionary_extensions_re
 
 
 def test_the_setting_keeps_its_key_and_says_what_it_does():
-    """Settings keeps exclude_single (on by default) under its new name and tooltip; the Rarity slider follows it."""
+    """Settings keeps exclude_single (on by default) under its new name and tooltip (the 3.0 Settings row; the 2.x
+    dashboard's checkbox is retired: lean 1)."""
     from app import settings_manager
+    from app.qt import settings_catalog, settings_strings
     assert settings_manager.DEFAULT_SETTINGS["exclude_single"] is True
-    source = Path(TEMPLATE).parent.parent.joinpath("app", "main.py").read_text(encoding="utf-8")
-    assert 'text="List one-kanji words only when they\'re dictionary words"' in source
-    assert ('"Particles and endings (は, た) and pieces of names or made-up terms stay off your list. "\n'
-            '                            "Words like 手, 目 and 顔 are listed."') in source
-    assert '"exclude_single": self.var_exclude_single.get()' in source
+    label, _tip, about, _search = settings_strings.ROWS["exclude_single"]
+    assert label == "List one-kanji words only when they’re dictionary words"
+    assert "手, 目, 顔 are listed" in about
+    assert any(row.id == "exclude_single" and row.keys == ("exclude_single",) for row in settings_catalog.ROWS)

@@ -12,22 +12,15 @@ only in the timed run (`SURASURA_STORE_BENCH=1`).
 
 import json
 import os
-import subprocess
-import sys
 import threading
 import time
-import types
-from unittest.mock import MagicMock, patch
 
 import pytest
-import tkinter as tk
 
 from app import library_store as ls
 from tests import services_helpers as h
-from tests.test_library_store_support import (LANGUAGES, library, migrated, names, read_doc, roots,
-                                              subprocess_env, touch, write_manifest)
+from tests.test_library_store_support import LANGUAGES, library, names, read_doc, roots, touch, write_manifest
 
-BENCH = bool(os.environ.get("SURASURA_STORE_BENCH"))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -36,38 +29,6 @@ def _store_library(language, **kw):
     write_manifest(user_files_dir, doc)
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
     return data_dir, user_files_dir, doc
-
-
-def _pump(root, until, timeout=10.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        root.update()
-        if until():
-            return True
-        time.sleep(0.02)
-    return False
-
-
-@pytest.fixture
-def dashboard():
-    """The real dashboard on a hidden root (as tests/test_zh_script_dashboard.py builds it)."""
-    from app.main import MasterDashboardApp
-    made = []
-
-    def make(language="ja"):
-        root = tk.Tk()
-        root.withdraw()
-        with patch.object(MasterDashboardApp, "check_updates_thread"):
-            app = MasterDashboardApp(root)
-        app.var_language.set(language)
-        made.append(root)
-        return app
-    yield make
-    for root in made:
-        try:
-            root.destroy()
-        except Exception:
-            pass
 
 
 # --- #1 hato's drop reaches the next Generate with the Content Manager closed ------------------------- #
@@ -159,110 +120,8 @@ def test_journey_checks_asked_together_share_their_syncs(language, monkeypatch):
 
 # --- #2 the focus handler never waits on the library ------------------------------------------------- #
 
-@pytest.mark.parametrize("mode", ["store", "json"])
-def test_the_focus_handler_hands_the_library_to_workers(dashboard, mode, monkeypatch):
-    """WP-L8 #2: every library check focus starts (the content check, the indexer's list and stats, the journey
-    check, the helper's trigger, the notice) runs on a worker — each mocked to take 300 ms, as a large library
-    would; the handler itself returns in under 5 ms (timed run)."""
-    from app import main as main_mod
-    if mode == "store":
-        _store_library("ja")
-    else:
-        data_dir, user_files_dir, doc = library("ja")
-        write_manifest(user_files_dir, doc)
-    app = dashboard("ja")
-    slow = lambda *a, **k: time.sleep(0.3) or False                           # noqa: E731
-    on_thread = []
-
-    seen_off_thread = set()
-
-    def watch(fn, name):
-        def wrapped(*a, **k):
-            (on_thread.append if threading.current_thread() is threading.main_thread() else seen_off_thread.add)(name)
-            return fn(*a, **k)
-        return wrapped
-    for name in ("_folders_have_content", "_index_needed", "_library_state"):
-        monkeypatch.setattr(main_mod.MasterDashboardApp, name, staticmethod(watch(slow, name)))
-    monkeypatch.setattr(main_mod, "journey_is_current", watch(slow, "journey_is_current"))
-    monkeypatch.setattr(ls, "sync_for_window", watch(slow, "sync_for_window"))
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS")
-    monkeypatch.delenv("SURASURA_NO_AUTOINDEX", raising=False)           # the indexer's check too (mocked: no launch)
-    app._last_index_check = float("-inf")
-    took = []
-    for _ in range(3):
-        app.__dict__.pop("_folder_content_walks", None)
-        t0 = time.perf_counter()
-        app.root.event_generate("<FocusIn>", when="now")
-        took.append(time.perf_counter() - t0)
-        app._last_index_check = float("-inf")
-        app._indexer_busy = False
-    _pump(app.root, lambda: False, timeout=1.5)                                 # the 600 ms / 2 s timers fire
-    assert on_thread == [], f"ran on the window's thread: {on_thread}"
-    assert seen_off_thread >= {"_index_needed", "_library_state"}, seen_off_thread
-    took.sort()
-    print(f"\n[{mode} mode] focus handler p50 {took[1] * 1000:.1f} ms, max {took[-1] * 1000:.1f} ms")
-    assert took[1] < (0.005 if BENCH else 0.15), took
-
-
-def test_generates_press_asks_on_a_worker_and_a_second_press_waits_for_it(dashboard, monkeypatch):
-    """§7 (A10, A12): pressing Generate asks whether the report still holds on a worker (it syncs and stats every
-    file) and goes on from the answer on the window's thread; a press while it asks starts nothing more. Told by the
-    ask still going when both presses have returned (it waits for the test's word), not by the presses' time on a
-    loaded machine (Flake-F45: 0.158 s against 0.1 in a loaded --all); the timed run still bounds that time."""
-    from app import main as main_mod
-    _store_library("ja")
-    app = dashboard("ja")
-    asked, go, answered = [], threading.Event(), threading.Event()
-
-    def ask(self, args):
-        asked.append(threading.current_thread())
-        go.wait(10)                                                # the report's check, as long as the test says
-        answered.set()
-    monkeypatch.setattr(main_mod.MasterDashboardApp, "_report_reusable", ask)
-    started = []
-    monkeypatch.setattr(app, "run_command_async", lambda *a, **k: started.append(a[0]))
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS")
-    try:
-        t0 = time.perf_counter()
-        app.run_analyzer()
-        app.run_analyzer()                                         # a double click
-        took = time.perf_counter() - t0
-        assert not answered.is_set(), "a press waited for the check"   # both back while it still asks
-    finally:
-        go.set()                                                   # (the check let go, the test red or green)
-    print(f"\nthe two presses: {took * 1000:.1f} ms")
-    if BENCH:
-        assert took < 0.005, took
-    deadline = time.monotonic() + 5
-    while not started and time.monotonic() < deadline:            # the window's queue, as its timer drains it
-        try:
-            app.gui_queue.get(timeout=0.05)()
-        except Exception:
-            pass
-    assert len(asked) == 1 and asked[0] is not threading.main_thread()
-    assert len(started) == 1 and started[0][0] == "analyzer.py"
-    assert app._generate_running == "manual"
-    assert not app._open_report_when_generated, "the second press would reopen the report after the run"
-
 
 # --- #3 the close order; the updater waits for a running helper ---------------------------------------- #
-
-def test_close_terminates_children_destroys_the_window_then_maintains():
-    """§6.7 Close: the dashboard terminates its children, destroys its window, then runs the helper's work
-    in-process for each language — never before the window is gone."""
-    from app.main import MasterDashboardApp
-    order = []
-    app = MagicMock()
-    app._update_job = None
-    app._replan_finishing.return_value = False      # no fast re-plan preview waiting to finish (E3.1)
-    child = MagicMock()
-    child.poll.return_value = None
-    child.terminate.side_effect = lambda: order.append("terminate")
-    app.active_processes = [child]
-    app.root.destroy.side_effect = lambda: order.append("destroy")
-    with patch.object(ls, "maintain_at_close", side_effect=lambda lang: order.append(f"maintain {lang}")):
-        MasterDashboardApp.on_closing(app)
-    assert order == ["terminate", "destroy", "maintain ja", "maintain zh"]
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -284,59 +143,6 @@ def test_maintain_at_close_runs_only_with_something_to_do_and_never_waits(langua
     assert ls.maintain_at_close(language) == ls.EXIT_DONE
     assert read_doc(user_files_dir)["schedule"]["PHASE_1_NOW"][-1]["physical_path"] == \
         read_doc(user_files_dir)["schedule"]["PHASE_1_NOW"][-1]["physical_path"]
-
-
-HOLD = ("import sys, time; sys.path.insert(0, %r)\n"
-        "from app import library_store as ls\n"
-        "lock = ls.MaintenanceLock(ls.library_db_path(%r, %r))\n"
-        "assert lock.try_acquire()\n"
-        "open(%r, 'w').close()\n"
-        "time.sleep(%r)\n"
-        "lock.close()\n")
-
-
-def _hold_maintenance_lock(language, data_dir, flag, seconds):
-    proc = subprocess.Popen([sys.executable, "-c", HOLD % (REPO, language, data_dir, flag, seconds)],
-                            env=subprocess_env())
-    deadline = time.monotonic() + 30
-    while not os.path.exists(flag) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return proc
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_updater_waits_for_a_running_helper_then_holds_every_lock(language, tmp_path):
-    """§7: the hand-over waits while a helper (another process) holds a maintenance lock — as for a running
-    child — and once free takes every language's lock, held until this process exits."""
-    from app import updater
-    from app.main import MasterDashboardApp
-    for lang in LANGUAGES:
-        _store_library(lang)
-    data_dir, _uf = roots(language)
-    holder = _hold_maintenance_lock(language, data_dir, str(tmp_path / "held"), 30)
-    try:
-        assert updater.hold_library_locks() is None
-        app = MagicMock()
-        app._busy_threads.return_value = False
-        job = {"staged": "x", "children": ["a helper"]}
-        with patch.object(updater, "can_update_now", return_value=True), \
-             patch.object(updater, "arm_and_launch") as arm:
-            assert MasterDashboardApp._apply_and_restart(app, job) is False
-        arm.assert_not_called()
-        app.root.destroy.assert_not_called()
-    finally:
-        holder.kill()
-        holder.wait(30)
-    held = updater.hold_library_locks()
-    try:
-        assert held is not None and len(held) == len(LANGUAGES)
-        out = subprocess.run([sys.executable, "-c",
-                              "import sys; sys.path.insert(0, %r)\nfrom app import library_store as ls\n"
-                              "sys.exit(ls.main(['maintain', '--language', %r]))" % (REPO, language)],
-                             env=subprocess_env(), timeout=60)
-        assert out.returncode == ls.EXIT_BUSY, "a helper ran while the updater held the lock"
-    finally:
-        updater.release_library_locks(held)
 
 
 # --- #4 the update staged ---------------------------------------------------------------------------- #
@@ -361,83 +167,6 @@ def test_an_update_staged_starts_no_helper_and_register_exits_5(language, real_s
 
 # --- #5 a burst of triggers costs one helper --------------------------------------------------------- #
 
-class _Timers:
-    """The Tk root's `after` / `after_cancel` as a test clock: what is armed, for how long, and fired by hand — so the
-    2 s debounce is checked by what is pending, never by wall-clock pumps (beside other test runs the pumps' margins
-    went, and a check came early or late)."""
-
-    def __init__(self):
-        self.pending, self._ids = {}, 0
-
-    def after(self, ms, callback):
-        self._ids += 1
-        self.pending[f"after#{self._ids}"] = (ms, callback)
-        return f"after#{self._ids}"
-
-    def after_cancel(self, job):
-        self.pending.pop(job, None)
-
-    def fire(self):
-        (job, (_ms, callback)), = self.pending.items()
-        del self.pending[job]
-        callback()
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_a_burst_of_triggers_within_2_s_spawns_one_helper(language, store_helper_spawns, monkeypatch):
-    """§6.7 Idle: focus returns and a language switch inside 2 s → one check, one helper (a change is due)."""
-    from app.main import MasterDashboardApp
-    data_dir, user_files_dir, _doc = _store_library(language)
-    with ls.open_store(language, data_dir, user_files_dir) as store:
-        ids = store.ids("now")
-        store.move([ids[0]], "now", after_id=ids[-1])
-    timers = _Timers()
-    app = types.SimpleNamespace(root=timers, var_language=types.SimpleNamespace(get=lambda: language))
-    app._maybe_maintain = lambda: MasterDashboardApp._maybe_maintain(app)
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS")
-    checks, real_start = [], threading.Thread.start
-
-    def start(thread):                                                   # the check's worker, joined before counting
-        if "_maybe_maintain" in getattr(getattr(thread, "_target", None), "__qualname__", ""):
-            checks.append(thread)
-        return real_start(thread)
-    monkeypatch.setattr(threading.Thread, "start", start)
-
-    def checked():
-        for thread in checks:
-            thread.join(30)
-            assert not thread.is_alive(), "the store check's worker hung"
-    for _ in range(5):
-        MasterDashboardApp._schedule_maintain(app)
-    assert [ms for ms, _callback in timers.pending.values()] == [2000], "each trigger re-arms the one 2 s check"
-    assert store_helper_spawns == [] and checks == []
-    timers.fire()                                                        # 2 s after the last trigger
-    checked()
-    assert len(checks) == 1 and store_helper_spawns == [(language,)]
-    MasterDashboardApp._schedule_maintain(app)                           # the same stat: handed once
-    assert [ms for ms, _callback in timers.pending.values()] == [2000]
-    timers.fire()
-    checked()
-    assert len(checks) == 2 and store_helper_spawns == [(language,), (language,)], "a change still due is handed again"
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_first_start_on_a_2_4_library_starts_the_build(language, store_helper_spawns):
-    """WP-L8 #9's last step: a 2.4.0 library (a manifest, no store) — the dashboard's trigger starts the helper,
-    which builds the store (the analyzer builds it too, at Generate)."""
-    from app.main import MasterDashboardApp
-    data_dir, user_files_dir, doc = library(language)
-    write_manifest(user_files_dir, doc)
-    app = types.SimpleNamespace(var_language=types.SimpleNamespace(get=lambda: language))
-    ls._build_spawned.pop(language, None)
-    MasterDashboardApp._maybe_maintain(app)
-    deadline = time.monotonic() + 10
-    while not store_helper_spawns and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert store_helper_spawns == [(language,)]
-    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE      # what that helper does
-    assert ls.check_mode(language, data_dir)[0] == "store"
-
 
 # --- #6 a killed helper's temp file ------------------------------------------------------------------ #
 
@@ -458,75 +187,7 @@ def test_a_killed_helpers_temp_is_deleted_once_an_hour_old(language):
     assert not os.path.exists(old) and os.path.exists(fresh)
 
 
-# --- #7 Repair from the dashboard's notice ------------------------------------------------------------ #
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_repair_from_the_notice_closes_the_dashboards_own_handles_first(dashboard, language, real_store_helper):
-    """§6.9: a damaged store shows the notice with Repair; Repair closes this window's own handles (Windows refuses
-    the rename while one is open), runs the helper, and the store is back with its order."""
-    data_dir, user_files_dir, _doc = _store_library(language)
-    app = dashboard(language)
-    with ls.open_store(language, data_dir, user_files_dir) as store:
-        order = store.ids("now")
-    assert app._library_handle(language) is not None                         # the dashboard's own handle, open
-    db = ls.library_db_path(language, data_dir)
-    ls.mark_damaged(db, "test")
-    app._update_library_notice()
-    assert app.library_notice.winfo_manager() == "pack" and "repair" in app.library_notice_var.get()
-    assert app.btn_library_notice.cget("text") == "Repair"
-    app._library_notice_action()
-    assert _pump(app.root, lambda: not app.__dict__.get("_library_notice_busy"), timeout=60)
-    assert "repaired" in app.status_var.get().lower(), app.status_var.get()
-    assert not os.path.exists(ls.damaged_marker(db))
-    assert any(".corrupt." in n for n in os.listdir(os.path.dirname(db))), "the damaged files are kept aside"
-    assert ls.check_mode(language, data_dir)[0] == "store"
-    with ls.open_store(language, data_dir, user_files_dir) as store:
-        assert store.ids("now") == order
-    assert app.library_notice.winfo_manager() == ""
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_a_failed_move_offers_try_again(dashboard, language, store_helper_spawns):
-    data_dir, user_files_dir, doc = library(language)
-    write_manifest(user_files_dir, doc)
-    with patch.object(ls, "_migrate", side_effect=RuntimeError("disk full")):
-        assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_NEEDS_YOU
-    app = dashboard(language)
-    app._update_library_notice()
-    assert "couldn't be moved" in app.library_notice_var.get()
-    assert app.btn_library_notice.cget("text") == "Try again"
-    app._library_notice_action()
-    assert store_helper_spawns == [(language, "--retry")]
-
-
 # --- #9 2.5 arrives in place from 2.4.0 ---------------------------------------------------------------- #
-
-REQUIREMENTS_2_4_0 = ["pandas", "fugashi", "unidic-lite", "pysrt", "EbookLib", "beautifulsoup4", "requests",
-                      "tkinterdnd2; platform_system=='Windows'", "jieba", "pytest", "python-dotenv"]
-
-
-def test_2_5_needs_no_new_runtime():
-    """WP-L8 #9: the in-place update carries Surasura.exe, templates/ and RELEASE_NOTES.md only, so 2.5 may add no
-    dependency 2.4.0's runtime lacks. The one line requirements.txt gained since 2.4.0, `zstandard` (S0.2), names a
-    package 2.4.0 already imported (app/anki_utils.py, the .anki21b reader); the store is standard library only."""
-    with open(os.path.join(REPO, "requirements.txt"), encoding="utf-8") as f:
-        lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-    # The 3.0 line adds the window's PyQt6 at W2.1 (the window's spec 01 §1.1, K52; approved Q3-8): 3.0 is a new
-    # install, never this in-place update, and its window is the only code that imports Qt. 2.x keeps the 2.5 rule.
-    window = ["PyQt6==6.11.*", "PyQt6-Qt6==6.11.*"]
-    # And tsubasa (T1 B), frozen into its own tsubasa.exe of the 3.0 bundle: only that program imports it.
-    tsubasa = [l for l in lines if l.startswith("tsubasa-sync==")]
-    assert len(tsubasa) == 1
-    # And mcp (approved 2026-10-28, P-3) for the 3.0 practice server: only `surasura-cli mcp` imports it.
-    practice = ["mcp==2.3.0"]
-    assert [l for l in lines if l not in REQUIREMENTS_2_4_0 and l not in window + tsubasa + practice] == ["zstandard"]
-    assert all(l in lines for l in REQUIREMENTS_2_4_0)
-    import ast
-    tree = ast.parse(open(ls.__file__, encoding="utf-8").read())
-    imported = {(n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
-                for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
-                for a in (n.names if isinstance(n, ast.Import) else [None]) if n.__class__ is ast.Import or n.module}
-    assert imported <= set(sys.stdlib_module_names) | {"app"}, imported - set(sys.stdlib_module_names)
 
 
 def test_the_build_names_the_store_as_a_hidden_import():
@@ -623,55 +284,6 @@ def test_read_only_mode_gives_every_reader_generates_list(language):
               analyzer.resolve_found_files(language, verbose=False)]
     assert rel in listed
     assert os.path.normpath(os.path.join(data_dir, rel)) in         [os.path.normpath(p) for p in indexer._content_files(data_dir, language)]
-
-
-def test_the_indexer_runs_for_the_language_it_was_checked_for():
-    """Adversary #7: a language switch while the check runs must not index the other language."""
-    from app.main import MasterDashboardApp
-    app = MagicMock()
-    app.var_language.get.return_value = "ja"                      # switched since the check asked about zh
-    MasterDashboardApp._index_checked(app, True, "zh")
-    assert app.run_command_async.call_args[0][0] == ["indexer.py", "--language", "zh"]
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_an_outside_change_taken_in_is_told_quietly_once(dashboard, language):
-    """Intent #1 (D27 / Q4-8): a small outside edit of the order file is applied "and tells you quietly": the
-    dashboard's status line says so once, and the note is cleared."""
-    data_dir, user_files_dir, _doc = _store_library(language, shows=6, episodes=6)
-    copy = read_doc(user_files_dir)
-    now = copy["schedule"]["PHASE_1_NOW"]
-    now.insert(0, now.pop())                                     # one row moved: under the 5 % guard
-    write_manifest(user_files_dir, copy)
-    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
-    app = dashboard(language)
-    app._update_library_notice()
-    assert "changed outside Surasura" in app.status_var.get(), app.status_var.get()
-    app.status_var.set("Ready")
-    app._update_library_notice()
-    assert app.status_var.get() == "Ready", "told once"
-
-
-def test_repair_terminates_only_the_content_importers_still_running(store_helper_spawns):
-    """Repair stops the Content Importer processes that are still running and leaves the finished ones alone:
-    a process that has already exited is not ours to terminate. (The helper spawn is stubbed to None, so the
-    action stops at "Couldn't start" and nothing else runs.)"""
-    from app.main import MasterDashboardApp
-    live = MagicMock(surasura_desc="Content Importer")
-    live.poll.return_value = None
-    done = MagicMock(surasura_desc="Content Importer")
-    done.poll.return_value = 0
-    # Still running but not a Content Importer: Repair must leave it alone too (the "only" half of the rule).
-    other = MagicMock(surasura_desc="Content Manager")
-    other.poll.return_value = None
-    app = MagicMock()
-    app._library_notice_kind = "damaged"
-    app._generate_running = None
-    app.active_processes = [live, done, other]
-    MasterDashboardApp._library_notice_action(app)
-    assert live.terminate.call_count == 1
-    assert done.terminate.call_count == 0
-    assert other.terminate.call_count == 0
 
 
 # --- the update's own lock hold: a folder with no store, and a lock file that can't be opened ---------- #

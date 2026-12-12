@@ -20,7 +20,6 @@ import json
 import os
 from collections import Counter
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
@@ -219,92 +218,3 @@ def test_a_new_choice_re_reads_every_book_once(tmp_path, monkeypatch):
     finally:
         store.close()
 
-
-# --- the Settings window -------------------------------------------------------------------------------------- #
-def test_the_settings_row_saves_loads_and_shows_for_japanese_only(monkeypatch):
-    """Settings → Language & Parsing: one read-only combobox, labelled plainly, with a tooltip that gives an example;
-    shown for a Japanese library only (like Chinese's Script row), its value kept across a trip to Chinese. Choosing
-    saves it into settings.json's logic block — the dashboard rebuilds settings.json from scratch on every save, so an
-    unlisted key would vanish — and re-indexes the library; the next start reads it back. One dashboard for all of it
-    (one root per file)."""
-    import tkinter as tk
-    from tkinter import ttk
-    import app.main as main_module
-    from app import token_index
-
-    real_tooltip, tipped = main_module.ToolTip, {}
-
-    def recording(widget, text, *args, **kwargs):
-        tipped[str(widget)] = text
-        return real_tooltip(widget, text, *args, **kwargs)
-
-    monkeypatch.setattr(main_module, "ToolTip", recording)
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tk is not available in this environment")
-    root.withdraw()
-    # The dashboard's Tk variables have no master: they belong to the default root, which must be this one.
-    monkeypatch.setattr(tk, "_default_root", root)
-    try:
-        with patch.object(main_module.MasterDashboardApp, "check_updates_thread"):
-            app = main_module.MasterDashboardApp(root)
-        app.create_settings_window()
-        frame = app.paren_readings_frame
-        [label] = [w for w in frame.winfo_children() if isinstance(w, ttk.Label)]
-        [combo] = [w for w in frame.winfo_children() if isinstance(w, ttk.Combobox)]
-        assert label.cget("text") == "Readings in ( ) in books:"
-        assert list(combo.cget("values")) == ["Hiragana only (recommended)", "Any kana", "Keep as text"]
-        assert str(combo.cget("state")) == "readonly"
-        assert combo.get() == "Hiragana only (recommended)"
-        assert "山田太郎(やまだ・たろう) → 山田太郎" in tipped[str(combo)]
-        assert frame.master is app.lang_options_frame and "Language & Parsing" in frame.master.master.cget("text")
-
-        app.var_language.set("ja")
-        assert frame.winfo_manager() == "pack"
-        app.var_language.set("zh")
-        assert frame.winfo_manager() == "", "a Chinese library has no such books"
-        app.var_language.set("ja")
-        assert frame.winfo_manager() == "pack"
-
-        # A store built with the default, and a fresh known-words cache: only the choice can differ.
-        store = token_index.open_store("ja")
-        try:
-            store.reconcile([], lambda path: {"sentences": [], "counts": {}},
-                            build_signature=token_index.build_signature("ja"))
-            known = os.path.join(os.environ["SURASURA_TEST_ROOT"], "User Files", "ja", "KnownWord.json")
-            store.set_cached_known(token_index.known_signature(known), set(), set())
-        finally:
-            store.close()
-
-        def launches():
-            app._indexer_busy = False
-            with patch.dict(os.environ, {"SURASURA_NO_AUTOINDEX": ""}), \
-                    patch.object(app, "run_command_async") as run:
-                app._maybe_launch_indexer(force=True)
-            return run.called
-
-        assert not launches(), "nothing changed: no re-index"
-        combo.set("Any kana")
-        combo.event_generate("<<ComboboxSelected>>")
-        root.update()
-        assert app.var_paren_readings.get() == "any"
-        with open(_settings_file(), encoding="utf-8") as handle:
-            saved = json.load(handle)
-        assert saved["logic"]["paren_readings"] == "any"
-        assert settings_manager.load_settings()["logic"]["sentence_boundaries"], \
-        "the rest of the logic block is kept (the dashboard writes only its own keys, W1.3: the rest read back as every run reads it)"
-        assert launches(), "the choice changed what every book reads: re-index"
-
-        app.var_language.set("zh")
-        app.var_language.set("ja")
-        assert app.var_paren_readings.get() == "any", "a trip to Chinese must not reset it"
-
-        _write_settings({"target_language": "ja", "logic": {"paren_readings": "off"}})
-        app.load_settings()
-        assert app.var_paren_readings.get() == "off"
-        _write_settings({"target_language": "ja", "logic": {"paren_readings": "katakana"}})
-        app.load_settings()
-        assert app.var_paren_readings.get() == "hiragana", "an unknown saved value shows as the default"
-    finally:
-        root.destroy()

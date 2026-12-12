@@ -636,47 +636,6 @@ def test_a_japanese_failure_never_reads_in_the_chinese_bar_and_goes_on_a_switch_
     assert controller.failure("ja") is None and controller.state().state == G.CURRENT
 
 
-# --- the Tk dashboard on the controller ------------------------------------------------------------------------- #
-def test_the_dashboards_generate_is_the_controllers_job_and_its_end_reaches_it():
-    """The dashboard (2.x's window until W3.5) starts the child itself, through the controller: its run is the
-    registry's `generate` job, and its end — told by `_on_generate_exit` — ends the job."""
-    import queue
-    from unittest.mock import MagicMock
-    from app.main import MasterDashboardApp
-    app = MagicMock()
-    app.gui_queue, app._closing_event = queue.Queue(), threading.Event()
-    MasterDashboardApp._start_analyzer(app, ["analyzer.py", "--static", "--language=ja"], quiet=True)
-    assert app.run_command_async.call_count == 1                     # a free lock: started at once (under test)
-    jobs = app.job_registry.snapshot()
-    assert [(v.kind, v.label, v.state, v.automatic) for v in jobs] == [
-        ("generate", "Generating (automatic)", J.RUNNING, True)]
-    MasterDashboardApp._on_generate_exit(app)
-    assert app.job_registry.snapshot()[0].state in (J.DONE, J.FAILED)
-    assert app.generate_controller._run is None
-
-
-def test_every_child_the_dashboard_starts_is_recorded_while_it_runs(monkeypatch):
-    """K75's list as jobs: an importer's child is in the registry while it runs and ends with it."""
-    import queue
-    import subprocess as sp
-    from unittest.mock import MagicMock
-    from app.main import MasterDashboardApp
-
-    class _Proc:
-        returncode = 0
-        stdout = None
-
-        def wait(self):
-            return 0
-    monkeypatch.setattr(sp, "Popen", lambda *a, **k: _Proc())
-    monkeypatch.setattr("app.main.threading.Thread", lambda target=None, **k: MagicMock(start=target))
-    app = MagicMock()
-    app.gui_queue = queue.Queue()
-    MasterDashboardApp.run_command_async(app, ["indexer.py", "--language", "ja"], "Indexer")
-    views = app.job_registry.snapshot()
-    assert [(v.kind, v.label, v.state, v.gated) for v in views] == [("indexer", "Indexer", J.DONE, False)]
-
-
 def test_a_run_its_asker_withdrew_is_told_apart_from_one_the_user_stopped():
     """finish-pending FP-A3: the window's press waiting for Anki ends when the learner stops the Generate it waits
     for, never when the journey keeper withdraws its run to ask again after the moves settle — both end cancelled, so

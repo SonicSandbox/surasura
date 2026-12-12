@@ -1225,34 +1225,6 @@ def test_optional_module_settings_never_change_the_run_signature():
     assert analyzer.compute_run_signature("ja", [], args) != base
 
 
-def test_the_anki_window_writes_only_its_own_keys(tmp_path):
-    """Saving from the Anki window wrote the MERGED settings — every installed module's defaults —
-    so Speech's hidden koe_* keys appeared for users who never revealed it."""
-    import tkinter as tk
-    from unittest.mock import MagicMock
-    from app import anki_sync_gui
-    from app.path_utils import get_user_file
-
-    settings_path = get_user_file("settings.json")
-    _write_json(settings_path, {"target_language": "ja", "theme": "Dark Flow"})
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        host = MagicMock()
-        host.var_anki_sync_auto = tk.BooleanVar(master=root, value=False)
-        win = anki_sync_gui.AnkiSyncGui(root, app=host, language="ja")
-        win.withdraw()
-        win.decks = ["TheBank"]
-        win._save()
-    finally:
-        root.destroy()
-    with open(settings_path, encoding="utf-8") as f:
-        saved = json.load(f)
-    assert saved["anki_sync_decks"] == {"ja": ["TheBank"]}
-    assert saved["theme"] == "Dark Flow", "what was on disk is kept"
-    assert not [k for k in saved if k.startswith(("koe_", "junban_", "reels_"))], saved.keys()
-
-
 # --------------------------------------------------------------------------- #
 # The backlog (Junban_Backlog_Spec WP-B7): the new cards of the same decks, read-only
 # --------------------------------------------------------------------------- #

@@ -229,26 +229,6 @@ def test_header_holds_the_level_help_and_the_journey_and_the_pop_holds_generate(
     assert header.isAncestorOf(world.d.journey_dot)                  # its dot beside *Journey ↗* (review S5)
 
 
-def test_header_help_opens_the_online_guide_the_tk_dashboard_opens_too(world, monkeypatch):
-    """IK-24 (RUNBOOK row 4: ? with *Online guide*, the browser's link): one constant, `path_utils.GUIDE_URL`, read
-    by both windows — the Tk dashboard's Help › Tutorial and this ?; the browser opens on a worker."""
-    import webbrowser
-    from app import path_utils
-    opened = []
-    monkeypatch.setattr(webbrowser, "open", lambda url, *a, **k: opened.append((url, threading.current_thread())))
-    help_button = world.d.help
-    assert help_button.menu() is None and help_button.toolTip()      # a9.1: one item, so a button — no menu
-    help_button.click()
-    card = world.win._help_card                                       # help cards (HC-4): this screen's card first,
-    assert card.isVisible() and card.card_id == "current"           # ... the online guide its foot's last line
-    card.guide.click()
-    assert wait_until(lambda: opened)
-    assert opened[0][0] == path_utils.GUIDE_URL and opened[0][1] is not threading.main_thread()
-    from app import main as tk_dashboard
-    tk_dashboard.MasterDashboardApp.open_tutorial(None)
-    assert opened[-1][0] == path_utils.GUIDE_URL
-
-
 def test_header_click_during_an_automatic_generate_is_the_users_own_run(world):
     """IK-20 (the Tk `run_analyzer`: a press while a quiet run goes is the user's Generate, never a cancel of it): the
     click asks the controller for the user's run, which takes the automatic one's place — even once it writes."""

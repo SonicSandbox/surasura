@@ -13,7 +13,6 @@ from unittest import mock
 import pytest
 
 from modules.junban import auto, backfill, reposition
-from modules.junban.gui import JunbanGui
 from modules.junban.tests.test_backfill import _Session, _fake, _lapis
 from modules.junban.tests.test_backfill import _settings as _fill_settings
 from modules.junban.tests.test_reposition import (_JOURNEY, _LIBRARY, FakeCollection, _collection,
@@ -53,17 +52,6 @@ def _backlog(tmp_path):
     _results(tmp_path, progressive=_JOURNEY, library=_LIBRARY, floor=11)
     cards, notes, _ = _collection(["須藤", "散歩", "図書館", "冒険"])
     return FakeCollection(cards, notes, actions=("setSpecificValueOfCard", "multi", "suspend", "unsuspend"))
-
-
-def test_the_junban_windows_two_reads(tmp_path, address):
-    fake = _backlog(tmp_path)
-    panel = mock.MagicMock()
-    panel._settings.return_value = _settings(junban_order="content", **address)
-    _run(fake, lambda: JunbanGui._probe_worker(panel))
-    connection = [call.args[0] for call in panel.q.put.call_args_list if call.args[0][0] == "__CONN__"]
-    assert connection[0][1]["ok"] and connection[0][2] == ["TheBank"]
-    counts = _run(fake, lambda: JunbanGui._context_counts(panel._settings(), ["TheBank"]))
-    assert set(counts) == {"context_review", "context_suspended"}     # both counts answered
 
 
 def test_a_reorder_and_a_restore(tmp_path, address):

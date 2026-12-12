@@ -333,13 +333,6 @@ def test_put_back_returns_the_reason_of_each_restore_point_not_put_back(monkeypa
 
 # --- the module itself ------------------------------------------------------------------------------------------------
 
-def test_the_words_match_the_tk_windows():
-    """2.x's window keeps its own names (a test reads them): they say exactly what the moved module says."""
-    from app.connect import switch
-    from app.main import MasterDashboardApp
-    assert MasterDashboardApp.PUT_BACK_WAITING == switch.PUT_BACK_WAITING
-    assert MasterDashboardApp.CONNECT_LANGUAGES == switch.CONNECT_LANGUAGES
-
 
 def test_importing_the_switch_brings_in_neither_qt_nor_tk():
     """3.0's Qt row and a headless caller both run it: the module and what its import pulls in hold no GUI toolkit."""
@@ -349,3 +342,15 @@ def test_importing_the_switch_brings_in_neither_qt_nor_tk():
     out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=60,
                          env=dict(os.environ, PYTHONPATH=PROJECT_ROOT))
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_writer_busy_is_no_live_program_when_the_lock_file_cant_be_opened(monkeypatch):
+    """Adversary #1 (moved from the retired Tk Connect window's suite, lean 1): `locks.in_use` reads a lock file it
+    can't open as held (failing closed); the wait on Anki's writer doesn't."""
+    from app import locks
+    from app.connect import undo
+    monkeypatch.setattr(locks, "in_use", lambda name, **k: True)
+    monkeypatch.setattr(locks, "unopenable", lambda name: "C:/locks/anki-writer.lock")
+    assert undo.writer_busy() is False
+    monkeypatch.setattr(locks, "unopenable", lambda name: None)
+    assert undo.writer_busy() is True

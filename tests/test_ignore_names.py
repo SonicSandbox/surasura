@@ -21,8 +21,6 @@ import pytest
 from app import analyzer, names, settings_manager
 from app import token_index as ti
 
-TOOLTIP = ("On: people's names (田中, ミロナイ) are treated as ignored words — off your list, and never counted as "
-           "unknown in a sentence. Takes effect at the next Generate.")
 
 # A made-up village: two people UniDic knows (須藤, 茂木), a katakana name no dictionary lists (ミロナイ), and words
 # that look like names to the tagger but are not ignored as one: ひかり (also 光 'light'), 悪魔 (a common noun UniDic
@@ -258,71 +256,3 @@ def test_the_rarity_slider_reads_the_settings_it_is_handed_and_never_settings_js
     finally:
         store.close()
 
-
-# --- the Settings window ------------------------------------------------------------------------------------------ #
-def test_the_checkbox_saves_loads_shows_for_japanese_only_and_refreshes_the_slider(monkeypatch):
-    """Settings -> Language & Parsing: one checkbox below the phrases switch, off by default, with its tooltip;
-    shown for a Japanese library only. Ticking it saves it into settings.json's logic block (the dashboard rebuilds
-    settings.json from scratch, so an unlisted key would vanish), re-reads no file, and refreshes the Rarity slider,
-    whose cached numbers it invalidates. The next start reads it back; a settings.json without it reads as off."""
-    import tkinter as tk
-    from tkinter import ttk
-    import app.main as main_module
-
-    real_tooltip, tipped = main_module.ToolTip, {}
-
-    def recording(widget, text, *args, **kwargs):
-        tipped[str(widget)] = text
-        return real_tooltip(widget, text, *args, **kwargs)
-
-    monkeypatch.setattr(main_module, "ToolTip", recording)
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tk is not available in this environment")
-    root.withdraw()
-    monkeypatch.setattr(tk, "_default_root", root)      # the dashboard's Tk variables belong to the default root
-    settings_file = os.path.join(os.environ["SURASURA_TEST_ROOT"], "settings.json")
-    try:
-        with patch.object(main_module.MasterDashboardApp, "check_updates_thread"):
-            app = main_module.MasterDashboardApp(root)
-        app.create_settings_window()
-        box = app.chk_ignore_names
-        assert isinstance(box, ttk.Checkbutton) and box.cget("text") == "Ignore names"
-        assert tipped[str(box)] == TOOLTIP, "the toggle has its tooltip"
-        assert box.master is app.lang_options_frame and "Language & Parsing" in box.master.master.cget("text")
-        assert app.var_ignore_names.get() is False, "off by default"
-
-        app.var_language.set("ja")
-        shown = app.lang_options_frame.pack_slaves()
-        # Below the phrase switches: "Phrases and titles as one word", then "Idioms and set phrases on your list".
-        assert box in shown and shown.index(box) == shown.index(app.chk_phrase_rows) + 1
-        app.var_language.set("zh")
-        assert box.winfo_manager() == "", "the names are Japanese only"
-        app.var_language.set("ja")
-        assert box.winfo_manager() == "pack"
-
-        sel = {"band": "occasional"}
-        before = app._preview_signature("ja", sel)
-        built = ti.build_signature("ja")
-        with patch.object(app, "_refresh_band_preview") as refresh:
-            box.invoke()
-        with open(settings_file, encoding="utf-8") as handle:
-            logic = json.load(handle)["logic"]
-        assert logic["ignore_names"] is True
-        assert logic["names_katakana"] is True and settings_manager.load_settings()["logic"]["sentence_boundaries"], \
-            "the rest of the logic block is kept (the dashboard writes only its own keys, W1.3: the rest read back as every run reads it)"
-        assert refresh.called, "the slider's numbers follow at once"
-        assert app._preview_signature("ja", sel) != before, "its cached numbers no longer stand"
-        assert ti.build_signature("ja") == built, "no file reads differently: no re-index"
-
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {"ignore_names": True}}, handle)
-        app.load_settings()
-        assert app.var_ignore_names.get() is True
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {}}, handle)
-        app.load_settings()
-        assert app.var_ignore_names.get() is False, "a missing key reads as off"
-    finally:
-        root.destroy()

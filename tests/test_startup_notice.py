@@ -6,8 +6,6 @@ arrivals) unnoticed; one named at every start, or one the user dragged in themse
 user to ignore the line. With Connect's preview off the window must not import any of it. Real subtitles, synthetic
 titles, the test's own root.
 """
-import sys
-import types
 
 from app.connect import notice
 from tests import cli_helpers as h
@@ -73,32 +71,6 @@ def test_opening_with_nothing_new_writes_nothing():
     assert notice.at_open("ja") is None
     notice.at_close("ja")
     assert c.store_state() == stored
-
-
-def test_with_the_preview_off_the_window_imports_nothing_of_it(monkeypatch):
-    from app import main
-    for name in [m for m in sys.modules if m.startswith("app.connect")]:
-        monkeypatch.delitem(sys.modules, name)
-    window = types.SimpleNamespace(_current_settings={"connect_enabled": False})
-    main.MasterDashboardApp._arrivals_notice(window)
-    assert not [m for m in sys.modules if m.startswith("app.connect")]
-
-
-def test_the_dashboards_save_carries_connects_keys_only_as_the_file_holds_them():
-    """Intent review #18: a save never drops `connect_enabled` / `placing_rules` the user set, and never writes them into
-    a settings.json that lacks them (or one that can't be read)."""
-    import os
-    from app import main
-    keys = ["connect_enabled", "placing_rules"]
-    path = os.path.join(h.root(), "settings.json")
-    assert main.carry_as_written({"theme": "x"}, keys) == {"theme": "x"}, "no file"
-    h.write_settings(connect_enabled=True, placing_rules={"hato": "top"})
-    assert main.carry_as_written({}, keys) == {"connect_enabled": True, "placing_rules": {"hato": "top"}}
-    h.write_settings()
-    assert main.carry_as_written({}, keys) == {}, "a file without them"
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("{not json")
-    assert main.carry_as_written({}, keys) == {}, "a file that can't be read"
 
 
 def test_connect_losing_track_is_said_once_with_its_dates_and_count():

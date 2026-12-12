@@ -14,14 +14,12 @@ import json
 import os
 import subprocess
 import sys
-from unittest.mock import patch
 
 import pytest
 
 from app import analyzer, settings_manager
 from app import token_index as ti
 
-TOOLTIP = "On: 何様, 俺様, お前さん and それなり each count as one word. Off: they count as their parts (何 + 様)."
 # A table as the build makes it: the pronoun words, and a noun + suffix (Part A's own) to show the switch leaves those.
 JOINS = {"何様": ["何様", "ナニサマ"], "俺様": ["俺様", "オレサマ"], "お前さん": ["お前さん", "オマエサン"],
          "これさ": ["これさ", "コレサ"], "神様": ["神様", "カミサマ"]}
@@ -170,80 +168,3 @@ def test_flipping_the_switch_means_a_new_analysis():
     save(True)
     assert analyzer.compute_run_signature("ja", found, args) == on
 
-
-def test_the_checkbox_sits_below_phrases_and_titles_saves_loads_and_re_indexes(monkeypatch):
-    """Settings -> Language & Parsing: one checkbox right below "Phrases and titles as one word", on by default, with
-    the tooltip that shows what it joins; shown for a Japanese library only. Unticking it saves it into settings.json's
-    logic block (the rest of the block kept); it changes how every file reads, so the library is indexed again. The
-    next start reads it back, and a settings.json without it reads as on."""
-    import tkinter as tk
-    from tkinter import ttk
-    import app.main as main_module
-
-    real_tooltip, tipped = main_module.ToolTip, {}
-
-    def recording(widget, text, *args, **kwargs):
-        tipped[str(widget)] = text
-        return real_tooltip(widget, text, *args, **kwargs)
-
-    monkeypatch.setattr(main_module, "ToolTip", recording)
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tk is not available in this environment")
-    root.withdraw()
-    monkeypatch.setattr(tk, "_default_root", root)      # the dashboard's Tk variables belong to the default root
-    settings_file = os.path.join(os.environ["SURASURA_TEST_ROOT"], "settings.json")
-    try:
-        with patch.object(main_module.MasterDashboardApp, "check_updates_thread"):
-            app = main_module.MasterDashboardApp(root)
-        app.create_settings_window()
-        box = app.chk_pronoun_bases
-        assert isinstance(box, ttk.Checkbutton) and box.cget("text") == "Pronouns with a suffix as one word"
-        assert tipped[str(box)] == TOOLTIP, "the toggle has its tooltip"
-        assert box.master is app.lang_options_frame and app.var_pronoun_bases.get() is True
-
-        app.var_language.set("ja")
-        shown = app.lang_options_frame.pack_slaves()
-        assert shown.index(box) == shown.index(app.chk_phrases_and_titles) + 1, "right below phrases and titles"
-        app.var_language.set("zh")
-        assert box.winfo_manager() == "", "Chinese has no such words"
-        app.var_language.set("ja")
-        assert box.winfo_manager() == "pack"
-
-        # A store built as the settings stand, and a fresh known-words cache: only the choice can differ.
-        store = ti.open_store("ja")
-        try:
-            store.reconcile([], lambda path: {"sentences": [], "counts": {}}, build_signature=ti.build_signature("ja"))
-            known = os.path.join(os.environ["SURASURA_TEST_ROOT"], "User Files", "ja", "KnownWord.json")
-            store.set_cached_known(ti.known_signature(known), set(), set())
-        finally:
-            store.close()
-
-        def launches():
-            app._indexer_busy = False
-            with patch.dict(os.environ, {"SURASURA_NO_AUTOINDEX": ""}), patch.object(app, "run_command_async") as run:
-                app._maybe_launch_indexer(force=True)
-            return run.called
-
-        assert not launches(), "nothing changed: no re-index"
-        built = ti.build_signature("ja")
-        box.invoke()
-        with open(settings_file, encoding="utf-8") as handle:
-            logic = json.load(handle)["logic"]
-        assert logic["pronoun_bases"] is False
-        assert logic["phrases_and_titles"] is True and settings_manager.load_settings()["logic"]["sentence_boundaries"], \
-            "the rest of the block is kept (the dashboard writes only its own keys, W1.3: the rest read back as every run reads it)"
-        assert ti.build_signature("ja") == built + "|pronoun_bases=off"
-        assert launches(), "every file reads differently: re-index"
-
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {"pronoun_bases": False}}, handle)
-        app.load_settings()
-        assert app.var_pronoun_bases.get() is False
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {}}, handle)
-        app.load_settings()
-        assert app.var_pronoun_bases.get() is True, "a missing key reads as on"
-    finally:
-        root.destroy()

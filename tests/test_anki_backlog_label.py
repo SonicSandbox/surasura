@@ -30,7 +30,6 @@ import pytest
 from app import analyzer, settings_manager
 from app.anki_match import fold_kana
 from app.unicode_ranges import KANA
-from app.main import anki_sync_is_set_up
 from app.static_html_generator import anki_backlog_keys
 
 _BACKLOG = {"version": 1, "synced_at": "2026-09-23T10:00:00", "decks": ["TheBank"],
@@ -436,7 +435,13 @@ def test_the_backlog_never_forces_a_reanalysis():
     assert analyzer.compute_run_signature("ja", found, args) == before, "flipping the label"
 
 
-# --- the checkbox appears only for someone with Anki ------------------------------------------------ #
+# --- the setting appears only for someone with Anki ------------------------------------------------- #
+def anki_sync_is_set_up(settings):
+    """Settings' rule (`settings_catalog._anki_set_up`, 2.4's `anki_sync_is_set_up`): decks chosen for any language."""
+    from app.qt import settings_catalog
+    return settings_catalog._anki_set_up(settings, "ja", None)
+
+
 def test_the_setting_shows_only_once_anki_decks_are_chosen():
     assert anki_sync_is_set_up({}) is False
     assert anki_sync_is_set_up({"anki_sync_decks": {}}) is False

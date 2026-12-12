@@ -20,7 +20,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app import anki_connect, locks, updater
-from tests.test_anki_sync_wiring import _DashboardHarness
 
 URL = anki_connect.DEFAULT_URL
 
@@ -208,22 +207,6 @@ def test_the_waiting_line_names_the_holder():
     assert anki_connect.waiting_line(None) == "Waiting for another Surasura to finish writing to Anki…"
 
 
-# --- the dashboard's update wait ----------------------------------------------------------------------- #
-class TestTheUpdatesWait(_DashboardHarness):
-    def test_a_writer_here_is_one_entry_naming_what_it_writes(self):
-        self.app._junban_auto_lock = threading.Lock()
-        self.app._junban_auto_lock.acquire()            # the automatic step is running…
-        done, thread = _holder("the automatic 順 step")  # …and holds the Anki-write lock
-        try:
-            names = [entry["name"] for entry in self.MasterDashboardApp._busy_threads(self.app)]
-        finally:
-            done.set()
-            thread.join(5)
-        self.assertEqual(names, ["Writing to Anki (the automatic 順 step)"])
-        names = [entry["name"] for entry in self.MasterDashboardApp._busy_threads(self.app)]
-        self.assertEqual(names, ["Junban's automatic reorder"], "today's entry, the lock let go")
-
-
 # --- the review's rows (E1.4-adversary #1, #6, #7) ----------------------------------------------------- #
 def test_an_address_that_cannot_be_used_after_a_wait_never_leaks_the_lock():
     # A hand-edited port that isn't a number: `invoke` raises a ValueError, not an AnkiError.
@@ -251,30 +234,6 @@ def test_a_window_closed_as_the_lock_came_free_writes_nothing():
         held, problem = anki_connect.take_writer("順 reorder", URL, cancel=closed)
     assert held is None and problem == anki_connect.CLOSED
     assert locks.held_in_process(anki_connect.WRITER_LOCK) is None
-
-
-class TestTheUpdatesWaitBesideAWindow(_DashboardHarness):
-    def _names(self):
-        return [entry["name"] for entry in self.MasterDashboardApp._busy_threads(self.app)]
-
-    def test_the_automatic_steps_entry_stays_while_a_window_writes(self):
-        self.app._junban_auto_lock = threading.Lock()
-        self.app._junban_auto_lock.acquire()            # the automatic step is preparing…
-        done, thread = _holder("Backfill")              # …while the Backfill window writes
-        try:
-            self.assertEqual(self._names(), ["Junban's automatic reorder", "Writing to Anki (Backfill)"])
-        finally:
-            done.set()
-            thread.join(5)
-
-    def test_a_writer_with_no_verb_is_still_listed(self):
-        self.app._junban_auto_lock = threading.Lock()   # not running
-        done, thread = _holder("")
-        try:
-            self.assertEqual(self._names(), ["Writing to Anki (Surasura)"])
-        finally:
-            done.set()
-            thread.join(5)
 
 
 def test_a_writer_refused_by_an_update_does_not_wait_for_the_lock():

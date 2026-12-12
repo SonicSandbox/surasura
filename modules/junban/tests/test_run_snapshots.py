@@ -875,41 +875,6 @@ def test_a_run_snapshot_another_program_holds_keeps_refusing_and_is_never_moved_
     assert undo.unfinished("ja", "reorder") is None, "read again: it had finished"
 
 
-def _junban_panel(language="ja"):
-    import threading
-    from unittest import mock
-    panel = mock.MagicMock()
-    panel.busy, panel._stop = False, threading.Event()
-    panel._lang_code.return_value = language
-    panel._settings.return_value = settings()
-    return panel
-
-
-def test_with_no_snapshot_of_its_own_the_windows_restore_names_the_unfinished_run_and_puts_back_that_one(tmp_path):
-    """Connect first: 順 had no Restore point of its own, so Restore said "nothing to restore" while every reorder was
-    refused — a dead end (review P1.4-adversary #1). Restore now names the run and puts back exactly that one."""
-    from unittest import mock
-    pytest = __import__("pytest")
-    gui = pytest.importorskip("modules.junban.gui")
-    fake = scene(tmp_path, fail_write_chunk=1)
-    run_id, _done = _connect_run(fake)
-    fake.fail_write_chunk = None
-    assert undo.unfinished("ja", "reorder") == run_id and not os.path.exists(undo.snapshot_path("ja"))
-    panel, asked = _junban_panel(), []
-    with mock.patch.object(gui, "ask", lambda parent, message, details=None, **k: asked.append(details) or True):
-        gui.JunbanGui.on_restore(panel)
-    assert asked and run_id in asked[0][0] and "TheBank" in asked[0][0]
-    panel._restore_worker = lambda s, confirmed=None, run=None: gui.JunbanGui._restore_worker(panel, s, confirmed,
-                                                                                              run)
-    with _patched(fake):
-        panel._start.call_args.args[0]()
-    report = panel.q.put.call_args.args[0][1]
-    assert report["ok"] and report["run"] == run_id, report
-    assert undo.unfinished("ja", "reorder") is None
-    _again, last = _connect_run(fake)
-    assert last["outcome"] == "ran", "the way out of the refusal"
-
-
 def test_the_windows_restore_never_puts_back_a_run_it_did_not_ask_about(tmp_path):
     """You said yes to the window's own snapshot; a Connect run that died meanwhile is not put back in its place
     (review P1.4-intent-keeper #3): nothing restored, press again to see it."""
@@ -930,34 +895,6 @@ def test_the_windows_restore_never_puts_back_a_run_it_did_not_ask_about(tmp_path
     with _patched(fake):
         report = reposition.restore(settings(), run=run_id)    # pressed again: asked about that run
     assert report["ok"] and report["run"] == run_id
-
-
-def test_the_backfill_windows_restore_names_an_unfinished_fill_of_connects_and_puts_back_that_one(tmp_path):
-    """The Backfill window had filled nothing itself, so its Restore said "Nothing has been filled yet" while every fill
-    was refused (review P1.4-adversary #1). It now names Connect's fill and puts back what that fill wrote."""
-    from unittest import mock
-    pytest = __import__("pytest")
-    window_module = pytest.importorskip("modules.junban.backfill_gui")
-    from modules.junban.tests.test_backfill import _fake, _lapis
-    from modules.junban.tests.test_backfill import _settings as fill_settings
-    note, card = _lapis(0, "探検", "たんけん", patterns="<div>〜を探検する</div>")
-    fake = _fake((note, card))
-    run_id = "backfill-20261006-040000-000"
-    undo.save([], ["TheBank"], kind="backfill", run_id=run_id,       # written, never marked complete: it died
-              fields={note["noteId"]: {"Patterns": {"before": "", "after": "<div>〜を探検する</div>"}}})
-    assert undo.unfinished("ja", "backfill") == run_id
-    panel, asked = _junban_panel(), []
-    panel._settings.return_value = fill_settings()
-    with mock.patch.object(window_module.junban_gui, "ask",
-                           lambda parent, message, details=None, **k: asked.append(details) or True):
-        window_module.BackfillGui.on_restore(panel)
-    assert asked and run_id in asked[0][0] and "1 note filled" in asked[0][0]
-    with _patched(fake):
-        panel._start.call_args.args[0]()
-    report = panel.q.put.call_args.args[0][1]
-    assert report["ok"], report
-    assert fake.notes[note["noteId"]]["fields"]["Patterns"]["value"] == ""
-    assert undo.unfinished("ja", "backfill") is None
 
 
 # --------------------------------------------------------------------------- #
@@ -1155,18 +1092,3 @@ def test_the_reorder_restore_refuses_a_backfill_run(tmp_path):
     assert fake.writes == [] and fake.suspend_calls == [] and fake.note_writes == []
     assert undo.unfinished("ja", "backfill") == run_id and not undo.load("ja", run_id=run_id).get("restored_at")
 
-
-def test_the_windows_restore_hands_its_worker_the_run_it_asked_about(tmp_path):
-    """The 順 window names Connect's unfinished run and you say yes: its worker restores exactly that run (`run=`), so
-    a run that changed meanwhile is refused rather than another put back in its place."""
-    from unittest import mock
-    pytest = __import__("pytest")
-    gui = pytest.importorskip("modules.junban.gui")
-    fake = scene(tmp_path, fail_write_chunk=1)
-    run_id, _done = _connect_run(fake)
-    assert undo.unfinished("ja", "reorder") == run_id
-    panel = _junban_panel()
-    with mock.patch.object(gui, "ask", lambda parent, message, details=None, **k: True):
-        gui.JunbanGui.on_restore(panel)
-    panel._start.call_args.args[0]()
-    assert panel._restore_worker.call_args.kwargs.get("run") == run_id, panel._restore_worker.call_args

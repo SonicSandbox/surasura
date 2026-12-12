@@ -8,14 +8,12 @@ silent no-op.
 Mirrors tests/test_youtube_toggle.py.
 """
 
-import importlib
 import json
 import os
 import sys
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pytest
 
 from app import settings_manager
 
@@ -84,50 +82,6 @@ class TestReportEmbedsNothingWithoutTheModule(unittest.TestCase):
 
 # The old page's signature part for Speech retired with the old journey page (J-RETIRE): the journey page has no
 # Speech, so toggling it moves no signature (tests/test_settings_signatures.py holds that).
-
-
-class TestAnAbsentKoeIsANoOp(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._original_modules = set(sys.modules.keys())
-        cls.patcher = patch.dict(sys.modules, {
-            'tkinter': MagicMock(),
-            'tkinter.ttk': MagicMock(),
-            'tkinter.messagebox': MagicMock(),
-            'app.path_utils': MagicMock(),
-            'app.update_checker': MagicMock(),
-            'app.onboarding_gui': MagicMock(),
-        })
-        cls.patcher.start()
-        try:
-            import app.main
-            importlib.reload(app.main)
-            cls.MasterDashboardApp = app.main.MasterDashboardApp
-        except ImportError:
-            cls.MasterDashboardApp = None
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.patcher.stop()
-        for mod in set(sys.modules.keys()) - cls._original_modules:
-            sys.modules.pop(mod, None)
-        sys.modules.pop('app.main', None)
-
-    def setUp(self):
-        if self.MasterDashboardApp is None:
-            self.skipTest("app.main could not be imported")
-        self.app = MagicMock(spec=self.MasterDashboardApp)
-        self.app.var_enable_koe = MagicMock()
-        self.app.var_source_display = MagicMock()
-
-    def test_absent_module_is_a_silent_no_op(self):
-        """The Prime Invariant: with modules/koe/ deleted the app must behave exactly as before."""
-        self.app.var_enable_koe.get.return_value = True
-        self.app.var_source_display.get.return_value = "off"
-        with patch.dict(sys.modules):
-            sys.modules['modules.koe'] = None      # forces ImportError on import
-            self.MasterDashboardApp.apply_koe_state(self.app)   # must not raise
-        self.app.var_source_display.set.assert_not_called()
 
 
 if __name__ == '__main__':

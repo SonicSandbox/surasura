@@ -468,67 +468,6 @@ def test_turning_automatic_rarity_on_re_runs_and_turning_it_off_lists_what_your_
     assert csv.read_bytes() == by_hand_csv, "off lists exactly what the hand-picked band listed"
 
 
-def test_the_automatic_band_moves_on_as_you_learn_without_writing_settings(samples_env):
-    """Learning shrinks every band, so the next Generate moves on to a rarer one by itself. Nothing
-    automatic writes settings.json (I2): it is in the run signature, and a quiet write would turn the
-    Generate button blue after a correct run. So after the move the journey reads up to date — the
-    Generate button's own check (journey_is_current)."""
-    from app import token_index as ti
-    root = samples_env
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM)
-    _run_samples(root)
-    counts, freqs = _band_counts()
-    line = counts["uncommon"]
-    learned = 3                                # the commonest words: Uncommon falls under the line (G3.2)...
-    assert counts["rare"] - learned > line + 20, counts        # ...while Rare stays well over it
-
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM,
-                   auto=True, auto_max_words=line)
-    before = _run_samples(root)
-    assert before["min_count"] == pytest.approx(_floor("uncommon", before))
-    settings_before = (root / "settings.json").read_bytes()
-
-    known = [{"dictForm": ti.split_key(key)[0], "knownStatus": "KNOWN"} for key, _n in freqs["unknown"][:learned]]
-    (root / "User Files" / "ja" / "KnownWord.json").write_text(
-        json.dumps({"words": known}, ensure_ascii=False), encoding="utf-8")
-    after = _run_samples(root)
-    assert after["min_count"] == pytest.approx(_floor("rare", after)), "the band moved on by itself"
-    assert (root / "settings.json").read_bytes() == settings_before, "nothing automatic writes settings.json"
-
-    from app.main import journey_is_current
-    assert journey_is_current(["analyzer.py", "--language", "ja"], "ja") is True
-
-
-def test_the_band_the_dashboard_shows_is_the_band_generate_uses(samples_env):
-    """I3. The analyzer's own ignore set reads a hiragana line through the tokenizer (する -> 為る);
-    the dashboard can't (fugashi never enters the GUI process), so its preview counts 為る. The
-    automatic choice is therefore made with the PREVIEW's recipe on both sides. The line is drawn at
-    the preview's Rare: a run that decided on its own counts (為る ignored: one word fewer) would pick
-    a rarer band, while the dashboard shows Rare. Known words come from the store's known
-    cache on both sides (いる is read as 居る there, never by the dictForm approximation)."""
-    from app.main import MasterDashboardApp
-    root = samples_env
-    uf = root / "User Files" / "ja"
-    (uf / "IgnoreList.txt").write_text("# 無視する単語\nする\n", encoding="utf-8")
-    (uf / "KnownWord.json").write_text(json.dumps({"words": [
-        {"dictForm": "いる", "knownStatus": "KNOWN"}, {"dictForm": "言う", "knownStatus": "KNOWN"}]},
-        ensure_ascii=False), encoding="utf-8")
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM)
-    _run_samples(root)                                   # seeds the store and its known cache
-
-    sel = {"bands_ppm": SMALL_LIBRARY_BANDS_PPM, "min_count": 2}
-    dashboard = MasterDashboardApp.__new__(MasterDashboardApp)       # no window: the worker's own read
-    previews = dashboard._compute_band_previews("ja", sel, "asis")
-    line = previews["rare"]["word_count"]
-    shown = word_selection.auto_band(previews, line)
-    assert shown == "rare", {b: p["word_count"] for b, p in previews.items()}
-
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM,
-                   auto=True, auto_max_words=line)
-    lib = _run_samples(root)
-    assert lib["min_count"] == pytest.approx(_floor(shown, lib)), "Generate must use the band the dashboard shows"
-
-
 def test_a_word_ignored_in_the_known_words_file_leaves_the_list_and_the_rarity_preview_alike(samples_env):
     """The user, 2026-09-29: KnownWord.json's IGNORED entries (Migaku's status — a word dismissed there) are
     ignored words. Generate leaves one off the list, and the Rarity slider — the dashboard's preview, and so
@@ -678,35 +617,6 @@ def test_the_remembered_band_is_kept_by_the_second_threshold(samples_env, capsys
     assert ls.read_auto_band("ja", data_dir) == "rare"
 
 
-def test_a_band_change_is_remembered_and_stamped_so_the_next_check_reuses_it(samples_env):
-    # Why: the remembered band is a part of the run signature (it picks the list). A run that changes the band must
-    # stamp, and write its plan with, the parts the NEXT check reads — else every band change would cost a second
-    # Generate, and the re-plan would refuse the plan ("generate-first: auto_band"). Haya's E1.3 check.
-    import gzip
-    from app.main import journey_is_current
-    root = samples_env
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM)
-    _run_samples(root)
-    counts, _freqs = _band_counts()
-    line = counts["uncommon"]
-    ls, data_dir, user_files = _with_library_store(root)
-    assert ls.read_auto_band("ja", data_dir) is None
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM, auto=True, auto_max_words=line)
-    _run_samples(root)                                          # nothing remembered → picks Uncommon → remembers it
-    assert ls.read_auto_band("ja", data_dir) == "uncommon"
-    argv = ["analyzer.py", "--language", "ja"]
-    schedule, _versions = analyzer.read_library_schedule("ja")       # the files as the journey check reads them
-    found = analyzer.resolve_found_files("ja", verbose=False, schedule=schedule)
-    parts = analyzer.run_signature_parts("ja", found, analyzer.parse_analysis_args(argv[1:]))
-    assert parts["auto_band"] == "uncommon"
-    stamp = analyzer.read_run_stamp(str(root / "results"))
-    assert stamp == analyzer.signature_digest(parts, chunked=False), "the stamp is the next check's signature"
-    with gzip.open(root / "results" / analyzer.PLAN_FILE, "rt", encoding="utf-8") as f:
-        header = json.loads(f.readline())
-    assert header["order_free_signature"] == analyzer.signature_digest(parts, order_free=True)
-    assert journey_is_current(argv, "ja") is True, "no second Generate"
-
-
 def test_with_automatic_off_the_signature_has_no_band_part(samples_env):
     # Why: the part exists only with Automatic on, so nobody else's signature moved (no forced re-run in 2.6 beyond
     # its own engine bump).
@@ -731,17 +641,3 @@ def test_turning_automatic_off_forgets_its_band(samples_env):
     _run_samples(root)                                          # Automatic off
     assert ls.read_auto_band("ja", data_dir) is None
 
-
-def test_automatic_with_no_library_store_still_stamps_a_run_the_next_check_reuses(samples_env):
-    # Why: with no store to remember in (JSON mode), the run uses today's single line, its signature part says
-    # nothing is remembered, and the stamp still matches the next check (no endless re-Generates).
-    from app.main import journey_is_current
-    root = samples_env
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM)
-    _run_samples(root)
-    counts, _freqs = _band_counts()
-    _use_selection(root, band="very_rare", bands_ppm=SMALL_LIBRARY_BANDS_PPM, auto=True,
-                   auto_max_words=counts["uncommon"])
-    lib = _run_samples(root)
-    assert lib["min_count"] == pytest.approx(_floor("uncommon", lib))
-    assert journey_is_current(["analyzer.py", "--language", "ja"], "ja") is True

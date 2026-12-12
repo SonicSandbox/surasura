@@ -9,17 +9,13 @@ What a wrong answer would cost, in order:
 A real command-line call writes the events file; the real dashboard (Tk, withdrawn) reads it.
 """
 import os
-import threading
 import time
-from unittest.mock import MagicMock, patch
 
-import pytest
 
 from app import settings_manager
 from app.cli import events as cli_events
 from tests import cli_helpers as h
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
-from tests.test_settings_signatures import start_dashboard  # noqa: F401  (fixture)
 
 
 def _fail_a_call():
@@ -128,16 +124,3 @@ def test_a_version_mismatch_and_a_language_not_set_up_are_shown_only_a_person_fi
     h.run_cli("nope")
     assert reader.newest_to_show() is None
 
-
-def test_the_settings_waiting_line_goes_once_the_write_lands():
-    from app.main import MasterDashboardApp
-    app = MagicMock()
-    app.SETTINGS_WAIT_LINE = MasterDashboardApp.SETTINGS_WAIT_LINE
-    app.status_var.get.return_value = MasterDashboardApp.SETTINGS_WAIT_LINE
-    MasterDashboardApp._on_settings_saved(app)
-    app.status_var.set.assert_called_with("Ready")
-    app._schedule_journey_state.assert_called_once()
-    app.status_var.reset_mock()
-    app.status_var.get.return_value = "Generating…"           # another line since: left alone
-    MasterDashboardApp._on_settings_saved(app)
-    app.status_var.set.assert_not_called()

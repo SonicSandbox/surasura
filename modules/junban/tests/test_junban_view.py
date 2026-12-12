@@ -554,19 +554,6 @@ def test_nothing_kept_ends_before_anki_is_asked_anything():
     assert put_back_view.outcome(planned)["end"][0] == put_back_view.NOTHING
 
 
-def test_first_touch_gui_names_the_same_helpers():
-    # A pure move: the Tk flow and Settings' 2.x door keep every name, the very same objects.
-    pytest.importorskip("tkinter")
-    from modules.junban import first_touch_gui
-    for name in ("BUTTON_TEXT", "BUTTON_TIP", "TITLE", "ONE_WAY", "ANKI_CLOSED", "NOTHING", "NOTHING_LEFT",
-                 "available", "confirm_text", "fields_question", "older_question", "closing_lines", "backfill_line",
-                 "_count", "_date", "_module"):
-        assert getattr(first_touch_gui, name) is getattr(put_back_view, name), name
-    from modules.junban import gui
-    assert isinstance(gui.window_job({}), spaced.Job) and gui.MARKER_GLYPHS == view.MARKER_GLYPHS
-    assert gui.DESELECTED_GLYPH == view.DESELECTED_GLYPH and gui.MAX_PREVIEW_ROWS == view.MAX_PREVIEW_ROWS
-
-
 def test_view_models_import_no_toolkit():
     import subprocess
     import sys
@@ -576,7 +563,6 @@ def test_view_models_import_no_toolkit():
                          env=dict(os.environ, PYTHONPATH=_ROOT))
     assert out.returncode == 0, out.stderr and out.stdout.strip().endswith("[]")
     assert out.stdout.strip().splitlines()[-1] == "[]"
-
 
 
 def test_a_thrown_away_preview_leaves_no_key_behind():

@@ -116,26 +116,6 @@ def test_an_empty_jiten_account_never_replaces_existing_known_words(tmp_path):
     assert known.read_bytes() == before
 
 
-# --- The API key never travels on a command line (it would land in logs/app_debug_log.txt) ----- #
-def test_the_import_window_passes_the_key_in_the_environment_not_the_command_line():
-    from app.jiten_db_importer_gui import JitenImporterGUI
-    from app.jiten_converter import API_KEY_ENV
-    with patch.object(JitenImporterGUI, "__init__", lambda self, root, language='ja': None):
-        gui = JitenImporterGUI(None)
-    gui.language = "ja"
-    gui.api_key_var = MagicMock()
-    gui.api_key_var.get.return_value = "jiten-secret-key-123"
-    gui.log = MagicMock()
-
-    process = MagicMock(stdout=[], returncode=0)
-    with patch("app.jiten_db_importer_gui.subprocess.Popen", return_value=process) as popen:
-        gui.fetch_and_import()
-
-    cmd, kwargs = popen.call_args[0][0], popen.call_args[1]
-    assert not any("jiten-secret-key-123" in str(part) for part in cmd), cmd
-    assert kwargs["env"][API_KEY_ENV] == "jiten-secret-key-123"
-
-
 def test_the_converter_reads_the_key_from_its_environment(monkeypatch):
     from app import jiten_converter
     monkeypatch.setenv(jiten_converter.API_KEY_ENV, "jiten-secret-key-123")

@@ -17,7 +17,6 @@ import sys
 import pytest
 
 from app import plan_rules, settings_manager, settings_placement
-from app.connect import settings_values
 from app.qt import settings_catalog as catalog
 from app.qt import settings_strings as S
 from app.services.settings import FrozenDict, FrozenList, freeze
@@ -880,62 +879,6 @@ def test_the_catalog_its_strings_and_the_credits_bring_in_no_qt_tk_or_pandas():
                           capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert proc.stdout.strip().splitlines()[-1] == "[]"
-
-
-def test_the_tk_panel_still_has_the_moved_values():
-    """The pure move: Connect's Tk panel reads the same functions from their Tk-free home."""
-    from app.connect import settings_panel
-    for name in ("cap_value", "cap_of", "folders_value", "sync_choices", "sync_label", "known_value", "WORDS", "SYNC",
-                 "KNOWN", "LANGUAGES"):
-        assert getattr(settings_panel, name) is getattr(settings_values, name), name
-
-
-# --- the credits -------------------------------------------------------------------------------------------------- #
-def _credits_before_the_move():
-    """DATA_CREDITS as app/main.py held it before W3.3 moved it (git: the newest main.py that defines it)."""
-    def defined(text):
-        for node in ast.parse(text).body:
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "DATA_CREDITS" for t in node.targets):
-                return ast.literal_eval(node.value)
-        return None
-
-    def show(rev):
-        proc = subprocess.run(["git", "show", f"{rev}:app/main.py"], cwd=ROOT, capture_output=True, timeout=60)
-        return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
-
-    try:
-        text = show("HEAD")
-        if text is not None and defined(text) is not None:
-            return defined(text)
-        proc = subprocess.run(["git", "log", "-1", "--format=%H", "-S", 'DATA_CREDITS = """', "--", "app/main.py"],
-                              cwd=ROOT, capture_output=True, text=True, timeout=60)
-        sha = proc.stdout.strip()
-        text = show(f"{sha}^") if sha else None
-        return defined(text) if text else None
-    except (OSError, subprocess.SubprocessError, SyntaxError, ValueError):
-        return None
-
-
-# Lines added to the credits since 2.4, each with the data it credits (a new shipped table must be credited).
-ADDED_SINCE_2_4 = (
-    "• KANJIDIC2 (EDRDG), with JMdict and CC-CEDICT — CC BY-SA 4.0: the journey's English meanings and each kanji's meanings and readings (app/gloss_ja_data.py, app/gloss_zh_data.py, app/kanji_data.py). Those tables are shared under the same licence.\n",
-)
-
-
-def test_the_credits_are_2_4s_text_byte_for_byte_and_the_tk_window_still_reads_them():
-    from app import credits, dictionary_data
-    import app.main as main_module
-    before = _credits_before_the_move()
-    if before is None:
-        pytest.skip("git history isn't readable here")
-    now = credits.DATA_CREDITS
-    for line in ADDED_SINCE_2_4:
-        assert line in now
-        now = now.replace(line, "", 1)
-    assert now == before
-    assert credits.data_credits() == credits.DATA_CREDITS.replace("{jmdict}", dictionary_data.JMDICT_CREATED or "unknown")
-    assert main_module.DATA_CREDITS is credits.DATA_CREDITS
-    assert main_module.data_credits is credits.data_credits
 
 
 def test_readmes_data_credits_are_all_named_in_the_app():

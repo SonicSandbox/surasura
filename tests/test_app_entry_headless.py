@@ -1,9 +1,9 @@
 """app_entry.py --headless (P0.3 02-contract §1, P1.1 row 1.1.5): a subcommand another program started never opens a
 window. A crash is logged and exits 1 with no Critical Error box; an unknown or missing command exits 2 and never opens
-the dashboard; the log is in the local data folder, not the folder the program was started from.
+the window; the log is in the local data folder, not the folder the program was started from.
 
-Each case runs app_entry.run() in a fresh process with tkinter and the dashboard blocked at import, so a regression
-records the attempt instead of opening a real dialog that would hang the run.
+Each case runs app_entry.run() in a fresh process with tkinter blocked at import and the error box recorded, so a
+regression records the attempt instead of opening a real dialog that would hang the run.
 """
 import json
 import os
@@ -16,14 +16,14 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _run_entry(root, argv, analyzer_main="raise"):
     """app_entry.run() (the program as it starts: the dispatch, its end logged) with `argv`. Returns (exit code, the GUI
-    imports it attempted, the argv the analyzer saw)."""
+    imports it attempted and each error box it asked for — "error box" —, the argv the analyzer saw)."""
     script = textwrap.dedent(f"""
         import json, sys
 
         class Block:
             attempted = []
             def find_spec(self, name, path=None, target=None):
-                if name.split(".")[0] in ("tkinter", "_tkinter") or name == "app.main":
+                if name.split(".")[0] in ("tkinter", "_tkinter"):
                     self.attempted.append(name)
                     raise ImportError("blocked by the test: " + name)
                 return None
@@ -32,6 +32,7 @@ def _run_entry(root, argv, analyzer_main="raise"):
 
         import app_entry
         from app import analyzer
+        app_entry._error_box = lambda title, text: block.attempted.append("error box")    # never a real one
         seen = []
         def fake_main():
             seen.append(list(sys.argv[1:]))
@@ -68,9 +69,10 @@ def test_a_forced_analyzer_exception_headless_exits_1_with_no_tk(tmp_path):
 
 
 def test_without_headless_the_crash_still_reaches_for_its_dialog(tmp_path):
-    # The window's own behaviour is unchanged (and this is the check's witness: the blocker sees the attempt).
+    # The window's own behaviour is unchanged (and this is the check's witness: the recorder sees the box), and the box
+    # is Windows' own, never Tk's (lean 1)
     code, attempted, _seen = _run_entry(tmp_path, ["analyzer"])
-    assert code == 1 and "tkinter" in attempted
+    assert code == 1 and attempted == ["error box"]
 
 
 def _run_entry_window_gone(root, argv, main="cancel"):
@@ -88,7 +90,7 @@ def _run_entry_window_gone(root, argv, main="cancel"):
         class Block:
             attempted = []
             def find_spec(self, name, path=None, target=None):
-                if name.split(".")[0] in ("tkinter", "_tkinter") or name == "app.main":
+                if name.split(".")[0] in ("tkinter", "_tkinter"):
                     self.attempted.append(name)
                     raise ImportError("blocked by the test: " + name)
                 return None
@@ -97,6 +99,7 @@ def _run_entry_window_gone(root, argv, main="cancel"):
 
         import app_entry
         from app import analyzer
+        app_entry._error_box = lambda title, text: block.attempted.append("error box")    # never a real one
         if {main!r} == "cancel":
             analyzer.main = analyzer._reporting_progress(lambda: analyzer._progress("Reading your files"))
         else:                                           # a child's plain line, no wrapper of its own
@@ -165,13 +168,13 @@ def test_headless_success_exits_cleanly(tmp_path):
     assert attempted == [] and seen == [["--lang", "ja"]]
 
 
-def test_an_unknown_command_headless_never_opens_the_dashboard(tmp_path):
+def test_an_unknown_command_headless_never_opens_the_window(tmp_path):
     code, attempted, _seen = _run_entry(tmp_path, ["nope", "--headless"])
     assert code == 2 and attempted == []
     assert "Unknown command: nope" in _app_log(tmp_path)
 
 
-def test_headless_alone_never_opens_the_dashboard(tmp_path):
+def test_headless_alone_never_opens_the_window(tmp_path):
     code, attempted, _seen = _run_entry(tmp_path, ["--headless"])
     assert code == 2 and attempted == []
 

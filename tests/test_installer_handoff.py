@@ -9,8 +9,6 @@ Releases are local folders read through the update check's override (non-release
 stub file whose launch is recorded, never run. The dialog is the real dashboard's, its buttons pressed."""
 import json
 import os
-import tkinter as tk
-from tkinter import ttk
 from unittest.mock import MagicMock
 
 import pytest
@@ -146,81 +144,3 @@ def test_a_source_checkout_never_hands_over(tmp_path, monkeypatch):
 
 # --- the dashboard -----------------------------------------------------------------------------------------------------
 
-@pytest.fixture
-def dash(monkeypatch):
-    from app.main import MasterDashboardApp
-    root = tk.Tk()
-    root.withdraw()
-    real_destroy = root.destroy
-    app = MasterDashboardApp(root)
-    app.destroyed = []
-    monkeypatch.setattr(root, "destroy", lambda: app.destroyed.append(1))
-    monkeypatch.setattr(updater, "_install_images", lambda: [])
-    yield app
-    if app._update_job is not None:
-        app._end_update(app._update_job)
-    with updater._DEFERRED_LOCK:
-        updater._DEFERRED.clear()
-    updater._HOLD.clear()
-    real_destroy()
-
-
-def _dialog_buttons(app):
-    for w in app.root.winfo_children():
-        if isinstance(w, tk.Toplevel) and w.title() == "Update Available":
-            out = []
-            def walk(x):
-                for c in x.winfo_children():
-                    if isinstance(c, ttk.Button):
-                        out.append(c)
-                    walk(c)
-            walk(w)
-            return {b.cget("text"): b for b in out}
-    return {}
-
-
-def _pump(app, until, timeout=10.0):
-    import time
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        app.root.update()
-        if until():
-            return True
-        time.sleep(0.02)
-    return until()
-
-
-@pytest.mark.parametrize("shape", ["app", "full", "unknown type", "installer below 3.0"])
-def test_the_dashboard_never_starts_the_installer_for_a_2x_release(shape, dash, frozen, tmp_path, monkeypatch):
-    called = []
-    monkeypatch.setattr(updater, "prepare_installer", lambda *a, **k: called.append(a))
-    monkeypatch.setattr(updater, "prepare_update", lambda *a, **k: {"target_version": "x", "targets": []})
-    monkeypatch.setattr(updater, "arm_and_launch", lambda staged: None)
-    import app.main as main
-    monkeypatch.setattr(main.webbrowser, "open", lambda url: None)
-    info = _info_from(_release(tmp_path / "rel", TWO_X_SHAPES[shape]), monkeypatch)
-    dash._update_info = info
-    dash._update_class = updater.effective_class(classify_update(CURRENT, info), info, can_apply=True)
-    dash.open_update_dialog()
-    buttons = _dialog_buttons(dash)
-    if shape == "app":
-        assert dash._update_class == "APP"                    # the in-place path really is the one pressed
-    (buttons.get("Update now") or buttons["Download"]).invoke()
-    _pump(dash, lambda: False, timeout=0.3)
-    assert called == []
-
-
-def test_the_dashboard_hands_over_to_a_3_0_installer_after_the_wait(dash, frozen, launches, tmp_path, monkeypatch):
-    info = _info_from(_release(tmp_path / "rel", _installer_manifest()), monkeypatch)
-    dash._update_info = info
-    dash._update_class = updater.effective_class(classify_update(CURRENT, info), info, can_apply=True)
-    assert dash._update_class == "INSTALLER"
-    notes = []
-    monkeypatch.setattr(dash, "_write_install_note", lambda: notes.append(1))
-    dash.open_update_dialog()
-    _dialog_buttons(dash)["Update now"].invoke()
-    assert _pump(dash, lambda: launches)
-    [(args, kw)] = launches
-    assert args[1:] == ["/SILENT"] and os.path.basename(args[0]) == "Surasura-Setup-3.0.0.exe"
-    assert notes == [1]                                        # the note refreshed before the hand-off (K100)
-    assert dash.destroyed == [1]

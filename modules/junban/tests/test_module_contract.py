@@ -10,9 +10,6 @@ this package must stay cheap; and `open_junban` is a button callback, so it must
 messagebox rather than up into the dashboard's event loop.
 """
 import os
-import sys
-import types
-from unittest import mock
 
 import modules.junban as junban
 
@@ -166,8 +163,8 @@ def test_every_setting_is_either_honoured_or_declared_inert():
             if name.endswith(".py") and name != "__init__.py":
                 with open(os.path.join(root, name), encoding="utf-8") as handle:
                     body.append(handle.read())
-    with open(os.path.join(_ROOT, "app", "main.py"), encoding="utf-8") as handle:
-        body.append(handle.read())
+    with open(os.path.join(_ROOT, "app", "qt", "settings_catalog.py"), encoding="utf-8") as handle:
+        body.append(handle.read())          # Settings' rows own `enable_junban` (the 2.x dashboard did: lean 1)
     blob = "\n".join(body)
 
     inert = {key for key in junban.SETTINGS_DEFAULTS if key not in blob}
@@ -198,62 +195,3 @@ def test_launch_entry_point_is_callable():
     """The core dashboard calls this; it must exist and be callable."""
     assert callable(junban.open_junban)
 
-
-def test_open_junban_never_raises_past_a_messagebox():
-    """A button callback that raises lands as an unhandled traceback in the dashboard's event loop.
-    Right now the panel itself does not exist (`gui.py` arrives with WP-H), which is exactly the kind
-    of missing piece this has to absorb and report rather than propagate."""
-    junban.open_junban(object())        # modals are neutered by conftest's autouse `_no_real_modals`
-
-
-def test_open_junban_survives_a_panel_that_blows_up():
-    """The generic failure path: anything the panel throws on construction (a dead AnkiConnect, a
-    missing results CSV, a theme error) becomes a messagebox, never an exception past this function."""
-    fake = types.ModuleType("modules.junban.gui")
-    fake.JunbanGui = mock.Mock(side_effect=RuntimeError("panel exploded"))
-    with mock.patch.dict(sys.modules, {"modules.junban.gui": fake}):
-        junban.open_junban(object())    # must not raise
-
-
-def test_open_junban_caches_the_window_and_focuses_it_the_second_time():
-    """Pressing the button twice must focus the open panel, not build a second one over it — two
-    panels over one collection is two independent snapshots and two views of the same queue."""
-    fake = types.ModuleType("modules.junban.gui")
-    window = mock.Mock()
-    window.winfo_exists.return_value = True
-    fake.JunbanGui = mock.Mock(return_value=window)
-    host = types.SimpleNamespace(root="a-tk-root")
-
-    with mock.patch.dict(sys.modules, {"modules.junban.gui": fake}):
-        junban.open_junban(host)
-        assert host.junban_window is window
-        fake.JunbanGui.assert_called_once_with("a-tk-root", app=host)
-
-        junban.open_junban(host)
-        fake.JunbanGui.assert_called_once()     # still once — not rebuilt
-        window.lift.assert_called_once()
-
-
-def test_importing_the_package_is_cheap():
-    """`settings_manager` imports this package on every settings load just to read
-    SETTINGS_DEFAULTS — feature on or off, module bundled or not. If a heavy import escaped to
-    module scope, every launch would pay for it. `urllib.request` is on the watch list because this
-    module's transport is built on it: it is cheap-ish, but it must still be imported inside the
-    functions that talk to AnkiConnect, not at package scope.
-
-    Run in a CLEAN subprocess, mirroring `tests/test_lazy_imports.py`: checking `sys.modules` in this
-    process would prove nothing, because pytest and its plugins have already imported half of these
-    for their own reasons.
-    """
-    import subprocess
-
-    watch = ("tkinter", "pandas", "fugashi", "jieba", "urllib.request", "sqlite3",
-             "modules.junban.gui", "modules.junban.ankiconnect")
-    code = ("import modules.junban; import sys; "
-            "print(','.join(m for m in %r if m in sys.modules))" % (watch,))
-    env = {**os.environ, "PYTHONPATH": _ROOT, "PYTHONIOENCODING": "utf-8"}
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
-
-    assert result.returncode == 0, f"importing modules.junban failed:\n{result.stderr}"
-    loaded = [m for m in result.stdout.strip().split(",") if m]
-    assert loaded == [], f"`import modules.junban` eagerly loaded: {loaded}"

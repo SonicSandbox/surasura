@@ -2,7 +2,7 @@
 
 A pure move: Export Freq List, Export Reading Words and Generate Sentence List write what 2.4 wrote. Checked three ways
 on a real Generate of a small Japanese library from `tests/Test Resources/ja`: the Tk-free function against 2.4's own
-`FrequencyExporter` calls, and against the Tk button path (export_wrapper) now routed through it. Then what a Qt row
+`FrequencyExporter` calls (the Tk button path that was routed through it is retired: lean 1). Then what a Qt row
 meets: nothing to export yet (2.4's words), a destination that can't be written, a cancel before anything is written.
 """
 import csv
@@ -10,7 +10,7 @@ import json
 import os
 import shutil
 import zipfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -78,18 +78,6 @@ def _same_file(a, b, fmt):
                 and all(za.read(n) == zb.read(n) for n in za.namelist()))
 
 
-def _tk_export(fmt, csv_path, dest, initial_name, language="ja"):
-    """The Tk button path as a click runs it: export_wrapper with the Save-as answered. Returns (showinfo, showerror,
-    the Save-as call)."""
-    from app.main import MasterDashboardApp
-    app_mock = MagicMock()
-    app_mock.var_language.get.return_value = language
-    with patch("tkinter.filedialog.asksaveasfilename", return_value=str(dest)) as save_as, \
-         patch("tkinter.messagebox.showinfo") as info, patch("tkinter.messagebox.showerror") as error:
-        MasterDashboardApp.export_wrapper(app_mock, MagicMock(), fmt, str(csv_path), initial_name)
-    return info, error, save_as
-
-
 # 2.4's export_wrapper, its calls as they were: what each format wrote.
 _2_4 = {
     "migaku": lambda src, dest: FrequencyExporter.export_migaku(src, dest),
@@ -100,8 +88,8 @@ _2_4 = {
 
 
 def test_each_export_writes_what_2_4_wrote_through_both_paths(generated, tmp_path):
-    """Seven exports (two lists × three formats, and the sentence list): the Tk-free function, 2.4's own exporter call
-    and the Tk button path write the same file, with 2.4's Save-as and its success box; the count is the entries."""
+    """Seven exports (two lists × three formats, and the sentence list): the Tk-free function and 2.4's own exporter
+    call write the same file, with 2.4's success words; the count is the entries."""
     out = tmp_path / "out"
     out.mkdir()
     priority = generated / "priority_learning_list.csv"
@@ -114,24 +102,16 @@ def test_each_export_writes_what_2_4_wrote_through_both_paths(generated, tmp_pat
         + [("sentence_list", "anki", priority)]
     for export, fmt, src in cases:
         ext = exports.save_as(fmt)[0]
-        core, old, tk = (out / f"{export}-{fmt}-{who}{ext}" for who in ("core", "2.4", "tk"))
+        core, old = (out / f"{export}-{fmt}-{who}{ext}" for who in ("core", "2.4"))
         if export == "sentence_list":
             outcome = exports.sentence_list("ja", str(core))
         else:
             outcome = getattr(exports, export)("ja", fmt, str(core))
         _2_4[fmt](str(src), str(old))
-        info, error, save_as = _tk_export(fmt, src, tk, exports.INITIAL_NAMES[export])
 
         assert outcome.kind == "done" and outcome.path == str(core), (export, fmt, outcome)
         assert outcome.message == f"List generated successfully!\n\nSaved to: {core}"
         assert _same_file(core, old, fmt), f"{export} as {fmt} differs from 2.4's exporter"
-        assert _same_file(core, tk, fmt), f"{export} as {fmt} differs from the Tk button's file"
-        info.assert_called_once_with("Success", f"List generated successfully!\n\nSaved to: {tk}")
-        error.assert_not_called()
-        # 2.4's Save-as, word for word: the sentence list always suggests its own name.
-        expected_name = ("Anki_Sentence_List" if fmt == "anki" else exports.INITIAL_NAMES[export]) + ext
-        assert save_as.call_args.kwargs["initialfile"] == expected_name
-        assert save_as.call_args.kwargs["title"] == f"Save {fmt.capitalize()} List"
 
         with open(src, encoding="utf-8-sig", newline="") as f:
             rows = sum(1 for _ in csv.DictReader(f))
@@ -170,18 +150,12 @@ def test_nothing_to_export_yet_says_generate_first_in_2_4s_words(tmp_path):
 
 
 def test_a_destination_that_cannot_be_written_fails_with_2_4s_message(generated, tmp_path):
-    """A folder that isn't there: "failed", "Failed to export:" and the reason, no path; the Tk path shows the same
-    words in its error box."""
+    """A folder that isn't there: "failed", "Failed to export:" and the reason, no path."""
     dest = tmp_path / "no such folder" / "list.txt"
     outcome = exports.frequency_list("ja", "txt", str(dest))
     assert outcome.kind == "failed" and outcome.path is None
     assert outcome.message.startswith("Failed to export:\n")
     assert not dest.exists()
-
-    info, error, _save_as = _tk_export("txt", generated / "priority_learning_list.csv", dest,
-                                       exports.INITIAL_NAMES["frequency_list"])
-    info.assert_not_called()
-    error.assert_called_once_with("Error", outcome.message)
 
 
 def test_cancel_before_writing_writes_nothing_and_progress_reports_the_one_step(generated, tmp_path):

@@ -13,7 +13,6 @@ answers "no-plan". The client (`app/services/arrivals.py`) starts it on first us
 reader thread, starts it again after an idle end, sends a request the ending worker never answered once more, and
 answers what a crashed worker held with an error.
 """
-import csv
 import hashlib
 import json
 import os
@@ -967,24 +966,6 @@ def test_a_worker_whose_answers_nobody_reads_ends_with_code_zero(library):
             p.stdin.close()
         except OSError:
             pass
-
-
-def test_a_worker_that_cannot_run_its_loop_exits_non_zero(tmp_path):
-    """A worker that can't run its loop (here an unknown --language) exits non-zero, so the client takes it for a
-    crash and never sends its request again — an exit 0 would read as a worker that finished its work."""
-    cmd = [sys.executable, "-c", "import sys; from app import arrivals_worker as w; w.main(sys.argv[1:])",
-           "--language", "xx"]
-    p = subprocess.Popen(cmd, cwd=cases.REPO, env=cases.child_env(str(tmp_path)), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        out, err = p.communicate(timeout=60)
-    finally:
-        if p.poll() is None:
-            p.kill()
-            p.wait()
-    # the failure must come from the loop refusing the language (argparse's "invalid choice"), not from some other crash
-    assert p.returncode != 0, err.decode("utf-8", "replace")[-2000:]
-    assert b"invalid choice" in err, err.decode("utf-8", "replace")[-2000:]
 
 
 _ODD_LINES = r"""

@@ -10,15 +10,12 @@ What this file holds:
   * a source guard: nothing reads either key but `address()` and the named exceptions;
   * the dashboard's full save writes a hand-edited `junban_url` as `anki_connect_url`.
 """
-import json
 import os
 import re
-from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app import anki_connect, settings_manager
-from tests.test_anki_sync_wiring import _DashboardHarness
+from app import anki_connect
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT = anki_connect.DEFAULT_URL
@@ -53,70 +50,6 @@ def test_two_different_custom_addresses_are_named_in_the_log_once(capsys):
     assert len(lines) == 1 and CUSTOM in lines[0] and OTHER in lines[0]
 
 
-# --- every caller reaches the address ---------------------------------------------------------------- #
-class _Anki:
-    """A patched `urlopen` that answers like a healthy AnkiConnect and records where it was asked."""
-
-    def __init__(self):
-        self.urls = []
-
-    def __call__(self, request, timeout=None):
-        self.urls.append(request.full_url)
-        action = json.loads(request.data.decode("utf-8"))["action"]
-        result = {"requestPermission": {"permission": "granted", "version": 6}, "version": 6}.get(action, [])
-        response = MagicMock()
-        response.__enter__.return_value.read.return_value = json.dumps({"result": result, "error": None}).encode()
-        return response
-
-
-@pytest.fixture(params=["anki_connect_url", "junban_url"])
-def custom_key(request):
-    """Each caller twice: the port set only through the one key, then only through 2.x's Junban key."""
-    return request.param
-
-
-def test_the_anki_window_reads_the_address(custom_key):
-    from app.anki_sync_gui import AnkiSyncGui
-    window = MagicMock()
-    window._saved_settings.return_value = {custom_key: CUSTOM}
-    url = AnkiSyncGui._url(window)
-    fake = _Anki()
-    with patch("urllib.request.urlopen", fake):
-        assert anki_connect.probe(url)["ok"]
-    assert url == CUSTOM and fake.urls == [CUSTOM]
-
-
-class TestTheDashboardsReads(_DashboardHarness):
-    """The automatic sync and Generate's backlog read, run to the end on the captured thread."""
-
-    def _run(self, method, settings):
-        from app import anki_sync
-        self.app.var_anki_backlog_on_generate = MagicMock()
-        self.app.var_anki_backlog_on_generate.get.return_value = True
-        with patch.object(self.main.settings_manager, "load_settings", return_value=settings), \
-                patch.object(anki_sync, "load_state", return_value={"last_sync": "2026-09-18T12:00:00"}), \
-                patch.object(self.main.threading, "Thread") as thread:
-            getattr(self.MasterDashboardApp, method)(self.app, force=True) if method == "_maybe_anki_sync" \
-                else getattr(self.MasterDashboardApp, method)(self.app)
-        fake = _Anki()
-        with patch("urllib.request.urlopen", fake), \
-                patch.object(anki_sync, "sync", return_value=None) as sync, \
-                patch.object(anki_sync, "sync_backlog", return_value=(0, None)) as backlog:
-            thread.call_args.kwargs["target"]()
-        return fake, sync, backlog
-
-    def test_both_reads_reach_the_address_set_through_either_key(self):
-        for key in ("anki_connect_url", "junban_url"):
-            settings = dict(self._settings(), **{key: CUSTOM})
-            fake, sync, backlog = self._run("_maybe_anki_sync", settings)
-            self.assertEqual(set(fake.urls), {CUSTOM}, key)
-            self.assertEqual(sync.call_args.args[1], CUSTOM)
-            self.assertEqual(backlog.call_args.args[1], CUSTOM)
-            fake, _sync, backlog = self._run("_maybe_backlog_sync", settings)
-            self.assertEqual(set(fake.urls), {CUSTOM}, key)
-            self.assertEqual(backlog.call_args.args[1], CUSTOM)
-
-
 # --- the source guard -------------------------------------------------------------------------------- #
 # Where the two keys may be named in code: `address()` itself, the core default, the run signature's
 # non-analysis list, where each setting belongs (`PLACED`, W1.3) and the dashboard's save (which writes `address()`'s
@@ -126,7 +59,6 @@ _ALLOWED = {
     os.path.join("app", "settings_manager.py"): 1,
     os.path.join("app", "analyzer.py"): 1,
     os.path.join("app", "settings_placement.py"): 1,
-    os.path.join("app", "main.py"): 2,
     os.path.join("app", "import_2x.py"): 5,     # 3.0's import converts a 2.x file: `address()`'s answer, one key
     # 3.0's Settings page names the key, never reads the address: the row and its words, and the write that makes
     # *New cards a day* read Anki again (through `address()`)
@@ -156,18 +88,3 @@ def test_no_code_reads_either_address_key_but_the_one_function():
             found[os.path.relpath(path, _ROOT)] = count
     assert found == _ALLOWED
 
-
-def test_the_dashboards_save_writes_a_hand_edited_junban_url_as_the_one_key():
-    from app.main import MasterDashboardApp
-    with open(os.path.join(os.environ["SURASURA_TEST_ROOT"], "settings.json"), "w", encoding="utf-8") as f:
-        json.dump({"target_language": "ja", "junban_url": CUSTOM}, f)
-    loaded = settings_manager.load_settings()
-    app = MagicMock()
-    app._current_settings = loaded
-    app.logic_settings = loaded["logic"]
-    app._iv = lambda var, fallback: fallback
-    saved = {}
-    with patch.object(settings_manager, "save_settings", side_effect=lambda s, **k: saved.update(s)):
-        MasterDashboardApp.save_settings(app, skip_ui=True)
-    assert saved["anki_connect_url"] == CUSTOM
-    assert "junban_url" not in saved, "the file then holds one address"

@@ -543,36 +543,3 @@ def test_a_failing_entry_write_never_changes_the_verbs_answer(tmp_path, monkeypa
     with open(os.path.join(str(r), "local", "logs", "cli.log"), encoding="utf-8") as f:
         assert "surasura.json (the shared tools file) wasn't refreshed" in f.read()
 
-
-def test_the_dashboard_start_writes_the_entry_off_its_thread(tools, monkeypatch, tmp_path):
-    """The window's start (conftest's test root, with its templates and samples): one refresh, on a worker thread."""
-    import tkinter as tk
-    from app.main import MasterDashboardApp
-    monkeypatch.setenv("SURASURA_TOOLS_CLI", str(tmp_path / "surasura-cli.cmd"))
-    window = threading.get_ident()
-    threads = []
-    real = tools_entry.refresh
-    def spy(settings=None):
-        threads.append(threading.get_ident())
-        return real(settings)
-    monkeypatch.setattr(tools_entry, "refresh", spy)
-    tk_root = tk.Tk()
-    tk_root.withdraw()
-    try:
-        MasterDashboardApp(tk_root)
-        for _ in range(250):
-            if _file(tools).exists():
-                break
-            time.sleep(0.02)
-    finally:
-        tk_root.destroy()
-    assert _load(tools)["cli"] == str(tmp_path / "surasura-cli.cmd")
-    assert len(threads) == 1 and window not in threads
-
-
-def test_the_dashboard_start_survives_a_failing_entry_write(monkeypatch):
-    from app.main import MasterDashboardApp
-    def boom(settings=None):
-        raise OSError("read-only")
-    monkeypatch.setattr(tools_entry, "refresh", boom)
-    MasterDashboardApp._refresh_tools_entry()       # no exception

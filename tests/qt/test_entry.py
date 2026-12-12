@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def _run(tmp_path, argv, hide_qt=False, fake_window=True, beats=False):
-    """-> (exit code, what opened: ["window"] / ["dashboard"] — with `beats`, each heartbeat too, as "heartbeat" —, Qt
+    """-> (exit code, what opened: ["window"] / ["error box"] — with `beats`, each heartbeat too, as "heartbeat" —, Qt
     modules loaded, the log)."""
     script = textwrap.dedent(f"""
         import json, sys, types
@@ -32,9 +32,6 @@ def _run(tmp_path, argv, hide_qt=False, fake_window=True, beats=False):
                 return None
         sys.meta_path.insert(0, Block())
 
-        dash = types.ModuleType("app.main")
-        dash.main = lambda: opened.append("dashboard")
-        sys.modules["app.main"] = dash
         tele = types.ModuleType("app.telemetry")
         tele.init = lambda *a, **k: opened.append("heartbeat") if {beats!r} else None
         sys.modules["app.telemetry"] = tele
@@ -47,6 +44,7 @@ def _run(tmp_path, argv, hide_qt=False, fake_window=True, beats=False):
             app.qt.shell = win
 
         import app_entry
+        app_entry._error_box = lambda title, text: opened.append("error box")    # never a real one
         from app import analyzer
         analyzer.main = lambda: 0
         sys.argv = ["Surasura.exe"] + {argv!r}
@@ -88,18 +86,19 @@ def test_the_window_route_sends_the_heartbeat_once_before_the_window(tmp_path):
                     assert "telemetry.init" not in f.read(), name
 
 
-def test_without_pyqt6_the_dashboard_opens_and_the_log_says_why(tmp_path):
+def test_without_pyqt6_the_program_says_so_and_ends(tmp_path):
+    # Lean 1: no Tk fallback — the error box (Windows' own) says PyQt6 is missing, the log says why, exit 1
     code, opened, qt, log = _run(tmp_path, [], hide_qt=True)
-    assert opened == ["dashboard"] and qt == []
+    assert opened == ["error box"] and qt == [] and code == 1
     assert "needs PyQt6" in log
 
 
-def test_the_dashboard_verb_keeps_the_tk_dashboard_reachable(tmp_path):
-    code, opened, qt, _log = _run(tmp_path, ["dashboard"])
-    assert opened == ["dashboard"] and qt == []
+def test_the_retired_dashboard_verb_is_an_unknown_command_and_opens_the_window(tmp_path):
+    code, opened, _qt, log = _run(tmp_path, ["dashboard"])
+    assert opened == ["window"] and "Unknown command: dashboard" in log
 
 
-def test_an_unknown_command_still_opens_the_window_not_the_dashboard(tmp_path):
+def test_an_unknown_command_still_opens_the_window(tmp_path):
     code, opened, _qt, log = _run(tmp_path, ["nope"])
     assert opened == ["window"] and "Unknown command: nope" in log
 

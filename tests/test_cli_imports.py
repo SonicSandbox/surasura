@@ -15,7 +15,7 @@ import pytest
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FORBIDDEN = ("tkinter", "_tkinter", "tkinter.messagebox", "PyQt6", "pandas", "numpy", "requests",
-             "app.main", "app.telemetry", "app.static_html_generator", "app.content_importer_gui",
+             "app.telemetry", "app.static_html_generator", "app.content_importer_gui",
              "fugashi", "jieba")
 
 

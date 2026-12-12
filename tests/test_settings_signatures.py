@@ -20,12 +20,10 @@ Real Japanese and Chinese text from tests/Test Resources; every file in the per-
 import copy
 import json
 import os
-import queue
 import re
 import shutil
-import threading
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -34,9 +32,7 @@ from app import analyzer, settings_manager
 RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Test Resources")
 LIBRARY = {"ja": ("context_test.txt", "runaway_transcript.txt", "phrases_sample.srt"), "zh": ("chinese_text_1.txt",)}
 KNOWN = {"ja": "KnownWord.json", "zh": "KnownWords.json"}
-THEMES = ("Default (Dark)", "Dark Flow", "Midnight (Vibrant)", "Modern Light", "Zen Mode")
 LANGUAGES = ("ja", "zh")
-NAME_TABLES = ("names_recurring", "names_kanji", "names_work_terms")
 JAPANESE_ONLY = {"exclude_single": False, "logic.paren_readings": "any", "logic.names_katakana": False,
                  "logic.names_recurring": False, "logic.names_kanji": False, "logic.names_work_terms": False,
                  "logic.phrases_and_titles": False, "logic.pronoun_bases": False, "logic.phrase_rows": False}
@@ -93,42 +89,12 @@ def library():
     return _root()
 
 
-# --- what the dashboard's Generate computes ----------------------------------------------------------------------- #
-class _Var:
-    """A widget variable holding what the dashboard's load_settings sets."""
-
-    def __init__(self, value):
-        self.value = value
-
-    def get(self):
-        return self.value
-
-    def set(self, value):
-        self.value = value
-
-
 def _argv(lang, settings=None):
-    """The analyzer's argv as the dashboard's Generate builds it: the real MasterDashboardApp._analyzer_args over the
-    values the dashboard's load_settings sets from `settings` (default: settings.json as loaded). Checked against the
-    real dashboard's own in test_first_start_after_an_update_keeps_the_journey_current."""
-    from app.main import MasterDashboardApp
+    """The analyzer's argv as Generate builds it (`run_args.analyzer_args`, the window's and the command line's one
+    builder) over `settings` (default: settings.json as loaded)."""
+    from app import run_args
     s = settings_manager.load_settings() if settings is None else settings
-    context = s["logic"].get("context", {})
-    script = s.get("zh_script", "asis")
-    dashboard = SimpleNamespace(
-        var_exclude_single=_Var(s.get("exclude_single", True)), var_strategy=_Var(s.get("strategy", "freq")),
-        var_target_coverage=_Var(s.get("target_coverage", 90)), var_language=_Var(lang),
-        var_zh_script=_Var(script if script in MasterDashboardApp.ZH_SCRIPT_LABELS else "asis"),
-        var_ensure_audio=_Var(s.get("ensure_audio_example", False)),
-        var_only_i_plus_one=_Var(s.get("only_i_plus_one", False)),
-        var_context_min_chars=_Var(context.get("min_chars", 10)),
-        var_context_max_chars=_Var(context.get("preferred_max_chars", 50)),
-        var_max_contexts=_Var(context.get("max_contexts", 3)),
-        combo_theme=_Var(s.get("theme") if s.get("theme") in THEMES else "Dark Flow"),
-        var_open_app_mode=_Var(s.get("open_app_mode", False)), _current_settings=s)
-    dashboard._effective_zh_script = lambda language: MasterDashboardApp._effective_zh_script(dashboard, language)
-    dashboard._run_settings = lambda: MasterDashboardApp._run_settings(dashboard)
-    return MasterDashboardApp._analyzer_args(dashboard)
+    return run_args.analyzer_args(s, lang)
 
 
 def _signatures(lang="ja"):
@@ -142,40 +108,6 @@ def _run_sig(lang="ja"):
     signature = _signatures(lang)[0]
     assert signature, "the run signature could be computed"
     return signature
-
-
-def _render_sig(lang="ja"):
-    return _signatures(lang)[1]
-
-
-def _seed_generate(lang="ja"):
-    """What a finished Generate leaves for the settings as they are now: the store's last run signature, the results
-    stamp, the three outputs journey_is_current looks for and the run's plan file (the 3.0 line: every Generate
-    writes one, and the up-to-date check asks for it, E1.2-1)."""
-    from app import token_index
-    from tests.plan_file_cases import write_plan_header
-    signature = _run_sig(lang)
-    results = os.path.join(_root(), "results")
-    os.makedirs(results, exist_ok=True)
-    for name in ("priority_learning_list.csv", "progressive_learning_list.csv", "word_stats.json"):
-        with open(os.path.join(results, name), "w", encoding="utf-8") as f:
-            f.write("x")
-    write_plan_header(results, signature)
-    analyzer._set_run_stamp(results, signature)
-    if analyzer.plan_rules.SENTENCE_TABLE >= 2:  # release 2: a Generate also writes the journey's marker, drawn for
-        with patch("app.analyzer.RESULTS_DIR", results):     # its own run today (no marker: not today's, `drawn_for`)
-            analyzer._write_redraw_marker(signature, signature)
-    store = token_index.open_store(lang)
-    try:
-        store.set_meta("last_run_signature", signature)
-    finally:
-        store.close()
-
-
-def _journey_current(lang="ja"):
-    """The question the Generate button and the Junban window's Preview ask: is the list up to date?"""
-    from app.main import journey_is_current
-    return journey_is_current(_argv(lang), lang)
 
 
 def _pre_24_settings():
@@ -193,78 +125,10 @@ def _pre_24_settings():
     return settings
 
 
-@pytest.fixture
-def start_dashboard(monkeypatch):
-    """Starts the real dashboard as the suite builds it (Tk withdrawn, no update check, Speech's helper not started).
-    Starting it saves settings.json, as every start does."""
-    import tkinter as tk
-    import app.main as main_module
-    roots = []
-
-    def start():
-        try:
-            root = tk.Tk()
-        except tk.TclError:
-            pytest.skip("Tk is not available in this environment")
-        root.withdraw()
-        roots.append(root)
-        monkeypatch.setattr(tk, "_default_root", root)
-        with patch.object(main_module.MasterDashboardApp, "check_updates_thread"), \
-                patch.object(main_module.MasterDashboardApp, "apply_koe_state", lambda self: None):
-            return main_module.MasterDashboardApp(root)
-
-    yield start
-    for root in roots:
-        try:
-            root.destroy()
-        except tk.TclError:
-            pass
-
-
-# --- the windows' own saves, each handed the values already saved (a save that changes nothing) ------------------- #
-def _junban_panel_save(**changes):
-    from modules.junban.gui import JunbanGui
-    s = dict(settings_manager.load_settings(), **changes)
-    panel = SimpleNamespace(scope=_Var(s["junban_scope"]), deck=_Var(s["junban_deck"]),
-                            _order_value=lambda: s["junban_order"], _unlisted_value=lambda: s["junban_unlisted"],
-                            _phrases_value=lambda: s["junban_phrases"],
-                            _ready_first_value=lambda: s.get("junban_ready_first") is True,   # retired (Kyou-MO)
-                            _only_marker_values=lambda: tuple(s["junban_only_markers"]),
-                            _touchup_settings=lambda: {k: s[k] for k in JUNBAN_TOUCHUPS},
-                            _replan_values=lambda: {},      # E3.1's row: saved only once touched
-                            _own_values=lambda: {},         # P1.4-1's row: absent with the Connect preview off
-                            _write=MagicMock())
-    JunbanGui._save_scope(panel)
-    panel._write.assert_not_called()
-
-
-def _backfill_save(**changes):
-    from modules.junban.backfill_gui import BackfillGui
-    s = dict(settings_manager.load_settings(), **changes)
-    window = SimpleNamespace(_choices=lambda: {k: s[k] for k in BACKFILL_KEYS}, _write=MagicMock())
-    BackfillGui._save(window)
-    window._write.assert_not_called()
-
-
-def _onboarding_complete(language="ja"):
-    from app.onboarding_gui import OnboardingGuide
-    guide = SimpleNamespace(language_var=_Var(language), on_complete_callback=None, window=MagicMock())
-    with patch("app.telemetry.init"):
-        OnboardingGuide.complete(guide)
-
-
 def _youtube_ack(value):
     """The YouTube downloader opened from the Content Manager (no dashboard): the one-time risk acknowledgment."""
     from modules.youtube_downloader.gui import YoutubeDownloaderGui
     YoutubeDownloaderGui._ack_set(SimpleNamespace(app=None), value)
-
-
-JUNBAN_TOUCHUPS = ("junban_tag", "junban_tag_markers", "junban_write_frequency", "junban_frequency_field",
-                   "junban_write_freqsort", "junban_later_tag", "junban_later_flag", "junban_later_suspend")
-JUNBAN_KEYS = ("junban_scope", "junban_deck", "junban_order", "junban_unlisted", "junban_phrases",
-               "junban_ready_first", "junban_only_markers") + JUNBAN_TOUCHUPS
-BACKFILL_KEYS = ("junban_backfill_deck", "junban_backfill_cards", "junban_backfill_replace", "junban_backfill_fills",
-                 "junban_backfill_fields", "junban_backfill_note_languages")
 
 
 @pytest.fixture
@@ -355,75 +219,6 @@ def test_a_saved_value_always_wins_in_the_run_signature(library, path, saved, ag
     assert _run_sig("ja") == defaults, "out of the file again, the default is back — and so is its run"
 
 
-def test_first_start_after_an_update_keeps_the_journey_current(library, start_dashboard):
-    """The first start after an update saves settings.json once: the dashboard writes its own keys (the new switches at
-    their defaults) onto the file as it is (the settings service, W1.3), so the retired key stays as the file holds it
-    and the old Chinese sentence ends stay as written. None of it changes what a run reads, so a list that was up to
-    date before the start is up to date after it — no full Generate for the update's sake."""
-    _write(_pre_24_settings())
-    _seed_generate("ja")
-    assert _journey_current("ja") is True
-
-    app = start_dashboard()                      # its start saves settings.json from its widgets
-    rewritten = _read()
-    assert rewritten["logic"]["phrase_rows"] is True, "the start did save the dashboard's own keys"
-    assert rewritten["reinforce_segmentation"] is False, "a key the dashboard doesn't own stays as the file holds it"
-    assert app._analyzer_args() == _argv("ja"), "the dashboard's own argv is the one these tests rebuild"
-    assert _journey_current("ja") is True, "the update's first start is no new analysis"
-
-
-def test_the_dashboards_save_writes_only_its_own_keys_and_keeps_a_logic_key_written_meanwhile(library, start_dashboard):
-    """W1.3 (04 §4.2): the dashboard hands the settings service its own keys — its `logic` ones as dotted paths — so a
-    `logic` key another program writes after the dashboard loaded (a hand edit of the weights) survives its next save,
-    and so does a key this version doesn't know. The one key it may write beyond its own is the Anki address."""
-    app = start_dashboard()
-    on_disk = _read()
-    on_disk["logic"]["weights"] = {"high": 7, "low": 2, "goal": 1}
-    on_disk["logic"]["selection"]["bands_ppm"] = {"very_rare": 3}
-    on_disk["a_key_from_a_later_version"] = {"x": 1}
-    on_disk["logic"]["automation"] = False          # D29's switch (3.0): not the dashboard's, so never written back on
-    _write(on_disk)
-    app.var_words_per_day.set(7)
-    app.save_settings()
-    after = _read()
-    assert after["words_per_day"] == 7
-    assert after["logic"]["weights"] == {"high": 7, "low": 2, "goal": 1}
-    assert after["logic"]["selection"]["bands_ppm"] == {"very_rare": 3}
-    assert after["a_key_from_a_later_version"] == {"x": 1}
-    assert after["logic"]["automation"] is False
-    changed = {k for k in set(after) | set(on_disk) if after.get(k) != on_disk.get(k)}
-    assert changed <= {"words_per_day", "logic", "anki_connect_url"}, changed
-
-
-def test_junban_panel_save_keeps_the_journey_current(library, start_dashboard):
-    """The user's report, end to end. After a dashboard save and a Generate, a Junban panel save that changes nothing
-    must leave the list up to date — and so must the dashboard's next save. The panel used to put the retired key back
-    (Preview read "Generate & preview" and Generate ran in full), and the dashboard's next save dropped it again (another
-    full run)."""
-    pytest.importorskip("modules.junban.gui")
-    app = start_dashboard()
-    app.save_settings(skip_ui=True)
-    _seed_generate("ja")
-    assert _journey_current("ja") is True
-
-    _junban_panel_save()
-    assert _journey_current("ja") is True, "a Junban save that changes nothing leaves the list up to date"
-    app.save_settings(skip_ui=True)
-    assert _journey_current("ja") is True, "and so does the dashboard's next save"
-
-
-def test_backfill_saves_keep_the_journey_current(library, start_dashboard):
-    """The same for Anki Backfill's choices."""
-    pytest.importorskip("modules.junban.backfill_gui")
-    app = start_dashboard()
-    app.save_settings(skip_ui=True)
-    _seed_generate("ja")
-    _backfill_save()
-    assert _journey_current("ja") is True, "a Backfill save that changes nothing leaves the list up to date"
-    app.save_settings(skip_ui=True)
-    assert _journey_current("ja") is True, "and so does the dashboard's next save"
-
-
 def test_a_file_with_its_defaults_written_out_generates_byte_identical_output(library):
     """Hashing the settings as the run reads them is right only if the run reads them that way: a settings.json without
     2.4's defaults and the same settings with every default written out must be the same analysis, byte for byte.
@@ -483,34 +278,6 @@ def test_the_retired_reinforce_setting_never_changes_the_run_signature(library):
         assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
 
 
-def _dashboard_saved():
-    """What the dashboard's save writes — MasterDashboardApp.save_settings itself, on a stand-in for its window — as a
-    dict whose KEYS are exactly the dashboard's (its widget values are stand-ins)."""
-    from app.main import MasterDashboardApp
-    loaded = settings_manager.load_settings()
-    app = MagicMock()
-    app._current_settings = loaded
-    app.logic_settings = loaded["logic"]
-    app._iv = lambda var, fallback: fallback
-    saved = {}
-    with patch.object(settings_manager, "save_settings", side_effect=lambda s, **k: saved.update(s)):
-        MasterDashboardApp.save_settings(app, skip_ui=True)
-    assert saved, "the dashboard's save ran"
-    return saved
-
-
-def test_W1_the_dashboards_save_keeps_the_hints_seen_and_never_writes_them_when_there_are_none():
-    """W-1: `hints_seen` (the window's one-time hints, each per library) isn't the dashboard's key. Its save writes only
-    its own keys onto the file as it is (`app/main.py` `save_settings`: `changes` from its widgets alone), so a hint
-    seen in the window survives it — never set back to unseen, which would show the first mark's toast again — and a
-    file without any gets none written."""
-    _write({"target_language": "ja"})
-    assert "hints_seen" not in _dashboard_saved()
-    seen = ["keep_watched:standin-0001", "keep_watched:a-fresh-library"]
-    _write({"target_language": "ja", "hints_seen": seen})
-    assert _dashboard_saved()["hints_seen"] == seen
-
-
 VALUE_DICTS = {"bands_ppm", "anki_sync_decks", "anki_sync_fields", "junban_word_fields", "junban_backfill_fields",
                "junban_backfill_note_languages", "placing_rules", "strategy_by_language",
                "target_coverage_by_language", "sentence_target_by_language", "coverage_moved"}
@@ -527,31 +294,6 @@ def _paths(settings, prefix=""):
         else:
             out.append(path)
     return out
-
-
-def test_the_dashboards_save_drops_nothing_from_the_file(library):
-    """The dashboard used to rebuild settings.json from its own widgets on every save, so a default it didn't write was
-    dropped from the file (e464ee5 stopped writing reinforce_segmentation while the defaults still held it, and every
-    window that saved the defaults put it back). Since W1.3 it hands the settings service only its own keys, written
-    onto the file as it is: every setting in the file — each default load_settings() returns, and a key this version
-    doesn't know — is still there after its save, and only the dashboard's own keys (its widgets' stand-in values here)
-    and the Anki address change."""
-    _write({"target_language": "ja"})
-    loaded = copy.deepcopy(settings_manager.load_settings())
-    loaded["a_key_from_a_later_version"] = {"x": 1}
-    _write(loaded)
-    saved = _dashboard_saved()
-
-    def value(settings, path):
-        try:
-            return _get(settings, path)
-        except (KeyError, TypeError):
-            return KeyError
-    dropped = [path for path in _paths(loaded) if value(saved, path) is KeyError]
-    assert not dropped, f"the dashboard's save dropped these from settings.json: {dropped}"
-    changed = [path for path in _paths(loaded) if value(saved, path) != value(loaded, path)
-               and not isinstance(value(saved, path), MagicMock) and path != "anki_connect_url"]
-    assert not changed, f"the dashboard's save changed keys it doesn't own: {changed}"
 
 
 # === 3. Settings no run reads ====================================================================================== #
@@ -741,70 +483,6 @@ def test_speech_and_its_port_move_no_signature(library, monkeypatch):
         assert _signatures("ja") == off
 
 
-# === 7. The Rarity slider and the library's name tables ============================================================ #
-def test_the_rarity_preview_follows_the_name_switches_without_a_restart():
-    """The Rarity slider counts with the library's name tables (a joined name counts once, its pieces no more), and the
-    store reads which tables apply from analyzer.LOGIC — which the dashboard's process loaded once, at its first
-    import. So a switch flipped in Settings kept counting the old way until a restart; and the slider's fingerprint
-    didn't hold the switches, so even a refresh kept the old numbers. Now the fingerprint holds them, and a refresh sets
-    them from the dashboard's settings before it counts."""
-    from app import token_index
-    from app.main import MasterDashboardApp
-
-    app = MasterDashboardApp.__new__(MasterDashboardApp)                   # no window: the slider's own reads
-    sel = {"band": "occasional"}
-    app._current_settings = {"logic": {}}
-    on = app._preview_signature("ja", sel)
-    assert on is not None
-    for key in NAME_TABLES:
-        app._current_settings = {"logic": {key: False}}
-        assert app._preview_signature("ja", sel) != on, f"{key} is in the slider's fingerprint"
-    app._current_settings = {"logic": {key: True for key in NAME_TABLES}}
-    assert app._preview_signature("ja", sel) == on, "written on, as the dashboard saves them, reads as left out"
-
-    # A refresh counts with the switches as Settings has them now — not as this process imported them.
-    analyzer.LOGIC.update({key: True for key in NAME_TABLES})
-    counted, done = [], threading.Event()
-
-    def compute(lang, selection, script):
-        counted.append(token_index._library_switches(lang))
-        done.set()
-
-    app.var_language, app.var_zh_script = _Var("ja"), _Var("asis")
-    app.var_band_coverage, app.gui_queue = MagicMock(), queue.Queue()
-    app._compute_band_previews = compute
-    app._current_settings = {"logic": {"names_recurring": True, "names_kanji": False, "names_work_terms": True,
-                                       "selection": sel}}
-    app._refresh_band_preview()
-    assert done.wait(10)
-    assert counted == [(True, False, True)], "the slider counts without the kanji names, as Settings now says"
-
-    # ...and the store's counts follow those switches: each combination of tables joins its own words.
-    store = token_index.open_store("ja")
-    try:
-        store.set_meta("names_adjust", json.dumps({
-            "111": {"counts": [["一護", "イチゴ", 3], ["一", "イチ", -3], ["護", "マモル", -3]], "total": -3},
-            "101": {"counts": [], "total": 0}}, ensure_ascii=False))
-        assert ("一護", "イチゴ") not in store.word_counts()[0], "kanji names off: no joined name"
-        analyzer.LOGIC["names_kanji"] = True
-        assert store.word_counts()[0][("一護", "イチゴ")] == 3, "kanji names on: the joined name counts"
-    finally:
-        store.close()
-
-
-def test_a_name_switch_refreshes_the_rarity_slider_at_once(start_dashboard):
-    """Settings → Language & Parsing: like Ignore names and phrase rows, the names switches refresh the slider when
-    flipped (its numbers follow at once; the list at the next Generate)."""
-    app = start_dashboard()
-    app.create_settings_window()
-    boxes = {str(box.cget("variable")): box for box in app.names_frame.winfo_children()}
-    with patch.object(app, "_refresh_band_preview") as refresh:
-        boxes[str(app.var_names_kanji)].invoke()
-    assert app.var_names_kanji.get() is False
-    assert _read()["logic"]["names_kanji"] is False, "saved"
-    refresh.assert_called()
-
-
 # === 8. Each window writes only its own keys ====================================================================== #
 def _dashboard_style_file():
     """settings.json as the dashboard writes it for someone who never turned Speech on: no koe_* key at all."""
@@ -815,23 +493,13 @@ def _dashboard_style_file():
     return settings
 
 
-@pytest.mark.parametrize("window", ["junban", "backfill", "onboarding", "youtube"])
+@pytest.mark.parametrize("window", ["youtube"])
 def test_module_windows_write_only_their_own_keys(library, speech_sandbox, window):
     """Each window that saves settings.json writes its own keys onto the file as it is — never the loaded settings,
-    which carry every default and every installed module's: those put back the retired key the dashboard drops (a full
-    Generate after every click), and wrote Speech's hidden keys for users who never turned Speech on. After each save,
-    every other key is exactly as it was."""
+    which carry every default and every installed module's: those put back a retired key (a full Generate after every
+    click), and wrote Speech's hidden keys for users who never turned Speech on. After each save, every other key is
+    exactly as it was. (The Tk windows that saved here, 順, Backfill and onboarding, are retired: lean 1.)"""
     saves = {
-        "junban": ("modules.junban.gui", lambda: _junban_panel_save(
-            junban_scope="all", junban_deck="日本語::Mining", junban_order="priority", junban_tag="surasura",
-            junban_only_markers=["star"]),
-            {"junban_scope": "all", "junban_deck": "日本語::Mining", "junban_order": "priority",
-             "junban_tag": "surasura", "junban_only_markers": ["star"]}, JUNBAN_KEYS),
-        "backfill": ("modules.junban.backfill_gui", lambda: _backfill_save(
-            junban_backfill_deck="日本語::Mining", junban_backfill_fills=["sentence"]),
-            {"junban_backfill_deck": "日本語::Mining", "junban_backfill_fills": ["sentence"]}, BACKFILL_KEYS),
-        "onboarding": ("app.onboarding_gui", lambda: _onboarding_complete("zh"), {"target_language": "zh"},
-                       ("target_language",)),
         "youtube": ("modules.youtube_downloader.gui", lambda: _youtube_ack(True), {"youtube_risk_acknowledged": True},
                     ("youtube_risk_acknowledged",)),
     }
@@ -925,14 +593,14 @@ def _flip(path, value):
 
 
 def test_every_setting_is_classified_for_the_signatures(library):
-    """Every setting — the core defaults (every level), each optional module's SETTINGS_DEFAULTS, and every key the
-    dashboard's save writes — is placed in PLACED, and does what its place says when flipped in settings.json: an
+    """Every setting — the core defaults (every level), each optional module's SETTINGS_DEFAULTS, and the 2.x
+    dashboard's one key past them — is placed in PLACED, and does what its place says when flipped in settings.json: an
     analysis setting moves the run signature (in the languages that read it), a report setting moves the render
     signature and never the run's, and any other moves neither. "_comment" notes are always neither."""
-    _write({"target_language": "ja", "enable_koe": False})          # Speech revealed: the dashboard writes its keys
+    _write({"target_language": "ja", "enable_koe": False})
     keys = set(_paths(settings_manager.DEFAULT_SETTINGS))
     keys |= set(_paths(settings_manager._optional_module_defaults()))
-    keys |= set(_paths(_dashboard_saved()))
+    keys |= {"logic.hide_audio_button"}         # the retired 2.x dashboard's key: an older settings.json still holds it
     unplaced = sorted(path for path in keys if path not in PLACED and not path.endswith("._comment"))
     assert not unplaced, f"place each new setting in PLACED (analysis / report / neither): {unplaced}"
     gone = sorted(path for path in PLACED if path not in keys and _installed(path))

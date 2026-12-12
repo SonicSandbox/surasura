@@ -131,18 +131,6 @@ def test_defaults_exist_and_are_on_and_unfiltered():
     assert DEFAULT_SETTINGS["word_search_category"] == "all"
 
 
-def test_dashboard_offers_every_category(web_html):
-    """The stored keys are sent to Nadeshiko verbatim as ?category=, so they are a contract."""
-    from app.main import MasterDashboardApp
-    assert list(MasterDashboardApp.WORD_SEARCH_LABELS) == ["all", "anime", "liveaction", "youtube"]
-
-
-def test_unknown_category_label_falls_back_to_all():
-    from app.main import MasterDashboardApp
-    assert MasterDashboardApp._word_search_key("Anime") == "anime"
-    assert MasterDashboardApp._word_search_key("Not a real option") == "all"
-
-
 def test_toggle_hides_the_button_entirely(web_html):
     """'If not, it wont show' — the markup is never built, which is also what makes the hotkey
     correctly inert without needing its own check."""
@@ -188,65 +176,6 @@ def test_category_is_validated_before_injection():
 
 
 # --- the dashboard round-trip ------------------------------------------------------------------ #
-
-def test_settings_round_trip_through_the_dashboard(tmp_path, monkeypatch):
-    """load -> vars -> save must preserve both keys. A typo in either name fails silently: the
-    control would work for the session and forget the choice on restart.
-
-    Builds the real settings window (as test_flag_ui.py does) so the widgets are constructed too.
-    """
-    import tkinter as tk
-    from app import settings_manager
-
-    # Never write the developer's settings.json — testing.md §5.1.
-    monkeypatch.setattr(settings_manager, "SETTINGS_FILE", str(tmp_path / "settings.json"),
-                        raising=False)
-    saved = {}
-    monkeypatch.setattr(settings_manager, "save_settings", lambda s, **k: saved.update(s))
-    monkeypatch.setattr(settings_manager, "load_settings",
-                        lambda: {**settings_manager.get_default_settings(),
-                                 "word_search_enabled": False,
-                                 "word_search_category": "liveaction"})
-
-    from app.main import MasterDashboardApp
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        app = MasterDashboardApp(root)
-        app.create_settings_window()
-
-        # load_settings() ran during construction — the stored values must have reached the vars.
-        assert app.var_word_search.get() is False
-        assert app.var_word_search_category.get() == "liveaction"
-
-        app.var_word_search.set(True)
-        app.var_word_search_category.set("anime")
-        app.save_settings()
-
-        assert saved.get("word_search_enabled") is True
-        assert saved.get("word_search_category") == "anime"
-    finally:
-        root.destroy()
-
-
-def test_unknown_stored_category_falls_back_rather_than_breaking(tmp_path, monkeypatch):
-    """A hand-edited or downgraded settings.json must not leave the combobox in a dead state."""
-    import tkinter as tk
-    from app import settings_manager
-
-    monkeypatch.setattr(settings_manager, "save_settings", lambda s, **k: None)
-    monkeypatch.setattr(settings_manager, "load_settings",
-                        lambda: {**settings_manager.get_default_settings(),
-                                 "word_search_category": "podcast"})
-
-    from app.main import MasterDashboardApp
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        app = MasterDashboardApp(root)
-        assert app.var_word_search_category.get() == "all"
-    finally:
-        root.destroy()
 
 
 # --- signature pairing (the part that silently breaks) ------------------------------------------ #

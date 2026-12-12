@@ -16,12 +16,10 @@ The module's own tests skip on a build without `modules/` (the public CI).
 """
 import json
 import os
-import threading
 from types import SimpleNamespace
 
 import pytest
 
-from app import locks
 from tests import cli_helpers as h
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
 
@@ -191,24 +189,6 @@ def test_a_review_started_while_it_planned_is_never_written_into(anki):
     assert code == 3 and line["code"] == "anki-busy", line
     assert len(seen) == 2 and anki.fake.note_writes == []
     assert not os.path.isdir(undo.runs_folder("ja")) or os.listdir(undo.runs_folder("ja")) == []
-
-
-def test_never_while_the_backfill_window_is_open(anki):
-    gui = pytest.importorskip("modules.junban.backfill_gui")
-    window = SimpleNamespace(_closing=False, _window_lock=None, _window_lock_guard=threading.Lock(),
-                             _window_lock_owner=object(), _stop=threading.Event(), _session=None, busy=False,
-                             destroy=lambda: None)
-    worker = threading.Thread(target=gui.BackfillGui._hold_window_lock, args=(window,))    # as the window does
-    worker.start()
-    worker.join(10)
-    assert locks.read_holder("backfill-window")["verb"] == "the Backfill window"
-    with anki.patched(anki.fake):
-        code, line = h.call("backfill", "--tag", TAG)
-    assert code == 3 and line["code"] == "busy" and anki.fake.requests == []
-    gui.BackfillGui._close(window)
-    with locks.take("backfill-window", "the test's look", wait=5.0):
-        pass
-    assert window._window_lock is None
 
 
 def test_with_the_preview_off_it_asks_anki_nothing(anki):

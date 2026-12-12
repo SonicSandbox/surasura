@@ -8,11 +8,9 @@ dispatch doesn't know).
 """
 import inspect
 import os
-import sys
 import textwrap
 import time
 
-import pytest
 
 from app.services import jobs as jobs_module
 from app.services import tools
@@ -67,15 +65,6 @@ def test_every_subcommand_in_the_map_is_one_the_frozen_build_dispatches():
     dispatch = inspect.getsource(app_entry.main)
     for script, word in tools.SCRIPT_MAP.items():
         assert f"command == '{word}'" in dispatch, (script, word)
-
-
-def test_the_tk_dashboard_reads_the_one_map():
-    """One map (Mado-TK): the Tk dashboard's `run_command_async` imports tools' instead of keeping its own copy, so the
-    two can never disagree on a frozen subcommand."""
-    from app.main import MasterDashboardApp
-    source = inspect.getsource(MasterDashboardApp.run_command_async)
-    assert "from app.services.tools import SCRIPT_MAP" in source
-    assert not [script for script in tools.SCRIPT_MAP if f"'{script}':" in source], "a second copy of the map"
 
 
 # --- running a child as a job ---------------------------------------------------------------------------------- #

@@ -15,7 +15,6 @@ Against the engine's FakeCollection (real Japanese words); never a live Anki.
 import http.server
 import json
 import os
-import queue
 import subprocess
 import sys
 import threading
@@ -27,8 +26,6 @@ import pytest
 
 from app import anki_connect
 from modules.junban import auto, backfill, reposition, undo
-from modules.junban.backfill_gui import BackfillGui
-from modules.junban.gui import JunbanGui
 from modules.junban.tests.test_backfill import LAPIS, BackfillCollection, _Session, _fake, _lapis
 from modules.junban.tests.test_backfill import _settings as _fill_settings
 from modules.junban.tests.test_reposition import (_JOURNEY, _LIBRARY, FakeCollection, _collection, _patched,
@@ -212,21 +209,6 @@ def test_the_automatic_step_stands_aside_while_another_writer_holds_anki(tmp_pat
     assert message.startswith("順 (automatic): ") and "Reordered" in message, message
 
 
-# --- the windows ------------------------------------------------------------------------------------- #
-def _junban_window():
-    panel = mock.MagicMock()
-    panel.q, panel._stop = queue.Queue(), threading.Event()
-    panel._waiting = lambda holder: JunbanGui._waiting(panel, holder)
-    return panel
-
-
-def _drained(q):
-    items = []
-    while not q.empty():
-        items.append(q.get_nowait())
-    return items
-
-
 def _run_while_held(work, close=None):
     """`work` on a worker thread while another writer holds the lock; after a moment the holder lets go —
     or, given `close`, the window closes instead."""
@@ -239,60 +221,6 @@ def _run_while_held(work, close=None):
     done.set()
     thread.join(5)
     assert not worker.is_alive()
-
-
-def test_the_junban_window_waits_says_who_for_then_reorders(tmp_path):
-    fake, panel = _backlog(tmp_path), _junban_window()
-    with _patched(fake):
-        _run_while_held(lambda: JunbanGui._reorder_worker(panel, _settings(junban_order="content")))
-    items = _drained(panel.q)
-    assert ("__MESSAGE__", "Waiting for Backfill to finish writing to Anki…", "warning") in items
-    report = [item[1] for item in items if item[0] == "__REPORT__"][0]
-    assert report["ok"] and not report.get("busy") and fake.writes
-
-
-def test_closing_the_junban_window_mid_wait_writes_nothing(tmp_path):
-    fake, panel = _backlog(tmp_path), _junban_window()
-    with _patched(fake):
-        _run_while_held(lambda: JunbanGui._reorder_worker(panel, _settings(junban_order="content")),
-                        close=panel._stop)
-    report = [item[1] for item in _drained(panel.q) if item[0] == "__REPORT__"][0]
-    assert report["busy"] is True and fake.writes == []
-
-
-def _backfill_window(fake):
-    panel = mock.MagicMock()
-    panel.q, panel._stop, panel.busy = queue.Queue(), threading.Event(), False
-    panel._waiting = lambda holder: BackfillGui._waiting(panel, holder)
-    settings = _fill_settings()
-    with _patched(fake):
-        panel._preview = backfill.preview(settings, _Session())
-    panel._preview_key = panel._key.return_value = "key"
-    panel._settings.return_value = settings
-    panel._session_for.return_value = _Session()
-    with mock.patch("modules.junban.gui.ask", lambda *a, **k: True):
-        BackfillGui.on_fill(panel)
-    return panel, panel._start.call_args.args[0]
-
-
-def test_the_backfill_window_waits_says_who_for_then_fills():
-    fake = _fake(_lapis(0, "探検", "たんけん"))
-    panel, work = _backfill_window(fake)
-    with _patched(fake):
-        _run_while_held(work)
-    items = _drained(panel.q)
-    assert ("__MESSAGE__", "Waiting for Backfill to finish writing to Anki…", "warning") in items
-    report = [item[1] for item in items if item[0] == "__REPORT__"][0]
-    assert report["ok"] and fake.note_writes
-
-
-def test_closing_the_backfill_window_mid_wait_writes_nothing():
-    fake = _fake(_lapis(0, "探検", "たんけん"))
-    panel, work = _backfill_window(fake)
-    with _patched(fake):
-        _run_while_held(work, close=panel._stop)
-    report = [item[1] for item in _drained(panel.q) if item[0] == "__REPORT__"][0]
-    assert report["busy"] is True and fake.note_writes == []
 
 
 # --- checked again after a wait ---------------------------------------------------------------------- #
@@ -350,62 +278,6 @@ def test_a_restore_that_did_not_wait_is_not_checked_again(tmp_path):
     with _patched(fake):
         reposition.run(settings)
         assert reposition.restore(settings, confirmed="2000-01-01T00:00:00")["ok"]
-
-
-# --- the windows' wiring (E1.4-adversary #3, #4) ------------------------------------------------------ #
-def test_closing_either_window_sets_the_event_its_writers_wait_on():
-    for window in (JunbanGui, BackfillGui):
-        panel = mock.MagicMock()
-        panel._stop, panel._session = threading.Event(), None
-        window._close(panel)
-        assert panel._stop.is_set(), window.__name__
-
-
-def _restored_with(start):
-    """Run the worker `on_restore` handed to `_start`; return the keyword arguments the restore got."""
-    seen = {}
-    record = lambda settings, **kwargs: seen.update(kwargs) or {"ok": True, "message": "", "problems": []}
-    with mock.patch.object(reposition, "restore", record), mock.patch.object(backfill, "restore", record):
-        start.call_args.args[0]()
-    return seen
-
-
-def test_the_junban_windows_restore_waits_cancels_and_carries_the_snapshot_it_asked_about(tmp_path):
-    fake = _backlog(tmp_path)
-    with _patched(fake):
-        reposition.run(_settings(junban_order="content"))
-    asked_about = undo.load("ja")["written_at"]
-    panel = mock.MagicMock()
-    panel.busy, panel._stop = False, threading.Event()
-    panel._lang_code.return_value = "ja"
-    with mock.patch("modules.junban.gui.ask", lambda *a, **k: True):
-        JunbanGui.on_restore(panel)
-    panel._restore_worker = lambda settings, confirmed=None: JunbanGui._restore_worker(panel, settings, confirmed)
-    seen = _restored_with(panel._start)
-    assert seen["wait"] is None and seen["cancel"] is panel._stop and seen["confirmed"] == asked_about
-
-
-def test_the_backfill_windows_restore_carries_the_snapshot_the_question_described():
-    fake = _fake(_lapis(0, "探検", "たんけん"))
-    with _patched(fake):
-        backfill.run(_fill_settings(), _Session())
-    asked_about = undo.load("ja", kind="backfill")["written_at"]
-    panel = mock.MagicMock()
-    panel.busy, panel._stop = False, threading.Event()
-    panel._lang_code.return_value = "ja"
-
-    def ask(*args, **kwargs):
-        # While the question is open, another Surasura's fill saves a newer snapshot.
-        path = undo.snapshot_path("ja", kind="backfill")
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(dict(data, written_at="2099-01-01T00:00:00"), handle)
-        return True
-    with mock.patch("modules.junban.gui.ask", ask):
-        BackfillGui.on_restore(panel)
-    seen = _restored_with(panel._start)
-    assert seen["wait"] is None and seen["cancel"] is panel._stop and seen["confirmed"] == asked_about
 
 
 def test_a_backfill_restore_asked_for_an_unfinished_fill_still_restores_after_a_wait_while_that_fill_is_unfinished():

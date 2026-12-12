@@ -177,38 +177,3 @@ def test_the_chip_reads_the_level_coverage_or_the_list_by_the_languages_choice()
     assert automation.choice(settings, "ja") == ("freq", None)          # a list chosen, no file: the level
     assert automation.choice({}, "ja") == ("freq", None)
 
-
-# --- the 2.x window (§ 3.7: a settings.json a 3.0 build wrote, opened by the window that has no *Word list* radio) -- #
-@pytest.mark.parametrize("strategy, level_shown", [("list", True), ("freq", True), ("coverage", False)])
-def test_the_2x_strategy_box_shows_the_level_for_a_list_it_has_no_radio_for(strategy, level_shown):
-    """`main.update_strategy_ui`: before WL-4 only "freq" showed the level, so a "list" in the box (a hand edit, or a
-    language's own value read in) showed neither the level nor the coverage target — an empty box."""
-    from unittest.mock import MagicMock
-
-    from app import main
-    window = MagicMock()
-    window.var_strategy.get.return_value = strategy
-    main.MasterDashboardApp.update_strategy_ui(window)
-    assert window.freq_frame.pack.called is level_shown
-    assert window.coverage_frame.pack.called is not level_shown
-    assert window._refresh_band_preview.called is level_shown
-    assert window._show_sentence_target.called is not level_shown    # COVERAGE-SENT: the box's number, fresh
-
-
-@pytest.mark.parametrize("saved, language, shown", [
-    ({"target_coverage": 90, "sentence_target_by_language": {"zh": 70}}, "zh", "70 % of sentences"),
-    ({"target_coverage": 90, "sentence_target_by_language": {"zh": 70}}, "ja", "80 % of sentences"),
-    ({"target_coverage": 95, "sentence_target": 101}, "ja", "80 % of sentences"),       # a hand edit out of range
-    (None, "zh", "80 % of sentences"),                                                 # no settings read yet
-])
-def test_the_2x_coverage_box_shows_the_sentence_target_never_the_word_one(saved, language, shown):
-    """COVERAGE-SENT (the lead's call, 3.0.27): the 2.x window's coverage box used to edit the word target, which no
-    Generate reads any more. It now shows this language's sentence target, as the Generate reads it."""
-    from unittest.mock import MagicMock
-
-    from app import main
-    window = MagicMock()
-    window._current_settings = saved
-    window.var_language.get.return_value = language
-    main.MasterDashboardApp._show_sentence_target(window)
-    window.var_sentence_target.set.assert_called_once_with(shown)

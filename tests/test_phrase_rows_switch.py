@@ -8,17 +8,11 @@ credits hover lists every data source the app ships or is built from — the lic
 and an in-place update carries only the app, never README.
 """
 
-import json
-import os
-from unittest.mock import patch
 
 import pytest
 
 from app import analyzer, settings_manager
 from app import token_index as ti
-
-TOOLTIP = ("Adds dictionary phrases your library uses often — 気がする, 腑に落ちる, もしかしたら — as rows of their own, "
-           "each ready once you know the words in it. Their words keep their own rows.")
 
 
 @pytest.fixture
@@ -58,110 +52,3 @@ def test_it_is_in_the_run_signature():
     off = analyzer.compute_run_signature("ja", found, args)
     assert on and off and on != off
 
-
-def _dashboard(monkeypatch):
-    import tkinter as tk
-    import app.main as main_module
-    real_tooltip, tipped = main_module.ToolTip, {}
-
-    def recording(widget, text, *args, **kwargs):
-        tipped[str(widget)] = (text, kwargs)
-        return real_tooltip(widget, text, *args, **kwargs)
-
-    monkeypatch.setattr(main_module, "ToolTip", recording)
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tk is not available in this environment")
-    root.withdraw()
-    monkeypatch.setattr(tk, "_default_root", root)
-    with patch.object(main_module.MasterDashboardApp, "check_updates_thread"):
-        app = main_module.MasterDashboardApp(root)
-    app.create_settings_window()
-    return root, app, tipped
-
-
-def test_the_checkbox_saves_loads_and_shows_for_japanese_only(monkeypatch):
-    """One checkbox right below "Pronouns with a suffix as one word", on by default, with its tooltip; Japanese only.
-    Unticking saves it into settings.json's logic block (the rest of the block kept); the next start reads it back,
-    and a settings.json without it reads as on."""
-    from tkinter import ttk
-    root, app, tipped = _dashboard(monkeypatch)
-    settings_file = os.path.join(os.environ["SURASURA_TEST_ROOT"], "settings.json")
-    try:
-        box = app.chk_phrase_rows
-        assert isinstance(box, ttk.Checkbutton) and box.cget("text") == "Idioms and set phrases on your list"
-        assert tipped[str(box)][0] == TOOLTIP, "the toggle has its tooltip"
-        assert box.master is app.lang_options_frame and app.var_phrase_rows.get() is True
-        app.var_language.set("ja")
-        shown = app.lang_options_frame.pack_slaves()
-        assert shown.index(box) == shown.index(app.chk_pronoun_bases) + 1, "right below the pronouns switch"
-        app.var_language.set("zh")
-        assert box.winfo_manager() == "", "Chinese has no such rows"
-        app.var_language.set("ja")
-        assert box.winfo_manager() == "pack"
-
-        box.invoke()
-        with open(settings_file, encoding="utf-8") as handle:
-            logic = json.load(handle)["logic"]
-        assert logic["phrase_rows"] is False and logic["phrases_and_titles"] is True, "the rest of the block kept"
-
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {"phrase_rows": False}}, handle)
-        app.load_settings()
-        assert app.var_phrase_rows.get() is False
-        with open(settings_file, "w", encoding="utf-8") as handle:
-            json.dump({"target_language": "ja", "logic": {}}, handle)
-        app.load_settings()
-        assert app.var_phrase_rows.get() is True, "a missing key reads as on"
-    finally:
-        root.destroy()
-
-
-def test_the_credits_hover_lists_every_data_source(monkeypatch):
-    """Settings -> Data & System -> "ⓘ Data credits": a label whose tooltip — wider than a toggle's, kept on the
-    screen — names every data source the app ships or is built from, JMdict first with its date, and each licence."""
-    import app.main as main_module
-    root, app, tipped = _dashboard(monkeypatch)
-    try:
-        label = app.lbl_credits
-        assert label.cget("text") == "ⓘ Data credits"
-        assert "Data & System" in label.master.cget("text")
-        text, options = tipped[str(label)]
-        assert options.get("wrap", 300) > 300
-        credits = text() if callable(text) else text
-    finally:
-        root.destroy()
-    from app import dictionary_data
-    assert f"JMdict created {dictionary_data.JMDICT_CREATED}" in credits
-    for source in ("JMdict", "JMnedict", "EDRDG", "CC BY-SA 4.0", "UniDic", "unidic-lite", "MeCab", "fugashi", "jieba",
-                   "OpenCC", "Apache License 2.0", "CC-CEDICT", "Universal Dependencies", "JPDB 2024", "Jiten", "TMW",
-                   "RealPersonaChat",
-                   "Aozora Bunko", "Wikipedia", "Leipzig Corpora Collection", "CC BY 4.0", "Tatoeba", "CC BY 2.0 FR",
-                   "KdConv", "Wikinews"):
-        assert source in credits, source
-    assert credits.index("JMdict") < credits.index("UniDic") < credits.index("JPDB 2024")
-    assert main_module.data_credits() == credits
-
-
-def test_a_tall_tip_stays_on_the_screen():
-    """The credits tip is tall: shown near the bottom of the screen it moves up instead of running off it."""
-    import tkinter as tk
-    import app.main as main_module
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tk is not available in this environment")
-    try:
-        label = tk.Label(root, text="ⓘ")
-        label.pack()
-        root.update_idletasks()
-        tip = main_module.ToolTip(label, main_module.data_credits(), wrap=520)
-        with patch.object(label, "winfo_rooty", return_value=root.winfo_screenheight() - 30):
-            tip.show_tip()
-        tip.tip_window.update_idletasks()
-        bottom = tip.tip_window.winfo_y() + tip.tip_window.winfo_height()
-        assert bottom <= root.winfo_screenheight()
-        tip.hide_tip()
-    finally:
-        root.destroy()

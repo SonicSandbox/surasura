@@ -5,16 +5,6 @@ import sys
 from unittest.mock import patch
 
 
-def test_the_dashboard_has_no_satori_button_and_never_imports_the_architect():
-    """L2.1 A5: the dashboard holds no 悟 button and never imports the module, so a leftover
-    modules/immersion_architect folder (modules/ has no __init__.py, so its import would succeed) brings nothing
-    back."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "main.py")
-    source = open(path, encoding="utf-8").read()
-    for name in ("immersion_architect", "btn_satori", "update_satori_visibility", "hide_satoru", "悟"):
-        assert name not in source, name
-
-
 # --- S1.1 A5: the Immersion Architect is out of every build --------------------------------------
 # The spec is executed for real (PyInstaller's build steps stubbed to record what they are given), in
 # a scratch project folder whose settings.json would have bundled the module under 2.4.0's gate.

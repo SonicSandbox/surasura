@@ -19,20 +19,17 @@ import hashlib
 import json
 import os
 import re
-import tkinter as tk
 import unittest
-from tkinter import ttk
 from unittest import mock
 
 import pytest
 
 import modules.junban as junban
 from app.path_utils import get_user_files_path
-from modules.junban import backfill, backfill_gui, patterns, patterns_package as pp, reposition, undo
+from modules.junban import backfill, patterns, patterns_package as pp, reposition, undo
 from modules.junban import patterns_build as pb
 from modules.junban.patterns_store import open_store
 from modules.junban.tests.test_backfill import FIRST_CARD, FIRST_NOTE, LAPIS, BackfillCollection, _lapis
-from modules.junban.tests.test_backfill_gui import BackfillGuiTestCase, _Process, _result
 from modules.junban.tests.test_reposition import _patched
 
 URL = "http://127.0.0.1:8765"
@@ -400,97 +397,6 @@ def test_the_shared_download_refuses_the_other_languages_package(tmp_path, monke
         with pytest.raises(pp.PackageError, match="another language"):
             pp.get_shared(language="zh")
     assert not os.path.exists(pb.default_db_path("ja", "shared"))
-
-
-# --- S5, S11, S12: the window ------------------------------------------------------------------- #
-class _StubSession:
-    def close(self):
-        pass
-
-
-class TestTheWindowFollowsTheLanguage(BackfillGuiTestCase):
-    def _host(self, language):
-        host = mock.Mock(spec=["root", "backfill_window", "var_language"])
-        host.root = self.root
-        host.var_language = tk.StringVar(self.root, value=language)
-        return host
-
-    def test_switching_the_dashboard_language_rebuilds_the_session_and_the_window(self):
-        host = self._host("ja")
-        window = self._window(app=host)
-        window._show_preview(_result(), window._key())
-        self.assertEqual(str(window.btn_fill["state"]), tk.NORMAL)
-        check, _tip = window._checks["patterns"]
-        host.var_language.set("zh")
-        window._on_focus()
-        # The Japanese preview is gone and confirms nothing; the fill is Chinese's now — its "?" in
-        # Chinese terms, its data Chinese's (and a language with none says so).
-        self.assertEqual(window.tree.get_children(), ())
-        self.assertEqual(str(window.btn_fill["state"]), tk.DISABLED)
-        self.assertNotIn("disabled", check.state())
-        self.assertEqual(window.help_tips["patterns"].content()[1][0][0], "Measure words")
-        with mock.patch.object(backfill, "general_ready", return_value=False):
-            window._sync_buttons()
-            self.assertEqual(window.btn_get_data.winfo_manager(), "pack")
-            window.on_get_data()
-            self.assertIn("shared Chinese data: 10 MB", window._data_dialog.info.cget("text"))
-            self.assertNotIn("disabled", window._data_dialog.btn_download.state())
-            window._data_dialog.destroy()
-            with mock.patch.object(pp, "SHARED", {}):
-                window.on_get_data()
-                self.assertIn("no shared Chinese data yet", window._data_dialog.info.cget("text"))
-                self.assertIn("disabled", window._data_dialog.btn_download.state())
-        # A fill one language lacks follows the language on screen, read afresh on every sync.
-        sentence = backfill.FILLS[1]._replace(languages=("ja",))
-        with mock.patch.object(backfill, "FILLS", (backfill.FILLS[0], sentence)):
-            window._sync_buttons()
-            box, box_tip = window._checks["sentence"]
-            self.assertIn("disabled", box.state())
-            self.assertEqual(box_tip.text, "Not for this language yet.")
-            host.var_language.set("ja")
-            window._sync_buttons()
-            self.assertNotIn("disabled", box.state())
-        made = []
-        with mock.patch.object(backfill, "Session",
-                               side_effect=lambda s: made.append(s["target_language"]) or _StubSession()):
-            host.var_language.set("zh")
-            window._session_for(window._settings())
-            host.var_language.set("ja")
-            window._session_for(window._settings())
-            window._session_for(window._settings())
-        self.assertEqual(made, ["zh", "ja"])
-        self.assertEqual(window.help_tips["patterns"].content()[1][0][0], "Particles")
-
-    def test_the_window_builds_the_language_on_screen(self):
-        self.saved["target_language"] = "zh"
-        self.ready = False
-        with mock.patch.object(backfill, "start_rebuild", return_value=_Process([], code=0)) as start:
-            window = self._window()
-            self._inline(window)
-            window.on_preview()
-        start.assert_called_once_with("zh", False)
-
-    def test_the_fields_window_sets_a_note_types_language(self):
-        window = self._window()
-        models = {"Lapis": {"fields": LAPIS, "count": 3, "mapped": {"patterns": "Patterns"}, "language": "ja"},
-                  "Chinese Vocab": {"fields": CHINESE, "count": 2, "mapped": {"patterns": "Patterns"},
-                                    "language": None}}
-        window._show_preview(_result(models), window._key())
-        window.on_fields(backfill.FILLS[0])
-        dialog = window._fields_dialog
-        self.assertEqual(dialog.language_vars["Lapis"].get(), "Japanese")
-        self.assertEqual(dialog.language_vars["Chinese Vocab"].get(), backfill_gui.UNSET_LABEL)
-        picks = {str(w.cget("textvariable")): w for w in self._walk(dialog) if isinstance(w, ttk.Combobox)}
-        pick = picks[str(dialog.language_vars["Chinese Vocab"])]
-        dialog.language_vars["Chinese Vocab"].set("Chinese")
-        pick.event_generate("<<ComboboxSelected>>")
-        self.assertEqual(self.saved["junban_backfill_note_languages"], {"Chinese Vocab": "zh"})
-        self.assertIsNot(self.saved["junban_backfill_note_languages"],
-                         junban.SETTINGS_DEFAULTS["junban_backfill_note_languages"])
-        self.assertEqual(window._preview_key, None)            # a new language, a new preview
-        dialog.language_vars["Chinese Vocab"].set(backfill_gui.UNSET_LABEL)
-        pick.event_generate("<<ComboboxSelected>>")
-        self.assertEqual(self.saved["junban_backfill_note_languages"], {})
 
 
 if __name__ == "__main__":                              # pragma: no cover

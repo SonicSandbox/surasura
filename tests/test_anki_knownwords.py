@@ -1,10 +1,7 @@
 import pytest
 import os
-import json
-import shutil
 from app.anki_utils import load_anki_data, extract_field_text, cleanup_temp_dir
-from app.analyzer import JapaneseTokenizer, ChineseTokenizer
-from app.path_utils import get_user_files_path, ensure_data_setup
+from app.analyzer import JapaneseTokenizer
 
 def test_anki_to_knownwords_ja(ja_resources_dir, tmp_path):
     """
@@ -37,43 +34,6 @@ def test_anki_to_knownwords_ja(ja_resources_dir, tmp_path):
         
     finally:
         cleanup_temp_dir(temp_dir)
-
-def test_anki_knownword_json_update(ja_resources_dir, tmp_path, monkeypatch):
-    """
-    Mock the KnownWord.json update logic.
-    """
-    # Create a dummy KnownWord.json
-    language = "ja"
-    
-    # We need to mock get_user_files_path to use a temp directory
-    mock_user_files = tmp_path / "User Files" / language
-    mock_user_files.mkdir(parents=True)
-    
-    monkeypatch.setattr("app.anki_db_importer_gui.get_user_files_path", lambda lang: str(mock_user_files))
-    
-    from app.anki_db_importer_gui import AnkiImporterApp
-    import tkinter as tk
-    
-    root = tk.Tk()
-    app = AnkiImporterApp(root, language=language)
-    
-    # Simulate finding words
-    test_words = {("食べる", "たべる"), ("飲む", "のむ")}
-    app.update_known_words(test_words)
-    
-    output_file = mock_user_files / "KnownWord.json"
-    assert output_file.exists()
-    
-    with open(output_file, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        words = data['words']
-        lemmas = [w['dictForm'] for w in words]
-        assert "食べる" in lemmas
-        assert "飲む" in lemmas
-        assert all(w['knownStatus'] == "KNOWN" for w in words)
-        assert data['statistics']['knownWords'] == 2
-
-    root.destroy()
 
 
 def test_extract_field_text_strips_furigana_reading():

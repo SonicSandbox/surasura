@@ -16,7 +16,6 @@ at test time in the encoding under test, byte for byte as an editor saves it.
 import codecs
 import json
 import os
-from types import SimpleNamespace
 
 import pytest
 
@@ -352,28 +351,18 @@ def test_the_anki_sync_reads_a_known_words_file_saved_with_a_bom_and_refuses_a_d
 
 def test_the_anki_importer_merges_into_a_known_words_file_saved_with_a_bom():
     """The Anki importer refused ("could not be read, so nothing was changed") a BOM'd file; it now
-    merges into it, keeping every existing entry."""
-    from app.anki_db_importer_gui import AnkiImporterApp
+    merges into it, keeping every existing entry (the merge is `anki_db_import.merge_known` since the Tk window's
+    retirement, lean 1)."""
+    from app import anki_db_import
     path = os.path.join(path_utils.get_user_files_path("ja"), "KnownWord.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(codecs.BOM_UTF8 + _known_json(["冒険"]).encode("utf-8"))
-    AnkiImporterApp.update_known_words(SimpleNamespace(language="ja"), [("準備", "ジュンビ")])
+    merge = anki_db_import.merge_known("ja", [("準備", "ジュンビ")])
+    assert merge.error is None, merge
     with open(path, encoding="utf-8") as f:
         forms = [w["dictForm"] for w in json.load(f)["words"]]
     assert "冒険" in forms and "準備" in forms
-
-
-def test_the_dashboards_preview_reads_the_lists_and_known_words_in_their_own_encoding():
-    """The band preview's own quick reads (no tokenizer) skipped a list or KnownWord.json it could
-    not decode — the preview then counted those words as unknown."""
-    from app.main import MasterDashboardApp
-    folder = path_utils.get_user_files_path("ja")
-    _save(folder, "IgnoreList.txt", "# 無視する\n一人\n", "utf-16")
-    _save(folder, "Blacklist.txt", "彼\r\n", "cp932")
-    _save(folder, "KnownWord.json", _known_json(["冒険"]), "utf-8-sig")
-    assert MasterDashboardApp._load_ignore_for_preview(None, "ja") == {"一人", "彼"}
-    assert MasterDashboardApp._load_known_approx(None, "ja") == {"冒険"}
 
 
 # --- adding to a word list: in its own encoding ------------------------------------------------------------------ #

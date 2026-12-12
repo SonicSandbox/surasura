@@ -6,9 +6,6 @@ What a wrong answer would cost: a command-line Generate that hashes differently 
 the window and Connect take turns (minutes each), and a dry run that disagrees with the window's preview makes Connect
 plan a reorder the user never saw.
 """
-import os
-import queue
-from types import SimpleNamespace
 
 import pytest
 
@@ -56,57 +53,3 @@ def test_a_setting_that_changes_the_analysis_changes_the_hash_for_both():
     after_cli = sign(run_args.analyzer_args(settings_manager.load_settings(), "ja", headless=True))
     assert before != after_cli == sign(window_argv("ja"))
 
-
-def test_a_headless_generate_is_skipped_by_the_windows_check_and_the_windows_by_the_command_line(monkeypatch):
-    """End to end: `generate` runs once; the window's own "would Generate compute anything?" then says no, and so
-    does a second `generate` (`ran: false`)."""
-    from app.main import journey_is_current
-    h.seed_library("ja")
-    h.write_settings()
-    code, lines = h.run_cli("generate")
-    assert code == 0 and h.answer(lines)["ran"] is True
-    assert journey_is_current(window_argv("ja"), "ja") is True
-    code, lines = h.run_cli("generate")
-    assert code == 0 and h.answer(lines)["ran"] is False
-
-
-# --------------------------------------------------------------------------- #
-# junban --dry-run = the 順 window's preview
-# --------------------------------------------------------------------------- #
-FAKE_URL = "http://127.0.0.1:18765"         # nothing listens here: only the patched transport answers
-
-
-@pytest.fixture
-def junban_backlog(monkeypatch):
-    """The Junban suite's own fake collection (real Japanese words, a list in the results) and saved settings."""
-    rep = pytest.importorskip("modules.junban.tests.test_reposition")
-    monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
-    rep._results(h.root(), progressive=rep._JOURNEY, library=rep._LIBRARY, floor=11)
-    os.makedirs(os.path.join(h.root(), "User Files", "ja"), exist_ok=True)
-    cards, notes, _ = rep._collection(["須藤", "散歩", "図書館", "冒険"])
-    fake = rep.FakeCollection(cards, notes, actions=("setSpecificValueOfCard", "multi"))
-    # 3.0: 順 has recorded its deck for Japanese — without the pair, every automatic Junban write stands aside
-    # (the command line's dry run is the automatic run's; the window's own preview asks no pair)
-    saved = rep._settings(junban_order="content", enable_junban=True, junban_replan_deck="TheBank",
-                          junban_replan_language="ja")
-    saved.pop("junban_url", None)
-    h.write_settings(**{**saved, "anki_connect_url": FAKE_URL})
-    return SimpleNamespace(fake=fake, patched=rep._patched)
-
-
-def test_the_command_lines_dry_run_is_the_windows_preview(junban_backlog):
-    gui = pytest.importorskip("modules.junban.gui")
-    with junban_backlog.patched(junban_backlog.fake):
-        code, line = h.call("junban", "--dry-run")
-        # the window's own worker, on the settings it opens with (saved + the language)
-        window = SimpleNamespace(q=queue.Queue(), _is_list_current=lambda args, lang: True,
-                                 _context_counts=lambda settings, decks: {})
-        settings = dict(settings_manager.load_settings(), target_language="ja")
-        gui.JunbanGui._preview_worker(window, settings, "key")
-    tag, stats, checks, _key = window.q.get_nowait()
-    assert tag == "__PREVIEW__" and checks["ok"], checks
-    assert code == 0, line
-    assert line["moves"] == stats["to_write"] > 0
-    assert line["not_on_list"] == stats["unmatched"]
-    assert line["undo"] is None
-    assert junban_backlog.fake.writes == [], "a dry run writes nothing"

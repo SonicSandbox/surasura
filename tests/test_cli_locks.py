@@ -15,13 +15,10 @@ Across processes the holder is a real child Python, never a mock: the claims are
 """
 import json
 import os
-import queue
 import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -190,32 +187,6 @@ def test_the_writer_reads_the_file_inside_the_lock_so_another_windows_key_is_car
     assert _on_disk() == {"target_language": "ja", "junban_deck": "New", "words_per_day": 6}
 
 
-def test_the_dashboards_save_submits_to_its_writer_and_reads_no_file_on_its_thread(monkeypatch):
-    """With a writer (in use: no SURASURA_NO_UI_TIMERS) the dashboard's save reads widgets only; the file is read and
-    written on the writer's worker."""
-    from app.main import MasterDashboardApp
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS", raising=False)
-    settings_manager.save_settings({"target_language": "ja", "anki_sync_decks": {"ja": ["Mining"]}})
-    app = MagicMock()
-    app._current_settings = settings_manager.load_settings()
-    app.logic_settings = app._current_settings["logic"]
-    app._iv = lambda var, fallback: fallback
-    app.combo_theme.get.return_value = "Dark Flow"
-    app.var_language.get.return_value = "ja"
-    app._settings_writer = settings_manager.SettingsWriter(delay=0.0)
-    reads, written = [], []
-    real_load = settings_manager.load_settings
-    monkeypatch.setattr(settings_manager, "load_settings",
-                        lambda *a, **k: (reads.append(threading.current_thread().name), real_load(*a, **k))[1])
-    monkeypatch.setattr(settings_manager, "save_settings",            # the stub's widgets hold mocks, not JSON
-                        lambda s, **k: (written.append((threading.current_thread().name, s)), True)[1])
-    MasterDashboardApp.save_settings(app, skip_ui=True)
-    assert app._settings_writer.flush(timeout=10)
-    assert reads and all(name == "settings-writer" for name in reads)
-    assert [name for name, _s in written] == ["settings-writer"]
-    assert written[0][1]["anki_sync_decks"] == {"ja": ["Mining"]}, "the Anki window's key is carried from the file"
-
-
 # --------------------------------------------------------------------------- #
 # update — a passing look is not an update (P1.1 merge review #1)
 # --------------------------------------------------------------------------- #
@@ -313,58 +284,6 @@ def test_the_anki_sync_is_refused_while_another_program_updates_known_words(monk
     assert not os.path.exists(os.path.join(os.environ["SURASURA_TEST_ROOT"], "User Files", "ja", "KnownWord.json"))
 
 
-def test_the_anki_importer_refuses_while_the_sync_holds_known_words(monkeypatch):
-    from app.anki_db_importer_gui import AnkiImporterApp
-    monkeypatch.setattr(anki_sync, "KNOWN_LOCK_WAIT", 0.2)
-    with Holder("known-words-ja", "Anki known-words sync"):
-        with pytest.raises(ValueError, match="being updated by Anki known-words sync"):
-            AnkiImporterApp.update_known_words(SimpleNamespace(language="ja"), [("冒険", "ぼうけん")])
-
-
-# --------------------------------------------------------------------------- #
-# results — the window's Generate waits on a worker, never on its thread
-# --------------------------------------------------------------------------- #
-def _dashboard_stub():
-    app = MagicMock()
-    app.gui_queue = queue.Queue()
-    app._closing_event = threading.Event()
-    return app
-
-
-def test_the_windows_generate_waits_for_a_background_generate_off_its_thread(monkeypatch):
-    """A headless Generate holds `results`: the press waits on no lock itself, the bottom bar says it waits (no box), and
-    the analyzer starts once the lock is free. (In use: under test the window takes a free lock at once instead.)"""
-    from app.main import MasterDashboardApp
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS", raising=False)
-    app = _dashboard_stub()
-    takes = _record_takes(monkeypatch)
-    with Holder("results", "Generate") as other:
-        MasterDashboardApp._start_analyzer(app, ["analyzer.py", "--static", "--language=ja"], quiet=False)
-        assert not _taken_on(takes, threading.current_thread()), "the window's thread takes no lock: a worker waits"
-        line = app.gui_queue.get(timeout=5)
-        line()
-        app.status_var.set.assert_called_with("Waiting for a background Generate…")
-        assert not app.run_command_async.called, "nothing starts while the other Generate holds results/"
-        other.release()
-    start = app.gui_queue.get(timeout=10)
-    start()
-    assert app.run_command_async.call_count == 1
-    assert app.run_command_async.call_args.args[0] == ["analyzer.py", "--static", "--language=ja"]
-    assert app.run_command_async.call_args.kwargs["extra_env"] == {"SURASURA_RESULTS_WAIT": "forever"},         "the window's analyzer waits its turn, however long (the review's #1)"
-
-
-def test_closing_the_window_stops_a_generate_still_waiting(monkeypatch):
-    from app.main import MasterDashboardApp
-    monkeypatch.delenv("SURASURA_NO_UI_TIMERS", raising=False)
-    app = _dashboard_stub()
-    with Holder("results", "Generate"):
-        MasterDashboardApp._start_analyzer(app, ["analyzer.py"], quiet=True)
-        app.gui_queue.get(timeout=5)                # the "waiting" line
-        app._closing_event.set()
-        time.sleep(0.6)
-    assert app.gui_queue.empty() and not app.run_command_async.called
-
-
 def test_a_killed_holder_frees_results_for_the_next_generate():
     other = Holder("results", "Generate")
     other.kill()
@@ -385,22 +304,6 @@ def test_an_open_junban_window_anywhere_makes_the_automatic_reorder_stand_aside(
         assert auto.blocked(settings, window=False) is None, "the dashboard asks the window on its worker"
     _wait_free("junban-window")
     assert not auto.window_open()
-
-
-def test_the_junban_window_holds_its_lock_while_open_and_lets_go_on_close():
-    gui = pytest.importorskip("modules.junban.gui")
-    window = SimpleNamespace(_closing=False, _window_lock=None, _window_lock_guard=threading.Lock(),
-                             _window_lock_owner=object(),
-                             _stop=threading.Event(), destroy=lambda: None)
-    worker = threading.Thread(target=gui.JunbanGui._hold_window_lock, args=(window,))   # as the window does
-    worker.start()
-    worker.join(10)
-    assert window._window_lock is not None and locks.read_holder("junban-window")["verb"] == "the 順 window"
-    auto = pytest.importorskip("modules.junban.auto")     # a build without modules/ (the public CI) skips
-    assert auto.window_open()
-    gui.JunbanGui._close(window)
-    _wait_free("junban-window")
-    assert window._window_lock is None
 
 
 # --------------------------------------------------------------------------- #
@@ -520,15 +423,6 @@ def test_an_update_save_merges_inside_the_lock_so_a_save_written_meanwhile_is_ke
     disk = _on_disk()
     assert disk["theme"] == "Modern Light" and disk["anki_sync_decks"] == {"zh": ["中文"], "ja": ["Mining"]}
     assert disk["anki_sync_include_suspended"] is True
-
-
-def test_the_anki_windows_save_goes_through_save_keys():
-    """#4: its read-modify-write is no longer its own: the source names `save_keys(…, update=…)`, never a whole-file
-    `save_settings`."""
-    import inspect
-    from app.anki_sync_gui import AnkiSyncGui
-    source = inspect.getsource(AnkiSyncGui._save)
-    assert "save_keys(" in source and "update=" in source and "save_settings(" not in source
 
 
 def test_a_dead_holders_record_is_never_offered_as_the_holder():

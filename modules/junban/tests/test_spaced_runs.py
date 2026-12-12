@@ -16,7 +16,6 @@ keeps real state (`test_reposition.FakeCollection`, real Japanese words ranked b
   * **The warm card map** (03 §3.2): a later job asks only what changed.
   * **Never a position ≥ 1,000,000** — checked on every write any test here makes.
 """
-import json
 import os
 import time
 
@@ -743,38 +742,6 @@ def test_restore_prefers_the_asked_decks_snapshot_over_a_newer_one_for_another(d
     assert undo.restorable("ja")["scope"] == ["Kanji"]                  # by time alone: the newest
 
 
-def test_the_windows_restore_and_the_restore_itself_ask_the_same_deck(deck, monkeypatch):
-    # 2 #2 / #6 X9: the window describes, and Restore restores, the snapshot for the window's deck.
-    from modules.junban import gui as junban_gui
-    undo.save([(card_id, card["due"]) for card_id, card in deck.cards.items()], ["TheBank"])
-    undo.mark_complete("ja")
-    time.sleep(1.1)
-    undo.save_baseline([(1789712090000, 50)], ["Kanji"], day="2026-10-06")
-    asked = {}
-    monkeypatch.setattr(junban_gui, "ask", lambda parent, question, details=None, **kw: asked.update(
-        details=details) or False)
-
-    class Window:
-        busy = False
-
-        def _lang_code(self):
-            return "ja"
-
-        def _settings(self):
-            return _settings()
-
-        def _clear_messages(self):
-            pass
-
-        def _write(self, *args):
-            pass
-    junban_gui.JunbanGui.on_restore(Window())
-    assert asked["details"][0].startswith("30 cards saved from TheBank")
-    with _patched(deck):
-        restored = reposition.restore(_settings())
-    assert restored["ok"] and len(restored["written"]) <= 30 and restored["snapshot"].endswith("junban_undo.json")
-
-
 def test_restore_refuses_when_a_newer_order_was_saved_while_it_waited(deck):
     # 2 #6 / X3: the window confirmed one order; a writer it waited for saved a newer one — refused.
     import threading
@@ -889,30 +856,6 @@ def test_the_cards_placed_are_recorded_only_when_every_one_landed(deck):
     assert undo.ladder("ja", ["TheBank"])["seen"] == max(deck.cards)
 
 
-def test_a_click_in_the_panel_is_re_planned_with_the_previews_numbering(deck):
-    # 2 #6 / X10 and 2 #9: the panel's click (WP-O) gives the run's own spaced numbers and its numbering.
-    from modules.junban import gui as junban_gui
-    with _patched(deck):
-        _writes, stats = reposition.dry_run(_settings(), job=spaced.Job())
-
-    class Window:
-        _preview_stats = stats
-        _ticked = {}
-        _deselected = {stats["order"][0].card_id}
-
-        def _changed_ticks(self):
-            return {}
-
-        def _settings(self):
-            return _settings()
-
-        def _lang_code(self):
-            return "ja"
-    merged = junban_gui.JunbanGui._with_deselection(Window(), stats)
-    assert merged["numbering"]["kind"] == spaced.FULL
-    assert [row.position for row in merged["order"]] == spaced.layout(30, 2800)
-
-
 # --------------------------------------------------------------------------- #
 # The third pass's gaps (reviews/E2.1-adversary-3.md)
 # --------------------------------------------------------------------------- #
@@ -946,30 +889,6 @@ def test_the_cards_placed_are_not_recorded_when_the_re_check_left_one(deck):
         report = reposition.run(_settings(), job=spaced.Job())
     assert report["left"] and undo.ladder("ja", ["TheBank"])["seen"] is None
     assert undo.ladder("ja", ["TheBank"])["floor"] == 2800          # cards did land: the bottom is kept
-
-
-def test_the_click_carries_the_re_planned_numbering_not_the_one_before(deck):
-    # 3 #2 / E9: what the panel shows after a click is the re-planned numbering.
-    from modules.junban import gui as junban_gui
-    with _patched(deck):
-        _writes, stats = reposition.dry_run(_settings(), job=spaced.Job())
-    stats = dict(stats, numbering={"kind": "before the click"})
-
-    class Window:
-        _preview_stats = stats
-        _ticked = {}
-        _deselected = {stats["order"][0].card_id}
-
-        def _changed_ticks(self):
-            return {}
-
-        def _settings(self):
-            return _settings()
-
-        def _lang_code(self):
-            return "ja"
-    merged = junban_gui.JunbanGui._with_deselection(Window(), stats)
-    assert merged["numbering"]["kind"] == spaced.FULL
 
 
 def test_spaced_out_once_the_first_time_and_again_after_anki_renumbered_the_deck(deck):

@@ -30,7 +30,7 @@ def test_build_subprocess_env_forces_utf8_stdio(monkeypatch):
     """The child-env builder MUST force UTF-8 stdio even when the OS locale / inherited env is
     cp1252 — otherwise the analyzer's stdout is emitted as cp1252 and the parent's strict-UTF-8
     capture crashes on the first non-ASCII byte. This is the root fix; guard it directly."""
-    from app.main import build_subprocess_env
+    from app.path_utils import build_subprocess_env
     monkeypatch.setenv("PYTHONIOENCODING", "cp1252")   # hostile base (emulates a Windows locale)
     env = build_subprocess_env(frozen=True)            # frozen=True: skip the source-mode PYTHONPATH branch
     assert env["PYTHONIOENCODING"] == "utf-8"
@@ -39,7 +39,7 @@ def test_build_subprocess_env_forces_utf8_stdio(monkeypatch):
 def test_build_subprocess_env_adds_project_root_in_source_mode(monkeypatch):
     """Source mode must put the project root on PYTHONPATH so the child's `from app import ...`
     resolves, without clobbering an existing PYTHONPATH."""
-    from app.main import build_subprocess_env
+    from app.path_utils import build_subprocess_env
     monkeypatch.setenv("PYTHONPATH", "/some/existing")
     env = build_subprocess_env(frozen=False)
     assert PROJECT_ROOT in env["PYTHONPATH"]

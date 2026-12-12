@@ -5,16 +5,13 @@ A build without `modules/` is a supported build (CLAUDE.md's modularity rule). E
 whose import system refuses every `modules.*` import, as a build without the folder would.
 """
 import json
-import os
 import subprocess
 import sys
 import textwrap
 
-import pytest
 
 from tests import cli_helpers as h
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
-from tests.tk_on_github import REASON, skipping
 
 _NO_MODULES = textwrap.dedent("""
     import importlib.abc, sys
@@ -62,24 +59,3 @@ def test_the_command_line_runs_with_every_module_removed():
     code, line = _cli_without_modules("known")
     assert code == 0 and line["count"] > 1000
 
-
-@pytest.mark.skipif(skipping(), reason=REASON)
-def test_the_dashboard_opens_and_closes_with_every_module_removed():
-    h.seed_library("ja", templates=False)
-    h.write_settings(enable_junban=True)
-    code, out, err = _without_modules("""
-        import os
-        os.environ["SURASURA_NO_UI_TIMERS"] = "1"
-        from tests.quiet_windows import quiet_windows
-        quiet_windows()                         # the dashboard on the tests' own desktop, as in the suite
-        import tkinter as tk
-        from app.main import MasterDashboardApp
-        root = tk.Tk()
-        root.withdraw()
-        app = MasterDashboardApp(root)
-        root.update()
-        app._maybe_junban_auto(force=True)          # the automatic reorder's trigger, with no module to call
-        root.destroy()
-        print("OPENED")
-    """)
-    assert code == 0 and "OPENED" in out, err

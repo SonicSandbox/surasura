@@ -523,7 +523,6 @@ def test_a_book_asked_with_no_card_is_looked_at_once_more_for_its_earlier_copys_
     """#431, his state: the record 3.0.8 froze — lined up, no card. The next pass looks ONCE more: the earlier copy's
     cards kept in the record, Card sound's memo dropped (its count plans them), no line asked; a pass after writes
     nothing; the book's line-up places those cards by their sentences."""
-    from app.connect import add_audio
     _removed_parts(book, STAR, [400, 401, 402])
     with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
         key, _none = _asked(book, ledger)

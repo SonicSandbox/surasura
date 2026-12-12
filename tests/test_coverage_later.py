@@ -221,13 +221,13 @@ sys.meta_path.insert(0, _Today())
 """
 
 
-def _generate(language, target, today, spy):
+def _generate(language, target, today, spy, *extra):
     from tests import services_helpers as h
     from tests.test_services_progress import _analyzer
     env = {"SURASURA_SENTENCE_TABLE": "2", "PYTHONHASHSEED": "0", "SURASURA_FORCE_RUN": "1"}
     if today:
         env["PYTHONPATH"] = str(spy) + os.pathsep + h.PROJECT_ROOT
-    proc = _analyzer(language, f"--target-coverage={target}", "--coverage-order=priority", env=env)
+    proc = _analyzer(language, f"--target-coverage={target}", "--coverage-order=priority", *extra, env=env)
     log = proc.stdout.decode("utf-8", "replace")
     assert proc.returncode == 0, log[-3000:]
     return log
@@ -257,10 +257,11 @@ def _learned(results):
         return {(r["Word"], r["Reading"]) for r in csv.DictReader(f)}
 
 
-@pytest.mark.parametrize("language, workers, target", [
-    ("ja", 0, 10), ("zh", 0, 10), ("ja", 2, 10), ("ja", 0, 1), ("zh", 0, 1)],
-    ids=["ja cut", "zh cut", "ja cut, workers", "ja first words", "zh first words"])
-def test_a_coverage_generate_writes_today_s_results_and_the_kept_rows_lines_alone(language, workers, target,
+@pytest.mark.parametrize("language, workers, target, extra", [
+    ("ja", 0, 10, ()), ("zh", 0, 10, ()), ("ja", 2, 10, ()), ("ja", 0, 1, ()), ("zh", 0, 1, ()),
+    ("ja", 0, 10, ("--only-i-plus-one",))],
+    ids=["ja cut", "zh cut", "ja cut, workers", "ja first words", "zh first words", "ja only i+1: today's path"])
+def test_a_coverage_generate_writes_today_s_results_and_the_kept_rows_lines_alone(language, workers, target, extra,
                                                                                   tmp_path, monkeypatch):
     # why: C's promise — every list, the journey and the plan the same bytes; the table keeps each kept row's lines
     # exactly as the walk offered them and no line past the cut; the switch back (`Later` gives None) is today's path
@@ -278,12 +279,16 @@ def test_a_coverage_generate_writes_today_s_results_and_the_kept_rows_lines_alon
     (spy / "sitecustomize.py").write_text(_TODAY, encoding="utf-8")
     results = os.path.join(h.root(), "results")
     table = os.path.join(results, st.TABLE_FILE)
-    log = _generate(language, target, True, spy)
+    log = _generate(language, target, True, spy, *extra)
     assert ("lines' words in 2 processes" in log) == bool(workers)
     want, want_rows = _outputs(), _blocks(table)
-    log = _generate(language, target, False, spy)
+    log = _generate(language, target, False, spy, *extra)
     got, got_rows = _outputs(), _blocks(table)
     assert sorted(got) == sorted(want)
+    if extra:
+        # *Only i+1*: its rounds may list a word past the first cut — C never runs there; every file today's, the table too
+        assert [name for name in want if want[name] != got[name]] == [] and got_rows == want_rows
+        return
     assert [name for name in want if want[name] != got[name]] == [st.TABLE_FILE]
     learned = _learned(results)
     words = [key for key in want_rows if key in learned]

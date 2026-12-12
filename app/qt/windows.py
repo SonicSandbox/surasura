@@ -304,6 +304,20 @@ class SecondaryWindow(QWidget):
         row.addWidget(b)
         return b
 
+    def _grow(self):
+        """(A window of lines in its own `box` inside `scroll`: *Library folders*, *Removed*.) New lines shown: the
+        window grows to hold them, up to the screen's room below it, then they scroll (it never shrinks). Measured from
+        the lines themselves (the scroll area keeps the size it first asked for)."""
+        if not self.isVisible():
+            return
+        self.box.layout().activate()
+        need = self.box.sizeHint().height() - self.scroll.viewport().height()
+        screen = self.screen()
+        room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
+        grow = min(need, room)
+        if grow > 0:
+            self.resize(self.width(), self.height() + grow)
+
     # --- what it says ------------------------------------------------------------------------------------------- #
     def say(self, text, hold=None):
         """The status line: repainted only when its words changed (S19); hidden when empty. `hold`: a live press's key

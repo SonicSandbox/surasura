@@ -476,18 +476,6 @@ class RemovedWindow(windows.SecondaryWindow):
         """(Tests.) Every line due is built (none waiting on idle time)."""
         return not self._growing and len(self.order) >= min(self.limit, len(self._want))
 
-    def _grow(self):
-        """As *Library folders* grows: up to the screen's room below it, then the lines scroll (never shrinks)."""
-        if not self.isVisible():
-            return
-        self.box.layout().activate()
-        need = self.box.sizeHint().height() - self.scroll.viewport().height()
-        screen = self.screen()
-        room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
-        grow = min(need, room)
-        if grow > 0:
-            self.resize(self.width(), self.height() + grow)
-
     # --- acting ------------------------------------------------------------------------------------------------- #
     def put_back(self, key):
         """*Put back*: its line goes at once; the writer's `restore` given (the list read again as the change lands,

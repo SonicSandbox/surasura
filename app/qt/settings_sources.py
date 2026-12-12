@@ -503,19 +503,6 @@ class FoldersWindow(windows.SecondaryWindow):
             self.show_skipped(summary.get("skipped") or (), reset=reset)
         self._enable()
 
-    def _grow(self):
-        """New lines shown: the window grows to hold them, up to the screen's room below it, then they scroll (it never
-        shrinks). Measured from the lines themselves (the scroll area keeps the size it first asked for)."""
-        if not self.isVisible():
-            return
-        self.box.layout().activate()
-        need = self.box.sizeHint().height() - self.scroll.viewport().height()
-        screen = self.screen()
-        room = screen.availableGeometry().bottom() - self.frameGeometry().bottom() if screen is not None else need
-        grow = min(need, room)
-        if grow > 0:
-            self.resize(self.width(), self.height() + grow)
-
     def show_sources(self, sources, reset=False):
         """The lines made to match `sources` (being read): only a line that changed is touched; `reset` (another
         language's library): every line made again. The empty state says *Looking…* until a listing has landed."""

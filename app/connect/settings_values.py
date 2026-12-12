@@ -15,8 +15,10 @@ import datetime
 import json
 import os
 
+from app.connect.am_release import REPO as _MINER_REPO   # (standard library only)
+
 LANGUAGES = ("ja", "zh")
-STAR_URL = "https://github.com/0xzerolight/anki_miner"
+STAR_URL = f"https://github.com/{_MINER_REPO}"
 STAR_FILE = "star.json"
 
 # anki_sync_delay_min (E1.1 04 §3)

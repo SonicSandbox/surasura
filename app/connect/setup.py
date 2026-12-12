@@ -39,6 +39,7 @@ import threading
 import time
 
 from app import ankiconnect_addon
+from app.connect.am_release import RELEASES   # Anki Miner's releases page: am_release's, one spelling
 
 RECORD = "setup.json"
 RECORD_VERSION = 1
@@ -49,7 +50,6 @@ ANKI_ACTIONS = ("guiReviewActive", "getActiveProfile", "findNotes", "notesInfo",
 # Anki Miner's `check` items (3.7.0 `cli/api/commands.py`) it can't look at while Anki is closed; which items count
 # at all is `anki_miner.unfinished`
 ANKI_ITEMS = frozenset({"anki", "deck", "note_type", "fields"})
-RELEASES = "https://github.com/0xzerolight/anki_miner/releases"
 # A4M1-2: the `do` of a setup Surasura finishes itself (`check["setup"]`: the wizard's *Finish its setup*)
 SETUP_DO = "Surasura finishes it for you: Anki Miner downloads them by itself, nothing to open"
 SETUP_DO_SOME = ("Surasura finishes what it can for you; the rest ({rest}) comes with Anki Miner's installer: update "

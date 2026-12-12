@@ -39,6 +39,7 @@ Light: the standard library; Anki Miner is called through `anki_miner`.
 import bisect
 import difflib
 import hashlib
+import html
 import json
 import os
 import re
@@ -413,8 +414,10 @@ def lines_only(subtitle, words, folder):
         return subtitle
 
 
-# L1 (LONGSENT-FIX s7): the subtitle markup Anki Miner strips before a card shows a line (its `strip_subtitle_markup`,
-# v3.14.0, in its order): an ASS override block, \N \n \h (a space), a WebVTT timestamp, an HTML tag (a lone < kept)
+# L1 (LONGSENT-FIX s7): the subtitle markup Anki Miner strips before a card shows a line (its `clean_subtitle_text` /
+# `strip_subtitle_markup`, v3.14.0, in its order): \N \n a break first, then an ASS override block, \h, a WebVTT
+# timestamp, an HTML tag (a lone < kept), then an HTML entity read (&amp; -> &)
+_NEWLINE = re.compile(r"\\[nN]")
 _OVERRIDE = re.compile(r"\{\\[^}]*\}")
 _BREAK = re.compile(r"\\[nNh]")
 _STAMP = re.compile(r"<\d{2,}:\d{2}(?::\d{2})?\.\d{3}>")
@@ -424,10 +427,12 @@ _TAG = re.compile(r"""</?[A-Za-z][A-Za-z0-9:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')
 def shown(text):
     """A cue's text as its card shows it: the markup Anki Miner strips out (`<i>`, `{\\an8}`, a colour…), punctuation
     and spaces kept — never part of the line's length (*Never longer than*) nor of the text it is matched by."""
-    if "{" in text or "\\" in text:
-        text = _BREAK.sub(" ", _OVERRIDE.sub("", text))
+    if "\\" in text:
+        text = _BREAK.sub(" ", _OVERRIDE.sub("", _NEWLINE.sub(" ", text)))
     if "<" in text:
         text = _TAG.sub("", _STAMP.sub("", text))
+    if "&" in text:
+        text = html.unescape(text)
     return text
 
 

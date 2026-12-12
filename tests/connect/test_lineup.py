@@ -363,21 +363,25 @@ def test_markup_never_saves_a_spoken_unit_that_is_genuinely_past_the_cap(tmp_pat
     assert lineup.split([word], state, cap=188)[1] == []
 
 
-def test_ruby_in_an_own_subtitle_stays_the_books_card():
+def test_ruby_in_an_own_subtitle_stays_the_books_card(tmp_path):
     """L1: HTML ruby (<ruby>洛陽<rt>らくよう</rt></ruby>) leaves its reading as text once the tags go — Anki Miner would
     show 洛陽らくよう — so the line is not the book's and is never placed: the book's card, its sentence as the book
     has it (as before)."""
-    shown = lineup.shown(WAKAMONO.replace("洛陽", "<ruby>洛陽<rt>らくよう</rt></ruby>"))
-    assert "洛陽らくよう" in shown
-    cue = lineup.Cue("a.mp3", "a.srt", 20.84, 25.0, lineup.clean(shown), None, len(shown))
-    assert lineup.place(WAKAMONO, "若者", [cue]) is None
+    state = _own_with(tmp_path, WAKAMONO, WAKAMONO.replace("洛陽", "<ruby>洛陽<rt>らくよう</rt></ruby>"))
+    assert [c.size for c in lineup.cues(state) if "らくよう" in c.text] == [41]
+    word = {"word": "若者", "reading": "ワカモノ", "surface": "若者", "line_text": WAKAMONO}
+    groups, rest = lineup.split([word], state, cap=0)
+    assert not any(groups.values()) and [w["line_text"] for w in rest] == [WAKAMONO]
 
 
 def test_shown_strips_what_anki_miner_strips_and_keeps_the_rest():
-    """`lineup.shown` mirrors Anki Miner's `strip_subtitle_markup` (v3.14.0): ASS override blocks, \\N \\n \\h as a
-    space, a WebVTT timestamp, an HTML tag — and keeps punctuation, a brace with no backslash and a lone <."""
+    """`lineup.shown` mirrors Anki Miner's `clean_subtitle_text` markup steps (v3.14.0): \\N \\n a break first, then
+    ASS override blocks, \\h, a WebVTT timestamp, an HTML tag, then an entity read — and keeps punctuation, a brace
+    with no backslash and a lone <."""
     assert lineup.shown("{\\pos(10,20)}<b>杜子春</b>は\\N返事を<00:00:01.500>しました。") == "杜子春は 返事をしました。"
     assert lineup.shown("杜子春は\\N返事を\\hしました。") == "杜子春は 返事を しました。"
+    assert lineup.shown("{\\N杜子春}") == "{ 杜子春}", "a break is read first: no override block left"
+    assert lineup.shown("杜子春&amp;鉄冠子") == "杜子春&鉄冠子"
     assert lineup.shown("「３<５」と{注}言つた。") == "「３<５」と{注}言つた。"
     assert lineup.shown(WAKAMONO) == WAKAMONO
 

@@ -299,6 +299,93 @@ def test_a_word_whose_spoken_unit_runs_past_never_longer_than_goes_as_the_books_
     assert lineup.split(words, state) == lineup.split(words, state, cap=0), "the cap is 0 unless handed in"
 
 
+WAKAMONO = "唐の都洛陽の西の門の下に、ぼんやり空を仰いでゐる、一人の若者がありました。"      # 37, 20.84 s in the real SRT
+HIGURE = "或春の日暮です。"                                                          # 8 (a short line), 17.882 s
+
+
+def _own_with(tmp_path, sentence, written):
+    """The audiobook's own timed subtitle (the real 杜子春 SRT) with the cue that is `sentence` written as `written`
+    (markup a subtitle may carry), admitted as the book's line-up as Connect admits it (`lineup.own`)."""
+    audio = _audio_files(tmp_path, n=1)[0]
+    with open(os.path.join(SYNCED, "toshisyun_01.srt"), encoding="utf-8-sig") as f:
+        text = f.read()
+    assert text.count("\n" + sentence + "\n") == 1
+    srt = tmp_path / "toshisyun_01.srt"
+    srt.write_text(text.replace("\n" + sentence + "\n", "\n" + written + "\n"), encoding="utf-8")
+    return lineup.own("k", audio, str(srt))
+
+
+@pytest.mark.parametrize("written", [WAKAMONO, f"<i>{WAKAMONO}</i>", "{\\an8}" + WAKAMONO,
+                                     '<font color="#ffffff">' + WAKAMONO + "</font>", "{\\an8} " + WAKAMONO,
+                                     "<i>" + WAKAMONO.replace("、ぼんやり", "、</i>\n<i>ぼんやり") + "</i>"],
+                         ids=["plain", "italic", "an8", "font", "an8-space", "italic-rows"])
+def test_markup_in_an_audiobooks_own_subtitle_never_counts_toward_never_longer_than(tmp_path, written):
+    """L1 (LONGSENT-FIX s7): an audiobook's own timed subtitle may wrap a line in markup (italics, an ASS position
+    override, a colour, each row on its own); Anki Miner strips it before the card shows the line, so it is never part
+    of the line's length nor of the text it is matched by. 若者's 37-character sentence AT a cap of 37 keeps its clip
+    from the same cue however it is written — before, `<i>` made it 44 (the book's card, no clip) and rows wrapped one
+    by one were never placed. Its punctuation still counts: 37, never the 34 letters."""
+    state = _own_with(tmp_path, WAKAMONO, written)
+    word = {"word": "若者", "reading": "ワカモノ", "surface": "若者", "line_text": WAKAMONO}
+    cue = lineup.place(WAKAMONO, "若者", lineup.cues(state))
+    assert cue is not None and cue.start == 20.84 and cue.size == 37 == len(WAKAMONO)
+    groups, rest = lineup.split([word], state, cap=37)
+    assert rest == [] and [(w["word"], w["line_start"]) for ws in groups.values() for w in ws] == [("若者", 20.84)]
+    groups, rest = lineup.split([word], state, cap=36)
+    assert rest == [], "a sentence past the cap itself keeps its clip, as before"
+
+
+@pytest.mark.parametrize("written", [HIGURE, f"<i>{HIGURE}</i>", "{\\an8}" + HIGURE, "{\\an8}<i>" + HIGURE + "</i>"],
+                         ids=["plain", "italic", "an8", "both"])
+def test_a_short_line_in_markup_is_placed_as_its_plain_self_with_or_without_a_cap(tmp_path, written):
+    """L1: a short line (under MIN_CHARS) is only ever its own cue — its markup's letters (`<i>`'s i, `{\\an8}`'s an8)
+    made the cue another text, so 或春の日暮です。 italicised got no clip at any cap, 0 included."""
+    state = _own_with(tmp_path, HIGURE, written)
+    word = {"word": "日暮れ", "reading": "ヒグレ", "surface": "日暮", "line_text": HIGURE}
+    for cap in (0, 8):
+        groups, rest = lineup.split([word], state, cap=cap)
+        assert rest == [] and [w["line_start"] for ws in groups.values() for w in ws] == [17.882]
+
+
+def test_markup_never_saves_a_spoken_unit_that_is_genuinely_past_the_cap(tmp_path):
+    """L1's other side: 鉄冠子's 188-character speech, italicised, is still 188 — a word of its 70-character sentence
+    goes as the book's card at a cap of 100 (C2, as built) and keeps its clip at 188; the text it shows is the
+    speech's, punctuation in."""
+    audio = _audio_files(tmp_path, n=1)
+    srt = tmp_path / "toshisyun_01.srt"
+    srt.write_text(_srt_of([f"<i>{HIGURE}</i>", "{\\an8}<i>" + SPEECH + "</i>"]), encoding="utf-8")
+    state = lineup.own("k", audio[0], str(srt))
+    assert [c.size for c in lineup.cues(state)] == [8, 188]
+    word = {"word": "魔性", "reading": "マショウ", "surface": "魔性",
+            "line_text": "多分おれがゐなくなると、いろいろな魔性が現れて、お前をたぶらかさうとするだらうが、たといどんなことが起らうとも、"
+                         "決して声を出すのではないぞ。"}
+    assert [w["word"] for w in lineup.split([word], state, cap=100)[1]] == ["魔性"]
+    assert lineup.split([word], state, cap=188)[1] == []
+
+
+def test_ruby_in_an_own_subtitle_stays_the_books_card(tmp_path):
+    """L1: HTML ruby (<ruby>洛陽<rt>らくよう</rt></ruby>) leaves its reading as text once the tags go — Anki Miner would
+    show 洛陽らくよう — so the line is not the book's and is never placed: the book's card, its sentence as the book
+    has it (as before)."""
+    state = _own_with(tmp_path, WAKAMONO, WAKAMONO.replace("洛陽", "<ruby>洛陽<rt>らくよう</rt></ruby>"))
+    assert [c.size for c in lineup.cues(state) if "らくよう" in c.text] == [41]
+    word = {"word": "若者", "reading": "ワカモノ", "surface": "若者", "line_text": WAKAMONO}
+    groups, rest = lineup.split([word], state, cap=0)
+    assert not any(groups.values()) and [w["line_text"] for w in rest] == [WAKAMONO]
+
+
+def test_shown_strips_what_anki_miner_strips_and_keeps_the_rest():
+    """`lineup.shown` mirrors Anki Miner's `clean_subtitle_text` markup steps (v3.14.0): \\N \\n a break first, then
+    ASS override blocks, \\h, a WebVTT timestamp, an HTML tag, then an entity read — and keeps punctuation, a brace
+    with no backslash and a lone <."""
+    assert lineup.shown("{\\pos(10,20)}<b>杜子春</b>は\\N返事を<00:00:01.500>しました。") == "杜子春は 返事をしました。"
+    assert lineup.shown("杜子春は\\N返事を\\hしました。") == "杜子春は 返事を しました。"
+    assert lineup.shown("{\\N杜子春}") == "{ 杜子春}", "a break is read first: no override block left"
+    assert lineup.shown("杜子春&amp;鉄冠子") == "杜子春&鉄冠子"
+    assert lineup.shown("「３<５」と{注}言つた。") == "「３<５」と{注}言つた。"
+    assert lineup.shown(WAKAMONO) == WAKAMONO
+
+
 def test_a_cue_made_elsewhere_with_no_size_is_never_sent_as_the_book_for_its_length(tmp_path, monkeypatch):
     """`Cue.size` None (a cue another reader built, a clip's): `split` never reads a length it doesn't have."""
     state, audio, srt = _speech_state(tmp_path)

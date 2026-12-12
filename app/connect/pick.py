@@ -122,9 +122,9 @@ REASONS = {
     # PRESTUDY-NEW (3.0.27; words PROVISIONAL): new in a pre-studied episode's list since its mark, not looked at yet
     # (*Mine only episodes I've pre-studied* is on) — held, never a refusal: it is mined once he steps onto it
     "waiting": "new since you pre-studied its episode: waiting until you step onto it in the journey",
-    # LONGSENT-FIX B2 (Sonic, 12-11; words PROVISIONAL): a book's word with no sentence here within *Never longer than*
+    # LONGSENT-FIX B2 (Sonic, 12-11; his words, s7): a book's word with no sentence here within *Never longer than*
     # — held, never a refusal: nothing is kept of it, and a later file with a shorter sentence sends it
-    "too-long": "every sentence here is past Never longer than: it waits for a shorter one",
+    "too-long": "All sentences in this file exceed your limit. This word waits for a shorter sentence.",
 }
 
 

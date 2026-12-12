@@ -717,7 +717,8 @@ def _ranked(total, number, tie, src, a, b, within=None, first=_RANK_FIRST):
 def choose(language, keys, *, n=1, moment, length, never=None, order=None, only=None, heard_first=False,
            clean_only=False, shown=None, whole=False, table=None, memo=None, store=None):
     """The best `n` sentences of each list row asked, at `moment` -> {(lemma, reading): [Line, …]}, best first ([] for
-    a row with no line it can use; a key that is no row of the list is left out: the caller's library search); None
+    a row with no line it can use; a key that is no row of the list, or a row with no line at all — but for `whole` —,
+    is left out: the caller's library search); None
     when there is no table for `language`, or one it cannot read — the caller takes today's path. "New when studied" is weighed by `order`
     when one is handed in, else by the table's `places` (the last Generate's list).
 
@@ -757,7 +758,10 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
     key_rows, with_lines = _table_rows(tab)
     shared["rows"] = key_rows                       # (`_rows_kept`' arrays read it from the memo)
     exact, by_lemma = key_rows
-    asked = {key: k for key in keys for k in [_row_of(key, exact, by_lemma)] if k is not None}
+    # (a row with no line at all is no row to a caller's ask — Coverage %'s rows past its cut, COVERAGE-SPEED C: the
+    # library search finds it, as a word under the floor; the redraw's `whole` keeps every row)
+    asked = {key: k for key in keys for k in [_row_of(key, exact, by_lemma)]
+             if k is not None and (whole or k in with_lines)}
     out = {key: [] for key in asked}
     if not asked:
         return out

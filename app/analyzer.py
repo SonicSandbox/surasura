@@ -300,7 +300,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     order — the list's Score order (*By leverage*) or episode by episode, each to N % (*As I'll meet it*); the
 #     word-coverage cut is gone (a learner on it moved over once: `coverage_move`). A Coverage run's list changes
 #     for unchanged args; Level and Word list runs are unchanged.
-ENGINE_REVISION = 66
+# 67: COVERAGE-SPEED C — a Coverage % run's sentence table (results/sentences.bin) holds only the lines of the rows its
+#     cut keeps (sentence_table.Later: recorded once a sentence, packed after the cut); the rows past the cut have none,
+#     so Connect finds their sentences as it does a word under the floor's. Every list, the journey and the plan are
+#     unchanged; Level and Word list runs are unchanged.
+ENGINE_REVISION = 67
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -8401,11 +8405,15 @@ def main():
     # and phrase, as numbers, appended where the shortlists below are offered one — off (0), None: nothing changes.
     # Release 2 (2) keeps the table alone (SPEC § 3.6): no shortlist and no first sentence a file are kept — the list's
     # sentences are the one reader's over it (`ListSentences`, after the list below).
-    _table = _cores = None
+    _table = _cores = _later = None
     _shortlists = plan_rules.SENTENCE_TABLE < 2
     if plan_rules.SENTENCE_TABLE >= 1 and _plan_on:
         from app import sentence_table
         _table = sentence_table.Packer()
+        # Coverage % (COVERAGE-SPEED C): the words' lines kept back until the cut and only its rows' packed
+        # (`sentence_table.Later`) — never under *Only i+1* (its rounds may list a word past the first cut)
+        if not _shortlists and args.target_coverage > 0 and not ONLY_I_PLUS_ONE:
+            _later = sentence_table.Later(_table)
         _people = frozenset()       # the library's people's names, as Ignore names reads them (arrivals: the same meta)
         if language == "ja" and _store is not None:
             try:
@@ -8496,7 +8504,7 @@ def main():
         # to reuse — by array lookups.
         walked = _walked(file_path)
         if _table is not None and _cores is not None:
-            _cores.file(file_path, _table)
+            _cores.file(file_path, _table if _later is None else _later)
 
         file_total_words, file_known_words = walked.counted()
         file_lines = walked.lines()   # *Known sentences*: its sentences holding a counted word (COMPREHENSION-1)
@@ -8776,7 +8784,10 @@ def main():
                         new_ctx = _candidate(is_too_short, is_too_long,
                                              rolling_context_cost(_phrase_uses_of(index), freqs),
                                              lrs, s_text, src_idx, marks, len(freqs), s_hash, s_no)
-                    if _table is not None and (first_here or not is_over_hard_max):
+                    if _later is not None and (first_here or not is_over_hard_max):
+                        _later.span(index, src_idx, s_no, len(s_text), s_hash, lrs, marks, is_over_hard_max,
+                                    _line_words(s_text, s_tokens, s_no), start, end)
+                    elif _table is not None and (first_here or not is_over_hard_max):
                         _table.add(index, src_idx, s_no, len(s_text), s_hash, lrs, marks,
                                    *_line_words(s_text, s_tokens, s_no).of_span(start, end), over=is_over_hard_max)
                     if not _shortlists:
@@ -8811,6 +8822,14 @@ def main():
             n_unknown = len(unk_freqs) if _shortlists else 0
             audio_too = ENSURE_AUDIO_EXAMPLE and file_is_spoken and not is_over_hard_max
 
+            if _later is not None:
+                # Coverage % (COVERAGE-SPEED C): the sentence recorded once; its lines are packed after the cut, for
+                # the rows it keeps (the first-line rule over the cap applied there, in this order)
+                keys = list(targets) if _reachable is None else [key for key in targets if key in _reachable]
+                if keys:
+                    _later.words(seq_idx, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (),
+                                 is_over_hard_max, keys, _line_words(s_text, s_tokens, s_no))
+                continue
             for key in targets:
                 if _reachable is not None and key not in _reachable:
                     continue                # never a row: no example sentence of its is ever shown
@@ -9034,7 +9053,7 @@ def main():
             try:
                 walked = _walked(file_path)
                 if _table is not None and _cores is not None:
-                    _cores.file(file_path, _table)
+                    _cores.file(file_path, _table if _later is None else _later)
             except Exception as e:
                 print(f"Warning: a finished file couldn't be read for example sentences ({e}).")
                 continue
@@ -9108,7 +9127,10 @@ def main():
                             lrs = ((lrs - rare_set)
                                    | {unit for lr in lrs & rare_set for unit in _view.units(lr) if not _known(unit)})
                     freqs = _unknown_counts(lrs) if _shortlists else None
-                    if _table is not None:
+                    if _later is not None:
+                        _later.span(index, src_idx, s_no, len(s_text), s_hash, lrs, marks or (), False,
+                                    _line_words(s_text, s_tokens, s_no), start, end)
+                    elif _table is not None:
                         _table.add(index, src_idx, s_no, len(s_text), s_hash, lrs, marks or (),
                                    *_line_words(s_text, s_tokens, s_no).of_span(start, end))
                     if not _shortlists:
@@ -9119,7 +9141,10 @@ def main():
                                                     lrs, s_text, src_idx, marks, len(freqs), s_hash, s_no, rank),
                                          plan_rules.FINISHED_POOL, 7, 5, per_file=plan_rules.FINISHED_POOL,
                                          text_at=4)
-                if targets:
+                if targets and _later is not None:
+                    _later.words(-1, src_idx, s_no, len(s_text), s_hash, unique_lrs, marks or (), False, list(targets),
+                                 _line_words(s_text, s_tokens, s_no))
+                elif targets:
                     unk_freqs = _unknown_counts(unique_lrs) if _shortlists else None
                     for key in targets:
                         if _table is not None:
@@ -9583,8 +9608,10 @@ def main():
         """The sentence table this walk packed (`Packer.finish`), on the plan's rows, sources and co-words' rule (one
         rule, numbered by key as the plan's are); its places and run signature are set as it is written (below)."""
         if _cores is not None:
-            _cores.settle(_table)
+            _cores.settle(_table if _later is None else _later)
             _counted[:] = _cores.counted
+        if _later is not None:      # Coverage % (COVERAGE-SPEED C): the cut's rows' lines, packed now
+            _later.replay(_cover_cut(output_rows)[0] if output_rows else ())
         signed = {os.path.abspath(entry[0]): entry for entry in (_sig_parts or {}).get("files") or ()}
 
         def _source_digest(source):

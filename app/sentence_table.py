@@ -3,7 +3,8 @@
 Generate writes it (`results/sentences.bin`) beside the plan file while `plan_rules.SENTENCE_TABLE >= 1`; a reader
 opens its head once, then reads only its own words' blocks. A line is kept if and only if its word is a row of the
 list, it is a sentence of a file the Generate read, and — but for a file's first sentence of the word, kept with the
-OVER mark and never chosen — it is no longer than *Never longer than*. Its text is not kept: a reader takes the text
+OVER mark and never chosen — it is no longer than *Never longer than*; under Coverage %, only a row the cut keeps has
+lines (`Later`: the rows past the cut are never shown). Its text is not kept: a reader takes the text
 of the few lines it shows from the token store (`Store.file_tokens`).
 
 What is kept for a line (one row of the table is a line and its word):
@@ -340,6 +341,26 @@ class Packer:
                 lines["starts"] = two[:, 1]
             finally:
                 del lines           # the bytearray exported no longer: the walk may add again
+
+    def group(self, cowords):
+        """A sentence's co-words packed once, as `add` packs them -> (the group's number, how many): for lines packed
+        later (`line`, `Later`)."""
+        get = self._ids.get
+        ids = [get(c) for c in cowords]
+        if None in ids:
+            ids = [self._id(c) for c in cowords]
+        self._gat.append(len(self._cow))
+        self._cow.extend(ids)
+        return len(self._gat) - 1, len(ids)
+
+    def line(self, w, grp, ncow, src, number, chars, text_hash, phrases, besides, starts, over):
+        """One line as `add` packs it, its word by provisional id `w` and its co-words a `group` made already."""
+        self._lines += _LINE.pack(w, src, number, chars, ncow, len(phrases), text_hash & 0xFFFFFFFF,
+                                  OVER if over else 0, besides if besides < 255 else 255,
+                                  starts if starts < STARTS_PAST else STARTS_PAST)
+        self._grp.append(grp)
+        if phrases:
+            self._phr.extend(phrases)
 
     def finish(self, keys, row_of, clauses_of, own_row, key_order, phrase_row, sources, head, places=None):
         """-> the Table. `keys`: every list row's (word, reading), by row · `row_of(word key)` -> its row or None
@@ -880,8 +901,9 @@ _CORE = {}
 
 def numbers_of(sentences, kept, asked, language, people=frozenset(), counted=None):
     """-> bytes, two a question of `asked` ([(sentence number, tokens, characters, key) or (…, start, end)], as
-    `Cores` keeps them): the words besides the word and where it starts, clipped as `Packer.add` clips them — or None
-    when a question's line is not in `sentences` as the walk read it."""
+    `Cores` keeps them; (…, [keys]): two for each of the keys, `Later`'s one question a sentence): the words besides the
+    word and where it starts, clipped as `Packer.add` clips them — or None when a question's line is not in `sentences`
+    as the walk read it."""
     out, pack = bytearray(), _NUMBERS.pack
     held, line, words, n_lines = -1, None, None, len(sentences)
     for q in asked:
@@ -896,6 +918,11 @@ def numbers_of(sentences, kept, asked, language, people=frozenset(), counted=Non
             words = line_words(kept, no, tokens, text, language, people, counted)
         if q[1] != line[0] or q[2] != line[1]:
             return None
+        if len(q) == 4 and q[3].__class__ is list:
+            for key in q[3]:
+                besides, starts = words.of_word(key)
+                out += pack(besides if besides < 255 else 255, starts if starts < STARTS_PAST else STARTS_PAST)
+            continue
         besides, starts = words.of_word(q[3]) if len(q) == 4 else words.of_span(q[3], q[4])
         out += pack(besides if besides < 255 else 255, starts if starts < STARTS_PAST else STARTS_PAST)
     return bytes(out)
@@ -1048,6 +1075,10 @@ class Cores:
         self._asked.append(self._line + (a, b))
         return 0, 0
 
+    def of_words(self, keys):
+        """One question for the line's words `keys` (a list), answered two numbers a key (`Later`)."""
+        self._asked.append(self._line + (keys,))
+
     def reads(self, read, language, people):
         """How a file no worker answered is read here: `read(path)` -> (sentences, kept counts), as the walk reads it."""
         self._read, self._language, self._people = read, language, people
@@ -1082,6 +1113,102 @@ class Cores:
                         process.terminate()
                 except Exception:
                     pass
+
+
+class Later:
+    """Coverage %'s lines kept back until the cut (COVERAGE-SPEED C, 3.0.27): a Coverage % Generate offers ~3.4× the
+    lines a Level one does (its floor is 2 uses), and the cut keeps only some rows (none, a target already met) — so the
+    walk records each sentence once (`words`: its words; `span`: a set phrase's line) and `replay` packs, after the cut,
+    only the lines of the rows it keeps, in the walk's order and by the walk's rules (over *Never longer than*, a
+    word's first line in a file alone). A record is numbers in arrays (CORE C1: no object a sentence); its co-words
+    are packed as the Packer's group at once (no set held), its words as the Packer's provisional ids. The lines' two
+    numbers: worked out at the record (one process), or one question a record to the workers (`Cores`, overlapped
+    with the walk, as today) — `Cores` sees this object as its packer: one question a record, `fill` per file."""
+
+    _SPAN, _OVER = 1, 2         # a record's flags: a set phrase's line · over *Never longer than*
+
+    def __init__(self, packer):
+        self.packer = packer
+        # Per record: the file's walk number (-1: a Finished file — no first-line rule), its source, sentence number,
+        # length, co-words' group and how many, where its words / phrases end, its flags; its text's hash
+        self._rec, self._hash = array("i"), array("I")
+        self._keys, self._phr = array("i"), array("i")  # words (provisional ids) or a phrase's index · set phrases
+        self._nums = bytearray()                        # two numbers a word (or the phrase), worked out here
+        self._got = []                                  # [(first record, answers)] from the workers (`fill`)
+        self._done = False
+
+    def __len__(self):
+        return len(self._hash)
+
+    def _add(self, seq, src, number, chars, text_hash, cowords, phrases, flags):
+        grp, ncow = self.packer.group(cowords)
+        self._phr.extend(phrases)
+        self._rec.extend((seq, src, number, chars, grp, ncow, len(self._keys), len(self._phr), flags))
+        self._hash.append(text_hash & 0xFFFFFFFF)
+
+    def words(self, seq, src, number, chars, text_hash, cowords, phrases, over, keys, line):
+        """A sentence's lines for its words `keys` (a list): `line` the walk's `_line_words` — `Cores` (a question) or
+        the line's words (the numbers now)."""
+        _id, pack, nums = self.packer._id, _NUMBERS.pack, self._nums
+        self._keys.extend([_id(key) for key in keys])
+        if line.__class__ is Cores:
+            line.of_words(keys)
+        else:
+            for key in keys:
+                besides, starts = line.of_word(key)
+                nums += pack(besides if besides < 255 else 255, starts if starts < STARTS_PAST else STARTS_PAST)
+        self._add(seq, src, number, chars, text_hash, cowords, phrases, self._OVER if over else 0)
+
+    def span(self, index, src, number, chars, text_hash, cowords, phrases, over, line, a, b):
+        """A set phrase's line (always packed: a phrase row is never past the cut's own rule here)."""
+        self._keys.append(self.packer._id(index))
+        besides, starts = line.of_span(a, b)
+        if line.__class__ is not Cores:
+            self._nums += _NUMBERS.pack(besides if besides < 255 else 255,
+                                        starts if starts < STARTS_PAST else STARTS_PAST)
+        self._add(-1, src, number, chars, text_hash, cowords, phrases, self._SPAN | (self._OVER if over else 0))
+
+    def fill(self, first, numbers):
+        """The workers' answers for the records from `first` on (`Cores`)."""
+        self._got.append((first, numbers))
+
+    def replay(self, kept):
+        """The kept lines packed (`kept`: the cut's rows' keys): every phrase line, and each word line of a kept
+        word — over *Never longer than* only the word's first line in its file, as the walk packs them."""
+        if self._done:
+            return                      # (once: a second finish of the same walk packs nothing again)
+        self._done = True
+        nums = self._nums
+        if self._got:
+            nums = b"".join(numbers for _first, numbers in sorted(self._got, key=lambda got: got[0]))
+            self._got = []
+        packer, rec, hashes, keys, phr = self.packer, self._rec, self._hash, self._keys, self._phr
+        ids = packer._ids
+        keep = {ids[key] for key in kept if key in ids}
+        last = {}
+        k0 = p0 = n = 0
+        line = packer.line
+        for r in range(len(hashes)):
+            seq, src, number, chars, grp, ncow, k1, p1, flags = rec[9 * r:9 * r + 9]
+            phrases = phr[p0:p1]
+            over = flags & self._OVER
+            if flags & self._SPAN:
+                line(keys[k0], grp, ncow, src, number, chars, hashes[r], phrases, nums[n], nums[n + 1], over)
+                n += 2
+            else:
+                for k in range(k0, k1):
+                    w = keys[k]
+                    if w in keep:
+                        if seq >= 0:
+                            if over and last.get(w) == seq:
+                                n += 2
+                                continue                # over the cap: only its first line in the file
+                            last[w] = seq
+                        line(w, grp, ncow, src, number, chars, hashes[r], phrases, nums[n], nums[n + 1], over)
+                    n += 2
+            k0, p0 = k1, p1
+        if n != len(nums):
+            raise ValueError(f"the lines' numbers ({len(nums) // 2:,}) are not the records' ({n // 2:,})")
 
 
 class TableFirsts:

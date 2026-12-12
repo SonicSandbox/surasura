@@ -144,6 +144,34 @@ class Worker:
                 self._queue.task_done()
 
 
+class StoreReader:
+    """A service's token store reader (Density's, TitleWords'), opened on its worker and closed there (SQLite's
+    thread rule): `language`, `_open_store` (() -> a reader, or None: `token_index.open_reader`), `_store` and
+    `_closed` are the service's own."""
+
+    def _token_store(self):
+        if self._closed:
+            return None
+        if self._store is None:
+            try:
+                if self._open_store is not None:
+                    self._store = self._open_store()
+                else:
+                    from app import token_index
+                    self._store = token_index.open_reader(self.language)
+            except Exception:
+                self._store = None
+        return self._store
+
+    def _shut_store(self):
+        store, self._store = self._store, None
+        if store is not None:
+            try:
+                store.close()
+            except Exception:
+                pass
+
+
 def _thaw(settings):
     from app.services.settings import thaw
     return thaw(settings or {})

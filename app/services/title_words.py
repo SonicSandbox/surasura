@@ -25,7 +25,7 @@ import threading
 import zlib
 from collections import namedtuple
 
-from app.services.automation import Worker
+from app.services.automation import StoreReader, Worker
 
 TIER_LABELS = {"now": "Current", "soon": "Soon", "goal": "Goal"}     # (library_store.TIER_LABELS: 3.0's names)
 
@@ -213,7 +213,7 @@ def _stem(rel):
     return name.rsplit(".", 1)[0] if "." in name else name
 
 
-class TitleWords:
+class TitleWords(StoreReader):
     """The window's word-card provider (one per window and language), on its own worker. `numbers`: the window's
     `moves.Numbers`; `settings`: () -> the settings dict; `open_store`: () -> a token store reader (default:
     `token_index.open_reader`); `read_standing`: (language, settings) -> {word: Standing} (default:
@@ -329,20 +329,6 @@ class TitleWords:
             self._firsts = (kept, found)
         return found
 
-    def _token_store(self):
-        if self._closed:
-            return None
-        if self._store is None:
-            try:
-                if self._open_store is not None:
-                    self._store = self._open_store()
-                else:
-                    from app import token_index
-                    self._store = token_index.open_reader(self.language)
-            except Exception:
-                self._store = None
-        return self._store
-
     # --- Anki's standing ---------------------------------------------------------------------------------------- #
     def refresh_anki(self, force=False):
         """(Any thread.) Anki's standing read again on the worker — at most every `ANKI_EVERY_S` unless `force` (a
@@ -398,15 +384,7 @@ class TitleWords:
     def close(self):
         """The store reader closed on the worker that opened it (SQLite's thread rule), then the worker."""
         self._closed = True
-
-        def shut():
-            store, self._store = self._store, None
-            if store is not None:
-                try:
-                    store.close()
-                except Exception:
-                    pass
-        self.worker.put(shut)
+        self.worker.put(self._shut_store)
         self.worker.close()
         with self._lock:
             self._firsts = None

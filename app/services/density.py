@@ -21,7 +21,7 @@ import threading
 from collections import namedtuple
 
 from app import word_selection
-from app.services.automation import Worker
+from app.services.automation import StoreReader, Worker
 
 WINDOW_H = 2.0                  # *Next 2 hours*
 SHORT_H = 0.5                   # under 30 minutes in all: listed after the rest (a 3-minute clip reads as noise)
@@ -101,7 +101,7 @@ def selection(settings):
             sel.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE))
 
 
-class Density:
+class Density(StoreReader):
     """The sheet's provider (one per window and language, while *Word list* is chosen), on its own worker. `numbers`:
     the window's `moves.Numbers`; `settings`: () -> the settings dict; `open_store`: () -> a token store reader
     (default: `token_index.open_reader`)."""
@@ -214,33 +214,11 @@ class Density:
             return None
         return {i: got[p] for i, p in full.items() if p in got}
 
-    def _token_store(self):
-        if self._closed:
-            return None
-        if self._store is None:
-            try:
-                if self._open_store is not None:
-                    self._store = self._open_store()
-                else:
-                    from app import token_index
-                    self._store = token_index.open_reader(self.language)
-            except Exception:
-                self._store = None
-        return self._store
-
     def idle(self, timeout=None):
         return self.worker.idle(timeout)
 
     def close(self):
         """The store reader closed on the worker that opened it (SQLite's thread rule), then the worker."""
         self._closed = True
-
-        def shut():
-            store, self._store = self._store, None
-            if store is not None:
-                try:
-                    store.close()
-                except Exception:
-                    pass
-        self.worker.put(shut)
+        self.worker.put(self._shut_store)
         self.worker.close()

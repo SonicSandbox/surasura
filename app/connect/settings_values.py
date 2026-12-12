@@ -1,6 +1,5 @@
-"""The values Connect's settings write (pure; P3.1 rows 3.1.2–3.1.3): moved from `app/connect/settings_panel.py` (W3.3
-P1, a pure move) so the 3.0 window's Settings computes them without Tk. The Tk panel imports them from here under its
-own names; their tests read them through it.
+"""The values Connect's settings write (pure; P3.1 rows 3.1.2–3.1.3): moved from the retired Tk panel (W3.3 P1, a pure
+move) so the 3.0 window's Settings computes them without Tk.
 
 - `connect_backlog_cap` and `connect_video_folders` are one value per language (D31): a plain value is every
   language's, a dict each its own. Setting one language keeps each other language's value as it was.
@@ -20,16 +19,6 @@ LANGUAGES = ("ja", "zh")
 STAR_URL = "https://github.com/0xzerolight/anki_miner"
 STAR_FILE = "star.json"
 
-# connect_mine_words: (value, label, the line under it) — the 2.x Tk panel's (3.0's Settings retired the row: Kantan-MO). a7
-# (Sonic, DIAGNOSIS 4: "it is i+1 AND the other stuff"): *Your list* takes every listed word, in the list's order, each
-# on its i+1 line when it has one (A7S-2: i+1 picks the line, never the order);
-# *Only i+1* is another set (`pick.py`: any word with an i+1 line, on the list or not), never a stricter *Your list*
-# (one line each: a choice card is one line high, never wider than `settings-card-w`)
-# Kyou-UL (words PROVISIONAL, 2026-11-19): *Only i+1*'s line says it makes cards for words not on your list too — 順
-# then calls them "not on your list" (a tester read that as Connect's mistake); where they go is 順's placement's
-WORDS = (("list", "Your list", "i+1 and more: every unknown word on your list, on an i+1 line if it has one."),
-         ("unknown", "Every unknown word", "Every word of the episode you don't know yet."),
-         ("i1", "Only i+1", "Only words with an i+1 line, list or not: some won't be on your list."))
 # anki_sync_delay_min (E1.1 04 §3)
 SYNC = (("About a minute after", 1), ("Right away", 0), ("Only at session start and Anki close", "off"))
 # known_from_anki's terms, in the setting's order (known_signal.TERMS) with Anki's flag colours
@@ -79,10 +68,6 @@ def sync_choices(held):
     except (TypeError, ValueError):
         label = str(held)
     return SYNC + ((label, held),)
-
-
-def sync_label(choices, held):
-    return next((label for label, v in choices if str(v) == str(held)), choices[0][0])
 
 
 def known_value(picked):

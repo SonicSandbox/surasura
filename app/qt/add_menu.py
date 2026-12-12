@@ -634,12 +634,7 @@ class Adder(QObject):
                        why=info[0])), win=self.shell)         # round 8 row 45: *Adding…* in the bar from the press
 
 
-def _alive(widget):
-    try:
-        widget.objectName()
-        return True
-    except RuntimeError:
-        return False
+_alive = qpress.alive
 
 
 # --- the stone ---------------------------------------------------------------------------------------------------- #

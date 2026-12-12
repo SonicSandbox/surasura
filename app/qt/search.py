@@ -49,12 +49,7 @@ def _iris(x0, x1):
     return g
 
 
-def _alive(widget):
-    try:
-        widget.objectName()
-        return True
-    except RuntimeError:
-        return False
+_alive = qpress.alive
 
 
 # --- the wash: a row (or the Goal dock) shown in place ------------------------------------------------------------ #

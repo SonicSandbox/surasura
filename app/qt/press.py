@@ -62,6 +62,15 @@ _due = {}                       # Press -> [its words, or None] until it has bee
 _going = {}                     # id -> a Python Qt object deleted later, kept until its C++ object goes (`let_go`)
 
 
+def alive(widget):
+    """Is `widget`'s C++ half still there (a call on a deleted one raises RuntimeError)?"""
+    try:
+        widget.objectName()
+        return True
+    except RuntimeError:
+        return False
+
+
 def room(control, end=False):
     """`control` (a button) will be pressed through `run` / `begin`: it keeps its arc's room at rest (style's
     `[presses="true"]`; `end`: a link whose words sit at its left keeps it at its right end only, `[presses="end"]`).

@@ -78,8 +78,9 @@ MATCHES = 3
 SPOT_TIMEOUT = 20 * 60.0        # the spot-check's two calls, each (the model loads, three clips heard)
 MATCHED, NOT_MATCHED = "match", "no-match"
 
-# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its rows joined), the
-# length *Never longer than* reads (`split`); None where it isn't known (a cue made elsewhere: never sent as the book)
+# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its rows joined, its
+# markup out: `shown`), the length *Never longer than* reads (`split`); None where it isn't known (a cue made elsewhere:
+# never sent as the book)
 Cue = namedtuple("Cue", "audio subtitle start end text unit size", defaults=(None, None))
 
 
@@ -412,6 +413,24 @@ def lines_only(subtitle, words, folder):
         return subtitle
 
 
+# L1 (LONGSENT-FIX s7): the subtitle markup Anki Miner strips before a card shows a line (its `strip_subtitle_markup`,
+# v3.14.0, in its order): an ASS override block, \N \n \h (a space), a WebVTT timestamp, an HTML tag (a lone < kept)
+_OVERRIDE = re.compile(r"\{\\[^}]*\}")
+_BREAK = re.compile(r"\\[nNh]")
+_STAMP = re.compile(r"<\d{2,}:\d{2}(?::\d{2})?\.\d{3}>")
+_TAG = re.compile(r"""</?[A-Za-z][A-Za-z0-9:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+
+
+def shown(text):
+    """A cue's text as its card shows it: the markup Anki Miner strips out (`<i>`, `{\\an8}`, a colour…), punctuation
+    and spaces kept — never part of the line's length (*Never longer than*) nor of the text it is matched by."""
+    if "{" in text or "\\" in text:
+        text = _BREAK.sub(" ", _OVERRIDE.sub("", text))
+    if "<" in text:
+        text = _TAG.sub("", _STAMP.sub("", text))
+    return text
+
+
 def clean(text):
     """The sync's normalisation: NFKC, letters and digits only (ruby, punctuation, spaces out)."""
     text = unicodedata.normalize("NFKC", str(text or ""))
@@ -429,6 +448,7 @@ def cues(state):
             continue
         units = f.get("units") or {}
         for n, (start, end, text) in enumerate(srt_cues(f["subtitle_file"]), 1):
+            text = shown(text).strip()          # L1: an own subtitle's markup counts for nothing (an italic line)
             out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(text)))
     return out
 

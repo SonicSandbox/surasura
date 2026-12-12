@@ -781,72 +781,24 @@ def _default_make(opener, registry, language, item_ids, settings, title, install
 
 
 def _default_asks(opener):
-    """9a's questions through a store handle of this worker's own (closed after: a pool thread keeps none)."""
-    if opener is None or getattr(opener, "mode", None) != "store" or not hasattr(opener, "handle"):
-        return ()
+    """9a's questions (`service.asks_of`), or () — a fault reads as none."""
     try:
-        store = opener.handle()
-        if store is None or not hasattr(store, "rename_asks"):
-            return ()
-        return service.asks_of(store)
+        return _default_read(opener, "rename_asks", empty=(), call=service.asks_of)
     except Exception:
         return ()
-    finally:
-        close = getattr(opener, "close", None)
-        if close is not None:
-            try:
-                close()
-            except Exception:
-                pass
 
 
-def _default_books(opener, item_id):
-    """a5-2 *Find its book…*: the library's books, likeliest first for `item_id`'s audiobook (`Store.library_books`),
-    through a store handle of this worker's own (closed after)."""
+def _default_read(opener, name, *args, empty=None, call=None):
+    """`Store.<name>(*args)` — or `call(store)`, a store that has `name` — through a store handle of this worker's own
+    (closed after: a pool thread keeps none); `empty` with no store to read. The books for a5-2 *Find its book…*
+    (`library_books`), Kura-AB2's audiobooks (`book_audiobooks`), Kura-AB5's book parts and new versions."""
     if opener is None or getattr(opener, "mode", None) != "store" or not hasattr(opener, "handle"):
-        return []
-    try:
-        store = opener.handle()
-        if store is None or not hasattr(store, "library_books"):
-            return []
-        return store.library_books(item_id)
-    finally:
-        close = getattr(opener, "close", None)
-        if close is not None:
-            try:
-                close()
-            except Exception:
-                pass
-
-
-def _default_read(opener, name, *args):
-    """Kura-AB5: `Store.<name>(*args)` through a store handle of this worker's own (closed after), or None."""
-    if opener is None or getattr(opener, "mode", None) != "store" or not hasattr(opener, "handle"):
-        return None
+        return empty
     try:
         store = opener.handle()
         if store is None or not hasattr(store, name):
-            return None
-        return getattr(store, name)(*args)
-    finally:
-        close = getattr(opener, "close", None)
-        if close is not None:
-            try:
-                close()
-            except Exception:
-                pass
-
-
-def _default_audiobooks(opener, item_id):
-    """Kura-AB2 *Pick its audiobook…*: the book part `item_id`'s book and the library's audiobooks with no book,
-    likeliest first (`Store.book_audiobooks`), through a store handle of this worker's own (closed after)."""
-    if opener is None or getattr(opener, "mode", None) != "store" or not hasattr(opener, "handle"):
-        return None
-    try:
-        store = opener.handle()
-        if store is None or not hasattr(store, "book_audiobooks"):
-            return None
-        return store.book_audiobooks(item_id)
+            return empty
+        return call(store) if call is not None else getattr(store, name)(*args)
     finally:
         close = getattr(opener, "close", None)
         if close is not None:
@@ -991,8 +943,8 @@ class NeedsYou(QObject):
         # what the entries are read from, each on a worker (tests replace them)
         self.read_connect = service.read_connect
         self.read_asks = lambda: _default_asks(opener)
-        self.read_books = lambda item_id: _default_books(opener, item_id)      # a5-2 (Hon)
-        self.read_audiobooks = lambda item_id: _default_audiobooks(opener, item_id)   # Kura-AB2
+        self.read_books = lambda item_id: _default_read(opener, "library_books", item_id, empty=[])   # a5-2 (Hon)
+        self.read_audiobooks = lambda item_id: _default_read(opener, "book_audiobooks", item_id)   # Kura-AB2
         # Kura-AB5: a book's every part (a list row's whole-book Remove) and the book a new version may replace (New
         # arrivals' *Replace 「…」*), each on a worker
         self.read_book = lambda item_id: _default_read(opener, "book_items", item_id)

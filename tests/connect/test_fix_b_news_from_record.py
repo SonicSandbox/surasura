@@ -3,7 +3,7 @@
 What the rule protects: a Connect run with no window can mark a word first. Its read leaves the record saying the
 window has something to show. If the window's next read finds nothing new and answered "no news", the user never sees
 the word: the dashboard only learns of it from the record. So a read with nothing new still reports news while a
-marked word is unshown, and only `mark_shown` (the window listing it) turns the news off.
+marked word is unshown (the retired Tk window's `mark_shown` was what turned it off: lean).
 
 Anki is faked at the app.anki_connect functions the reader calls, and its active profile is pinned to DevTest so no
 loopback call is made. The record and KnownWord.json live in the per-test temp root (conftest's SURASURA_TEST_ROOT).

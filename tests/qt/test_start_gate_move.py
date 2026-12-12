@@ -47,8 +47,7 @@ class FakeMove:
         self.calls = []
         self.wait = wait
 
-    def __call__(self, st, progress=None, cancel=None, source=None, fresh=False, restart=False, move=False,
-                 on_wait=None):
+    def __call__(self, st, cancel=None, fresh=False, move=False, on_wait=None):
         self.calls.append(move)
         if self.wait is not None and on_wait is not None:
             on_wait(self.wait)
@@ -404,8 +403,7 @@ class WaitThenMove(FakeMove):
         super().__init__(answer)
         self.pressed = pressed
 
-    def __call__(self, st, progress=None, cancel=None, source=None, fresh=False, restart=False, move=False,
-                 on_wait=None):
+    def __call__(self, st, cancel=None, fresh=False, move=False, on_wait=None):
         self.calls.append(move)
         on_wait([{"kind": "connect"}])
         assert self.pressed.wait(5)                                    # *Not now* pressed after the wait ended

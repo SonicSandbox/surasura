@@ -1992,6 +1992,7 @@ def _pick(steps, ledger, lang, job, record=True):
         raise Wait(MOVED.format(folder=folder) if folder else NO_VIDEO, look=False)
     pairing = steps.pairing(lang, job)
     before = ledger.picked(jid) or {}
+    mode = _spoilers_now(steps, lang)       # (s6: read before the pick — a switch during it is a mismatch, picked again)
     # Michi-NT (Mattias #XP44T6): its library copy wasn't timed, and the same subtitle re-timed beside its video was
     # found (`_fit`, `retimed_beside`) — picked from that file, for that video, while it is there
     beside = before.get("beside") if book is None and subtitle is None else None
@@ -2018,11 +2019,20 @@ def _pick(steps, ledger, lang, job, record=True):
     with _reads_once(steps):        # DSA-CONNECT 2: and its pairing and row read once, in one open
         words, best = _best(seen, ledger, lang, job, words, got.get("file")) if book is None else (words, [])
         words, sources = _borrow(seen, lang, job, words)
+    # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
+    best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
+    words = [w for w in words if not w.get(UNWATCHED)]
+    if any(w.get("waits") for w in best):
+        # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
+        made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
+        best = [w for w in best if not (w.get("waits") and (w["word"], w["reading"]) in made)]
     picked = {"words": words, "file": got.get("file"), "subtitle": got.get("subtitle"),
               "video": video, "pairing": fit_check.version(pairing), "profile": got.get("profile"),
               "anki_miner": got.get("anki_miner")}
     if sources:
         picked["sources"] = sources                 # Kantan-SD 6: the other episodes its words' lines are cut from
+    if mode != _ALLOWED:
+        picked[SPOILERS] = mode                     # SPOILER-FALLBACK s6: the mode it was picked for (`_spoilers_moved`)
     left = _left_out(got, declined, outcomes, skipped, best)
     if left:
         picked["left"] = left                       # Kantan-MA: why a word of it gets no card (`ledger.left_of`)
@@ -2161,6 +2171,8 @@ def _best(steps, ledger, lang, job, words, here):
                     continue                        # (a safe line outside the library: no job can cut it)
                 if steps.video(lang, {"item_id": top.item_id}) is not None:
                     kept.append(dict(w, **{"from": top.item_id}))       # Kantan-SD 6: cut there, made by this job
+                    if spoiled:                     # (its own line never: SPOILER-FALLBACK, kept in `own` by `_borrow`)
+                        kept[-1][UNWATCHED] = True
                     continue
                 if ledger.queue_level(lang, top.item_id, [key], source=level.BEST,
                                       store_id=job.get("store_id")) is None:
@@ -2174,6 +2186,11 @@ def _best(steps, ledger, lang, job, words, here):
         log.info("Connect: Best sentences not kept (%s): %s", lang, e)
         return _all_wait(words) if spoiled else (words, [])
     return kept, moved
+
+
+# SPOILER-FALLBACK (3.0.27): a word `_best` cut from another episode's line because its own is past what you've watched
+# carries this (in `own` once `_borrow` picked it there): no fallback puts it back on its own line — it waits
+UNWATCHED = "unwatched"
 
 
 def _all_wait(words):
@@ -2223,14 +2240,24 @@ def _borrow(steps, lang, job, words):
     return out, sources
 
 
-def _own_lines(picked, which):
+def _own_lines(picked, which, unwatched=lambda w: False):
     """Kantan-SD 6: the words cut from another episode's line that `which(word)` names put back on their own lines
-    (`own`, kept by `_borrow`), in place; an episode no word is cut from any more leaves `sources` -> their keys."""
-    words, back = picked.get("words") or [], []
-    for n, w in enumerate(words):
-        if w.get("from") is not None and w.get("own") and which(w):
-            words[n] = w["own"]
-            back.append((w["word"], w["reading"]))
+    (`own`, kept by `_borrow`), in place; an episode no word is cut from any more leaves `sources` -> their keys.
+    SPOILER-FALLBACK: one whose own line is past what you've watched (`unwatched(word)`, `_unwatched_of`) never goes
+    back: it leaves the words (the list itself: `_mine`'s next batch reads it) and waits (`left`, `LEFT_WAITS`: made
+    once you've watched it, `level.unwait`) — its key returned too."""
+    from app.connect.ledger import LEFT_WAITS
+    words, back, kept = picked.get("words") or [], [], []
+    for w in words:
+        if w.get("from") is None or not w.get("own") or not which(w):
+            kept.append(w)
+            continue
+        back.append((w["word"], w["reading"]))
+        if unwatched(w):
+            picked.setdefault("left", []).append({"word": w["word"], "reading": w["reading"], "why": LEFT_WAITS})
+        else:
+            kept.append(w["own"])
+    words[:] = kept
     used = {str(w["from"]) for w in words if w.get("from") is not None}
     sources = {item: src for item, src in (picked.get("sources") or {}).items() if item in used}
     picked.pop("sources", None)
@@ -2260,7 +2287,50 @@ def _fit_sources(steps, lang, job, picked):
             src["offset"] = offset
             continue
         log.info("Connect: job %s: item %s isn't timed (%s): its words keep their own lines", job["id"], item_id, why)
-        _own_lines(picked, lambda w, item=int(item_id): w["from"] == item)
+        _own_lines(picked, lambda w, item=int(item_id): w["from"] == item, _unwatched_of(steps, lang, job, picked))
+
+
+def _unwatched_of(steps, lang, job, picked):
+    """SPOILER-FALLBACK -> word -> is its own line (the mined episode's) past what you've watched? `_best` said so at the
+    pick (`UNWATCHED`); a pick saved before it said so (an older Surasura's, resumed) asks *Spoilers* again, once, as
+    `_best` does. Never for an ask (*Mine this*, *Mine now*: that episode's own lines, the learner's press)."""
+    if job.get("asked_at") or job.get("kind") == ASKED:
+        return lambda w: False
+    now = []
+
+    def unwatched(w):
+        if w["own"].get(UNWATCHED):
+            return True
+        if not now:
+            settings = getattr(steps, "_settings", None)    # (a stand-in steps without settings: Allowed's)
+            now.append(settings is not None and _spoiled(settings(lang), lang, picked.get("file")))
+        return now[0]
+    return unwatched
+
+
+# SPOILER-FALLBACK s6: the *Spoilers* mode a pick was made for (`_pick`; saved only when it isn't Allowed, so a pick
+# saved without one — Allowed's, or an older Surasura's — reads as Allowed)
+SPOILERS = "spoilers"
+_ALLOWED = "allowed"            # (`sentences.ALLOWED`, without importing it at every pick)
+
+
+def _spoilers_now(steps, lang):
+    """*Spoilers* as it is now (`sentences.spoilers_of`); a stand-in `steps` without settings: Allowed's."""
+    settings = getattr(steps, "_settings", None)
+    if settings is None:
+        return _ALLOWED
+    from app.connect import sentences
+    return sentences.spoilers_of(settings(lang))
+
+
+def _spoilers_moved(steps, lang, job, picked):
+    """SPOILER-FALLBACK s6: was the job's saved pick made under another *Spoilers* mode than today's (switched since,
+    or saved by a Surasura that never said: Allowed's)? Then its lines may be ones *Spoilers* no longer allows (or
+    keeps from it): it is picked again (`Repick`, E17's path) — its made cards kept, never sent again. Never an ask
+    (the learner's press: that episode's own lines) nor a book (its pick never reads *Spoilers*)."""
+    if job.get("asked_at") or job.get("kind") == ASKED or picked.get("reading"):
+        return False
+    return picked.get(SPOILERS, _ALLOWED) != _spoilers_now(steps, lang)
 
 
 # The outcomes that are the line's (or its file's), not the word's: Anki Miner didn't find the word on that line, or
@@ -2268,17 +2338,19 @@ def _fit_sources(steps, lang, job, picked):
 BACK_HOME = ("not_found", "media_failed")
 
 
-def _back_home(picked, outcomes):
+def _back_home(picked, outcomes, unwatched=lambda w: False):
     """Kantan-SD 6 (PROVISIONAL): a word cut from another episode's line that got no card there for a reason of that
     line or its file — `BACK_HOME`, or the episode's video or subtitle couldn't be read (`run_error`: its run never
     began; never CANCELLED: a Stop or a review (OPEN 40) says nothing about the line, its words wait there) — goes back to its own line (`_own_lines`), its outcome `not_attempted`: the job's next batch makes what
     Nearest would have, and only what fails there too is named *Not made from this episode*. As they are: a word
     merged into another's card (`filter`), a duplicate, no definition, Anki's own refusal, a word in doubt — its own
-    line would answer the same, or its card may be there -> the keys put back."""
+    line would answer the same, or its card may be there -> the keys put back. SPOILER-FALLBACK: one whose own line
+    is past what you've watched (`unwatched`, `_own_lines`) waits instead — its outcome `not_attempted` too, so it is
+    never kept as turned down for the episode (`Ledger.declined`) and is made once you've watched it."""
     lost = {(o["word"], o["reading"]) for o in outcomes
             if (o["outcome"] in BACK_HOME and not o.get("filter"))
             or (o["outcome"] == "not_attempted" and o.get("run_error") and o["run_error"] != "CANCELLED")}
-    back = set(_own_lines(picked, lambda w: (w["word"], w["reading"]) in lost)) if lost else set()
+    back = set(_own_lines(picked, lambda w: (w["word"], w["reading"]) in lost, unwatched)) if lost else set()
     for o in outcomes:
         if (o["word"], o["reading"]) in back:
             o["outcome"], o["note_id"] = "not_attempted", None
@@ -2616,6 +2688,8 @@ def _fit(steps, ledger, lang, job):
     pairing = steps.pairing(lang, job)
     if fit_check.version(pairing) != picked.get("pairing"):
         raise Repick()                      # E17: hato re-timed it, or a new subtitle
+    if _spoilers_moved(steps, lang, job, picked):
+        raise Repick()                      # SPOILER-FALLBACK s6: picked under another *Spoilers* than today's
     if picked.get("reading"):
         picked["offset"] = 0.0              # Z-9: a book's sentences have no times: nothing to check
         ledger.set_state(jid, "mining", picked=picked)
@@ -2727,6 +2801,8 @@ def _mine(steps, ledger, lang, job, record=True):
             _fail_mining(steps, ledger, lang, job, record)
         if fit_check.version(steps.pairing(lang, job)) != picked.get("pairing"):
             raise Repick()                  # E17 before every batch (intent keeper #7): hato re-timed it meanwhile
+        if _spoilers_moved(steps, lang, job, picked):
+            raise Repick()                  # SPOILER-FALLBACK s6: *Spoilers* changed since the pick (a resumed job)
         if picked.get("beside") and _stamp(picked["beside"]) != picked.get("beside_at"):
             raise Repick()                  # Michi-NT: the subtitle beside its video changed or went since its check
         if any(fit_check.version(steps.pairing(lang, dict(job, item_id=int(item)))) != src.get("pairing")
@@ -2780,11 +2856,13 @@ def _mine(steps, ledger, lang, job, record=True):
         if got.get("tag_pending"):          # the names' tag Anki didn't take: added before filling (adversary #7)
             pending = sorted(set(_pending(ledger, jid)) | set(got["tag_pending"]))
             ledger.set_state(jid, "mining", tag_pending=json.dumps(pending))
-        if _back_home(picked, got["outcomes"]):
+        if _back_home(picked, got["outcomes"], _unwatched_of(steps, lang, job, picked)):
             # Kantan-SD 6: a word another episode's line gave no card goes on its own line in the next batch — before
             # the read-back, so a Stop or Anki gone before it never leaves the other line's answer settled
             ledger.set_state(jid, "mining", picked=picked)
             by_key = {(w["word"], w["reading"]): w for w in words}
+            todo = [w for w in todo if (w["word"], w["reading"]) in by_key]     # (SPOILER-FALLBACK: a word that
+            #                                                                     waits is no word of this batch now)
         try:
             if stopped or paused or got.get("doubt") or any(o["outcome"] == "uncertain" for o in got["outcomes"]):
                 # #47: a batch you stopped is read back by the job's tag like one in doubt: every card that reached

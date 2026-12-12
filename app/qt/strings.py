@@ -2696,7 +2696,7 @@ BEST_VIEW_TIPS = {"whole": "New words an hour from where you are to its end\n•
                   "next": "New words an hour in each title's next 2 hours\n• Which title to watch next"}
 BEST_SUB = {"whole": "New words an hour to its end · your word list",
             "next": "New words an hour in its next 2 hours · your word list"}
-BEST_TIERS = {"now": "Current", "soon": "Soon", "goal": "Goal"}
+BEST_TIERS = EXTRACT_SECTIONS          # a title's section by its tier: one table (library_store.TIER_LABELS' three)
 BEST_META = "{n} new · {hours}"
 BEST_META_REST = "rest: {n} new · {hours}"
 BEST_RATE = "{rate} /h"

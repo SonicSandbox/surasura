@@ -241,6 +241,18 @@ def test_a_books_word_whose_every_sentence_is_past_never_longer_than_waits(cap, 
                                        "why": pick.REASONS["too-long"]}]
 
 
+def test_a_held_book_words_reason_reads_the_same_on_the_hover_and_in_the_episodes_window():
+    # why (LONGSENT-FIX s7, Sonic 12-11): the reason a book word waits is said in the approved words, the same on the
+    # row's ✓ hover (`view_rows.no_card_words`) and in *Not made from this episode* (`strings.UNMINED_LEFT_LINE`)
+    # — both show the pick's own text, so a held word says it wherever its record is read
+    from app.qt import strings
+    from app.services import view_rows
+    said = "All sentences in this file exceed your limit. This word waits for a shorter sentence."
+    assert pick.REASONS["too-long"] == said
+    assert view_rows.no_card_words([("血の池", pick.REASONS["too-long"])]) == f"\n1 word got no card: 「血の池」 — {said}"
+    assert strings.UNMINED_LEFT_LINE.format(word="血の池", why=pick.REASONS["too-long"]) == f"血の池 · {said}"
+
+
 def test_a_word_held_for_its_long_sentences_is_sent_from_a_later_file_with_a_shorter_one():
     # why (B2: "it stays new and is picked up from a later file"; nothing is kept of it): 其処 is said in 蜘蛛の糸_01
     # only in sentences past 100 characters, and in 蜘蛛の糸_02 in one of 75 — the next file's pick sends it

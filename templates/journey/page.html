@@ -133,15 +133,18 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln.sel { background:var(--accent-wash); border-left-color:var(--accent); }
 .ln .tx { font:400 var(--ssz)/1.5 var(--f-ja); } .zh .ln .tx { font-family:var(--f-zh); }
 .ln .tx b { color:var(--accent); font-weight:700; }
-.ln .tx .li { display:inline-grid; place-items:center; width:18px; height:18px; margin-left:6px; vertical-align:2px; font:700 10px var(--f-ui); cursor:default; }
-.ln .tx .cm { margin-left:8px; }
+.ln .lt { flex:1; min-width:0; }
+/* the marks' own column (JOURNEY-ICONS s3, Sonic 12-11: "consistent and right justified"): one slot at the row's right
+   edge, the same x on every row whatever the sentence's length, as tall as its first line; empty on a row with none */
+.ln .lm { flex:none; width:22px; height:calc(var(--ssz) * 1.5); display:flex; align-items:center; justify-content:center; }
+.ln .lm .li { display:inline-grid; place-items:center; width:18px; height:18px; font:700 10px var(--f-ui); cursor:default; }
 /* each mark drawn, never the sentence's text (JOURNEY-ICONS, Sonic 12-10: an icon, its words in the hover): ★ the
    card's (green box) · ☆ Surasura's pick (dashed box) · ⧗ card asked · the spinner, making it · ! in a ring, no card yet
    (warn). The first meeting has none (Sonic 12-11: its setting already puts it first) */
-.ln .tx .cm::before { content:"★"; } .ln .tx .cm.pick::before { content:"☆"; }
-.ln .tx .cm.pick { border-style:dashed; opacity:.8; }
-.ln .tx .ak { color:var(--ink-dim); } .ln .tx .li svg.i { vertical-align:0; }
-.ln .tx .ak.waits { width:14px; height:14px; margin-left:8px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .tx .ak.waits::before { content:"!"; }
+.ln .lm .cm::before { content:"★"; } .ln .lm .cm.pick::before { content:"☆"; }
+.ln .lm .cm.pick { border-style:dashed; opacity:.8; }
+.ln .lm .ak { color:var(--ink-dim); } .ln .lm .li svg.i { vertical-align:0; }
+.ln .lm .ak.waits { width:14px; height:14px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .lm .ak.waits::before { content:"!"; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
 .wf-icon .src .sn { display:none; }
@@ -997,7 +1000,7 @@ function lineId(ln, src) {
    key the page sent, kept on the ask), so a reload or another window shows them too. The asked line's tag says it
    (pending · running · waits, its hover what for), then the card's ★ once made from it; only that line, never the
    word's others. A press still on its way (`send`) is the page's own until its answer. Words PROVISIONAL.
-   JOURNEY-ICONS (Sonic 12-10): the tag is an icon at the sentence's end (⧗ · the spinner · ! in a ring), its words in
+   JOURNEY-ICONS (Sonic 12-10): the tag is an icon in the row's mark column (⧗ · the spinner · ! in a ring), its words in
    its hover: its name first, then the why without the name it may start with. */
 const ASKS = new Map(), MADE_W = new Set();
 const ASK_STATES = ["pending", "running", "waits", "made"];
@@ -1151,7 +1154,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
   const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
-  // the line its card holds (or will take): one icon at the sentence's end, the words in its hover (STORE-SWEEP 4, Sonic
+  // the line its card holds (or will take): one icon in the row's mark column (s3), the words in its hover (STORE-SWEEP 4, Sonic
   // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for the card that is made, a dashed ☆
   // for the card that will be made (Surasura's pick; Sonic 12-11, PROVISIONAL)
   const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && pick;   // (`pick`: never an asked word's)
@@ -1161,7 +1164,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}${cm}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div><span class="lm">${cm}</span>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
    number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of
@@ -1518,7 +1521,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["★ at a sentence's end: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],

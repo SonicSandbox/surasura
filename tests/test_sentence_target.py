@@ -559,3 +559,39 @@ def test_the_one_time_note_says_both_numbers_once_per_language_never_per_library
     assert len(shown) == 1
     h2.coverage_moved("zh", 90, 70)                              # the other language's own move: its own note
     assert len(shown) == 2 and "70% of sentences" in shown[1]
+
+
+def _progressive(root):
+    """results/progressive_learning_list.csv as written: (its header, its rows' words), or None when there is none."""
+    path = root / "results" / "progressive_learning_list.csv"
+    if not path.exists():
+        return None
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        head = next(reader, [])
+        return head, [row[head.index("Word")] for row in reader if row]
+
+
+@pytest.mark.parametrize("order", ["priority", "content"])
+@pytest.mark.parametrize("library", ["ja", "zh"], indirect=True)
+def test_a_met_target_writes_an_empty_journey_never_the_last_generates(library, order):
+    # Why (COVERAGE-SPEED D; red first: the file was left as the run before wrote it): a Generate whose sentence target
+    # is already met lists no word, and its journey (the rows handed to it in the run, else this file) and every
+    # reader of the progressive list (Junban, Connect, surasura-cli) must read that — no words — never the words an
+    # earlier Generate listed. The empty list keeps the progressive list's own header.
+    root, language = library
+    assert _generate(root, language, "--target-coverage=20", f"--coverage-order={order}") is None
+    head, words = _progressive(root)
+    learned = _rows(root)
+    assert words and learned, "20 %: words to learn, and a journey with them"
+    assert [c for c in head if not c.startswith(("Context ", "Src "))] == list(analyzer.PROGRESSIVE_HEAD), \
+        "the empty list's header is a written one's, but the sentences"
+    known = [{"dictForm": word, "knownStatus": "KNOWN"} for word, _reading in learned]
+    (root / "User Files" / language / "KnownWord.json").write_text(json.dumps({"words": known}, ensure_ascii=False),
+                                                                   encoding="utf-8")
+    assert _generate(root, language, "--target-coverage=20", f"--coverage-order={order}") is None
+    assert _rows(root) == [], "those words known: 20 % is met before any word"
+    assert _progressive(root) == (list(analyzer.PROGRESSIVE_HEAD), []), "the journey's list: written, empty"
+    from app import journey_render
+    assert journey_render._records(str(root / "results" / "progressive_learning_list.csv")) == [], \
+        "the page drawn from the file reads no words"

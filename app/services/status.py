@@ -426,6 +426,8 @@ def mirror_connect(registry, got):
             title = CONNECT_SENTENCE_FROM.format(title=title, source=source)
         if getattr(item, "stopping", None):              # try a9.1: a Stop asked — said at once, as the row's pill
             step = (f"{title} · {CONNECT_STOPPING}" if title else CONNECT_STOPPING, None, None)
+        elif getattr(item, "listening", None):         # RR-FIX (B): the row's words, never a percent that can't move
+            step = (f"{title} · {item.listening}" if title else item.listening, None, None)
         elif item.progress is not None:
             doing = f"{item.doing} {item.progress}%" if item.doing else f"{item.progress}%"
             step = (f"{title} · {doing}" if title else doing, None, None)

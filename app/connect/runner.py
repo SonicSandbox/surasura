@@ -2641,7 +2641,8 @@ def _fit(steps, ledger, lang, job):
 
     def listening():                    # Tsu-W: a raw video's speech heard by tsubasa — minutes: the row says so
         try:
-            ledger.set_state(jid, "fit-check", progress={"step": fit_check.LISTENING})
+            # RR-FIX (B): with when it began, so the row counts its minutes (`feed.listening_words`)
+            ledger.set_state(jid, "fit-check", progress={"step": fit_check.LISTENING, "at": round(time.time())})
         except Exception:
             log.warning("Connect couldn't save that it's listening to an episode", exc_info=True)
     steps.on_listening = listening      # read by `Steps.fit` for this job's check only
@@ -5126,14 +5127,15 @@ class Steps:
         from app.connect import anki_session, library, shelf
         with self._open(lang) as store:
             ids = library.note_ids(store)
-        gone = shelf.gone_notes(self._anki(), ids)
+        anki = self._anki()
+        gone = shelf.gone_notes(anki, ids)
         if gone and anki_session.waiting(self.url, self.loaded) is not None:
             return []                       # another profile now: nothing marked, asked again (never `looked`)
         if gone and len(gone) == len(ids) >= ALL_GONE_MIN:
             log.warning("Connect's deleted-card check: Anki has none of the %d notes the library holds; nothing "
                         "marked gone", len(ids))
             gone = []
-        if gone and not self._ask_why(lang, gone):
+        if gone and not self._ask_why(lang, gone, anki):
             return []                       # not remembered: nothing marked, asked again next run (Kyou-DW)
         if gone:
             with self._open(lang) as store:
@@ -5142,13 +5144,13 @@ class Steps:
         self._keep_old(lang)
         return gone
 
-    def _ask_why(self, lang, gone):
+    def _ask_why(self, lang, gone, anki=None):
         """Kyou-DW: the look's gone notes remembered as deleted by you (`deleted.seen`: *Needs you* asks why), before
         the store forgets them -> False when they couldn't be (logged: the look marks nothing and asks again next run,
-        so no delete goes unasked)."""
+        so no delete goes unasked). `anki`: the look's own, for a Swap's old card (RR-FIX)."""
         try:
             from app.connect import deleted
-            deleted.seen(lang, gone)
+            deleted.seen(lang, gone, anki=anki)
             return True
         except Exception:
             log.warning("Connect couldn't keep the cards you deleted to ask why; it looks again next run",
@@ -5959,8 +5961,11 @@ class Steps:
                 # (a clip may start up to `browser.COVER_SLACK` after its line: its .srt's cue is cut to start at 0
                 # too — never a negative start, which Anki Miner's run file refuses)
         else:
+            from app.cli import verbs
             from app.connect import lineup
-            groups, rest = lineup.split(words, lined)
+            # LONGSENT-FIX (C2): a word whose sentence is within *Never longer than* but whose spoken unit runs past
+            # it goes as the book (Anki Miner cuts it to the sentence; no sentence audio)
+            groups, rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             # RR-48HWFH: each file's words with a copy of its subtitle holding only their lines (Anki Miner parses the
             # whole subtitle it is handed: a one-file audiobook's is the whole book's), one folder a file
             lines = os.path.join(self.run_dir(job), "lines")
@@ -6063,8 +6068,9 @@ class Steps:
         if lined:
             # SWAP-BOOK: a book lined up with its audiobook — its word placed there is cut from the audio, as `mine`
             # cuts it (`lineup.split`, its file's lines alone); not placed, it renders on the book's line
+            from app.cli import verbs
             from app.connect import lineup
-            groups, _rest = lineup.split(words, lined)
+            groups, _rest = lineup.split(words, lined, cap=verbs._sentence_length(self._settings(lang))[2])
             if groups:
                 (audio, srt), words = next(iter(groups.items()))
                 picked = dict(picked, reading=None, video=audio, offset=0.0,

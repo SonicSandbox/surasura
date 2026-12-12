@@ -53,6 +53,30 @@ def test_a_word_the_pick_leaves_out_is_kept_with_why_and_read_back(tmp_path, lan
     assert L.left_of(lang, [1], path) == {1: [{"word": sung[0], "why": pick.REASONS["sung"]}]}
 
 
+def test_a_word_held_for_its_long_sentences_is_named_and_mined_from_the_next_episode(tmp_path):
+    # why (LONGSENT-FIX B2): a book's word whose every sentence is past *Never longer than* is held, never refused —
+    # the episode's window says why, and the runner keeps nothing of it (no outcome, never `declined`) that would stop
+    # the next file's job mining it once that file's pick sends it (the pick's side: test_book_sentences' 其処)
+    held = ("一部始終", "イチブシジュウ")
+    steps = FakeSteps(str(tmp_path), {"line": {"ja": [1, 2]}, "queue": {"ja": [1, 2]},
+                                      "words": {"1": [("迷宮", "メイキュウ")], "2": [held, ("大衆", "タイシュウ")]}})
+    real = steps.pick
+
+    def picked(lang, job, *a, **kw):
+        got = real(lang, job, *a, **kw)
+        if job["item_id"] == 1:
+            got["not_offered"] = [{"word": held[0], "reading": held[1], "orth": held[0], "reason": "too-long",
+                                   "why": pick.REASONS["too-long"]}]
+        return got
+    steps.pick = picked
+    path = str(tmp_path / "ledger.sqlite")
+    _run(steps, path, "ja")
+    assert L.left_of("ja", [1], path)[1] == [{"word": held[0], "why": pick.REASONS["too-long"]}]
+    mined = {entry[1]: entry[3] for entry in steps.log if entry[0] == "mine"}
+    assert mined == {1: ["迷宮"], 2: [held[0], "大衆"]}
+    assert L.left_of("ja", [2], path)[2] == []
+
+
 def test_a_word_with_a_card_already_is_never_named_as_not_made(tmp_path):
     # why: "already has a card" is no word missing a card: listing every carded word would bury the real ones
     path = str(tmp_path / "ledger.sqlite")

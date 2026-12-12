@@ -27,7 +27,10 @@ dictionary, and the app ships only the result:
              a number, or a one-character pronoun (这, 那, 每), before a measure word: 一碗, 这次, 两杯.
            A name jieba tags as one (王小明), and a doubled word whose single form CC-CEDICT lists (开开心心, 休息休息),
            stay whole. And VERB_OBJECT, a hand-checked list of literal verb + object phrases CC-CEDICT doesn't list,
-           is read as the verb and its object (喝咖啡 is 喝 + 咖啡, even where jieba tags it a name). A number written in several pieces is one piece (一万二千 + 名, never 一 + 万一 + 千 + 名).
+           is read as the verb and its object (喝咖啡 is 喝 + 咖啡, even where jieba tags it a name); DEGREE_VERBS, a
+           hand-checked list of 十分 / 非常 … + a verb, as their two words (十分想念 is 十分 + 想念); and POTENTIALS, a
+           hand-checked list of a verb + 不 / 得 + its complement, as the three (看不到 is 看 + 不 + 到; 愿不愿意 is
+           愿 + 不 + 愿意). A number written in several pieces is one piece (一万二千 + 名, never 一 + 万一 + 千 + 名).
            Where CC-CEDICT lists a number + a measure word, the dictionary still wins — unless it is a count: one the
            treebanks cut after the number in most of their uses, at least twice (一个, 一次, 一种, 一家 are cut; 一下,
            一些, 一样, 一起 are kept whole by the treebanks, the months, 一方面, 两岸 have no measure word).
@@ -122,6 +125,39 @@ VERB_OBJECT = frozenset("""
     拍电报 拍肩膀 拍苍蝇 拿薪水 拿大奖 换尿布 换衣服 换车票 换零钱 搬东西 搬书本 放唱片 放寒假 放烟火 放长假 洗地板
     洗头发 洗照片 洗衣服 炒年糕 炒栗子 炒花生 炒青菜 炒豆子 爬楼梯 玩电脑 看球赛 租厂房 租房子 穿便衣 穿耳洞 穿衣服
     订合同 订房间 订机票 订杂志 说坏话 说心里话 跳交谊舞 跳街舞 踢足球 送礼物 逛公园 逛商场 逛商店 逛庙会
+""".split())
+# 十分 / 非常 / 特别 / 相当 / 比较 / 有点 + a verb, entries jieba keeps whole that CC-CEDICT lacks, read as the adverb and the
+# verb (ZH-CUT-2, the lead's call 2026-12-08: a hand-checked list; the Japanese anchor: とても + 会いたい). Read one by one
+# from jieba's entries a degree adverb + a verb (a word, or one character) jieba tags no noun: left out is 比较认知
+# 'comparative cognition', a field's name.
+DEGREE_VERBS = frozenset("""
+    十分想念 十分注意 十分满意 十分相似 十分重视 有点像 有点烦 比较完善 比较忙 比较满意 比较烦 特别注意 非常感激 非常适合
+    非常重视
+""".split())
+# A verb's potential complement, entries jieba keeps whole that CC-CEDICT lacks (看不到 ×723 in its dictionary), read as
+# the verb, 不 / 得 and the complement — and a verb asked A-not-A (愿不愿意) as its three (ZH-CUT-2, the lead's call
+# 2026-12-08: a hand-checked list; the Japanese anchor: 見えない is 見える + ない, the verb counts). Read one by one from
+# jieba's entries of 3-4 characters that are a one-character verb + 不 / 得 + a word or one character, tagged a verb:
+# left out are idioms and set words (倒不如 'had better', 切不可 'must never', 弄不好 'maybe', 抹不开 'embarrassed',
+# 备不住, 倒不开, 吃不香, 担不是 / 陪不是 'apologise'), pieces of longer idioms (爱不释, 遇不惊, 死不降), names (包不同),
+# no potential (避不作答, 谢不当) and V不得 'must not V' (吃不得, 看不得, 听不得, 受不得, 认不得: 得 is no complement).
+# Each is cut 1 + 1 + the rest.
+POTENTIALS = frozenset("""
+    买不到 做不了 做不来 做得来 停不下 停不下来 停不住 像不像 关不上 关不了 关不住 养不起 凑不出来 出不去
+    出不来 出不起 分不出 分不开 分得出 办不完 办不成 办得到 卖不掉 印不出 印不到 压不住 压不碎 去不成
+    发不出 发不起 吃不出 吃不完 吃不起 吃得出 吓不了 吓不倒 听不出 听不出来 听不清 听不进 听得出 咽不下
+    嚼不了 回不去 回不来 回得来 坐不住 坐不稳 坐不起 射不出 射不到 带不带 帮不上 帮不了 应不应该 开不动
+    弹不出 待不住 忘不掉 想不出 想不起 想得到 愿不愿 愿不愿意 懂不懂 打不住 打不倒 打不垮 打不开 扯不上
+    扳不倒 扶不起 找不出 承不承认 抓不住 投不准 投不出 投不到 折不断 抬不动 抹不掉 抽不出 担不起 拔不出
+    拔不到 拥不拥护 拦不住 拿不住 拿不出 拿不定 挂不上 挂不下 挂不住 挑不出 挣不脱 推不开 掩不住 提不出
+    提不到 提不起 提不起来 搁不下 搁不住 搞不到 搞不定 搞不搞 摆不下 摔不掉 撑不住 擦不掉 攀不上 收不到
+    改不了 攻不上 攻不下 攻不破 放不开 斗不过 服不服 查不出 查不到 查不清 治不好 洗不掉 活不成 混不开
+    演不下 烧不死 熬不住 熬不过 猜得出 猜得到 甩不开 甩不掉 留不住 看不上 看不下去 看不出来 看不到 看不完
+    看不看 看不透 看得出来 睡不到 睡不醒 离不了 称不上 站不住 答不答应 算不算 管不住 考不上 考不倒 考不到
+    肯不肯 背不住 背不动 能不能够 脱不了 脱不开 装不下 解不开 认不出 认不出来 认不清 说不完 请不动 请不起
+    谈不出 谈不到 谈不完 谈不成 谈不来 谈得出 赔不起 走不开 赶不出 赶不出来 赶不到 赶得出 赶得到 起不来
+    跑不掉 踢不出 踢不起 躲不开 进不了 进不去 进不来 进不起 追不上 逃不了 逃不掉 逃不过 透不过 遇不到
+    遮不住 配不上 锁不住 需不需要 顶不住 顶不起 饿不死
 """.split())
 
 
@@ -446,6 +482,13 @@ def split_table(entries, units, freq, total, tags, measure):
             continue
         if token in VERB_OBJECT and token not in listed:
             table[token] = (1, len(token) - 1)
+            continue
+        if token in DEGREE_VERBS and token not in listed:
+            k = next(len(adverb) for adverb in DEGREE_ADVERBS if token.startswith(adverb))
+            table[token] = (k, len(token) - k)
+            continue
+        if token in POTENTIALS and token not in listed:
+            table[token] = (1, 1, len(token) - 2)
             continue
         if token in listed or tags.get(token) in NAME_TAGS or doubled_form(token, listed):
             continue

@@ -26,10 +26,12 @@ across them all).
 import contextlib
 import itertools
 import json
+import math
 import os
 import re
 import sys
 import threading
+from collections import namedtuple
 
 AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".opus", ".ogg", ".flac", ".wav")
 WHY = {
@@ -39,9 +41,11 @@ WHY = {
     "unreadable": "the library can't be read just now",           # read-only, busy or damaged: its record unread (AD-6)
     "moved": "its {word} isn't where it was ({folder})",           # MV-2: it left its folder, the source still there
     "no-link": "its video's address wasn't kept",                 # an online video's: no id, no page (try a9.1)
+    "ledger-busy": "Connect's record can't be read just now",     # NEEDS-PLAY: busy or damaged (`timing_open`)
 }
 # an online item's `source_type` -> its site's name
-SITES = {"youtube": "YouTube", "bilibili": "bilibili.tv", "netflix": "Netflix", "disneyplus": "Disney+"}
+SITES = {"youtube": "YouTube", "bilibili": "bilibili", "netflix": "Netflix", "disneyplus": "Disney+"}   # bilibili:
+# .tv's and .com's alike (BILIBILI, 3.0.27; PROVISIONAL words)
 _UNLISTED = object()                # `runner.beside`'s answer for a folder that can't be listed
 
 
@@ -82,8 +86,9 @@ def _pairings(language, ids, moved=None, handed=None):
             store = handed
         else:
             # the mode is probed once (R2-5): a store that turns read-only between two probes never reads as a 2.x
-            # library
-            mode = library_store.check_mode(language, data_dir, busy_wait=0.0)[0]
+            # library. Busy is waited for as at any open (BUSY_AT_OPEN): this runs on a worker, and a writer's moment
+            # (a commit, a close's checkpoint) said "can't be read just now" to a ▶ press (TOOLS-SWEEP, FLAKES.md)
+            mode = library_store.check_mode(language, data_dir)[0]
             if mode != "store":
                 return dict.fromkeys(ids, None if mode == "read-only" else {})
             store = library_store.open_store(language, data_dir, path_utils.get_user_files_path(language),
@@ -224,6 +229,72 @@ def program_for(settings, path, media=None):
     if settings.get(key) != "program" or not isinstance(program, str) or not program.strip():
         return None
     return program.strip()
+
+
+# NEEDS-PLAY: the players ▶ can hand a subtitle and a start time, by their program's name — each its own documented
+# switches (register `tracks/connect/reviews/needs-play-register.md`): mpv (and mpv.net, which takes mpv's), VLC,
+# MPC-HC / MPC-BE (milliseconds), PotPlayer. Any other (Windows' own players) is opened plainly
+PLAYERS = {"mpv": "mpv", "mpvnet": "mpv", "vlc": "vlc", "mpc-hc": "mpc", "mpc-hc64": "mpc", "mpc-be": "mpc",
+           "mpc-be64": "mpc", "potplayer": "pot", "potplayer64": "pot", "potplayermini": "pot",
+           "potplayermini64": "pot"}
+
+
+LEAD_IN = 0.5        # NEEDS-PLAY (Sonic, 12-08): a player starts this many seconds before the stretch, never before 0
+# NEEDS-PLAY (the lead, 12-09): the players proven to start mid-second (mpv's manual: `--start` takes decimals). Every
+# other starts on the whole second before (1:59.5 -> 1:59: still before the stretch) — VLC's decimal `--start-time`
+# was never seen to work here
+EXACT_START = frozenset({"mpv"})
+
+
+def player_args(program, video, subtitle=None, start=None):
+    """NEEDS-PLAY: the command line that opens `video` in `program` with `subtitle` loaded, `LEAD_IN` before `start`
+    (seconds; never before 0:00) -> a list, or None when the program isn't one that can be told (`PLAYERS`; a macOS
+    .app neither). A player not proven to take a decimal start (`EXACT_START`) starts on the whole second before."""
+    name = os.path.basename(str(program).rstrip("\\/"))
+    stem, ext = os.path.splitext(name)
+    kind = PLAYERS.get(stem.lower()) if ext.lower() != ".app" else None
+    if kind is None:
+        return None
+    start = None if start is None else max(0.0, float(start) - LEAD_IN)
+    if start is not None and kind not in EXACT_START:
+        start = float(math.floor(start))
+    if kind == "mpc":                   # MPC-HC's switches come after the file; its start in milliseconds
+        return ([program, video] + (["/sub", subtitle] if subtitle else []) +
+                (["/start", str(round(start * 1000))] if start is not None else []))
+    if kind == "pot":
+        whole = None if start is None else int(start)       # (a whole second already)
+        return ([program, video] + ([f"/sub={subtitle}"] if subtitle else []) +
+                ([f"/seek={whole // 3600:02d}:{whole % 3600 // 60:02d}:{whole % 60:02d}"] if start is not None else []))
+    timing = "--start" if kind == "mpv" else "--start-time"
+    return ([program] + ([f"--sub-file={subtitle}"] if subtitle else []) +
+            ([f"{timing}={start:.3f}".rstrip("0").rstrip(".")] if start is not None else []) + [video])
+
+
+Timing = namedtuple("Timing", "video subtitle start why")
+
+
+def clock(seconds):
+    """NEEDS-PLAY: whole seconds as a player shows them (tsubasa's own form): 222 -> "3:42", 3725 -> "1:02:05"."""
+    seconds = max(0, int(seconds))
+    if seconds >= 3600:
+        return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def timing_open(language, item_id, say, ledger_path=None):
+    """NEEDS-PLAY (a worker's; never writes): what a *Not timed* line's *Play* opens — the video and the subtitle
+    Connect checked (its pick, `ledger.timing_pick`) and the second the first stretch tsubasa flagged starts at (`say`,
+    the line's own words: `fit_check.stretch_at`; None: from the start) -> `Timing`; `video` None and `why` (plain
+    words for the bar) when it can't be opened. A subtitle no longer on disk: the video alone."""
+    from app.connect import fit_check, ledger
+    got = ledger.timing_pick(ledger_path or ledger.path(), language, item_id)
+    start = fit_check.stretch_at(say)
+    if got is None:
+        return Timing(None, None, start, WHY["ledger-busy"])
+    video, subtitle = got
+    if not video or not os.path.isfile(video):       # (a pick always names its video: gone since, or no pick)
+        return Timing(None, None, start, WHY["not-on-disk"])
+    return Timing(video, subtitle if subtitle and os.path.isfile(subtitle) else None, start, None)
 
 
 def to_open(language, item_id, rel_path, media, online=None):

@@ -162,6 +162,28 @@ FOLDED_VALUE = "{label}: {value}"
 FOLDED_SEP = " · "
 VALUE_NONE = "none"
 VALUE_COUNT = "{n} added"
+# *Sentences from* (SOURCE-PREF; Sentences' More options; the presets and the tick Sonic's, 2026-12-05 — every other word
+# PROVISIONAL): a line per kind of content (*What is it?*'s names, `strings.ITEM_TYPES`, then Video) with ▲ — ▼, the
+# presets on the title's line (the lit one worked out from the lines: Custom only then, never picked), the tick
+SOURCE_VIDEO = "Video"
+SOURCE_VIDEO_ABOUT = "Videos Surasura can't tell the kind of. Set one in a title's ⋯ › What is it?"
+SOURCE_LEVELS = {"more": "More: its lines win a close call for a card's sentence", "normal": "Normal",
+                 "less": "Less: its lines lose a close call. Never removed"}
+SOURCE_NORMAL = "Normal"
+SOURCE_PRESETS_NAME = "Presets"
+SOURCE_PRESETS = {"all_normal": "All normal", "real_speech": "Real speech", "anime": "Anime",
+                  "spoken": "Spoken words", "custom": "Custom"}
+SOURCE_PRESET_TIPS = {
+    "all_normal": "All normal: every kind of content as the others",
+    "real_speech": "Real speech: movies, drama, YouTube and podcasts more · anime less",
+    "anime": "Anime: anime more · the rest normal",
+    "spoken": "Spoken words: Real speech, and spoken words count double",
+    "custom": "Custom: the lines as you set them",
+}
+SOURCE_SPOKEN = "Spoken words count double"
+SOURCE_SPOKEN_ABOUT = ("Kana words, set phrases and sound words get twice the pull toward the lines you set. "
+                       "Japanese only.")
+SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 # S1 · Settings say why (Kantan-S1; Kantan-X's EXPERIENCE.md §5, mock 03; every word PROVISIONAL): the sections that
 # hide value say their plain name first, the module's name small beside it, and one line on what you get under it; a
 # needs line only while something is missing, with *Show me* where that is (the page's `reveal`)
@@ -266,11 +288,19 @@ ROWS = {
                        "swap different sentence better sentence flag green review loop daily loop move phone"),
     # FS-2 (the full Swap, SCOPE § 4, decisions 5, 6, 9; PROVISIONAL words): what Swap gives the card, under its flag
     "swap_in_place": ("Swap gives",
-                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards you made or "
-                      "changed by hand get a new card. A phone edit before Anki syncs may be lost.",
+                      "Same card: it keeps its reviews; its sentence, audio and picture change. Cards changed by hand "
+                      "get a new card; cards Surasura didn't make: the row below. A phone edit before Anki "
+                      "syncs may be lost.",
                       "Same card keeps its reviews; a new card starts the word again.",
                       "swap in place same card new sentence keep reviews due date rewrite full swap better sentence "
                       "new card daily loop"),
+    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make
+    "swap_not_ours": ("Cards Surasura didn't make",
+                      "Cards you made yourself, or another tool did: Surasura asks on Needs you, or does as you chose. "
+                      "Same card works only in the note type Surasura's cards use.",
+                      "Ask, or the same card, or a new card.",
+                      "swap cards you made yourself another tool not made by surasura ask same card new card "
+                      "keep reviews old cards daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
                          "Suspend + flag: never asks why, its word never mined again.",
@@ -311,10 +341,11 @@ ROWS = {
                               "sentence dial best nearest which sentence card sentence line example context young "
                               "words recently learned i+1 better sentence"),
     # Kyou-A (Sonic's answers 1–5, 2026-11-15): the library's own option (settings_store.py) — Mado-PZ2 (Sonic,
-    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name
+    # 2026-11-19): one switch, *Learn two shows at once*; found by "parallel" too, never with it in its name.
+    # JUNBAN-ORDER (3.0.27, PROVISIONAL): each title's cards follow the learner's Study order, never Score of its own
     "new_cards_from": ("Learn two shows at once",
-                       "On: your new cards a day split evenly between Current's first two titles, the most useful "
-                       "words first. Off: Current in order. Study its cards first still goes ahead",
+                       "On: your new cards a day split evenly between Current's first two titles, each in your Study "
+                       "order. Off: Current in order. Study its cards first still goes ahead",
                        "On: Current's first two titles side by side. Off: Current in order.",
                        "parallel side by side two shows both shows at the same time new cards top two titles split "
                        "order mine new cards come from"),
@@ -494,8 +525,10 @@ ROWS = {
                  "Your level, a coverage target, or a list you bring",
                  "coverage mode strategy whitelist white list word list my list only these words import list tmw "
                  "jlpt"),
-    "target_coverage": ("Coverage", "The share of your content you aim to know", "Target coverage, in percent",
-                        "coverage percent target"),
+    # COVERAGE-SENT (Sonic 12-09, his 6; PROVISIONAL words): the name stays, its ? says what it counts
+    "target_coverage": ("Coverage", "💬 Sentences with no new word, in %",
+                        "The share of your sentences to make clear: no new word left in them",
+                        "coverage percent target sentences known sentences no new word clear"),
     # WL-4 (PROVISIONAL): the list's own row under the choice — drawn by `settings_word_list`
     "word_list": ("Your word list", "Only the words on your list are picked: those in your library you don't know yet",
                   "Your own list of words, for this language", "whitelist white list word list my list only these words import list tmw jlpt change remove"),
@@ -682,8 +715,17 @@ ROWS = {
     "max_contexts": ("Up to", "", "Most example sentences per word", "max sentences per word"),
     "ensure_audio_example": ("Always include one with audio", "",
                              "A word always gets one video example, so you can hear it.", "audio example video"),
-    "max_chars": ("Never longer than", "", "Longer sentences are never examples (a word's own is kept)",
+    # SPOILER-SAFE (PROVISIONAL words but the three steps, Sonic's): *Spoilers*
+    "spoilers": ("Spoilers", "", "How far past what you've watched a sentence may come from",
+                 "spoilers spoiler watched unwatched next episode none safe"),
+    # LONGSENT-FIX B2 (approved, s7): a book's card waits for a shorter sentence — the short reminder of its reason
+    "max_chars": ("Never longer than", "",
+                  "Longer sentences are never examples (a word's own is kept; a book's card waits for a shorter one)",
                   "hard cap max chars"),
+    "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
+                         "(fewer new words) still always wins.",
+                         "Which kinds of content a card's sentence leans to",
+                         "sentences from kind source anime drama movie youtube podcast real speech spoken preset"),
 
     # Export
     "sentence_dictionary": ("Sentence dictionary for Yomitan",
@@ -791,8 +833,10 @@ OPTIONS = {
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
+    "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
+    "spoilers": {"allowed": "Allowed", "next": "Next episode only", "none": "None"},     # SPOILER-SAFE (Sonic's words)
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
     "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
@@ -829,12 +873,19 @@ OPTION_TIPS = {
                           "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
+    "swap_not_ours": {"ask": "Needs you asks at each one: same card or a new card.",                   # SWAP-ASK
+                      "same": "The card keeps its reviews and due date; its sentence, audio and picture change.",
+                      "new": "A new card from the better sentence; the old one leaves your reviews."},
     "junban_order_all": {False: "Your own cards go ahead of the made-for-you cards.",
                          True: "Your own cards go among the made-for-you cards, in list order."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",
                   "program": "▶ opens an EPUB in a program you choose"},
+    # SPOILER-SAFE (Sonic 12-09, PROVISIONAL words): a word under *None* waits for its line; the card right after
+    # watching is *Keep studying watched episodes*' (its row's label, said as it is)
+    "spoilers": {"none": "⏳ A waiting word is learned before its next time. For its card right after watching, "
+                         f"turn on {ROWS['keep_watched'][0]}."},
     "finish_cards": {"ask": "Finishing asks: keep its cards in order, or leave them out.",
                      "keep": "Its new cards stay in your order, as they are",
                      "out": "Its new cards leave your order: suspended and tagged, never deleted."},
@@ -853,7 +904,7 @@ SETUP_AUTOMATIC = "Automatic"
 SETUP_WORDS = "≈{words:,} words"
 SETUP_COVERAGE = "{coverage}% of your content"                                  # S4: never "% known"
 # WL-4 (PROVISIONAL): Your setup › Level while Coverage % or your word list picks (in place of the band and ≈ words)
-SETUP_BY = {"coverage": "Coverage % · {n}%", "list": "Your word list · {n:,} to learn"}
+SETUP_BY = {"coverage": "Coverage % · {n}% of sentences", "list": "Your word list · {n:,} to learn"}
 SETUP_BY_LIST = "Your word list"                                # its count not read yet (no Generate of this language)
 SETUP_ORDER = {"content": "ordered as you’ll meet them", "priority": "ordered by leverage"}
 SETUP_NOT_ORDERED = "not reordered"
@@ -1152,9 +1203,10 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 
 # --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
 # A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
-QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words"}
+QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
+         "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
-READOUT_BY = {"coverage": "Coverage % picks your words: {n}%", "list": "Your word list picks your words: {n:,} to learn"}
+READOUT_BY = {"coverage": "Coverage % picks your words: {n}% of sentences", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet
 READOUT_CHANGE = "Change ›"
 WL_WORDS = "{n:,} words"
@@ -1362,8 +1414,8 @@ ROWS.update({
                          "meanings dictionary definition english jmdict cc-cedict yours anki miner gloss"),
     "journey_source": ("Where each line is from", "", "How each sentence shows the episode it came from",
                        "source where from file episode icon name hover badge"),
-    "journey_first_meeting": ("Where you'll first meet it", "The sentence you first meet the word in, marked",
-                              "Show the line you first meet each word in", "first meeting meet sentence line marked"),
+    "journey_first_meeting": ("Where you'll first meet it", "The sentence you first meet the word in",
+                              "Show the line you first meet each word in", "first meeting meet sentence line"),
     "journey_word_size": ("Word size", "", "How big the word is on your journey", "word size text font big small"),
     "journey_sentence_size": ("Sentence size", "", "How big the sentences are on your journey",
                               "sentence size text font big small"),

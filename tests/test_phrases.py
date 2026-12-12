@@ -439,3 +439,27 @@ def test_an_empty_known_file_marks_nothing(found_in, tmp_path, monkeypatch):
     """No words, an empty term and a term with no Japanese: nothing known, nothing raised."""
     assert _known(tmp_path, monkeypatch, found_in, []) == set()
     assert not {entry.word for entry in found_in.entries} & _known(tmp_path, monkeypatch, found_in, ["", "OK!"])
+
+
+def test_a_phrase_ending_in_its_grammar_words_kanji_form_also_ends_in_that_form_in_kana(tokenizer):
+    """The proverb 鴨が葱を背負って来る (7 words; its last, 来る after て, grammar): its spelling ends in 来る, which is no
+    reading of くる — so it ends in a form of its own, and the text's kana spelling of that same dictionary form (しょって
+    くる) is that form too (MATCHER_VERSION 8). Another form (きた) is not."""
+    found_in = phrases.PhraseSet([["鴨|が|葱|を|背負う|て|来る", "カモ|ガ|ネギ|ヲ|ショウ|テ|クル", "cgcgcgg",
+                                   "鴨が葱を背負って来る", "カモガネギヲショッテクル"]])
+    assert [w for w, _ in _found(found_in, tokenizer, "カモがネギをしょってくることなんてないんだよ。")] == [
+        "鴨が葱を背負うて来る"]
+    assert _found(found_in, tokenizer, "カモがネギをしょってきた。") == []
+
+
+def test_a_grammar_expression_never_starts_inside_another_phrase_found_inside(tokenizer):
+    """それはそうとして holds それはそうと, whose と is the quote's: no use of として 'as' (MATCHER_VERSION 8). Inside 主
+    として, standing alone, として is one."""
+    found_in = phrases.PhraseSet([["其れ|は|そう|と|為る|て", "ソレ|ハ|ソウ|ト|スル|テ", "cgcglg", "それはそうとして",
+                                   "ソレハソウトシテ"],
+                                  ["其れ|は|そう|と", "ソレ|ハ|ソウ|ト", "cgcg", "それはそうと", "ソレハソウト"],
+                                  ["と|為る|て", "ト|スル|テ", "gbg", "として", "トシテ", 0, 1],
+                                  ["主|と|為る|て", "オモ|ト|スル|テ", "cglg", "主として", "オモトシテ"]])
+    assert [w for w, _ in _found(found_in, tokenizer, "それはそうとして、明日はどうする？")] == [
+        "其れはそうと為るて", "其れはそうと"]
+    assert [w for w, _ in _found(found_in, tokenizer, "主として学生が使う。")] == ["主と為るて", "と為るて"]

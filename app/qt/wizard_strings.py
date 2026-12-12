@@ -162,6 +162,9 @@ YOUTUBE_NAME = "YouTube links, one a line"
 YOUTUBE_HINT = "One link a line: a video, or a playlist (first video now)."
 YOUTUBE_RISK_LINE = "YouTube can turn requests away for a while; it's for your own study."
 YOUTUBE_NEEDS_RISK = "Tick “{risk}” to bring in from YouTube, or clear the links."
+# (BILIBILI s3, PROVISIONAL) setup's pointer to the one place bilibili.com's sign-in and tick are set
+YOUTUBE_BILIBILI_SIGN_IN = ("bilibili.com links sign in as you: set that up in Video Transcripts › ⋯ › bilibili.com "
+                            "sign-in, or clear those links.")
 YOUTUBE_NONE = "Paste a YouTube link first: one a line."
 YOUTUBE_BUSY = "Your last links are still coming in: press Next again once they're in, or add these later."
 YOUTUBE_HAD = "already in your library: nothing new came in"

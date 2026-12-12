@@ -583,7 +583,8 @@ class AnchorFinder:
 # Tier folders are plumbing, not something the learner thinks in — they think in books and series. So is the
 # content folder every new copy goes into whatever its place (`Library/<show>/…`, 3.0's Sources), and the downloader's
 # own (`YouTube/<channel>/…`, 3.0.12).
-_TIER_BUCKETS = ("HighPriority", "LowPriority", "GoalContent", "Graduated", "Processed", "Library", "YouTube")
+_TIER_BUCKETS = ("HighPriority", "LowPriority", "GoalContent", "Graduated", "Processed", "Library", "YouTube",
+                 "Bilibili")      # (BILIBILI, 3.0.27) bilibili.com's, `Bilibili/<uploader>/…`
 
 
 # The 11-char video id ends the filename, allowing for the `_<timestamp>` suffixes Graduate/Demote
@@ -1214,14 +1215,19 @@ def _write_journey(language, app_mode=False, open_browser=True, tagger=None, pla
         out = journey_render.render(language, rows=rows, priority=priority, facts=facts or False,
                                     tagger=tagger if language == "ja" else None, plan=plan, known=known,
                                     settings=settings, store=store, library=handed)
+        path = OUTPUT_FILE                      # the old page's file and name (as `open_report` and the window find it)
+        journey_render.write_page(out, journey_template(), path)
+        if library is not None and out.prestudy is not None:     # PRESTUDY-NEW: after the page (fail-open: a write
+            try:                                                 # that fails holds nothing; the next draw writes it)
+                library.record_prestudy(out.prestudy.seed, out.prestudy.add, out.prestudy.drop)
+            except Exception as e:
+                print(f"Warning: could not keep the pre-studied words waiting: {e}")
     finally:
         if library is not None:
             try:
                 library.close()
             except Exception:
                 pass
-    path = OUTPUT_FILE                          # the old page's file and name (as `open_report` and the window find it)
-    journey_render.write_page(out, journey_template(), path)
     print(f"Journey written at: {path} ({out.head['counts']['eps']} episodes, {out.head['counts']['words']} words)")
     if open_browser:
         if app_mode:

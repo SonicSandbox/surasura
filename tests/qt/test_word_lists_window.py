@@ -178,9 +178,10 @@ def test_there_is_no_blacklist_tab_and_a_blacklist_not_merged_yet_is_never_shown
 def test_reading_the_same_words_again_repaints_nothing(main):
     _put("冒険\n")
     w = _open(main)
-    before = w.list_paints
+    before, busy = w.list_paints, set(bridge._pending)
     w.read()
-    QTest.qWait(200)
+    mine = bridge._pending - busy
+    assert mine and wait_until(lambda: not mine & bridge._pending, 5)    # the read answered (waited for: FLAKES.md)
     assert w.list_paints == before
 
 
@@ -202,7 +203,7 @@ def test_a_click_on_the_word_not_the_mark_takes_nothing_off(main, calls):
     rect = w.list.visualRect(w.shown.index(0, 0))
     QTest.mouseClick(w.list.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                      QPoint(rect.left() + 4, rect.center().y()))
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a click on the word must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _text(path) == "冒険\n毎日\n"
 
 
@@ -221,7 +222,7 @@ def test_backspace_takes_nothing_off(main, calls):
     w = _open(main)
     w.list.setCurrentIndex(w.shown.index(0, 0))
     QTest.keyClick(w.list, Qt.Key.Key_Backspace)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: Backspace must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _text(path) == "冒険\n毎日\n"
     assert _card(w) is None
 
@@ -274,7 +275,7 @@ def test_a_known_words_row_is_taken_off_only_after_the_question(main, calls, kno
     QTest.keyClick(w.list, Qt.Key.Key_Delete)
     card = _card(w)
     assert card is not None and "良い" in card.title.text() and card.default is card.no
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: nothing is taken off before the question's Yes
     assert [c for c in calls if c[0] == "remove"] == [] and _ignored(known_file, "良い")
     card.yes.click()
     # Waited on through the window (its read after the write), never by opening the file while it is replaced.
@@ -293,7 +294,7 @@ def test_no_on_the_known_words_question_changes_nothing(main, calls, known_file)
     assert card is not None
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     assert card.answer is False and w.isVisible()
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: Esc must take nothing off
     assert [c for c in calls if c[0] == "remove"] == []
     with open(known_file, "rb") as f:
         assert f.read() == old
@@ -311,7 +312,7 @@ def test_a_switch_with_the_known_words_question_open_drops_it(main, calls, known
         yes.click()
     except RuntimeError:
         pass
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a Yes from a list it left must take nothing off
     assert [c for c in calls if c[0] == "remove"] == [] and _ignored(known_file, "良い")
 
 
@@ -329,7 +330,7 @@ def test_a_name_has_no_mark_and_is_never_taken_off(main, calls, monkeypatch):
     w = _open(main)
     assert _rows(w) == [s.WORD_LISTS_MARK_NAMES.format(word="スドウ")]
     _click_mark(w, 0)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: a name's row must take nothing off
     assert [c for c in calls if c[0] == "remove"] == []
 
 

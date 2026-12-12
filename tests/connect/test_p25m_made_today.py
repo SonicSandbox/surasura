@@ -56,14 +56,18 @@ def test_made_today_counts_only_batches_that_ended_today(ledger_path, monkeypatc
 
         # Stored as UTC text, the way end_batch writes it. 48 hours back is never today in any time zone; yesterday at
         # local noon is never today either, and sits inside a rolling 24-hour window for part of the day.
-        two_days_ago = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=48)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ")
-        yesterday_noon = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - datetime.timedelta(
-            days=1)
-        yesterday_utc = yesterday_noon.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # Every time here comes from one reading of the clock, and "today" is pinned to its day (status's own seam,
+        # `_today`): a run crossing midnight between these writes and the read would otherwise count today's batch
+        # as yesterday's (TOOLS-SWEEP, FLAKES.md).
+        now = datetime.datetime.now().astimezone()
+        monkeypatch.setattr(status, "_today", lambda: now.date())
+        utc = lambda at: at.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        yesterday_noon = now.replace(hour=12, minute=0, second=0, microsecond=0) - datetime.timedelta(days=1)
         with ledger.transaction():
-            ledger.conn.execute("UPDATE batches SET ended_at = ? WHERE job_id = ?", (two_days_ago, old_job))
-            ledger.conn.execute("UPDATE batches SET ended_at = ? WHERE job_id = ?", (yesterday_utc, yesterday_job))
+            ledger.conn.execute("UPDATE batches SET ended_at = ? WHERE job_id = ?",
+                                (utc(now - datetime.timedelta(hours=48)), old_job))
+            ledger.conn.execute("UPDATE batches SET ended_at = ? WHERE job_id = ?", (utc(yesterday_noon), yesterday_job))
+            ledger.conn.execute("UPDATE batches SET ended_at = ? WHERE job_id = ?", (utc(now), new_job))
 
     ja = status.read(["ja"], path=ledger_path)["languages"]["ja"]
 

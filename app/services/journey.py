@@ -209,6 +209,8 @@ def moved_state(settings, language, plan_path=None):
             from app.connect import sentences as connect_sentences
             if marker.get("young") != analyzer.young_stamp(connect_sentences.young_weights(language)):
                 drawn = False               # ... or an Anki sync since changed the young words a card weighs (E-JOURNEY)
+            elif not analyzer.spoil_drawn(language, marker, settings):
+                drawn = False               # ... or *Spoilers* lets other files in now (a watched mark or un-mark since)
         if signature == header.get("run_signature") and (marker is None if plan_rules.SENTENCE_TABLE < 2 else drawn):
             return None                     # nothing moved at all (a list file gone, the token store's run another's)
         # (release 2: the Generate writes its own marker, drawn for its order today — nothing moved since is no move

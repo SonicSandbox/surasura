@@ -36,7 +36,7 @@ def _all(out):
 def test_the_head_carries_all_nine_setting_rows_with_their_defaults_when_unset(language):
     # …and ⌕'s two (J-CUT: Settings' word_search_*, which the page reads from its head): shown, All
     out = jr.build(language, _rows(language, 3), _stats(3), pitch=jr.Pitch(language, kanjium={}))
-    assert out.head["v"] == 1 and out.head["minor"] == 1        # additive: a v1 reader reads it as before
+    assert out.head["v"] == 1 and out.head["minor"] == 2        # additive: a v1 reader reads it as before (1.2: PRESTUDY-NEW)
     assert out.head["settings"] == {"sentences": 3, "meanings": "en", "pitch": "shown", "source": "icon",
                                     "word_size": "m", "sentence_size": "m", "theme": "night", "keys": "qwerty",
                                     "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all",

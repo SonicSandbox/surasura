@@ -86,9 +86,11 @@ def test_choosing_writes_only_this_languages_entry_never_the_top_level_key_an_ol
 
 
 def test_coverage_target_is_written_per_language_held_to_1_to_100():
-    changes, _update = catalog.change(catalog.ROW["target_coverage"], {"target_coverage": 90}, "zh", "140")
-    assert changes == {"target_coverage_by_language": {"zh": 100}}
-    assert catalog.value(catalog.ROW["target_coverage"], {"target_coverage": 85}, "ja") == 85     # the old one stands
+    # COVERAGE-SENT: the row writes the sentence target (the word target's keys retired: never written, never shown)
+    changes, _update = catalog.change(catalog.ROW["target_coverage"], {"sentence_target": 80}, "zh", "140")
+    assert changes == {"sentence_target_by_language": {"zh": 100}}
+    assert catalog.value(catalog.ROW["target_coverage"], {"sentence_target": 75}, "ja") == 75     # the top-level one
+    assert catalog.value(catalog.ROW["target_coverage"], {"target_coverage": 85}, "ja") == 80, "the old word target"
 
 
 def test_an_older_builds_run_reads_the_top_level_key_and_runs_the_level(ja_list):
@@ -105,7 +107,8 @@ def test_an_older_builds_run_reads_the_top_level_key_and_runs_the_level(ja_list)
 def test_the_rows_a_choice_silences_are_these_and_no_others():
     """§ 3.3's table: Level and Automatic's floor go quiet for both; the floor and every-word only for the list."""
     assert catalog.QUIET == {"level": ("coverage", "list"), "auto_max_words": ("coverage", "list"),
-                             "min_count": ("list",), "connect_every_word": ("list",)}
+                             "min_count": ("list",), "connect_every_word": ("list",),
+                             "connect_sentence_dial": ("spoilers",)}         # SPOILER-SAFE: *Spoilers: None* (Q7)
     quiet = lambda mode: {r.id for r in catalog.ROWS if catalog.quiet(r, {"strategy": mode}, "ja")}  # noqa: E731
     assert quiet("freq") == set()
     assert quiet("coverage") == {"level", "auto_max_words"}
@@ -166,9 +169,11 @@ def test_no_numbers_under_another_languages_map_and_none_without_a_list(zh_list,
 
 
 def test_the_chip_reads_the_level_coverage_or_the_list_by_the_languages_choice():
-    settings = {"strategy": "coverage", "target_coverage": 88, "target_coverage_by_language": {"zh": 95},
+    settings = {"strategy": "coverage", "sentence_target": 88, "sentence_target_by_language": {"zh": 95},
                 "strategy_by_language": {"ja": "list"}}
     assert automation.choice(settings, "zh") == ("coverage", 95)
+    assert automation.choice({"strategy": "coverage", "target_coverage": 88}, "zh") == ("coverage", 80), \
+        "COVERAGE-SENT: the chip reads the sentence target, never the retired word one"
     assert automation.choice(settings, "ja") == ("freq", None)          # a list chosen, no file: the level
     assert automation.choice({}, "ja") == ("freq", None)
 
@@ -187,3 +192,23 @@ def test_the_2x_strategy_box_shows_the_level_for_a_list_it_has_no_radio_for(stra
     assert window.freq_frame.pack.called is level_shown
     assert window.coverage_frame.pack.called is not level_shown
     assert window._refresh_band_preview.called is level_shown
+    assert window._show_sentence_target.called is not level_shown    # COVERAGE-SENT: the box's number, fresh
+
+
+@pytest.mark.parametrize("saved, language, shown", [
+    ({"target_coverage": 90, "sentence_target_by_language": {"zh": 70}}, "zh", "70 % of sentences"),
+    ({"target_coverage": 90, "sentence_target_by_language": {"zh": 70}}, "ja", "80 % of sentences"),
+    ({"target_coverage": 95, "sentence_target": 101}, "ja", "80 % of sentences"),       # a hand edit out of range
+    (None, "zh", "80 % of sentences"),                                                 # no settings read yet
+])
+def test_the_2x_coverage_box_shows_the_sentence_target_never_the_word_one(saved, language, shown):
+    """COVERAGE-SENT (the lead's call, 3.0.27): the 2.x window's coverage box used to edit the word target, which no
+    Generate reads any more. It now shows this language's sentence target, as the Generate reads it."""
+    from unittest.mock import MagicMock
+
+    from app import main
+    window = MagicMock()
+    window._current_settings = saved
+    window.var_language.get.return_value = language
+    main.MasterDashboardApp._show_sentence_target(window)
+    window.var_sentence_target.set.assert_called_once_with(shown)

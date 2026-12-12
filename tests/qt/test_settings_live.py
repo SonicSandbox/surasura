@@ -172,9 +172,10 @@ class Shell:
 
 def make(fakes, data=None, language="ja", connect=None, text_size=True, skipped=None, size=(1100, 700),
          found=EVERYTHING):
-    store = Recorder(dict({"target_language": language}, **(data or {})))
+    initial = {"target_language": language, **(data or {})}
     if skipped is not None:
-        store.file["skipped_version"] = skipped
+        initial["skipped_version"] = skipped
+    store = Recorder(initial)
     services = SimpleNamespace(settings=store, status=Status(connect), automation=None)
     services.updates = Updates(store)
     shell = Shell(services, text_size)
@@ -233,8 +234,9 @@ def test_your_setup_says_what_the_settings_and_the_reads_say(qapp, fakes):
     assert help_of(page, "setup_anki") == "connected"
     # Kantan-MO: *Only i+1* retired — read as your list
     assert help_of(page, "setup_mining") == "Your list · Mining 3 words from ひとり・で・ぽっぷ！"
-    # WL-4 (WHITELIST § 3.2): the fixture's *Choose words by* is Coverage %, so it names that, never the band
-    assert help_of(page, "setup_level") == "Coverage % · 90%"
+    # WL-4 (WHITELIST § 3.2): the fixture's *Choose words by* is Coverage %, so it names that, never the band; since
+    # COVERAGE-SENT its target counts sentences (the fixture sets none: the default 80)
+    assert help_of(page, "setup_level") == "Coverage % · 80% of sentences"
     assert help_of(page, "setup_cards") == "ordered as you’ll meet them · パターン + 例文 filled automatically"
     # each Change › goes to its section
     revealed = []
@@ -258,8 +260,9 @@ def test_your_setup_says_less_when_a_fact_cant_be_read(qapp, fakes):
     assert help_of(page, "setup_mining") == S.SETUP_CONNECT_OFF
     assert help_of(page, "setup_cards") == S.SETUP_NOT_ORDERED
     # WL-4: Coverage % picks (the fixture's), so both lines name its target, read from the settings with no store
-    assert help_of(page, "setup_level") == "Coverage % · 90%"
-    assert help_of(page, "level").startswith("Coverage % picks your words: 90%")
+    # (COVERAGE-SENT: the sentence target, the default 80)
+    assert help_of(page, "setup_level") == "Coverage % · 80% of sentences"
+    assert help_of(page, "level").startswith("Coverage % picks your words: 80% of sentences")
     store.outside({"strategy": "freq"})                                       # the level picks
     assert wait_until(lambda: help_of(page, "setup_level") == "Automatic")   # not the saved band: Automatic moves it
     assert help_of(page, "level") == ""                                       # no readout: the band names only
@@ -759,9 +762,15 @@ def test_offer_again_shows_only_for_a_newer_skipped_version_and_calls_offer_agai
     offer.click()
     assert wait_until(lambda: shell.services.updates.offered == [False])
     assert not offer.isVisibleTo(page)
+    saved = {"skipped_version": "99.0.0"}
     for old in ("0.1.0", ""):
-        other, _store, _shell = make(fakes, skipped=old)
-        settle()
+        busy = set(live.bridge._pending)
+        other, store, shell = make(fakes, saved, skipped=old)
+        assert saved["skipped_version"] == "99.0.0"
+        assert store.get()["skipped_version"] == old
+        pending = live.bridge._pending - busy
+        assert wait_until(lambda: not pending & live.bridge._pending, 5)  # hidden before the answer, too
+        assert ("read_skipped", False, (shell.services.updates,)) in fakes.calls
         assert not other.live.parts["auto_update_enabled"]["offer"].isVisibleTo(other), old
 
 

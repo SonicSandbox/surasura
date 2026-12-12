@@ -23,26 +23,56 @@ import os
 import shutil
 import threading
 import time
-from types import MappingProxyType
-
 from app import settings_manager
 from app import settings_placement
 
 
+def _refuse(self, *_args, **_kwargs):
+    raise TypeError(f"the window's settings are read-only ({type(self).__name__}): change them with "
+                    f"SettingsService.set, or thaw() a copy to work on")
+
+
+class FrozenDict(dict):
+    """A settings dict nobody can change (FROZEN-READS, 3.0.27): still a `dict`, so every reader that asks
+    `isinstance(value, dict)` reads it as the file holds it (a mapping proxy failed that test and the reader took its
+    fallback: *Keep up to 300* for a per-language cap), and `json.dumps` writes it. Every change raises TypeError;
+    what a dict's own methods make from it (`copy()`, `|`, `dict(…)`) is a plain dict."""
+    __slots__ = ()
+    __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _refuse
+
+    def __reduce__(self):                       # pickle and deepcopy build it whole (its setitem refuses)
+        return FrozenDict, (dict(self),)
+
+
+class FrozenList(list):
+    """A settings list nobody can change (FROZEN-READS): still a `list` for the readers that ask
+    `isinstance(value, list)` (a tuple failed it), hashable as the tuple it replaces was. Every change raises
+    TypeError; a slice, `+` or `list(…)` of it is a plain list."""
+    __slots__ = ()
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = append = extend = insert = pop = remove = clear = sort = \
+        reverse = _refuse
+
+    def __hash__(self):
+        return hash(tuple(self))
+
+    def __reduce__(self):
+        return FrozenList, (list(self),)
+
+
 def freeze(value):
-    """A read-only deep copy: dicts become mappings nobody can change, lists tuples."""
+    """A read-only deep copy: dicts become `FrozenDict`s, lists (and tuples) `FrozenList`s."""
     if isinstance(value, dict):
-        return MappingProxyType({k: freeze(v) for k, v in value.items()})
+        return FrozenDict({k: freeze(v) for k, v in value.items()})
     if isinstance(value, (list, tuple)):
-        return tuple(freeze(v) for v in value)
+        return FrozenList([freeze(v) for v in value])
     return value
 
 
 def thaw(value):
-    """A plain, changeable deep copy of a frozen value (for code that takes a dict)."""
-    if isinstance(value, MappingProxyType) or isinstance(value, dict):
+    """A plain, changeable deep copy of a frozen value (for code that changes what it reads)."""
+    if isinstance(value, dict):
         return {k: thaw(v) for k, v in value.items()}
-    if isinstance(value, tuple):
+    if isinstance(value, (list, tuple)):
         return [thaw(v) for v in value]
     return value
 

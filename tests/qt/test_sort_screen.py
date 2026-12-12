@@ -952,19 +952,26 @@ def test_fifteen_thousand_titles_paint_a_few_rows_and_each_choice_stays_quick(qa
     screen = sort_screen.SortScreen(win, door="setup")
     screen.resize(1280, 800)
     widgets = len(screen.findChildren(QObject))
-    t = time.perf_counter()
+    # The build and each choice are timed by the window's thread's own time (test_guide.py `_own_ms`, as the guide's
+    # and the known words' costs are), never the wall clock: on a busy machine the wall clock counted the time the
+    # thread waited for the CPU, and the choices' median read 1.05 ms on base and head alike (TOOLS-SWEEP, FLAKES.md).
+    from tests.qt.test_guide import _own_ms, _speed
+    own_ms = _own_ms()
+    t = own_ms()
     screen.set_groups(groups)
-    first = time.perf_counter() - t
+    first = own_ms() - t
     assert len(screen.findChildren(QObject)) == widgets, "no widget per title"
     assert screen.more.text() == S.SORT_MORE.format(n=15000 - 1 - sort_screen.NEXT_SHOWN)
     spent = []
     for _ in range(200):
-        t = time.perf_counter()
+        t = own_ms()
         screen.choose("soon")
-        spent.append(time.perf_counter() - t)
+        spent.append(own_ms() - t)
     assert len(moves.given) == 200 and screen.top_arrival().key == "k200"
     # the window thread's budget is 4 ms a step on a laptop 2–3× slower than this machine: a press stays under 1 ms
-    assert first < 0.5 and sorted(spent)[len(spent) // 2] < 0.001, (first, sorted(spent)[len(spent) // 2])
+    # (scaled on a machine slower than the desktop, as the guide's bounds are)
+    median, speed = sorted(spent)[len(spent) // 2], _speed(own_ms)
+    assert first < 500 * speed and median < 1.0 * speed, (first, median)
     assert screen.count.text() == S.SORT_COUNT.format(n=15000 - 200)
     screen.deleteLater()
 

@@ -51,8 +51,8 @@ from PyQt6 import sip
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                             QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from app import scrub, theme
 from app.qt import applog, bridge, logos, motion, style, windows
@@ -71,6 +71,7 @@ BIG = 10 ** 6                   # a number field's ceiling where the catalog nam
 # What a store line reveals until P6 draws it (the RUNBOOK: until then, the switch's row / the Content section)
 FALLBACK = {"mine_line": "connect_enabled", "soon_line": "content", "connect_enabled": "connect_needs_miner"}
 PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
 # `_settle`'s passes: one per level a size change climbs, from the deepest widget under the body (a field's edit, 8
@@ -659,13 +660,14 @@ class RowView(QWidget):
         slot = QHBoxLayout(self.slot)
         slot.setContentsMargins(0, 0, 0, 0)
         self.aside = self.words = None
-        if row.kind == "slider":
+        if row.kind in TITLE_ASIDE:            # the level; *Sentences from*'s presets beside its title, its lines under
             line = QVBoxLayout(self)
             top = QHBoxLayout()
             top.addLayout(self.title, 1)
             self.aside = QHBoxLayout()
             top.addLayout(self.aside)
             line.addLayout(top)
+            self.title_line, self.aside_under = top, False     # (the aside under the title when both don't fit)
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
@@ -718,6 +720,8 @@ class RowView(QWidget):
         slot = self.slot.minimumSizeHint().width()
         if self.row.kind == "links":
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
+        if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
+            slot = max(slot, self.aside.minimumSize().width())
         return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
 
     def arrange(self, width=None):
@@ -726,7 +730,10 @@ class RowView(QWidget):
         if self.row.kind == "links":
             self._arrange_links(self.width() if width is None else width)
             return
-        if self.row.kind == "slider" or self.row.id in catalog.STACKED:
+        if self.row.kind in TITLE_ASIDE:
+            self._arrange_aside(self.width() if width is None else width)
+            return
+        if self.row.id in catalog.STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
         stacked = width < self.side_by_side()
@@ -740,6 +747,26 @@ class RowView(QWidget):
         self._least = least
         self.help.setMinimumWidth(least)
         self._fit_title()
+
+    def _arrange_aside(self, width):
+        """The title's controls (`aside`) beside its words when the row holds both, else on a line of their own under
+        them: the page never cuts a control (B4) — *Sentences from*'s presets and tick are wider than a narrow page."""
+        m = self.layout().contentsMargins()
+        title = [w for w in (self.label, self.tag, self.mark) if not w.isHidden()]
+        words = sum(self.label.maximumWidth() if w is self.label else w.sizeHint().width() for w in title)
+        need = (m.left() + m.right() + words + self.title.spacing() * max(0, len(title) - 1)
+                + self.title_line.spacing() + self.aside.sizeHint().width())
+        under = width < need
+        if under == self.aside_under:
+            return
+        self.aside_under = under
+        (self.title_line if under else self.layout()).removeItem(self.aside)
+        self.aside.setParent(None)
+        if under:
+            self.layout().insertLayout(1, self.aside)
+        else:
+            self.title_line.addLayout(self.aside)
+        self.aside.setAlignment(Qt.AlignmentFlag.AlignLeft if under else Qt.AlignmentFlag(0))
 
     def _arrange_links(self, width):
         m, box = self.layout().contentsMargins(), self.slot.layout()
@@ -814,7 +841,7 @@ class RowView(QWidget):
         pad_y, pad_x = theme.SPACING["settings-row"]
         left = theme.SPACING["settings-sub-indent"] if self.row.sub else pad_x
         self.layout().setContentsMargins(round(left * f), round(pad_y * f), round(pad_x * f), round(pad_y * f))
-        self.layout().setSpacing(round((6 if self.row.kind == "slider" else 14) * f))
+        self.layout().setSpacing(round((6 if self.row.kind in TITLE_ASIDE else 14) * f))
         self.slot.layout().setSpacing(round(8 * f))
         self.title.setSpacing(round(6 * f))
         self._fit_title()                         # a new text size: the label's words measured again
@@ -830,7 +857,9 @@ class RowView(QWidget):
             logos.show(self)
         if self.row.kind == "links":                                    # a new size: its buttons measured again
             self._arrange_links(self.width())
-        elif self.row.kind != "slider" and self.row.id not in catalog.STACKED and self.stacked is not None:
+        elif self.aside is not None:                                    # a new size: the title's controls too
+            self._arrange_aside(self.width())
+        elif self.row.kind not in TITLE_ASIDE and self.row.id not in catalog.STACKED and self.stacked is not None:
             #                                                           a new text size: asked again (a row not
             self.stacked = None                                         # yet laid out is asked at its first resize)
             self.arrange()
@@ -857,6 +886,200 @@ def auto_change(row, on, slider):
     if on:
         return {row.keys[1]: True}
     return {row.keys[1]: False, row.keys[0]: slider.value()}
+
+
+class _TwoParts(QWidget):
+    """Two lines of controls side by side, or the second under the first when the width can't hold both: the page
+    never cuts a control (B4). Its minimum is the wider part alone."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.parts = (QHBoxLayout(), QHBoxLayout())
+        box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSizeConstraint(QBoxLayout.SizeConstraint.SetNoConstraint)
+        for part in self.parts:
+            part.setContentsMargins(0, 0, 0, 0)
+            box.addLayout(part)
+
+    def _across(self):
+        shown = [p for p in self.parts if p.sizeHint().width() > 0]
+        return sum(p.sizeHint().width() for p in shown) + self.layout().spacing() * max(0, len(shown) - 1)
+
+    def sizeHint(self):
+        return QSize(self._across(), super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(max(p.minimumSize().width() for p in self.parts), super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fold(event.size().width())
+
+    def fold(self, width):
+        under = QBoxLayout.Direction.TopToBottom if width < self._across() else QBoxLayout.Direction.LeftToRight
+        if self.layout().direction() != under:
+            self.layout().setDirection(under)
+            self.updateGeometry()
+
+
+class SourceLevels(QWidget):
+    """*Sentences from* (SOURCE-PREF): a line per kind of content (`catalog.source_kinds`: *What is it?*'s names, then
+    Video) — its changed dot (*default: Normal*; a click puts the line back), its name (Video's ? says what Video is)
+    and its ▲ — ▼ (`sc.Levels`) — and `head`, which the row puts beside its title: the presets (`sc.Choice`; the lit
+    one worked out from the lines, *Custom* an option only while it is the lit one, so never picked) and *Spoken words
+    count double* (Japanese only; greyed while every line is Normal). One value, as the catalog's: {lines key: {kind:
+    level}, tick key: bool}; each change — a line, a preset, the tick — is one `changed` with the whole of it, so one
+    save and the page's toast with its Undo."""
+    changed = pyqtSignal(object)
+
+    def __init__(self, value, language, name=None, parent=None):
+        super().__init__(parent)
+        self.language = language
+        self._value = self._clean(value)
+        if name:
+            self.setAccessibleName(name)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.lines, self.dots = {}, {}
+        for n, kind in enumerate(catalog.source_kinds()):
+            words = self._name(kind)
+            dot = ChangedDot(self)
+            dot.setToolTip(S.CHANGED_TIP.format(default=S.SOURCE_NORMAL))
+            policy = dot.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)        # (a line's dot never moves its name)
+            dot.setSizePolicy(policy)
+            dot.clicked.connect(lambda _c=False, k=kind: self._set_line(k, "normal"))
+            title = QHBoxLayout()
+            label = QLabel(words, self)
+            label.setObjectName("settingssublabel")
+            title.addWidget(label)
+            if kind == "video":
+                mark = HelpMark(self)
+                mark.set_about(words, S.SOURCE_VIDEO_ABOUT)
+                title.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
+            title.addStretch(1)
+            line = sc.Levels([(level, "", S.SOURCE_LEVELS[level]) for level in catalog.SOURCE_LEVELS], "normal",
+                             name=words)
+            line.changed.connect(lambda level, k=kind: self._set_line(k, level))
+            self.grid.addWidget(dot, n, 0)
+            self.grid.addLayout(title, n, 1)
+            self.grid.addWidget(line, n, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.lines[kind], self.dots[kind] = line, dot
+        self.grid.setColumnStretch(1, 1)
+        self.head = _TwoParts()                         # the presets, then the tick (under them on a narrow page)
+        pick, spoken = self.head.parts
+        words = QLabel(S.SOURCE_PRESETS_NAME, self.head)
+        words.setObjectName("settingsaffix")
+        self.presets = sc.Choice(self._preset_options("all_normal"), "all_normal", name=S.SOURCE_PRESETS_NAME,
+                                 parent=self.head)
+        self.presets.changed.connect(self._choose)
+        self.tick = QCheckBox(S.SOURCE_SPOKEN, self.head)
+        self.tick.toggled.connect(self._set_tick)
+        self.tick_mark = HelpMark(self.head)
+        self.tick_mark.set_about(S.SOURCE_SPOKEN, S.SOURCE_SPOKEN_ABOUT)
+        for part, ws in ((pick, (words, self.presets)), (spoken, (self.tick, self.tick_mark))):
+            for w in ws:
+                part.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+            part.addStretch(1)
+        japanese = language == "ja"                     # Chinese: no spoken words yet (§ 5.4)
+        self.tick.setVisible(japanese)
+        self.tick_mark.setVisible(japanese)
+        self.setFocusProxy(self.presets)                # (Tab reaches the presets, then each line)
+        self._show()
+        self.restyle()
+
+    def _hold_room(self):
+        """The presets as wide as they are with Custom showing, so Custom coming or going never moves the row (a
+        choice never moves the page)."""
+        metrics = QFontMetricsF(sc._font("segmented"))
+        pad = self.presets._pads()[1]
+        names = catalog.source_presets(self.language) + ["custom"]
+        self.presets.setMinimumWidth(sum(math.ceil(metrics.horizontalAdvance(S.SOURCE_PRESETS[n]) + 2 * pad)
+                                         for n in names))
+
+    @staticmethod
+    def _name(kind):
+        from app.qt import strings
+        return S.SOURCE_VIDEO if kind == "video" else strings.ITEM_TYPES.get(kind, kind)
+
+    @staticmethod
+    def _clean(value):
+        if not isinstance(value, dict):
+            raise TypeError(f"Sentences from takes {{key: value}}: {value!r}")
+        return {catalog.SOURCE_LINES_KEY: catalog.source_lines(value.get(catalog.SOURCE_LINES_KEY)),
+                catalog.SOURCE_SPOKEN_KEY: value.get(catalog.SOURCE_SPOKEN_KEY) is True}
+
+    def _preset_options(self, lit):
+        names = catalog.source_presets(self.language) + (["custom"] if lit == "custom" else [])
+        return [(name, S.SOURCE_PRESETS[name], S.SOURCE_PRESET_TIPS[name]) for name in names]
+
+    def value(self):
+        return {catalog.SOURCE_LINES_KEY: dict(self._value[catalog.SOURCE_LINES_KEY]),
+                catalog.SOURCE_SPOKEN_KEY: self._value[catalog.SOURCE_SPOKEN_KEY]}
+
+    def set_value(self, value):
+        """Show `value` — no signal."""
+        self._value = self._clean(value)
+        self._show()
+
+    def _show(self):
+        lines = self._value[catalog.SOURCE_LINES_KEY]
+        for kind, line in self.lines.items():
+            level = lines.get(kind, "normal")
+            if line.value() != level:
+                line.set_value(level)
+            dot = self.dots[kind]
+            if dot.isHidden() == (level != "normal"):
+                dot.setVisible(level != "normal")
+        lit = catalog.source_preset(self._value, self.language)
+        self.presets.set_options(self._preset_options(lit), lit)
+        self.tick.blockSignals(True)
+        self.tick.setChecked(self._value[catalog.SOURCE_SPOKEN_KEY])
+        self.tick.blockSignals(False)
+        self.tick.setEnabled(bool(lines))
+        self.tick.setToolTip(S.SOURCE_SPOKEN_ABOUT if lines else S.SOURCE_SPOKEN_GREY)
+
+    def _emit(self, value):
+        value = self._clean(value)
+        if value == self._value:
+            return
+        self._value = value
+        self._show()
+        self.changed.emit(self.value())
+
+    def _set_line(self, kind, level):
+        value = self.value()
+        if level == "normal":
+            value[catalog.SOURCE_LINES_KEY].pop(kind, None)
+        else:
+            value[catalog.SOURCE_LINES_KEY][kind] = level
+        self._emit(value)
+
+    def _choose(self, preset):
+        if preset not in catalog.SOURCE_PRESETS:
+            return                                      # (Custom is never picked: it is only ever the lit one)
+        value = catalog.source_value(preset)
+        if self.language != "ja":                       # the tick is Japanese's alone: a Chinese preset leaves it
+            value[catalog.SOURCE_SPOKEN_KEY] = self._value[catalog.SOURCE_SPOKEN_KEY]
+        self._emit(value)
+
+    def _set_tick(self, on):
+        value = self.value()
+        value[catalog.SOURCE_SPOKEN_KEY] = bool(on)
+        self._emit(value)
+
+    def restyle(self):
+        f = _f()
+        self.grid.setHorizontalSpacing(round(8 * f))
+        self.grid.setVerticalSpacing(round(2 * f))
+        for box in (self.head.layout(), *self.head.parts):
+            box.setSpacing(round(8 * f))
+        for control in (self.presets, *self.lines.values()):
+            control.restyle()
+        self._hold_room()
+        self.head.fold(self.head.width())               # (a new text size: one line or two, measured again)
+        self.head.updateGeometry()
 
 
 class SettingsPage(QWidget):
@@ -1405,6 +1628,8 @@ class SettingsPage(QWidget):
         control.changed.connect(lambda v, r=row, c=control: self._changed(r, v, c))
         view.controls.append(control)
         view.slot.layout().addWidget(control)
+        if kind == "levels":                     # *Sentences from*: the presets and the tick beside its title
+            view.aside.addWidget(control.head)
         if row.id in catalog.PROGRAM_ROWS:       # *Videos open in* / *Books open in*: the program's picker
             self._program_controls(view, row, control, settings)
         if kind == "slider":                     # *Automatic* beside the slider: the row's other key
@@ -1419,6 +1644,8 @@ class SettingsPage(QWidget):
             place = view.aside if view.aside is not None else view.slot.layout()
             place.addWidget(words)
             place.addWidget(auto)
+        if view.aside is not None:              # its title's controls in: beside or under, at the row's width now
+            view.arrange()
 
     def _control(self, row, value, settings, tip, name):
         """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take)."""
@@ -1455,6 +1682,8 @@ class SettingsPage(QWidget):
                                name=name)
         elif kind == "text":
             control = sc.TextField(value, tooltip=tip, name=name)
+        elif kind == "levels":
+            control = SourceLevels(value, self.language, name=name)
         else:
             return None
         return control
@@ -1652,6 +1881,10 @@ class SettingsPage(QWidget):
             painted = getattr(self.shell, "score_changed", None)
             if painted is not None:
                 painted(changes["known_score"])
+        if "logic.spoilers" in changes:             # SPOILER-SAFE (B2): the stones' dashed ✓ at once
+            painted = getattr(self.shell, "spoilers_changed", None)
+            if painted is not None:
+                painted({"logic": {"spoilers": changes["logic.spoilers"]}})
         from app.qt import settings_store
         settings_store.resume_connect(settings, changes)             # the automation row on: Connect's marks
         settings_store.kick_on_release(settings, changes, self.store, win=self.shell)  # trust turned on: the

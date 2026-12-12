@@ -37,6 +37,8 @@ def test_swap_them_asks_on_a_worker_then_a_sync_and_leave_them_declines(world, m
     assert got[0] == ("accept", "ja", True) and synced == [True]
     from app.services import press as press_service           # a card's answers are one press (round 8, A-5)
     monkeypatch.setattr(press_service, "LINGER_S", 0.0)
+    # NEEDS-OK-LAG: the answered card leaves at once; this stand-in record still asks, so its next gather brings it back
+    assert wait_until(lambda: button(ny, entry.key, "leave_green") is not None, 5)
     button(ny, entry.key, "leave_green").click()
     assert wait_until(lambda: len(got) == 2, 5)
     assert got[1] == ("decline", "ja", True)

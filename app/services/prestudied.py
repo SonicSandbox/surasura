@@ -5,7 +5,8 @@ the door's `state` asks. Qt-free; nothing here before the journey's cut-over cal
   door_route(body, app)            `episode/prestudied`: {id, on, why: "end" | "press", lang?, at?}
                                    -> {on, at, by, undo_id} (undo_id None: nothing changed)
   door_undo(body, app)             `episode/undo`: {undo_id} -> {done}
-  door_state(lang, since_ns, app)  the door's `state`, key "prestudied": {id: {"at", "by"}}, every mark now
+  door_seen(body, app)             `episode/seen`: {id, keys: [[Word, Reading], …], lang?} -> {seen, was_waiting}
+  door_state(lang, since_ns, app)  the door's `state`, key "prestudied": {id: {"at", "by", "wait"?}}, every mark now
 
 The library store owns the mark (`Store.set_prestudied`, `Store.prestudied_marks`): this file reads the page's body,
 opens the store on the door's own handler thread (a handle of its own for each call: never the window's, never a
@@ -18,6 +19,11 @@ PRESTUDIED-MINE (3.0.20): with *Mine only episodes I've pre-studied* on, Connect
 write that marks one (a press, the end card, an Undo that puts a mark back) kicks Connect (`_kick`): it starts, or the
 running one looks again within seconds, never at its 2-minute look. An un-mark kicks nothing (the episode waits at its
 next try); the switch off, nothing either.
+
+PRESTUDY-NEW (3.0.27): the words a marked episode's learner has gone through — the list the page showed him when he
+marked it, then each word he steps onto — come through `episode/seen` (the store's `add_seen`, monotone: no stale rule,
+no Undo); a word that was waiting for a look gets its top-up while the switch is on (`level.top_up_seen`, then the
+kick). `door_state` adds each marked episode's words still waiting (`wait`), as the last Generate's draw wrote them.
 
 `at` in the body (ms since 1970, the page's clock): when a press the page kept while Surasura was closed was made — the
 store leaves an episode marked after it as it is, and the answer is `stale` (G4: a waiting press never erases newer
@@ -181,6 +187,56 @@ def door_undo(body, app=None):
     return {"done": done}
 
 
+SEEN_MOST = 1000        # keys a call: a mark's list in pieces of this many (≈30 KB, under the door's 64 KB); a step's ≤150
+
+
+def door_seen(body, app=None):
+    """`episode/seen` (PRESTUDY-NEW): the learner has gone through `keys` of episode `id` — the words the page showed
+    him when he marked it, or the words he stepped onto (batched by the page's queue) -> {seen, was_waiting}: how
+    many were read, and how many were waiting for a look. Those (and any still owed), while *Mine only episodes I've
+    pre-studied* is on, get their top-up now (`level.top_up_seen`: an episode already mined; never one watched or out
+    of the learning order) and Connect is kicked. Adding to the set is monotone, so a call the page sends twice (a queue retried after
+    a closed app) changes nothing."""
+    from app import library_store
+    lang = _language(body, app)
+    item, keys = body.get("id"), body.get("keys")
+    if (isinstance(item, bool) or not isinstance(item, int) or not 0 < item < 2 ** 63 or not isinstance(keys, list)
+            or len(keys) > SEEN_MOST or not all(isinstance(k, list) and len(k) == 2 and all(isinstance(p, str)
+                                                                                         for p in k) for k in keys)):
+        _refuse("Surasura couldn't read those words.")
+    store = _open(lang)
+    try:
+        try:
+            was = store.add_seen(item, [tuple(k) for k in keys])
+        except library_store.StoreBusy:
+            _refuse("Surasura's library is busy: try again in a moment.", "busy")
+        _top_up(store, lang, item)
+    finally:
+        store.close()
+    return {"seen": len(keys), "was_waiting": len(was)}
+
+
+def _top_up(store, lang, item):
+    """PRESTUDY-NEW: words that waited for a look, stepped onto (this step's and any still owed) — with the switch on,
+    Connect's top-up of them and a kick (`_kick`). Never the route's failure: a ledger that can't be written now, or
+    another open job of the episode, leaves them owed (the store's) for Connect's next look (`level.top_up_seen`).
+    Nothing owed (nearly every step: a mark sends its whole list, and most steps land on words with no dot): one
+    indexed read, no settings read, no ledger opened."""
+    try:
+        if not store.prestudy_owed([item]):
+            return
+        from app import settings_manager
+        if not settings_manager.prestudied_only(settings_manager.load_settings()):
+            return
+        from app.connect import level
+        queued = level.top_up_seen(store, None, lang, [item])     # its own ledger, opened only when something is owed
+        if queued:
+            _kick()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).info("Connect's top-up of the words stepped onto wasn't queued", exc_info=True)
+
+
 def door_state(language, since_ns=None, app=None):
     """The door's `state` reader (its key "prestudied"): {id: {"at", "by"}} — every episode marked now (by "end" or
     "press"), whatever `since_ns`; None (nothing to say: the page keeps what it has) while the library isn't ready. A
@@ -192,6 +248,11 @@ def door_state(language, since_ns=None, app=None):
         return None
     try:
         marks = store.prestudied_marks(by=True)
+        waiting = store.prestudy_waiting() if marks else {}      # PRESTUDY-NEW: one read through the partial index
     finally:
         store.close()
-    return {i: {"at": at, "by": by} for i, (at, by) in marks.items()}
+    out = {i: {"at": at, "by": by} for i, (at, by) in marks.items()}
+    for i, keys in waiting.items():
+        if i in out:
+            out[i]["wait"] = [list(k) for k in keys]
+    return out

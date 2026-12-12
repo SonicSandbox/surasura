@@ -264,6 +264,12 @@ LEFT_WHY = {"not_found": "Anki Miner couldn't find it in its line",
 LEFT_OTHER = "Anki Miner made no card for it"      # any other answer it gave
 # Kantan-SD (the sentence dial's Best, PROVISIONAL words): a word of this episode cut from another episode's line
 LEFT_ELSEWHERE = "its card comes from a better sentence elsewhere"
+# SPOILER-SAFE (*Spoilers*, PROVISIONAL words; D1 counts them on the episode): a word of an episode past what you've
+# watched with no line in anything you have — its card waits until you watch it
+LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you watch this"
+# SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
+# episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
+LEFT_OFF_LIST = "no longer on your list"
 BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports the ledger: named here too)
 
 
@@ -315,6 +321,45 @@ def left_of(language, item_ids, db_path=None):
             out[item_id] = [{"word": w, "why": why} for w, why in named.items()]
     finally:
         conn.close()
+    return out
+
+
+def waiting_of(conn, language):
+    """SPOILER-SAFE (D1): {item_id: [(word, reading), …]} — the words of each item that wait for a sentence from what
+    you've watched (a pick's `left` with why `LEFT_WAITS`), in the order first named; items with none left out.
+    The newest pick that names a word decides it (its `words`, sent to Anki Miner; its `left`, any reason; its
+    `elsewhere`): a later pick that never named it — a top-up's, for the episode's newly listed words — leaves it
+    waiting, so no waiting word is lost (the lead's s2 ruling). One read of the language's picks of the items that ever
+    waited (none under Allowed), in job order; `conn`: the ledger's own or a read-only one (the status record's)."""
+    out = {}
+    try:
+        rows = conn.execute(
+            "SELECT item_id, picked FROM jobs WHERE language = ? AND picked IS NOT NULL AND item_id IN (SELECT "
+            "item_id FROM jobs WHERE language = ? AND picked LIKE ?) ORDER BY id",
+            (language, language, f"%{LEFT_WAITS}%")).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such column" in str(e):
+            return out                  # a ledger older than `picked`: nothing ever waited in it
+        raise
+    state = {}                          # {item_id: {(word, reading): waits?}}, insertion = first named
+    for item_id, raw in rows:
+        try:
+            picked = json.loads(raw) or {}
+        except ValueError:
+            continue
+        if not isinstance(picked, dict):
+            continue
+        words = state.setdefault(item_id, {})
+        for part in ("words", "elsewhere", "left"):         # `left` last: a waiting word is `left`'s alone
+            named = picked.get(part)
+            for w in named if isinstance(named, list) else ():
+                if isinstance(w, dict) and w.get("word"):
+                    key = (str(w["word"]), str(w.get("reading") or ""))
+                    words[key] = part == "left" and w.get("why") == LEFT_WAITS
+    for item_id, words in state.items():
+        keys = [k for k, waits in words.items() if waits]
+        if keys:
+            out[item_id] = keys
     return out
 
 
@@ -425,6 +470,36 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         return {}
     finally:
         conn.close()
+
+
+def timing_pick(ledger_path, language, item_id):
+    """NEEDS-PLAY: (video, subtitle) Connect's latest job of the item checked the timing of — its pick's `video` and
+    the library's copy of its subtitle (`copy` once the one beside its video was tried too, else `file`) — read only;
+    (None, None) when there's no ledger or no such job or pick; None when it can't be read now (busy, damaged)."""
+    if not ledger_path or not os.path.isfile(ledger_path) or item_id is None:
+        return None, None
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(ledger_path).as_uri() + "?mode=ro", uri=True, timeout=2.0, isolation_level=None)
+    except (sqlite3.Error, ValueError):
+        return None
+    try:
+        conn.execute("PRAGMA query_only=1")
+        row = conn.execute("SELECT picked FROM jobs WHERE language = ? AND item_id = ? ORDER BY id DESC LIMIT 1",
+                           (language, item_id)).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    try:
+        picked = json.loads(row[0]) if row and row[0] else {}
+    except (TypeError, ValueError):                 # (a pick that can't be read: none)
+        return None, None
+    if not isinstance(picked, dict):
+        return None, None
+    video, subtitle = picked.get("video"), picked.get("copy") or picked.get("file")
+    return (video if isinstance(video, str) and video else None,
+            subtitle if isinstance(subtitle, str) and subtitle else None)
 
 
 def cut_from(picked):
@@ -719,6 +794,40 @@ class Ledger:
                                 (language, item_id, source, now, now, LEVEL, json.dumps(words, ensure_ascii=False),
                                  store_id, asked_at))
         return cur.lastrowid
+
+    def waiting_words(self, language):
+        """SPOILER-SAFE: `waiting_of` for the items no open job holds (an open job picks them again itself)."""
+        found = waiting_of(self.conn, language)
+        if found:
+            marks = ",".join("?" * len(OPEN))
+            for (item_id,) in self.conn.execute(f"SELECT DISTINCT item_id FROM jobs WHERE language = ? AND state IN "
+                                                f"({marks})", (language,) + OPEN):
+                found.pop(item_id, None)
+        return found
+
+    def unwait_gone(self, language, item_id, keys):
+        """SPOILER-SAFE (Sonic, 12-09): the item's waiting `keys` that left the list stop waiting — each pick's `left`
+        entry for one of them that waits says `LEFT_OFF_LIST` instead (the newest pick naming it decides, as
+        `waiting_of` reads; Anki Miner's answers, `outcomes`, untouched) -> the picks rewritten. Inside the caller's
+        transaction; only the item's picks that ever waited are read."""
+        gone, n = set(keys), 0
+        for job_id, raw in self.conn.execute("SELECT id, picked FROM jobs WHERE language = ? AND item_id = ? AND picked "
+                                             "LIKE ?", (language, item_id, f"%{LEFT_WAITS}%")).fetchall():
+            try:
+                picked = json.loads(raw)
+            except ValueError:
+                continue
+            left = picked.get("left") if isinstance(picked, dict) else None
+            hit = False
+            for w in left if isinstance(left, list) else ():
+                if isinstance(w, dict) and w.get("why") == LEFT_WAITS and \
+                        (str(w.get("word")), str(w.get("reading") or "")) in gone:
+                    w["why"], hit = LEFT_OFF_LIST, True
+            if hit:
+                self.conn.execute("UPDATE jobs SET picked = ? WHERE id = ?",
+                                  (json.dumps(picked, ensure_ascii=False), job_id))
+                n += 1
+        return n
 
     def mined_items(self, language):
         """TOP-UP: every item a first mining finished (`mined`, one read for all): a `done` job of any kind but a level

@@ -255,7 +255,7 @@ def test_turning_automatic_off_before_its_band_is_read_keeps_the_written_band(wo
 
 
 def test_in_coverage_mode_the_slider_is_greyed_and_the_readout_names_the_target(world, reads):
-    world.services.settings.set({"strategy": "coverage", "target_coverage": 95}, now=True)
+    world.services.settings.set({"strategy": "coverage", "sentence_target": 95}, now=True)     # COVERAGE-SENT
     world.start()
     assert wait_until(lambda: world.d.pop.coverage == 95)
     _open(world)

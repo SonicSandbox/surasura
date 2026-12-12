@@ -130,6 +130,7 @@ FIRST_CARDS = "first-cards"         # D1: setup's first scan took shows in; thei
 FIRST_CARDS_NOT_NOW = "first-cards:not-now"
 KNOWN_OFFER = "known-offer"         # #43: Known from Anki's first read, asked once (B3-1 A)
 GREEN_OFFER = "green-offer"         # SWAP-GREEN b: cards already green when green alone meant Swap, asked once
+SPOILER_OFFER = "spoiler-offer"     # SPOILER-SAFE D2: never-studied cards with a sentence from what you haven't watched
 # A3W-6 (Sonic, 2026-10-24 night): Connect's episodes wait on Anki for you (closed, a permission prompt, another
 # profile or none: `runner.anki_needs_you`) — one line, read from Connect's record, gone by itself once Anki opens
 ANKI_WAIT = "anki-wait"
@@ -157,6 +158,7 @@ DELETED = "deleted"                   # Kyou-DW (PROVISIONAL): cards you deleted
 OLD_DELETES = "old-deletes"           # Kyou-DW (PROVISIONAL): the deletes from before it asked — forget them, once
 SWAPPED = "swapped"                   # Kantan-SL (PROVISIONAL): Swap made a card from another line — said, Undo
 SWAP_WAITS = "swap-waits"             # Kantan-SL (PROVISIONAL): a swap's word has no other line yet — said once
+SWAP_ASK = "swap-ask"                 # SWAP-ASK (PROVISIONAL): a swap on a card Surasura didn't make — same card or new?
 MORE_CARDS = "more-cards"             # ONB-4 (PROVISIONAL): a small start's cards nearly studied — *Ready for more?*, once
 MORE_AT = 10                    # new cards waiting in Anki (the bar's *Anki · N waiting*) at most: "nearly studied"
 VOICE_SETUP = "voice-setup"           # VOICE-SETUP (PROVISIONAL): cards first wait for the AI voice — *set it up*, once
@@ -167,7 +169,7 @@ LIBRARY_MIN = 20                # gone files (of two shows or more) before the l
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_ASK, SPOILER_OFFER)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -176,7 +178,11 @@ GENERATE_ACTIONS = ("generate_again", "report")      # Kantan-B1 (A1): a failed 
 # Kantan-B2 (AUDIT B4, Sonic's yes 2026-11-12): *Not timed* offers *Check again* first — a subtitle re-timed by hand
 # Kantan-B5 (Mattias's #421; PROVISIONAL): then *Change its video…* — an episode linked to another episode's video picks
 # again (the rows' own `mine_actions.change_video`: the pick linked, its timing checked again), before *Mine anyway*
-CONNECT_ACTIONS = {"not-timed": ("check_again", "change_video", "mine_anyway"), "no-pairing": ("ask_hato",),
+# NEEDS-PLAY (PROVISIONAL): then *Play* (*Check again* stays first, Sonic's yes) — look before you decide: ▶'s
+# press, the video Connect checked opened in your player with the subtitle it checked, at the stretch tsubasa flagged
+# (the window's `NeedsYou._do_play_timing`)
+CONNECT_ACTIONS = {"not-timed": ("check_again", "play_timing", "change_video", "mine_anyway"),
+                   "no-pairing": ("ask_hato",),
                    "repick": ("open_logs",),
                    # Mattias #5: a part Anki Miner stopped on twice — *Try again* (the rows' own ask, `mine_actions`)
                    "mine-failed": ("try_again", "open_logs"), "error": ("open_logs",),
@@ -326,6 +332,12 @@ STRINGS = {
     "green_title": "{n} cards already had a {colour} flag: swap them too?",
     "green_title_one": "A card already had a {colour} flag: swap it too?",
     "green_say": "A {colour} flag alone now means Swap. These had it before, so Surasura asks once.",
+    # SPOILER-SAFE D2 (PROVISIONAL; SCOPE's mock): *Spoilers* switched on — the cards made before it, asked once
+    "spoiler_title": "{n} cards waiting in Anki have a sentence from something you haven't watched",
+    "spoiler_title_one": "A card waiting in Anki has a sentence from something you haven't watched",
+    "spoiler_say": "None studied yet. Give them a sentence from what you've watched? Each stays the same card.",
+    "spoiler_say_none": "None studied yet. Give {n} a sentence from what you've watched? {k} have none yet: they stay "
+                        "as they are.",
     # Michi-C (A7B-1…A7B-3 PROVISIONAL): the shows behind the backlog
     "behind_cards": "Your {n:,} new cards", "behind_cards_one": "Your new card",
     "behind_cards_some": "{n:,} of your new cards",
@@ -400,6 +412,7 @@ STRINGS = {
     "swapped_say_deleted": "You deleted its old card in Anki. Undo deletes this new card too (a copy is kept).",
     "swapped_why_hand": "You'd changed its sentence by hand, so it got a new card.",                 # decision 5
     "swapped_why_not_ours": "Surasura didn't make its card, so it got a new card.",                  # decision 6
+    "swapped_why_not_fits": ("Its note type isn't the one Surasura's cards are made in, so it got a new card."),
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
     # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
@@ -414,6 +427,21 @@ STRINGS = {
                        "Generate finds it."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
+    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08: decision 6 asks, *A new card* preselected, the answer kept): a swap on
+    # a card Surasura didn't make waits for this card's answer; its line behind the ?
+    "swap_ask_title": "Surasura didn't make 「{word}」's card: keep it, with a new sentence?",
+    "swap_ask_title_many": "Surasura didn't make the cards of {n:,} words you swapped: keep them, with new sentences?",
+    "swap_ask_title_new": "Surasura didn't make 「{word}」's card: make a new one from a better sentence?",
+    "swap_ask_title_new_many": ("Surasura didn't make the cards of {n:,} words you swapped: make new ones from better "
+                                "sentences?"),
+    "swap_ask_say": ("Same card, new sentence: the card keeps its reviews; its sentence, audio and picture change. "
+                     "A new card: made beside it from the better sentence; the old one leaves your reviews."),
+    "swap_ask_say_only_new": ("Its note type isn't the one Surasura's cards are made in, so only a new card can be "
+                              "made: beside it, from the better sentence; the old one leaves your reviews."),
+    "swap_ask_line": "「{word}」",
+    "swap_ask_line_only_new": "「{word}」: only a new card (its note type isn't the one Surasura's cards use)",
+    # SWAP-ASK (PROVISIONAL): several swaps stopped by one cause are one card (Connect's `error` needs, folded)
+    "swaps_stopped": "{n} swaps stopped: {say}",
     "swap_why": {"one line": "your library says it in one sentence only, the one on its card",
                  "books": "its other sentences are all in books, and no card can be made from them now",
                  "no video": "its other sentences are in episodes whose video wasn't found",
@@ -457,7 +485,8 @@ REASONS = {ASK: "reason_ask", FOLDER_GONE: "reason_folder", OFFLINE: "reason_off
 REASON_AT = 3                       # cards of one reason that bring its line (the bulk answer's own: two shows)
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
-                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED))
+                      DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED,
+                      SWAP_ASK, SPOILER_OFFER))  # (SWAP-ASK: a later or a *Stop asking* would strand its swaps)
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -618,6 +647,9 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
     green = (connect or {}).get("green_offer")
     if green:
         out.append(_green_entry(green, seen))
+    spoiled = (connect or {}).get("spoiler_offer")
+    if spoiled:
+        out.append(_spoiler_entry(spoiled, seen))
     behind = _backlog_entry(backlog, view, seen, answered) if backlog else None
     if behind is not None:
         out.append(behind)
@@ -678,12 +710,16 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
         out.append(Entry(key=key, kind=FAILURE, title=title, lines=(),
                          actions=(GENERATE_ACTIONS if generate else ()) + ("open_logs", "save_logs"), unseen=unseen,
                          say="", data={"at": f.at, "text": f.text, "log": generate_log if generate else None}))
-    for n in (connect or {}).get("needs") or ():
+    for n in _one_per_cause((connect or {}).get("needs") or ()):
         kind = n.get("kind")
         title = n.get("say") or ""
+        ids = n.get("need_ids") or (n["id"],)
+        if len(ids) > 1:
+            title = STRINGS["swaps_stopped"].format(n=f"{len(ids):,}", say=title)
         out.append(Entry(key=f"connect:{n['id']}", kind=kind, title=title, lines=(),
                          actions=CONNECT_ACTIONS.get(kind, ()) + ("dismiss",), unseen=not n.get("seen_at"), say="",
                          data={"need_id": n["id"], "item_id": n.get("item"), "connect": True, "at": n.get("at"),
+                               **({"need_ids": tuple(ids)} if len(ids) > 1 else {}),
                                **_episode_of(by_id, n.get("item")), **_update_version(kind)}))
     for gap in reversed((connect or {}).get("gaps") or ()):
         entry = _gap_entry(gap, seen)
@@ -691,6 +727,28 @@ def entries(view, failures=(), connect=None, seen=frozenset(), offline_roots=(),
             out.append(entry)
     out = [e for e in out if e.kind == BULK or e.key not in hidden]
     out[lines_at:lines_at] = _reason_lines(out)
+    return out
+
+
+def _one_per_cause(needs):
+    """SWAP-ASK (Sonic 2026-12-08: several swaps failing from one cause → one card): Connect's needs in their order,
+    the swap jobs' failures (`swap`, kind `error`) with the same words folded into the first one's place — {"need_ids":
+    every one of them, newest first, "seen_at": None while any is unseen}. A need whose cause clears leaves the count;
+    the last one left is its own card again. One pass, a dict by the words."""
+    out, first = [], {}
+    for n in needs:
+        if not (n.get("swap") and n.get("kind") == "error"):
+            out.append(n)
+            continue
+        say = n.get("say") or ""
+        if say not in first:
+            first[say] = len(out)
+            out.append(dict(n, need_ids=[n["id"]]))
+            continue
+        held = out[first[say]]
+        held["need_ids"].append(n["id"])
+        if not n.get("seen_at"):
+            held["seen_at"] = None
     return out
 
 
@@ -1416,6 +1474,17 @@ def _green_entry(offer, seen):
                  unseen=key not in seen, say=STRINGS["green_say"].format(colour=colour), data={"cards": n})
 
 
+def _spoiler_entry(offer, seen):
+    """SPOILER-SAFE D2: *Spoilers*' one offer at switch-on (`connect/spoiler_offer.offer`) — *Swap them* / *Leave
+    them*; the cards with no line from what you've watched yet are counted in the title and said to stay."""
+    n, k = int(offer.get("cards") or 0), int(offer.get("none") or 0)
+    title = STRINGS["spoiler_title_one"] if n + k == 1 else STRINGS["spoiler_title"].format(n=n + k)
+    say = STRINGS["spoiler_say_none"].format(n=n, k=k) if k else STRINGS["spoiler_say"]
+    key = f"{SPOILER_OFFER}:{offer.get('id') or n}"       # the offer's own cards: a new offer counts again
+    return Entry(key=key, kind=SPOILER_OFFER, title=title, lines=(), actions=("swap_spoilers", "leave_spoilers"),
+                 unseen=key not in seen, say=say, data={"cards": n})
+
+
 def backlog_offer(language, settings=None):
     """The shows behind 順's deck's new cards (`modules/junban/backlog_shows`'s last offer, read-only), or None (no
     offer, 順 not in this Surasura or switched off, no deck saved, or an offer worked out for another deck — setup's
@@ -1676,7 +1745,7 @@ def _swap_why(why):
     """FS-2: Connect's reason a swap the setting would make in place made a new card (the record's `kind_why`) -> the
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
-    return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours",
+    return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours", s.NOT_FITS: "swapped_why_not_fits",
             s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
 
 
@@ -1685,7 +1754,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
     is `swap.act_undo` with `data["id"]`, *OK* holds for that swap — and ONE quiet card for every swap whose word has no
     other line yet (`swaps.waits`; its key names them, so a new one asks again)."""
     swaps = (connect or {}).get("swaps") or {}
-    out = []
+    out = _swap_ask_entries(swaps, seen)              # SWAP-ASK: a decision first
     for made in swaps.get("made") or ():
         key = f"{SWAPPED}:{made['id']}:{made.get('at') or ''}"
         if key in answered:
@@ -1721,6 +1790,32 @@ def _swap_entries(connect, seen, answered=frozenset()):
                              unseen=key not in seen, say=STRINGS["swap_waits_say"],
                              data={"words": [w.get("word") for w in waits]}))
     return out
+
+
+def _swap_ask_entries(swaps, seen):
+    """SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): ONE card while swaps on cards Surasura didn't make wait for the
+    learner's answer (`swaps.asks`, `swap.status_of`) — *A new card* (first: preselected, as before) · *Same card, new
+    sentence* (only while one of them can be rewritten: its note type) — each answer for every word the card lists
+    (`swap.act_answer` with `data["ids"]`); the window's *Use this every time* tick (on; only with both answers)
+    writes it to *Cards Surasura didn't make* too; its ✕ (SWAP-ASK s3) drops them (`swap.act_drop`; Undo asks again).
+    Its line behind the ?. Its key names the swaps, so a new one asks again."""
+    asks = list(swaps.get("asks") or ())
+    if not asks:
+        return []
+    key = f"{SWAP_ASK}:" + ",".join(str(a["id"]) for a in asks)
+    same = any(not a.get("only_new") for a in asks)
+    head = "swap_ask_title" if same else "swap_ask_title_new"
+    title = (STRINGS[head].format(word=asks[0].get("word") or "") if len(asks) == 1 else
+             STRINGS[head + "_many"].format(n=len(asks)))
+    lines = () if len(asks) == 1 else tuple(NeedLine(
+        key=f"{SWAP_ASK}:{a['id']}", text=STRINGS["swap_ask_line_only_new" if a.get("only_new") and same else
+                                                  "swap_ask_line"].format(word=a.get("word") or ""),
+        item_id=None, label=a.get("word") or "", number=None, rel_path=None, actions=()) for a in asks)
+    return [Entry(key=key, kind=SWAP_ASK, title=title, lines=lines,
+                  actions=("swap_ask_new", "swap_ask_same", "swap_ask_drop") if same else ("swap_ask_new", "swap_ask_drop"),
+                  unseen=key not in seen,
+                  say=STRINGS["swap_ask_say" if same else "swap_ask_say_only_new"],
+                  data={"ids": [int(a["id"]) for a in asks], "words": [a.get("word") for a in asks]})]
 
 
 def _swap_wait_why(why):
@@ -1905,7 +2000,7 @@ def prune(language, view, offline_roots=None, connect=None, asks=None, lines=Non
     if not store and lines is None:
         return 0
     judged = ({"item", "gone", "files", "library"} | ({"offline"} if offline_roots is not None else set()) |
-              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, "anki"} if connect is not None else set()) |
+              ({"video", "gap", KNOWN_OFFER, GREEN_OFFER, SPOILER_OFFER, "anki"} if connect is not None else set()) |
               ({"ask"} if asks is not None else set()) |
               ({"folder"} if gone_folders is not None else set())) if store else set()
     if lines is not None:
@@ -2017,7 +2112,8 @@ def mark_all_seen(language, entries_, connect_path=None):
     """Every unseen entry shown, marked seen where it lives: the store's here, Connect's through `status.mark_seen`
     (failures are the status service's own: `StatusService.mark_seen`). A worker's call -> (here, Connect's)."""
     mine = [e.key for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")]
-    theirs = [e.data["need_id"] for e in entries_ if e.unseen and (e.data or {}).get("connect")]
+    theirs = [i for e in entries_ if e.unseen and (e.data or {}).get("connect")
+              for i in (e.data.get("need_ids") or (e.data["need_id"],))]      # SWAP-ASK: a folded card's every need
     n_connect = 0
     if theirs:
         try:
@@ -2038,6 +2134,7 @@ def read_connect(language, path=None):
         rec["gaps"] = _gaps(language, path or ledger.path())
         rec["known_offer"] = known_offer(language)
         rec["green_offer"] = green_offer(language)
+        rec["spoiler_offer"] = spoiler_offer(language)
         if _anki_closed() in _anki_waits(rec):          # A3W-6's *Open Anki*: Anki looked for only then
             rec["anki_openable"] = _anki_openable()
             rec["anki_look"] = _anki_look()                 # Mado-N: open without AnkiConnect? (the steps)
@@ -2105,6 +2202,15 @@ def green_offer(language):
     if not got:
         return None
     return {"cards": got["cards"], "flag": got.get("flag"), "id": _digest(got["ids"])}
+
+
+def spoiler_offer(language):
+    """SPOILER-SAFE D2: the switch-on offer still to answer (`connect/spoiler_offer.offer`, read-only) or None."""
+    try:
+        from app.connect import spoiler_offer as offered
+        return offered.offer(language)
+    except Exception:
+        return None
 
 
 def _gaps(language, path):

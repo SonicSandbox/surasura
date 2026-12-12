@@ -152,6 +152,7 @@ JOURNALLED += ("start_over",)
 KEPT += ("placed",)
 KEPT += ("after",)                              # choice 1: a place after the sort screen's last Current pick
 KEPT += ("exact",)                              # Kura-EO 3.0.16: an exact move replays exact (never the show's order)
+JOURNALLED += ("set_seen_before",)              # SPOILER-SAFE (Q4): ⋯ *Seen it before* (a replay: the same; idempotent)
 # --- end W3.2 B
 PART = ".part"                  # a dropped file is copied under its name + this (no content name: no sync takes it up),
 #                                 then renamed whole
@@ -641,6 +642,12 @@ class Writer:
     def set_media_type(self, work_ids, media_type, label=None):
         """`Store.set_media_type`: *What is it?* for the titles (None: back to the guess)."""
         return self._put({"op": "set_media_type", "ids": [], "work_ids": list(work_ids), "media_type": media_type,
+                          "label": label})
+
+    def set_seen_before(self, work_ids, on, label=None):
+        """`Store.set_seen_before`: ⋯ *Seen it before* on the titles (`on`), or off — their sentences count as watched
+        under *Spoilers* (SPOILER-SAFE, Q4)."""
+        return self._put({"op": "set_seen_before", "ids": [], "work_ids": list(work_ids), "on": bool(on),
                           "label": label})
 
     def set_cover(self, work_id, source, ref=None, path=None, locked=False, label=None, auto=False, unlock=False):
@@ -1246,6 +1253,8 @@ class Writer:
             return store.merge_works(cmd["work_id"], cmd["work_ids"])
         if op == "set_media_type":
             return store.set_media_type(cmd["work_ids"], cmd["media_type"])
+        if op == "set_seen_before":                         # SPOILER-SAFE (Q4)
+            return store.set_seen_before(cmd["work_ids"], cmd["on"])
         if op == "set_cover":
             return store.set_cover(cmd["work_id"], cmd["source"], ref=cmd["ref"], path=cmd["path"],
                                    locked=cmd["locked"], unlock=bool(cmd.get("unlock")))
@@ -2106,7 +2115,8 @@ PLACED_TOP = {"top": "now", "goal": "goal"}
 #   Soon line): the numbers follow them before the write, as a move (Up next at 20,000 files: else each was a full
 #   re-plan after it, the reader's view of the save waiting on the numbers)
 UNORDERED = ("set_watched", "pin", "keep_cards", "ask_mining", "set_cover", "set_media_type", "split",
-             "forget_covers", "ungroup", "rename_piece", "merge_works", "stop_source", "allow_again", "rename_work")
+             "forget_covers", "ungroup", "rename_piece", "merge_works", "stop_source", "allow_again", "rename_work",
+             "set_seen_before")
 #   commands that never change the order: the numbers aren't asked again after them — W-1 (K-W4): but a watched mark
 #   that moved `order_version` (it changed what counts) is (`_counted`)
 COUNTING = ("set_watched",)
@@ -2810,6 +2820,38 @@ class Numbers:
             files, f_of = eng.plan.files, eng._f_of
             rel = {f_of[i]: files[f_of[i]][0] for i in ids if i in f_of}
             return TitleAnswer(new, before, eng is not self._engine, self._plan_path(), key, self._data_dir, rel)
+
+    def held_new(self, titles):
+        """WL-5 (any thread): *Best to mine next*'s count, the rows' rule (`Engine.held_new`: as if at the top of
+        Current) — `titles`: each a list of item ids, a title's unwatched files in its order. -> (stamp, data_dir,
+        [[(item id, its plan path, the words not known yet first met in it)] per title, the files the plan holds]) —
+        `stamp` the engine, its plan and its marked words (another stamp: every count may differ) — or None while the rows show
+        no *N new*. The lock is taken a title at a time (a walk of every title is ~0.1 s at 20,000 files: the window's
+        thread asks these numbers in between); a stamp that changed meanwhile ends the walk with the new stamp, and the
+        caller asks again."""
+        with self._lock:
+            shown = self._shown
+            if shown is None:
+                return None
+            eng = shown[0]
+            stamp = (id(eng), self._plan_key, eng._gone)     # (the plan's key: never an id reused)
+            data_dir = self._data_dir
+        out = []
+        for asked in titles:
+            with self._lock:
+                shown = self._shown
+                if shown is None:
+                    return None
+                if shown[0] is not eng or self._plan_key != stamp[1] or eng._gone is not stamp[2]:
+                    eng = shown[0]
+                    return (id(eng), self._plan_key, eng._gone), self._data_dir, out
+                f_of, files, ids, pos = eng._f_of, eng.plan.files, eng._ids, eng._pos
+                fs = [f for f in (f_of.get(i) for i in asked) if f is not None and pos[f] is not None]
+                n = {}
+                for f in eng.held_new(fs).values():
+                    n[f] = n.get(f, 0) + 1
+                out.append([(ids[f], files[f][0], n.get(f, 0)) for f in fs])
+        return stamp, data_dir, out
 
     def changed(self, since):
         """The item ids whose figures changed after version `since` — None when unknown (too far back, or a whole new

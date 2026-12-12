@@ -346,6 +346,8 @@ NOT_AN_INSTALL = {
     ("app/analyzer.py", "_template_fingerprint"): "the two report templates' bytes",
     ("app/analyzer.py", "young_stamp"): "the young words a draw weighed and their weights (the redraw marker's): "
                                         "never a path or one install's code",
+    ("app/analyzer.py", "spoil_stamp"): "the files *Spoilers* lets a draw's lines come from (the redraw marker's): "
+                                        "moves with every watched mark, never one install's code",
     ("app/services/word_lists.py", "merge_blacklist"): "the Blacklist's own bytes (its words): the merge's marker in "
                                                        "the Ignore list, never a path",
     ("app/services/word_lists.py", "merged_default"): "the program tree's default Blacklist's bytes, at build time",

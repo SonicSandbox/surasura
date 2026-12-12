@@ -234,6 +234,20 @@ def test_reconcile_zh_real_text(tmp_path):
     store.close()
 
 
+@pytest.mark.parametrize("lang, text, word", [("ja", JA_ADVENTURE, "冒険"), ("zh", ZH_ADVENTURE, "冒险")])
+def test_a_files_counts_are_read_by_its_path_and_an_unknown_path_has_none(tmp_path, lang, text, word):
+    # Piyo's struggling words coming up read a file's counts alone: {key: n} as the store counted it, and None (never
+    # {}) for a path it never read, so the round can tell "holds nothing" from "not read yet".
+    f = tmp_path / f"adv_{lang}.txt"; _write(f, text)
+    store = ti.open_store(lang, path=_db(tmp_path))
+    store.reconcile([str(f)], ti.make_tokenizer(lang))
+    counts = store.file_counts(str(f))
+    assert counts and all("|" in key and n > 0 for key, n in counts.items())
+    assert sum(n for key, n in counts.items() if ti.split_key(key)[0] == word) >= 6
+    assert store.file_counts(str(tmp_path / "never.txt")) is None
+    store.close()
+
+
 def test_empty_library(tmp_path):
     tok = _counting_tokenizer("ja")
     store = ti.open_store("ja", path=_db(tmp_path))

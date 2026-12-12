@@ -12,7 +12,8 @@ The record: `<local data>/connect/swap-queue-<lang>.json` (Connect's local data,
     state    "waiting" · "made" · "dropped" · "undone" (made, then Swap's Undo took the new card back)
     made     {"note": the new note's id, "at": ISO} once Swap made the new card, else None (kept when undone)
     undone   when Swap's Undo took the made card back (ISO); only on an "undone" entry
-    why      None, or why it was dropped: "undone" · "taken back" · "known" · "ignored"
+    why      None, or why it was dropped: "undone" · "taken back" · "known" · "ignored" · "dismissed" (the
+             Swap ask's ✕ on *Needs you*; its Undo: `ask_again`)
     line_id  optional: the sentence the learner picked for the new card (the journey page's door, journey v3 SPEC §6 /
              §3.3); absent or None (a green flag from Anki) = Swap picks the line itself. Kept through Undo.
 
@@ -27,8 +28,10 @@ and atomic; nothing ever deletes an entry (the made ones are the record the full
     undone(language, id)                    Swap's Undo: the made card taken back (only from "made"); a card flagged
                                             green again later queues a new entry
     drop(language, id, why)                 Swap: the word is now Known / Ignored ("known" · "ignored"); the reader:
-                                            "taken back" (the old card no longer Green), "undone"
+                                            "taken back" (the old card no longer Green), "undone"; the Swap ask's ✕:
+                                            "dismissed"
     drop_sync(language, sync, why)          the reader's Undo: that sync's waiting entries
+    ask_again(language, id)                 the Swap ask's ✕ undone: its "dismissed" entry waiting again
 
 A deleted old card keeps its entry waiting (the learner still wants the word). Qt-free; standard library only.
 """
@@ -40,7 +43,7 @@ import time
 
 VERSION = 1
 WAITING, MADE, DROPPED, UNDONE = "waiting", "made", "dropped", "undone"
-WHY = ("undone", "taken back", "known", "ignored")
+WHY = ("undone", "taken back", "known", "ignored", "dismissed")
 VERB = "The swap queue"
 
 
@@ -141,6 +144,14 @@ def drop(language, swap_id, why):
     if why not in WHY:
         raise ValueError(f"no such reason: {why!r}")
     hit = _change(language, lambda s: s.get("id") == swap_id, DROPPED, why=why)
+    return hit[0] if hit else None
+
+
+def ask_again(language, swap_id):
+    """The ✕'s Undo (SWAP-ASK s3): an entry the Swap ask's ✕ dropped ("dismissed") waiting again -> the entry, or
+    None."""
+    hit = _change(language, lambda s: s.get("id") == swap_id and s.get("why") == "dismissed", WAITING, frm=DROPPED,
+                  why=None)
     return hit[0] if hit else None
 
 

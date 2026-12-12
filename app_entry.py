@@ -399,4 +399,6 @@ def main():
         sys.exit(1)
 
 if __name__ == "__main__":
+    from app.path_utils import refuse_real_profile
+    refuse_real_profile()               # a lane copy never runs on the real profile (TOOLS-1205)
     run()

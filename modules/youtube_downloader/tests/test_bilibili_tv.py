@@ -21,6 +21,7 @@ The subtitle text mirrors yt-dlp's json2srt output for bilibili.tv (BiliIntlBase
 """
 import json
 import os
+import shutil
 import tempfile
 import types
 import unittest
@@ -154,6 +155,7 @@ def test_bilibili_tv_asks_for_srt_and_never_converts():
 class TestBilibiliBucket(unittest.TestCase):
     def setUp(self):
         self.out = tempfile.mkdtemp(prefix="bili_")
+        self.addCleanup(shutil.rmtree, self.out, True)     # (BILIBILI s4: 508 of these were left in the temp folder)
 
     def _run(self, urls, infos, stderr="", keep_ts=False):
         fake, summary, log = FakeYtdlp(infos, stderr), _summary(), []
@@ -273,15 +275,17 @@ def test_a_link_that_cannot_be_read_says_why():
 
 
 def test_bilibili_com_links_are_turned_away_before_anything_is_fetched(tmp_path):
+    # (BILIBILI, 3.0.27) unless the learner chose a sign-in and ticked its box: test_bilibili_com.py
     def must_not_run(*_a, **_k):
         raise AssertionError("yt-dlp must not be called for a bilibili.com link")
 
     log = []
     with patch.object(core, "_run_ytdlp", must_not_run):
         summary = core.extract(["https://www.bilibili.com/bangumi/play/ep5137677"], str(tmp_path),
-                               lang="Chinese", log=log.append)
+                               lang="Chinese", log=log.append,
+                               bilibili={"cookies": "", "acknowledged": True})
     assert summary["errors"] == 1 and summary["written"] == 0
-    assert any("bilibili.tv" in line and "signed-in" in line for line in log)
+    assert any("signed-in" in line for line in log)
 
 
 def test_a_season_gets_its_own_folder_and_loose_episodes_no_unknown_folder(tmp_path):

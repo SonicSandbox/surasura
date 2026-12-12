@@ -338,7 +338,7 @@ def test_a_listening_line_that_cant_be_saved_never_stops_the_check(tmp_path, mon
             real = ledger.set_state
 
             def locked(job_id, state, **kw):
-                if kw.get("progress") == {"step": fit_check.LISTENING}:
+                if (kw.get("progress") or {}).get("step") == fit_check.LISTENING:
                     import sqlite3
                     raise sqlite3.OperationalError("database is locked")
                 return real(job_id, state, **kw)
@@ -353,3 +353,119 @@ def test_a_listening_line_that_cant_be_saved_never_stops_the_check(tmp_path, mon
         steps = Listens(str(tmp_path), {"line": {"ja": [1]}})
         runner.run({}, ["ja"], steps=steps, ledger=ledger, sleep=lambda s: None, looks=1)
         assert ledger.job_by_id(job_id)["state"] == "done"
+
+
+# --- a raw episode is listened to once (RR-FIX LISTEN-KEPT) ---------------------------------------------------------
+# A 3.0.26 Send report: one raw episode's listen took 8.5 minutes for a Swap's one card, and its own mining later
+# listened to it again. The listen's answer on the speech is kept per the subtitle's bytes, the video's size and time
+# and the whisper model (`lineup.spot.json`, the spot check's file): every later job of that episode reads it.
+import shutil  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.connect import lineup  # noqa: E402
+
+RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources", "ja")
+
+
+@pytest.fixture
+def raw_episode(tmp_path, monkeypatch):
+    """A raw episode on disk (its subtitle real Japanese, from Test Resources) and Connect's folder in tmp_path."""
+    monkeypatch.setattr(lineup, "root", lambda: str(tmp_path / "connect"))
+    video = tmp_path / "ぼっち・ざ・ろっく！ 03 [BD].mkv"
+    video.write_bytes(b"\x1aE\xdf\xa3" + b"\0" * 64)
+    subtitle = tmp_path / "ぼっち・ざ・ろっく！ 03.ja.srt"
+    shutil.copyfile(os.path.join(RESOURCES, "placed_episode.srt"), subtitle)
+    return str(video), str(subtitle)
+
+
+def _fit_on_disk(run, episode, speech=None, listening=None):
+    video, subtitle = episode
+    return fit_check.fit(None, video, subtitle, tsubasa="tsubasa", run=run, speech=speech or _speech(),
+                         listening=listening)
+
+
+def _listens(run):
+    return sum(1 for c in run.calls if c.command[-1] == "--vad")
+
+
+def test_two_jobs_of_one_raw_episode_listen_to_it_once(raw_episode):
+    # why: the report's Swap listened for 8.5 minutes, then the episode's own mining listened again for the same answer
+    first, said = _Tsubasa(RAW, HEARD), []
+    assert _fit_on_disk(first, raw_episode) == (fit_check.TIMED, "tsubasa", None, -0.88)
+    second = _Tsubasa(RAW)                  # the quick check only: a second listen would find no answer left
+    assert _fit_on_disk(second, raw_episode, listening=lambda: said.append(1)) == (fit_check.TIMED, "tsubasa", None,
+                                                                                    -0.88)
+    assert _listens(first) + _listens(second) == 1
+    assert said == []                       # nothing listened to: the row never says *Listening…*
+
+
+def test_a_kept_refusal_on_its_speech_is_answered_again_without_listening(raw_episode):
+    # why: a "no" took the same minutes as a "yes": the next job of that episode is told at once
+    _fit_on_disk(_Tsubasa(RAW, MISHEARD), raw_episode)
+    again = _Tsubasa(RAW)
+    assert _fit_on_disk(again, raw_episode) == (fit_check.NOT_TIMED, "tsubasa", fit_check.SPEECH_REFUSED, 0.0)
+    assert _listens(again) == 0
+
+
+@pytest.mark.parametrize("change", ["subtitle", "video"])
+def test_a_changed_subtitle_or_video_is_listened_to_again(raw_episode, change):
+    # why: a new subtitle (another release's, re-timed) or a replaced video is another question
+    video, subtitle = raw_episode
+    _fit_on_disk(_Tsubasa(RAW, HEARD), raw_episode)
+    if change == "subtitle":
+        with open(subtitle, "a", encoding="utf-8", newline="\r\n") as f:
+            f.write("\n99\n00:20:00,000 --> 00:20:02,000\nまた来週！\n")
+    else:
+        with open(video, "ab") as f:
+            f.write(b"\0" * 16)
+    again = _Tsubasa(RAW, tsubasa_answer(segments=((None, 1.25),), reference_kind="speech mask"))
+    assert _fit_on_disk(again, raw_episode) == (fit_check.TIMED, "tsubasa", None, 1.25)
+    assert _listens(again) == 1
+
+
+def test_another_whisper_model_listens_again(raw_episode):
+    # why: the large model is the better ear; an answer of the small one is not the large one's
+    _fit_on_disk(_Tsubasa(RAW, HEARD), raw_episode, speech=_speech(TSUBASA_ASR_MODEL="m/" + SMALL))
+    again = _Tsubasa(RAW, HEARD)
+    _fit_on_disk(again, raw_episode, speech=_speech(TSUBASA_ASR_MODEL="m/" + LARGE))
+    assert _listens(again) == 1
+
+
+@pytest.mark.parametrize("answer", [UNHEARD, tsubasa_answer("ERROR", segments=(), reference_kind="speech mask"),
+                                    subprocess.TimeoutExpired(["tsubasa"], 1200), OSError("not a program"),
+                                    tsubasa_answer(segments=((None, -0.5),))],
+                         ids=["speech-not-measured", "error-on-the-speech", "too-long", "wont-start",
+                              "timed-on-a-track-not-the-speech"])
+def test_no_answer_on_the_speech_is_never_kept(raw_episode, answer):
+    # why: speech that couldn't be measured, a listen past its time or one that wouldn't start is asked again, as before;
+    # an answer timed on something other than the speech (no `reference_kind`) is not the listen's: never kept (M10)
+    _fit_on_disk(_Tsubasa(RAW, answer), raw_episode)
+    again = _Tsubasa(RAW, HEARD)
+    assert _fit_on_disk(again, raw_episode) == (fit_check.TIMED, "tsubasa", None, -0.88)
+    assert _listens(again) == 1
+
+
+def test_an_unreadable_keep_never_stops_the_check(raw_episode, monkeypatch):
+    # why: Connect's folder unwritable (a full disk, a locked file): listened to, answered, just not kept
+    def refuse(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(lineup, "_write_json", refuse)
+    assert _fit_on_disk(_Tsubasa(RAW, HEARD), raw_episode) == (fit_check.TIMED, "tsubasa", None, -0.88)
+    again = _Tsubasa(RAW, HEARD)
+    assert _fit_on_disk(again, raw_episode)[0] == fit_check.TIMED and _listens(again) == 1
+
+
+def test_an_updated_tsubasa_listens_again(raw_episode, tmp_path):
+    # why: a newer tsubasa may hear what the older one refused: its file changed (size or time), the episode is asked
+    video, subtitle = raw_episode
+    exe = tmp_path / "tsubasa.exe"
+    exe.write_bytes(b"MZ 0.1.13")
+    fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=_Tsubasa(RAW, MISHEARD), speech=_speech())
+    same = _Tsubasa(RAW)
+    assert fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=same, speech=_speech())[2] == \
+        fit_check.SPEECH_REFUSED and _listens(same) == 0
+    exe.write_bytes(b"MZ 0.1.14 (newer)")
+    newer = _Tsubasa(RAW, HEARD)
+    assert fit_check.fit(None, video, subtitle, tsubasa=str(exe), run=newer, speech=_speech())[0] == fit_check.TIMED
+    assert _listens(newer) == 1

@@ -196,6 +196,15 @@ def _argument(call, fn, param):
     return call.args[i] if i < len(call.args) else None
 
 
+_SOURCES = {}     # a file's text -> its _Source: each window file parsed and walked once a run (TOOLS-1205)
+
+
+def _source_of(text):
+    if text not in _SOURCES:
+        _SOURCES[text] = _Source(ast.parse(text))
+    return _SOURCES[text]
+
+
 def offenders(name, source, writes=None):
     """`name`'s slots that hand work over without a press: ["<name>:<line> <Class.method> calls <what> (a <signal>
     slot, line <n>)"], `ALLOWED` left out. A slot handed to a button helper (a function that connects its own
@@ -204,7 +213,7 @@ def offenders(name, source, writes=None):
         return []
     writes = _writes() if writes is None else writes
     press = _press_names(source)
-    src = _Source(ast.parse(source))
+    src = _source_of(source)
     text = source.splitlines()
     out = []
 
@@ -309,7 +318,7 @@ def test_every_allowed_entry_still_names_a_function_and_says_why():
         file, _, qual = entry.partition(":")
         if file.startswith("modules/") and not os.path.isdir(os.path.join(ROOT, *file.split("/")[:2])):
             continue                                     # a module absent (Koe in the public tree): its entries rest
-        quals = {q for q, _, _ in _Source(ast.parse(sources.get(file, ""))).where.values()}
+        quals = {q for q, _, _ in _source_of(sources.get(file, "")).where.values()}
         if qual not in quals or not why.strip():
             stale.append(entry)
     assert stale == []

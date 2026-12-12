@@ -357,7 +357,6 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
     """(Up next 2) The event dispatcher's own signals, wired once a process: inside a stretch of the window's thread
     (a slot running) the window is busy — a worker's step waits — and once the loop goes back to wait it is idle."""
     from PyQt6.QtCore import QTimer
-    from PyQt6.QtTest import QTest
     import sys
     from app.services import window_idle
     seen = []
@@ -367,7 +366,7 @@ def test_the_window_process_tells_its_background_when_the_window_rests(qapp):
         shell.wire_idle()                                       # (once a process)
         assert len(shell._IDLE_WIRED) == 1
         QTimer.singleShot(0, lambda: seen.append((window_idle.idle(), sys.getswitchinterval())))
-        QTest.qWait(30)
+        assert wait_until(lambda: seen, 5)                      # the slot ran (waited for: tests/FLAKES.md)
         # Mado-SP: inside the stretch Python's lock comes back to the window at once; at rest, every millisecond
         assert seen == [(False, pytest.approx(0.00025))]
         assert shell.AWAKE_SWITCH_INTERVAL_S < shell.SWITCH_INTERVAL_S
@@ -812,7 +811,7 @@ def test_a_window_without_a_library_asks_for_no_sheet(qapp, monkeypatch):
     try:
         win.show()
         assert wait_until(lambda: framed, 10)
-        QTest.qWait(30)
+        QTest.qWait(30)        # a window, kept on purpose: after the first frame, no sheet may be asked for
         assert started == []
     finally:
         win.close()

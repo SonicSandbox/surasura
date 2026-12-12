@@ -75,7 +75,22 @@ not part of the app build.
 committed here, then pinned. The pin is `SHARED["zh"]` in `modules/junban/patterns_package.py`: the
 commit's raw URL, the zip's sha256, its size in MB and its credit line.
 
-**Pinned now: version 4** (Chinese builder 4, 2026-12-05). Checked on 2026-12-05 by downloading the URL: the
+**Pinned now: version 5** (Chinese builder 5, 2026-12-09). Checked on 2026-12-09 by downloading the URL: the
+sha256 matched. The same sources as version 4, cut with three more rules: a count written as one piece — 十几, 三十多,
+第三, 半 — cuts the measure word off its noun as a number does (十几本书 is 十几 + 本 + 书), and two hand-checked lists
+are cut: a degree adverb + a verb (十分想念 is 十分 + 想念) and a verb's potential complement (看不到 is 看 + 不 + 到).
+The app's builder 5 counts version 4 as not ready, so the release with builder 5 must ship with this pin.
+- **Size:** 48,792 words, and a 9.6 MB zip. sha256
+  `7fa5a5652437feda44098aac76ec009adf45f41e47420eb35d3432c57ada3b2c`.
+- **The check:** against version 4, each read by its own code: words with a field 18,573 → 18,566, measure-word
+  rows 3,049 → 3,049, coverb rows 2,545 → 2,544, filled among the top 10,000 7,567 → 7,566. Of the 19 words gone,
+  17 are the potentials and degree phrases now cut (看不到, 做不了, 十分重视, 非常适合 …), 封信 is 封 + 信 after a count
+  (十几封信), and 客站 fell under the floor (第三客站); no word is new.
+
+      https://raw.githubusercontent.com/SonicSandbox/surasura/cf07189c349d5752a94e4d8863d1a6e0cad5bbd7/release_assets/patterns/patterns_zh_shared.zip
+      sha256 7fa5a5652437feda44098aac76ec009adf45f41e47420eb35d3432c57ada3b2c
+
+**Version 4** (Chinese builder 4, 2026-12-05) stays reachable for the app versions pinned to it (3.0.25 to 3.0.26). Checked on 2026-12-05 by downloading the URL: the
 sha256 matched, and the app's own download installed it. The same sources as version 3, cut with three more rules:
 a measure word right after a number or 这 / 那 / 哪 / 几 / 每 / 某 is its own word (三本书 is 三 + 本 + 书), 十分 / 非常 / 特别 /
 相当 / 比较 / 有点 before an adjective is two words, and a hand-checked list of literal verb + object phrases is cut

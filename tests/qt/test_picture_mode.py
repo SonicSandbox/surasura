@@ -9,6 +9,7 @@ fired by its `textChanged`, the cursor jumped, the undo history lost; a crash mi
 <you>; a painter added later that draws a path straight past the scrub (the audits below fail on one).
 """
 import ast
+import functools
 import os
 import pathlib
 
@@ -24,6 +25,7 @@ from app.qt import report as report_ui
 from app.qt import settings_controls as sc
 from app.qt import settings_rules, shell, windows
 from tests import scrub_probe as probe_person
+from tests.flake_lints import ROOT, _parse, _text
 
 QT_DIR = pathlib.Path(report_ui.__file__).parent
 
@@ -359,9 +361,18 @@ CUT = {
 
 def _calls(attrs):
     """(file, Class.function, the text argument's source) of every call to one of `attrs` in app/qt."""
+    return [call for attr, call in _every_call() if attr in attrs]
+
+
+@functools.lru_cache(maxsize=None)
+def _every_call():
+    """(attr, (file, Class.function, the text argument's source)) of every drawText / drawStaticText / elidedText call
+    in app/qt: one walk for the guards below, each file read and parsed once a run (flake_lints' cache, shared with
+    the other guards; TOOLS-1205: three parses of app/qt here were 8 s of --guards)."""
     out = []
     for path in sorted(QT_DIR.glob("*.py")):
-        src = path.read_text(encoding="utf-8")
+        rel = f"app/qt/{path.name}"
+        src = _text(ROOT, rel)
         stack = []
 
         class Walk(ast.NodeVisitor):
@@ -373,12 +384,15 @@ def _calls(attrs):
 
             def visit_Call(self, n):
                 f = n.func
-                if isinstance(f, ast.Attribute) and f.attr in attrs and n.args:
+                if isinstance(f, ast.Attribute) and f.attr in _DRAWS and n.args:
                     arg = n.args[-1] if f.attr != "elidedText" else n.args[0]
-                    out.append((path.name, ".".join(stack), ast.get_source_segment(src, arg)))
+                    out.append((f.attr, (path.name, ".".join(stack), ast.get_source_segment(src, arg))))
                 self.generic_visit(n)
-        Walk().visit(ast.parse(src))
-    return out
+        Walk().visit(_parse(ROOT, rel))
+    return tuple(out)
+
+
+_DRAWS = frozenset({"drawText", "drawStaticText", "elidedText"})     # every attr a guard below asks _calls for
 
 
 def _scrubbed(segment):
@@ -406,11 +420,11 @@ def test_every_delegate_of_its_own_reads_its_words_through_the_scrub():
     paints through rows' text cache (which scrubs) or scrubs its `initStyleOption`."""
     own = {}
     for path in sorted(QT_DIR.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for n in ast.walk(tree):
+        rel = f"app/qt/{path.name}"
+        for n in ast.walk(_parse(ROOT, rel)):
             if isinstance(n, ast.ClassDef) and any(getattr(b, "id", "") in ("QStyledItemDelegate", "QItemDelegate")
                                                    for b in n.bases):
-                own[(path.name, n.name)] = ast.get_source_segment(path.read_text(encoding="utf-8"), n)
+                own[(path.name, n.name)] = ast.get_source_segment(_text(ROOT, rel), n)
     assert set(own) >= {("rows.py", "RowDelegate"), ("arrivals.py", "TrayDelegate"),
                         ("word_lists_window.py", "_RemoveDelegate"), ("report.py", "_ShownItems")}
     for (name, cls), src in own.items():

@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QApplication
 
 from tests.qt.conftest import logos_in, needs_in, wait_until
 from tests.qt.test_current import _settings, open_on, seeded, _stones_sheet      # noqa: F401
-from app.qt import style
+from app.qt import motion, style
 
 
 class Paints(QObject):
@@ -38,7 +38,7 @@ def _at_rest(win):
         assert wait_until(lambda: win.settings_page.built, 10)
     lists = [p.list for p in win.page_widgets.values() if hasattr(p, "list")]
     assert wait_until(lambda: not any(lst._warm.isActive() for lst in lists), 10)
-    QTest.qWait(300)
+    QTest.qWait(300)        # a settle, kept: what's left of the window's after-view work (no state says it's done)
     QApplication.processEvents()
 
 
@@ -58,7 +58,7 @@ def _watch(qapp, seed, win):
     qapp.installEventFilter(spy)
     try:
         before, after = _same_again(seed, win)
-        QTest.qWait(500)                                     # nothing happens for a while: any repaint would show here
+        QTest.qWait(500)        # a window, kept on purpose: nothing happens for a while; any repaint would show here
     finally:
         qapp.removeEventFilter(spy)
     return spy.painted, before, after
@@ -84,7 +84,7 @@ def test_a_view_that_changes_nothing_paints_nothing_under_the_open_arrivals_tray
     win.open_arrivals()
     tray = win.arrivals_tray
     assert wait_until(tray.isVisible, 5)
-    QTest.qWait(600)                                          # its rise done
+    assert wait_until(lambda: motion.opening_of(tray) is None, 5)     # its rise done (waited for: tests/FLAKES.md)
     _at_rest(win)
     painted, _before, _after = _watch(qapp, seed, win)
     assert painted == [], painted
@@ -98,7 +98,7 @@ def test_a_view_that_changes_nothing_paints_nothing_on_the_open_goal_sheet(qapp,
     sheet = win.goal_sheet
     win.dock.sheet_requested.emit()
     assert wait_until(sheet.isVisible, 5)
-    QTest.qWait(700)                                          # its rise done
+    assert wait_until(lambda: motion.opening_of(sheet) is None and not sheet.rising(), 5)   # its rise done (waited for)
     _at_rest(win)
     painted, before, after = _watch(qapp, seed, win)
     assert after.goal is not None

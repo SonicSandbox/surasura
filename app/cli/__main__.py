@@ -244,7 +244,8 @@ def main(argv=None, out=None):
 
 
 if __name__ == "__main__":
-    from app import build_info, child_io
+    from app import build_info, child_io, path_utils
+    path_utils.refuse_real_profile()    # a lane copy never runs on the real profile (TOOLS-1205)
     child_io.guard_std_streams()        # Haya-CL 3.0.17: a caller that has gone never makes a JSON line raise
     build_info.hold_running_mutex()     # frozen: <data name>.Running while it runs (the installer waits for it)
     sys.exit(main())

@@ -995,14 +995,42 @@ def _keep_sentences(language, notes, fields, fresh=False, full=True):
     for note in notes or ():
         if note.get("noteId") is None:
             continue
-        word = _note_word(note, fields, language)
-        sentence = _note_sentence(note, word, language) if word else ""
-        if sentence:
-            kept[str(note["noteId"])] = [word, sentence]
+        pair = kana_said(note, fields, language)
+        if pair:
+            kept[str(note["noteId"])] = pair
         else:
             kept.pop(str(note["noteId"]), None)
     if kept != before or (fresh and os.path.exists(path) and not kept):
         _atomic_write_json(path, {"version": 1, "notes": kept}, indent=None)
+    return True
+
+
+def kana_said(note, fields, language):
+    """`_keep_sentences`' pair for one notesInfo note -> [word, raw sentence] (a Japanese card in kana alone with a
+    sentence), else None — the one rule the sync and Connect's signal keep a card by."""
+    word = _note_word(note, fields, language)
+    sentence = _note_sentence(note, word, language) if word else ""
+    return [word, sentence] if sentence else None
+
+
+def keep_signal_sentences(language, said):
+    """KANA-KNOWN through Connect's signal (`known_signal._mark`): {note id: [word, raw sentence]} (`kana_said`) of the
+    kana cards it marked known, kept in KANA_SENTENCES_FILE beside the sync's — while Connect is on the sync reads no
+    suspended card (`counted_suspended`), so a never-studied one suspended and marked is known by the signal alone.
+    Added or rewritten, never one dropped; written only when it changed (atomic), under the caller's known-words lock;
+    raises OSError. -> True when it wrote; False when nothing changed, or the file is there but can't be read (never
+    written over: the next full sync keeps the sync's cards again)."""
+    if language != "ja" or not said:
+        return False
+    try:
+        kept = kana_sentence_notes(_known_path(language), strict=True)
+    except ValueError:
+        return False
+    before = dict(kept)
+    kept.update({str(note): list(pair) for note, pair in said.items()})
+    if kept == before:
+        return False
+    _atomic_write_json(kana_sentences_path(_known_path(language)), {"version": 1, "notes": kept}, indent=None)
     return True
 
 

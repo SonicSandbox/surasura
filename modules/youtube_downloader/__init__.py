@@ -18,6 +18,10 @@ SETTINGS_DEFAULTS = {
                                           # the module is bundled (users can turn it off in Settings)
     "enable_youtube_preview": False,      # shows the "Preview against library" button + freq-map cache
     "youtube_risk_acknowledged": False,   # one-time acknowledgment for the downloader
+    # (BILIBILI, 3.0.27) bilibili.com, signed in as the learner: a browser's name ("firefox") yt-dlp reads the sign-in
+    # from, or a cookies.txt file's place ("" = none chosen) — never a cookie or a password; and its own tick
+    "bilibili_cookies": "",
+    "bilibili_risk_acknowledged": False,
 }
 
 
@@ -58,6 +62,24 @@ def risk_words():
     """(3.0, alpha 8) The downloader's risk tick, as setup's page 3 shows it: (label, tip) — the window's own words."""
     from modules.youtube_downloader import qt_strings
     return qt_strings.RISK, qt_strings.RISK_TIP
+
+
+def links_asking(urls, settings):
+    """(BILIBILI s3) What setup's pasted links still ask before they are fetched — each link only its own site's:
+    "youtube" (a YouTube or bilibili.tv link: YouTube's tick, setup's own switch) and "bilibili.com" (a bilibili.com
+    link while bilibili's tick or a sign-in is missing: both set in the downloader's ⋯ › bilibili.com sign-in). -> a
+    set."""
+    import re
+    from modules.youtube_downloader import downloader
+    sites = set()
+    for url in urls:
+        link = downloader.link_in(url)
+        sites.add(downloader.site_of(link if re.match(r'^https?://', link, re.I) else f"https://{link}"))
+    asking = {"youtube"} if sites - {"bilibili.com"} else set()
+    access = downloader.bilibili_access(settings)
+    if "bilibili.com" in sites and not (access["acknowledged"] and access["cookies"]):
+        asking.add("bilibili.com")
+    return asking
 
 
 def fetch_first(shell, urls, language, said, ended):

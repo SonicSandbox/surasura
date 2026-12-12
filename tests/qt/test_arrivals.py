@@ -640,6 +640,8 @@ def _middle(win, i):
 
 
 def _rest():
+    # a window, kept on purpose: the hand rests on a row where nothing may happen (no join, no group); a wait on a
+    # condition can't see a thing that must not come, so the hold's own time and a margin pass first
     from app.qt import item_menu
     QTest.qWait(item_menu.JOIN_REST_MS + 150)
 

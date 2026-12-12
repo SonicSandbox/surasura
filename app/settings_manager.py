@@ -33,11 +33,19 @@ DEFAULT_SETTINGS = {
     # language not named reads `strategy` above, which stays every language's default and the only value an older
     # build reads — "list" is never written there. Read through `picks()`. Never in a signature (the args carry it).
     "strategy_by_language": {},
+    # Retired (COVERAGE-SENT, 3.0.27): Coverage %'s old target, a share of the WORDS — never written by this build, kept
+    # for an older build (the only target it reads) and read once, by the move (`coverage_target`, analyzer's
+    # `coverage_move`)
     "target_coverage": 90,
-    # Coverage %'s target, one language's own (WHITELIST Q7: the choice is per language, so its number is too):
-    # {lang: 1-100}; a language not named reads `target_coverage` above (every language's until it has its own, and
-    # the only value an older build reads). Read through `coverage_target()`. Never in a signature (the args carry it).
     "target_coverage_by_language": {},
+    # Coverage %'s target since 3.0.27 (COVERAGE-SENT, Sonic 12-09): the share of SENTENCES with no new word, 1-100,
+    # one language's own ({lang: n}), else `sentence_target` (every language's until it has its own). Read through
+    # `sentence_target()`. Never in a signature (the args carry it).
+    "sentence_target": 80,
+    "sentence_target_by_language": {},
+    # State: each language's word target moved over ({lang: [words %, sentences %]}), written once by the move's run
+    # (analyzer's `save_coverage_move`): never moved again, and the window's one-time note
+    "coverage_moved": {},
     "split_length": 3000,
     # how an EPUB is cut into parts when it is added: "chapters" (its TOC's, else its heading lines') or "even"
     "split_books_by": "chapters",
@@ -113,7 +121,7 @@ DEFAULT_SETTINGS = {
     # `source_display`, `logic.context.max_contexts`). Unused until the cut-over (J-CUT). Look settings, applied in the
     # page — never in a signature (analyzer._NON_ANALYSIS_SETTINGS): *Pitch and tones* "shown" · "hidden" (until F);
     # *Word size* / *Sentence size* "s" · "m" · "l"; *Keys* "qwerty" · "dvorak" · the learner's own {action: key};
-    # *Where you'll first meet it* (the sentence you first meet the word in, its own marked line) shown or not. A data
+    # *Where you'll first meet it* (the sentence you first meet the word in, its own line) shown or not. A data
     # setting, the render's (never a run's): *Meanings* "en" (JMdict / CC-CEDICT) · "yours_en" (yours, then English) · "yours"
     # (J-CUT puts it in the render signature with the render that reads it); no default here (None: not chosen), so
     # `journey_settings.meanings_unchosen` reads Yours, then English once Anki Miner's dictionaries are found and a
@@ -205,6 +213,9 @@ DEFAULT_SETTINGS = {
     # the learner resumes it — kept across a restart, never resumed by itself. Read through `paused(settings)`. This
     # PC's state, not a choice: never exported (`settings_io`). Never in a signature.
     "paused": [],
+    # WL-5: *Best to mine next*'s switch, remembered — "whole" (*Whole show*, the default) or "next" (*Next 2 hours*). The
+    # window's look, read only by `app/qt/best_next.py`. Never in a signature.
+    "best_next_view": "whole",
     # Keep practice rounds (A6, H9; Settings → Connections; app/practice_rounds.py): the practice server keeps each round
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
@@ -286,6 +297,11 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
+    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): a swap on a card Surasura didn't make — "ask"
+    # (*Needs you* asks, *A new card* first), "same" (rewritten in place, its reviews kept) or "new" (a new card beside
+    # it). The ask's *Use this every time* writes the answer here. Read through `swap.not_ours` when a swap's job is
+    # made; never in a signature.
+    "swap_not_ours": "ask",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
         # you move, with its AnkiWeb sync), the journey keeper's background Generate and AutoJunban's re-order. The
@@ -348,6 +364,20 @@ DEFAULT_SETTINGS = {
         # what a run counts: in the run signature (never _NON_ANALYSIS_SETTINGS); not in the token store's build
         # signature — the store keeps every sentence's line either way, so flipping it needs only a Generate.
         "count_song_lyrics": False,
+        # Sentences from (Settings -> Sentences, More options; SOURCE-PREF), both languages: {kind: "more" | "less"}, the
+        # kinds of content a card's sentence leans to (`sentence_score.KINDS`: a title's *What is it?*, "video" for
+        # untyped) — only the lines not Normal are saved, so {} is all Normal and every output is what it was without
+        # it. It changes which lines a level-2 Generate's journey shows: in the run signature only while it holds a
+        # line (`settings_signature`: {} signs as left out), never in the token store's build signature.
+        "sentence_sources": {},
+        # Spoken words count double (the same place), Japanese only, off: a spoken word's lean (`spoken_words`) counts
+        # twice. Signed only while it is on (the page greys it while every line is Normal: it changes nothing then).
+        "sentence_sources_spoken": False,
+        # Spoilers (Settings -> Sentences; SPOILER-SAFE), both languages: how far past what the learner has watched a
+        # chosen sentence may come from — "allowed" (every file: today), "next" (what you've watched and the next
+        # episode of each show you've started), "none" (only what you've watched). Read by every chooser through
+        # `connect.sentences.spoilers_of`; in the run signature only while it isn't "allowed".
+        "spoilers": "allowed",
         "weights": {
             "_comment": "Multipliers for word scores based on folder. Higher = more important.",
             "high": 10,
@@ -990,18 +1020,48 @@ def picks(settings, language) -> str:
     return value if value in STRATEGIES else "freq"
 
 
+SENTENCE_TARGET = 80        # Coverage %'s default (Sonic 12-09: 80 % of sentences with no new word)
+
+
+def sentence_target(settings, language):
+    """Coverage %'s target for `language` (COVERAGE-SENT): the share of sentences with no new word, 1-100 — the
+    language's own number in `sentence_target_by_language`, else the top-level `sentence_target`, each a whole number
+    1-100 (a hand-edited 0, 101, "80", 92.5 or true is none), else 80. Takes a settings dict, a frozen copy, or None."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own = get("sentence_target_by_language")
+    for value in (own.get(language) if hasattr(own, "get") else None, get("sentence_target")):
+        if is_target(value):
+            return value
+    return SENTENCE_TARGET
+
+
+def is_target(value) -> bool:
+    """A Coverage % target as settings.json may hold one: a whole number 1-100 (not a bool, "80" or 92.5)."""
+    return value.__class__ is int and 0 < value <= 100
+
+
+def coverage_move_open(settings, language) -> bool:
+    """Whether `language`'s word target may still be moved over (COVERAGE-SENT, once): no sentence target of its own is
+    saved (a value that is no target — a hand-edited null, "abc", 0 — is none, as `sentence_target` reads it) and
+    `coverage_moved` holds none for it. Takes a settings dict, a frozen copy, or None (True)."""
+    get = settings.get if hasattr(settings, "get") else (lambda _key: None)
+    own, moved = get("sentence_target_by_language"), get("coverage_moved")
+    return not ((hasattr(own, "get") and is_target(own.get(language)))
+                or (hasattr(moved, "get") and moved.get(language) is not None))
+
+
 def coverage_target(settings, language):
-    """Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
+    """Retired (COVERAGE-SENT): Coverage %'s old WORD target, read by the move alone (`analyzer.coverage_move`).
+    Coverage %'s target for `language` (WHITELIST Q7): the language's own number in `target_coverage_by_language`
     (a whole number 1-100: the run's `--target-coverage` takes an int; a hand-edited "80", 92.5 or true is none), else
-    the top-level `target_coverage` (90 when unset), as a run read it before. Takes a settings dict, a frozen copy, or
-    None (90)."""
+    the top-level `target_coverage` held to the same check, else 90 (unset, or hand-edited to 0, 101, "80" …). Takes a
+    settings dict, a frozen copy, or None (90)."""
     get = settings.get if hasattr(settings, "get") else (lambda _key: None)
     own = get("target_coverage_by_language")
-    value = own.get(language) if hasattr(own, "get") else None
-    if value.__class__ is int and 0 < value <= 100:
-        return value
-    value = get("target_coverage")
-    return 90 if value is None else value
+    for value in (own.get(language) if hasattr(own, "get") else None, get("target_coverage")):
+        if value.__class__ is int and 0 < value <= 100:
+            return value
+    return 90
 
 
 def mine_mode(settings, language=None) -> str:

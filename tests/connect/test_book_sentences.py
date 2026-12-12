@@ -179,6 +179,184 @@ def test_a_books_word_is_cut_from_a_sentence_within_the_learners_length_before_a
     assert line((40, 45, 0)).startswith("空には、"), "no cap: too long before too short"
 
 
+SPIDER = os.path.join(RESOURCES, "ja", "books", "split_2x", "蜘蛛の糸_02.txt")
+
+
+@pytest.mark.parametrize("cap, past", [(100, False), (0, True)])
+def test_a_books_word_with_a_sentence_within_never_longer_than_never_gets_one_past_it_though_others_took_it(cap, past):
+    # why (LONGSENT-FIX, a tester's 154-character card; RR-LONGSENT F2): *Never longer than* is the learner's own
+    # "never", so it goes before "a line no other word took". 芥川「蜘蛛の糸」: 血の池 is in three sentences, 59, 84
+    # and 102 characters; 甲斐 and 這い上る take the 59 and the 84 first — today 血の池 then got the 102. With a cap
+    # of 100 it shares the 59 (a shared sentence is a preference); with no cap (0) the pick is as before
+    read, tokens = cues.reading(SPIDER, "ja")
+    keys = {t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma in ("甲斐", "這い上る", "血の池")}
+    listed = {keys["甲斐"]: 0, keys["這い上る"]: 1, keys["血の池"]: 2}
+    got = pick.pick(read, tokens, "ja", lambda k: k not in listed, mode="list", listed=listed,
+                    sentence_length=(14, 25, cap))
+    lines = {w["word"]: w["line_text"] for w in got["words"]}
+    assert [len(lines["甲斐"]), len(lines["這い上る"])] == [59, 84], "the setup: they took the two within 100"
+    assert sorted(len(pick.book_line(read[t.cue].text)) for t in tokens if t.lemma == "血の池") == [59, 84, 102]
+    assert len(lines["血の池"]) == (102 if past else 59)
+
+
+def test_a_chinese_books_word_with_a_sentence_within_never_longer_than_never_gets_one_past_it(tmp_path):
+    # why (LONGSENT-FIX): the cap reads a book's sentence in either language — 图书馆 is in a 42-character sentence
+    # and a 14-character one that 老朋友 took first; with a cap of 20 it shares the short one, without a cap it takes
+    # the line no other word took, as before
+    book = tmp_path / "图书馆.txt"
+    book.write_text("　他说图书馆旁边新开了一家咖啡店，每天下午都有很多学生坐在窗边一边喝咖啡一边复习功课。\n"
+                    "　昨天我在图书馆遇到了老朋友。\n", encoding="utf-8")
+    read, tokens = cues.reading(str(book), "zh")
+    keys = {t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma in ("图书馆", "老朋友")}
+    listed = {keys["老朋友"]: 0, keys["图书馆"]: 1}
+
+    def line(lengths):
+        got = pick.pick(read, tokens, "zh", lambda k: k not in listed, mode="list", listed=listed,
+                        sentence_length=lengths)
+        return {w["word"]: w["line_text"] for w in got["words"]}
+    assert line((5, 15, 20)) == {"老朋友": "昨天我在图书馆遇到了老朋友。", "图书馆": "昨天我在图书馆遇到了老朋友。"}
+    assert line((5, 15, 0))["图书馆"].startswith("他说图书馆"), "no cap: the line no other word took"
+    assert line(None)["图书馆"].startswith("他说图书馆")
+
+
+SPIDER_1 = os.path.join(RESOURCES, "ja", "books", "split_2x", "蜘蛛の糸_01.txt")
+
+
+def _too_long(got):
+    return [w["word"] for w in got["not_offered"] if w["reason"] == "too-long"]
+
+
+@pytest.mark.parametrize("cap, sent", [(50, False), (0, True)])
+def test_a_books_word_whose_every_sentence_is_past_never_longer_than_waits(cap, sent):
+    # why (LONGSENT-FIX B2, Sonic 12-11: wait for a shorter sentence): 血の池's three sentences in 蜘蛛の糸_02 are 59,
+    # 84 and 102 characters — past a cap of 50 it is not sent but held, with why; no cap (0): sent as before
+    read, tokens = cues.reading(SPIDER, "ja")
+    key = next((t.lemma, t.reading) for t in tokens if t.lemma == "血の池")
+    got = pick.pick(read, tokens, "ja", lambda k: k != key, mode="list", listed={key: 0}, sentence_length=(14, 25, cap))
+    assert [w["word"] for w in got["words"]] == (["血の池"] if sent else [])
+    if sent:
+        assert len(got["words"][0]["line_text"]) == 59
+    else:
+        assert got["not_offered"] == [{"word": "血の池", "reading": key[1], "orth": "血の池", "reason": "too-long",
+                                       "why": pick.REASONS["too-long"]}]
+
+
+def test_a_held_book_words_reason_reads_the_same_on_the_hover_and_in_the_episodes_window():
+    # why (LONGSENT-FIX s7, Sonic 12-11): the reason a book word waits is said in the approved words, the same on the
+    # row's ✓ hover (`view_rows.no_card_words`) and in *Not made from this episode* (`strings.UNMINED_LEFT_LINE`)
+    # — both show the pick's own text, so a held word says it wherever its record is read
+    from app.qt import strings
+    from app.services import view_rows
+    said = "All sentences in this file exceed your limit. This word waits for a shorter sentence."
+    assert pick.REASONS["too-long"] == said
+    assert view_rows.no_card_words([("血の池", pick.REASONS["too-long"])]) == f"\n1 word got no card: 「血の池」 — {said}"
+    assert strings.UNMINED_LEFT_LINE.format(word="血の池", why=pick.REASONS["too-long"]) == f"血の池 · {said}"
+
+
+def test_a_word_held_for_its_long_sentences_is_sent_from_a_later_file_with_a_shorter_one():
+    # why (B2: "it stays new and is picked up from a later file"; nothing is kept of it): 其処 is said in 蜘蛛の糸_01
+    # only in sentences past 100 characters, and in 蜘蛛の糸_02 in one of 75 — the next file's pick sends it
+    keys = {}
+    for path in (SPIDER_1, SPIDER):
+        _read, tokens = cues.reading(path, "ja")
+        keys.update({t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma == "其処"})
+    key = keys["其処"]
+
+    def picked(path):
+        read, tokens = cues.reading(path, "ja")
+        return pick.pick(read, tokens, "ja", lambda k: k != key, mode="list", listed={key: 0},
+                         sentence_length=(14, 25, 100))
+    first, later = picked(SPIDER_1), picked(SPIDER)
+    assert first["words"] == [] and _too_long(first) == ["其処"]
+    assert [w["word"] for w in later["words"]] == ["其処"] and len(later["words"][0]["line_text"]) <= 100
+
+
+def test_no_book_card_goes_past_never_longer_than_and_each_word_it_holds_back_says_so():
+    # why (B2 on RR-LONGSENT's real case): 蜘蛛の糸's two parts, every word new — at Length 14–25 and a cap of 100,
+    # 34 + 16 cards went past 100 without the cap, 32 + 15 of them words with no shorter sentence in their part: no
+    # card past 100 now, each of those held as too long; every other word sent as before
+    for path, waits in ((SPIDER_1, 32), (SPIDER, 15)):
+        read, tokens = cues.reading(path, "ja")
+        lengths = {}
+        for t in tokens:
+            lengths.setdefault((t.lemma, t.reading), []).append(len(pick.book_line(read[t.cue].text or "")))
+        uncapped = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 0),
+                             skip_single=False)
+        got = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 100),
+                        skip_single=False)
+        assert max(len(w["line_text"]) for w in got["words"]) <= 100
+        held = _too_long(got)
+        assert len(held) == waits and all(min(lengths[(w["word"], w["reading"])]) > 100 for w in got["not_offered"]
+                                           if w["reason"] == "too-long")
+        assert {w["word"] for w in uncapped["words"]} - set(held) == {w["word"] for w in got["words"]}
+
+
+def test_a_154_character_sentence_makes_no_card_past_a_cap_of_100(tmp_path):
+    # why (the tester's case, RR-LONGSENT): one 154-character sentence, the target its last word — with *Never longer
+    # than* 100 none of its words is sent, みすぼらしい included; without the cap they are, as before
+    book = tmp_path / "包み.txt"
+    book.write_text("　コンビニで買えるチョコレート菓子を、前に何かの機会にお母さんが持ち帰ってきた英字新聞で包み、セロハンテープで"
+                    "留めて、キャラクターもののシールを貼ったプレゼントは、作っている時にはできるだけかっこよく、といろいろなものを"
+                    "かき集めて一生懸命包んだつもりだったけど、こうやって見てみると、いかにもみすぼらしかった。\n", encoding="utf-8")
+    read, tokens = cues.reading(str(book), "ja")
+    assert [len(pick.book_line(c.text)) for c in read] == [154]
+    key = next((t.lemma, t.reading) for t in tokens if t.surface.startswith("みすぼらし"))
+
+    def got(cap):
+        return pick.pick(read, tokens, "ja", lambda k: k != key, mode="list", listed={key: 0},
+                         sentence_length=(14, 25, cap))
+    assert got(100)["words"] == [] and _too_long(got(100)) == [key[0]]
+    assert [w["word"] for w in got(0)["words"]] == [key[0]]
+
+
+def test_a_chinese_books_word_with_only_long_sentences_waits_for_a_later_file(tmp_path):
+    # why (B2, either language): 咖啡店 is said in one 42-character sentence of the first file — past a cap of 20 it
+    # waits; the next file says it in 11 and sends it
+    first, later = tmp_path / "第一章.txt", tmp_path / "第二章.txt"
+    first.write_text("　他说图书馆旁边新开了一家咖啡店，每天下午都有很多学生坐在窗边一边喝咖啡一边复习功课。\n", encoding="utf-8")
+    later.write_text("　我们去咖啡店喝点东西吧。\n", encoding="utf-8")
+
+    def picked(path):
+        read, tokens = cues.reading(str(path), "zh")
+        key = next((t.lemma, t.reading) for t in tokens if t.lemma == "咖啡店")
+        return pick.pick(read, tokens, "zh", lambda k: k != key, mode="list", listed={key: 0},
+                         sentence_length=(5, 15, 20))
+    assert picked(first)["words"] == [] and _too_long(picked(first)) == ["咖啡店"]
+    assert [w["line_text"] for w in picked(later)["words"]] == ["我们去咖啡店喝点东西吧。"]
+
+
+def test_a_swap_onto_a_sentence_the_learner_chose_keeps_it_though_past_the_cap():
+    # why (B2's one exception): Swap's chosen line is the learner's own pick of a sentence — it is sent; a swap with no
+    # line chosen follows the cap like any pick (一部始終 is said in 蜘蛛の糸_02 only in a 102-character sentence)
+    read, tokens = cues.reading(SPIDER, "ja")
+    key = next((t.lemma, t.reading) for t in tokens if t.lemma == "一部始終")
+    line = next(pick.book_line(read[t.cue].text) for t in tokens if t.lemma == "一部始終")
+    assert len(line) == 102
+
+    def swapped(chosen):
+        spec = {"word": key[0], "reading": key[1], "avoid": [], "line": chosen}
+        return pick.pick(read, tokens, "ja", lambda k: False, mode="list", listed={}, carded=set(), swap=spec,
+                         sentence_length=(14, 25, 100))
+    assert [w["line_text"] for w in swapped(line)["words"]] == [line]
+    assert swapped(None)["words"] == [] and _too_long(swapped(None)) == [key[0]]
+    gone = swapped("その糸はもう見えませんでした。")         # a chosen line this file doesn't say: as any pick
+    assert gone["words"] == [] and _too_long(gone) == [key[0]]
+
+
+def test_a_swap_whose_only_sentence_within_the_cap_is_its_old_one_waits():
+    # why (mutant N5: the cap read over every heard sentence, the old card's included): 血の池's sentences in 蜘蛛の糸_02
+    # are 59, 84 and 102 characters; a Swap of its card on the 59 never takes that one again, and with a cap of 80 the
+    # other two are past it — held as too long, never sent on the 84
+    read, tokens = cues.reading(SPIDER, "ja")
+    key = next((t.lemma, t.reading) for t in tokens if t.lemma == "血の池")
+    old = next(pick.book_line(read[t.cue].text) for t in tokens if t.lemma == "血の池"
+               and len(pick.book_line(read[t.cue].text)) == 59)
+    spec = {"word": key[0], "reading": key[1], "avoid": [old], "line": None}
+    got = pick.pick(read, tokens, "ja", lambda k: False, mode="list", listed={}, carded=set(), swap=spec,
+                    sentence_length=(14, 25, 80))
+    assert got["words"] == [] and _too_long(got) == [key[0]]
+
+
 def test_a_videos_card_lines_never_read_the_length():
     # why: video and audio cards keep Michi-CL's rules (the line, its expansion, the 8 s cap) — a sentence length
     # there would move a learner's video mining

@@ -508,7 +508,8 @@ def test_W1_the_toggle_through_the_real_writer_is_one_command_and_its_undo_resto
     try:
         QTest.mouseClick(rows.keep, Qt.MouseButton.LeftButton)
         assert h.until(lambda: lib.store.meta().get("keep_watched") == 1)
-        assert w.idle(5) and [op for _c, op in changes] == ["set_options"]
+        # the writer tells `after_commit` after the command leaves its queue: idle alone can come first (FLAKES.md)
+        assert h.until(lambda: changes) and w.idle(5) and [op for _c, op in changes] == ["set_options"]
         lib.store.undo(changes[0][0])
         assert not lib.store.meta().get("keep_watched")
     finally:
@@ -613,7 +614,8 @@ def test_side_through_the_real_writer_the_store_weaves_and_its_undo_puts_it_back
     try:
         _turn_on(rows)
         assert h.until(lambda: lib.store.meta().get("side_by_side") == 1)
-        assert w.idle(5) and [op for _c, op in changes] == ["set_options"]
+        # the writer tells `after_commit` after the command leaves its queue: idle alone can come first (FLAKES.md)
+        assert h.until(lambda: changes) and w.idle(5) and [op for _c, op in changes] == ["set_options"]
         lib.store.undo(changes[0][0])
         assert not lib.store.meta().get("side_by_side")
     finally:

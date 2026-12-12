@@ -1584,6 +1584,8 @@ def pick(args):
                           # the command line) is a line the word isn't cut from again; Kantan-SL: a swap's one word
                           # (its old card's lines join `never`)
                           young=young, never=getattr(args, "never", None), swap=swap,
+                          # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
+                          waiting=getattr(args, "waiting", None),
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))

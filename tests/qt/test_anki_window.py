@@ -179,6 +179,22 @@ def test_every_control_is_wired_tipped_and_named_with_both_doors(main, anki, mon
     assert found == [] and walked >= 9      # ⟳, Backfill, ✕, .apkg, Restore, Replace, Sync, three switches
 
 
+def test_the_recheck_is_the_same_glyph_button_as_needs_yous(main, anki):
+    # the lead (12-09): one rule for ⟳ — the Anki window's re-check is the glyph *Needs you*'s Check again reuses,
+    # and it fell back to the same small, low symbol font; drawn by the same helper, one height on its middle
+    from app import theme
+    from app.qt import style
+    _choose(main)
+    w = _open(main)
+    b = w.btn_recheck
+    assert isinstance(b, style.GlyphButton) and b.text() == strings.ANKI_RECHECK
+    assert b.accessibleName() == strings.ANKI_RECHECK_NAME and b.toolTip() == strings.ANKI_RECHECK_TIP
+    ink = b.ink().boundingRect()
+    assert ink.height() == pytest.approx(theme.size("icon-glyph", style.current()[1]), abs=0.01)
+    assert (ink.center().x(), ink.center().y()) == pytest.approx((b.width() / 2, b.height() / 2), abs=0.01)
+    assert not any(isinstance(x, style.GlyphButton) for x in (w.btn_sync, w.btn_replace, w.btn_backfill))
+
+
 def test_the_anki_door_is_on_the_settings_tab_and_opens_one_window(main):
     op = next(o for o in windows.OPENERS if o.name == "anki")
     row = windows.launchers(main, main.page_widgets["settings"])      # the Settings tab's doors, as the shell will build them
@@ -579,7 +595,7 @@ def test_a_switch_during_a_sync_waits_for_it_its_result_goes_to_the_bar_and_only
     assert wait_until(lambda: gate.modes)
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not cut the sync's language
     assert w.language == "ja" and w.busy(), "never cut: still the language it writes for"
     gate.event.set()
     _idle(main, w)
@@ -700,7 +716,7 @@ def test_the_doors_are_asked_again_only_by_a_write_that_can_move_them_and_by_the
     asked.clear()
     main.services.settings.set({"anki_sync_auto": True})
     assert main.services.settings.flush(5)
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a write that moves no door asks none
     assert asked == [], "a write that moves no door asks none"
     main.services.settings.set({"enable_junban": False})
     assert main.services.settings.flush(5)
@@ -772,7 +788,7 @@ def test_a_jobs_answer_after_the_window_closed_paints_nothing_and_each_relay_is_
     w.close()
     held.set()
     assert wait_until(lambda: not main.services.registry.live("anki-sync"))
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: a closed window asks no replace question
     assert asked == []
 
 
@@ -980,7 +996,7 @@ def test_a_replace_question_open_across_a_language_switch_writes_only_the_langua
     assert wait_until(lambda: getattr(w, "question", None) is not None and w.question.isVisible())
     main.services.settings.set({"target_language": "zh"})
     assert main.services.settings.flush(5)
-    QTest.qWait(100)
+    QTest.qWait(100)        # a window, kept on purpose: the switch must not take the question's language
     assert w.language == "ja" and w.question.isVisible(), "the question still speaks of the Japanese list"
     w.question.yes.click()
     _idle(main, w)
@@ -1044,7 +1060,7 @@ def test_two_scope_reads_keep_the_counts_marked_until_the_newer_answers(main, an
     main.services.settings.set({"known_from_anki": ["suspended"], "known_from_anki_chosen": True})   # Settings' pick
     assert wait_until(lambda: len(asked) == 2) and counts_marked()
     gates[0].set()                                        # the older read answers first
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the older read's answer must not end the newer press
     assert counts_marked() and w._scope_press is not None
     gates[1].set()
     assert wait_until(lambda: not counts_marked() and w._scope_press is None)

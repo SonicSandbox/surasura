@@ -254,7 +254,8 @@ def test_the_tools_keep_their_schemas_and_writes_are_told_from_reads():
     tools = {t.name: t for t in anyio.run(listing)}
     start = tools["surasura_practice_start"]
     props = start.input_schema["properties"] if hasattr(start, "input_schema") else start.inputSchema["properties"]
-    assert set(props) == {"words", "role", "kind", "source", "language", "again"}
+    assert set(props) == {"words", "role", "kind", "source", "language", "again", "upcoming", "title", "batch"}
+    assert all(props[name].get("description") for name in ("upcoming", "title", "batch"))   # Piyo, 2026-12-01
     assert "Start a practice round" in start.description
     assert "Write your translations" in tools["surasura_write_translations"].description
     assert seen == [False, True]

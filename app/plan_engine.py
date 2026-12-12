@@ -1849,16 +1849,11 @@ class Engine:
                 fs.append(f)
         fs.sort(key=self._pos.__getitem__)
         held = set(fs)
-        at = {}
-        for f in fs:
-            for k in self._uses[f][0]:
-                if k not in at:
-                    at[k] = f
+        at = self.held_new(fs)
         first, pos, score = self._first, self._pos, self._score
         new, before = [], []
         for k in at:
-            if first[k] is not None:
-                (new if first[k] in held else before).append(k)
+            (new if first[k] in held else before).append(k)
         new.sort(key=lambda k: (-score(k), pos[first[k]], self._phrase[k], self._first_idx[k], k))
         before.sort(key=lambda k: (pos[first[k]], -score(k), self._first_idx[k], k))
         spelled = {}
@@ -1873,6 +1868,21 @@ class Engine:
             return TitleWord(keys[k][0], keys[k][1], self._label(k, spelled), bool(self._phrase[k]), ids[at[k]],
                              ids[first[k]], at[k], k)
         return [word(k) for k in new], [word(k) for k in before]
+
+    def held_new(self, fs):
+        """The words not known yet in plan files `fs` (in the order given; a file out of the order is passed over):
+        {key: the first of `fs` that holds it}, in the walk's order — a word with a first place (`first[k]`: on the list
+        and not marked since). One rule for the word card (`words_of`, which sorts `fs` into the journey's order first)
+        and *Best to mine next*'s count (WL-5: a title's unwatched files, as if at the top of Current: order-free)."""
+        first, pos, uses = self._first, self._pos, self._uses
+        at = {}
+        for f in fs:
+            if pos[f] is None:
+                continue
+            for k in uses[f][0]:
+                if k not in at and first[k] is not None:
+                    at[k] = f
+        return at
 
     def _label(self, k, spelled):
         """The spelling a row shows (`Orth`, ties worked out in this order); a word the list doesn't hold: its Word."""

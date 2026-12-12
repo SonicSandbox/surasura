@@ -85,3 +85,19 @@ def test_swap_in_place_is_in_no_signature_so_switching_it_never_re_analyses(lang
     on = analyzer.settings_signature(dict(base, swap_in_place=True), language)
     off = analyzer.settings_signature(dict(base, swap_in_place=False), language)
     assert on == off
+
+
+def test_cards_surasura_didnt_make_sits_under_swap_gives_and_shows_only_while_it_gives_the_same_card():
+    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): the learner's answer to the ask, kept — Ask · Same card · A new
+    # card; with *A new card* every swap is a new card already (nothing to ask), so the row goes
+    from app.connect import swap
+    row = catalog.ROW["swap_not_ours"]
+    ids = [r.id for r in catalog.ROWS]
+    assert ids.index("swap_not_ours") == ids.index("swap_in_place") + 1
+    assert (row.section, row.kind, row.keys, row.sub, row.options) == ("anki", "choice", (swap.NOT_OURS,), True,
+                                                                       (swap.ASK, swap.SAME, swap.NEW))
+    assert S.OPTIONS["swap_not_ours"] == {"ask": "Ask", "same": "Same card", "new": "A new card"}
+    assert set(S.OPTION_TIPS["swap_not_ours"]) == {"ask", "same", "new"} and len(row.tip.split()) <= 12
+    on = {"connect_enabled": True}
+    assert row.when(on, "ja", set()) and row.when(dict(on, swap_in_place=True), "zh", set())
+    assert not row.when(dict(on, swap_in_place=False), "ja", set()) and not row.when({}, "ja", set())

@@ -30,6 +30,15 @@ MARKS = ("IsSentenceCard", "IsAudioCard")
 _Cue = namedtuple("_Cue", "start end text")
 UNSAID = {"ja": _Cue(4000, 6000, "今日は朝から雨が降っている。"), "zh": _Cue(4000, 6000, "今天从早上开始一直下雨。")}
 MARKED = MAPPING._replace(quiet_mark=MARKS[0], sound_mark=MARKS[1])
+DAY = cs._today()
+
+
+@pytest.fixture(autouse=True)
+def _one_day(monkeypatch):
+    """Card sound's day (its seam, `_today`) pinned for the file: a test writes today's memo and reads it back a pass
+    later, so a run crossing midnight between the two read two days (tests/FLAKES.md, the midnight tests). A test
+    that wants another day writes it into the memo itself ("2000-01-01")."""
+    monkeypatch.setattr(cs, "_today", lambda: DAY)
 
 
 class Anki(FakeAnki):

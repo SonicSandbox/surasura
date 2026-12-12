@@ -237,6 +237,14 @@ def over(color, ground):
     return hex_of(r * a + gr * (1 - a), g * a + gg * (1 - a), b * a + gb * (1 - a))
 
 
+# PRESTUDY-NEW (3.0.27; Sonic's pick (a), 12-11): the lit core of a pre-studied stone with words new since its mark —
+# the stone's own blue lit from inside: the sapphire's light face (halo), mixed toward its edge (core), a white heart.
+# Worked out once here from the gem's tokens (`mix` is defined above); the journey page spells the same three.
+STONE = MappingProxyType({**STONE, "pre-core-halo": GEM["sapphire"][1],
+                          "pre-core": mix(GEM["sapphire"][1], 45, GEM["sapphire"][2], 55),
+                          "pre-core-heart": STONE["white"]})
+
+
 def contrast(c1, c2):
     """WCAG 2 contrast ratio of two opaque colours."""
     def lum(c):
@@ -367,6 +375,7 @@ def font(name, text_size=DEFAULT_TEXT_SIZE):
 SIZES = {
     "row": 56, "episode-row": 36, "row-cover-w": 31, "row-cover-h": 44, "hero-cover-w": 88, "hero-cover-h": 126,
     "col-diff": 118, "col-stat": 150, "col-acts": 118, "button": 32, "button-sm": 26, "icon-button": 28,
+    "icon-glyph": 12,                       # NEEDS-PLAY s3: a one-glyph button's ink height (⟳ ▶ ✕: `style.GlyphButton`)
     "press-room": 18,                       # round 8 row 45: a pressed button's padding, both sides: its arc's room
     #                                         (`press.ARC`, 14, and ~2 px of air each side; fixed, as the arc is)
     "phase-circle": 22, "phase-mark": 12, "phase-gap": 3,   # the phase strip: a circle's side, its logo or character

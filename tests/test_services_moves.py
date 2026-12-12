@@ -5745,3 +5745,26 @@ def journal_gone(path):
         return False
     except FileNotFoundError:
         return True
+
+
+def test_wl5_held_new_counts_what_the_rows_n_new_counts_and_its_stamp_moves_with_a_mark_never_with_a_move(tmp_path):
+    """WL-5: *Best to mine next*'s count is the rows' rule (`Engine.held_new`, as if each title were at the top of
+    Current): a title's three files together hold the word card's new + learned-on-the-way words; a move keeps the
+    stamp (nothing is walked again), a word marked known gives a new one; no plan read, no count."""
+    seed, analysed, path = _small(tmp_path)
+    numbers = M.Numbers(seed.opener, "ja", plan_file=path)
+    ids = [r["id"] for r in analysed[:3]]
+    assert numbers.held_new([ids]) is None                                 # not read yet
+    numbers.load()
+    assert numbers.idle(30) and numbers.why() is None
+    stamp, _data_dir, (files,) = numbers.held_new([ids])
+    words = numbers.words(ids)
+    assert sum(n for _i, _rel, n in files) == len(words.new) + len(words.before)
+    assert [i for i, _rel, _n in files] == ids and [rel for _i, rel, _n in files] == [r["rel_path"] for r in analysed[:3]]
+    assert numbers.held_new([[]])[2] == [[]] and numbers.held_new([])[0] == stamp
+    lemma = (words.new or words.before)[0].word
+    numbers.leave_out({lemma})
+    assert numbers.idle(30)
+    marked, _d, (after,) = numbers.held_new([ids])
+    assert marked != stamp and sum(n for *_x, n in after) < sum(n for *_x, n in files)
+    numbers.close()

@@ -16,6 +16,7 @@ Real Japanese subtitles from tests/Test Resources/, made-up show names, a real s
 source folders sit beside the data folder ("elsewhere"), never inside it.
 """
 import os
+import sqlite3
 import threading
 import time
 
@@ -852,13 +853,18 @@ def _part(lst, i, name, payload=None):
     raise AssertionError((i, name))
 
 
+@pytest.mark.parametrize("busy_at_press", [False, True], ids=["store-free", "store-busy-at-press"])
 def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_why_when_there_is_none(qapp,
-                                                                                                     monkeypatch):
+                                                                                                     monkeypatch,
+                                                                                                     busy_at_press):
     """▶ on an episode a source folder holds (FEEDBACK row 5: *the play button doesn't play the media*). The library's
     entry is the subtitle's copy in `Library/<show>/`; the video stays in the folder read in place, so looking beside
     the copy found nothing and every ▶ said "no video beside it". The row's own ▶ (its next episode) and an episode's ▶
     must ask the opener for the video's absolute path: the one the scan recorded beside the original, or one that
-    arrived after its subtitle (looked for beside the original by name); with no video, a line in the bar says so."""
+    arrived after its subtitle (looked for beside the original by name); with no video, a line in the bar says so.
+    `store-busy-at-press`: a writer holds the store for 0.3 s as the first ▶ is pressed (a commit or a close's
+    checkpoint under load: train 119's `--all`). The press's worker waits it out as any open does and the video opens;
+    it said "the library can't be read just now" while its probe gave up at the first busy (TOOLS-SWEEP, FLAKES.md)."""
     from PyQt6.QtTest import QTest
     from PyQt6.QtCore import Qt
     from app.qt import screens, shell
@@ -878,6 +884,14 @@ def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_wh
     opened = []
     monkeypatch.setattr(screens, "open_with_system", opened.append)                # never a real player
     monkeypatch.setattr(screens.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    busy_until = [0.0]                                  # the busy case's writer's moment: "locked" until then
+    real_read_only = ls._read_only
+
+    def read_only(path, busy_ms):                       # every probe's first look (`_probe`), on any thread
+        if time.perf_counter() < busy_until[0]:
+            raise sqlite3.OperationalError("database is locked")
+        return real_read_only(path, busy_ms)
+    monkeypatch.setattr(ls, "_read_only", read_only)
     reader = library_reader.LibraryReader(moves_module.store_opener("ja"), "ja", poll=0.02)
     services = shell.Services(library=reader)
     win = shell.open_window(qapp, services)
@@ -896,8 +910,15 @@ def test_play_opens_the_video_beside_the_original_in_a_source_folder_and_says_wh
         assert kind == rows.HERO and len(hero.episodes) == 3
         same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))  # noqa: E731
         # the row's own ▶: its next episode (09), whose video the scan found beside the original
+        if busy_at_press:
+            # a writer's moment (a commit, a close's checkpoint under load). A lock taken here can't stand for it: the
+            # window's reader keeps the WAL store open, so an exclusive hold fails at once. The probe's look says so.
+            busy_until[0] = time.perf_counter() + 0.3
+            assert ls.check_mode("ja", data_dir, busy_wait=0.0) == ("read-only", "busy")
         QTest.mouseClick(lst.viewport(), Qt.MouseButton.LeftButton, pos=_part(lst, 0, "play")[1].center())
         assert wait_until(lambda: opened or lines, 10)
+        if busy_at_press:
+            assert time.perf_counter() >= busy_until[0]                # it waited the moment out, never gave up
         assert lines == [] and len(opened) == 1 and same(opened[0], video_09)
         # an episode's ▶ in the opened row: 10's video came after its subtitle — found beside the original by name
         lst.toggle(lst.model().index(0, 0))

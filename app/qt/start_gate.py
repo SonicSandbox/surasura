@@ -399,7 +399,7 @@ class Gate(QWidget):
             self.show_screen("preparing")
         else:
             QTimer.singleShot(round(QUIET_SHOW * 1000), lambda n=self._runs: self._slow(n))
-        bridge.run_in_worker(first_run.run, self.st, cancel=self._cancel.is_set, fresh=fresh,
+        bridge.run_in_worker(first_run.run, self.st, self._cancel.is_set, fresh,
                              then=self._ran, failed=self._crashed)
 
     # --- Fresh library: the move at the start ------------------------------------------------------------------- #
@@ -417,7 +417,7 @@ class Gate(QWidget):
 
         def on_wait(holders):
             relay.call(("move-wait", holders))
-        bridge.run_in_worker(first_run.run, self.st, cancel=self.moving, move=True, on_wait=on_wait,
+        bridge.run_in_worker(first_run.run, self.st, self.moving, False, True, on_wait,
                              then=self._moved, failed=self._crashed)
 
     def _slow_move(self, run):

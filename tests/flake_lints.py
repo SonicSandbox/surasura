@@ -357,7 +357,6 @@ SLEEPS_ALLOWED = {
     ("tests/qt/test_window_sources.py", "test_B1_S7_a_long_download_is_one_look_at_its_end_never_one_per_burst"):
         "bursts spread inside the quiet spell (the pace is the point), then none may come after the one look",
     ("tests/qt/test_window_sources.py", "test_a_new_watch_is_stored_only_once_the_watches_lock_is_free"): NEGATIVE,
-    ("tests/test_library_store_switch.py", "test_a_returning_2_4_0s_big_change_waits_for_the_user"): TICK,
     ("tests/test_services_updates.py", "test_check_for_updates_off_sends_no_request_at_start_or_on_offer_again"):
         NEGATIVE,
     ("tests/test_services_updates.py", "test_begin_reconciles_then_checks_and_reads_both_switches"): NEGATIVE,

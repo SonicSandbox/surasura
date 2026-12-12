@@ -28,6 +28,7 @@ import re
 import sqlite3
 import time
 
+from app.anki_connect import update_waits   # an update waiting to install: no Anki write begins
 from app.connect import runfile
 
 log = logging.getLogger("surasura-cli")
@@ -431,15 +432,6 @@ def writer_busy():
     try:
         from app import locks
         return locks.in_use("anki-writer") and locks.unopenable("anki-writer") is None
-    except Exception:
-        return False
-
-
-def update_waits():
-    """Is an update waiting to install ("Update now": no Anki write may begin)? Never raises."""
-    try:
-        from app import updater
-        return updater.children_held()
     except Exception:
         return False
 

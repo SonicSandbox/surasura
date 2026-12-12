@@ -1331,13 +1331,7 @@ def start_rebuild(language="ja", reinforce=False, db=None):
         return _PROCESS
 
 
-def _update_waiting():
-    """An update is waiting for Surasura's programs to finish (S1.1 K75): no new build starts until it is cancelled."""
-    try:
-        from app import updater
-        return updater.children_held()
-    except Exception:
-        return False
+_update_waiting = anki_connect.update_waits   # an update waiting (S1.1 K75): no new build starts until it is cancelled
 
 
 def rebuild_process():

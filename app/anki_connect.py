@@ -171,8 +171,9 @@ def _write_in(action, params):
 # --------------------------------------------------------------------------- #
 # The Anki-write lock (E1.4 §W)
 # --------------------------------------------------------------------------- #
-def _update_waits():
-    """An update is waiting for Surasura's work to finish (S1.1): no Anki write may begin."""
+def update_waits():
+    """An update is waiting for Surasura's work to finish (S1.1): no Anki write may begin (nor a library build:
+    Backfill's). Never raises. Connect's undo and Junban's Backfill ask this one."""
     try:
         from app import updater
         return updater.children_held()
@@ -190,10 +191,10 @@ def writer(verb, wait=0.0, cancel=None, on_wait=None):
     start writing in the moment an update began waiting.
     """
     from app import locks
-    if _update_waits():
+    if update_waits():
         raise locks.Busy(WRITER_LOCK, {"verb": "an update"})
     held = locks.take(WRITER_LOCK, verb, wait=wait, cancel=cancel, on_wait=on_wait)
-    if _update_waits():
+    if update_waits():
         held.release()
         raise locks.Busy(WRITER_LOCK, {"verb": "an update"})
     return held

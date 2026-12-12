@@ -164,6 +164,30 @@ def test_tv_captions_read_whole_with_their_row_breaks(ja_resources_dir):
             n.white_space + n.surface for n in tagger._read(line))
 
 
+def test_a_cut_lines_spans_made_from_its_pieces_read_as_its_own_scan(ja_resources_dir, monkeypatch):
+    # Why: a cut line's spans are put together from its pieces' (each read's spans found once) instead of scanning the
+    # whole line again; that must give the very words the line's own scan gives — here with characters the tagger reads
+    # in another form (half-width katakana, ㍿, a stretched vowel, full-width digits) on either side of a cut, and the
+    # TV captions' real lines. The scan is forced by making the pieces' spans unavailable.
+    text = analyzer.extract_text(os.path.join(ja_resources_dir, "tv_captions.ass"), "ja")
+    lines = ["ｹﾝ 君の番だ", "すごーい 本当に ｷﾐが", "㍿の 社長だ でも", "２杯 飲んだ 焦るな 階段", "おいで ねえ 待てよ"]
+    lines += [line for line in text.split("\n") if " " in line.strip()]
+    made = []
+    real = analyzer._pieces_spans
+
+    def counted(pieces):
+        spans = real(pieces)
+        made.append(spans is not None)
+        return spans
+    key = lambda nodes: [(n.surface, tuple(n.feature), n.is_unk, n.white_space) for n in nodes]
+    tagger = analyzer.Tagger()
+    monkeypatch.setattr(analyzer, "_pieces_spans", counted)
+    built = [key(tagger(line)) for line in lines]
+    assert any(made)                    # the pieces' spans were used, not only the scan
+    monkeypatch.setattr(analyzer, "_pieces_spans", lambda pieces: None)
+    assert built == [key(tagger(line)) for line in lines]
+
+
 def test_chinese_never_reaches_the_row_break(zh_resources_dir, monkeypatch):
     # Why: the rule is the Japanese tagger's; a Chinese line with spaces (a creator's captions) is cut by jieba alone.
     def boom(*_args):

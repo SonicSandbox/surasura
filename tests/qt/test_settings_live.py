@@ -172,9 +172,10 @@ class Shell:
 
 def make(fakes, data=None, language="ja", connect=None, text_size=True, skipped=None, size=(1100, 700),
          found=EVERYTHING):
-    store = Recorder(dict({"target_language": language}, **(data or {})))
+    initial = {"target_language": language, **(data or {})}
     if skipped is not None:
-        store.file["skipped_version"] = skipped
+        initial["skipped_version"] = skipped
+    store = Recorder(initial)
     services = SimpleNamespace(settings=store, status=Status(connect), automation=None)
     services.updates = Updates(store)
     shell = Shell(services, text_size)
@@ -761,9 +762,15 @@ def test_offer_again_shows_only_for_a_newer_skipped_version_and_calls_offer_agai
     offer.click()
     assert wait_until(lambda: shell.services.updates.offered == [False])
     assert not offer.isVisibleTo(page)
+    saved = {"skipped_version": "99.0.0"}
     for old in ("0.1.0", ""):
-        other, _store, _shell = make(fakes, skipped=old)
-        settle()
+        busy = set(live.bridge._pending)
+        other, store, shell = make(fakes, saved, skipped=old)
+        assert saved["skipped_version"] == "99.0.0"
+        assert store.get()["skipped_version"] == old
+        pending = live.bridge._pending - busy
+        assert wait_until(lambda: not pending & live.bridge._pending, 5)  # hidden before the answer, too
+        assert ("read_skipped", False, (shell.services.updates,)) in fakes.calls
         assert not other.live.parts["auto_update_enabled"]["offer"].isVisibleTo(other), old
 
 

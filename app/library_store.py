@@ -441,6 +441,8 @@ PROCESSED_FOLDER = "Processed"
 # a channel folder holds ONE title: everything below it is that channel's (a playlist joins its channel's title, as its
 # record's channel id already made it). Never walked or watched, as `Processed`: the downloader hands its files over
 YOUTUBE_FOLDER = "YouTube"
+BILIBILI_FOLDER = "Bilibili"       # (BILIBILI, 3.0.27; Sonic's B5) the downloader's bilibili.com videos, by uploader
+ONLINE_FOLDERS = (YOUTUBE_FOLDER, BILIBILI_FOLDER)      # the downloader's own folders, each `<channel>/…` below it
 WALK_FOLDERS = tuple(TIERS[t][1] for t in ANALYSED) + (CONTENT_FOLDER,)   # what the disk sync walks and watches
 SOURCE_PRODUCER = "source"       # an origin record's producer, and the placement log's name for a scan's take-in
 SOURCE_KEY = "src:"              # an origin row's `pairings.content_key`: "src:" + path_key(<absolute origin>) (B1)
@@ -621,7 +623,7 @@ def _below_tier(rel):
     if not folder or path_key(folder) in (path_key(HATO_FOLDER), path_key(PROCESSED_FOLDER)):
         return ""
     parts = folder.split("/")
-    if path_key(parts[0]) == path_key(YOUTUBE_FOLDER):        # `YouTube/<channel>/…`: the channel's folder alone
+    if _online_top(parts[0]):           # `YouTube/<channel>/…`, `Bilibili/<uploader>/…`: the channel's folder alone
         return parts[1] if len(parts) > 1 else ""
     hato = HATO_FOLDER.count("/") + 1
     if len(parts) > hato and path_key("/".join(parts[:hato])) == path_key(HATO_FOLDER):    # `Hato/<series>/…`
@@ -631,9 +633,16 @@ def _below_tier(rel):
     return "/".join(parts)
 
 
+def _online_top(folder):
+    """Is `folder` (a top folder's name) one of the downloader's own (`ONLINE_FOLDERS`), as the file system compares
+    it?"""
+    return any(path_key(folder) == path_key(top) for top in ONLINE_FOLDERS)
+
+
 def _in_youtube(rel):
-    """A file in the downloader's `YOUTUBE_FOLDER` (or a folder below it), as the file system compares it."""
-    return path_key(_strip(rel).split("/", 1)[0]) == path_key(YOUTUBE_FOLDER)
+    """A file in one of the downloader's folders (`ONLINE_FOLDERS`: YouTube's, bilibili.com's) or a folder below it,
+    as the file system compares it."""
+    return _online_top(_strip(rel).split("/", 1)[0])
 
 
 def _in_hato(rel):
@@ -1089,6 +1098,30 @@ GROWTH_SQL = """CREATE TABLE IF NOT EXISTS growth (
       prior   INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (item_id, kind))"""
 ADDED_TABLES_SQL += (GROWTH_SQL,)
+# PRESTUDY-NEW (3.0.27; Sonic's rulings 12-03 and 12-10, tracks/window/work/prestudy-new/SPEC.md §3-§7): per pre-studied
+# item, the words the learner has gone through — its list as the journey showed it when he marked it, plus each word he
+# has stepped onto since (waiting 0) — and the words Generate's draw found in its list since then that he hasn't
+# (waiting 1: Connect holds them while *Mine only episodes I've pre-studied* is on); a waiting word he has stepped onto
+# is owed its top-up (waiting 2: gone through, never held) until Connect queues it or needs none (`settle_owed`), so a
+# step is never lost to a busy ledger or another open job (`level.top_up_seen`). An item marked with no word of its own
+# at its first draw is seeded with one empty key (("", ""): no list word has it), so words that join it later wait.
+# Keyed (item, Word, Reading) as the list's rows. A table added as growth (no schema change: an older Surasura never reads it); a plain rowid table, as
+# every added one, so the copy's and the salvage's generic reads (ORDER BY rowid) take it. The partial index keeps
+# Connect's and the door's look to the waiting rows. Rows count only while their item is marked (readers join items);
+# Remove leaves them (Put back keeps the id), the copy carries the seen rows (never the waiting: the next draw makes
+# them), a reset empties it. Dropped as easily: DROP TABLE prestudied_words.
+PRESTUDIED_WORDS = "prestudied_words"
+PRESTUDIED_WORDS_SQL = (
+    """CREATE TABLE IF NOT EXISTS prestudied_words (
+      item_id INTEGER NOT NULL,
+      word    TEXT NOT NULL,
+      reading TEXT NOT NULL,
+      waiting INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (item_id, word, reading))""",
+    "CREATE INDEX IF NOT EXISTS prestudied_words_waiting ON prestudied_words (item_id) WHERE waiting = 1",
+    "CREATE INDEX IF NOT EXISTS prestudied_words_owed ON prestudied_words (item_id) WHERE waiting = 2",
+)
+ADDED_TABLES_SQL += PRESTUDIED_WORDS_SQL
 
 # Indexes added without a schema change (SRC perf): an index changes no row and an older Surasura reads the store as it
 # was; a new store makes them in SCHEMA_SQL, an existing one at its first open by a writer (`_added_indexes`)
@@ -1158,6 +1191,13 @@ PRESTUDIED_SQL = (
     "CREATE INDEX IF NOT EXISTS items_prestudied_at ON items (prestudied_at) WHERE prestudied_at IS NOT NULL",
 )
 PRESTUDIED_COLUMNS = ("prestudied_at", "prestudied_by")
+# SPOILER-SAFE (Q4, Sonic 2026-12-08): ⋯ *Seen it before* on a title — you've seen it before (a rewatch): under
+# Settings' *Spoilers* its sentences count as safe (`connect.sentences._safe`); nothing else changes — it is still mined,
+# its stones, the list and the order stay as they are. One added column on `works`, the pre-studied columns' way (no
+# schema version, no row rewritten; made with them, `_make_prestudied`): `seen_before`, when it was marked (NULL: it
+# isn't). Carried by the copy (works go out whole) and the feed (`feed_work_cols`: NULL on a store still without it);
+# Undo by the works' value check (`_undo_works`). Dropped as easily: the column.
+SEEN_SQL = ("ALTER TABLE works ADD COLUMN seen_before TEXT",)
 PRESTUDIED_BY = ("end", "press", "off")
 # F13b (3.0.1): which items' origins changed, logged by SQLite itself — whoever writes, an older Surasura too — so a
 # look reads only what changed since the origins it kept (`origins_kept`; reading every origin cost a look ~0.25–0.45 s
@@ -1261,7 +1301,8 @@ FEED_ITEM_FIELDS = ("id", "tier", "ord", "rel_path", "title", "parent_folder", "
 #   without the column (`feed_item_cols`). `prestudied_by` isn't the window's: a press feeds only a changed date
 FEED_WORK_FIELDS = ("id", "title", "title_by_user", "titles", "folder_key", "anilist_id", "tmdb_id", "youtube_channel",
                     "media_type", "media_type_by", "cover_source", "cover_ref", "cover_path", "cover_fetched_at",
-                    "cover_locked", "feed_in")
+                    "cover_locked", "feed_in", "seen_before")
+#   seen_before (SPOILER-SAFE): ⋯ *Seen it before*'s date, read as NULL on a store still without it (`feed_work_cols`)
 FEED_PIECE_FIELDS = ("id", "title", "kind")    # LM11: a full read every piece; a delta the pieces of its changed rows
 
 # --- LM11 (Sonic's G1–G4, 2026-10-21): ONE piece rule — `Store.join(..., how=)` ------------------------------------- #
@@ -1282,6 +1323,12 @@ GROUP_REFUSED = "A group lives in Current, Soon or Goal: move these there first.
 # columns (WORK_NOT_COPIED: a rebuild re-derives them)
 COPY_TABLES = ("roots", "pieces", "trash", "exclusions", "anki_links", "anki_changes", "pairings",
                "placement_log", "made_words", "made_lines", "works", GROWTH)     # growth: its 'last' rows stay out
+# PRESTUDY-NEW: out in the copy only when it has rows to carry, so a library with nothing pre-studied copies byte for
+# byte as before; an older build's reader keeps only the table names it knows (`_image_from_manifest`), and the copy's
+# content_sha never covers `surasura_library` — it reads such a copy as before
+COPY_WHEN_ROWS = (PRESTUDIED_WORDS,)                                             # its waiting rows stay out too
+# The rows of a copy table that stay out of the copy (the next Generate makes them again)
+COPY_LEAVES = {GROWTH: "kind != 'last'", PRESTUDIED_WORDS: "waiting != 1"}     # PRESTUDY-NEW: seen and owed
 WORK_NOT_COPIED = ("search_key", "feed_in")
 # Meta keys the copy carries when the store holds them (beside epoch, log_seq, mine_line, arrivals_on and the readers)
 COPY_META_KEYS = ("soon_line", "auto_band", "rename_asks", "kept_apart", "show_groups",   # LM2
@@ -2523,6 +2570,19 @@ class Store:
             self._prestudied = set(PRESTUDIED_COLUMNS) <= names
         return self._prestudied
 
+    def _seen_column(self):
+        """SPOILER-SAFE: whether this store has `works.seen_before` yet (a busy first open leaves it to a later one)."""
+        if not getattr(self, "_seen", False):                  # a reader made with `Store.__new__` has none
+            self._seen = any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)"))
+        return self._seen
+
+    def feed_work_cols(self):
+        """SPOILER-SAFE: FEED_WORK_FIELDS as a SELECT's columns — `seen_before` read as NULL on a store still without
+        it, so every reader of the feed's works reads either store."""
+        if self._seen_column():
+            return ", ".join(FEED_WORK_FIELDS)
+        return ", ".join("NULL" if f == "seen_before" else f for f in FEED_WORK_FIELDS)
+
     def feed_item_cols(self):
         """J-STONES: FEED_ITEM_FIELDS as a SELECT's columns — `prestudied_at` read as NULL on a store still without it
         (a busy first open leaves the column to a later one), so every reader of the feed's rows reads either store."""
@@ -2538,7 +2598,12 @@ class Store:
             if sql.startswith("ALTER") and sql.split()[5] in names:
                 continue
             self.conn.execute(sql)
+        works = {r[1] for r in self.conn.execute("PRAGMA table_info(works)")}
+        if works and "seen_before" not in works:    # (a 2.x store has no `works` yet: its schema-2 step makes it)
+            for sql in SEEN_SQL:                # SPOILER-SAFE: *Seen it before*'s column, the same way
+                self.conn.execute(sql)
         self._prestudied = False                # (read again when next asked: a write rolled back takes them back)
+        self._seen = False
 
     def _added_prestudied(self):
         """J-STORE: the pre-studied columns and their index, made at the first open by a writer of a store made before
@@ -2546,7 +2611,9 @@ class Store:
         at every other open. A store not made yet, a newer one, a damaged or busy one (or this process inside a write
         already) is left as it is: a later open makes them. Never a version or data change."""
         try:
-            if self._prestudied_column() or self._wlock.depth:
+            if (self._prestudied_column() and (self._seen_column() or not self.conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'works'").fetchone())) or \
+                    self._wlock.depth:
                 return
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone():
                 return
@@ -2556,6 +2623,7 @@ class Store:
                 self._make_prestudied()
         except (StoreError, sqlite3.Error):
             self._prestudied = False
+            self._seen = False
 
     def close(self):
         """Close the handle, never checkpointing outside the write lock (`_close`, §6.12). Inside `held()`, nothing
@@ -3058,9 +3126,9 @@ class Store:
         changed rows sit in (a piece's kind or name written feeds its rows: `_set_piece`). A piece no row names is gone.
         A group's `title` None: the window derives "<first item's work's title> + N more"; a run's title is never shown
         (its work's is)."""
-        work_cols = ", ".join(FEED_WORK_FIELDS)
         piece_cols = ", ".join(FEED_PIECE_FIELDS)
         with self._reading():
+            work_cols = self.feed_work_cols()
             item_cols = self.feed_item_cols()
             meta = self._meta()
             version, now_epoch = meta["state_version"], meta["epoch"]
@@ -5257,7 +5325,7 @@ class Store:
         self.conn.executemany("UPDATE works SET anilist_id = NULL, tmdb_id = NULL, youtube_channel = NULL WHERE id = ?",
                               [(o["id"],) for o in others])           # the unique ids free before the kept takes them
         self._set_work_fields(cmd, change, keep_id, fields)
-        self._carry_group(keep_id, [o["id"] for o in others], users_first)   # LM2: the show's group goes with it
+        self._carry_group(keep_id, [o["id"] for o in others], users_first, change)   # LM2: the show's group goes with it
         self.conn.executemany("DELETE FROM works WHERE id = ?", [(o["id"],) for o in others])
         cmd.gone += [("work", o["id"]) for o in others]
         cmd.fed_works.add(keep_id)
@@ -5359,8 +5427,27 @@ class Store:
             if not self.conn.execute("SELECT 1 FROM items WHERE work_id = ?", (work_id,)).fetchone():
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
+        self._undo_groups(works)
         cmd.touch()
         return out, skipped
+
+    def _undo_groups(self, works):
+        """STORE-SWEEP (item 1): the kept title's subtitle group record a merge wrote (`_carry_group`,
+        `works["groups"]`), back by the value check (§6.11), entry by entry: only where it still holds what the merge
+        wrote — a record Connect or the learner wrote since, on that title or any other, stays."""
+        noted = works.get("groups") or ()
+        if not noted:
+            return
+        groups, changed = _groups_read(self), False
+        for work_id, before, after in reversed(noted):
+            if groups.get(work_id) == after:
+                if before is None:
+                    groups.pop(work_id, None)
+                else:
+                    groups[work_id] = before
+                changed = True
+        if changed:
+            self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
     def keep_apart(self, work_ids):
         """*Keep apart* (05 §5.3): the user's answer that titles sharing a name are different titles — *Same title?*
@@ -7201,6 +7288,29 @@ class Store:
                     for w in dict.fromkeys(work_ids)]
             return change if any(done) else None
 
+    def set_seen_before(self, work_ids, on):
+        """SPOILER-SAFE (Q4): ⋯ *Seen it before* on the titles (`on`), or off — its date, or NULL (`SEEN_SQL`). A
+        title's field (`_set_work_fields`): its Undo the works' value check; a title marked already keeps its date. ->
+        the change, None when nothing changed (or the store has no column yet)."""
+        if not self._seen_column():
+            return None
+        with self._command("set_seen_before") as cmd:
+            change = self._change(cmd, "set_seen_before")
+            stamp = _now()
+            done = []
+            for w in dict.fromkeys(work_ids):
+                row = self.conn.execute("SELECT seen_before FROM works WHERE id = ?", (w,)).fetchone()
+                if row is None or bool(row[0]) == bool(on):
+                    continue
+                done.append(self._set_work_fields(cmd, change, w, {"seen_before": stamp if on else None}))
+            return change if any(done) else None
+
+    def seen_before_works(self):
+        """SPOILER-SAFE: the ids of the titles marked *Seen it before* (a set; empty on a store without the column)."""
+        if not self._seen_column():
+            return set()
+        return {r[0] for r in self.conn.execute("SELECT id FROM works WHERE seen_before IS NOT NULL")}
+
     def media_type(self, work_id):
         """(type, by) a title shows (05 §5.4): its stored type ('user' or 'hato'), else the guess with by None — or
         (None, None), which the window shows as *Video* (G2.2-5)."""
@@ -7961,6 +8071,155 @@ class Store:
                                               "prior": bool(prior)}
         return out
 
+    # --- PRESTUDY-NEW (3.0.27): the words gone through of each pre-studied item, and the ones waiting -------------- #
+    def add_seen(self, item_id, keys):
+        """PRESTUDY-NEW: the learner has gone through `keys` [(Word, Reading)] of item `item_id` — the journey's door
+        (`episode/seen`): the list he saw when he marked it, or a word he stepped onto. Each is kept seen: a new one is
+        added seen (waiting 0), a waiting one turns owed (waiting 2: seen, its top-up not queued yet — `settle_owed`
+        once Connect has). Monotone (it never sets a word waiting), so a step is never undone by a draw
+        (`record_prestudy` touches only waiting rows) and keys sent twice change nothing. An item the store doesn't
+        hold (a reset meanwhile: ids are never reused) is passed by. Bookkeeping: no version moves and no `copy_dirty`
+        (a step a write: the copy takes them at its next write, `record_prestudy`'s seed or any other). One write.
+        -> the keys that were waiting (Connect mines them now: `level.top_up_seen`)."""
+        keys = list(dict.fromkeys((str(w), "" if r is None else str(r)) for w, r in keys or () if w))
+        if not keys:
+            return []
+        item_id = int(item_id)
+        with self._writing():
+            if not self.conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
+                return []
+            for sql in PRESTUDIED_WORDS_SQL:
+                self.conn.execute(sql)
+            waiting = {(w, r) for w, r in self.conn.execute(
+                "SELECT word, reading FROM prestudied_words WHERE item_id = ? AND waiting = 1", (item_id,))}
+            self.conn.executemany("INSERT INTO prestudied_words (item_id, word, reading, waiting) VALUES (?, ?, ?, 0) "
+                                  "ON CONFLICT (item_id, word, reading) DO UPDATE SET waiting = 2 WHERE waiting = 1",
+                                  [(item_id, w, r) for w, r in keys])
+        return [k for k in keys if k in waiting]
+
+    def record_prestudy(self, seed=None, add=None, drop=None):
+        """PRESTUDY-NEW: the draw's write (Generate's own, after its page: `static_html_generator._write_journey`), each
+        {item id: [(Word, Reading)]}: `seed` — a marked item with no rows yet (marked before this shipped, or its mark's
+        keys never arrived): its list now, as gone through, only while it still has none (a mark's keys that arrived
+        first win); `add` — words new in its list since, waiting; `drop` — waiting words no longer in its list. Only
+        waiting rows are ever deleted and a seen row is never set waiting (INSERT OR IGNORE), so a step between the
+        draw's read and this write stays. An item no longer marked is passed by. Bookkeeping: no version moves; a seed
+        sets `copy_dirty` (the copy carries seen rows). Writes of at most GROWTH_CHUNK rows, GROWTH_GAP_S apart
+        (`record_growth`'s way), the last one's lock never held for the set. -> the rows written."""
+        seed, add, drop = seed or {}, add or {}, drop or {}
+        todo = [("add", i, k) for i, k in add.items() if k] + [("seed", i, k) for i, k in seed.items() if k] + \
+               [("drop", i, k) for i, k in drop.items() if k]     # the hold first: a part that fails leaves the rest
+        written, part, size = 0, [], 0
+        for n, job in enumerate(todo):
+            part.append(job)
+            size += len(job[2])
+            if size < GROWTH_CHUNK and n + 1 < len(todo):
+                continue
+            if written:
+                time.sleep(GROWTH_GAP_S)
+            written += self._prestudy_part(part)
+            part, size = [], 0
+        return written
+
+    def _prestudy_part(self, part):
+        """`record_prestudy`'s one write."""
+        rows, seeded = 0, False
+        with self._writing():
+            for sql in PRESTUDIED_WORDS_SQL:
+                self.conn.execute(sql)
+            ids = sorted({int(i) for _what, i, _k in part})
+            marked = set()
+            for chunk in _chunks(ids, 500):
+                marked.update(r[0] for r in self.conn.execute(
+                    f"SELECT id FROM items WHERE prestudied_at IS NOT NULL AND id IN ({','.join('?' * len(chunk))})",
+                    chunk))
+            for what, item, keys in part:
+                item = int(item)
+                if item not in marked:
+                    continue
+                keys = [(item, str(w), "" if r is None else str(r)) for w, r in keys]
+                if what == "seed":
+                    if self.conn.execute("SELECT 1 FROM prestudied_words WHERE item_id = ? LIMIT 1", (item,)).fetchone():
+                        continue
+                    rows += self.conn.executemany("INSERT OR IGNORE INTO prestudied_words (item_id, word, reading, "
+                                                  "waiting) VALUES (?, ?, ?, 0)", keys).rowcount
+                    seeded = True
+                elif what == "add":
+                    rows += self.conn.executemany("INSERT OR IGNORE INTO prestudied_words (item_id, word, reading, "
+                                                  "waiting) VALUES (?, ?, ?, 1)", keys).rowcount
+                else:
+                    rows += self.conn.executemany("DELETE FROM prestudied_words WHERE item_id = ? AND word = ? AND "
+                                                  "reading = ? AND waiting = 1", keys).rowcount
+            if seeded:
+                self._set_meta({"copy_dirty": int(self._meta().get("copy_dirty") or 0) + 1})
+        return rows
+
+    def _prestudy_read(self, sql, ids):
+        """The rows of `sql` (its marked items' rows; `{ids}` where the ids go) — [] on a store without the table or the
+        mark's columns yet."""
+        with self._reading():
+            if not self._prestudied_column() or not self._has_table(PRESTUDIED_WORDS):
+                return []
+            if ids is None:
+                return self.conn.execute(sql.format(ids="")).fetchall()
+            out = []
+            for part in _chunks(list(dict.fromkeys(int(i) for i in ids)), 500):
+                out += self.conn.execute(sql.format(ids=f" AND p.item_id IN ({','.join('?' * len(part))})"),
+                                         part).fetchall()
+            return out
+
+    def prestudy_rows(self, ids=None):
+        """PRESTUDY-NEW: {item id: (seen frozenset, waiting frozenset)} of (Word, Reading) — the marked items with rows
+        (seen: gone through, owed ones too)
+        (of `ids` only, when given); an item marked with none is missing (the draw seeds it). The draw's read, inside
+        `journey_render.store_facts`' one read transaction."""
+        out = {}
+        for item, word, reading, waiting in self._prestudy_read(
+                "SELECT p.item_id, p.word, p.reading, p.waiting FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+                "WHERE i.prestudied_at IS NOT NULL{ids}", ids):
+            out.setdefault(item, (set(), set()))[1 if waiting == 1 else 0].add((word, reading))    # owed: gone through
+        return {i: (frozenset(s), frozenset(w)) for i, (s, w) in out.items()}
+
+    def prestudy_waiting(self, ids=None):
+        """PRESTUDY-NEW: {item id: [(Word, Reading)]} — the words waiting for a look in each marked item (of `ids` only,
+        when given), as the last draw wrote them: Connect's hold, the door's `state`. Through the partial index."""
+        out = {}
+        for item, word, reading in self._prestudy_read(
+                "SELECT p.item_id, p.word, p.reading FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+                "WHERE p.waiting = 1 AND i.prestudied_at IS NOT NULL{ids} ORDER BY p.item_id, p.rowid", ids):
+            out.setdefault(item, []).append((word, reading))
+        return out
+
+    def prestudy_counts(self):
+        """PRESTUDY-NEW: {item id: how many words wait for a look} of the marked items — the window's feed reads it
+        with each look the store moved (`LibraryReader._pn_counts`: a stone's lit core). Through the partial index."""
+        return dict(self._prestudy_read(
+            "SELECT p.item_id, COUNT(*) FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+            "WHERE p.waiting = 1 AND i.prestudied_at IS NOT NULL{ids} GROUP BY p.item_id", None))
+
+    def prestudy_owed(self, ids=None):
+        """PRESTUDY-NEW: {item id: [(Word, Reading)]} — the words of each marked item stepped onto while they waited,
+        whose top-up Connect hasn't queued yet (`level.top_up_seen`; of `ids` only, when given). Through its partial
+        index: none, nearly always."""
+        out = {}
+        for item, word, reading in self._prestudy_read(
+                "SELECT p.item_id, p.word, p.reading FROM prestudied_words p JOIN items i ON i.id = p.item_id "
+                "WHERE p.waiting = 2 AND i.prestudied_at IS NOT NULL{ids} ORDER BY p.item_id, p.rowid", ids):
+            out.setdefault(item, []).append((word, reading))
+        return out
+
+    def settle_owed(self, item_id, keys):
+        """PRESTUDY-NEW: Connect has queued the top-up of `keys` of item `item_id` (or needs none) — owed rows turn
+        seen (waiting 0). One write; bookkeeping (no version moves). -> the rows settled."""
+        keys = [(int(item_id), str(w), "" if r is None else str(r)) for w, r in keys or ()]
+        if not keys:
+            return 0
+        with self._writing():
+            if not self._has_table(PRESTUDIED_WORDS):
+                return 0
+            return self.conn.executemany("UPDATE prestudied_words SET waiting = 0 WHERE item_id = ? AND word = ? AND "
+                                         "reading = ? AND waiting = 2", keys).rowcount
+
     def record_planned(self, order_version, pins_version):
         """At the end of a successful re-plan (2.6; Haya's E2.2). Keeps the larger values."""
         with self._writing():
@@ -8369,15 +8628,16 @@ class Store:
             rows = [dict(zip(names, r)) for r in cur.fetchall()]
             tables = {}
             present = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-            for name in COPY_TABLES:
+            for name in COPY_TABLES + COPY_WHEN_ROWS:
                 if name not in present:                            # an added table this store hasn't made yet
                     continue
-                c = self.conn.execute(f"SELECT * FROM {name}" + (" WHERE kind != 'last'" if name == GROWTH else "")
-                                      + " ORDER BY rowid")
+                c = self.conn.execute(f"SELECT * FROM {name}" + (f" WHERE {COPY_LEAVES[name]}" if name in COPY_LEAVES
+                                                                  else "") + " ORDER BY rowid")
                 fields = [d[0] for d in c.description]
                 keep = [n for n, f in enumerate(fields) if not (name == "works" and f in WORK_NOT_COPIED)]
-                tables[name] = {"fields": [fields[n] for n in keep],
-                                "rows": [[r[n] for n in keep] for r in c.fetchall()]}
+                found = c.fetchall()
+                if found or name not in COPY_WHEN_ROWS:
+                    tables[name] = {"fields": [fields[n] for n in keep], "rows": [[r[n] for n in keep] for r in found]}
             log_seq = self._log_seq()
         rows.sort(key=lambda r: (TIERS[r["tier"]][3], r["ord"], r["id"]))
         by_tier = {t: [] for t in TIERS}
@@ -8719,6 +8979,10 @@ def _upgrade_1_to_2(store):
     for sql in ADDED_TABLES_SQL + SCHEMA_2_SQL:
         if sql not in later:
             conn.execute(sql)
+    if "seen_before" not in {r[1] for r in conn.execute("PRAGMA table_info(works)")}:
+        for sql in SEEN_SQL:                                   # SPOILER-SAFE: *Seen it before*'s column with its table
+            conn.execute(sql)
+        store._seen = False
     meta = store._meta()
     if "migrated_at" not in meta:
         for sql in later:
@@ -9095,8 +9359,8 @@ def _write_image(store, image, meta):
     if not store._dates_column():               # Kura-WD: a rebuild in place of a store a busy open left without it
         for sql in ADDED_DATES_SQL:
             conn.execute(sql)
-    if not store._prestudied_column():          # J-STORE: the same, for the pre-studied columns
-        store._make_prestudied()
+    if not store._prestudied_column() or not store._seen_column():  # J-STORE: the same, for the pre-studied columns
+        store._make_prestudied()                                    # (and SPOILER-SAFE's *Seen it before*)
     tables = image["tables"]
     roots = tables.get("roots")
     if roots and roots["rows"]:
@@ -9152,7 +9416,7 @@ def _write_image(store, image, meta):
             col = t["fields"].index("item_id")
             kept = {"fields": t["fields"], "rows": [r for r in t["rows"] if r[col] in have]}
             _insert_rows(conn, name, kept)
-    for name in ("made_words", "made_lines", GROWTH):           # outlive Remove: an item or its trash row
+    for name in ("made_words", "made_lines", GROWTH, PRESTUDIED_WORDS):   # outlive Remove: an item or its trash row
         t = tables.get(name)
         if t and t["rows"]:
             col = t["fields"].index("item_id")
@@ -9269,7 +9533,7 @@ def _image_from_copy(norm, data_dir, by_records=False):
             items.append(item)
     tables = {}
     for name, table in ((norm.lib.get("tables") or {}).items()):
-        if name in COPY_TABLES and isinstance(table, dict) and isinstance(table.get("fields"), list):
+        if name in COPY_TABLES + COPY_WHEN_ROWS and isinstance(table, dict) and isinstance(table.get("fields"), list):
             tables[name] = {"fields": table["fields"], "rows": [r for r in table.get("rows") or [] if isinstance(r, list)]}
     return {"items": items, "tables": tables}
 
@@ -9447,7 +9711,7 @@ def _rebuild(store, user_files_dir, doc, read_stat, keep_store_id=None):
         if keep_store_id:
             for sql in ADDED_TABLES_SQL:                         # an added table this store may not have made yet
                 store.conn.execute(sql)
-            for name in ("anki_links", "pairings", "made_words", "made_lines", GROWTH, "placement_log", "trash",
+            for name in ("anki_links", "pairings", "made_words", "made_lines", GROWTH, PRESTUDIED_WORDS, "placement_log", "trash",
                          "exclusions", "anki_changes", "gone", "items", "pieces", "works", "roots", "meta"):
                 store.conn.execute(f"DELETE FROM {name}")
         _write_image(store, image, meta)
@@ -13356,26 +13620,31 @@ def _store_note_groups(self, found, change):
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
 
 
-def _carry_group(self, keep_id, other_ids, users_first=False):
+def _carry_group(self, keep_id, other_ids, users_first=False, change=None):
     """(Inside `merge_works`.) A merged title's group record goes to the title kept when that one has none, or only a
     look's: a show Connect or the learner switched keeps its group as *Same title as…* joins it. `users_first` (a
     merge nobody asked for, `_merge_into`'s): the learner's own switch on a merged title wins over the kept title's
-    that isn't the learner's (G4)."""
+    that isn't the learner's (G4). `change`: the merge's — the kept title's record before and after go in
+    `works["groups"]`, so its Undo gives the kept title its own group back (STORE-SWEEP, `Store._undo_groups`); the
+    merged title's own record is never taken out, so it has it again when the Undo brings it back."""
     groups = _groups_read(self)
     kept = groups.get(str(keep_id)) or {}
     chosen = [groups[str(o)] for o in other_ids if _group_value((groups.get(str(o)) or {}).get("group"))]
     mine = users_first and kept.get("by") != "user"
     users = next((r for r in chosen if r.get("by") == "user"), None) if mine else None
     if users is not None:
-        groups[str(keep_id)] = dict(users)
-        self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        record = users
+    elif _group_value(kept.get("group")) is not None and kept.get("by") != "look":
         return
-    if _group_value(kept.get("group")) is not None and kept.get("by") != "look":
-        return
-    record = next((r for r in chosen if r.get("by") != "look"), None) or         (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
+    else:
+        record = next((r for r in chosen if r.get("by") != "look"), None) or \
+            (next(iter(chosen), None) if _group_value(kept.get("group")) is None else None)
     if record is not None:
+        before = groups.get(str(keep_id))
         groups[str(keep_id)] = dict(record)
         self._set_meta({SHOW_GROUPS: _dumps(groups)})
+        if change is not None and change.works is not None:
+            change.works.setdefault("groups", []).append((str(keep_id), before, json.loads(_dumps(record))))
 
 
 def _store_group_of(self, work_id):
@@ -16213,7 +16482,7 @@ def _image_from_db(path):
         except sqlite3.DatabaseError:
             return {}
         try:
-            for name in ("meta", "items") + COPY_TABLES:
+            for name in ("meta", "items") + COPY_TABLES + COPY_WHEN_ROWS:
                 try:
                     cur = conn.execute(f"SELECT * FROM {name} ORDER BY rowid")
                     out[name] = {"fields": [d[0] for d in cur.description], "rows": [list(r) for r in cur.fetchall()]}
@@ -16296,7 +16565,7 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             image["items"].append(item)
     else:
         image["items"] = copy_image["items"]
-    for name in COPY_TABLES:
+    for name in COPY_TABLES + COPY_WHEN_ROWS:
         if from_db(name) and not plain:
             image["tables"][name] = damaged[name]
         elif name in copy_image["tables"]:
@@ -16349,7 +16618,8 @@ CONNECT_MINING = "connect-mining"  # `kick.MINING`: held by Connect only while a
 # — but never Connect's never-again sets (`made_words`, `made_lines`, G1.3-4: a word whose card he deleted is never made
 # again; item ids are never reused, so their stale ids meet no new item: I-R1 / LF-5)
 RESET_TABLES = ("anki_links", "pairings", "placement_log", "trash", "anki_changes", "gone", "items", "pieces", "works",
-                GROWTH)          # Kura-GS: a fresh library's snapshots begin with it (`_reset_tables`' GROWTH_SINCE)
+                GROWTH,          # Kura-GS: a fresh library's snapshots begin with it (`_reset_tables`' GROWTH_SINCE)
+                PRESTUDIED_WORDS)   # PRESTUDY-NEW: its marks go, so do the words gone through (Put back brings both)
 # His library options (W-1's `keep_watched` too), and the log's numbering (+ readers)
 RESET_KEEP_META = ("mine_line", "arrivals_on", "keep_watched", "log_seq")
 # Why a reset is refused (nothing changed), in the window's words

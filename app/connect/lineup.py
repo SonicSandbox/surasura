@@ -39,6 +39,7 @@ Light: the standard library; Anki Miner is called through `anki_miner`.
 import bisect
 import difflib
 import hashlib
+import html
 import json
 import os
 import re
@@ -78,7 +79,10 @@ MATCHES = 3
 SPOT_TIMEOUT = 20 * 60.0        # the spot-check's two calls, each (the model loads, three clips heard)
 MATCHED, NOT_MATCHED = "match", "no-match"
 
-Cue = namedtuple("Cue", "audio subtitle start end text unit", defaults=(None,))
+# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its rows joined, its
+# markup out: `shown`), the length *Never longer than* reads (`split`); None where it isn't known (a cue made elsewhere:
+# never sent as the book)
+Cue = namedtuple("Cue", "audio subtitle start end text unit size", defaults=(None, None))
 
 
 # --------------------------------------------------------------------------- #
@@ -410,6 +414,28 @@ def lines_only(subtitle, words, folder):
         return subtitle
 
 
+# L1 (LONGSENT-FIX s7): the subtitle markup Anki Miner strips before a card shows a line (its `clean_subtitle_text` /
+# `strip_subtitle_markup`, v3.14.0, in its order): \N \n a break first, then an ASS override block, \h, a WebVTT
+# timestamp, an HTML tag (a lone < kept), then an HTML entity read (&amp; -> &)
+_NEWLINE = re.compile(r"\\[nN]")
+_OVERRIDE = re.compile(r"\{\\[^}]*\}")
+_BREAK = re.compile(r"\\[nNh]")
+_STAMP = re.compile(r"<\d{2,}:\d{2}(?::\d{2})?\.\d{3}>")
+_TAG = re.compile(r"""</?[A-Za-z][A-Za-z0-9:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+
+
+def shown(text):
+    """A cue's text as its card shows it: the markup Anki Miner strips out (`<i>`, `{\\an8}`, a colour…), punctuation
+    and spaces kept — never part of the line's length (*Never longer than*) nor of the text it is matched by."""
+    if "\\" in text:
+        text = _BREAK.sub(" ", _OVERRIDE.sub("", _NEWLINE.sub(" ", text)))
+    if "<" in text:
+        text = _TAG.sub("", _STAMP.sub("", text))
+    if "&" in text:
+        text = html.unescape(text)
+    return text
+
+
 def clean(text):
     """The sync's normalisation: NFKC, letters and digits only (ruby, punctuation, spaces out)."""
     text = unicodedata.normalize("NFKC", str(text or ""))
@@ -427,7 +453,8 @@ def cues(state):
             continue
         units = f.get("units") or {}
         for n, (start, end, text) in enumerate(srt_cues(f["subtitle_file"]), 1):
-            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n))))
+            text = shown(text).strip()          # L1: an own subtitle's markup counts for nothing (an italic line)
+            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(text)))
     return out
 
 
@@ -668,16 +695,21 @@ def said(found, line_text):
                for t in found.heads.get(want[i:i + MIN_CHARS], ()))
 
 
-def split(words, state):
+def split(words, state, cap=0):
     """A book's picked words cut from its line-up -> ({(audio, subtitle): [word, …]}, [the rest]): each word placed
     (`place`, its spelling as the line writes it) goes as its file's audio episode, its `line_start` the cue's start;
-    a word not placed, or every word of a line-up not `usable`, goes as the book."""
+    a word not placed, or every word of a line-up not `usable`, goes as the book. `cap` (*Never longer than*, the
+    learner's max_chars; 0 none; LONGSENT-FIX, Sonic's C2 12-11): a word whose own sentence (`line_text`) is within
+    it but whose cue runs past it (the cue is Anki Miner's whole unit, a 「…」 speech of several sentences) goes as
+    the book too — Anki Miner cuts that card to the sentence (#148), with no sentence audio. A sentence past the cap
+    itself keeps its clip (no shorter card as the book: the pick's own fallback)."""
     groups, rest = {}, []
     found = Book(cues(state)) if usable(state) else []       # (indexed once for every word)
     for word in words:
         cue = place(word.get("line_text"), word.get("surface") or word.get("orth") or word.get("word"), found,
                     word.get("unit_index")) if found else None
-        if cue is None:
+        if cue is None or (cap and cue.size is not None and word.get("line_text") and
+                           cue.size > cap >= len(word["line_text"])):
             rest.append(word)
             continue
         groups.setdefault((cue.audio, cue.subtitle), []).append(
@@ -807,6 +839,33 @@ def release_kept(key):
     if not isinstance(video, str) or kept.get("stamp") is None or _stamp(video) != kept["stamp"]:
         return None
     return kept.get("verdict")
+
+
+def listen_key(video, subtitle, model, program=None):
+    """RR-FIX: a raw video's listen (tsubasa's `--vad`, `fit_check._listen`) -> its key in `spot.json`: `spot_key`'s
+    (the subtitle's bytes, the video's size and time), the whisper model's name and tsubasa's own file (its size and
+    time: an update listens again) — any of them changed, it is heard again. None when a file can't be read."""
+    key = spot_key(video, subtitle)
+    if not key:
+        return None
+    built = _stamp(program) if program else None
+    ear = "-".join(map(str, built)) if built else os.path.basename(str(program or ""))
+    return f"listen-{key}-{os.path.basename(str(model or ''))}-{ear}"
+
+
+def listen_kept(key):
+    """The kept answer of a listen (`keep_listen`) -> tsubasa's answer (a dict), or None."""
+    answer = _spot_entry(key).get("answer")
+    return answer if isinstance(answer, dict) else None
+
+
+def keep_listen(key, answer):
+    """Keep tsubasa's answer on a raw video's speech: minutes of listening, never asked twice for one episode."""
+    try:
+        _keep_spot(key, answer.get("outcome"), (), {"answer": answer})
+    except (OSError, ValueError, TypeError) as e:     # unwritable: listened to again next time
+        import logging
+        logging.getLogger("surasura-cli").info("Connect couldn't keep what it heard in a video (%s)", e)
 
 
 def spot_check(miner, language, profile, audio, subtitle, timeout=SPOT_TIMEOUT, offset=0.0):

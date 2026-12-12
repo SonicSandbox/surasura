@@ -26,6 +26,7 @@
   --f-zh:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;
   --fast:120ms; --pop:140ms; --slow:260ms; --glide:160ms; --ease:cubic-bezier(.2,.7,.3,1);
   --wsz:52px; --ssz:20px; --pre:#b3c8ff; --pre-spark:#eef3ff;
+  --pre-core-halo:#4b8ff0; --pre-core:#98c0fa; --pre-core-heart:#ffffff;
   color-scheme:dark;
 }
 :root[data-theme="light"] {
@@ -35,6 +36,7 @@
   --ok:#2e8b57; --warn:#a86b00; --row-hover:#eef2f6; --scrim:#1b223066;
   --sapphire:#1d4fae; --emerald:#13744f; --ruby:#98203a; --graphite:#5b6577;
   --m-p:#b8860b; --m-l:#00897b; --m-r:#7c4dff; --t5:#6b7486; --pre:#5a6fd6; --pre-spark:#3b4fc4;
+  --pre-core-halo:#4b8ff0; --pre-core:#84b3f8; --pre-core-heart:#ffffff;
   --sh-pop:0 24px 50px -16px #1b223040; --sh-tip:0 14px 32px -12px #1b223040;
   color-scheme:light;
 }
@@ -131,8 +133,18 @@ body:not(.zh) .rd { margin-top:12px; }
 .ln.sel { background:var(--accent-wash); border-left-color:var(--accent); }
 .ln .tx { font:400 var(--ssz)/1.5 var(--f-ja); } .zh .ln .tx { font-family:var(--f-zh); }
 .ln .tx b { color:var(--accent); font-weight:700; }
-.ln .oc { font:700 10.5px var(--f-ui); letter-spacing:.08em; color:var(--accent); text-transform:uppercase; }
-.ln .oc .ak { color:var(--ink-dim); } .ln .oc .ak.waits { color:var(--warn); } .ln .oc .ak.running::after { margin-left:6px; vertical-align:-1px; }
+.ln .lt { flex:1; min-width:0; }
+/* the marks' own column (JOURNEY-ICONS s3, Sonic 12-11: "consistent and right justified"): one slot at the row's right
+   edge, the same x on every row whatever the sentence's length, as tall as its first line; empty on a row with none */
+.ln .lm { flex:none; width:22px; height:calc(var(--ssz) * 1.5); display:flex; align-items:center; justify-content:center; }
+.ln .lm .li { display:inline-grid; place-items:center; width:18px; height:18px; font:700 10px var(--f-ui); cursor:default; }
+/* each mark drawn, never the sentence's text (JOURNEY-ICONS, Sonic 12-10: an icon, its words in the hover): ★ the
+   card's (green box) · ☆ Surasura's pick (dashed box) · ⧗ card asked · the spinner, making it · ! in a ring, no card yet
+   (warn). The first meeting has none (Sonic 12-11: its setting already puts it first) */
+.ln .lm .cm::before { content:"★"; } .ln .lm .cm.pick::before { content:"☆"; }
+.ln .lm .cm.pick { border-style:dashed; opacity:.8; }
+.ln .lm .ak { color:var(--ink-dim); } .ln .lm .li svg.i { vertical-align:0; }
+.ln .lm .ak.waits { width:14px; height:14px; border:1.5px solid var(--warn); border-radius:50%; color:var(--warn); } .ln .lm .ak.waits::before { content:"!"; }
 .src { display:flex; align-items:center; gap:6px; font:500 12px var(--f-ja); color:var(--ink-dim); margin-top:2px; }
 .wf-hover .ln .src { visibility:hidden; } .wf-hover .ln:hover .src, .wf-hover .ln.sel .src { visibility:visible; }
 .wf-icon .src .sn { display:none; }
@@ -143,6 +155,7 @@ body:not(.zh) .rd { margin-top:12px; }
 .fl { margin-left:auto; opacity:0; border:0; background:none; color:var(--ink-faint); cursor:pointer; font-size:14px; min-width:32px; min-height:32px; border-radius:6px; flex:none; }
 .ln:hover .fl, .fl.lit, .fl.wait, .fl.queued { opacity:1; } .fl.lit { color:var(--warn); }
 .more { color:var(--ink-dim); font-size:12px; padding:6px 12px; }
+.nos { color:var(--ink-dim); font-size:13px; padding:9px 12px; border:1px dashed var(--line-hi); border-radius:7px; } .nos b { color:var(--ink); font-weight:600; }
 /* the desk */
 .card { border:1px solid var(--line-hi); border-radius:12px; background:var(--surface); padding:14px 16px; margin-bottom:18px; }
 .card h4 { margin:0; display:flex; align-items:center; gap:8px; font:700 13.5px var(--f-ui); }
@@ -227,6 +240,7 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <clipPath id="pn-clip-rock"><polygon points="4,14 6,7 11,4 16,7 17,13 12,17 6,17"/></clipPath><clipPath id="pn-clip-raw"><polygon points="10,2.5 14.5,7 13,17.5 7,17.5 5.5,7"/></clipPath><clipPath id="pn-clip-cut"><polygon points="10,2.5 16,7.5 16,12.5 10,17.5 4,12.5 4,7.5"/></clipPath>
   <linearGradient id="j-sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset=".5" stop-color="#b3c8ff" stop-opacity=".18"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
 </defs></svg>
 <div id="app">
@@ -301,7 +315,7 @@ const SETTINGS = [
   { k: "keys", key: "journey_keys", name: "Keys", def: "qwerty", opts: [["qwerty", "QWERTY"], ["dvorak", "Dvorak"]],
     help: ["Dvorak puts every key in the same places.", "Move any key in the keys sheet (?): a moved key trades places."] },
   { k: "first_meeting", key: "journey_first_meeting", name: "Where you'll first meet it", def: true, opts: [[true, "Shown"], [false, "Hidden"]],
-    help: ["The sentence you first meet the word in, marked.", "Hidden: the word's next sentences show in its place, in the list's order.", "A word's only sentence, or the one on its card, always shows."] },
+    help: ["The sentence you first meet the word in.", "Hidden: the word's next sentences show in its place, in the list's order.", "A word's only sentence, or the one on its card, always shows."] },
   { k: "focus_desk", key: "journey_focus_desk", name: "In Focus", def: "keep", opts: [["keep", "Keep the meaning column"], ["hide", "Hide it"]],
     help: ["Focus (X) fades the episodes on the left.", "Keep: the meaning column stays beside the word.", "Hide it: only the word and its sentences."] },
 ];
@@ -384,14 +398,20 @@ const SHAPES = {
 };
 /* ready to watch (READY-WATCH, the flag's 8): a small ▶ at the stone's foot, an add as pre-studied is, never a state */
 const READY_ADD = `<circle cx="17.5" cy="17" r="5.2" fill="var(--surface)"/><circle cx="17.5" cy="17" r="4.4" fill="none" stroke="var(--ok)" stroke-width="1"/><path d="M16.2 14.7 20 17 16.2 19.3z" fill="var(--ok)"/>`;
-function stoneSvg(state, gem, pre, missing, ready) {
+/* new words since the mark (PRESTUDY-NEW; Sonic's pick (b), 12-10; its colour (a), 12-11): a lit core inlaid in the
+   stone, as the window's (`stone_shapes.core_ops`): the stone's own blue lit from inside — the sapphire's light face
+   (halo), mixed toward its edge (core: theme.STONE, oklab 45/55; Light 60/40), a white heart — clipped to its outline */
+const shapeOf = (state) => state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
+const PN_CORE = (sh) => `<g class="pnc" clip-path="url(#pn-clip-${sh})"><circle cx="10" cy="10.5" r="5.4" fill="var(--pre-core-halo)" opacity=".5"/><circle cx="10" cy="10.5" r="3.6" fill="var(--pre-core)"/><circle cx="10" cy="10.5" r="1.5" fill="var(--pre-core-heart)"/></g>`;
+function stoneSvg(state, gem, pre, missing, ready, core) {
   const svg = stoneBody(state, gem, pre, missing);
-  return ready ? svg.replace(/<\/svg>\s*$/, READY_ADD + "</svg>") : svg;
+  const add = (core ? PN_CORE(shapeOf(state)) : "") + (ready ? READY_ADD : "");
+  return add ? svg.replace(/<\/svg>\s*$/, add + "</svg>") : svg;
 }
 function stoneBody(state, gem, pre, missing) {
   const key = `${state}.${gem}${pre ? ".pre" : ""}`;
   if (STONES[key]) return STONES[key];
-  const sh = state === "rock" ? "rock" : (state === "cut" || state === "fin" ? "cut" : "raw");
+  const sh = shapeOf(state);
   const pts = SHAPES[sh];
   let body;
   if (missing) body = `<polygon points="${pts}" fill="none" stroke="var(--ink-faint)" stroke-dasharray="2 2"/>`;
@@ -423,6 +443,42 @@ for (let i = 0; i < EPS.length; i++) if (EPS[i][0] != null) ID_IX.set(EPS[i][0],
 const PRE = new Map();                                // ep index -> {on, by, at, wait}
 for (let i = 0; i < EPS.length; i++) if (EPS[i][11]) PRE.set(i, { on: true, at: EPS[i][11][0], by: EPS[i][11][1] });
 const preOf = (i) => PRE.get(i) || { on: false, by: null };
+
+/* new since the mark (PRESTUDY-NEW, SHAPE 1.2): a pre-studied episode's words that joined its list after he marked it,
+   not looked at yet. The render's `pn` (episode index -> offsets in its words) is the draw's; the door's `state` answer
+   (`prestudied[id].wait`, the keys still waiting) is the truth while Surasura runs. A word he steps onto (shown by an
+   arrow, a click, the rail; in List a press on its card — never a scroll past) goes in STEPPED, kept with the view for
+   this render, and is sent once through `episode/seen` (queued like a mark, ≤1 call a step, none on open). The key
+   sent is the list's own: (Word, Reading), the Reading empty where the word's mark has 16 (Chinese pinyin shown). */
+const PN = new Map();                                 // ep index -> Set of its word ids waiting at the draw
+for (const e in HEAD.pn || {}) {
+  const i = Number(e), ep = EPS[i], ks = HEAD.pn[e];
+  if (ep && Array.isArray(ks)) PN.set(i, new Set(ks.filter((k) => Number.isInteger(k) && k >= 0 && k < ep[7]).map((k) => ep[8] + k)));
+}
+const PNWAIT = new Map();                             // ep index -> Set of key strings still waiting (the door's answer)
+const STEPPED = new Set();                            // "<item id>\u0001<word>\u0001<reading>": stepped onto, or sent as seen
+const SEEN_MOST = 1000;                                // keys a call (the door's own cap, `prestudied.SEEN_MOST`)
+const pnKeyOf = (w) => [w[0], w[6] & 16 ? "" : (w[2] || "")];
+const pnStr = (k) => k[0] + "\u0001" + k[1];
+function isNew(i, id) {                               // a dot: waiting at the draw, not stepped onto, waiting by the app's word
+  const s = PN.get(i);
+  if (!s || !s.has(id) || !preOf(i).on) return false;
+  const w = wordNow(id);
+  if (!w) return false;
+  const k = pnStr(pnKeyOf(w)), wait = PNWAIT.get(i);
+  return !STEPPED.has(epId(i) + "\u0001" + k) && (!wait || wait.has(k));
+}
+function newCount(i) {                                // the row's sign: how many dots are left (exact once its chunk is in)
+  const s = PN.get(i);
+  if (!s || !s.size || !preOf(i).on) return 0;
+  if (epReady(i)) { let n = 0; for (const id of s) if (isNew(i, id)) n++; return n; }
+  const pre = epId(i) + "\u0001", wait = PNWAIT.get(i);
+  let gone = 0;
+  for (const k of STEPPED) if (k.startsWith(pre)) gone++;
+  let n = s.size - gone;
+  if (wait) { let left = 0; for (const k of wait) if (!STEPPED.has(pre + k)) left++; n = Math.min(n, left); }
+  return Math.max(0, n);
+}
 
 /* ---- the words: gzip chunks, decoded when needed (§5.1) ---- */
 const CHUNKS = new Map();                             // chunk index -> decoded {w0, src, w}
@@ -499,7 +555,7 @@ const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: "meet", o
 let VIEW_OK = false;
 function saveView() {
   if (!VIEW_OK) return;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, open: S.open })); } catch (e) {}
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, open: S.open, seen: STEPPED.size ? [String(HEAD.stamp), [...STEPPED]] : undefined })); } catch (e) {}   // seen: the steps, this render's only
 }
 let saveTimer = 0;
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 300); };
@@ -581,9 +637,11 @@ const live = () => D.state === "on";
 const QKEY = `surasura_door_queue_${LIB}`;
 /* Every entry is its own (`id`, given at the press), found by that identity from the press to its answer, never by its
    place or its tag after a wait: a press made while another is on its way is never taken for it. */
-const QROUTES = ["words/mark", "episode/prestudied", "line/flag", "settings/set"];
+const QROUTES = ["words/mark", "episode/prestudied", "line/flag", "settings/set", "episode/seen"];
 function okEntry(q) {                                  // a stored press is replayed only in the shape this page writes
   if (!q || typeof q !== "object" || !QROUTES.includes(q.route) || typeof q.tag !== "string" || !q.body || typeof q.body !== "object") return false;
+  if (q.route === "episode/seen") return Number.isInteger(q.body.id) && Array.isArray(q.body.keys) && q.body.keys.length > 0 && q.body.keys.length <= SEEN_MOST
+    && q.body.keys.every((k) => Array.isArray(k) && k.length === 2 && typeof k[0] === "string" && typeof k[1] === "string");
   if (q.route !== "words/mark") return true;
   const m = Array.isArray(q.body.marks) && q.body.marks[0];
   return !!m && typeof m.word === "string" && (m.mark === "" || !!RANK[m.mark]);
@@ -661,16 +719,18 @@ async function flushQueue() {
     while (QUEUE.length && live()) {
       const first = QUEUE[0];
       if (!built(first.route)) { if (QUEUE.every((q) => !built(q.route))) break; QUEUE.push(QUEUE.shift()); continue; }
-      const batch = first.route === "words/mark" ? QUEUE.filter((q) => q.route === "words/mark").slice(0, 150) : [first];
+      const seen = first.route === "episode/seen";
+      const batch = first.route === "words/mark" ? QUEUE.filter((q) => q.route === "words/mark").slice(0, 150) : seen ? seenBatch(first) : [first];
       for (const q of batch) q.sent = true;          // on its way: an Undo can't take it back from here
-      const a = await doorCall(first.route, first.route === "words/mark" ? { marks: batch.map((q) => q.body.marks[0]) } : first.body);
+      const a = await doorCall(first.route, first.route === "words/mark" ? { marks: batch.map((q) => q.body.marks[0]) }
+        : seen ? { id: first.body.id, keys: batch.flatMap((q) => q.body.keys) } : first.body);
       const keep = () => { for (const q of batch) q.sent = false; };
       if (a && a.offline) { keep(); setDoor("off"); break; }
       if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); break; }
       if (a && !a.ok && a.kind === "not_yet") { keep(); D.notyet.add(first.route); continue; }   // kept: it goes once the route is built
       const out = new Set(batch);                     // by identity: a press made during the wait stays
       QUEUE = QUEUE.filter((q) => !out.has(q));
-      sent = true;
+      if (!seen) sent = true;                         // words gone through change nothing drawn: no redraw for them
       if (a && a.ok) { answered(first.route, first.body, a); if (a.stale && a.stale.length) refused = true; } else refused = true;
       saveQueue();
     }
@@ -779,6 +839,7 @@ async function readState() {                              // true when an answer
       const p = a.prestudied[id], cur = PRE.get(i);
       if (cur && cur.wait) continue;
       if (p) PRE.set(i, { on: true, at: p.at, by: p.by }); else if (cur && cur.on) PRE.set(i, { on: false, by: "off" });
+      if (p && PN.has(i)) PNWAIT.set(i, new Set((Array.isArray(p.wait) ? p.wait : []).filter((k) => Array.isArray(k) && k.length === 2).map(pnStr)));
     }
   }
   if (a.flags && Array.isArray(a.flags.flagged)) {      // a flag press waiting or on its way stays as pressed
@@ -797,7 +858,9 @@ async function readState() {                              // true when an answer
 function stateKey() {                                     // what a state answer can change, as one string
   const pre = [];
   for (const [i, p] of PRE) pre.push(i + ":" + (p.on ? 1 : 0) + (p.at || "") + (p.by || ""));
-  return JSON.stringify([[...MARK], pre, [...FLAGGED], SET, SCORE]);
+  const wait = [];
+  for (const [i, k] of PNWAIT) wait.push(i + ":" + [...k].join("\u0002"));
+  return JSON.stringify([[...MARK], pre, [...FLAGGED], SET, SCORE, wait]);
 }
 function answered(route, body, a) {
   if (route === "episode/prestudied") {                 // a newer press on it (waiting, or on its way) is what's drawn
@@ -849,6 +912,7 @@ function prestudied(i, why) {
   const on = why === "end" ? true : !before.on;
   PRE.set(i, { on, by: on ? why : "off", at: before.at, wait: "send" });
   rail.update("pre", i); drawPreBits(i);
+  if (PN.has(i)) rail.update("words", i);               // its dots show only while it is marked
   write("episode/prestudied", { id: epId(i), on, why }, "p:" + epId(i), (r) => {
     if (!r.latest) return;                                  // a newer press on it is drawn: its answer settles it
     const p = PRE.get(i) || {};
@@ -858,6 +922,7 @@ function prestudied(i, why) {
     rail.update("pre", i); drawPreBits(i);                    // each writes only what differs from the press's drawing
     if (why === "press" && !r.refused) toast(`${on ? "Pre-studied" : "Un-marked"}: ${epTitle(i)}`, () => undoPre(i, before, r));
   }, () => { const p = PRE.get(i); if (p && p.wait === "send") { p.wait = "wait"; rail.update("pre", i); drawPreBits(i); } });
+  if (on && built("episode/seen")) seenAll(i);          // after the mark, in the same queue: its words, gone through
   return true;
 }
 function preBack(i, before) {                         // the mark before a press, ⧗ only while a press on it waits
@@ -867,6 +932,47 @@ function preBack(i, before) {                         // the mark before a press
 }
 function undoPre(i, before, r) {
   undoPress(r, "episode/undo", () => { PRE.set(i, preBack(i, before)); rail.update("pre", i); drawPreBits(i); });
+}
+
+/* words gone through (PRESTUDY-NEW): one queue entry a step, one a ≤1,000-key piece of a mark's list; the flush sends one
+   episode's entries together (≤150 steps, ≤1,000 keys a call), so steps made while a call is out leave in the next */
+function seenBatch(first) {
+  const out = [];
+  let n = 0;
+  for (const q of QUEUE) {
+    if (q.route !== "episode/seen" || q.body.id !== first.body.id) continue;
+    if (out.length && (out.length >= 150 || n + q.body.keys.length > SEEN_MOST)) break;
+    out.push(q); n += q.body.keys.length;
+  }
+  return out;
+}
+function seenEntry(i, keys, tag) {
+  enqueue({ id: ++QN, route: "episode/seen", body: { id: epId(i), keys }, tag, sent: false });
+}
+function stepOn(i, id) {                              // the word shown: a step onto it, sent only when it has a dot
+  if (id == null || !isNew(i, id)) return;
+  const key = pnKeyOf(wordNow(id));
+  STEPPED.add(epId(i) + "\u0001" + pnStr(key));
+  seenEntry(i, [key], "n:" + epId(i) + "\u0001" + pnStr(key));
+  rail.update("word", id);
+  if (!newCount(i)) { rail.update("pre", i); drawPreBits(i); }     // the last dot: the stone's sign goes
+  saveSoon();
+  flushQueue();
+}
+function seenAll(i) {                                 // a mark turning on: the episode's list as he saw it, gone through
+  loadEp(i).then(() => {
+    const e = EPS[i], keys = [];
+    for (let k = 0; k < e[7]; k++) {
+      const w = wordNow(e[8] + k);
+      if (!w) return;                                 // (a chunk dropped meanwhile: the next draw seeds it instead)
+      const key = pnKeyOf(w);
+      keys.push(key); STEPPED.add(epId(i) + "\u0001" + pnStr(key));
+    }
+    for (let a = 0; a < keys.length; a += SEEN_MOST) seenEntry(i, keys.slice(a, a + SEEN_MOST), "N:" + epId(i) + ":" + a + ":" + Date.now());
+    if (PN.has(i)) { rail.update("words", i); rail.update("pre", i); drawPreBits(i); }
+    saveSoon();
+    flushQueue();
+  });
 }
 
 /* ⚑ flag a sentence → Send report (§4) */
@@ -892,16 +998,22 @@ function lineId(ln, src) {
 /* ⇄ / Add now's asks (JOURNEY-PENDING; his rule: every press reacts at once, pending → running → done): word + the
    line's key → {state, why, word}, read back from Swap's own record (`state`'s `swaps`, door_routes.swaps_state: the
    key the page sent, kept on the ask), so a reload or another window shows them too. The asked line's tag says it
-   (pending · running · waits, its hover what for), then *On your card* once made from it; only that line, never the
-   word's others. A press still on its way (`send`) is the page's own until its answer. Words PROVISIONAL. */
+   (pending · running · waits, its hover what for), then the card's ★ once made from it; only that line, never the
+   word's others. A press still on its way (`send`) is the page's own until its answer. Words PROVISIONAL.
+   JOURNEY-ICONS (Sonic 12-10): the tag is an icon in the row's mark column (⧗ · the spinner · ! in a ring), its words in
+   its hover: its name first, then the why without the name it may start with. */
 const ASKS = new Map(), MADE_W = new Set();
 const ASK_STATES = ["pending", "running", "waits", "made"];
 const ASK_SENT = "Card asked: sending it to Surasura…";
 const ASK_POLL_MS = 10000, ASK_POLL_MAX = 60000;      // while one waits: `swaps` alone, read again (slower while nothing changes)
 const askKey = (word, lid) => word + "\u0001" + lid;
+const GLASS = `<svg class="i" viewBox="0 0 16 16"><path d="M4.5 2.5h7L4.5 13.5h7z"/></svg>`;   // ⧗, drawn
+const ASK_LOOK = { pending: ["Card asked", "⧗ "], running: ["Making its card", ""], waits: ["No card yet", ""] };
 function askTag(x) {
-  const say = x.state === "running" ? "Making its card" : x.state === "waits" ? "No card yet" : "⧗ Card asked";
-  return `<span class="ak ${x.state} ${x.state === "running" ? "wait" : ""}" data-tip="${esc(x.why || ASK_SENT)}">${say}</span>`;
+  const [name, glyph] = ASK_LOOK[x.state] || ASK_LOOK.pending, why = x.why || (x.state === "pending" ? ASK_SENT : "");
+  const rest = why.startsWith(name) ? why.slice(name.length).replace(/^[:.]\s*/, "") : why;
+  const tip = glyph + name + (rest ? "\n" + rest[0].toUpperCase() + rest.slice(1) : "");
+  return `<span class="li ak ${x.state}${x.state === "running" ? " wait" : ""}" role="img" aria-label="${name}" data-tip="${esc(tip)}">${x.state === "pending" ? GLASS : ""}</span>`;
 }
 /* `seq`: the asks' answer count when the read was sent — a read sent before a press was answered can't know of it, so it
    is dropped (the press's own read-back follows it) */
@@ -913,7 +1025,7 @@ function setAsks(list, seq) {                          // the record's asks -> t
   for (const x of list) {
     if (!x || typeof x.word !== "string" || typeof x.line !== "string" || !ASK_STATES.includes(x.state)) continue;   // vet: ok — four states
     const k = askKey(x.word, x.line);
-    if (!next.has(k)) next.set(k, { state: x.state, why: typeof x.why === "string" ? x.why : "", word: x.word });
+    if (!next.has(k)) next.set(k, { state: x.state, why: typeof x.why === "string" ? x.why : "", word: x.word, retry: x.retry === true });
   }
   const words = new Set();
   for (const [k, x] of ASKS) { const y = next.get(k); if (!y || y.state !== x.state || y.why !== x.why) words.add(x.word); }
@@ -1034,7 +1146,7 @@ function hl(text, w) {
   return esc(text);
 }
 const PLAYABLE = /\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|mp4|m4v|webm)$/i;   // play.PLAYABLE's list
-function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one; `pick`: Surasura's pick
+function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, shown p-th; `meet`: the first-meeting one (unmarked: its class only); `pick`: Surasura's pick
   const ln = w[9][k], src = srcOf(id, ln[1]);
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
@@ -1042,18 +1154,25 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
   const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
-  const tags = [made || k === cardLine(w) && !MADE_W.has(w[0]) ? "On your card" : ask ? askTag(ask) : pick ? "Surasura's pick" : "", meet ? "Where you'll first meet it" : ""].filter(Boolean);
+  // the line its card holds (or will take): one icon in the row's mark column (s3), the words in its hover (STORE-SWEEP 4, Sonic
+  // 12-10: an icon, never text, where it does the job) — the word's green Anki ★ for the card that is made, a dashed ☆
+  // for the card that will be made (Surasura's pick; Sonic 12-11, PROVISIONAL)
+  const carded = made || k === cardLine(w) && !MADE_W.has(w[0]), picked = !carded && pick;   // (`pick`: never an asked word's)
+  // the ask's mark too (JOURNEY-ICONS, Sonic 12-10): an icon in the same place, never a text tag
+  const cm = carded ? `<span class="li anki cm" role="img" aria-label="On your card" data-tip="${CARD_TIP}"></span>`
+    : picked ? `<span class="li anki cm pick" role="img" aria-label="Surasura's pick" data-tip="${PICK_TIP}"></span>` : ask ? askTag(ask) : "";
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
-  const oc = tags.length ? `<div class="oc">${tags.join(" · ")}</div>` : "";
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt">${oc}<div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div><span class="lm">${cm}</span>${flag}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
-   number), so "On your card" is the card's sentence, never just the first line; -1 when the word has no card or none of
-   its lines is the card's (then its first line is marked *Surasura's pick*, PROVISIONAL: the one Surasura would put on
-   it, and ⇄'s line until you choose another). */
+   number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of
+   its lines is the card's. A word with a card never carries the dashed ☆ (Sonic 12-11: ☆ is the card that will be made, ★ the
+   one that is): `linesPart`. */
 const cardLine = (w) => (w[6] & 8) && Number.isInteger(w[10]) && w[10] >= 0 && w[10] < w[9].length ? w[10] : -1;
+const CARD_TIP = "★ On your card\nYour Anki card holds this sentence";
+const PICK_TIP = "☆ Surasura's pick\nThe sentence its card would take, until you choose another";
 function linesShown(w) { const n = Number(SET.sentences) || 0; return n > 0 ? Math.min(n, w[9].length) : w[9].length; }
 /* The first-meeting line (SPEC § Sentences are the list's; Sonic: its own marked line, shown by default, hideable):
    of the lines shown, the first whose source is the episode the word is first met in (its own, w[5]; outside Only i+1
@@ -1065,7 +1184,7 @@ function shownLines(id, w) {
   const all = w[9].length, n = linesShown(w);
   let m = -1;
   for (let k = 0; k < n && m < 0; k++) { const s = srcOf(id, w[9][k][1]); if (s && s[2] === w[5]) m = k; }
-  const kept = (w[6] & 8) ? Math.max(0, cardLine(w)) : -1;   // the card's line, else Surasura's pick for a word with a card
+  const kept = cardLine(w);   // the card's line (-1: none of its lines is its card's)
   const off = SET.first_meeting === false, hid = off && m >= 0 && all > 1 && m !== kept;
   const ks = [];
   for (let k = 0; k < all && ks.length < n; k++) if (!(hid && k === m)) ks.push(k);
@@ -1103,12 +1222,15 @@ function linesPart(id, w, list) {
   const { ks, meet, hid } = shownLines(id, w), left = w[9].length - ks.length - (hid ? 1 : 0);
   let h = "";
   const sel = !list ? S.line : CHOSEN.has(id) ? Math.min(CHOSEN.get(id), ks.length - 1) : -1;   // List: only a line chosen on its card
-  // a carded word none of whose shown lines is its card's (none matched, or Sentences per word stops before it): the
-  // first shown is Surasura's pick, as the lines' ? says
-  const pk = (w[6] & 8) && !ks.includes(cardLine(w)) ? ks[0] : -1;
+  // Surasura's pick, the dashed ☆ (Sonic 12-11): the card that will be made — only a word with no card (none in Anki,
+  // none asked or made here: a made one is an ask too), on the first line shown (the one ⇄ / Add now takes until you
+  // choose another)
+  const pk = !(w[6] & 8) && !(ASKS.size && [...ASKS.values()].some((x) => x.word === w[0])) ? ks[0] : -1;
   ks.forEach((k, p) => { h += lineHtml(id, w, k, p, p === sel, k === meet, k === pk); });
   const more = left > 0 ? `<div class="more">+${left} more in Settings › Sentences per word</div>` : "";
-  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}</div>`;
+  // SPOILER-SAFE (C1, PROVISIONAL words): under Settings' *Spoilers* a word with no line in what you've watched waits
+  const nos = !w[9].length && HEAD.settings && HEAD.settings.spoilers ? `<div class="nos"><b>No sentence yet</b> from what you've watched. Its card comes after you watch its episode.</div>` : "";
+  return `<div class="lines" data-r="lines"><div class="sh">Sentences · ${ks.length} <button class="q" data-help="lines" aria-label="About the sentences">?</button></div>${h}${more}${nos}</div>`;
 }
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
@@ -1209,7 +1331,7 @@ function growthHtml(i, big) {
 }
 function stoneBtn(i, ring) {
   const e = EPS[i], p = preOf(i), press = canPre(i);
-  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i));
+  const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i), newCount(i) > 0);   // PRESTUDY-NEW: the lit core
   const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`;
   return press ? `<button class="${cls}" data-pre="${i}" data-stone="${i}" aria-label="${esc(epPart(i))}: pre-studied ${p.on ? "on" : "off"}">${st}</button>` : `<span class="${cls}" data-stone="${i}">${st}</span>`;
 }
@@ -1219,6 +1341,8 @@ function stoneTip(i) {
   const lines = [`${epPart(i)} · ${what}${i === S.ep ? " · where you are" : ""}`];
   if (isReady(i)) lines.push("Ready to watch: no new words left", "• Watch it whenever you like");
   if (p.on) lines.push(`Pre-studied${p.at ? " on " + p.at : ""}${p.by === "end" ? " (when you reached its end)" : p.by === "press" ? " (by your press)" : ""}`);
+  const fresh = newCount(i);
+  if (fresh) lines.push(`● ${fresh} new word${fresh === 1 ? "" : "s"} since you pre-studied it`);   // (words PROVISIONAL: Sonic's Q8)
   if (p.wait === "queued") lines.push(waitWord());
   if (canPre(i)) lines.push(`• Click to ${p.on ? "un-mark it" : "mark it pre-studied"}${i === S.ep ? kt("pre") : ""}`);
   else if (isWatched(i)) { const g = EPS[i][12]; lines.push(`${v[0].toUpperCase() + v.slice(1)}${g && g[6] ? " on " + g[6] : ""}`); if (g && g[0] != null && g[4] != null) lines.push(`${fmtPct(g[0])} → ${fmtPct(g[4])}${g[1] != null && g[5] != null ? ` · +${g[1] - g[5]} words learned` : ""}`); }
@@ -1329,6 +1453,7 @@ function go(i, wi) {
   drawWord();
   rail.update("where");
   if (S.list) $("stage").scrollTop = 0;
+  else loadEp(i).then(() => { if (S.ep === i && !S.list) stepOn(i, curWordId()); });   // the word shown: a step onto it (List: a press on its card)
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0) loadEp(n); });
 }
@@ -1345,6 +1470,7 @@ function step(d) {
   if (wi > s.length) { const n = nextEp(S.ep, 1, false); if (n >= 0) go(n, 0); return; }
   S.wi = wi; S.pitchShown = false;
   drawWord(); rail.update("where"); saveSoon();
+  if (!S.list) stepOn(S.ep, curWordId());
 }
 function epStep(d) { const j = nextEp(S.ep, d, true); if (j >= 0) go(j, 0); }
 
@@ -1395,7 +1521,7 @@ function sheet(id, html) {
   $("layer").innerHTML = `<div class="scrim" data-close="1"><div class="sheet" id="${id}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 const HELP = {
-  lines: [["Sentences", ["On your card: the sentence your Anki card holds, when it is one of these.", "Surasura's pick: the one Surasura would put on its card, when none of these is your card's.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
+  lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
   rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
@@ -1551,7 +1677,7 @@ const page = {
   words: (i) => {                                     // this episode's words in view, or null until its chunk is in
     const s = epReady(i) ? seq(i) : null;
     if (!s) { loadEp(i).then(() => rail.update("words", i)); return null; }
-    return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])) }; });
+    return s.map((id) => { const w = wordNow(id); return { id, word: w[1] || w[0], marks: w[6], ahead: w[7], mark: MARK.get(w[0]) || "", wait: shownWait(MWAIT.get(w[0])), fresh: isNew(i, id) }; });
   },
   stone: (i, ring) => stoneBtn(i, ring), swap: swapEl,
   stoneTip, growth: (i) => growthHtml(i), kindIcon, marksHtml, pcClass, fmtPct, esc, sparkle,
@@ -1573,7 +1699,7 @@ document.addEventListener("click", (e) => {
   const c = (sel) => t.closest && t.closest(sel);
   let el;
   if ((el = c("[data-close]")) && t === el) { closeLayer(); return; }
-  if (S.list && (el = c("#stage .lc"))) listAt(Number(el.dataset.k));   // a press inside a List card is that card's (JOURNEY-FIX)
+  if (S.list && (el = c("#stage .lc"))) { listAt(Number(el.dataset.k)); stepOn(S.ep, curWordId()); }   // a press inside a List card is that card's (JOURNEY-FIX), and a step onto its word
   if ((el = c("[data-act]"))) {
     const a = el.dataset.act;
     if (a === "known" || a === "ignore") markWord(a);
@@ -1693,7 +1819,8 @@ async function pickLine(k) {                            // ⇄ for a carded word
   if (!built(route)) return;
   if (!live()) { toast("Surasura is closed: this needs Surasura open (nothing kept)."); return; }
   const src = srcOf(id, ln[1]), lid = lineId(ln, src), key = askKey(w[0], lid), had = ASKS.get(key);
-  if (had && had.state !== "made") return;              // asked already: one press, one ask (its tag says what it waits for)
+  const again = !!had && had.state === "pending" && had.retry && !had.send;   // 19c: its card waits for Connect's next start
+  if (had && had.state !== "made" && !again) return;    // asked already: one press, one ask (its tag says what it waits for)
   const mine = { state: "pending", why: ASK_SENT, word: w[0], send: true };
   putAsk(key, mine);                                     // the line shows it at once, before the door answers
   const a = await doorCall(route, { word: w[0], line_id: lid, item: lineItem(src), line: ln[0], at: Date.now() });
@@ -1702,8 +1829,11 @@ async function pickLine(k) {                            // ⇄ for a carded word
   if (ASKS.get(key) === mine) { if (a && a.ok) mine.send = false; else { if (had) ASKS.set(key, had); else ASKS.delete(key); drawPart("lines", w[0]); } }   // refused: as it was
   // already: the word's card was asked before (another line, or the review loop's flag) — that ask stands, its own line
   // keeps its mark (PROVISIONAL words)
-  if (a && a.ok && a.already) toast(`Already asked: ${w[0]}'s card is on its way from the line asked first.` + far);
-  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ Queued: ${w[0]}'s card gets this line.` : `⇄ Queued: Swap makes ${w[0]}'s new card from this line.`) : `Asked: Connect makes ${w[0]}'s card from this line, first in your order.`) + far);
+  // again: the door answered the ask still open and tried Connect's start again (F4); the mark read back says the rest
+  // (JOURNEY-ICONS, Sonic 12-10: the word first, never an English "'s" after it — it read as a stray "t"; PROVISIONAL)
+  if (a && a.ok && again) toast(`${w[0]}: asking Connect again to make its card.` + far);
+  else if (a && a.ok && a.already) toast(`${w[0]}: already asked — its card comes from the line asked first.` + far);
+  else if (a && a.ok) toast((route === "swap/queue" || a.swapped ? (a.same ? `⇄ ${w[0]}: queued, its card gets this line.` : `⇄ ${w[0]}: queued, Swap makes its new card from this line.`) : `${w[0]}: asked, Connect makes its card from this line, first in your order.`) + far);
   else if (a && a.kind === "not_yet") { D.routes = (D.routes || []).filter((r) => r !== route); drawPart("acts"); }
   else toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
   if (a && (a.ok || !a.offline && a.kind !== "not_yet") && live()) readSwaps();   // the record's answer (a lost reply too)
@@ -1725,6 +1855,8 @@ function restoreView() {
   if (i < 0) { i = startEp(); v = null; }
   S.ep = i;
   if (v) { S.wi = v.wi || 0; S.filter = v.filter || 0; S.order = v.order === "freq" ? "freq" : "meet"; S.open = v.open || {}; S.list = !!v.list; S.focus = !!v.focus; }
+  const seen = v && Array.isArray(v.seen) && v.seen[0] === String(HEAD.stamp) && Array.isArray(v.seen[1]) ? v.seen[1] : [];   // a newer render: dropped
+  for (const k of seen) if (typeof k === "string") STEPPED.add(k);
 }
 async function start() {
   applyLook();
@@ -1736,6 +1868,7 @@ async function start() {
     else if (q.route === "episode/prestudied") { const i = ID_IX.get(q.body.id); if (i != null) PRE.set(i, { on: q.body.on, by: q.body.on ? q.body.why : "off", wait: "queued" }); }
     else if (q.route === "line/flag") { if (q.body.on) FLAGGED.add(q.body.line_id); else FLAGGED.delete(q.body.line_id); FWAIT.set(q.body.line_id, "queued"); }
     else if (q.route === "settings/set") { const s = SETTINGS.find((x) => x.key === q.body.key); if (s) { SET[s.k] = q.body.value; SET_WAIT[s.k] = "queued"; } }
+    else if (q.route === "episode/seen") for (const k of q.body.keys) STEPPED.add(q.body.id + "\u0001" + pnStr(k));   // steps still waiting: no dot again
   }
   KEYS = keymap(); applyLook();
   rail.update("all");
@@ -1758,7 +1891,7 @@ function afterFirstWord() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };

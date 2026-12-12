@@ -58,7 +58,7 @@ window.JourneyRail = function (page, box) {
     return "rw" + (k === cur ? " cur" : "") + (r.mark ? " " + r.mark : "") + (r.wait === "wait" ? " sending" : r.wait === "queued" ? " waiting" : "");
   }
   function rowIn(r, k) {
-    return `<span class="n">${k + 1}</span><span class="t jp">${esc(r.word)}</span>${page.marksHtml(r.marks)}${r.marks & 8 ? '<span class="anki">★</span>' : ""}<span class="x">×${r.ahead}</span><span class="m2"></span>`;
+    return `<span class="n">${k + 1}</span>${r.fresh ? '<span class="pnd" data-tip="New since you pre-studied it"></span>' : ""}<span class="t jp">${esc(r.word)}</span>${page.marksHtml(r.marks)}${r.marks & 8 ? '<span class="anki">★</span>' : ""}<span class="x">×${r.ahead}</span><span class="m2"></span>`;
   }
   function placeholder(w, rows) {
     if (w.ep < 0) return `<div class="rs-empty">Add something in Surasura and press Generate.</div>`;

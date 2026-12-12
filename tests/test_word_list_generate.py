@@ -109,6 +109,21 @@ def test_coverage_target_reads_a_number_no_target_could_be_as_the_top_level_one(
     assert settings_manager.coverage_target({"target_coverage": 88, "target_coverage_by_language": "ja"}, "ja") == 88
 
 
+_UNSET = object()
+
+
+@pytest.mark.parametrize("hand_edited, read", [(0, 90), (101, 90), ("80", 90), (92.5, 90), (True, 90), (_UNSET, 90),
+                                                (85, 85)])
+def test_the_top_level_coverage_target_is_held_to_a_whole_number_1_to_100_else_90(hand_edited, read):
+    # Why (Sonic, 2026-12-06): the top-level number had no check, so a hand-edited 0, 101 or "80" reached the readout
+    # (and 92.5 the run's int option). It gets the per-language number's check; anything else is 90, the default.
+    settings = {} if hand_edited is _UNSET else {"target_coverage": hand_edited}
+    for language in ("ja", "zh"):
+        assert settings_manager.coverage_target(settings, language) == read
+        assert settings_manager.coverage_target(dict(settings, target_coverage_by_language={language: "x"}),
+                                                language) == read      # a language's own unusable: the same
+
+
 def test_the_default_settings_have_no_coverage_target_of_a_languages_own():
     # Why: an older build reads only `target_coverage`; the per-language map starts empty.
     assert settings_manager.DEFAULT_SETTINGS["target_coverage"] == 90
@@ -119,21 +134,27 @@ def test_the_default_settings_have_no_coverage_target_of_a_languages_own():
 
 def test_run_args_pass_each_languages_own_coverage_target():
     # Why: Japanese at 95 % and Chinese at the top-level 85 % are two runs with their own targets (and signatures).
-    settings = {"strategy": "coverage", "target_coverage": 85, "target_coverage_by_language": {"ja": 95}}
+    # COVERAGE-SENT (3.0.27): the target counts sentences (`sentence_target*`), the study order beside it.
+    settings = {"strategy": "coverage", "sentence_target": 85, "sentence_target_by_language": {"ja": 95}}
     assert "--target-coverage=95" in run_args.analyzer_args(settings, "ja")
     zh = run_args.analyzer_args(settings, "zh")
-    assert "--target-coverage=85" in zh and "--target-coverage=95" not in zh
-    level = {"strategy": "freq", "target_coverage_by_language": {"ja": 95}}
-    assert not any(a.startswith("--target-coverage") for a in run_args.analyzer_args(level, "ja")),         "a language's own number does nothing while its choice is the level"
-    assert run_args.analyzer_args({"strategy": "coverage", "target_coverage": 85}, "ja") ==         run_args.analyzer_args({"strategy": "coverage", "target_coverage": 85, "target_coverage_by_language": {}}, "ja"),         "no number of its own: the argv (and signature) as before"
+    assert "--target-coverage=85" in zh and "--target-coverage=95" not in zh and "--coverage-order=content" in zh
+    level = {"strategy": "freq", "sentence_target_by_language": {"ja": 95}}
+    assert not any(a.startswith(("--target-coverage", "--coverage-order")) for a in run_args.analyzer_args(level, "ja")), \
+        "a language's own number does nothing while its choice is the level"
+    assert run_args.analyzer_args({"strategy": "coverage", "sentence_target": 85}, "ja") == \
+        run_args.analyzer_args({"strategy": "coverage", "sentence_target": 85, "sentence_target_by_language": {}}, "ja"), \
+        "no number of its own: the argv (and signature) as before"
+    old = {"strategy": "coverage", "target_coverage": 85, "target_coverage_by_language": {"ja": 95}}
+    assert "--target-coverage=80" in run_args.analyzer_args(old, "ja"), "the retired word target: the default 80"
 
 
 def test_run_args_passes_word_list_for_the_language_that_chose_it():
     # Why (row 1): the flag alone, the file found by the analyzer; no coverage target beside it.
     _list_file("ja", ["地獄"])
-    settings = {"strategy": "coverage", "target_coverage": 85, "strategy_by_language": {"ja": "list"}}
+    settings = {"strategy": "coverage", "sentence_target": 85, "strategy_by_language": {"ja": "list"}}
     ja = run_args.analyzer_args(settings, "ja")
-    assert "--word-list" in ja and not any(a.startswith("--target-coverage") for a in ja)
+    assert "--word-list" in ja and not any(a.startswith(("--target-coverage", "--coverage-order")) for a in ja)
     zh = run_args.analyzer_args(settings, "zh")
     assert "--word-list" not in zh and "--target-coverage=85" in zh, "Chinese keeps the top-level choice"
 

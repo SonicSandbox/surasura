@@ -59,12 +59,14 @@ TOP_UPS = (TOP_UP, TOP_UP_PRESS)
 KEPT = (NEW_FILES, BEST) + TOP_UPS
 
 
-def check(store, language, listed, signature, file_words, ledger=None):
+def check(store, language, listed, signature, file_words, ledger=None, waiting=None):
     """One look at the list -> {"queued": [item ids], "new": n newly listed, "first": bool, "waiting": bool}.
 
     `listed`: the list's keys `{(word, reading), …}` (None: no list of this language in `results/`); `signature`: the
     run that wrote it (`read_run_stamp`); `file_words`: `{file name: [lemma, …]}` (the last Generate's
-    `file_words.json`). Queued: the mined episodes' new words, soonest first (the module's docstring)."""
+    `file_words.json`). Queued: the mined episodes' new words, soonest first (the module's docstring). `waiting`
+    (PRESTUDY-NEW): the words waiting for a look while *Mine only episodes I've pre-studied* is on — named in no job
+    (a step on one tops it up: `top_up_seen`)."""
     out = {"queued": [], "new": 0, "first": False, "waiting": False}
     if listed is None or not signature:
         return out
@@ -88,13 +90,48 @@ def check(store, language, listed, signature, file_words, ledger=None):
             out["new"] = len(new)
             marked = ledger.take_new_files(language)    # taken whatever the raise: a mark is one look's
             if new:                              # TOP-UP: each mined episode ahead of you, its new words (the cap's)
-                out["queued"] = _queue(store, language, ledger, new, file_words or {}, marked)
+                out["queued"] = _queue(store, language, ledger, new - set(waiting or ()), file_words or {}, marked)
             ledger.record_list(language, signature, now)
             ledger.owe_resort(language)
         return out
     finally:
         if own:
             ledger.close()
+
+
+def unwait(store, language, ledger, listed, let_in):
+    """SPOILER-SAFE (D1, Q2's C1): the words that waited for a sentence from what you've watched (`ledger.waiting_of`:
+    as the newest pick of the episode that names each says) are made once their episode's lines are let in — `let_in`,
+    the item ids *Spoilers* lets a line come from now (`sentences.spoiler_items`; None: Allowed, every one) — from that
+    episode's own line: one `level` job on it naming them (`BEST`: kept on a watched episode, never held for
+    pre-study, placed by its own words), only the ones still on the list (`listed`: you may have learned or ignored
+    one since), never an episode with an open job (its job picks again) nor one taken out of the learning order (D14)
+    or gone -> [item ids queued]. A watched mark moves no list, so every look calls it (one read of the jobs; a store
+    read per waiting item let in). Sonic (12-09): a waiting word off the list (learned, ignored, its watched episode
+    no longer counting while *Keep studying watched episodes* is off) never gets a card here, so it stops waiting
+    (`Ledger.unwait_gone`), let in or not: no episode says *1 word waits* for a word that will never come.
+    CONNECT-SWEEP 2: `listed` is the last Generate's list, so while the order moved since it (`journey_pending`: the
+    watched mark that let an episode in may also have taken its words off the list, keep off) the list is older than
+    what lets in — this look neither makes nor clears a word; the first look after the Generate decides."""
+    queued = []
+    with ledger.transaction():
+        waiting = ledger.waiting_words(language)
+        if not waiting or store.journey_pending():
+            return queued
+        store_id = library.store_id(store)
+        for item_id, keys in waiting.items():
+            gone = [k for k in keys if k not in listed]
+            if gone:
+                ledger.unwait_gone(language, item_id, gone)
+            if let_in is not None and item_id not in let_in:
+                continue
+            keys = [k for k in keys if k in listed]
+            item = store.item(item_id) if keys else None
+            if item is None or item.get("in_learning_order") == 0:
+                continue
+            if ledger.queue_level(language, item_id, keys, source=BEST, store_id=store_id) is not None:
+                queued.append(item_id)
+    return queued
 
 
 def _by_lemma(keys):
@@ -148,6 +185,44 @@ def _queue(store, language, ledger, new, file_words, marked):
         if words and ledger.queue_level(language, item_id, words, source=source, store_id=store_id) is not None:
             queued.append(item_id)
     return queued
+
+
+def top_up_seen(store, ledger, language, ids=None):
+    """PRESTUDY-NEW (3.0.27): the words of pre-studied episodes that waited for a look and that he has since stepped
+    onto (the store's owed rows, `Store.add_seen`: the journey's `episode/seen`) — a top-up of them, as a raise's
+    (`TOP_UP`, the cap's), one job an episode, when it is mined and `wants` it; none Connect ever made nor Anki Miner
+    turned down for it (`new_words`' rule). An episode not mined yet needs none: its first mining reads the waiting set
+    as it is then, and an owed word isn't in it. Each episode's owed words are settled (`Store.settle_owed`) once its
+    job is queued or it needs none; another open job of the episode (`Ledger.queue_level` -> None) leaves them owed, and
+    so does a failure (a busy ledger) — the next try takes them: Connect's look (`connect_verbs._level`), a held job's
+    end (`runner._held_seen`), his next step. A step's card is never lost. `ids`: those episodes only (None: every
+    marked one); `ledger` None: one of its own. One indexed read when nothing is owed. -> [job ids queued]."""
+    owed = store.prestudy_owed(ids)
+    if not owed:
+        return []
+    own = ledger is None
+    ledger = ledger or Ledger()
+    try:
+        mined = mined_items(store, language, ledger)
+        made = library.made_words_all(store)        # vet: ok — once a call (a step batch, a look), never a word
+        declined = ledger.declined_all(language)
+        store_id = library.store_id(store)
+        queued = []
+        for item_id, keys in owed.items():
+            words = set()
+            if item_id in mined and wants(store.item(item_id)):
+                words = {k for k in keys if k[0] not in made and k not in declined.get(item_id, ())}
+            if words:
+                with ledger.transaction():
+                    job = ledger.queue_level(language, item_id, words, source=TOP_UP, store_id=store_id)
+                if job is None:
+                    continue                        # another open job holds the episode: owed, for the next try
+                queued.append(job)
+            store.settle_owed(item_id, keys)
+        return queued
+    finally:
+        if own:
+            ledger.close()
 
 
 def forget(language, ledger=None):

@@ -16,10 +16,11 @@ The rule, in order (each step's count and examples go to debug/phrase_data.md, f
   R2 read alone each spelling read by the app's own tokenizer, the way shared data is read (join_affixes(...,
                 library=False)). One word -> never a phrase: UniDic keeps it whole, or an affix, a compound, a name or a
                 sound word + と made it one word, and the list counts it as that word already.
-  R3 shaped     2-5 words; no number or symbol inside; no proper noun; not starting with grammar (a particle, an
-                ending, a suffix, a grammar stem), a conjunction or a filler as read alone; not a shape the compound
-                table owns (nouns, な-words and affixes only; a verb stem + a verb); no spelling the compound table
-                holds (予想通り and こと自体 are compounds, with or without "Phrases and titles as one word").
+  R3 shaped     2-12 words (MAX_WORDS: a proverb is long, 鴨が葱を背負って来る is 7); no number or symbol inside; no
+                proper noun; not starting with grammar (a particle, an ending, a suffix, a grammar stem), a
+                conjunction or a filler as read alone; not a shape the compound table owns (nouns, な-words and
+                affixes only; a verb stem + a verb); no spelling the compound table holds (予想通り and こと自体 are
+                compounds, with or without "Phrases and titles as one word").
   R4 roles      each word grammar (a particle, an ending, a prefix or suffix, a grammar stem, an auxiliary verb right
                 after the て / で that makes it one), a light verb or adjective (する, なる, ある, いる, できる, ない,
                 いい and their polite forms) or a real word.
@@ -107,6 +108,9 @@ LIGHT = frozenset(("為る", "成る", "有る", "居る", "出来る", "為さ�
 # R7: how much rarer than its count in general text the lists may rank a phrase and it is still a unit. Read off the
 # measurement (the real phrases' ratios sit far below it: 気がする 1.2, 首を傾げる 2.4); moved only with the user.
 UNIT_RATIO = 8
+# R3: the most words a phrase may hold (R1's 16 characters hold no more). Five until 2026-12-09: the proverbs and long
+# set phrases JMdict lists and the lists rank (鴨が葱を背負って来る, 郷に入れば郷に従え) were left out for their length alone.
+MAX_WORDS = 12
 WORKERS = min(12, os.cpu_count() or 1)
 
 
@@ -216,8 +220,8 @@ def shape(tokens, spelling, compounds):
     """Why a spelling read as several words is no phrase (R3), or "" for one that may be."""
     if any(t[0] is None for t in tokens):
         return "a number or a symbol inside"
-    if not 2 <= len(tokens) <= 5:
-        return "more than 5 words"
+    if not 2 <= len(tokens) <= MAX_WORDS:
+        return f"more than {MAX_WORDS} words"
     if any(t[5] == "固有名詞" for t in tokens):
         return "a proper noun inside"
     if any("|" in t[0] or not t[0].strip() or t[0] != t[0].strip() or " " in t[0] for t in tokens):
@@ -601,7 +605,7 @@ def blob(obj):
 def write_module(rows, created, path=OUTPUT):
     for key, readings, role, shown, reading, prenoun, grammar in rows:
         lemmas = key.split("|")
-        assert 2 <= len(lemmas) <= 5 and all(lemmas) and " " not in key, key
+        assert 2 <= len(lemmas) <= MAX_WORDS and all(lemmas) and " " not in key, key
         assert len(readings.split("|")) == len(lemmas) == len(role) and shown and reading and prenoun in (0, 1, 2), key
         assert grammar in (0, 1, 2) and (not grammar or (role[0] == "g" and set(role) <= {"g", "b"})), key
     body = blob(rows)

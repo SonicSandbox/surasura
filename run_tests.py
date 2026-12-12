@@ -1039,6 +1039,9 @@ def _timing_tests(project_root, ids):
 # are no guards), and the folders whose change makes it the area's guard for --touched-callers.
 # A new guard (a test that scans the app's source) is added here in the same pull request.
 
+# What a Generate's recorded outputs read (the plan-file hash guards below).
+PLAN_HASH_FOLDERS = ("app/", "modules/", "templates/", "tests/plan_file_cases.py", "tests/Test Resources/")
+
 GUARDS = {
     ("modules/junban/tests/test_module_contract.py::"
      "test_every_setting_is_either_honoured_or_declared_inert"): ("app/", "modules/"),
@@ -1100,10 +1103,31 @@ GUARDS = {
     ("tests/test_settings_catalog.py::"
      "test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown"): ("app/", "modules/"),
     "tests/test_tsubasa_bundle.py::test_nothing_of_surasuras_imports_tsubasa": ("app/", "modules/"),
+    ("tests/test_real_profile_refusal.py::"
+     "test_every_live_drill_stops_on_the_real_profile_before_anything_else"): ("tests/connect/",),
     "tests/test_w41_place_names.py": ("app/qt/",),
+    # (TOOLS-QUEUE, 2026-12-11: GitHub caught these after train 131 — five lanes' plan-file hashes, a tooltip's brackets.
+    # The two hash tests run Generates of the recorded libraries, so they move with any output, not one area's code.)
+    "tests/test_plan_file.py::test_every_output_a_generate_wrote_before_is_byte_identical": PLAN_HASH_FOLDERS,
+    ("tests/test_replan_off.py::"
+     "test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"): PLAN_HASH_FOLDERS,
+    "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets": ("app/services/", "app/qt/"),
 }
 
 GUARDS_BUDGET_S = 120
+
+# The core suite's guards in two processes side by side (TOOLS-1205, 2026-12-05: 73.0 s in one, 46.4 s in two): the
+# window guards share one read and parse of app/qt (tests/flake_lints' `_text` / `_parse` cache) and stay together;
+# these files read none of it and run in the second. A new guard joins the first unless it is listed here.
+GUARDS_APART = ("tests/test_packaging_config.py", "tests/test_run_tests_runner.py", "tests/connect/test_no_auto_pins.py",
+                "tests/test_anki_deck_options.py", "tests/test_profile_parts.py", "tests/test_list_reader.py",
+                "tests/test_anki_address.py", "tests/test_scrub.py", "tests/test_cli_imports.py",
+                "tests/test_real_profile_refusal.py")
+GUARDS_APART_LABEL = "tests (apart)"
+# The plan-file hash guards run Generates (44 s + 12 s alone, TOOLS-QUEUE 2026-12-11): a third process beside the two, so
+# the set's wall stays its slowest process (92.3 s before them), not the sum.
+GUARDS_GENERATES = ("tests/test_plan_file.py", "tests/test_replan_off.py")
+GUARDS_GENERATES_LABEL = "tests (generates)"
 
 
 def _public_files(project_root):
@@ -1152,6 +1176,18 @@ def _run_groups(project_root, groups, env, label):
     return failed, outputs
 
 
+def _guard_groups(nodes):
+    """The guard nodes by process, in order: the core suite's (GUARDS_APART's files and GUARDS_GENERATES' each in a
+    process of their own beside it), then each module suite's."""
+    groups = _by_suite(nodes)
+    core = groups.pop("tests", [])
+    apart, generates = set(GUARDS_APART), set(GUARDS_GENERATES)
+    split = {"tests": [n for n in core if n.split("::", 1)[0] not in apart | generates],
+             GUARDS_APART_LABEL: [n for n in core if n.split("::", 1)[0] in apart],
+             GUARDS_GENERATES_LABEL: [n for n in core if n.split("::", 1)[0] in generates]}
+    return {**{suite: part for suite, part in split.items() if part}, **groups}
+
+
 def run_guards(project_root, listing=False):
     """`--guards`: every whole-repo guard test (GUARDS), under the read audit. 0 when all passed."""
     nodes = [n for n in GUARDS if os.path.isfile(os.path.join(project_root, n.split("::", 1)[0]))]
@@ -1163,7 +1199,7 @@ def run_guards(project_root, listing=False):
             print(f"  {n}")
         return 0
     started = time.perf_counter()
-    failed, outputs = _run_groups(project_root, _by_suite(nodes), _audit_env(), "guards")
+    failed, outputs = _run_groups(project_root, _guard_groups(nodes), _audit_env(), "guards")
     wall = time.perf_counter() - started
     for suite in failed:
         print("\n" + "=" * 60 + f"\n   FAILED: guards in {suite}\n" + "=" * 60 + "\n" + outputs[suite])
@@ -1540,9 +1576,13 @@ def main():
     project_root = os.path.dirname(os.path.abspath(__file__))
     # this user's own packages stay importable for every child run when the lane's APPDATA names its throwaway
     # folder (with-lock.sh's rule): PYTHONUSERBASE set to the real profile's, unless set already (TOOLS-TIDY)
-    from tests.user_bases import keep_user_site
+    from tests.user_bases import keep_user_site, lane_copy_refusal
     keep_user_site(os.environ)
     listing = "--list" in args
+    refusal = None if listing or "--save-times" in args else lane_copy_refusal(project_root)
+    if refusal:                        # every child pytest would say it: said once, nothing started (TOOLS-1205)
+        print(refusal)
+        sys.exit(4)
     if listing and not any(a.split("=", 1)[0] in ("--stress-changed", "--touched-callers", "--guards", "--local-only")
                            for a in args):
         print("run_tests.py: --list goes with --touched-callers, --stress-changed, --guards or --local-only: nothing was "

@@ -128,6 +128,14 @@ def test_leave_them_answers_every_line(world, page):  # noqa: F811
     assert wait_until(lambda: not any(e.kind == service.DELETED for e in ny.entries), 5)
 
 
+def test_leave_them_says_nothing_changes(world, page):  # noqa: F811
+    # why (RR-3AA6D0, Sonic's words): *Leave them* read as final; it is the "nothing changes" answer, and says so
+    _seed, _win, _writer, ny = world(connect=_connect())
+    entry = next(e for e in ny.entries if e.kind == service.DELETED)
+    assert button(ny, entry.key, "dw_leave").toolTip() == (
+        "Nothing changes: your words stay as they are, and these cards aren't made again")
+
+
 def test_one_card_has_no_same_for_all(world, page):  # noqa: F811
     _seed, _win, _writer, ny = world(connect=_connect(asked=ASKED[:1]))
     entry = next(e for e in ny.entries if e.kind == service.DELETED)

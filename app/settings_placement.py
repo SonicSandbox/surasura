@@ -19,8 +19,12 @@ import importlib.util
 PLACED = {
     "exclude_single": "analysis:ja", "open_app_mode": "neither", "theme": "neither", "strategy": "analysis",
     "strategy_by_language": "analysis",      # *Choose words by*, a language's own (WHITELIST Q7): the args carry it
-    "target_coverage_by_language": "analysis",      # Coverage %'s target, a language's own (Q7): the args carry it
-    "target_coverage": "analysis", "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
+    # Coverage %'s target, by sentences (COVERAGE-SENT): the args carry it, the language's own and every language's
+    "sentence_target_by_language": "analysis", "sentence_target": "analysis",
+    # retired (COVERAGE-SENT): the old word target and the move's record — read only by the move, which its own args
+    # sign (`coverage_move`), so no signature reads them
+    "target_coverage": "neither", "target_coverage_by_language": "neither", "coverage_moved": "neither",
+    "split_length": "neither", "split_books_by": "neither", "known_score": "neither",
     "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
@@ -41,7 +45,8 @@ PLACED = {
     "connect_enabled": "neither", "placing_rules": "neither", "connect_mine_words": "neither",
     "connect_every_word": "neither",         # Cards for every new word (Kantan-MO): what Connect mines, never a run
     "connect_sentence_dial": "neither",      # the sentence dial (Kantan-SD): which line a card is cut from
-    "study_order": "neither",                # the study order (Kantan-MO): which list the old journey opened on
+    "study_order": "analysis",               # the study order (Kantan-MO); under Coverage % it picks the words (the
+                                             # args' --coverage-order, COVERAGE-SENT): no run signs it otherwise
     "connect_send_grammar": "neither", "connect_anki_miner_path": "neither", "connect_anki_miner_profile": "neither",
     "connect_trust_timing": "neither",       # Trust my subtitles' timing (P-LF-9): what Connect mines, never a run
     "connect_spot_every_episode": "neither",     # Michi-T1: when Connect hears a video's audio, never a run
@@ -54,6 +59,7 @@ PLACED = {
     "subs_with_hato": "neither",             # Michi-NS: hato finds the waiting videos' subtitles, never a run
     "subs_with_hato_zh": "neither",          # Zh-H: the same for the Chinese library's videos, never a run
     "paused": "neither",                     # Mado-PZ: the circles paused at the bar, never a run
+    "best_next_view": "neither",             # WL-5: *Best to mine next*'s switch, the window's look, never a run
     "open_video": "neither", "open_video_program": "neither",   # what ▶ opens a video with (Content): never a run
     "open_book": "neither", "open_book_program": "neither",     # what ▶ opens an EPUB with (Content): never a run
     "finish_cards": "neither",               # When you finish something (Content): its cards' choice, never a run
@@ -71,6 +77,7 @@ PLACED = {
     "loop_swap_flag": "neither",             # Mado-LT: the loop's Swap move; what it queues is Connect's
     "swap_in_place_chosen": "neither",       # FS-2: whether *Swap gives* is the learner's pick, never a run
     "swap_in_place": "neither",              # FS-1: how Swap writes a card (in place or a new one), never what runs count
+    "swap_not_ours": "neither",              # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
     "connect_video_folders": "neither",      # P2.5: where Connect looks for a moved video, never a run
     "anki_sync_delay_min": "neither",       # the sync rule's minute (E1.1 04 §3): when Anki syncs, never a run
     "anki_sync_auto": "neither", "anki_sync_decks": "neither", "anki_sync_fields": "neither",
@@ -82,6 +89,9 @@ PLACED = {
     "logic.phrases_and_titles": "analysis:ja", "logic.pronoun_bases": "analysis:ja", "logic.phrase_rows": "analysis:ja",
     "logic.ignore_names": "analysis", "logic.names_zh_terms": "analysis:zh",     # NAMES-ZH-1
     "logic.count_song_lyrics": "analysis",      # Kotoba-OP: a show's opening and ending songs in the counts, or out
+    # SOURCE-PREF: *Sentences from* and *Spoken words count double* — which lines a level-2 Generate's journey shows
+    "logic.sentence_sources": "analysis", "logic.sentence_sources_spoken": "analysis:ja",
+    "logic.spoilers": "analysis",               # SPOILER-SAFE: which files a level-2 Generate's journey lines come from
     "logic.weights.high": "analysis", "logic.weights.low": "analysis", "logic.weights.goal": "analysis",
     "logic.tiers.thresholds": "analysis",
     "logic.context.search_range": "neither", "logic.context.min_chars": "analysis", "logic.context.max_extra": "neither",
@@ -100,6 +110,7 @@ PLACED = {
     "logic.importer.split_overflow": "neither",
     # The optional modules' switches and their own tunables (each module's SETTINGS_DEFAULTS).
     "enable_youtube_transcripts": "neither", "enable_youtube_preview": "neither", "youtube_risk_acknowledged": "neither",
+    "bilibili_cookies": "neither", "bilibili_risk_acknowledged": "neither",
     "enable_koe": "neither", "koe_port": "neither", "koe_voice": "neither", "koe_model": "neither", "koe_style": "neither",
     "koe_temperature": "neither", "koe_daily_cap": "neither",
     "enable_reels": "neither", "reels_context_cues": "neither", "reels_exclude_numerals": "neither",

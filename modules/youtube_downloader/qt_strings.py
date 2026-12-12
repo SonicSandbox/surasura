@@ -7,22 +7,25 @@ Section names are the user's (Current · Soon · Goal), never the folders'."""
 DOWNLOADER_TITLE = "Video Transcripts"
 DOWNLOADER_HEADING = "Video Transcripts"
 LINKS_NAME = "Links, one per line"
-LINKS_HINT = "One link per line — YouTube videos, lists and playlists, or bilibili.tv episodes and seasons"
-LINKS_TIP = "Paste one link per line. bilibili.com links are refused: open the show on bilibili.tv instead."
+# BILIBILI (3.0.27, PROVISIONAL words): bilibili.com read signed in, behind ⋯ › bilibili.com sign-in and its own tick
+LINKS_HINT = "One link per line — YouTube videos, lists and playlists, bilibili.tv episodes, or bilibili.com videos"
+LINKS_TIP = ("Paste one link per line (bilibili's Share text works too).\n• bilibili.com: choose your sign-in and tick its "
+             "box in ⋯ first")
 # try a9.1 (Sonic: "as few buttons / most visual and condensed yet balanced as possible"): what the window does, behind
 # its ?; the rest of its actions in ⋯; a run shown as a bar
 HELP = "?"
 HELP_NAME = "About Video Transcripts"
-HELP_TIP = ("<b>Bring in videos to learn from.</b> Paste YouTube or bilibili.tv links — videos, lists, playlists, "
+HELP_TIP = ("<b>Bring in videos to learn from.</b> Paste YouTube or bilibili links — videos, lists, playlists, "
             "episodes or seasons — and press Download: each video's captions come into your library as a transcript, "
             "its channel first in its name, every line's time kept so a sentence can open its moment in the video."
             "<br>• Captions: which to pull (manual → auto → auto-translated)"
-            "<br>• ⋯: fill missing timestamps, update yt-dlp, the library folder, the log, the risks"
+            "<br>• ⋯: fill missing timestamps, update yt-dlp, the library folder, the log, the risks, your "
+            "bilibili.com sign-in"
             "<br>• Close it while it downloads: it goes on in its icon at the bottom right")
 MORE = "⋯"
 MORE_NAME = "More"
 MORE_TIP = ("More: fill missing timestamps · update yt-dlp · open the library folder · open the log · "
-            "I understand the risks")
+            "I understand the risks · bilibili.com sign-in")
 PROGRESS_NAME = "How far the run is"
 PICTURE_NAME = "The video being downloaded"
 COUNTED = "{done} of {total} videos"                                 # beside the bar: how far through the list
@@ -35,9 +38,11 @@ LANGUAGE_TIP = "Which captions to pull (manual → auto → auto-translated)."
 RISK = "I understand the risks"
 RISK_TIP = ("Acknowledge before use. Downloading from YouTube or bilibili.tv can hit temporary rate-limits (HTTP 429) "
             "and is a gray area under their Terms of Service. Use only for your own personal, offline study — it's your "
-            "responsibility.\n• Download stays off until this is ticked"
+            "responsibility.\n• YouTube and bilibili.tv links wait until this is ticked (bilibili.com asks its own tick)"
             "\n• It also lets Connect download a video for a few minutes to make its cards: the video is deleted as "
             "soon as its cards are made")
+# (BILIBILI s3; the lead's ruling, PROVISIONAL) Download asks each link only its own site's tick
+YOUTUBE_NOT_TICKED = "YouTube and bilibili.tv links wait until you tick “{risk}”: they were left out."
 DOWNLOAD = "Download"
 DOWNLOAD_TIP = "Download the transcripts into your library folder: a folder for each YouTube channel"
 BACKFILL = "Fill missing timestamps"
@@ -49,11 +54,29 @@ UPDATE_TIP = "Update the downloader engine (yt-dlp). Use this if downloading sto
 # Kura-PR2 (3.0.12, PROVISIONAL words): YouTube's videos go into `YouTube/<channel>/` (bilibili.tv's stay in Processed)
 OPEN_FOLDER = "Open the library folder"
 OPEN_FOLDER_TIP = ("Open your library folder: YouTube's transcripts are in YouTube, a folder for each channel; "
-                   "bilibili.tv's in Processed")
+                   "bilibili.com's in Bilibili, a folder for each uploader; bilibili.tv's in Processed")
 OPEN_LOG = "Open the log"
 OPEN_LOG_TIP = "Open the full log of the last download, timestamp fill or update"
 
-NO_LINKS = "Paste at least one YouTube or bilibili.tv link first."
+NO_LINKS = "Paste at least one YouTube or bilibili link first."
+# ⋯ › bilibili.com sign-in (BILIBILI, 3.0.27; Sonic's B2, B3; PROVISIONAL words)
+BILIBILI_MENU = "bilibili.com sign-in"
+BILIBILI_MENU_TIP = ("bilibili.com gives subtitles only to signed-in users. yt-dlp reads your sign-in at each download; "
+                     "Surasura keeps only the browser's name or the file's place — never a password or a cookie.")
+BILIBILI_NONE = "Not signed in"
+BILIBILI_NONE_TIP = "Don't sign in to bilibili.com: its links are turned away"
+BILIBILI_FIREFOX = "From Firefox"
+BILIBILI_FIREFOX_TIP = ("Use the bilibili.com sign-in of Firefox on this computer, read at each download.\n• Chrome and "
+                        "Edge can't be read on Windows: use a cookies.txt file for them")
+BILIBILI_FILE = "From a cookies.txt file…"
+BILIBILI_FILE_TIP = ("Choose a cookies.txt file you exported from your browser while signed in to bilibili.com. It is "
+                     "read at each download, never copied.\n• When bilibili.com signs you out, export it again")
+BILIBILI_FILE_TITLE = "Choose your bilibili.com cookies.txt file"
+BILIBILI_FILE_FILTER = "Cookies file (*.txt);;All files (*)"
+BILIBILI_RISK = "I understand the risks to my bilibili account"
+BILIBILI_RISK_TIP = ("Downloads from bilibili.com are made as you, signed in: too many can get your account limited, "
+                     "and downloading is a gray area under bilibili's terms. Use only for your own personal, offline "
+                     "study.\n• bilibili.com links stay off until this is ticked")
 DOWNLOADING = "Downloading…"
 SCANNING = "Looking for transcripts without cue times…"
 NOTHING_TO_FILL = "Every transcript already has its cue times — nothing to fill."
@@ -105,7 +128,7 @@ BACKFILL_NO_TIP = "Don't fetch anything now (Esc does the same)"
 PREVIEW_TITLE = "Preview Against Library"
 PREVIEW_HEADING = "Preview against your library"
 PREVIEW_LINK_NAME = "Video link"
-PREVIEW_LINK_HINT = "A YouTube or bilibili.tv link (video, playlist or season)"
+PREVIEW_LINK_HINT = "A YouTube or bilibili link (video, playlist or season)"
 PREVIEW_LINK_TIP = ("See a video's vocab journey scored against your existing library — without a full re-run.\n"
                     "• Enter starts the preview")
 ADD_FRONT = "Add to the front of Current"
@@ -131,8 +154,11 @@ GENERATE_FAILED = "Generate didn't finish, so there is nothing to preview agains
 
 
 # --- the preview's pipeline (`preview.run_preview`, `preview.Runs`; moved from preview.py: one table, AD4-13) ---
-BILIBILI_COM_REFUSED = ("bilibili.com only gives subtitles to signed-in users. Open the same show on bilibili.tv and "
-                        "paste that link instead.")
+# (BILIBILI s3, PROVISIONAL) a bilibili.com link is previewed signed in, as Download reads it — set in the downloader
+PREVIEW_BILIBILI_NO_TICK = ("bilibili.com is read signed in as you: tick “I understand the risks to my bilibili account” "
+                            "in Video Transcripts › ⋯ › bilibili.com sign-in first.")
+PREVIEW_BILIBILI_NO_LOGIN = ("bilibili.com gives subtitles only to signed-in users: choose how Surasura signs in "
+                             "(Firefox, or a cookies.txt file) in Video Transcripts › ⋯ › bilibili.com sign-in.")
 NO_CACHE = "There is no list to compare with yet: Generate your list first, then preview."
 OTHER_LANGUAGE = ("Your last list was made for another language: Generate this language's list first, then "
                   "preview.")

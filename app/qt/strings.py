@@ -127,6 +127,10 @@ ITEM_MENU = {
     # Kura-HJ (Sonic 2026-11-19): a row that looks like a show already there ({title}: that show) — one press, Undo
     "join-show": ("Join {title}", "Make this part of {title}: it and its new episodes go into that show\n"
                                   "• Undo takes it back"),
+    # SPOILER-SAFE (Q4; PROVISIONAL words): a title you saw elsewhere — its sentences count as watched under *Spoilers*
+    # (only while it filters); nothing else changes
+    "seen": ("Seen it before", "You've seen it before: its sentences count as watched\n"
+                               "• Still mined; its marks stay as they are"),
 }
 # a submenu longer than a page (`item_menu.MENU_PAGE`) goes on in a submenu of its own, page by page
 MENU_MORE = ("More…", "The rest of this list")
@@ -178,6 +182,8 @@ ITEM_RANGE_ONE = "Ep {a}"
 ITEM_RANGE_FILES = "{n} files"
 ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
+ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
+ITEM_SEEN_OFF = "{title}: not seen before"
 ITEM_REMOVE_ASK = "Remove {title}?"
 ITEM_REMOVE_BODY = "Its {n} files go to the trash for 30 days. Undo puts them back where they were."
 ITEM_REMOVE_BODY_ONE = "Its file goes to the trash for 30 days. Undo puts it back where it was."
@@ -454,8 +460,8 @@ LEVEL_POP_READ_HOURS = "≈{words} words · {coverage}% · every {hours} h"
 LEVEL_POP_READ_MINUTES = "≈{words} words · {coverage}% · every {minutes} min"
 LEVEL_POP_READ_NO_TIME = "≈{words} words · {coverage}%"
 LEVEL_POP_AUTO_WAITING = "Automatic picks your level after your first Generate"
-LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}%"
-LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• Settings › Level."
+LEVEL_POP_COVERAGE = "Your list follows its coverage target: {n}% of sentences"    # COVERAGE-SENT
+LEVEL_POP_COVERAGE_TIP = "Level is off while coverage sets your list.\n• 💬 Sentences with no new word.\n• Settings › Level."
 # WL-4 (WHITELIST § 3.2, his 8; PROVISIONAL): the menu and the chip while your word list picks the words
 LEVEL_POP_LIST = "Your word list picks your words: {n:,} to learn"
 LEVEL_POP_LIST_NONE = "Your word list picks your words"
@@ -1638,11 +1644,15 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "leave_them": ("Leave them", "Make no cards for them: they stop asking"),
     "make_cards": ("Make their cards", "Make the cards Surasura missed"),
     # Mattias's field report (3.0.0, #5; PROVISIONAL words)
-    "try_again": ("Try again", "Make the cards Anki Miner didn't: the ones it made are kept"),
+    "try_again": ("Try again", "Make the cards this part didn't get: the ones it made are kept"),     # CRASH-COUNT:
+    #                                                                       both ends (Anki Miner's, Surasura's error)
     # Kantan-B2 (AUDIT B4, Sonic's yes; PROVISIONAL words): *Not timed*'s *Check again*, the row's own
     "check_again": ("Check again", "Check its timing again: a subtitle you re-timed beside its video is read first"),
     # Kantan-B5 (Mattias's PR 421, PROVISIONAL words): the episode's own ⋯ entry, the same press
     "change_video": (ROWS_CHANGE_VIDEO, ROWS_CHANGE_VIDEO_TIP),
+    # NEEDS-PLAY (PROVISIONAL words): ▶'s press, at the stretch tsubasa flagged, with the subtitle it checked
+    "play_timing": ("Play", "Watch it in your player with this subtitle, where its timing looks off: do the lines "
+                            "match what's said?"),
     # Michi-RM3 (PROVISIONAL words)
     "skip_words": ("Skip this word", "Leave it out: the rest of the part is done, and it's never asked again"),
     "first_cards": ("Make cards",
@@ -1671,6 +1681,10 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # SWAP-GREEN b (PROVISIONAL): the cards already green when a flag alone came to mean Swap
     "swap_green": ("Swap them", "Each gets a better sentence, as a flag does now: Surasura reads them at once"),
     "leave_green": ("Leave them", "They keep their flag and stop asking. Flags you put on from now on still swap"),
+    # SPOILER-SAFE D2 (PROVISIONAL): *Spoilers* switched on — the cards made before it, asked once
+    "swap_spoilers": ("Swap them", "Each gets a sentence from what you've watched: the same card, its sentence side "
+                                   "changes (Undo on each)"),
+    "leave_spoilers": ("Leave them", "They keep their sentences and stop asking. New cards already follow Spoilers"),
     # Michi-C (A7B-2 / A7B-3): the shows behind the backlog
     "add_shows": ("Add them", "Put these shows from New arrivals into your list, at Soon: their cards go in the order "
                               "you'll meet the words. Undo puts them back"),
@@ -1713,7 +1727,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "dw_all_only_line": ("Only in these sentences", "Every card here: real words read wrong; new cards from other "
                                                     "sentences, these in Send report's list and never used again"),
     "dw_all_bad": ("All bad cards", "Every card here: a new card for each word from another sentence"),
-    "dw_leave": ("Leave them", "They stay deleted and are never made again; this card goes"),
+    "dw_leave": ("Leave them", "Nothing changes: your words stay as they are, and these cards aren't made again"),
     "dw_forget": ("Forget", "Forget this delete: its card may be made again once the word is cut right"),
     "dw_forget_all": ("Forget all", "Forget every delete here: their cards may be made again"),
     "dw_keep_old": ("Keep them", "They all stay deleted; this card goes for good"),
@@ -1727,6 +1741,11 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
+    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): a swap on a card Surasura didn't make asks
+    "swap_ask_new": ("A new card", "A new card from the better sentence, beside it; the old one leaves your reviews"),
+    "swap_ask_same": ("Same card, new sentence",
+                      "The card keeps its reviews and due date; its sentence, audio and picture change"),
+    "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
     "open_logs": ("Open the logs folder",
@@ -1783,6 +1802,15 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # A5K-2: the library folder emptied under its record
     "keep_old": ("Keep my old library", "Carry on with this library as it was: its places come back, and the files "
                                         "you removed stay out"),
+}
+# NEEDS-PLAY (Sonic, 12-08): the card buttons shown as an icon — action name -> (icon, tooltip naming itself first); the
+# words in NEEDS_ACTIONS stay their accessible name. ⟳ is the Anki window's re-check, ▶ ▶'s own, ✕ every close's
+NEEDS_ICONS = {
+    "check_again": (ANKI_RECHECK, "Check again: its timing, with a subtitle you re-timed beside its video read first"),
+    "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
+                                 "lines match what's said?"),
+    "dismiss": ("✕", "Dismiss: take this off the list"),
+    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3: the same ✕
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
@@ -1850,6 +1878,11 @@ NEEDS_GREEN_SWAPPED = "{n} cards asked for a better sentence · Surasura reads t
 NEEDS_GREEN_SWAPPED_ONE = "A card asked for a better sentence · Surasura reads it now"
 NEEDS_GREEN_SWAPPED_NONE = "Nothing left to swap"
 NEEDS_GREEN_LEFT = "Left as they are · flags you put on from now on still swap"
+NEEDS_SPOILERS_SWAPPED = "{n} cards asked for a sentence from what you've watched · Surasura swaps them now"  # D2
+NEEDS_SPOILERS_SWAPPED_ONE = "A card asked for a sentence from what you've watched · Surasura swaps it now"
+NEEDS_SPOILERS_STUDIED = " · {k} studied since: left as they are"     # CONNECT-SWEEP 1 (PROVISIONAL)
+NEEDS_SPOILERS_STUDIED_ONE = " · 1 studied since: left as it is"
+NEEDS_SPOILERS_LEFT = "Left as they are · new cards already follow Spoilers"
 NEEDS_SHOWS_ADDED = "Added {n} shows from your Anki backlog"
 NEEDS_SHOWS_ADDED_ONE = "Added a show from your Anki backlog"
 NEEDS_SHOWS_LEFT = "Left in New arrivals · a show that comes in later asks again"
@@ -1899,6 +1932,16 @@ NEEDS_SWAP_WAIT_LEFT = "OK · they wait for another sentence"
 NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY (PROVISIONAL)
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
+# SWAP-ASK (PROVISIONAL): the ask's tick and its answers' done lines
+NEEDS_SWAP_ASK_EVERY = "Use this every time"
+NEEDS_SWAP_ASK_EVERY_TIP = "Your answer becomes Settings › Anki & mining › Cards Surasura didn't make"
+NEEDS_SWAP_ASK_NEW = "A new card · Surasura makes it from a better sentence"
+NEEDS_SWAP_ASK_SAME = "Same card · Surasura gives it a better sentence and keeps its reviews"
+NEEDS_SWAP_ASK_KEPT = " · from now on too (Settings › Anki & mining › Cards Surasura didn't make)"
+NEEDS_SWAP_ASK_GONE = "Already answered · nothing changed"
+NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"         # SWAP-ASK s3: the ✕ (Undo asks again)
+NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
+NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Anki & mining)"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"
@@ -1960,6 +2003,12 @@ NEEDS_ASKED_HATO = "Asked hato for its videos"
 NEEDS_MINE_ANYWAY = "It mines without timing, in turn"
 NEEDS_MINE_ANYWAY_NOT = "Nothing to mine there any more"
 NEEDS_CHECK_AGAIN = "Its timing is checked again, in turn"                  # Kantan-B2 (PROVISIONAL)
+# NEEDS-PLAY (PROVISIONAL): *Play* on a timing line, when the player couldn't be told the subtitle or where to start
+NEEDS_PLAY_PLAIN = "Your player opened it plainly: load its subtitle ({subtitle}) to check the timing"
+NEEDS_PLAY_PLAIN_AT = "Your player opened it plainly: load its subtitle ({subtitle}) and go to {at} to check the timing"
+NEEDS_PLAY_NO_SUBTITLE = "Its subtitle isn't on disk any more: the video opened without it"
+NEEDS_PLAY_NO_SUBTITLE_AT = ("Its subtitle isn't on disk any more: the video opened without it. Its timing looked off "
+                             "at {at}")
 NEEDS_SKIPPED = "Skipped: the rest of its cards are made next"             # Michi-RM3 (PROVISIONAL words)
 NEEDS_SKIPPED_NOT = "Nothing to skip there any more"
 NEEDS_SKIPPED_OWES = "Skipped: its other words still wait, Try again on its row tries them"     # (PROVISIONAL)
@@ -2426,6 +2475,8 @@ HELP_TRY_FIX_TIP = "Settings, where it is set up"
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
 HINT_AUTO_GENERATE = "Your journey is catching up by itself"
+# COVERAGE-SENT (PROVISIONAL): once, after the Generate that moved a word target over to sentences
+HINT_COVERAGE_MOVED = "💬 Coverage % now counts sentences: your {words}% of words → {sentences}% of sentences"
 HINT_WHY = {"first_card_wait": "Anki Miner makes cards only while Anki is open and free",
             "first_amber": "Amber: only you can decide; the circle takes you there.",
             "first_auto_generate": "After a move, new known words or files, your journey catches up."}
@@ -2609,11 +2660,16 @@ REPORT_CARD_BY = {"flag": "flagged in Anki {when}", "deleted": "deleted {when}"}
 # --- J-STONES (3.0.19; journey v3 SPEC §2.4): pre-studied on the window's stones, and *1 card* (the plural fix)
 ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE["raw"]` for one card: never *1 cards*
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
+ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
+                      True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
 ROWS_STONE_PRE_SHOWN = 6
 # --- end J-STONES
+# --- SPOILER-SAFE (B2, mock B2; PROVISIONAL words): a stone's tip while *Spoilers* counts its sentences as watched
+ROWS_STONE_COUNTED = "Before {label}: its sentences can be used"     # unwatched, before its show's newest watched one
+ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title marked ⋯ *Seen it before*
 
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)
@@ -2629,3 +2685,39 @@ UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on th
 UKAI_ALLOW_NO = "Not now"
 UKAI_ALLOW_NO_TIP = "Nothing is paired: ask again from Ukai's menu (Esc)"
 # --- end Ukai's pairing
+# --- WL-5: *Best to mine next* (WHITELIST SPEC § 5 + Part 2; every word PROVISIONAL): the link at the right end of
+# Current's heading while *Word list* is chosen, and its sheet
+BEST_LINK_TIP = "Best to mine next"
+BEST_LINK_NAME = "Best to mine next"
+BEST_HEADING = "Best to mine next"
+BEST_NAME = "Best to mine next: your titles by new words an hour"
+BEST_CLOSE = "✕"
+BEST_CLOSE_NAME = "Close Best to mine next"
+BEST_CLOSE_TIP = "Close (Esc, or click anywhere outside it)"
+BEST_VIEWS = {"whole": "Whole show", "next": "Next 2 hours"}
+BEST_VIEW_TIPS = {"whole": "New words an hour from where you are to its end\n• Which title to start, if you'll finish it",
+                  "next": "New words an hour in each title's next 2 hours\n• Which title to watch next"}
+BEST_SUB = {"whole": "New words an hour to its end · your word list",
+            "next": "New words an hour in its next 2 hours · your word list"}
+BEST_TIERS = {"now": "Current", "soon": "Soon", "goal": "Goal"}
+BEST_META = "{n} new · {hours}"
+BEST_META_REST = "rest: {n} new · {hours}"
+BEST_RATE = "{rate} /h"
+BEST_ROW_NAME = "{rank}. {title} · {meta} · {rate}"          # a row's accessible name
+BEST_TIP = ("{title}: about {rate} new words an hour\n{n} new in {hours} ({files} files) · counted as if it were at "
+            "the top of Current")
+BEST_TIP_SHORT = "\nUnder 30 minutes in all: listed after the rest"
+BEST_HOURS = "{h} h {m:02d}"
+BEST_MINUTES = "{m} min"
+BEST_UP = "↑"
+BEST_UP_TIP = "To the top of Current"
+BEST_UP_HERE_TIP = "At the top of Current already"
+BEST_UP_NAME = "Move {title} to the top of Current"
+BEST_GONE = "{title} has moved since these ranks were counted: nothing moved"
+BEST_AT_TOP = "{title} is at the top of Current already"
+BEST_SHOW_ALL = "Show all {n} ›"
+BEST_SHOW_ALL_TIP = "Every title, ranked"
+BEST_SHOW_ALL_NAME = "Show every title"          # *Show all*'s name before the first ranks (its text follows them)
+BEST_COUNTING = "Counting your titles' new words…"
+BEST_NOTHING = "Nothing to rank yet: Generate first"
+# --- end WL-5

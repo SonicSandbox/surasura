@@ -397,7 +397,7 @@ def test_a_hover_repaints_the_hovered_row_and_its_two_neighbours_alone_while_the
     key = lst.model().entries[i][1].key
     assert wait_until(lambda: key in lst._touch and lst._touch[key].lift >= theme.SPRINGS["lift-px"] - 0.05 and
                       lst._touch[key].fade >= 1.0, 5)
-    QTest.qWait(200)
+    QTest.qWait(200)        # a window, kept on purpose: the spring's last frames, in which no row past i ± 1 may paint
     assert set(painted) <= {i - 1, i, i + 1}, sorted(set(painted))
     assert painted.count(i) > 2, "the spring ran in one jump, so the test would prove nothing about its frames"
     dy, lift, fade = lst.touch(i, key)

@@ -567,7 +567,7 @@ def test_a_sent_report_read_late_never_takes_the_page_back_after_back(main, monk
     w.back()
     gate.set()
     assert wait_until(lambda: not report_ui.qpress.live(w, "report:sent:K3Q7PM"))
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: the late read must not take the page back from the form
     assert w.pages.currentIndex() == w.FORM and w.sent_lines.count() == 0
 
 
@@ -586,7 +586,7 @@ def test_a_sent_report_read_late_never_takes_the_page_from_show_me(main, monkeyp
     assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
     gate.set()
     assert wait_until(lambda: not report_ui.qpress.live(w, "report:sent:K3Q7PM"))
-    QTest.qWait(50)
+    QTest.qWait(50)        # a window, kept on purpose: the late read must not take the page from Show me
     assert w.pages.currentIndex() == w.CONTENTS
 
 

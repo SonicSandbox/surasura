@@ -620,7 +620,7 @@ KNOWN = {"ja": "勉強", "zh": "学习"}
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_move_my_library_through_the_gate_stops_a_connect_waiting_beside_it_and_moves(qapp, monkeypatch, tmp_path,
-                                                                                     qt_timer, lang):
+                                                                                     lang):
     # MOVE-STOPS as a learner meets it: Windows blocks the library and Connect (started by itself) waits in its looks
     # because this gate is a window. *Move my library* says *Stopping card making first…*, Connect ends at its next
     # look and the library moves — never *Connect is still running. Close it, then try again.* (he can't). The real
@@ -642,20 +642,26 @@ def test_move_my_library_through_the_gate_stops_a_connect_waiting_beside_it_and_
     first_run.record(old)
     before = _tree(old)
     locks.hold_running("window")                                  # this gate's window
+    # Each state recorded as the gate sets it (test_start_gate_move.py's way), never sampled on a timer: *Moving…*
+    # again lasts only from the wait's end to the move's answer, two calls queued to the window's thread, and a loaded
+    # runner handled both in one pass of the loop, between two ticks of a 10 ms sample (FLAKES.md, FLAKE-MOVE).
     seen = []
+    for name in ("_lib_screen", "_lib_waiting"):
+        real = getattr(start_gate.Gate, name)
+
+        def said(self, *a, _real=real):
+            _real(self, *a)
+            seen.append((self.screen, self.heading.text(), self.line.text()))
+        monkeypatch.setattr(start_gate.Gate, name, said)
     g = _gate(qapp, first_run.state())
     connect = None
     try:
         assert wait_until(lambda: g.screen == "cfa")
-        timer = qt_timer()
-        timer.timeout.connect(lambda: seen.append((g.screen, g.heading.text(), g.line.text())))
-        timer.start(10)
         connect = _connect(tmp_path, lang)
         g.choose_button.click()
         assert wait_until(lambda: g.screen in ("lib-moved", "lib-didnt"), timeout=40)
         assert g.screen == "lib-moved", g.line.text()
         got = _answer(connect, within=30)
-        timer.stop()
     finally:
         if connect is not None:
             _kill(connect)

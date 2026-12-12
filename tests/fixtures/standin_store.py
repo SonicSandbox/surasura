@@ -28,7 +28,7 @@ FEED_ITEM_FIELDS = ("id", "tier", "ord", "rel_path", "title", "parent_folder", "
                     "in_learning_order", "added_at", "feed_in", "mtime_ns", "prestudied_at")
 FEED_WORK_FIELDS = ("id", "title", "title_by_user", "titles", "folder_key", "anilist_id", "tmdb_id", "youtube_channel",
                     "media_type", "media_type_by", "cover_source", "cover_ref", "cover_path", "cover_fetched_at",
-                    "cover_locked", "feed_in")
+                    "cover_locked", "feed_in", "seen_before")
 MEDIA_TYPES = ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book", "lightnovel", "manga", "game",
                "text")
 COVER_SOURCES = ("anilist", "tmdb", "youtube", "file", "user", "generated")
@@ -59,6 +59,7 @@ class StandinLibrary:
         self._works = {}
         self._gone = []                                # (feed_in, kind, id)
         self._cards = dict(cards or {})
+        self._pn = {}                                  # PRESTUDY-NEW: {item_id: words waiting} (`set_waiting`)
         self._data_version = 1
         self.mode, self.reason = mode, reason
         m = {"store_id": "standin-0001", "epoch": 1, "state_version": 1, "order_version": 1, "availability_version": 1, "pins_version": 1,
@@ -136,6 +137,13 @@ class StandinLibrary:
                 m["pins_version"] += 1
             self._data_version += 1
             return v
+
+    def set_waiting(self, counts):
+        """PRESTUDY-NEW: the pre-studied items' waiting counts, as a Generate's draw or a step leaves them (bookkeeping:
+        no version moves, only the data version, as the store's own write)."""
+        with self._lock:
+            self._pn = {i: n for i, n in counts.items() if n}
+            self._data_version += 1
 
     def set_mode(self, mode, reason=None):
         with self._lock:
@@ -348,6 +356,13 @@ class StandinStore:
             rows = [r for r in self._lib._items.values() if r["pinned"]]
             rows.sort(key=lambda r: (r["pinned"], r["id"]))
             return [(r["id"], r["rel_path"], r["tier"], r["pinned"]) for r in rows]
+
+    def prestudy_counts(self):
+        """PRESTUDY-NEW: `Store.prestudy_counts`' shape — {item_id: words waiting} of the marked items."""
+        self._here()
+        with self._lib._lock:
+            return {i: n for i, n in self._lib._pn.items()
+                    if i in self._lib._items and self._lib._items[i].get("prestudied_at")}
 
     def cards_of(self, item_ids):
         """{item_id: [note ids]} for every item asked, sorted, an empty list where none (L3.1's shape)."""

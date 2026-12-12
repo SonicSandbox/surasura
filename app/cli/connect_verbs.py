@@ -547,12 +547,37 @@ def _level(store, lang, loaded):
     newly listed words of the episodes already mined, top 20 first, as `level` jobs; None when there's no list of it
     to read (another language's, none yet, a Generate writing it)."""
     from app.connect import level
+    from app import settings_manager
+    held = settings_manager.prestudied_only(loaded)
+    if held:
+        try:                    # PRESTUDY-NEW: the words stepped onto whose top-up a busy ledger or an open job held
+            level.top_up_seen(store, None, lang)
+        except Exception as e:  # left owed for the next look
+            contract.log.info("Connect: the pre-studied words stepped onto weren't topped up now (%s): %s", lang, e)
     try:
         read = _read_list(lang)
         if read is None:
             return None
         signature, listed, file_words = read
-        return level.check(store, lang, listed, signature, file_words)
+        waiting = None
+        if held:                                        # PRESTUDY-NEW: a raise names no word waiting for a look
+            waiting = {k for keys in store.prestudy_waiting().values() for k in keys}
+        got = level.check(store, lang, listed, signature, file_words, waiting=waiting)
+        # SPOILER-SAFE (D1): the words that waited for a sentence from what you've watched, made once their episode's
+        # lines are let in — a watched mark moves no list, so on every look, whatever `check` did
+        try:
+            from app.connect import ledger as book, sentences
+            mode = sentences.spoilers_of(loaded)
+            let_in = None if mode == sentences.ALLOWED else sentences.spoiler_items(
+                lang, sentences.ai_voice(loaded, lang), mode)
+            own = book.Ledger()
+            try:
+                got["unwaited"] = level.unwait(store, lang, own, listed, let_in)
+            finally:
+                own.close()
+        except Exception as e:  # (the safe set unread: nothing let in — they wait for the next look)
+            got["unwaited_error"] = f"{type(e).__name__}: {e}"
+        return got
     except Exception as e:      # a busy ledger, a store that can't be read: this look is skipped, never the run
         return {"error": f"{type(e).__name__}: {e}"}
 

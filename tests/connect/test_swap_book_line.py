@@ -193,8 +193,8 @@ def test_a_lined_up_books_swap_cuts_a_placed_word_from_the_audio_else_renders_th
     state = {"lined": "the line-up's own state"}
     split = []
 
-    def fake_split(words, given):
-        split.append(given)
+    def fake_split(words, given, cap=0):
+        split.append((given, cap))
         if not placed:
             return {}, list(words)
         return {(audio, srt): [dict(w, line_start=190.0, line_end=193.5, line_expansion=[0, 0], line_skip=[])
@@ -204,7 +204,7 @@ def test_a_lined_up_books_swap_cuts_a_placed_word_from_the_audio_else_renders_th
     steps, render = _steps(tmp_path, monkeypatch, anki, lang)
     steps.swap_in_place(lang, job, _picked(text, lineup_state=state), _book_words(lang), 1, ledger,
                         swap.in_place_row(ledger, row["job_id"]))
-    assert split == [state]
+    assert split == [(state, 150)], "the learner's *Never longer than* (150 by default: LONGSENT-FIX's C2)"
     episode = _episode(render)[1]
     if placed:
         assert (episode.get("audio_file"), episode.get("subtitle_file")) == (os.path.abspath(audio),
@@ -234,7 +234,7 @@ def test_a_book_swap_with_an_anki_miner_that_cant_read_it_waits_never_falls_back
     features = ("render", "media", "reading") if lined else ("render", "media", "audio-episodes")
     if lined:
         audio, srt = str(tmp_path / "book.m4b"), str(tmp_path / "book.srt")
-        monkeypatch.setattr(lineup, "split", lambda words, given: ({(audio, srt): [
+        monkeypatch.setattr(lineup, "split", lambda words, given, cap=0: ({(audio, srt): [
             dict(w, line_start=4.0, line_end=6.0, line_expansion=[0, 0], line_skip=[]) for w in words]}, []))
         monkeypatch.setattr(lineup, "lines_only", lambda subtitle, words, folder: subtitle)
     render = _Render(tmp_path / "run", lang, features=features)
@@ -309,6 +309,7 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     def crash(*a, **k):
         raise TypeError(CRASH)
     monkeypatch.setattr(anki_miner, "render_line", crash)
+    monkeypatch.setattr(runner, "CRASH_TRIES", 99)     # the build that crashed (3.0.25) counted no error (CRASH-COUNT)
     for n in (1, 2):                    # 01:19, then 01:58 after a restart
         runner.run({}, [lang], steps=_BookSteps(str(tmp_path), plan, tmp_path), ledger=ledger,
                    sleep=lambda s: None, looks=1)
@@ -319,6 +320,7 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     assert [(b["attempt"], b["state"]) for b in ledger.batches(jid)] == [(1, "uncertain"), (2, "running")]
 
     monkeypatch.setattr(anki_miner, "render_line", real)          # the fixed build
+    monkeypatch.setattr(runner, "CRASH_TRIES", 2)
     fixed = _BookSteps(str(tmp_path), plan, tmp_path)
     runner.run({}, [lang], steps=fixed, ledger=ledger, sleep=lambda s: None, looks=1)
     steps_log = fixed.log
@@ -329,3 +331,37 @@ def test_job_552s_state_two_crashes_then_the_fixed_build_makes_it_by_itself_with
     assert ("fill", job["item_id"], [900], True) in steps_log    # Backfill's ふりがな for the rewritten card
     assert _episode(render)[1]["reading_file"] == os.path.abspath(text)
     assert not [x for x in ledger.needs(lang, listed=False) if x["kind"] == "error"]   # closed, not only hidden
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_job_552_with_its_crash_still_there_ends_failed_at_the_second_start_with_one_card_and_its_swap_looks_on(
+        ledger, lang, tmp_path, monkeypatch):
+    """CRASH-COUNT: the same two crashes under today's count — the job never waits for a third start. The second ends
+    it `failed` (its batch read back: nothing reached Anki), ONE *Needs you* card for the job (*Try again*; the error's
+    line went with it), and its swap is told at once: the episode tried, so it looks at another line next (TRIES
+    episodes, then it waits: never a loop)."""
+    anki = _card(Anki(), lang)
+    row = _in_place_swap(ledger, lang, anki, monkeypatch, tmp_path)
+    jid = row["job_id"]
+    job = ledger.job_by_id(jid)
+    ledger.set_state(jid, "mining", picked=dict(_picked(_text(tmp_path, lang)), words=_book_words(lang)))
+    plan = {"line": {lang: [job["item_id"]]}}
+    _steps(tmp_path, monkeypatch, anki, lang)
+
+    def crash(*a, **k):
+        raise TypeError(CRASH)
+    monkeypatch.setattr(anki_miner, "render_line", crash)
+    for _start in (1, 2):
+        runner.run({}, [lang], steps=_BookSteps(str(tmp_path), plan, tmp_path), ledger=ledger,
+                   sleep=lambda s: None, looks=1)
+    ended = ledger.job_by_id(jid)
+    assert (ended["state"], ended["reason"]) == ("failed", runner.CRASH_FAILED)
+    rows = ledger.conn.execute("SELECT kind, fixed_at, say FROM needs WHERE job_id = ? ORDER BY id", (jid,)).fetchall()
+    assert [r[0] for r in rows] == ["error", "mine-failed"] and CRASH in rows[1][2], rows
+    assert rows[0][1] is not None, "the job's error line went when it ended: one card a job"
+    assert [b["state"] for b in ledger.batches(jid)] == ["uncertain", "uncertain"], "read back: nothing left running"
+    assert not any(op[0] == "add_note" for op in anki.log)
+    # its swap is told at once and looks on — here the fake library has only this episode, so after TRIES tries the
+    # swap waits (`swap._finish`): nothing loops; the swap's own later jobs on the item end, and close its lines
+    after = swap._rows(ledger, "id = ?", (row["id"],))[0]
+    assert after["state"] == swap.WAITS and json.loads(after["tried"]) == [job["item_id"]] * swap.TRIES, after

@@ -50,10 +50,11 @@ Row = namedtuple("Row",
 
 MODULES = ("modules.junban", "modules.koe", "modules.youtube_downloader", "modules.irodori")
 LANGUAGES = ("ja", "zh")
-PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "target_coverage_by_language")
+PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "sentence_target_by_language")
 # WL-4 (WHITELIST Q7): *Choose words by* and Coverage %'s target, each language's own — {language: value}, a language
-# not named reading the top-level key (`settings_manager.picks` / `coverage_target`; an older build reads only that)
-BY_LANGUAGE = {"strategy_by_language": "strategy", "target_coverage_by_language": "target_coverage"}
+# not named reading the top-level key (`settings_manager.picks` / `sentence_target`; an older build reads only `strategy`);
+# Coverage %'s target counts sentences since COVERAGE-SENT (3.0.27): the word target's keys are retired (NOT_SHOWN)
+BY_LANGUAGE = {"strategy_by_language": "strategy", "sentence_target_by_language": "sentence_target"}
 CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside its pick (`change`)
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
 
@@ -189,7 +190,8 @@ def _list(settings, language, ctx):
 QUIET = {"level": ("coverage", "list"),             # the band picks nothing
          "auto_max_words": ("coverage", "list"),    # Automatic's floor
          "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
-         "connect_every_word": ("list",)}           # the list beats it
+         "connect_every_word": ("list",),           # the list beats it
+         "connect_sentence_dial": ("spoilers",)}    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
 
 
 def quiet(row, settings, language, ctx=None):
@@ -197,6 +199,9 @@ def quiet(row, settings, language, ctx=None):
     modes = QUIET.get(row.id)
     if not modes:
         return None
+    if "spoilers" in modes:
+        from app.connect.sentences import spoilers_of, NONE
+        return "spoilers" if spoilers_of(settings) == NONE else None
     mode = chosen(settings, language, ctx)
     return mode if mode in modes else None
 
@@ -338,6 +343,11 @@ ROWS = (
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md),
     # under its flag: *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "anki", "choice", ("swap_in_place",), options=(True, False), sub=True, when=_CONNECT),
+    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): what Swap gives a card Surasura didn't make —
+    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
+    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
+    _row("swap_not_ours", "anki", "choice", ("swap_not_ours",), options=("ask", "same", "new"), sub=True,
+         when=_all(_CONNECT, _on("swap_in_place"))),
     _row("loop_ignore_flag", "anki", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
     _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
     # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
@@ -430,7 +440,8 @@ ROWS = (
     # WL-4 (WHITELIST § 3.1, Q7): *Choose words by* Level · Coverage % · Word list, each language its own; one sub-row
     # shows for the choice — Coverage %'s target, or the list's own row (drawn by `settings_word_list`)
     _row("strategy", "level", "choice", ("strategy_by_language",), options=settings_manager.STRATEGIES),
-    _row("target_coverage", "level", "number", ("target_coverage_by_language",), sub=True, when=_coverage,
+    # COVERAGE-SENT: the share of sentences with no new word (the row keeps its id: its strings, its reveal)
+    _row("target_coverage", "level", "number", ("sentence_target_by_language",), sub=True, when=_coverage,
          bounds=(1, 100)),
     _row("word_list", "level", "custom", sub=True, when=_list),
     _row("min_count", "level", "number", ("logic.selection.min_count",), adv=True, bounds=(1, None)),
@@ -517,7 +528,13 @@ ROWS = (
          bounds=(0, None)),
     _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
     _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
+    # SPOILER-SAFE (Sonic 2026-12-08): *Spoilers* — how far past what you've watched a chosen sentence may come from
+    _row("spoilers", "sentences", "choice", ("logic.spoilers",), options=("allowed", "next", "none")),
     _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
+    # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
+    # count double* (Japanese only) — one row, its two keys
+    _row("sentence_sources", "sentences", "levels", ("logic.sentence_sources", "logic.sentence_sources_spoken"),
+         adv=True),
 
     # Export (P11 wires the three actions)
     _row("sentence_dictionary", "export", "door", door=("sentence-dictionary",)),
@@ -555,7 +572,10 @@ NOT_SHOWN = {
     "app_theme": "one theme in 3.0 (RS-1): no theme picker",
     "strategy": "every language's *Choose words by* until it has its own (`strategy_by_language`, WL-4 writes only "
                 "that): what an older build reads, so a list never reaches it",
-    "target_coverage": "every language's Coverage % until it has its own (`target_coverage_by_language`, WL-4)",
+    "target_coverage": "retired (COVERAGE-SENT): the old word target, never written; an older build's, read by the move",
+    "target_coverage_by_language": "retired (COVERAGE-SENT): the old word target, a language's own; read by the move",
+    "sentence_target": "every language's Coverage % until it has its own (`sentence_target_by_language`)",
+    "coverage_moved": "state: each language's word target moved over once (COVERAGE-SENT), and its one-time note",
     "onboarding_completed": "state: the first start's",
     "setup_seen": "state: the version whose setup pages were seen (the wizard, WZ-8)",
     "setup_passed": "state: the setup pages saved before setup finished (the wizard)",
@@ -567,9 +587,12 @@ NOT_SHOWN = {
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",
+    "best_next_view": "state: *Best to mine next*'s switch, remembered (WL-5); the sheet is the library's, not a setting",
     "paused": "state: the circles paused with a click at the bar's bottom left (Mado-PZ), resumed the same way",
     "skipped_version": "state: its way back is App's *Offer <version> again*",
     "youtube_risk_acknowledged": "the downloader's own one-time ask",
+    "bilibili_cookies": "the downloader's own ⋯ › bilibili.com sign-in (BILIBILI)",
+    "bilibili_risk_acknowledged": "the downloader's own ⋯ › bilibili.com sign-in tick (BILIBILI)",
     "add_graduated_words": "retired with Graduate (D23)",
     "connect_mine_words": "retired by the mining model (Kantan-MO): Level + *Cards for every new word*; read once",
     "only_i_plus_one": "retired (SETTINGS-PASS, 3.0.22): the sentence score puts an i+1 line first already; read as off",
@@ -692,7 +715,7 @@ def defaults():
 
 
 def plain(value):
-    """A plain, changeable copy of a settings value (the service's `get()` is frozen: mappings and tuples)."""
+    """A plain, changeable copy of a settings value (the service's `get()` is frozen: `FrozenDict` / `FrozenList`)."""
     if isinstance(value, Mapping):
         return {k: plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -732,9 +755,9 @@ def _one(settings, key, language):
         if found not in settings_manager.STRATEGIES:
             found = value_of(settings, "strategy")
         return found if found in settings_manager.STRATEGIES else "freq"
-    if key == "target_coverage_by_language":
+    if key == "sentence_target_by_language":
         from app import settings_manager
-        return settings_manager.coverage_target(settings, language)
+        return settings_manager.sentence_target(settings, language)
     if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
         from app import settings_manager            # (a local name in this function: below)
         return settings_manager.card_pace(settings)
@@ -1073,6 +1096,10 @@ def _wanted(row, settings, language, new):
     if row.kind == "tablets" and len(keys) > 1:
         picked = new if isinstance(new, Mapping) else {key: key in set(new) for key in keys}
         return {key: bool(v) for key, v in picked.items()}
+    if row.kind == "levels":                        # *Sentences from*: {lines key: {kind: level}, tick key: bool}
+        if not isinstance(new, Mapping):
+            raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
+        return {keys[0]: source_lines(new.get(keys[0])), keys[1]: bool(new.get(keys[1]))}
     if row.kind == "custom" and len(keys) > 1:      # VOICE-SETUP: a row of its own controls (the AI voice's switch,
         if not isinstance(new, Mapping):            # voice and days): {key: value}, as `value` gives it
             raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
@@ -1113,7 +1140,8 @@ def _wanted(row, settings, language, new):
 
 
 # --- Fine-tune (Mado-EZA: EZ-4, EZ2-9; PROVISIONAL): a row's value now and by default, in words, and a reset ------- #
-VALUE_KINDS = ("toggle", "choice", "cards", "select", "tablets", "list", "slider", "number", "range", "text")
+VALUE_KINDS = ("toggle", "choice", "cards", "select", "tablets", "list", "slider", "number", "range", "text",
+               "levels")
 # What *Reset section* never touches (EZ-4): usage counts, the update check, *Update automatically*, *Run things by
 # themselves* and 順's own switch (each sends data or runs by itself: a reset never turns one back on), the language and
 # every per-language value (the video folders, the cap). Each keeps its own dot and *back to it*.
@@ -1135,6 +1163,8 @@ def control_value(row, settings, language):
         return [key for key in row.keys if found.get(key)]
     if row.kind == "range":
         return tuple(found[key] or 0 for key in row.keys)
+    if row.kind == "levels":            # as the score reads it: a kind or a level it doesn't know is Normal
+        return {row.keys[0]: source_lines(found[row.keys[0]]), row.keys[1]: found[row.keys[1]] is True}
     return found
 
 
@@ -1148,6 +1178,8 @@ def is_default(row, settings, language):
     if not holds_value(row):
         return True
     try:
+        if row.kind == "levels":        # *Sentences from*: changed while a line selects (the tick alone changes nothing)
+            return source_preset(control_value(row, settings, language), language) == "all_normal"
         return control_value(row, settings, language) == default_value(row, language)
     except (ValueError, TypeError, KeyError, AttributeError):
         return True
@@ -1219,7 +1251,56 @@ def words_of(row, settings, language):
         return found or S.VALUE_NONE
     if row.kind == "number":
         return str(found)
+    if row.kind == "levels":
+        return S.SOURCE_PRESETS[source_preset(found, language)]
     return str(labels.get(found, found))
+
+
+# --- *Sentences from* (SOURCE-PREF): its lines, the presets, the lit one ------------------------------------------ #
+SOURCE_LINES_KEY, SOURCE_SPOKEN_KEY = "logic.sentence_sources", "logic.sentence_sources_spoken"
+SOURCE_LEVELS = ("more", "normal", "less")          # ▲ — ▼, in the line's order
+_REAL_SPEECH = {"drama": "more", "movie": "more", "youtube": "more", "podcast": "more", "anime": "less"}
+# Each preset: its lines (only those not Normal) and its tick. Sonic's (2026-12-05): All normal · Real speech · Anime,
+# and Spoken words = Real speech + the tick (Japanese only)
+SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "anime": ({"anime": "more"}, False),
+                  "spoken": (_REAL_SPEECH, True)}
+
+
+def source_kinds():
+    """The lines, in their order: the library's kinds (`library_store.MEDIA_TYPES`), then *Video* (untyped)."""
+    from app.sentence_score import KINDS
+    return KINDS
+
+
+def source_lines(held):
+    """{kind: "more" | "less"} as saved: a known kind's line that isn't Normal, in the lines' order — a kind or a value
+    the score doesn't know is Normal, so it is never written back (an older or hand-edited file): the score's own
+    reading, `sentence_score.lines_of`."""
+    from app.sentence_score import lines_of
+    return lines_of(dict(held) if isinstance(held, Mapping) else None)
+
+
+def source_presets(language):
+    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet)."""
+    return [name for name in SOURCE_PRESETS if name != "spoken" or language == "ja"]
+
+
+def source_preset(value, language):
+    """The preset whose lines and tick are `value`'s (the row's {key: …}), else "custom" — worked out, never stored, so
+    the preset and the lines can't disagree. The tick counts only beside a line (with every line Normal it changes
+    nothing) and only in Japanese."""
+    lines = source_lines(value.get(SOURCE_LINES_KEY))
+    tick = bool(lines) and language == "ja" and value.get(SOURCE_SPOKEN_KEY) is True
+    for name in source_presets(language):
+        if SOURCE_PRESETS[name] == (lines, tick):
+            return name
+    return "custom"
+
+
+def source_value(preset):
+    """The row's value a preset sets: every line, and the tick."""
+    lines, tick = SOURCE_PRESETS[preset]
+    return {SOURCE_LINES_KEY: dict(lines), SOURCE_SPOKEN_KEY: tick}
 
 
 _journey_rows()      # journey v3's Settings (above), the only ones since J-RETIRE

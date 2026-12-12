@@ -60,9 +60,13 @@ class Tier(namedtuple("Tier", "start n variant pre", defaults=((),))):
     kind = "tier"
 
 
-class Stone(namedtuple("Stone", "index state big dim variant missing removed pre", defaults=(False,))):
+class Stone(namedtuple("Stone", "index state big dim variant missing removed pre counted core",
+                              defaults=(False, False, False))):
     """One file of the twelve in play (or a one-file row): `state` cut · raw · rock; `pre` (J-STONES): it was
-    pre-studied — an add over any state, never a state of its own (journey v3 SPEC §2.4)."""
+    pre-studied — an add over any state, never a state of its own (journey v3 SPEC §2.4); `counted` (SPOILER-SAFE B2):
+    not watched, yet *Spoilers* counts its sentences as watched (`view_rows.Episode.counted`) — the dashed ✓, an add
+    the window paints only while the setting filters; `core` (PRESTUDY-NEW): and words joined it since, waiting for
+    a look (`is_new`: the add's lit core)."""
     __slots__ = ()
     kind = "stone"
 
@@ -137,6 +141,12 @@ def is_pre(ep):
     return bool(getattr(ep, "prestudied", None))
 
 
+def is_new(ep):
+    """PRESTUDY-NEW (3.0.27): a pre-studied file with words new since its mark, waiting for a look (the store's
+    waiting rows, counted with the window's feed: `Episode.pn_new`) — its stone's lit core."""
+    return is_pre(ep) and (getattr(ep, "pn_new", None) or 0) > 0
+
+
 def _pre(eps):
     """The labels of the pre-studied among `eps`, in order: a cut group's or the ore's sparkle and its hover."""
     return tuple(e.label for e in eps if is_pre(e))
@@ -144,7 +154,9 @@ def _pre(eps):
 
 def _stone(ep, i, key, big):
     dim = not _looks_mined(ep) and not ep.watched and not ep.in_top
-    return Stone(i, state_of(ep), big, dim, variant(key, i), bool(ep.missing), bool(ep.removed), is_pre(ep))
+    return Stone(i, state_of(ep), big, dim, variant(key, i), bool(ep.missing), bool(ep.removed), is_pre(ep),
+                 not ep.watched and getattr(ep, "counted", None) is not None,
+                 is_new(ep))
 
 
 def plan(episodes, next_index=None, media=None, key="", mix=False):

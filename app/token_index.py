@@ -166,7 +166,18 @@ from operator import itemgetter
 #    and no names column — users rebuild once. (36: SENTENCES-1.)
 # v38 the Chinese cut (ZH-CUT-1, ENGINE_REVISION 62): a v37 row holds 本书 for 三本书, 喝咖啡 and 十分高兴 whole —
 #    users rebuild once.
-SCHEMA_VERSION = 38
+# v39 each Chinese file's record keeps the lines its runs were said in ("l"; ZH-CUT-2, ENGINE_REVISION 63): a v38 row
+#    has none, so a line said in many files would still teach the show's table a word; and the cut's next round
+#    (a v38 row holds 本书 for 十几本书, 十分想念 and 看不到 whole) — users rebuild once.
+# v40 Japanese: 〜たげ after a verb is the suffix たげ, and a sound adverb of one mora said twice standing alone is a
+#    sound (KOTOBA-B, ENGINE_REVISION 64): a v39 row counts たげる and ぐぐ there — users rebuild once.
+# v42 each file's line words (`words`) are the row's last column, after `texts` and `ids`, and the walk reads them only
+#    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
+#    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; an older row holds them in the old place — users rebuild
+#    once.
+# v43 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 68):
+#    a v42 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
+SCHEMA_VERSION = 43
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.
@@ -465,10 +476,11 @@ CREATE TABLE IF NOT EXISTS files (     -- small columns first, the biggest last 
     bound  BLOB,               -- zlib(json {"lemma|reading": n}) — one-kanji words' uses as pieces (Japanese)
     names  BLOB,               -- zlib(json app.names.Record data) — the file's name candidates (both languages)
     lines BLOB,                -- zlib(json [key << 2 | marks, ...]) — each sentence's line (app/song_lines.py)
-    words BLOB,                -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
-                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them
     texts BLOB,                -- the sentences' texts (`_encode_texts`)
-    ids BLOB                   -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    ids BLOB,                  -- the sentences' tokens as type ids (`_encode_ids`) — cached tokenization for Generate
+    words BLOB                 -- zlib(sentence_table.file_words): each line's two numbers' inputs, counted
+                               -- once while the sentence table is on (E-INDEX); NULL: the walk counts them. Last
+                               -- (v42): a read of a file's tokens never walks past its overflow pages
 );
 -- What reconcile looks at for every file (G2): read from this index alone, never through a row's blobs.
 CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside);
@@ -979,9 +991,10 @@ class Walk:
     doesn't hold (a name join's, a file read without the store) get the run's own ids, `_RUN` up — never a store id,
     whatever another process adds to the vocabulary meanwhile."""
 
-    def __init__(self, store, classify):
+    def __init__(self, store, classify, words=True):
         np = self.np = _np()
         self.store, self.classify = store, classify
+        self.words = words              # read each file's kept line words (`Store.file_ids`): only when they are used
         self.types = [None]             # store type id -> token; read whole once (every file of a run is walked)
         if store is not None:
             one = {}.setdefault         # each string held once (a lemma is mostly its surface and orth: 20k 62 -> 25 MB)
@@ -1076,7 +1089,7 @@ class Walk:
         """A file of the store as the walk reads it (`WalkFile`), the name tables' joins made (`Store.file_ids`) and the
         sentences of `blank` (a set of sentence numbers: a show's song lines) holding no words; None when the store
         can't give it (not indexed, unreadable, no sentence): the caller reads it as tokens (`read`)."""
-        held = self.store.file_ids(path, self.intern) if self.store is not None else None
+        held = self.store.file_ids(path, self.intern, self.words) if self.store is not None else None
         if held is None:
             return None
         starts, ids, joined, texts, words = held
@@ -1297,6 +1310,26 @@ class Store:
         return {"timed_seconds": float(row[0] or 0), "untimed_spoken": int(row[1] or 0), "chars": int(row[2] or 0),
                 "missing": int(row[3] or 0)}
 
+    def lengths_by_path(self, paths):
+        """WL-5: each of `paths`' length (HOURS-REAL's facts, per file: `word_selection.file_hours` turns one into hours)
+        -> {path as given: (seconds, spoken, chars)} — `seconds` None for a file with no times, `spoken` 1 a spoken
+        file, 0 a read one; a path the store doesn't hold, or holds with no length for its stamp (a store from before,
+        until its back-fill) or one it couldn't read, is left out (the caller counts it as a file with no times). One
+        statement for every path: the files joined to their rows by the primary key."""
+        asked = {}
+        for p in paths:
+            asked.setdefault(_norm(p), p)
+        if not asked:
+            return {}
+        out = {}
+        for path, seconds, spoken, chars in self.conn.execute(
+                "SELECT f.path, l.seconds, l.spoken, l.chars FROM files f "
+                "JOIN lengths l ON l.path = f.path AND l.mtime = f.mtime AND l.size = f.size "
+                "WHERE f.path IN (SELECT value FROM json_each(?)) AND l.spoken != ?",
+                (json.dumps(list(asked)), _UNREAD)):
+            out[asked[path]] = (seconds, spoken, chars or 0)
+        return out
+
     def lengths_missing(self):
         """Does any row (counted, kept or set aside) lack a length for its stamp — the indexer's back-fill has work."""
         return self.conn.execute(_MISSING_LENGTHS + " LIMIT 1").fetchone() is not None
@@ -1361,6 +1394,18 @@ class Store:
     def aside_files(self):
         """The set-aside files' keys (W-1): tokenized and cached, never counted, the name tables' evidence."""
         return [r[0] for r in self.conn.execute(f"SELECT path FROM files WHERE {_STATE} = 2 ORDER BY rowid")]
+
+    def file_counts(self, path):
+        """{key: count} of the file at `path` as this store counted it (`key` is `make_key(lemma, reading)`), or None
+        when the file isn't in the store, has no counts yet or a damaged blob: its counts blob, never its sentences (Piyo's struggling
+        words coming up in the journey; the title hover's `title_words.counts_of` reads the same)."""
+        row = self.conn.execute("SELECT counts FROM files WHERE path=?", (_norm(path),)).fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            return json.loads(zlib.decompress(row[0]).decode("utf-8"))
+        except (zlib.error, ValueError):          # a damaged blob: the file as unread, as `counts_of` reads it
+            return None
 
     def holding(self, paths, keys=(), runs=(), most=None):
         """The `paths` (in their order) whose counted words hold one of `keys` ((lemma, reading)) or every lemma of one
@@ -1611,30 +1656,33 @@ class Store:
         (`sentence_table.FileWords`, E-INDEX) — words None when the row keeps none (written while the sentence table
         was off, by a build before them, by another rule, or unreadable): the walk counts every line, as before. A
         sentence a name table joined is left to the walk (its tokens are not the indexed ones)."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
+        row = self.conn.execute("SELECT names, texts, ids, words FROM files WHERE path=?",   # (the row's order: read
+                                (_norm(path),)).fetchone()                                  # forward, never back)
         if not row:
             return [], None
         joined = set()
-        sentences = self._named(self._stored(row[2], row[3]), row[0], joined)
+        sentences = self._named(self._stored(row[1], row[2]), row[0], joined)
         words = None
-        if row[1]:
+        if row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                words = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
         return sentences, words
 
-    def file_ids(self, path, intern):
+    def file_ids(self, path, intern, words=True):
         """The walk's read of a file (G1): (starts, ids, joined, texts, words) — `starts` / `ids` int32 arrays (sentence
         n's tokens are ids[starts[n]:starts[n + 1]]), with the library's name tables applied as `file_tokens` applies
         them: each join a splice, its token's id `intern(token)` (the run's own numbering for a token the store may not
         hold); `joined` the sentences a join changed; `texts` the row's texts blob (`_read_texts`); `words` as
-        `file_words` gives them. None when the file isn't indexed or its row can't be read (the walk reads
+        `file_words` gives them — None, never read, when `words` is False (the sentence table's workers read their
+        own: LINEWORDS-WASTE). None when the file isn't indexed or its row can't be read (the walk reads
         `file_words`). `names.chosen` reads only the spans and the sentences' count, so no token is decoded here."""
-        row = self.conn.execute("SELECT names, words, texts, ids FROM files WHERE path=?", (_norm(path),)).fetchone()
-        held = _ids_bytes(row[3]) if row and row[3] else None
-        if held is None or not row[2]:
+        row = self.conn.execute(f"SELECT names, texts, ids{', words' if words else ''} FROM files WHERE path=?",
+                                (_norm(path),)).fetchone()      # (the row's order: its blobs read forward, never back)
+        held = _ids_bytes(row[2]) if row and row[2] else None
+        if held is None or not row[1]:
             return None
         n, raw = held
         values = _from_int32s(raw)
@@ -1655,14 +1703,14 @@ class Store:
                 if by_sentence:
                     starts, ids = _spliced(starts, ids, by_sentence, intern)
                     joined.update(by_sentence)
-        words = None
-        if row[1]:
+        kept = None
+        if words and row[3]:
             from app import sentence_table
             try:
-                words = sentence_table.read_file_words(zlib.decompress(row[1]), self.language, joined)
+                kept = sentence_table.read_file_words(zlib.decompress(row[3]), self.language, joined)
             except zlib.error:
                 pass
-        return starts, ids, joined, row[2], words
+        return starts, ids, joined, row[1], kept
 
     def file_lines(self, paths):
         """{path: lines} of the files of `paths` the store holds: each sentence's [line key, marks]
@@ -3287,20 +3335,35 @@ def read_names_tables(language):
     return _read_meta(language, "names_tables")
 
 
-def _read_meta(language, key):
-    """The JSON value `key` the language's store keeps in its meta table, read without writing anything — None when
-    there is no store or no such value."""
+def read_meta_text(language, key):
+    """The text `key` the language's store keeps in its meta table, as written (`Store.set_meta`), read through a
+    `mode=ro` connection — None when there is no store, no such value, or a store of another schema: read as not built,
+    as `open_reader` reads it (SKEW-READERS; its values are that schema's, and the writer builds it again at its next
+    open). Never writes, never raises."""
     path = store_path_for(language)
-    if not os.path.exists(path):
+    if not os.path.isfile(path):
         return None
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        from pathlib import Path
+        conn = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return None
             row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         finally:
             conn.close()
-        return json.loads(row[0]) if row else None
-    except (sqlite3.Error, ValueError):
+        return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def _read_meta(language, key):
+    """The JSON value `key` the language's store keeps in its meta table (`read_meta_text`), read without writing
+    anything — None when there is no store of this schema or no such value."""
+    text = read_meta_text(language, key)
+    try:
+        return json.loads(text) if text is not None else None
+    except ValueError:
         return None
 
 

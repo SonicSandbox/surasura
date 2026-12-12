@@ -641,6 +641,52 @@ def test_youtube_opens_its_links_at_once_and_next_asks_for_the_risk_tick_first(m
     assert wiz.waiting.task.text() == S.LOAD_YOUTUBE
 
 
+def _links_page(make, monkeypatch, data):
+    wiz, _shell, _api, settings, _m = make(data=dict({"enable_youtube_transcripts": True}, **data))
+    fetch = FakeFetch()
+    monkeypatch.setattr(W, "_youtube_fetcher", lambda: fetch)
+    go_to(wiz, "shows")
+    page = wiz.page
+    page.entered()
+    assert wait_until(lambda: not page.btn_youtube.isHidden())
+    page.btn_youtube.click()
+    return wiz, page, fetch, settings
+
+
+BILIBILI_COM = "https://www.bilibili.com/video/BV1Xx411c7mD"
+
+
+def test_a_bilibili_com_only_paste_never_asks_youtubes_tick(make, monkeypatch):
+    """(BILIBILI s3; the lead's ruling, PROVISIONAL) Each link asks only its own site's tick: a Chinese learner signed
+    in to bilibili.com (the downloader's ⋯ › bilibili.com sign-in) goes on without ever ticking YouTube's."""
+    wiz, page, fetch, settings = _links_page(make, monkeypatch, {"bilibili_cookies": "firefox",
+                                                                 "bilibili_risk_acknowledged": True})
+    page.links.setPlainText("【台北夜市一日游】 https://b23.tv/AbCd123\n" + BILIBILI_COM)
+    wiz.next()
+    assert fetch.calls == [(["【台北夜市一日游】 https://b23.tv/AbCd123", BILIBILI_COM], "ja")]
+    assert not page.yt_risk.switch.isChecked() and {"youtube_risk_acknowledged": True} not in settings.calls
+
+
+@pytest.mark.parametrize("data", [{}, {"bilibili_cookies": "firefox"}, {"bilibili_risk_acknowledged": True}])
+def test_a_bilibili_com_link_without_its_sign_in_points_to_the_downloaders_menu_and_fetches_nothing(make, monkeypatch,
+                                                                                                    data):
+    """(BILIBILI s3) Setup has no second sign-in control: a bilibili.com link whose tick or sign-in is missing says
+    where they are set (the downloader's ⋯ › bilibili.com sign-in) and stays, its links kept."""
+    wiz, page, fetch, _settings = _links_page(make, monkeypatch, dict({"youtube_risk_acknowledged": True}, **data))
+    page.links.setPlainText("https://www.youtube.com/watch?v=eFwn9e8IYsI\nwww.bilibili.com/video/BV1Xx411c7mD")
+    wiz.next()
+    assert fetch.calls == [] and page.refused_line.text() == S.YOUTUBE_BILIBILI_SIGN_IN and wiz.page.id == "shows"
+    assert page.links.toPlainText() != ""
+
+
+def test_a_mixed_paste_without_youtubes_tick_still_asks_for_it(make, monkeypatch):
+    wiz, page, fetch, _settings = _links_page(make, monkeypatch, {"bilibili_cookies": "firefox",
+                                                                  "bilibili_risk_acknowledged": True})
+    page.links.setPlainText(BILIBILI_COM + "\nhttps://www.bilibili.tv/en/video/2041863208")
+    wiz.next()
+    assert fetch.calls == [] and page.refused_line.text() == S.YOUTUBE_NEEDS_RISK.format(risk=page.yt_risk.name.text())
+
+
 def test_a_youtube_fetch_that_brings_nothing_says_why_on_the_page_and_setup_goes_on(make, monkeypatch):
     """The fetch's end with nothing (offline, a private video): its plain words on page 3 and in the bar, the read
     ended (nothing to sort), and — setup having gone on (ONB-2) — the amber dot on *Your shows*."""

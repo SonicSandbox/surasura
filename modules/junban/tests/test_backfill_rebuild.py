@@ -174,6 +174,77 @@ def test_a_library_build_records_the_library_it_read_and_growth_is_measured_agai
     assert backfill.growth("ja") >= backfill.GROWTH
 
 
+@pytest.mark.parametrize("skew", [-1, 1], ids=["older", "newer"])
+def test_a_token_store_of_another_schema_has_no_library_size(skew):
+    # SKEW-READERS: a store another Surasura left is read as not built, as every reader of it reads it — its sums were
+    # counted by another schema's rules. Until the window or a Generate builds it again, the growth isn't measured
+    # (the "no token store" case below: nothing rebuilt by itself), and the look writes nothing into it.
+    import sqlite3
+    tier = os.path.join(get_data_path("ja"), "HighPriority", "山の探検")
+    os.makedirs(tier)
+    path = os.path.join(tier, "第1話.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(LIBRARY)
+    token_index.reconcile_language("ja", [path])
+    assert patterns_build.library_size("ja") is not None
+    db = token_index.store_path_for("ja")
+    conn = sqlite3.connect(db)
+    conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION + skew}")
+    conn.commit()
+    conn.close()
+    def on_disk():                              # the database and its -wal, as they stand (a mode=ro open leaves an
+        parts = []                              # empty -wal behind: none and an empty one are the same nothing)
+        for p in (db, db + "-wal"):
+            if os.path.exists(p):
+                with open(p, "rb") as f:
+                    parts.append(f.read())
+            else:
+                parts.append(b"")
+        return parts
+    before = on_disk()
+    assert patterns_build.library_size("ja") is None
+    _set(library_tokens=10)
+    assert backfill.growth("ja") is None
+    assert on_disk() == before
+
+
+ZH_LIBRARY = ("城南孙中山纪念馆二月四日宣布，将与台北的一家纪念馆联合举办文献展。\n"
+              "两馆馆长当天下午通过视频通话，就展品借用和展览时间交换了意见。\n")
+ZH_MORE = ("周末我们去了城南的夜市，买了一碗热乎乎的牛肉面。\n"
+           "回家的路上下起了小雨，我们在便利店门口躲了一会儿。\n")
+
+
+@pytest.mark.parametrize("store", ["not built", "another schema"])
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_library_build_before_the_store_is_ready_records_its_own_walk_so_the_set_keeps_up(language, store):
+    # SKEW-READERS R5 (JUNBAN-SIZE): a build while the token store isn't ready (none yet, or another Surasura's schema,
+    # read as not built) recorded no library size, so its set was never rebuilt by itself as the library grew. It
+    # records its own walk's words and files instead, counted as the store counts them: once the store is built the
+    # growth reads 0, and a library that grows rebuilds. Two tiers, a nested folder, CRLF in Chinese.
+    ours, theirs = (LIBRARY, MORE) if language == "ja" else (ZH_LIBRARY, ZH_MORE)
+    paths = [os.path.join(get_data_path(language), "HighPriority", "山の探検", "第1話.txt"),
+             os.path.join(get_data_path(language), "LowPriority", "海辺の町.txt")]
+    for at, text in zip(paths, (ours, theirs)):
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        with open(at, "w", encoding="utf-8", newline="\r\n" if language == "zh" else "\n") as f:
+            f.write(text)
+    if store == "another schema":
+        import sqlite3
+        token_index.reconcile_language(language, paths)
+        conn = sqlite3.connect(token_index.store_path_for(language))
+        conn.execute(f"PRAGMA user_version = {token_index.SCHEMA_VERSION - 1}")
+        conn.commit()
+        conn.close()
+    assert patterns_build.library_size(language) is None
+
+    meta = patterns_build.build(language=language)
+    assert (meta["library_tokens"], meta["library_files"]) == (meta["tokens"], 2) and meta["tokens"] > 20
+
+    token_index.reconcile_language(language, paths)      # the window builds the store: the same library, its own count
+    assert patterns_build.library_size(language) == (meta["library_tokens"], 2)
+    assert backfill.growth(language) == 0.0
+
+
 def test_a_general_corpus_records_no_library(tmp_path):
     # Its meta is no one's library: a general set is never rebuilt from the library, and never measured against it.
     _store([500, 700])

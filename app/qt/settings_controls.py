@@ -376,6 +376,26 @@ class Choice(_Control):
         self.update()
         return True
 
+    def set_options(self, options, value):
+        """New options (value, label[, tip]) with `value` chosen — no signal, no motion; the size follows. -> True when
+        they changed (*Sentences from*'s presets: Custom is an option only while it is the lit one)."""
+        options = _options(options)
+        if options == self._options and self.value() == value:
+            return False
+        held = self._options
+        self._options = options
+        try:
+            self._index = self._cursor = self._find(value)
+        except ValueError:
+            self._options = held
+            raise
+        self._vein.stop()
+        self.setMouseTracking(any(t for _v, _l, t in self._options))
+        self._describe()
+        self.updateGeometry()
+        self.update()
+        return True
+
     def vein(self):
         """The vein's (left, right) as drawn now."""
         return self._vein.span or self._rest(self._index)
@@ -500,6 +520,47 @@ class Choice(_Control):
         for i, ((_v, label, _t), r) in enumerate(zip(self._options, rects)):
             p.setPen(self._ink(i == self._index))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown(label))
+        if self.isEnabled():
+            paint_vein(p, self._vein_rect(self.vein()))
+        if self.hasFocus():
+            paint_ring(p, rects[self._cursor], radius)
+        p.end()
+
+
+class Levels(Choice):
+    """One line of *Sentences from* (SOURCE-PREF): ▲ more · — normal · ▼ less as three painted icons with no words, in
+    one channel, the chosen one bright with its vein under it — `Choice` in all else (one Tab stop, Left / Right move,
+    Space chooses). Each icon's words are its tip, name first (the Qt guide: an icon without words names itself)."""
+
+    ICONS = {"more": "up", "normal": "level", "less": "down"}
+
+    def _describe(self):
+        _v, label, tip = self._options[self._index]
+        self.setAccessibleDescription(spoken(label, tip) or tip or "")     # (an icon has no label: its tip's name)
+
+    def _rects(self):
+        pad_y, _pad_x = self._pads()
+        h = QFontMetricsF(_font("segmented")).height() + 2 * pad_y
+        w = math.ceil(h * 1.25)
+        return [QRectF(i * w, 0, w, h) for i in range(len(self._options))]
+
+    def paintEvent(self, _event):
+        from app.qt import rows             # (the window's painted icons: loaded by then, read only at paint)
+        p = QPainter(self)
+        rects = self._rects()
+        radius = theme.RADII["r-sm"]
+        paint_cut(p, QRectF(0, 0, rects[-1].right(), rects[-1].height()), radius)
+        dpr = self.devicePixelRatioF()
+        edge = max(1, round(dpr)) / dpr
+        for r in rects[1:]:                              # the rib, as `Choice`'s
+            x = round(r.left() * dpr) / dpr
+            inset = r.height() * 0.22
+            p.fillRect(QRectF(x - edge, r.top() + inset, edge, r.height() - 2 * inset), _c("groove"))
+            p.fillRect(QRectF(x, r.top() + inset, edge, r.height() - 2 * inset), _c("groove-lip"))
+        for i, ((value, _label, _t), r) in enumerate(zip(self._options, rects)):
+            side = r.height() * 0.42
+            box = QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side)
+            rows.icon(p, self.ICONS.get(value, "dot"), box, self._ink(i == self._index), max(1.2, 1.5 * _f()))
         if self.isEnabled():
             paint_vein(p, self._vein_rect(self.vein()))
         if self.hasFocus():

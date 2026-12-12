@@ -6,7 +6,7 @@ What a wrong answer would cost: the preview writing `master_manifest.json` itsel
 manifest is the store's copy: the helper's next copy erases the entry after the window said "Added" — IK-2, G4); a
 busy store read as "needs repair"; an add refused by the store hiding the preview the user waited for; a video scored
 against the other language's list (results/ holds one language's run); a video already in the library fetched again;
-bilibili.com fetched though it can't give subtitles; a playlist question answered by a closed window starting a
+bilibili.com fetched without its own tick and sign-in; a playlist question answered by a closed window starting a
 fetch. yt-dlp is always faked; the store is real, on the suite's temp SURASURA_TEST_ROOT, for Japanese and Chinese.
 """
 import json
@@ -101,11 +101,12 @@ def _store(language):
 
 # --- the order ----------------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_bilibili_com_is_refused_before_anything_is_looked_up(language):
+def test_bilibili_com_without_its_tick_is_turned_away_before_anything_is_looked_up(language):
+    # (BILIBILI s3) read signed in since 3.0.27 — but only with bilibili's own tick and a sign-in (test_preview_bilibili)
     _cache(language, language)
     pipe = Pipe(language)
     out = pipe.run("https://www.bilibili.com/bangumi/play/ep5137677")
-    assert out.error == pv.BILIBILI_COM_REFUSED and out.html is None and pipe.steps == []
+    assert out.error == pv.PREVIEW_BILIBILI_NO_TICK and out.html is None and pipe.steps == []
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

@@ -35,8 +35,9 @@ from collections import namedtuple
 from itertools import accumulate
 
 SHAPE = 1                       # the shape's version (SHAPE.md); a change is a NOTE to the page first
-SHAPE_MINOR = 1                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
-#                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before
+SHAPE_MINOR = 2                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
+#                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before. 1.2 (PRESTUDY-NEW,
+#                                 2026-12-10): the head's `pn` and a word's mark 16 (`prestudy`), additive the same way
 MARKER = "<!--JOURNEY-DATA-->"  # where the page's template takes the data, once
 WORD_MEMO = "journey_words.json"   # in results/, beside the ▶'s memos: `WordMemo`
 SHOWN_FILE = "shown.json.gz"        # in results/: the list reader's shown lines (`analyzer.SHOWN_FILE`), its silent ones
@@ -76,12 +77,13 @@ HEAD_SETTINGS = {
 }
 
 _Ep = namedtuple("_Ep", "watched cards status missing removed in_top")
-StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks",
-                        defaults=(None, None))
+StoreFacts = namedtuple("StoreFacts", "items works order cards pre growth library counted marks seen",
+                        defaults=(None, None, None))
 #   items {id: feed row} · works {id: row} · order [id] (the study order, set-aside watched items in their place) ·
 #   cards {id: n} · pre {id: (day, by)} · growth {id: {kind: {...}}} · library: the queue's key (D31) ·
 #   counted {id}: the items Generate's list reads (None: all of `order`) · marks: `Store.watched_marks`' from the same
-#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`)
+#   read (`library_store.UNREAD` when they couldn't be read), what the page is signed with (`_write_journey`) ·
+#   seen {id: (gone through, waiting)}: the marked items' words (`Store.prestudy_rows`, PRESTUDY-NEW; None: unread)
 
 
 # --- values --------------------------------------------------------------------------------------------------------- #
@@ -137,8 +139,13 @@ def page_settings(settings):
     and ⌕'s switch and category (`journey_settings.lookup_values`: Settings' rows, not the page's ⚙)."""
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
-    return {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
-            "known_score": known_score(settings)}
+    out = {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
+           "known_score": known_score(settings)}
+    from app.connect.sentences import ALLOWED, spoilers_of
+    mode = spoilers_of(settings)
+    if mode != ALLOWED:         # SPOILER-SAFE: a word with no line says it waits (C1); Allowed, no key: the page as before
+        out["spoilers"] = mode  # (signed: the run signature holds `logic.spoilers` while it filters)
+    return out
 
 
 def known_score(settings):
@@ -857,6 +864,12 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
             except Exception as e:
                 pre = {}
                 print(f"Warning: the journey couldn't read what was pre-studied: {e}")
+            seen = None
+            if pre:                                                  # PRESTUDY-NEW: no mark, no read
+                try:
+                    seen = store.prestudy_rows(list(pre))
+                except Exception as e:
+                    print(f"Warning: the journey couldn't read the pre-studied words: {e}")
             growth = {}
             grower = getattr(store, "growth_of", None)               # Kura-GS's reader (#585)
             try:
@@ -869,7 +882,7 @@ def store_facts(language, data_dir=None, user_files_dir=None, library=None):
                 marks = store.watched_marks()
             except Exception:
                 marks = library_store.UNREAD        # drawn, never signed as current (`analyzer.signed_render`)
-        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks)
+        return StoreFacts(items, works, order, cards, pre, growth, str(epoch or ""), frozenset(counted), marks, seen)
     except Exception as e:
         print(f"Warning: the journey couldn't read the library store: {e}")
         return None
@@ -1103,7 +1116,46 @@ class Sources:
 
 # --- the render ---------------------------------------------------------------------------------------------------- #
 
-Render = namedtuple("Render", "head chunks blobs stones")
+Render = namedtuple("Render", "head chunks blobs stones prestudy", defaults=(None,))
+#   prestudy: the draw's write for the store (`prestudy`'s PrestudyWrite), or None — `_write_journey` writes it after
+#   the page (PRESTUDY-NEW)
+PrestudyWrite = namedtuple("PrestudyWrite", "seed add drop")
+PRESTUDY_EMPTY = ("", "")       # the seed of an episode marked with no word of its own (no list word has this key)
+
+
+def prestudy(eps, words, facts):
+    """PRESTUDY-NEW (SPEC §5, §6): the words of each pre-studied episode that he hasn't gone through, worked out once,
+    at the draw — every reader (the page's dots, Connect's hold, the door's `state`) reads this result. For each marked
+    episode (`facts.pre`) its words now (`eps[e][8]`, `[7]`: each word once, where it is first met), against its rows
+    (`facts.seen`): a word not gone through waits. -> ({episode index: [its word offsets waiting]}, PrestudyWrite or
+    None): `seed` an episode with no rows yet (its list now, gone through: answer 7; none: PRESTUDY_EMPTY), `add` the
+    words newly waiting, `drop` the waiting ones no longer in its list — only what changed. One set lookup a word of
+    the marked episodes (S2); nothing at all with no mark."""
+    if facts is None or not facts.pre:
+        return {}, None
+    rows = facts.seen
+    if rows is None:                           # unread (a failed read): no dots, no write — never seed over rows
+        return {}, None
+    pn, seed, add, drop = {}, {}, {}, {}
+    for e, ep in enumerate(eps):
+        item = ep[0]
+        if item is None or item not in facts.pre:
+            continue
+        keys = [(_text(row.get("Word")), _text(row.get("Reading"))) for _e, row in words[ep[8]:ep[8] + ep[7]]]
+        if item not in rows:
+            seed[item] = keys or [PRESTUDY_EMPTY]   # none of its own yet: the empty key, so words that join later wait
+            continue
+        seen, before = rows[item]
+        waiting = [n for n, key in enumerate(keys) if key not in seen]
+        if waiting:
+            pn[e] = waiting
+        now = {keys[n] for n in waiting}
+        new = [keys[n] for n in waiting if keys[n] not in before]
+        if new:
+            add[item] = new
+        if before - now:
+            drop[item] = sorted(before - now)
+    return pn, (PrestudyWrite(seed, add, drop) if seed or add or drop else None)
 #   head: dict · chunks: [bytes gz] · blobs: {name: bytes gz} · stones: dict
 
 
@@ -1384,6 +1436,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
         carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
     for e in _ready(plan, names, eps, kw, plan_files) if plan_files is not None else ():
         eps[e][10] |= 8
+    pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
     del names
     del plan_files
     del kw
@@ -1476,7 +1529,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             elif type(hit) is not tuple:
                 hit = hit[1], hit[2]            # [anchor, start, end], as the memo was read
             found_lines.append((text, rel) + hit)
-        marks = marks_of(row, thresholds) | (8 if carded[wid] else 0)
+        marks = marks_of(row, thresholds) | (8 if carded[wid] else 0) | (16 if reading and not listed else 0)
+        #       16: the key's Reading is empty though one is shown (Chinese pinyin) — the page sends the key as it is
         here = ahead[wid] if ahead is not None else -1
         count = int(_num(row.get("Occurrences (File)"))) if here < 0 else here
         try:
@@ -1556,7 +1610,9 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             "chunks": ranges, "dirs": [], "blobs": sorted(blobs),
             "counts": {"eps": len(eps), "words": len(words), "shows": len(shows),
                        "with_new": sum(1 for e in eps if e[7])}}
-    return Render(head, chunks, blobs, stone_pictures())
+    if pn:
+        head["pn"] = {str(e): offsets for e, offsets in pn.items()}   # PRESTUDY-NEW: an episode's words waiting
+    return Render(head, chunks, blobs, stone_pictures(), pre_write)
 
 
 ROW_COLUMNS = frozenset(("Source File", "Source Path", "Word", "Orth", "Forms", "Reading", "Kana", "Modality",

@@ -62,7 +62,8 @@ Placement = namedtuple("Placement",
                        defaults=(None, None, "", None, None, None, None))
 #: `weave` (Kyou-A) is `(group, word, needs, waits, impact, width)` for a card of a `plan(weave=)` group: the group's
 #: index, the word the weave picks it as, what its sentence still needs (`needs`: the unknown words beside it; `waits`:
-#: the list words a held card waits for and its own impact), its `impact` and the run's `width` (Kyou-B) — so `replan`
+#: the list words a held card waits for and its list place), its `impact` (carried; the weave's key reads `sort`
+#: since JUNBAN-ORDER) and the run's `width` (Kyou-B) — so `replan`
 #: weaves a click exactly as the run; None for every other card, and for every card while nothing is woven.
 Placement = namedtuple("Placement", Placement._fields + ("weave",),
                        defaults=tuple(Placement._field_defaults.values()) + (None,))
@@ -153,10 +154,11 @@ def plan(cards, rank_of, exclude=None, number=None, pins=None, out=None, weave=N
     `weave` (Kyou-A, *New cards come from: Current's top two, side by side*; built for any number of groups — Today's
     set reuses it with its pieces): `[[card_id, …], …]`, one group per title. After the pins (and the cards you mined
     yourself, which go ahead of every other), the groups' still-new cards take turns, one from each in order; one that
-    runs out drops out and the rest go on (Anki shows N a day: N/2 from each of two). Each turn takes its group's most
-    useful card: Junban's own tiers (list, then i+1, then more unknowns, then the rest), then the word's place on the
-    whole list (the SCOPE's decision 3: a card's `impact`, the priority list's own key — Score first — whichever order
-    Junban follows; without one, its `rank_of`) — never the order you'd meet them in. Every group's list words go
+    runs out drops out and the rest go on (Anki shows N a day: N/2 from each of two). Each turn takes its group's next
+    card in the order Junban follows: its own tiers (list, then i+1, then more unknowns, then the rest), then the
+    planned order inside a tier — a card's `sort` (the journey's: the order you'll meet them, as the window promises;
+    Score's under *priority*), else its `rank_of` — exactly as the plan without a weave (JUNBAN-ORDER, 3.0.27: the
+    turns took each title's highest-Score word, `impact`, before). Every group's list words go
     first (Kyou-B: the tiers placed with the list); a group with none left waits while another still has one, then all
     take turns with the rest. **The picks condition on each other**: each picked word counts as known for every pick
     after it — a card whose word was already picked is no pick of its own and takes no turn: its own group's goes right
@@ -429,21 +431,23 @@ def _weave(ordered, weave_of, groups, lift, skip, width=None):
         return ordered, 0, per
     inf = float("inf")
 
-    def place_of(impact, rank):
-        if impact is not None:
-            return tuple(impact) if isinstance(impact, (tuple, list)) else (impact,)
+    def place_of(value, rank):
+        if value is not None:
+            return tuple(value) if isinstance(value, (tuple, list)) else (value,)
         return (rank,) if rank is not None else (inf,)
 
     def key(n, satisfied=False):
-        rank, tier, _sort, card = picks[n]
+        rank, tier, sort, card = picks[n]
         order = TIERS.get(tier, 9) if tier else 9
-        place = place_of(card.get("impact") if rank is not None or tier in ("library", "phrase") else None, rank)
+        # JUNBAN-ORDER: a list card's place is the planned order's (`plan`'s sort: `sort`, else `(rank,)`), so a turn
+        # takes its title's next card as Junban orders them without the weave — never the title's best by Score
+        place = place_of(sort if rank is not None or tier in ("library", "phrase") else None, rank)
         if satisfied:
             waits = card.get("waits")
             if waits:                               # a held list card: its list place, once its word is picked
                 order, place = 0, place_of(waits[1], None)
-            elif tier == "multi":
-                order = TIERS["i+1"]
+            # (Kyou-A's other promotion, a `multi` card to i+1 once its words were picked, went with Kyou-D: a pick
+            # off the list carries `waits` or isn't one, and the turns take tier 0 only. TOOLS-SWEEP, JO-3)
         return (order, place, n)                    # n: the planned order breaks every tie
 
     heaps = [[] for _g in range(groups)]

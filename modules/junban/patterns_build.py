@@ -825,16 +825,19 @@ def default_db_path(language="ja", name=None):
 
 def library_size(language="ja"):
     """(words, files) in `language`'s library as the token store counts them now — the words a Generate counts, summed
-    in one query, read without writing anything — or None before there is a store. A library build records what it was
+    in one query, read without writing anything — or None before there is a store (a store of another schema too: read
+    as not built, as every reader of it reads it; SKEW-READERS). A library build records what it was
     built from (`build`: `library_tokens`, `library_files`), and Backfill compares the two to rebuild a set the library
     has outgrown (`backfill.growth`). The store holds the three tiers a Generate reads; Graduated is the build's own."""
-    from app.token_index import store_path_for
+    from app.token_index import SCHEMA_VERSION, store_path_for
     path = store_path_for(language)
     if not os.path.exists(path):
         return None
     try:
         con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
+            if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return None
             words, files = con.execute("SELECT COALESCE(SUM(total), 0), COUNT(*) FROM files").fetchone()
         finally:
             con.close()
@@ -1000,7 +1003,10 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     counts Chinese (patterns_zh.py) into `patterns_zh[_<name>].db`, keyed as the token store keys it
     (Patterns_Chinese_Spec.md §8); `reinforce` is retired and ignored (an old command line may pass it).
     A library build records how big the library was as it read it, as the token store counts it (`library_tokens`,
-    `library_files`): Backfill builds the set again once the library has grown well past that (`backfill.growth`)."""
+    `library_files`): Backfill builds the set again once the library has grown well past that (`backfill.growth`).
+    While the store isn't ready (none yet, another schema: `library_size` None) it records its own walk's words and
+    files instead (JUNBAN-SIZE) — the store keeps a row for every library item, counted, set aside or kept — so the set
+    still keeps up with the library once the store is built."""
     db_path = db_path or default_db_path(language, name)
     kind, root, paths = corpus_files(corpus_dir, language)
     size = library_size(language) if kind == "library" else None     # a general corpus is no one's library
@@ -1050,6 +1056,8 @@ def build(corpus_dir=None, db_path=None, progress=None, language="ja", floor=Non
     if language == "zh":            # keyed in Simplified, cut as the analyzer cuts (Chinese spec §7)
         from modules.junban import patterns_zh
         meta.update(builder_version=patterns_zh.BUILDER_VERSION, script="s", reinforce=False)   # retired
+    if size is None and kind == "library":
+        size = counts.tokens, len(seen)
     if size is not None:
         meta.update(library_tokens=size[0], library_files=size[1])
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)

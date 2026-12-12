@@ -150,6 +150,86 @@ def test_a_deleted_card_whose_word_has_a_new_card_since_is_not_asked(lang, ledge
     assert [a["note_id"] for a in _asked(lang, ledger)["asked"]] == [NOTE + 100, notes[0]]
 
 
+OWN = NOTE - 5_000                  # the learner's own card for the word, older than anything Connect made
+
+
+def _swapped(lang, ledger, new_note, old_note=OWN, state="made", by=None):
+    """A Swap that made `new_note` beside the learner's `old_note` (decision 6: the old one suspended, not deleted)."""
+    from app.connect import swap
+    swap.ensure(ledger)
+    word, reading, _s = LINES[lang][0]
+    with ledger.transaction():
+        ledger.conn.execute("INSERT INTO swaps (language, word, reading, old_note, by, state, kind, new_note, at, "
+                            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (lang, word, reading, old_note, by or swap.BY_SWAP, state, swap.NEW_CARD, new_note,
+                             "2026-11-22T10:00:00Z", "2026-11-22T10:00:00Z"))
+
+
+def _gone_with(lang, ledger, notes, anki):
+    with c.store(lang) as s:
+        library.notes_gone(s, notes)
+        return deleted.seen(lang, notes, s, state_of=_never, ledger=ledger, anki=anki)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_swaps_new_card_deleted_while_the_card_it_replaced_is_still_in_anki_is_never_asked(lang, ledger):
+    # why (RR-3AA6D0): the learner copied a Swap's new card onto their own old card and deleted the new one: the old
+    # card holds the word, nothing is left to decide — one Anki look at the old card, never a wider "any card" rule
+    from tests.connect.test_deleted_cards_every_run import FakeAnki
+    _item, notes = _made(lang, ledger, n=2)
+    _swapped(lang, ledger, notes[0])
+    anki = FakeAnki(still_there={OWN})
+    _gone_with(lang, ledger, notes, anki)
+    assert [a["note_id"] for a in _asked(lang, ledger)["asked"]] == [notes[1]], "the plain delete is still asked"
+    assert anki.asked == 1
+    rec = _asked(lang, ledger)
+    assert (rec["known"], rec["ignored"]) == (0, 0), "kept by its old card: never counted as known or ignored"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("case", ["old-gone-too", "anki-down", "no-anki", "swap-undone", "bad-card"])
+def test_a_swaps_new_card_is_asked_as_before_when_its_old_card_is_gone_or_anki_cant_say(lang, ledger, case):
+    # why: the old card deleted too (or a Bad card's, whose old card is the one deleted), Anki not answering, no Anki
+    # handed to the look, or a Swap taken back: nothing proves the word is held — asked, today's behaviour
+    from tests.connect.test_deleted_cards_every_run import FakeAnki
+    _item, notes = _made(lang, ledger, n=1)
+    from app.connect import swap
+    if case == "bad-card":                      # a Bad card's old card is the Connect card the learner deleted
+        _swapped(lang, ledger, notes[0], old_note=NOTE - 1, by=swap.BY_BAD_CARD)
+    else:
+        _swapped(lang, ledger, notes[0], state="undone" if case == "swap-undone" else "made")
+    anki = {"old-gone-too": FakeAnki(still_there=()), "anki-down": FakeAnki(still_there={OWN}, down=1),
+            "no-anki": None, "swap-undone": FakeAnki(still_there={OWN}), "bad-card": FakeAnki(still_there={OWN})}[case]
+    assert _gone_with(lang, ledger, notes, anki) == 1
+    assert [a["note_id"] for a in _asked(lang, ledger)["asked"]] == notes
+
+
+def test_a_big_look_reads_every_swap_in_parts(ledger, monkeypatch):
+    # why (review): the swaps are read in parts (SQLite's variable limit): a card in a later part is held back too
+    from app.connect import shelf
+    from tests.connect.test_deleted_cards_every_run import FakeAnki
+    monkeypatch.setattr(shelf, "GONE_CHUNK", 1)
+    _item, notes = _made("ja", ledger, n=3)
+    _swapped("ja", ledger, notes[0])
+    _swapped("ja", ledger, notes[2], old_note=OWN - 1)
+    _gone_with("ja", ledger, notes, FakeAnki(still_there={OWN, OWN - 1}))
+    assert [a["note_id"] for a in _asked("ja", ledger)["asked"]] == [notes[1]]
+
+
+def test_the_real_look_hands_anki_to_the_swap_check(real_look):
+    # why: the look's own Anki answers the old card's question (no second connection), and the card isn't asked
+    from app.connect import runner
+    from tests.connect.test_deleted_cards_every_run import FakeAnki
+    with Ledger() as led:
+        _item, notes = _made("ja", led, n=1)
+        _swapped("ja", led, notes[0])
+    steps = runner.Steps({"connect_enabled": True})
+    steps._anki = lambda: FakeAnki(still_there={OWN})
+    assert steps.notes_gone("ja") == notes
+    with Ledger() as led:
+        assert deleted.status_of(led.conn, "ja")["asked"] == []
+
+
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_newer_card_surasuras_tidy_deleted_never_hides_the_ask_and_one_its_undo_put_back_does(lang, ledger):
     # why: a Bad card's Undo (and any tidy) takes the newer card out of Anki: the deleted card must ask again, never

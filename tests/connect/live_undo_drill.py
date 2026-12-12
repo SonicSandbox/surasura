@@ -6,7 +6,7 @@ the suites; by hand, with locks/anki.lock taken by hand (board lines) and Anki o
 - A test batch: six Basic notes in deck DevTest, each front a real word, as one finished job of a scratch ledger
   (its outcomes `made`, with the notes' ids). Five carry the job's tag (`surasura::connect::<ledger uid>-<job>`), one
   doesn't; every one carries the drill's own tag (`surasura::connect::test-p25undo-<run>`) for the teardown.
-- The shelf shown and put back: two of the batch's cards shelved (`shelf.shelve`), the status record lists the
+- The shelf shown and put back: two of the batch's cards shelved (`shelf_rows.shelve`: an older build's shelf), the status record lists the
   restore point, `undo.restore_shelf` puts it back; the ledger records them as yours (`back_by` you: never shelved
   again, ✅ P2.5-2).
 - Then: one card studied (`answerCards`), one note edited (its field, after the grace), one card suspended by you.
@@ -50,6 +50,7 @@ def main():
     sys.path.insert(0, REPO)
     from app import anki_connect
     from app.connect import shelf, status, undo
+    from tests.connect import shelf_rows
     from app.connect.ledger import Ledger
 
     def ask(action, **params):
@@ -88,11 +89,11 @@ def main():
 
         # the shelf shown and put back
         sanki = shelf.AnkiConnectAnki(a.url)
-        restore = shelf.shelve(sanki, ledger, "ja", [shelf.Card(card_of[shelved], shelved, WORDS[1], 1)], "drill")
+        restore = shelf_rows.shelve(sanki, ledger, "ja", [shelf.Card(card_of[shelved], shelved, WORDS[1], 1)], "drill")
         record = status.read(["ja"], path=path)["languages"]["ja"]["shelf"]
         out["shelf_listed"] = [r["run"] for r in record["runs"]] == [restore] and record["on_shelf"] == 1
         out["shelf_back"] = undo.restore_shelf(sanki, ledger, restore)
-        out["shelf_kept_as_yours"] = card_of[shelved] in shelf.kept(ledger)
+        out["shelf_kept_as_yours"] = card_of[shelved] in shelf_rows.kept(ledger)
         out["shelf_left_suspended"] = len(ask("findCards", query=f'"tag:{drill_tag}" is:suspended'))
         say("shelf", restore, out["shelf_back"], out["shelf_kept_as_yours"])
 

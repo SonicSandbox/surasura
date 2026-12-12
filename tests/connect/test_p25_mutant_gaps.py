@@ -5,20 +5,19 @@ What each test holds still, and what a wrong answer would cost:
   * a note one of whose cards Anki doesn't describe is kept (never deleted unread);
   * an undone note that sat on the shelf leaves the shelf, recorded as undone (not as yours): the record would
     otherwise count a deleted card as shelved, and a wrong `back_by` would read as your choice;
-  * Connect's shelf never picks a card you took off it (✅ P2.5-2), through `Steps._shelve` itself;
-  * `tidy` never writes while you review; a shelf write whose note mods Anki can't give still goes (recorded unknown);
+  * `tidy` never writes while you review; a shelf row whose note mods Anki couldn't give still goes (recorded unknown);
   * Anki not answering while a half-done undo is finished never stops the run;
   * `surasura-cli logs --save` answers with the zip and how many files it holds.
 
 Real Japanese words, fake Anki, real SQLite in temp folders; no network, no sleeps.
 """
-import contextlib
 import os
 import time
 
 import pytest
 
 from app.connect import runner, shelf, undo
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 from tests import cli_helpers as h
 from tests.connect.fake_steps import FakeSteps
@@ -58,41 +57,18 @@ def test_an_undone_note_on_the_shelf_leaves_it_recorded_as_undone(ledger):
     assert done["deleted"] == [101]
     back_at, back_by = ledger.conn.execute("SELECT back_at, back_by FROM shelf WHERE card_id = 1010").fetchone()
     assert back_at is not None and back_by == "undone"
-    assert 1010 not in shelf.kept(ledger)
-
-
-def test_the_shelf_never_picks_a_card_you_took_off_it(ledger, monkeypatch):
-    steps = runner.Steps({"connect_enabled": True})
-    anki = ShelfAnki({11: 1, 12: 2})
-    shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap", run="run-a")
-    shelf.restore(anki, ledger, "run-a")                    # you put it back: never shelved again
-    steps._list_order = lambda lang: {}
-    steps._open = lambda lang: contextlib.nullcontext(object())
-    steps._top_words = lambda lang, store: {}
-    steps._anki = lambda: anki
-    monkeypatch.setattr(shelf, "made_notes", lambda store: {1: (7, "気配"), 2: (7, "溜め息")})
-    monkeypatch.setattr(shelf, "pinned_items", lambda store: set())
-    monkeypatch.setattr(shelf, "finished_items", lambda store, made: set())
-    monkeypatch.setattr(shelf, "cards", lambda a, q, made: [shelf.Card(11, 1, "気配", 7), shelf.Card(12, 2, "溜め息", 7)])
-    offered = []
-
-    def plan(waiting, *a, **k):
-        offered.extend(c.card_id for c in waiting)
-        return []
-    monkeypatch.setattr(shelf, "plan", plan)
-    assert steps._shelve("ja", ledger, [], 300, 300) == 0
-    assert offered == [12], "the card you put back is never offered to the shelf"
+    assert 1010 not in shelf_rows.kept(ledger)
 
 
 def test_tidy_never_writes_while_you_review(ledger):
     anki = ShelfAnki({11: 1})
-    shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "勇気", 7)], "the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "勇気", 7)], "the cap", run="run-a")
     anki.suspended.discard(11)
     anki.busy = True
     with pytest.raises(shelf.Reviewing):
         shelf.tidy(anki, ledger)
     assert shelf.SHELF_TAG in anki.tags[1]
-    assert 11 not in shelf.kept(ledger)
+    assert 11 not in shelf_rows.kept(ledger)
 
 
 def test_a_shelf_write_goes_when_anki_cant_give_the_notes_mods(ledger):
@@ -101,7 +77,7 @@ def test_a_shelf_write_goes_when_anki_cant_give_the_notes_mods(ledger):
     def broken(note_ids):
         raise OSError("Anki stopped answering")
     anki.note_mods = broken
-    run = shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "約束", 7)], "the cap", run="run-a")
+    run = shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "約束", 7)], "the cap", run="run-a")
     assert run == "run-a" and 11 in anki.suspended
     mod = ledger.conn.execute("SELECT mod_shelved FROM shelf WHERE card_id = 11").fetchone()[0]
     assert mod is None, "unknown: an undo then keeps the note"

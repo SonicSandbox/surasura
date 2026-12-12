@@ -1,4 +1,4 @@
-"""The shelf's suspend, un-suspend and tag writes happen only while Anki's writer is held (P2.4 row 2.4.11; mutant
+"""The shelf's un-suspend and untag writes happen only while Anki's writer is held (P2.4 row 2.4.11; mutant
 P2.4-F18; `tidy` while you review is P2.5's `test_p25_mutant_gaps.py`).
 
 What a wrong answer would cost: a suspend or a tag written while 順 or Backfill writes the same notes (Anki's one
@@ -10,6 +10,7 @@ is checked, not what the shelf says it did. The ledger is a real SQLite file in 
 import contextlib
 
 from app.connect import shelf
+from tests.connect import shelf_rows
 from tests.connect.test_shelf_anki import FakeAnki, ledger  # noqa: F401  (fixture)
 
 
@@ -54,15 +55,8 @@ class LockedAnki(FakeAnki):
 def _three(ledger):
     anki = LockedAnki({11: 1, 12: 2, 13: 3})
     chosen = [shelf.Card(11, 1, "上層部", 7), shelf.Card(12, 2, "一生懸命", 7), shelf.Card(13, 3, "気配", 7)]
-    assert shelf.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a") == "run-a"
+    assert shelf_rows.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a") == "run-a"
     return anki
-
-
-def test_shelve_tags_and_suspends_inside_one_writer(ledger):
-    anki = _three(ledger)
-    assert anki.entered == ["Connect's shelf"]
-    assert anki.suspended == {11, 12, 13}
-    assert all(anki.tags[n] == {shelf.SHELF_TAG} for n in (1, 2, 3))
 
 
 def test_restore_unsuspends_and_untags_inside_its_own_writer(ledger):

@@ -9,7 +9,7 @@ suites; by hand, with locks/anki.lock taken by hand (board lines) and Anki open 
   front one of the list's words) to 300, then 1,000 waiting; `surasura-cli junban --auto` on a scratch root pointed
   at deck DevTest, its list the 298 words of `tests/Test Resources/ja/expected_output.csv` written as the scratch
   root's `results/` lists: wall time, moves, and moves on a second run (expected 0).
-- `shelf` (2.4.11): 50 of the test notes shelved through `shelf.shelve` and brought back through
+- `shelf` (2.4.11): 50 of the test notes shelved through `shelf_rows.shelve` (an older build's shelf) and brought back through
   `shelf.bring_back`; then `findCards` checks: suspended and tagged, then neither.
 - `idle`: `surasura-cli connect` with nothing to do: start to exit; and waiting on Anki "closed" (a dead address)
   for one look: CPU seconds.
@@ -169,6 +169,7 @@ def _junban(root, a, ask):
 
 def _shelf(a, ask, notes, tag):
     from app.connect import shelf
+    from tests.connect import shelf_rows
     from app.connect.ledger import Ledger
     anki = shelf.AnkiConnectAnki(a.url)
     cards = ask("findCards", query=" OR ".join(f"nid:{n}" for n in notes))
@@ -176,7 +177,7 @@ def _shelf(a, ask, notes, tag):
     chosen = [shelf.Card(c["cardId"], c["note"], "drill", 1) for c in info]
     with Ledger() as ledger:
         started = time.perf_counter()
-        run = shelf.shelve(anki, ledger, "ja", chosen, "drill")
+        run = shelf_rows.shelve(anki, ledger, "ja", chosen, "drill")
         shelved_ms = round((time.perf_counter() - started) * 1000, 1)
         suspended = len(ask("findCards", query=f'"tag:{tag}" "tag:{shelf.SHELF_TAG}" is:suspended'))
         started = time.perf_counter()

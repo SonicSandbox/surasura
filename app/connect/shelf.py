@@ -4,14 +4,13 @@
 - **The cap** (`connect_backlog_cap`, default 300, "keep up to N Surasura cards waiting"), **one per language** (✅
   SD4 changed, charter D31: a number is each language's, `{lang: n}` each its own): *waiting* = **every new, unsuspended
   note in the decks you chose plus Connect's own** (laptop round 7 #41, Sonic's B3-2 A, 2026-10-22: one count, the
-  bottom bar's; `runner.Steps.waiting_count` over `anki_sync.backlog_query`) — before, Connect's own notes alone
-  (`waiting_count` here, still the shelf's own count of its cards). Connect tops up:
+  bottom bar's; `runner.Steps.waiting_count` over `anki_sync.backlog_query`) — before, Connect's own notes alone. Connect tops up:
   it mines while fewer than N wait, checked before a job's first batch (never mid-episode), and waits (*Your N cards are waiting*) at the cap; as
   you study, the next look tops up. A whole episode at a time: one batch can take it over N by its own words. The
   learner's own cards count toward N but are never touched (they don't carry Connect's tag).
 - **The shelf** (in 2.x too, ✅ P2.4-1): at the cap, once a run, Connect's waiting cards are ranked by Junban's order
   (the list's: a word's place on it, a word no longer listed behind every listed one) against the words the next batch
-  needs. Only on **a big gap** — at least a quarter of the cap (`gap_needed`: 75 at 300, ✅ P2.4-2) of the waiting
+  needs. Only on **a big gap** — at least a quarter of the cap (75 at 300, ✅ P2.4-2) of the waiting
   cards rank behind every word the batch needs — the lowest go to the shelf (suspended, tagged `surasura::shelf`),
   as many as make room for the batch, never more than rank behind it. **A pinned show's cards never** (✅ N7: "if
   they are pinned then they are at the front"). Nothing else moves a card on its own; nothing is ever deleted here.
@@ -19,7 +18,7 @@
   ranking and suspending are Junban's, Connect only makes cards): the runner no longer asks the shelf, and Connect
   waits at the cap; the cap counts only the cards still on your list (`runner.Steps.waiting_count`). The cards
   already on the shelf stay, said in *Needs you* (`app/services/needs.py`'s `SHELVED`: *Put back* · *Leave them*).
-- **Remove** (✅ N7): a finished show's "remove" = `shelve_item`: its never-seen Connect cards shelved now, undoable.
+  Lean 2 took the shelving itself out (`plan`, `shelve`, `shelve_item`): what remains reads and undoes it.
 - **The swap-in** (✅ P2.4-5 ⭐): a shelved word one of the top 20 needs again comes back from the shelf (un-suspended,
   its tag taken off), never made again. Its card's line still from the journey (its show not finished or removed) →
   only that; from a finished or dropped show → also marked for 3.1's rewrite (Swap, P6.1), with the journey item that
@@ -29,8 +28,7 @@
   written (adversary B #12); `restore(run)` puts every card of a run back (un-suspended, tag off) — the cards still
   suspended by the shelf only. P2.5 shows the restore points (`status`) and puts one back (`undo.restore_shelf`,
   `surasura-cli undo --shelf RUN`). Each row records who took its card off the shelf (`back_by`, ✅ P2.5-2): you (put
-  back, or un-suspended in Anki) → never shelved again (`kept`); the swap-in → it may be shelved again later. `shelve_item` has no
-  2.x caller: 3.0's window (Mado) offers *remove* (adversary B #14).
+  back, or un-suspended in Anki) → never shelved again; the swap-in → it may be shelved again later.
 - **The tag is the note's**: taking a card off the shelf (the swap-in, a restore, a card you un-suspended) leaves
   the tag on a note whose other card is still shelved (review B #10, adversary B #13).
 
@@ -42,10 +40,7 @@ import datetime
 import json
 
 SHELF_TAG = "surasura::shelf"
-CONNECT_TAG = "surasura::connect::*"
-WAITING_QUERY = f'"tag:{CONNECT_TAG}" is:new -is:suspended'
 SHELVED_QUERY = f'"tag:{SHELF_TAG}"'
-NOT_LISTED = 10 ** 9            # a word no longer on the list ranks behind every listed one
 
 _SQL = (
     """CREATE TABLE IF NOT EXISTS shelf (
@@ -71,11 +66,6 @@ _SQL = (
 
 def _now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def gap_needed(cap):
-    """A big gap (✅ P2.4-2, 🧭 a quarter of the cap): this many waiting cards behind the batch's words, at least 1."""
-    return max(1, -(-int(cap) // 4))
 
 
 # Who took a card off the shelf (P2.5, ✅ Sonic 2026-10-08 P2.5-2): you — put back (a restore point) or un-suspended in
@@ -115,39 +105,13 @@ def _mods(anki, note_ids):
 class Card:
     """One of Connect's cards in Anki: `card_id`, `note_id`, its `word` and `item_id` (the store's made words)."""
 
-    __slots__ = ("card_id", "note_id", "word", "item_id", "rank")
+    __slots__ = ("card_id", "note_id", "word", "item_id")
 
-    def __init__(self, card_id, note_id, word=None, item_id=None, rank=NOT_LISTED):
-        self.card_id, self.note_id, self.word, self.item_id, self.rank = card_id, note_id, word, item_id, rank
+    def __init__(self, card_id, note_id, word=None, item_id=None):
+        self.card_id, self.note_id, self.word, self.item_id = card_id, note_id, word, item_id
 
     def __repr__(self):
-        return f"Card({self.card_id}, {self.word}, rank {self.rank})"
-
-
-def plan(waiting, needed_ranks, cap, count, pinned_items=(), top_words=(), finished_items=()):
-    """Which waiting cards go to the shelf -> [Card], lowest first; [] on a small gap.
-
-    `waiting`: Connect's waiting cards (each with its rank); `needed_ranks`: the list places of the words the next
-    batch makes; `count`: how many wait now. A card is *behind* when it ranks behind every needed word; a pinned
-    item's cards never are, nor a card whose word one of the top 20 holds (`top_words`: the swap-in would bring it
-    straight back — row 2.4.11's "the top 20's words", adversary B #5). A finished or gone show's cards
-    (`finished_items`) are candidates whatever their rank, and go first (✅ N7: "the shelf's first candidates";
-    intent keeper P2.4-B #6: in 3.0 Finished marks no word known, so rank alone would not put them first). The gap is
-    big at `gap_needed(cap)` candidates; then they are shelved, finished first and then the lowest, as many as make
-    room for the batch (count + its words − cap), never more than are candidates."""
-    if not needed_ranks:
-        return []
-    worst = max(needed_ranks)
-    pinned = set(pinned_items or ())
-    top = set(top_words or ())
-    done = set(finished_items or ())
-    behind = [c for c in waiting if (c.rank > worst or c.item_id in done) and c.item_id not in pinned
-              and c.word is not None and c.word not in top]
-    if len(behind) < gap_needed(cap):
-        return []
-    behind.sort(key=lambda c: (c.item_id not in done, -c.rank, -c.card_id))
-    room = max(0, int(count) + len(needed_ranks) - int(cap))
-    return behind[:room]
+        return f"Card({self.card_id}, {self.word})"
 
 
 class AnkiConnectAnki:
@@ -183,17 +147,9 @@ class AnkiConnectAnki:
         from app import anki_connect
         return anki_connect.writer(verb, wait=10.0)
 
-    def suspend(self, card_ids):
-        from modules.junban import ankiconnect
-        _taken(ankiconnect.suspend(self.url, card_ids), "suspend")
-
     def unsuspend(self, card_ids):
         from modules.junban import ankiconnect
         _taken(ankiconnect.unsuspend(self.url, card_ids), "unsuspend")
-
-    def add_tag(self, note_ids, tag):
-        from modules.junban import ankiconnect
-        _taken(ankiconnect.add_tags(self.url, note_ids, tag), "addTags")
 
     def remove_tag(self, note_ids, tag):
         from modules.junban import ankiconnect
@@ -219,14 +175,6 @@ class Reviewing(Exception):
     """You started reviewing: nothing was written."""
 
 
-def waiting_count(anki, made=None):
-    """How many of Connect's cards wait (new, not suspended): with `made` ({note id: (item, word)}, one language's
-    store), only that language's — one cap per language (D31); without it, every language's (one request)."""
-    if made is None:
-        return len(anki.find_cards(WAITING_QUERY))
-    return len(cards(anki, WAITING_QUERY, made))
-
-
 def cards(anki, query, made):
     """[Card] for the cards `query` finds whose note Connect made (`made`: {note id: (item id, word)}): a card of a
     note it can't place (another library's, a note the store doesn't know) is never touched."""
@@ -240,37 +188,6 @@ def cards(anki, query, made):
             item_id, word = made[note]
             out.append(Card(info.get("cardId"), note, word, item_id))
     return out
-
-
-def shelve(anki, ledger, language, chosen, why, run=None):
-    """Suspend `chosen` (cards) and tag their notes `surasura::shelf`, holding Anki's writer, asked first whether
-    you're reviewing; each recorded in the ledger under `run` (the restore point) -> the run id. The rows go in first,
-    so a kill half-way still leaves a restore point (`restore` touches only cards the shelf holds suspended; adversary
-    B #12); a write Anki doesn't take raises and takes the rows out again. The tag goes on before the suspend: a
-    suspend Anki doesn't take leaves a tagged waiting card (`tidy` takes the tag off), never a suspended card without
-    the tag, which would read as yours (review B #8)."""
-    if not chosen:
-        return None
-    run = run or datetime.datetime.now().strftime("shelf-%Y%m%d-%H%M%S-%f")
-    with anki.writer("Connect's shelf"):
-        if anki.reviewing():
-            raise Reviewing()
-        mods = _mods(anki, [c.note_id for c in chosen])
-        now = _now()
-        with ledger.transaction():
-            ensure(ledger)
-            ledger.conn.executemany("INSERT OR REPLACE INTO shelf (card_id, note_id, language, item_id, word, run, "
-                                    "why, shelved_at, mod_shelved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                    [(c.card_id, c.note_id, language, c.item_id, c.word, run, why, now,
-                                      mods.get(c.note_id)) for c in chosen])
-        try:
-            anki.add_tag(sorted({c.note_id for c in chosen}), SHELF_TAG)
-            anki.suspend([c.card_id for c in chosen])
-        except Exception:
-            with ledger.transaction():
-                ledger.conn.execute("DELETE FROM shelf WHERE run = ?", (run,))
-            raise
-    return run
 
 
 def _untag(anki, cards_back):
@@ -382,17 +299,6 @@ def restore(anki, ledger, run):
     return len(cards_back)
 
 
-def kept(ledger):
-    """The card ids you took off the shelf yourself (put back, or un-suspended in Anki): never shelved again by
-    Connect (✅ P2.5-2). One the swap-in brought back (`surasura`) may be shelved again, like any card."""
-    if not ledger.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shelf'").fetchone():
-        return set()
-    if "back_by" not in {r[1] for r in ledger.conn.execute("PRAGMA table_info(shelf)")}:
-        return set()
-    return {r[0] for r in ledger.conn.execute(f"SELECT DISTINCT card_id FROM shelf WHERE back_by IN "
-                                              f"({','.join('?' * len(YOURS))})", YOURS)}
-
-
 def runs(ledger, language=None):
     """The shelf's restore points, newest first: [{run, cards, why, at, back}]."""
     ensure(ledger)
@@ -431,15 +337,6 @@ def finished_items(store, made):
     return out
 
 
-def ranks(listed):
-    """{word: its best place on the list} from the list's {(Word, Reading): place}."""
-    out = {}
-    for (word, _reading), place in (listed or {}).items():
-        if word not in out or place < out[word]:
-            out[word] = place
-    return out
-
-
 GONE_CHUNK = 500
 
 
@@ -453,11 +350,3 @@ def gone_notes(anki, ids, chunk=GONE_CHUNK):
         part = ids[at:at + chunk]
         there.update(int(n) for n in anki.find_notes("nid:" + ",".join(str(n) for n in part)))
     return [n for n in ids if n not in there]
-
-
-def shelve_item(anki, ledger, store, language, item_id):
-    """A finished show's "remove" (✅ N7): its never-seen Connect cards (new, not suspended) shelved now, undoable —
-    never deleted -> the run id, or None when it had none. No 2.x window calls it yet (3.0's does: adversary B #14)."""
-    made = {n: v for n, v in made_notes(store).items() if v[0] == item_id}
-    chosen = cards(anki, WAITING_QUERY, made)
-    return shelve(anki, ledger, language, chosen, f"removed: item {item_id}")

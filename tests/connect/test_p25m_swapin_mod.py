@@ -15,6 +15,7 @@ import contextlib
 import pytest
 
 from app.connect import shelf
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 
 # The mod Anki gives a note once a write touches it (the un-suspend, the untag). Distinct from every seeded mod.
@@ -88,7 +89,7 @@ def test_bring_back_records_the_notes_mod_and_surasura_as_the_one_who_brought_it
     # note's (not the card's) and must be the value Anki holds just before Connect's un-suspend.
     anki = FakeAnki({11: 1, 12: 2}, {1: 1760000001, 2: 1760000002})
     chosen = [shelf.Card(11, 1, "上層部", 7), shelf.Card(12, 2, "溜め息", 7)]
-    shelf.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
 
     # The learners' notes change in Anki after the shelving; the swap-in must read each note's own newer mod.
     # Why both cards in one call: a swap-in that records only the first card's mod, or swaps mods between notes,

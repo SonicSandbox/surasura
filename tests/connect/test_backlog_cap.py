@@ -11,7 +11,7 @@ Against `FakeSteps` (real words, item 1 = 3 words); the 2-minute look is the inj
 """
 import pytest
 
-from app.connect import runner, shelf
+from app.connect import runner
 from app.connect.ledger import Ledger
 from tests.connect.fake_steps import FakeSteps
 
@@ -33,12 +33,6 @@ def _run(tmp_path, ledger, plan, looks=5, clear=None):
             steps.plan.pop(key, None)
     summary = runner.run({}, ["ja"], steps=steps, ledger=ledger, sleep=sleep, looks=looks)
     return steps, summary, slept
-
-
-def test_the_waiting_query_counts_only_connects_own_new_unsuspended_cards():
-    # why: a suspended card or the learner's own note must never count against the cap, or the cap fills with cards
-    # Connect didn't make and the job waits for nothing
-    assert shelf.WAITING_QUERY == '"tag:surasura::connect::*" is:new -is:suspended'
 
 
 @pytest.mark.parametrize("waiting", [0, 299])

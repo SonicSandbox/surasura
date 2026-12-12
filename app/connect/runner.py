@@ -4546,7 +4546,6 @@ class Steps:
         self._serves(lang, got)
         from app.connect import sentences
         sentences.read_ahead(lang)          # the sentence choice at level >= 1: the table's head + the dates, now
-        self._shelved = set()
         try:
             self.notes_gone(lang)
             self.shelf_session(lang, ledger)
@@ -5011,65 +5010,6 @@ class Steps:
             return verbs._listed(SimpleNamespace(wait=WAIT_S), lang)
         except CliError:
             return None
-
-    def shelve(self, lang, ledger, todo, count, cap):
-        """The shelf's plan (a big gap only), shelved -> how many. A look that waits (you review, another writer, Anki
-        gone) spends no try (review B #2, #3). No caller at the cap since Kyou-SH (Sonic 2026-11-20: Connect never
-        suspends by itself); its shelf stays for the cards already on it (*Put back*, the swap-in)."""
-        from app import anki_connect, locks
-        from app.connect import shelf
-        if lang in getattr(self, "_shelved", set()):
-            return 0
-        try:
-            shelved = self._shelve(lang, ledger, todo, count, cap)
-        except ImportError:                 # Junban isn't installed: the shelf is skipped and named (S10)
-            self._shelved = getattr(self, "_shelved", set()) | {lang}
-            self._say(lang, SHELF_NO_JUNBAN)
-            return 0
-        except shelf.Reviewing:
-            raise Wait(REVIEWING, resume="mining") from None
-        except locks.Busy:
-            raise Wait(WRITER_BUSY, resume="mining") from None
-        except anki_connect.AnkiError as e:
-            raise _anki_wait(self.url, "mining", e) from None
-        self._shelved = getattr(self, "_shelved", set()) | {lang}
-        return shelved
-
-    def shelf_tried(self, lang):
-        """Has this run's shelf had its one try for `lang`?"""
-        return lang in getattr(self, "_shelved", set())
-
-    def _shelve(self, lang, ledger, todo, count, cap):
-        from app.connect import shelf
-        order = self._list_order(lang) or {}
-        ranks = shelf.ranks(order)
-        with self._open(lang) as store:
-            made = shelf.made_notes(store)
-            # never the cards of an episode you asked for (*Mine now*: mined past the cap, `held_by_cap`) — the shelf
-            # taking them would undo your press (laptop round 7 #42, review r42 #2); the ledger keeps every ask
-            pinned = shelf.pinned_items(store) | {j["item_id"] for j in ledger.jobs(lang)       # this run's asks
-                                                  if j.get("asked_at") and (j["state"] not in ENDED
-                                                                            or (j.get("updated_at") or "") >= self._began)}
-            finished = shelf.finished_items(store, made)
-            holder = self._top_words(lang, store)
-        anki = self._anki()
-        kept = shelf.kept(ledger)               # taken off the shelf by you: never shelved again (✅ P2.5-2)
-        waiting = [c for c in shelf.cards(anki, shelf.WAITING_QUERY, made) if c.card_id not in kept]
-        for card in waiting:
-            card.rank = ranks.get(card.word, shelf.NOT_LISTED)
-        needed = [ranks.get(w["word"], shelf.NOT_LISTED) for w in todo]
-        chosen = shelf.plan(waiting, needed, cap, count, pinned, holder, finished)
-        if not chosen:
-            return 0
-        if len(chosen) < count + len(needed) - cap:
-            # the count holds your own new cards too (B3-2 A), the shelf takes only Connect's: shelving that can't
-            # bring the batch under the cap suspends cards for nothing (review r2 #3) — nothing is shelved
-            self._say(lang, f"the shelf can't make room: {count} cards wait, {len(chosen)} of the cards made for you could go.")
-            return 0
-        run = shelf.shelve(anki, ledger, lang, chosen, "the cap: less relevant than the top 20's next words")
-        self._say(lang, f"{len(chosen)} waiting cards made for you went to the shelf (suspended in Anki, tagged "
-                        f"{shelf.SHELF_TAG}; restore point {run}).")
-        return len(chosen)
 
     def _say(self, lang, line):
         log.info("Connect's shelf (%s): %s", lang, line)

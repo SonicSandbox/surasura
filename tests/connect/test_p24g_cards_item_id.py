@@ -15,6 +15,6 @@ def test_cards_keeps_each_cards_item_id_from_its_note():
     anki = FakeAnki({11: 1, 12: 2})
     made = {1: (7, "上層部"), 2: (8, "気配")}
 
-    found = shelf.cards(anki, shelf.WAITING_QUERY, made)
+    found = shelf.cards(anki, '"tag:surasura::connect::*" is:new -is:suspended', made)
 
     assert sorted((c.card_id, c.item_id) for c in found) == [(11, 7), (12, 8)]

@@ -302,8 +302,6 @@ def anki_writes(root=ROOT, files=None):
 _CONNECT = "Connect: makes cards — never another card's state, except undoing its own batch / bringing its own " \
            "set-aside card back"
 _JUNBAN = "Junban: orders Anki's new cards; your own cards off the list: Leave them · At the back · Set aside"
-_SHELF = "overlaps: Connect's shelf vs Junban's Suspend them (Kyou-SH 3.0.17) — the shelf's code has no caller, " \
-         "kept for its tests, listed to retire"
 _TIDY = "Tidy / Torii: keep Anki uncluttered — Connect's own never-studied cards past the window, backup + Undo; " \
         "never delete anything without a backup"
 
@@ -322,12 +320,8 @@ ANKI_WRITERS = {
     ("modules/junban/ankiconnect.py", "remove_tags"): ("Junban", _JUNBAN, "the door: `removeTags`"),
     ("modules/junban/ankiconnect.py", "set_due_checked"): ("Junban", _JUNBAN, "the door: positions read back "
                                                            "before each request (`set_due`)"),
-    ("app/connect/shelf.py", "AnkiConnectAnki.suspend"): ("Connect", _SHELF, "the shelf's Anki adapter: its one "
-                                                          "caller, `shelve`, is unreachable in the app (below)"),
     ("app/connect/shelf.py", "AnkiConnectAnki.unsuspend"): ("Connect", _CONNECT, "the shelf's Anki adapter: its own "
                                                             "set-aside cards back"),
-    ("app/connect/shelf.py", "AnkiConnectAnki.add_tag"): ("Connect", _CONNECT, "the shelf's Anki adapter: the "
-                                                          "shelf's own tag"),
     ("app/connect/shelf.py", "AnkiConnectAnki.remove_tag"): ("Connect", _CONNECT, "the shelf's Anki adapter: the "
                                                              "shelf's own tag off"),
     ("app/connect/undo.py", "AnkiConnectUndo.delete_notes"): ("Connect", _CONNECT, "Undo this batch's adapter"),
@@ -347,9 +341,6 @@ ANKI_WRITERS = {
     ("app/connect/decks.py", "_change"): ("Connect", _CONNECT, "One deck (Michi-DK): its own cards (the store's "
                                           "`made_words`) moved into the deck shown, on the learner's press, "
                                           "with a snapshot and Undo"),
-    ("app/connect/shelf.py", "shelve"): ("Connect", _SHELF, "suspends at the cap: unreachable in the app since "
-                                         "Kyou-SH — its callers `Steps._shelve` (only from `Steps.shelve`) and "
-                                         "`shelve_item` are called by tests only"),
     ("app/connect/shelf.py", "bring_back"): ("Connect", _CONNECT, "the swap-in: its own shelved cards back"),
     ("app/connect/shelf.py", "_untag"): ("Connect", _CONNECT, "the shelf's own tag off the cards it brought back"),
     ("app/connect/shelf.py", "tidy"): ("Connect", _CONNECT, "the shelf's own tag off a card the learner "

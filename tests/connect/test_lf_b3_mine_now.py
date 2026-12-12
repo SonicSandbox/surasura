@@ -223,31 +223,6 @@ def test_a_parked_episode_you_ask_for_is_tried_again_in_the_same_run(tmp_path, l
     assert steps is not None
 
 
-def test_the_shelf_never_takes_the_cards_of_an_episode_you_asked_for(tmp_path, ledger, monkeypatch):
-    # why (review r42 #2): the asked episode is mined past the cap; the next episode at the cap asks the shelf, which
-    # must count the asked episode as pinned, or it suspends the cards your press just made
-    import contextlib
-    from app.connect import shelf
-    with ledger.transaction():
-        ledger.ask("ja", 7, "2026-10-23T00:53:30.691086Z", store_id="store-1")
-        ledger.queue("ja", 8, "user", None, store_id="store-1")
-    seen = {}
-    monkeypatch.setattr(shelf, "made_notes", lambda store: {})
-    monkeypatch.setattr(shelf, "pinned_items", lambda store: {3})
-    monkeypatch.setattr(shelf, "finished_items", lambda store, made: set())
-    monkeypatch.setattr(shelf, "kept", lambda led: set())
-    monkeypatch.setattr(shelf, "cards", lambda anki, query, made: [])
-    monkeypatch.setattr(shelf, "plan", lambda waiting, needed, cap, count, pinned, holder, finished:
-                        seen.setdefault("pinned", set(pinned)) and [])
-    steps = runner.Steps({})
-    monkeypatch.setattr(steps, "_open", lambda lang: contextlib.nullcontext(object()))
-    monkeypatch.setattr(steps, "_list_order", lambda lang: {})
-    monkeypatch.setattr(steps, "_top_words", lambda lang, store: set())
-    monkeypatch.setattr(steps, "_anki", lambda: object())
-    assert steps._shelve("ja", ledger, [], 306, 300) == 0
-    assert seen["pinned"] == {3, 7}, "the store's pins and the asked episode, never the one nobody asked for"
-
-
 def _counting(monkeypatch, deck_notes, connect_notes, made):
     """Steps whose Anki answers `deck_notes` for the deck search and `connect_notes` for Connect's tag, and whose
     store made `made` (note ids) -> (steps, the queries asked)."""
@@ -291,53 +266,6 @@ def test_with_no_deck_chosen_the_count_is_connects_own_cards():
     # why: an empty deck list must still be a valid search (before: "( OR tag…)")
     from app import anki_sync
     assert anki_sync.backlog_query([], connect=True) == '("tag:surasura::connect::*") is:new -is:suspended'
-
-
-def test_the_shelf_suspends_nothing_when_it_cant_bring_the_batch_under_the_cap(tmp_path, ledger, monkeypatch):
-    # why (review r2 #3): the count holds your own new cards too; the shelf takes only Connect's. 520 waiting, cap
-    # 500, a 50-word batch: 70 must go, only 2 of Connect's could, so shelving them would change nothing
-    import contextlib
-    from app.connect import shelf
-    for name, fn in (("made_notes", lambda store: {}), ("pinned_items", lambda store: set()),
-                     ("finished_items", lambda store, made: set()), ("kept", lambda led: set()),
-                     ("cards", lambda anki, query, made: [])):
-        monkeypatch.setattr(shelf, name, fn)
-    monkeypatch.setattr(shelf, "plan", lambda *a, **k: [shelf.Card(1, 11, "勇気", 9), shelf.Card(2, 12, "約束", 9)])
-    shelved = []
-    monkeypatch.setattr(shelf, "shelve", lambda *a, **k: shelved.append(a) or 1)
-    steps = runner.Steps({})
-    monkeypatch.setattr(steps, "_open", lambda lang: contextlib.nullcontext(object()))
-    monkeypatch.setattr(steps, "_list_order", lambda lang: {})
-    monkeypatch.setattr(steps, "_top_words", lambda lang, store: set())
-    monkeypatch.setattr(steps, "_anki", lambda: object())
-    todo = [{"word": "気配", "reading": "ケハイ"}] * 50
-    assert steps._shelve("ja", ledger, todo, 520, 500) == 0
-    assert shelved == [], "nothing suspended for nothing"
-
-
-def test_an_ask_from_an_earlier_run_no_longer_keeps_its_cards_off_the_shelf(tmp_path, ledger, monkeypatch):
-    # why (review r2 #7): the ledger keeps every ask; an episode pressed weeks before, long done, is no pin today
-    with ledger.transaction():
-        ledger.ask("ja", 7, "2026-09-01T00:00:00Z", store_id="store-1")
-    old = ledger.jobs("ja")[0]
-    ledger.set_state(old["id"], "done")
-    ledger.conn.execute("UPDATE jobs SET updated_at = ? WHERE id = ?", ("2026-09-01T00:10:00Z", old["id"]))
-    seen = {}
-    import contextlib
-    from app.connect import shelf
-    for name, fn in (("made_notes", lambda store: {}), ("pinned_items", lambda store: set()),
-                     ("finished_items", lambda store, made: set()), ("kept", lambda led: set()),
-                     ("cards", lambda anki, query, made: [])):
-        monkeypatch.setattr(shelf, name, fn)
-    monkeypatch.setattr(shelf, "plan", lambda waiting, needed, cap, count, pinned, holder, finished:
-                        seen.setdefault("pinned", set(pinned)) and [])
-    steps = runner.Steps({})
-    monkeypatch.setattr(steps, "_open", lambda lang: contextlib.nullcontext(object()))
-    monkeypatch.setattr(steps, "_list_order", lambda lang: {})
-    monkeypatch.setattr(steps, "_top_words", lambda lang, store: set())
-    monkeypatch.setattr(steps, "_anki", lambda: object())
-    steps._shelve("ja", ledger, [], 306, 300)
-    assert seen["pinned"] == set()
 
 
 def test_a_videos_kick_stamps_the_videos_mark_and_a_plain_kick_stamps_none(monkeypatch, local_data):

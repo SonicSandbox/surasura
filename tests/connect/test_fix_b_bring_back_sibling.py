@@ -17,6 +17,7 @@ import contextlib
 import pytest
 
 from app.connect import shelf
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 
 
@@ -75,7 +76,7 @@ def test_swap_in_keeps_the_tag_of_a_note_with_a_card_still_shelved_and_drops_the
     # 12 shelved, so note 1 keeps its tag and note 2 loses it.
     anki = FakeAnki({11: 1, 12: 1, 13: 2})
     chosen = [shelf.Card(11, 1, "上層部", 7), shelf.Card(12, 1, "気配", 7), shelf.Card(13, 2, "一生懸命", 7)]
-    shelf.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
     back = [shelf.Card(11, 1, "上層部", 7), shelf.Card(13, 2, "一生懸命", 7)]
 
     result = shelf.bring_back(anki, ledger, "ja", back)

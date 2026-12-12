@@ -16,6 +16,7 @@ import contextlib
 import pytest
 
 from app.connect import shelf
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 
 
@@ -75,7 +76,7 @@ def test_tidy_keeps_the_tag_of_a_note_whose_sibling_card_is_still_shelved(ledger
     # note 2 has no shelved card left, so its tag goes.
     anki = FakeAnki({11: 1, 12: 1, 13: 2})
     chosen = [shelf.Card(11, 1, "上層部", 7), shelf.Card(12, 1, "気配", 7), shelf.Card(13, 2, "一生懸命", 7)]
-    shelf.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
     anki.suspended.discard(11)
     anki.suspended.discard(13)
 

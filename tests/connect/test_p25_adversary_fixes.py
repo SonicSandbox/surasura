@@ -26,6 +26,7 @@ import zipfile
 import pytest
 
 from app.connect import runner, shelf, status, undo
+from tests.connect import shelf_rows
 from app.connect import ledger as book
 from app.connect.ledger import Ledger
 from tests.connect.fake_steps import FakeSteps
@@ -104,12 +105,12 @@ def test_a_card_you_flagged_or_buried_is_kept(ledger, card, why):
 
 def test_a_card_shelved_again_then_unsuspended_by_you_is_recorded_as_yours(ledger):
     anki = ShelfAnki({11: 1})
-    shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap", run="run-a")
     shelf.bring_back(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)])            # the swap-in
-    shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap", run="run-b")
+    shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap", run="run-b")
     anki.suspended.discard(11)                                                   # you un-suspend it in Anki
     shelf.tidy(anki, ledger)
-    assert 11 in shelf.kept(ledger)
+    assert 11 in shelf_rows.kept(ledger)
     assert shelf.SHELF_TAG not in anki.tags[1]
 
 
@@ -133,7 +134,7 @@ def test_a_batch_or_restore_point_of_another_language_is_refused(ledger):
         undo.run(anki, ledger, job_id, open_store=None, language="zh")
     assert anki.notes([101])
     sanki = ShelfAnki({11: 1})
-    run = shelf.shelve(sanki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap")
+    run = shelf_rows.shelve(sanki, ledger, "ja", [shelf.Card(11, 1, "気配", 7)], "the cap")
     with pytest.raises(undo.Refused):
         undo.restore_shelf(sanki, ledger, run, language="zh")
     assert 11 in sanki.suspended

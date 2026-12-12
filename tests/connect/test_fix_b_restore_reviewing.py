@@ -15,6 +15,7 @@ import contextlib
 import pytest
 
 from app.connect import shelf
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 
 
@@ -75,7 +76,7 @@ def _three_shelved(ledger):
     """Three of Connect's cards (real words), shelved under one run: cards 11-13 in notes 1-3."""
     anki = FakeAnki({11: 1, 12: 2, 13: 3})
     chosen = [shelf.Card(11, 1, "上層部", 7), shelf.Card(12, 2, "一生懸命", 7), shelf.Card(13, 3, "気配", 7)]
-    shelf.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
+    shelf_rows.shelve(anki, ledger, "ja", chosen, "a quarter of the cap", run="run-a")
     return anki
 
 

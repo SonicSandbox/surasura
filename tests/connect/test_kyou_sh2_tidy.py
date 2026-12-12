@@ -37,6 +37,7 @@ from app.services import needs
 from tests import connect_helpers as c
 from tests.cli_helpers import same_token_store_as_the_children  # noqa: F401  (autouse)
 
+OFF_LIST = 10 ** 9                 # a word off the list places behind every listed one
 WORDS = {"ja": ["上層部", "一生懸命", "走り出す", "気配", "溜め息", "約束"],
          "zh": ["遗憾", "漂亮", "哎呀", "约定", "叹气", "气氛"]}
 
@@ -249,8 +250,8 @@ def test_the_windows_last_card_is_never_taken_even_when_the_overflow_holds_none_
 
 
 def test_a_set_aside_card_goes_before_one_at_the_same_place_and_off_list_before_listed():
-    pile = _pile(10) + [tidy.Card(3000, "off", 1, place=shelf.NOT_LISTED, mine=True),
-                        tidy.Card(3001, "off2", 1, place=shelf.NOT_LISTED, mine=True, shelved=True)] + \
+    pile = _pile(10) + [tidy.Card(3000, "off", 1, place=OFF_LIST, mine=True),
+                        tidy.Card(3001, "off2", 1, place=OFF_LIST, mine=True, shelved=True)] + \
         [tidy.Card(4000 + i, f"x{i}", 1, place=50 + i, mine=True) for i in range(4)]
     chosen = tidy.choose(pile, cap=10)
     assert [c.note for c in chosen[:3]] == [3001, 3000, 4003]

@@ -20,6 +20,7 @@ import os
 import pytest
 
 from app.connect import shelf, undo, videos
+from tests.connect import shelf_rows
 from app.connect.ledger import Ledger
 from tests import cli_helpers as h
 from tests.connect.test_shelf_anki import FakeAnki as ShelfAnki
@@ -48,14 +49,14 @@ class CountingShelfAnki(ShelfAnki):
 def test_a_card_unsuspended_in_anki_beside_a_shelved_sibling_is_recorded_as_yours(ledger):
     # cards 11 and 12 are two cards of note 1 ("気配"): both shelved, the learner un-suspends 11 only
     anki = CountingShelfAnki({11: 1, 12: 1})
-    shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7), shelf.Card(12, 1, "気配", 7)], "the cap",
+    shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "気配", 7), shelf.Card(12, 1, "気配", 7)], "the cap",
                  run="run-a")
     anki.suspended.discard(11)
     anki.writes = 0
 
     assert shelf.tidy(anki, ledger) == 0, "the note keeps its tag: card 12 is still on the shelf"
     assert shelf.SHELF_TAG in anki.tags[1]
-    assert 11 in shelf.kept(ledger) and 12 not in shelf.kept(ledger)
+    assert 11 in shelf_rows.kept(ledger) and 12 not in shelf_rows.kept(ledger)
     writes = anki.writes
     shelf.tidy(anki, ledger)
     assert anki.writes == writes, "a card already recorded as back takes no writer again"
@@ -123,14 +124,14 @@ def test_undo_shelf_confirm_puts_the_restore_point_back_through_the_shelfs_adapt
     monkeypatch.delenv("SURASURA_NO_ANKI_SYNC", raising=False)
     anki = ShelfAnki({11: 1})
     with book.Ledger() as ledger:
-        run = shelf.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "勇気", 7)], "the cap", run="run-a")
+        run = shelf_rows.shelve(anki, ledger, "ja", [shelf.Card(11, 1, "勇気", 7)], "the cap", run="run-a")
     monkeypatch.setattr(shelf, "AnkiConnectAnki", lambda url: anki)
     monkeypatch.setattr("app.cli.connect_verbs._owe_sync", lambda loaded: None)
     code, result = h.call("undo", "--shelf", run, "--confirm")
     assert code == 0 and result["back"] == 1, result
     assert anki.suspended == set()
     with book.Ledger() as ledger:
-        assert 11 in shelf.kept(ledger), "put back by you: never shelved again"
+        assert 11 in shelf_rows.kept(ledger), "put back by you: never shelved again"
 
 
 def test_an_added_folder_inside_another_is_walked_its_full_depth_from_its_own_top(tmp_path):

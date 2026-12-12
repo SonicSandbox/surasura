@@ -230,7 +230,6 @@ DOORS = {
     "extract": ("Extract…", "EPUBs and Anki decks, split into parts"),
     "youtube-downloader": ("YouTube…", "Download a video's captions straight into your library"),
     "youtube-preview": ("Preview a video…", "Score a video against your words before you add it"),
-    "koe": ("Speech settings…", "Set the API key, voice and delivery for spoken sentences"),
     "sentence-dictionary": ("Export", "Exports Surasura Corpus for Yomitan"),
     "frequency-lists": ("Add…", "Add or remove a frequency list"),
     "unmined-words": ("Words…", "Opens the words whose cards you deleted in Anki: Surasura never mines them again, "
@@ -699,11 +698,6 @@ ROWS = {
                     "play line audio loop repeat chorus listen pause"),
     "word_search_category": ("Lookup examples from", "", "Which kind of sentences the lookup opens",
                              "lookup nadeshiko category anime"),
-    "enable_koe": ("Speak sentences (Gemini)", "On your own key; each sentence goes to Google to be spoken",
-                   "Hear a sentence read aloud (Gemini key; sentence goes to Google).",
-                   "speech speak koe gemini voice"),
-    "koe_door": ("Speech settings", "The key, voice and delivery", "Set the API key, voice and delivery",
-                 "speech settings voice key"),
 
     # Sentences
     # E-LENGTH (PROVISIONAL, the sentence choice's spec § 9 A4): once the sentence table is on, *Length* is the length

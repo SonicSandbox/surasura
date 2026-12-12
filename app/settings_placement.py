@@ -110,12 +110,6 @@ PLACED = {
     # The optional modules' switches and their own tunables (each module's SETTINGS_DEFAULTS).
     "enable_youtube_transcripts": "neither", "enable_youtube_preview": "neither", "youtube_risk_acknowledged": "neither",
     "bilibili_cookies": "neither", "bilibili_risk_acknowledged": "neither",
-    "enable_koe": "neither", "koe_port": "neither", "koe_voice": "neither", "koe_model": "neither", "koe_style": "neither",
-    "koe_temperature": "neither", "koe_daily_cap": "neither",
-    "enable_reels": "neither", "reels_context_cues": "neither", "reels_exclude_numerals": "neither",
-    "reels_exclude_proper_nouns": "neither", "reels_ffmpeg_dir": "neither", "reels_gap_seconds": "neither",
-    "reels_max_folder_gb": "neither", "reels_max_unknown": "neither", "reels_open_player": "neither",
-    "reels_output_dir": "neither", "reels_subsync_path": "neither", "reels_words_per_part": "neither",
     "enable_junban": "neither", "junban_auto_actions": "neither", "junban_auto_backfill": "neither",
     "junban_auto_reorder": "neither", "junban_backfill_cards": "neither", "junban_backfill_deck": "neither",
     "junban_backfill_fields": "neither", "junban_backfill_fills": "neither", "junban_backfill_note_languages": "neither",
@@ -133,8 +127,7 @@ PLACED = {
     "irodori_card_voice": "neither", "irodori_default_voice": "neither",       # Iro-P: which voice reads a card's line
 }
 # Which optional module a setting belongs to: without the module (a checkout without modules/) it doesn't exist.
-OWNERS = (("junban_", "modules.junban"), ("enable_junban", "modules.junban"), ("koe_", "modules.koe"),
-          ("enable_koe", "modules.koe"), ("reels_", "modules.reels"), ("enable_reels", "modules.reels"),
+OWNERS = (("junban_", "modules.junban"), ("enable_junban", "modules.junban"),
           ("enable_youtube_", "modules.youtube_downloader"), ("youtube_", "modules.youtube_downloader"),
           ("irodori_", "modules.irodori"), ("enable_irodori", "modules.irodori"))
 

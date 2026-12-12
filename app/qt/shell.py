@@ -85,7 +85,7 @@ JOURNEY_READ_WAIT = 600.0   # A: how long an export waits for the journey's catc
 # the window up and its bar saying so (`ShellWindow._finish_first`), then whatever is left of it at `shutdown`. Under
 # the next start's `single.WAIT_FOR_FIRST_S` (10 s), so a start during the wait still finds the claim free in time.
 QUIT_FINISH_WAIT = 8.0
-# No unbounded wait at exit. The duties' close — Koe's stop (two 2 s joins at most), Connect's `at_close` (the
+# No unbounded wait at exit. The duties' close — Connect's `at_close` (the
 # store opened with its 1 s busy wait, one write) — goes on for at most this long before the single-instance claim is
 # let go; then the store's close trigger (`maintain_at_close` for both languages, as the Tk `on_closing` runs it: an
 # export of the copy measured 6.7–14.5 s at 100k items, L3.1) for at most QUIT_STORE_WAIT. Past a cap the process ends
@@ -837,7 +837,7 @@ class Services:
                 + automation_module.choice(settings, self.language))
 
     def _close_duties(self):
-        """The duties' close but the store's trigger (`_close_store`): their timers and workers, Koe, Connect's
+        """The duties' close but the store's trigger (`_close_store`): their timers and workers, Connect's
         `at_close` — then the re-order host's finish (row 7: its close was sent at the quit's start; `busy()` waited
         for until `REPLAN_MARGIN` before this thread's cap, then `stop()`: the helper finishes a write in hand by
         itself)."""
@@ -845,7 +845,7 @@ class Services:
         for name in ("automation", "chores"):
             duty = getattr(self, name)
             if duty is None or (name == "chores" and not self.started):
-                continue                  # (the chores' close stops Koe and tells Connect: only once started)
+                continue                  # (the chores' close tells Connect: only once started)
             try:
                 if name == "chores":
                     duty.close(store=False)
@@ -1084,7 +1084,7 @@ class Services:
 
     def shutdown(self, timeout=2.0, release=None):
         """At quit, after the window is gone: nothing new starts and an update under way is cancelled first (nothing it
-        held starts), the duties closed on a thread of their own (Koe's stop may wait; at most `QUIT_CLOSE_WAIT`),
+        held starts), the duties closed on a thread of their own (at most `QUIT_CLOSE_WAIT`),
         the library's reader stopped, jobs told (their `on_quit`: an Anki write finishes its batch within what is left
         of `QUIT_FINISH_WAIT` — E20, IK-22), pending settings written. Then `release()` — the single-instance claim: a
         new start opens its window from now on — and only then the store's close trigger, as the Tk `on_closing` runs
@@ -3941,11 +3941,9 @@ class ShellWindow(QMainWindow):
             self.phase.set_anki(answers)
 
     def _duty_settings(self, keys):
-        """A write landed: Koe's switch, a language switch, a change that makes the journey stale, the level."""
+        """A write landed: a language switch, a change that makes the journey stale, the level."""
         s = self.services
         settings = s.settings.get()
-        if any(k == "enable_koe" or k.startswith("koe") for k in keys):
-            bridge.run_in_worker(s.chores.koe_changed)
         language = settings.get("target_language") or "ja"
         if "target_language" in keys and language != self._language_asked:
             self._ask_language(language, self._language_followed)                           # (W3.2 P0)

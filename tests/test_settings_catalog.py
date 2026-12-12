@@ -23,7 +23,7 @@ from app.services.settings import FrozenDict, FrozenList, freeze
 from app.settings_placement import OWNERS, PLACED
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EVERYTHING = frozenset(catalog.MODULES) | {"koe_revealed", "hato_found", "miner_found"}   # + row 13's tools
+EVERYTHING = frozenset(catalog.MODULES) | {"hato_found", "miner_found"}   # + row 13's tools
 NOTHING = frozenset()
 
 
@@ -35,11 +35,8 @@ def _found(name):
 
 
 # rows that read a module's own data (its options, its defaults) are checked where the modules are: the local --all;
-# GitHub's checkout has none of them (the page then never shows those rows: `found` leaves them out). Koe is shelved
-# (3.0.18): no checkout holds it, and its rows read no module data (only the ctx: `modules.koe` + `koe_revealed`), so
-# it is not waited for.
-SHELVED = {"modules.koe"}
-WITH_MODULES = pytest.mark.skipif(not all(_found(m) for m in catalog.MODULES if m not in SHELVED),
+# GitHub's checkout has none of them (the page then never shows those rows: `found` leaves them out).
+WITH_MODULES = pytest.mark.skipif(not all(_found(m) for m in catalog.MODULES),
                                   reason="the optional modules aren't in this checkout (the local --all runs this)")
 
 
@@ -189,7 +186,7 @@ def test_without_the_optional_modules_every_core_setting_still_has_its_place_and
 
 
 def test_the_catalogs_modules_are_the_ones_the_placement_rule_knows():
-    assert set(catalog.MODULES) == {module for _prefix, module in OWNERS} - {"modules.reels"}
+    assert set(catalog.MODULES) == {module for _prefix, module in OWNERS}
 
 
 # --- doors ------------------------------------------------------------------------------------------------------------ #
@@ -214,8 +211,6 @@ def test_settings_held_by_a_window_are_reached_through_its_door_row():
     for opener in ("junban", "backfill"):
         assert [row.id for row in catalog.ROWS if opener in row.door] == [
             "junban_scope" if opener == "junban" else "junban_backfill_cards"]
-    for key in ("koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap"):   # Speech's (D15): no row
-        assert key not in reached and key in catalog.NOT_SHOWN, key
     for row in catalog.ROWS:
         if row.reaches:
             # (a program row reaches its program, which its own picker writes: Sonic 2026-11-05)
@@ -703,19 +698,12 @@ def test_japanese_rows_hide_for_chinese_and_the_script_shows_only_for_chinese():
 @WITH_MODULES
 def test_module_rows_hide_without_their_module():
     def check(row_ids):
-        without = {row for row in _shown({"enable_koe": True}, "ja", frozenset({"koe_revealed"}))}
+        without = {row for row in _shown({}, "ja", NOTHING)}
         for row_id in row_ids:
             assert row_id not in without, row_id
-            assert row_id in _shown({"enable_koe": True}, "ja"), row_id
+            assert row_id in _shown({}, "ja"), row_id
     check(("enable_junban", "junban_scope", "put_back", "backfill_patterns", "enable_youtube_transcripts",
            "enable_youtube_preview", "setup_cards"))
-
-
-def test_speech_shows_only_once_revealed_in_settings_json():
-    """The reveal gate (`koe.is_revealed`: the key present in the file): its module alone shows nothing."""
-    # Speech left the journey (D15) and the Settings before the cut-over retired (J-RETIRE): not even revealed
-    assert not {"enable_koe", "koe_door"} & _shown({}, "ja", frozenset(catalog.MODULES))
-    assert not {"enable_koe", "koe_door"} & _shown({"enable_koe": False}, "ja", EVERYTHING)
 
 
 @WITH_MODULES
@@ -739,7 +727,7 @@ def test_connects_rows_show_only_with_its_switch_on():
     # Anki* show either way
     assert {"connect_enabled", "anki_sync_delay_min", "automation", "anki_connect_url", "known_from_anki"} <= \
         _shown({}, "ja")
-    assert "junban_own_tag" not in _shown({"connect_enabled": True}, "ja", frozenset({"koe_revealed"}))
+    assert "junban_own_tag" not in _shown({"connect_enabled": True}, "ja", NOTHING)
 
 
 def test_the_coverage_number_shows_only_on_the_coverage_road():
@@ -836,7 +824,7 @@ def test_reveal_targets_and_written_keys_find_their_rows():
     assert catalog.locate("mine_line") == ("anki", "mine_line")
     assert catalog.locate("soon_line") == ("content", "soon_line")
     assert catalog.locate("logic.names_kanji") == ("parsing", "names_kanji")
-    assert catalog.locate("koe_voice") is None and "koe_voice" in catalog.NOT_SHOWN    # Speech's: no row (D15)
+    assert catalog.locate("koe_voice") is None                                          # Speech's: no row (D15)
     assert catalog.locate("app_theme") is None
     assert catalog.rows_for(["logic.selection.auto"]) == ["level"]
 

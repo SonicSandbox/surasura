@@ -437,8 +437,7 @@ DEFAULT_SETTINGS = {
 # active settings only when the module is importable, keeping optional features fully "tacked
 # on": the core defaults (and the shipped settings.json) stay free of their keys, and a build
 # without the module never sees or persists them.
-_OPTIONAL_MODULE_NAMES = ["modules.youtube_downloader", "modules.koe", "modules.reels", "modules.junban",
-                          "modules.irodori"]
+_OPTIONAL_MODULE_NAMES = ["modules.youtube_downloader", "modules.junban", "modules.irodori"]
 
 
 def _optional_module_defaults() -> Dict[str, Any]:
@@ -663,10 +662,9 @@ def _settings_lock(wait: float):
         return None
 
 
-def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait: float = LOCK_WAIT) -> bool:
+def save_settings(settings: Dict[str, Any], wait: float = LOCK_WAIT) -> bool:
     """
     Saves settings to disk, atomically, under the `settings` lock (waiting up to `wait` seconds for it).
-    If clean_for_build is True, or if the module is missing, 'hide_satoru' is stripped.
     Returns True once written; False when it could not be (the reason printed), the file untouched.
     """
     settings_path = get_settings_path()
@@ -678,21 +676,7 @@ def save_settings(settings: Dict[str, Any], clean_for_build: bool = False, wait:
         return False
     to_save = copy.deepcopy(settings)
 
-    # 2. Check for module availability
-    module_exists = False
-    try:
-        import modules.immersion_architect
-        module_exists = True
-    except (ImportError, ModuleNotFoundError):
-        module_exists = False
-
-    # 3. Strip internal/locked variables if necessary. `hide_satoru` left the defaults in 3.0 (the 悟 button left the
-    # app in 2.5, RD-A5; nothing reads the key): an old file's copy is stripped for a build and wherever the Immersion
-    # Architect module is absent (every build); a source run with the module present writes it back, harmless.
-    if clean_for_build or not module_exists:
-        to_save.pop("hide_satoru", None)
-
-    # 4. Write to disk
+    # 2. Write to disk
     try:
         held = _settings_lock(wait)
         try:

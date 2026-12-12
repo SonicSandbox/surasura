@@ -119,13 +119,12 @@ class FakeAutomation(_Duty):
 
 class FakeChores(_Duty):
     def __init__(self, log):
-        super().__init__(C.State(None, None, 0), log)
+        super().__init__(C.State(None, 0), log)
 
     def on_indexed(self, cb): self.indexed = cb
     def started(self): self._record("chores.started")
     def activated(self): self._record("chores.activated")
     def language_changed(self, language): self._record("chores.language_changed", language)
-    def koe_changed(self): self._record("chores.koe_changed")
     def close(self, store=True):            # as the real one: the store's close trigger too, unless store=False
         self._record("chores.close", store)
         if store:
@@ -1231,10 +1230,8 @@ def test_anki_says_n_waiting_from_the_syncs_backlog_and_just_anki_before_one(wor
 
 
 # --- the duties' wiring: activation, settings, quit --------------------------------------------------------------- #
-def test_chores_koe_switch_and_activation_reach_the_duties(world, monkeypatch):
+def test_chores_activation_reaches_the_duties(world, monkeypatch):
     world.start()
-    world.services.settings.set({"enable_koe": True}, now=True)
-    assert wait_until(lambda: world.chores.called("chores.koe_changed"))
     monkeypatch.setattr(world.win, "isActiveWindow", lambda: True)
     world.win.changeEvent(QEvent(QEvent.Type.ActivationChange))
     assert wait_until(lambda: world.automation.called("automation.activated") and world.chores.called(

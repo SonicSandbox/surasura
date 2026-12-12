@@ -154,7 +154,8 @@ def test_a_door_shows_only_while_its_rule_and_its_module_say_so(main, monkeypatc
                            lambda s: windows.show(s, "probe", Probe))
     absent = windows.Opener("ghost", "Ghost", "A module that isn't there", lambda s, lang: True,
                             lambda s: None, "no_such_module_w34")
-    present = windows.Opener("koe", "Koe", "A module that is there", lambda s, lang: True, lambda s: None, "junban")
+    present = windows.Opener("present", "Present", "A module that is there", lambda s, lang: True, lambda s: None,
+                             "junban")
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [probe, absent, present])
     # Looked for afresh: an earlier test's look may still be in `_LOOKING` (its window closed before the worker
     # answered), and this one would then never ask for its modules (GitHub's core shard, 2026-10-20).

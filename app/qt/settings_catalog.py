@@ -18,8 +18,8 @@ says and hands every change on through `change()`; it decides nothing.
   own: its title, then a button per page in `options` across its width, a9.1) · `action` (an export, P11) ·
   `custom` (a row its own package draws: Connect's switch, the store lines, the placing rules, Anki Miner's card, the
   credits…).
-- `ctx`: a frozenset of the optional modules found (`installed_modules()`: "modules.junban", …), "koe_revealed" (the
-  Speech reveal gate: `enable_koe` is in settings.json, `koe.is_revealed()`) and the known-words road chosen on the page
+- `ctx`: a frozenset of the optional modules found (`installed_modules()`: "modules.junban", …) and the known-words
+  road chosen on the page
   ("road:anki" / "road:import"; page state, never a key — RUNBOOK 🧭 4). Row 13 (laptop fixes): "hato_found" (hato's
   entry in the shared tools folder), "miner_found" (`anki_miner.find`) and "looked" (the look has answered), each found
   on a worker — a row for a tool not here hides; its saved value is never touched.
@@ -48,7 +48,7 @@ Section = namedtuple("Section", "id icon name")
 Row = namedtuple("Row",
                  "id section kind keys label help tip words options adv group sub when door reaches target bounds")
 
-MODULES = ("modules.junban", "modules.koe", "modules.youtube_downloader", "modules.irodori")
+MODULES = ("modules.junban", "modules.youtube_downloader", "modules.irodori")
 LANGUAGES = ("ja", "zh")
 PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_language", "sentence_target_by_language")
 # WL-4 (WHITELIST Q7): *Choose words by* and Coverage %'s target, each language's own — {language: value}, a language
@@ -237,7 +237,6 @@ def _off_list_set(settings):
     """Has the learner (or setup) written the switch itself? Unset, `unlisted.choice` reads 3.0.17's keys."""
     return str(value_of(settings, "junban_off_list") or "").strip().lower() in ("leave", "back", "aside")
 _CONNECT = _on("connect_enabled")
-_KOE = _all(_module("modules.koe"), lambda settings, language, ctx: "koe_revealed" in ctx)
 _YOUTUBE = _module("modules.youtube_downloader")
 # Row 13 (laptop fixes): a tool's rows wait until the page's look finds it. *Make cards for me* by the one answer the
 # wizard, *Needs you* and Anki Miner's card share (`services.tools_found.make_cards_shown`, B2-7): Anki Miner found, or
@@ -511,9 +510,6 @@ ROWS = (
     _row("line_player", "reading", "toggle", ("line_player",)),            # the journey's line player
     _row("word_search_category", "reading", "choice", ("word_search_category",),
          options=("all", "anime", "liveaction", "youtube"), adv=True, when=_ja),
-    _row("enable_koe", "reading", "toggle", ("enable_koe",), adv=True, when=_KOE),
-    _row("koe_door", "reading", "door", adv=True, sub=True, when=_KOE, door=("koe",),
-         reaches=("koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap")),
 
     # Sentences
     _row("sentence_length", "sentences", "range", ("logic.context.min_chars", "logic.context.preferred_max_chars"),
@@ -591,7 +587,6 @@ NOT_SHOWN = {
     "connect_low_priority": "retired (SETTINGS-PASS): folded into *While cards are made* (Quiet); read once, the same",
     "junban_order": "retired by the mining model (Kantan-MO): the list's *Study order*; read when it isn't saved",
     "index_pool_workers": "speed only: every file's tokens are the same either way",
-    "koe_port": "settings.json only: the speech helper's port",
     "irodori_voice": "settings.json only: the AI voice's listening rounds' pack (the cards' voice: irodori_card_voice)",
     "irodori_default_voice": "settings.json only: the cards' voice when a line has no cue (a woman's)",
     "junban_show_tags": "settings.json only: Junban's show labels, off for a positions-only run",
@@ -621,10 +616,6 @@ NOT_SHOWN = {
     "logic.modality.min_library_series": "settings.json only (A5)",
     "logic.importer.split_overflow": "settings.json only (A5)",
 }
-NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" for key in (
-    "enable_reels", "reels_context_cues", "reels_exclude_numerals", "reels_exclude_proper_nouns", "reels_ffmpeg_dir",
-    "reels_gap_seconds", "reels_max_folder_gb", "reels_max_unknown", "reels_open_player", "reels_output_dir",
-    "reels_subsync_path", "reels_words_per_part")})
 
 
 # --- Journey v3 (J-SET; SPEC §1.4, the settings table and Sonic's answers 2026-11-22; words PROVISIONAL) ---------- #
@@ -633,7 +624,7 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 # the old *Look* and *Where a sentence came from* rows' place (the same keys: `journey_settings` is the one place for
 # the keys, the choices and how an older value reads), *Up to* is *Sentences per word* (its key and home), and the old
 # page's own rows are gone — their keys stay in settings.json, read by the YouTube preview's old page (`_V3_NOT_SHOWN`).
-_V3_GONE = ("source_display", "enable_koe", "koe_door")     # Speech's two: the shelved Koe module's (D15)
+_V3_GONE = ("source_display",)
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
             "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the YouTube preview's old page still reads it"
@@ -641,8 +632,7 @@ _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,
     "logic.hide_audio_button": _OLD_PAGE,
     "show_words_per_day": _OLD_PAGE,
-}, **{key: "Speak sentences left the journey (D15): the shelved Koe module's own" for key in (
-    "enable_koe", "koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap")})
+})
 
 
 def _v3_rows(before):
@@ -714,11 +704,11 @@ def plain(value):
 
 
 def value_of(settings, key):
-    """`key` as the settings hold it, else its default (`enable_koe`: absent is off)."""
+    """`key` as the settings hold it, else its default."""
     missing = object()
     found = _get(settings, key, missing)
     if found is missing:
-        found = _get(defaults(), key, False if key == "enable_koe" else None)
+        found = _get(defaults(), key, None)
     return found
 
 

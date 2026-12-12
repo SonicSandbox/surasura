@@ -161,31 +161,18 @@ class TestSettingsManager(unittest.TestCase):
             settings_manager.save_settings("not a dict")
             mock_print.assert_any_call("Error: save_settings expected dict, got <class 'str'>")
 
-    def test_save_settings_clean_for_build(self):
-        settings = settings_manager.get_default_settings()
-        settings["hide_satoru"] = True
-        
-        # Test cleaning for build
-        settings_manager.save_settings(settings, clean_for_build=True)
-        
+    def test_an_old_files_retired_keys_load_and_save_as_they_are(self):
+        # why: lean 2 took out the 2.x `hide_satoru` strip (the Immersion Architect module left every build); a file
+        # holding it, or other keys nothing reads, still loads and a save keeps them untouched
+        with open(self.test_settings_path, 'w', encoding='utf-8') as f:
+            json.dump({"target_language": "ja", "hide_satoru": True, "koe_voice": "Kore", "zen_limit": 30}, f)
+        settings = settings_manager.load_settings()
+        self.assertEqual(settings["target_language"], "ja")
+        self.assertTrue(settings_manager.save_settings(settings))
         with open(self.test_settings_path, 'r', encoding='utf-8') as f:
             saved_data = json.load(f)
-            self.assertNotIn("hide_satoru", saved_data)
-
-    def test_save_settings_missing_module(self):
-        settings = settings_manager.get_default_settings()
-        settings["hide_satoru"] = True
-        
-        # Mock module import failure
-        with patch('builtins.__import__', side_effect=ImportError):
-            with patch('builtins.print') as mock_print:
-                settings_manager.save_settings(settings)
-                # Should proceed without error but we can check if it stripped the key
-                # Wait, save_settings uses open() to write.
-        
-        with open(self.test_settings_path, 'r', encoding='utf-8') as f:
-            saved_data = json.load(f)
-            self.assertNotIn("hide_satoru", saved_data)
+        self.assertEqual((saved_data["hide_satoru"], saved_data["koe_voice"], saved_data["zen_limit"]),
+                         (True, "Kore", 30))
 
     def test_save_settings_io_error(self):
         settings = settings_manager.get_default_settings()

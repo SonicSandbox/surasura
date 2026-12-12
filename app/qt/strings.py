@@ -732,7 +732,7 @@ PHASE_LAST_WHY = "{last} · {line}"
 # that you can still get back by clicking it"): the bottom bar's icons, one per open tool window (`app/qt/tool_icons.py`)
 TOOL_ICONS_NAME = "Open windows"
 TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶", "youtube-preview": "見",
-              "koe": "声", "anki": "A", "report": "報", "frequency-lists": "頻", "sentence-dictionary": "辞",
+              "anki": "A", "report": "報", "frequency-lists": "頻", "sentence-dictionary": "辞",
               "word-lists": "除", "library-folders": "棚", "removed": "削"}    # else its name's first letter
 TOOL_WORKING = "Working"
 TOOL_OPEN = "Open"
@@ -1454,14 +1454,12 @@ ANKI_RESTORE_BODY_UNREAD = ("Known words now: {now:,}. The previous list couldn'
 ANKI_RESTORE_YES = "Restore"
 ANKI_RESTORE_YES_TIP = "Put it back. Your current list is backed up first"
 ANKI_RESTORE_CHANGED = "Your known words changed since you asked; here are the numbers now."
-# --- W3.4 row 4: Koe and YouTube — their doors on the Settings tab's list (the windows' own words are each module's
+# --- W3.4 row 4: YouTube — its doors on the Settings tab's list (the windows' own words are each module's
 # qt_strings.py)
 DOOR_TRANSCRIPTS = "Video transcripts"
 DOOR_TRANSCRIPTS_TIP = "Download YouTube and bilibili.tv transcripts into your library folder"
 DOOR_PREVIEW = "Preview a video"
 DOOR_PREVIEW_TIP = "See a video's vocab journey against your library before adding it"
-DOOR_SPEECH = "Speech"
-DOOR_SPEECH_TIP = "Speech (声): Gemini key, voice and daily limit."
 # --- W3.2 Q3: search your library (app/qt/search.py) and + Add (app/qt/add_menu.py) ----------------------------------- #
 SEARCH_PLACEHOLDER = "Search your library"
 SEARCH_NAME = "Search your library"

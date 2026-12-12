@@ -506,7 +506,7 @@ def test_module_windows_write_only_their_own_keys(library, speech_sandbox, windo
     module, save, expected, own = saves[window]
     pytest.importorskip(module)
     before = _dashboard_style_file()
-    settings_manager.save_settings(before)               # as every save writes it (no hide_satoru without the module)
+    settings_manager.save_settings(before)               # as every save writes it
     before = _read()
 
     save()

@@ -483,7 +483,6 @@ HELP_SHOWN = frozenset((
     "covers_download",           # what goes to AniList and YouTube
     "remove_downloaded_covers",  # deletes for good: what stays
     "practice_ai",               # what goes to that AI's company
-    "enable_koe",                # each sentence goes to Google
     "anki_miner",                # Sonic's credit to its maker
     # (S1's three what-you-get lines — Cards made for you, its needs-Anki-Miner line, hato — went behind their ?:
     # Kantan-S2, Sonic 2026-11-13, "I don't like subtitles"; *Set up Anki Miner ›* stays, the action)
@@ -2533,16 +2532,9 @@ def _warm():
 
 
 def _look_for(wanted, settings=None):
-    """(A worker.) -> (the catalog's ctx: the modules found + "koe_revealed" + the tools found, "hato_found" and
-    "miner_found" (row 13); the doors' modules {name: found})."""
+    """(A worker.) -> (the catalog's ctx: the modules found + the tools found, "hato_found" and "miner_found" (row
+    13); the doors' modules {name: found})."""
     found = set(catalog.installed_modules()) | _tools_found(settings) | _ukai_on() | lists_found()
-    if "modules.koe" in found:
-        try:
-            import importlib
-            if importlib.import_module("modules.koe").is_revealed():
-                found.add("koe_revealed")
-        except Exception as e:                                   # the gate unread: Speech stays hidden
-            applog.log("settings", f"the Speech gate: {e}")
     return found, windows._look_for(wanted)
 
 

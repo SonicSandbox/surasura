@@ -1,28 +1,24 @@
 """The window's chores (W3.5 row 6), Qt-free: what the Tk dashboard does at start, on focus and at close besides the
-sync and Generate — Koe's speech helper (`apply_koe_state`), the indexer (`_maybe_launch_indexer`, `_index_needed`),
+sync and Generate — the indexer (`_maybe_launch_indexer`, `_index_needed`),
 the library store's helper (`_maybe_maintain`, `_schedule_maintain`, `maintain_at_close`), the Rarity tables' warm-up
 (`_prepare_preview`), the install note (`_write_install_note`, K100), surasura.json (`_refresh_tools_entry`,
 09-hato-layer §3) and Connect's notices (`_arrivals_notice`, `notice.at_close`).
 
 - **The triggers are the window's calls** and return at once: `started()`, `activated()`, `language_changed(lang)`,
-  `koe_changed()` (the switch moved), `index(force)` (the automation service's, when Anki brought words and no
-  Generate started). Every file, store or module read runs on the service's one worker, in the order asked.
+  `index(force)` (the automation service's, when Anki brought words and no Generate started). Every file, store or module read runs on the service's one worker, in the order asked.
 - **Each one as the Tk dashboard runs it**, the same switches turning it off: the indexer never under
   `SURASURA_NO_AUTOINDEX`, at most every 2 s unless forced, never two (a `indexer` job: never beside Generate, which
   writes the same store); its start 1.5 s on, the store's helper 1.5 s on and 2 s after the last focus or language
   switch, Connect's notice at 2.5 s and the warm-up at 3 s — none of them under `SURASURA_NO_UI_TIMERS` (testing.md §5.4).
 - **Child processes** start with `subprocess` and `build_subprocess_env` (never QProcess) and are jobs: the indexer a
   gated `indexer` job (stopped when the window quits), the store's helper a recorded `library-maintain` job (detached:
-  it outlives the window, Library_Store_Spec §6.7). Koe's helper is in-process and never ends: a server this service
-  owns (not a job), started and stopped on the worker, stopped at `close()`.
-- `state()` / `subscribe`: Connect's line (*N arrived while Surasura was closed*) and Koe's port, delivered when they
-  change. `on_indexed(cb)`: `cb(language)` after each indexer run (the Rarity numbers' refresh).
+  it outlives the window, Library_Store_Spec §6.7).
+- `state()` / `subscribe`: Connect's line (*N arrived while Surasura was closed*), delivered when it changes. `on_indexed(cb)`: `cb(language)` after each indexer run (the Rarity numbers' refresh).
 
-`close()` is the window's close, after the window is gone (it waits: a worker's call or the process's last one): Koe
-stopped, Connect's `at_close`, and the store's close trigger for each language (`close_store`, which the window's
+`close()` is the window's close, after the window is gone (it waits: a worker's call or the process's last one):
+Connect's `at_close`, and the store's close trigger for each language (`close_store`, which the window's
 quit runs apart: `close(store=False)` first, the trigger once the single-instance claim is let go).
 """
-import importlib
 import os
 import subprocess
 import sys
@@ -55,7 +51,7 @@ WHY_INDEX = "Files in your library changed since Surasura last read them"
 WHY_MAINTAIN = "Your library changed: Surasura keeps its own record of it tidy"
 LOG_NAME = "indexer-window.log"
 
-State = namedtuple("State", "notice koe_port seq")
+State = namedtuple("State", "notice seq")
 
 
 def index_needed(language, script):
@@ -138,7 +134,7 @@ class Chores:
         self._proc = None
         self._handed = {}               # the store copy's stat last handed to a helper, per language
         self._from_folders = {}         # when a fresh language's build from its folders was last asked, per language
-        self._state = State(None, None, 0)
+        self._state = State(None, 0)
         self._subscribers = []
         self._indexed = []
 
@@ -158,7 +154,7 @@ class Chores:
             return self._state
 
     def subscribe(self, callback):
-        """`callback(State)` when Connect's line or Koe's port changed, on the worker's thread."""
+        """`callback(State)` when Connect's line changed, on the worker's thread."""
         with self._lock:
             self._subscribers.append(callback)
 
@@ -169,12 +165,11 @@ class Chores:
 
     # --- the window's triggers (each returns at once) ------------------------------------------------------------ #
     def started(self):
-        """The window opened: the install note, surasura.json, Koe as the settings say, and — unless timers are off —
+        """The window opened: the install note, surasura.json, and — unless timers are off —
         the indexer and the store's helper 1.5 s on, Connect's notice 2.5 s on, the Rarity tables' warm-up 3 s on,
         hato's daily update 20 s on (Hato-UP)."""
         self.worker.put(self._install_note)
         self.worker.put(self._tools_entry)
-        self.worker.put(self._koe)
         if os.environ.get("SURASURA_NO_UI_TIMERS"):
             return
         self._later(START_INDEX, lambda: self.index(force=True))
@@ -194,10 +189,6 @@ class Chores:
             self.language = language or "ja"
         self.index(force=True)
         self._schedule_maintain()
-
-    def koe_changed(self):
-        """The speech switch moved (or its settings): start or stop the helper to match."""
-        self.worker.put(self._koe)
 
     def index(self, force=False):
         """Keep the token store fresh (`_maybe_launch_indexer`): a stat-only check on the worker, then the indexer as
@@ -235,7 +226,7 @@ class Chores:
         self._hato_stop.set()
 
     def close(self, store=True):
-        """The window closed (after it is gone: this waits). No timer left, Koe stopped, Connect's `at_close`, then —
+        """The window closed (after it is gone: this waits). No timer left, Connect's `at_close`, then —
         unless `store=False` (the window's quit runs it apart, after the single-instance claim is let go) — the store's
         close trigger (`close_store`)."""
         with self._lock:
@@ -246,7 +237,6 @@ class Chores:
             timer.cancel()
         self._hato_stop.set()
         self.worker.close()
-        self._koe_stop()
         try:
             settings = self._settings.get()
             if settings.get("connect_enabled"):
@@ -536,46 +526,6 @@ class Chores:
             return
         if line:
             self._publish(notice=line)
-
-    def _koe(self):
-        """(The worker: `stop` may wait 2 s.) Koe's helper to match the switch (`apply_koe_state`): started when
-        revealed and on, stopped when off; the module absent: nothing. A server this service owns, never a job (it
-        never ends: the bar's line would never stop), and nothing written to settings.json (the Tk load's promotion of
-        `source_display` is not ported: nothing automatic writes settings)."""
-        try:
-            koe = importlib.import_module("modules.koe")
-        except Exception:
-            return
-        try:
-            on = bool(koe.is_revealed()) and bool(self._settings.get().get("enable_koe"))
-        except Exception:
-            on = False
-        if not on or self._closed:
-            self._koe_stop(koe)
-            return
-        try:
-            self._settings.flush(10.0)        # the helper reads settings.json itself
-        except Exception:
-            pass
-        try:
-            port = koe.start_server(None)     # idempotent: a running helper answers its port
-        except Exception as e:
-            print(f"Warning: could not change the speech helper state: {e}")
-            port = None
-        self._publish(koe_port=port)
-
-    def _koe_stop(self, koe=None):
-        """The helper stopped, its port let go (idempotent; a worker's call or the close's)."""
-        if koe is None:
-            try:
-                koe = importlib.import_module("modules.koe")
-            except Exception:
-                return
-        try:
-            koe.stop_server()
-        except Exception as e:
-            print(f"Koe: the helper couldn't be stopped: {e}")
-        self._publish(koe_port=None)
 
     def _publish(self, **changes):
         with self._lock:

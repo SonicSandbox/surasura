@@ -82,7 +82,7 @@ class Bridge(QObject):
     update_changed = pyqtSignal(object)          # the update service's State
     generate_changed = pyqtSignal(object)        # the Generate controller's State
     automation_changed = pyqtSignal(object)      # automatic sync / Generate / 順's State
-    chores_changed = pyqtSignal(object)          # the chores' State (Connect's line, Koe's port)
+    chores_changed = pyqtSignal(object)          # the chores' State (Connect's line)
     indexed = pyqtSignal(object)                 # the indexer ran (its language)
     words_marked = pyqtSignal(object)            # a word list's write landed (its language: `Services.words_heard`)
     quit_asked = pyqtSignal(object)              # the update hands over: the window closes

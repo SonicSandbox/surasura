@@ -2,8 +2,7 @@
 
 What a wrong answer would cost:
   * two indexers writing one token store, or an indexer beside Generate — a focus storm must start one;
-  * a port held after the window closed — Koe's helper left serving, the next start falls to another port;
-  * a window that dies with an optional module — Koe absent, the chores still run;
+  * a window that dies with an optional module — none installed, the chores still run;
   * a chore run twice per trigger, or under the test switches the Tk dashboard honours;
   * settings.json written behind the user's back.
 
@@ -14,7 +13,6 @@ import os
 import subprocess
 import sys
 import threading
-import types
 
 import pytest
 
@@ -115,16 +113,6 @@ def _make(settings=None, needed=lambda language, script: True, staged=lambda: Fa
                       clock=clock or _Clock(), timer=timers if timers is not None else _Timers(), popen=popen,
                       needed=needed, log_folder=os.path.join(h.root(), "logs"))
     return chores, registry, popen
-
-
-def _koe(monkeypatch, revealed=True):
-    calls = []
-    fake = types.ModuleType("modules.koe")
-    fake.is_revealed = lambda: revealed
-    fake.start_server = lambda app=None: calls.append("start") or 8787
-    fake.stop_server = lambda: calls.append("stop")
-    monkeypatch.setitem(sys.modules, "modules.koe", fake)
-    return calls
 
 
 # --- the indexer ------------------------------------------------------------------------------------------------- #
@@ -333,16 +321,15 @@ def test_the_indexer_command_is_the_scripts_from_source():
     assert command[1].endswith(os.path.join("app", "indexer.py")) and command[-2:] == ["--language", "zh"]
 
 
-# --- Koe --------------------------------------------------------------------------------------------------------- #
-def test_koe_absent_the_chores_still_run(monkeypatch, timers_on):
-    """RD-S10: the module removed — started, focus, close all run, and nothing automatic writes settings.json."""
+# --- no optional module ----------------------------------------------------------------------------------------- #
+def test_with_no_module_the_chores_still_run(monkeypatch, timers_on):
+    """RD-S10: the modules removed — started, focus, close all run, and nothing automatic writes settings.json."""
     monkeypatch.setitem(sys.modules, "modules.koe", None)
     timers = _Timers()
     settings = _Settings(enable_koe=True)
     chores, registry, _p = _make(settings, timers=timers)
     chores.started()
     chores.activated()
-    chores.koe_changed()
     assert chores.worker.idle(5)
     assert len(timers) == 6, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, the "
                               "helper's debounce")
@@ -456,17 +443,18 @@ def test_the_window_start_writes_surasura_json_on_the_worker_connect_off(monkeyp
 
 
 def test_a_failing_surasura_json_refresh_is_only_printed_and_the_next_chore_runs(monkeypatch, capsys):
-    """The tools folder unwritable, settings unreadable, anything: the window opens as ever and Koe still starts."""
+    """The tools folder unwritable, settings unreadable, anything: the window opens as ever and the next chore runs."""
     from app import path_utils, tools_entry
     monkeypatch.setattr(path_utils, "write_install_note", lambda *a, **k: None)
     def boom(settings=None):
         raise RuntimeError("the tools folder is a file")
     monkeypatch.setattr(tools_entry, "refresh", boom)
-    calls = _koe(monkeypatch)
-    chores, _r, _p = _make(_Settings(enable_koe=True, source_display="off"))
+    ran = []
+    chores, _r, _p = _make(_Settings(source_display="off"))
     chores.started()
+    chores.worker.put(lambda: ran.append(1))                # the worker's next chore
     assert chores.worker.idle(5)
-    assert calls == ["start"]
+    assert ran == [1]
     assert "surasura.json: the tools folder is a file" in capsys.readouterr().out
     chores.close()
 

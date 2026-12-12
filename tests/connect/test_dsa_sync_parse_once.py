@@ -259,16 +259,16 @@ def test_undo_of_every_move_puts_each_file_back_and_parses_once(anki, monkeypatc
     assert n.parses == 1, n.parses
 
 
-def test_the_per_word_undo_of_the_known_window_is_unchanged(anki, monkeypatch):
-    # why: the small window's Undo per word keeps its own call and answer
+def test_undoing_one_word_takes_it_out_once(anki, monkeypatch):
+    # why: a word's undo takes the signal's entry out, and a second undo of it finds nothing left to take
     word, other, *_ = WORDS["ja"]
     anki.add(4, other)
     _sync("ja")
     anki.add(1, word, suspended=True, tags=["marked"])
     _sync("ja")
-    assert known_signal.undo("ja", word, URL, cards_too=False) == {"removed": True, "unsuspended": []}
+    assert known_signal.undo_words("ja", [word]) == {"removed": [word]}
     assert _known("ja") == {other}
-    assert known_signal.undo("ja", word, URL, cards_too=False) == {"removed": False, "unsuspended": []}
+    assert known_signal.undo_words("ja", [word]) == {"removed": []}
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -316,12 +316,12 @@ def test_a_words_second_undo_leaves_its_first_undo_as_it_was(anki, monkeypatch):
     _sync("ja")
     anki.add(1, word, suspended=True, tags=["marked"])
     _sync("ja")
-    known_signal.undo("ja", word, URL, cards_too=False)
+    known_signal.undo_words("ja", [word])
     first = [m["undone"] for m in known_signal.load("ja")["marked"]]
     anki.add(2, word, suspended=True, tags=["marked"])              # another card of the word, marked: known again
     _sync("ja")
     assert _known("ja") == {word, other}
-    assert known_signal.undo("ja", word, URL, cards_too=False)["removed"] is True
+    assert known_signal.undo_words("ja", [word])["removed"] == [word]
     marked = known_signal.load("ja")["marked"]
     assert marked[0]["undone"] == first[0] and marked[1]["undone"] not in (None, first[0])
     assert _known("ja") == {other}

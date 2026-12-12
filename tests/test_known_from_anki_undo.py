@@ -1,8 +1,8 @@
-"""Known from Anki, undo (P2.4 Part B row 2.4.15; Sonic, 2026-10-08 P2.4-6 ✅: undo un-suspends).
+"""Known from Anki, undo (P2.4 Part B row 2.4.15; `known_signal.undo_words`, the review loop's Undo).
 
-Undoing one signal-marked word takes that word out of KnownWord.json only when the signal itself added it (after a
-dated backup in .trash), and un-suspends its card only while Anki still reports it suspended. A wrong answer here
-would either drop a word the user knew another way, or un-suspend a card the user had already put back to active.
+Undoing a signal-marked word takes that word out of KnownWord.json only when the signal itself added it (after a
+dated backup in .trash); its card stays as the learner left it (the retired Tk window's un-suspend is gone: lean). A
+wrong answer here would drop a word the user knew another way.
 
 Anki is never reached: find_cards / cards_info / notes_info / invoke / writer are replaced by a small fake.
 """
@@ -79,31 +79,18 @@ def _signal_two_words(fake):
     assert sorted(out["marked"]) == ["一生懸命", "上層部"]
 
 
-def test_undo_removes_only_its_own_word_and_unsuspends_its_still_suspended_card(fake_anki):
-    """Undoing 上層部 takes only that signal entry out and un-suspends only its card (queue -1); 一生懸命 stays
-    known and its card stays suspended. A backup of KnownWord.json is kept in .trash before the change."""
+def test_undo_removes_only_its_own_word_and_leaves_the_cards_alone(fake_anki):
+    """Undoing 上層部 takes only that signal entry out; 一生懸命 stays known, and no card is un-suspended. A backup of
+    KnownWord.json is kept in .trash before the change."""
     _signal_two_words(fake_anki)
 
-    result = known_signal.undo("ja", "上層部", URL)
+    result = known_signal.undo_words("ja", ["上層部"])
 
-    assert result == {"removed": True, "unsuspended": [101]}
-    assert fake_anki.unsuspended == [101]
+    assert result == {"removed": ["上層部"]}
+    assert fake_anki.unsuspended == []
     assert _known_words() == [("一生懸命", "anki-signal")]
     trash = os.path.join(os.path.dirname(anki_sync._known_path("ja")), ".trash")
     assert glob.glob(os.path.join(trash, "KnownWord*")), "undo must back KnownWord.json up first"
-
-
-def test_undo_leaves_a_card_already_back_to_active_alone(fake_anki):
-    """A card the user has since un-suspended (queue 0) is not un-suspended again; the word is still taken out,
-    because the signal added it. Why: un-suspending an active card would be a write Anki never asked for."""
-    _signal_two_words(fake_anki)
-    fake_anki.queue[101] = 0
-
-    result = known_signal.undo("ja", "上層部", URL)
-
-    assert result["removed"] is True
-    assert result["unsuspended"] == []
-    assert fake_anki.unsuspended == []
 
 
 def test_undo_keeps_a_word_that_was_known_before_the_signal(fake_anki):
@@ -119,7 +106,7 @@ def test_undo_keeps_a_word_that_was_known_before_the_signal(fake_anki):
     out = known_signal.read("ja", URL, ["DevTest"], ["Expression"], SETTINGS)
     assert out["marked"] == []   # already known, so nothing new was appended
 
-    result = known_signal.undo("ja", "上層部", URL)
+    result = known_signal.undo_words("ja", ["上層部"])
 
-    assert result["removed"] is False
+    assert result["removed"] == []
     assert _known_words() == [("上層部", None)]

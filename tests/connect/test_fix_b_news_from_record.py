@@ -75,10 +75,10 @@ def _read():
     return known_signal.read("ja", URL, ["DevTest"], ["Expression"], SETTINGS)
 
 
-def test_news_from_a_marked_word_survives_a_read_with_nothing_new_until_the_window_shows_it(anki, known_file):
+def test_news_from_a_marked_word_survives_a_read_with_nothing_new(anki, known_file):
     """A run with no window marks 上層部. The next read, with nothing new, must still say news: the word was never
-    shown. Only after mark_shown (the window listing it) does a read say no news. A reader that answers from its own
-    read alone would say False on that next read, and the user would never see the word."""
+    shown. A reader that answers from its own read alone would say False on that next read, and the user would never
+    see the word."""
     anki.suspended.discard(UPPER[0])     # nothing signalled yet: the first read records no offer
     first = _read()
     assert first["news"] is False        # control: no marked word, no offer, so no news
@@ -91,6 +91,3 @@ def test_news_from_a_marked_word_survives_a_read_with_nothing_new_until_the_wind
     nothing_new = _read()                # same cards: this read finds nothing new
     assert (nothing_new["marked"], nothing_new["offered"]) == ([], 0)
     assert nothing_new["news"] is True   # the record's news, not this read's
-
-    known_signal.mark_shown("ja")        # the window lists the word
-    assert _read()["news"] is False

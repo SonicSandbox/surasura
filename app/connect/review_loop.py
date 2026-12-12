@@ -41,7 +41,7 @@ word (`known_signal._words_of`, the word only), and:
 **Undo per sync** (`undo`): each read that moved something is one *sync* in the record (its id, the Known words, the
 list changes with each word's state before): Undo puts each word back **while it is still as that sync left it**
 (a later move of the same word stands), takes the Known words it marked out in one write
-(`known_signal.undo_words(..., cards_too=False)`), and drops its waiting swaps; twice is nothing more. **No card is
+(`known_signal.undo_words`), and drops its waiting swaps; twice is nothing more. **No card is
 ever touched** — no suspend, flag, tag, unsuspend or
 delete — and Anki is only read (findCards, cardsInfo, notesInfo): so a review going on is never disturbed, and there is
 nothing to hold for one (Haya-LD2's rule is for writers). An undone card stays read while it keeps its move (it isn't
@@ -410,7 +410,7 @@ def undo(language, sync_id):
                 raise RuntimeError(done.error)
         marked = [w for w in sync.get("known") or () if w not in known_since]
         if marked:                                  # one write for them all, never one a word (DSA-SYNC)
-            known_signal.undo_words(language, marked, None, cards_too=False, known=known)
+            known_signal.undo_words(language, marked, known=known)
         swap_queue.drop_sync(language, sync_id, "undone")
         stamp = _now()
         for record in (state.get("cards") or {}).values():

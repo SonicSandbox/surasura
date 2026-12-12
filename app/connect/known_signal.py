@@ -27,11 +27,9 @@ A card you suspend and mark in Anki says "I know this": at Surasura's next known
   (*Mark their words known?*), shown until answered (`accept_offer` / `decline_offer`; accepted, only the cards that
   still carry the signal); a card you declined is never offered again, even after a profile or deck change. A changed signal (other terms, or off and on again) is a first read again: a new offer, never a
   flood of marks (review B #16, #20).
-- **Undo per word** (`undo`): never while you review (adversary B #7); its cards un-suspended if still suspended and
-  `suspended` is part of the signal it was marked by (a flagged card you also suspended stays as you left it:
-  adversary B #10; ✅ P2.4-6), then the word taken out of
-  KnownWord.json **only if this signal added it** (a word also known another way stays known), after a dated backup
-  (`path_utils.backup_to_trash`).
+- **Undo** (`undo_words`, the review loop's Undo of a sync): the words taken out of KnownWord.json **only if this
+  signal added them** (a word also known another way stays known), after a dated backup (`path_utils.backup_to_trash`);
+  the cards stay as you left them. (The retired Tk window's per-word Undo, which also un-suspended, is gone: lean.)
 - **The record** is read and written under the known-words lock (one writer across programs and threads); one that
   exists but can't be read stops the read and is never written over (review B #17, #19).
 - **2.x:** only while Connect's preview is on (`connect_enabled`); off, no request and nothing written — byte-identical
@@ -388,48 +386,13 @@ def decline_offer(language):
             _save(language, state)
 
 
-def unshown(language, why="signal"):
-    """The words marked known since the window last showed them: `why="signal"`, your suspensions (the summary's *You
-    suspended N cards since …*) — never the offer's, which you answered yourself (review B #15); `why="offer"`, the
-    offer's words you accepted, listed under their own heading with Undo (adversary B #9)."""
-    return [m for m in load(language).get("marked") or ()
-            if not m.get("shown") and not m.get("undone") and (m.get("why") == "offer") == (why == "offer")]
-
-
-def mark_shown(language, words=None):
-    """The entries of `words` (every one when None) marked shown — a word the window listed past its first 30 stays
-    unshown and is listed next time (adversary B #9). Called on the window's worker, never its screen thread (intent
-    keeper P2.4-B #4); never waits for the lock (another program writing: shown again next time)."""
-    try:
-        with _held(language, "Count as known in Anki", wait=0):
-            state = load(language)
-            fresh = [m for m in state.get("marked") or ()
-                     if not m.get("shown") and (words is None or m.get("word") in words)]
-            for m in fresh:
-                m["shown"] = True
-            if fresh:
-                _save(language, state)
-    except Exception as e:
-        print(f"Count as known in Anki: not marked shown ({e})")
-
-
-def undo(language, word, url, cards_too=True):
-    """Undo one word: its cards un-suspended first if still suspended and `suspended` was part of the signal (read
-    under Anki's writer, never while you review: adversary B #7, #10), then out of KnownWord.json only if this signal
-    added it (a dated backup first) -> {"removed": bool, "unsuspended": [card ids]}. Anki closed or busy, or you're
-    reviewing: raises with nothing changed; tried again after a later failure, the cards are back already (review B
-    #13, #25). `cards_too=False`: the word only — the card stays as you left it, and Anki is never asked."""
-    answer = undo_words(language, [word], url, cards_too=cards_too)
-    return {"removed": bool(answer["removed"]), "unsuspended": answer["unsuspended"]}
-
-
-def undo_words(language, words, url=None, cards_too=True, known=None):
-    """`undo` for several words at once (the review loop's Undo of a sync, `review_loop.undo`, with
-    `cards_too=False`): one read of the record and of KnownWord.json, one dated backup and one write for them all
-    (DSA-SYNC: before, one of each per word) -> {"removed": [the words taken out], "unsuspended": [card ids]}.
-    `known`: the caller's `anki_sync.KnownFile` (its one parse), else the file is read here. Raises as `undo`, with
+def undo_words(language, words, known=None):
+    """Undo these words (the review loop's Undo of a sync, `review_loop.undo`): each out of KnownWord.json only if this
+    signal added it — one read of the record and of KnownWord.json, one dated backup and one write for them all
+    (DSA-SYNC) -> {"removed": [the words taken out]}. The cards stay as you left them; Anki is never asked. `known`:
+    the caller's `anki_sync.KnownFile` (its one parse), else the file is read here. Raises (the lock, the file) with
     nothing changed."""
-    from app import anki_connect, anki_sync
+    from app import anki_sync
     from app.path_utils import backup_to_trash
     with _held(language, "Count as known in Anki (undo)"):
         state = load(language)
@@ -439,18 +402,7 @@ def undo_words(language, words, url=None, cards_too=True, known=None):
             if m.get("word") in wanted and not m.get("undone"):
                 mine.setdefault(m["word"], []).append(m)
         if not mine:
-            return {"removed": [], "unsuspended": []}
-        cards = [m["card"] for ms in mine.values() for m in ms if cards_too and m.get("card") is not None
-                 and "suspended" in (m["terms"] if m.get("terms") is not None else state.get("terms") or ())]
-        back = []
-        if cards:
-            with anki_connect.writer("Count as known in Anki (undo)", wait=10.0):
-                if anki_connect.reviewing(url):
-                    raise RuntimeError(anki_connect.REVIEWING)
-                info = anki_connect.cards_info(url, cards)
-                back = [c.get("cardId") for c in info if c.get("queue") == -1]      # still suspended
-                if back:
-                    anki_connect.invoke("unsuspend", url, cards=back)
+            return {"removed": []}
         removed = []
         keys = {anki_sync._norm(w) for w, ms in mine.items() if any(m.get("added") for m in ms)}
         if keys:
@@ -476,4 +428,4 @@ def undo_words(language, words, url=None, cards_too=True, known=None):
             for m in ms:
                 m["undone"] = now
         _save(language, state)
-        return {"removed": removed, "unsuspended": back}
+        return {"removed": removed}

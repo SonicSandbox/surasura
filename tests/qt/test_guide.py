@@ -421,6 +421,20 @@ def _releases(n):
     return guide.Look("3.0.4", (shown * (n // len(shown) + 1))[:n], True)
 
 
+def _many_releases(n, base):
+    """A look with `n` releases of the test's own notes (NOTES, each its own version, newest first), read from `base`
+    as the shipped ones are: its shape never follows a release's notes (CUT-3.0.27: the shipped 3.0.27's long card
+    filled the first screen and pushed the newest fold below it). Each release: three rows and a fold of three."""
+    os.makedirs(base, exist_ok=True)
+    for k in range(n):
+        version = f"2.{k}.0"
+        with open(os.path.join(base, f"{version}.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(NOTES, version=version), f, ensure_ascii=False)
+    shown = tuple(guide.arrange(r, {"everyone", "ja", "miner", "books"}) for r in guide.read_notes(base))
+    assert len(shown) == n and all(len(s.fixes) == 3 for s in shown)
+    return guide.Look("3.0.4", shown, True)
+
+
 def test_the_first_place_and_the_open_cost_the_same_at_5_17_and_40_releases(world, notes):
     # GUIDE-LAYOUT (3.0.20): the first place() after a build walked every row for its height and the open laid out and
     # showed every row: 1.1 / 3.2 / 7.0 ms of place() and 2.0 / 5.5 / 12.5 ms of show() at 5 / 17 / 40 releases'
@@ -502,12 +516,14 @@ def _in_place(panel):
         y, after = y + w.height(), True
 
 
-def test_rows_past_the_first_screen_wait_then_come_in_place_and_a_fold_opens_among_them(world, notes,
+def test_rows_past_the_first_screen_wait_then_come_in_place_and_a_fold_opens_among_them(world, notes, tmp_path,
                                                                                               monkeypatch):
     # GUIDE-LAYOUT: what a learner sees is the same panel: the rows past the window's first screen wait hidden with
     # their room held (the scroll bar the same), come a batch a turn once it is open, land where they would have been,
     # and a close hides those below the screen again for the next open. A fold pressed before they came opens in place
     # (its fixes counted in the height) and they still come. Each batch's turn and the close's hiding stay in 4 ms.
+    # The 40 releases are the test's own (`_many_releases`): a fold on the first screen never hangs on how long the
+    # newest shipped notes are.
     panel = world.d.guide_panel
     panel.blockSignals(True)
     own_ms = _own_ms()
@@ -521,7 +537,7 @@ def test_rows_past_the_first_screen_wait_then_come_in_place_and_a_fold_opens_amo
             _real(*args)
             rounds[-1].append(own_ms() - t0)
         monkeypatch.setattr(panel, name, timed)
-    panel.set_look(_releases(40))
+    panel.set_look(_many_releases(40, str(tmp_path / "many")))
     assert panel.building() and not panel.cards
     assert wait_until(lambda: not panel.building())
     assert panel._ws and panel.cards

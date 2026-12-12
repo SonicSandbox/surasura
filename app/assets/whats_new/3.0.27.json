@@ -3,30 +3,13 @@
   "date": "2026-12-12",
   "items": [
     {
-      "id": "read-again",
-      "kind": "tweak",
-      "for": [
-        "everyone"
-      ],
-      "text": "The first Generate after this update reads your library again, once."
-    },
-    {
       "id": "spoilers",
       "kind": "new",
       "for": [
         "everyone"
       ],
-      "text": "Spoilers: None takes card sentences only from what you've watched; a word without one waits.",
+      "text": "Spoilers: None takes sentences only from what you've watched.",
       "where": "settings:spoilers"
-    },
-    {
-      "id": "sentences-from",
-      "kind": "new",
-      "for": [
-        "everyone"
-      ],
-      "text": "Sentences from: lean card sentences toward kinds of content (Real speech, Anime, …).",
-      "where": "settings:sentence_sources"
     },
     {
       "id": "coverage-sentences",
@@ -34,17 +17,8 @@
       "for": [
         "everyone"
       ],
-      "text": "Coverage % now counts sentences with no new word (80 % to start); your old target moves over.",
+      "text": "Coverage % counts sentences with no new word; Best to mine next ranks titles.",
       "where": "settings:target_coverage"
-    },
-    {
-      "id": "best-next",
-      "kind": "new",
-      "for": [
-        "everyone"
-      ],
-      "text": "With Word list chosen, Best to mine next ranks your titles by new words an hour.",
-      "where": "tab:current"
     },
     {
       "id": "swap-not-ours",
@@ -55,15 +29,6 @@
       ],
       "text": "⇄ on a card Surasura didn't make asks: Same card, new sentence or A new card.",
       "where": "settings:swap_not_ours"
-    },
-    {
-      "id": "prestudy-new",
-      "kind": "new",
-      "for": [
-        "everyone"
-      ],
-      "text": "Words new since you pre-studied an episode get a ● and can wait until you step onto them.",
-      "where": "settings:connect_prestudied_only"
     },
     {
       "id": "bilibili-com",
@@ -78,9 +43,10 @@
       "id": "needs-play",
       "kind": "new",
       "for": [
+        "anki",
         "miner"
       ],
-      "text": "▶ on a timing line in Needs you opens the video in your player, with its subtitle.",
+      "text": "Needs you: ▶ opens the video in your player; OK and Undo act at once.",
       "where": "tab:needs"
     },
     {
@@ -97,10 +63,9 @@
       "id": "journey-icons",
       "kind": "tweak",
       "for": [
-        "anki",
-        "miner"
+        "everyone"
       ],
-      "text": "The journey's sentence marks are icons (★ ☆ ⧗) in one column at the right, words on hover.",
+      "text": "Journey: marks are icons in one column; words new since pre-study get a ●.",
       "where": "control:journey"
     },
     {
@@ -121,18 +86,8 @@
       "text": "Piyo practises the cards you struggle with that come up in your next episodes."
     },
     {
-      "id": "needs-at-press",
-      "kind": "tweak",
-      "for": [
-        "anki",
-        "miner"
-      ],
-      "text": "Needs you: OK and Undo react the moment you press.",
-      "where": "tab:needs"
-    },
-    {
       "id": "connect-checking",
-      "kind": "tweak",
+      "kind": "fix",
       "for": [
         "miner"
       ],

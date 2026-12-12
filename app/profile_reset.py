@@ -355,18 +355,9 @@ def _store_locks(token):
     """Each store of this install that exists, its maintenance lock taken -> the locks; one held (the helper) ->
     MoveRefused, the ones taken let go."""
     from app import library_store
-    taken = []
-    for lang in LANGUAGES:
-        db = library_store.library_db_path(lang, path_utils.get_data_path(lang))
-        if not os.path.exists(db):
-            continue
-        lock = library_store.MaintenanceLock(db)
-        if not lock.try_acquire():
-            lock.close()
-            for t in taken:
-                t.close()
-            raise MoveRefused("running", REFUSED_RUNNING.format(who="Surasura's library helper"))
-        taken.append(lock)
+    taken = library_store.maintenance_locks(LANGUAGES)
+    if taken is None:
+        raise MoveRefused("running", REFUSED_RUNNING.format(who="Surasura's library helper"))
     return taken
 
 

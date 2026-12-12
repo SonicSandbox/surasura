@@ -914,6 +914,25 @@ class MaintenanceLock(_FileLock):
         self.close()
 
 
+def maintenance_locks(languages):
+    """Each of these languages' stores that exists, its maintenance lock taken -> the locks; one held (the helper) ->
+    None, the ones taken let go. The profile's moves (`library_move`, `profile_reset`) hold them while they run."""
+    from app.path_utils import get_data_path
+    taken = []
+    for lang in languages:
+        db = library_db_path(lang, get_data_path(lang))
+        if not os.path.exists(db):
+            continue
+        lock = MaintenanceLock(db)
+        if not lock.try_acquire():
+            lock.close()
+            for t in taken:
+                t.close()
+            return None
+        taken.append(lock)
+    return taken
+
+
 class _WriteLock:
     """`<db>.wlock`, one per database per process (§6.2): an RLock for this process's threads (two
     threads' connections race too), then the OS lock on a descriptor the process opens once and keeps

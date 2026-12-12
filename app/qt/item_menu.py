@@ -198,15 +198,6 @@ def book_row(row):
     return any(getattr(e, "text", None) == "books" for e in getattr(row, "episodes", ()) or ())
 
 
-def _connect_call(name, module="actions"):
-    """Connect's `<module>.<name>`, or None (Connect not installed: no entry)."""
-    try:
-        mod = __import__(f"app.connect.{module}", fromlist=[name])
-        return getattr(mod, name, None)
-    except Exception:
-        return None
-
-
 def offer_skip(owner, ids, m, add):
     """*Never read this folder* asked of the looks' worker for the items `ids` as `owner`'s menu `m` opens
     (`SourceLooks.skippable`: the store's origin records, [folder] deepest first); `add(folders)` once it answers, only

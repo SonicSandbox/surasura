@@ -60,6 +60,7 @@ from urllib.parse import unquote
 from xml.etree import ElementTree
 
 from app import path_utils
+from app.path_utils import on_disk   # a file really here, never a cloud placeholder (N4)
 from app.episode_names import season_folder
 
 ART_STEMS = ("cover", "poster", "folder")           # best first (01 §1.3 row 3)
@@ -73,7 +74,6 @@ _MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"RIFF") 
 _BROKEN = (OSError, KeyError, ValueError, RuntimeError, NotImplementedError, EOFError, zlib.error, zipfile.BadZipFile,
            ElementTree.ParseError)         # a broken book (a bad zip, its compression, its XML): no cover, never a crash
 USER_COVERS = "covers"          # User Files/<lang>/covers/
-_PLACEHOLDER = 0x1000 | 0x40000 | 0x400000      # OFFLINE · RECALL_ON_OPEN · RECALL_ON_DATA_ACCESS (a cloud file)
 _REPLACEABLE = (None, "generated")              # a cover the scan may write over (unlocked)
 PACE_S = 0.1                    # the scan asks `cancel` this often while it waits for the writer's queue to empty
 
@@ -249,15 +249,6 @@ def _jpeg_size(data):
             return None
         i += 2 + length
     return None
-
-
-def on_disk(path):
-    """A file really on this computer: there, and not a cloud placeholder (whose read would download it, N4)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return False
-    return os.path.isfile(path) and not (getattr(st, "st_file_attributes", 0) & _PLACEHOLDER)
 
 
 def _read_image(path):

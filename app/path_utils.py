@@ -5,6 +5,7 @@ import re
 import sys
 import json
 import shutil
+import stat
 import threading
 import time
 
@@ -635,6 +636,27 @@ def write_source_marker(directory, source_type, origin=None):
         return True
     except Exception:
         return False
+
+
+# A cloud placeholder (OneDrive's or iCloud's online-only file): Windows' OFFLINE · RECALL_ON_OPEN ·
+# RECALL_ON_DATA_ACCESS attributes. Reading it would download it, so it is never read (B3, RD-S1, N4).
+PLACEHOLDER_ATTRS = 0x1000 | 0x40000 | 0x400000
+
+
+def is_placeholder(st):
+    """A cloud placeholder (B3, RD-S1): its read would download it, so neither its text nor a video's key is read. A
+    stat with no attributes (POSIX) is an ordinary file (S17)."""
+    return bool(getattr(st, "st_file_attributes", 0) & PLACEHOLDER_ATTRS)
+
+
+def on_disk(path):
+    """A file really on this computer: there, a file (a link's target, as a read follows it), and not a cloud
+    placeholder (whose read would download it, RD-S1)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and not is_placeholder(st)
 
 
 def infer_source_type(path, declared=None, marker_type=None):

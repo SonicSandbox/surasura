@@ -70,8 +70,6 @@ _DB_SUFFIX = re.compile(r"-(wal|shm|journal)$", re.IGNORECASE)
 # settings.json: a key whose name says it holds a secret has its value blanked, wherever it sits
 _SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|credential|cookie|auth)", re.IGNORECASE)
 BLANKED = "(left out)"
-# Windows' file attributes: a cloud placeholder (OneDrive's recall-on-open / -on-access, offline) is never read
-_PLACEHOLDER = 0x400000 | 0x40000 | 0x1000
 
 
 def is_secret(name):
@@ -95,8 +93,10 @@ def is_link(path):
 
 
 def is_placeholder(path):
+    """A cloud placeholder (`path_utils.is_placeholder`): never read — its read would download it. The target's
+    attributes, as a read follows a link (`lstat` read the link's own)."""
     try:
-        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & _PLACEHOLDER)
+        return path_utils.is_placeholder(os.stat(path))
     except OSError:
         return False
 

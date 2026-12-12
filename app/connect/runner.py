@@ -77,6 +77,7 @@ import time
 from types import SimpleNamespace
 
 from app import path_utils, youtube_hold
+from app.path_utils import on_disk as _on_disk   # a file really here, never a cloud placeholder (RD-S1)
 from app.connect import browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
 from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
@@ -349,7 +350,6 @@ def video_file(name, size):
     nothing read. Connect's video index (`videos._list`) reads it; the library's look and Needs you's video listing are
     to call it too (asked of their owners), so that what counts as a video file is one rule."""
     return video_name(name) and not (name.lower().endswith(".ts") and size < TS_MIN)
-_PLACEHOLDER = 0x1000 | 0x40000 | 0x400000      # OFFLINE · RECALL_ON_OPEN · RECALL_ON_DATA_ACCESS (a cloud file)
 
 
 class Wait(Exception):
@@ -6543,15 +6543,6 @@ def own_lineup(lang, ab, trusted, in_time=own_in_time):
     if not own_fits(own_said(audio, srt, trusted), synced) or not in_time(srt, ab.get("seconds")):
         return None
     return lineup.own(ab.get("key"), audio, srt)
-
-
-def _on_disk(path):
-    """A file really on this computer: there, and not a cloud placeholder (whose read would download it, RD-S1)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return False
-    return not (getattr(st, "st_file_attributes", 0) & _PLACEHOLDER)
 
 
 def paired_video(pairing, find, on_disk=None, was=()):

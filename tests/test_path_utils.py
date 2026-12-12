@@ -172,3 +172,50 @@ def test_file_kind_is_the_one_rule_for_what_a_file_is_to_the_library():
         assert path_utils.file_kind(name) is None, name
     assert sources.EPUB in path_utils.BOOK_EXTENSIONS
     assert set(extract.TEXT_EXTENSIONS) == set(path_utils.BOOK_EXTENSIONS + path_utils.CONTENT_EXTENSIONS)
+
+
+
+# --- the cloud-placeholder check: one rule (Lean 2 folded Connect's, the covers', the report's and the store's) -- #
+
+class _Cloud:
+    """A file's stat as Windows gives it for an online-only OneDrive / iCloud file."""
+
+    def __init__(self, st, attrs):
+        self.st, self.st_file_attributes = st, attrs
+
+    def __getattr__(self, name):
+        return getattr(self.st, name)
+
+
+def test_on_disk_is_a_real_file_here_never_a_folder_a_missing_path_or_a_cloud_placeholder(tmp_path, monkeypatch):
+    # Connect's `_on_disk` said yes to a folder; the covers' `on_disk` said no. A read wants a file: no is the rule.
+    episode = tmp_path / "ぼっち・ざ・ろっく！ - 01.mkv"
+    episode.write_bytes(b"\x1aE\xdf\xa3")
+    folder = tmp_path / "ぼっち・ざ・ろっく！ - 02.mkv"
+    folder.mkdir()
+    assert path_utils.on_disk(str(episode)) is True
+    assert path_utils.on_disk(str(folder)) is False
+    assert path_utils.on_disk(str(tmp_path / "ぼっち・ざ・ろっく！ - 03.mkv")) is False
+    real_stat = os.stat
+    for attrs in (0x1000, 0x40000, 0x400000):        # OFFLINE · RECALL_ON_OPEN · RECALL_ON_DATA_ACCESS
+        monkeypatch.setattr(os, "stat", lambda p, *a, _attrs=attrs, **k: _Cloud(real_stat(p, *a, **k), _attrs))
+        assert path_utils.on_disk(str(episode)) is False, hex(attrs)
+        assert path_utils.is_placeholder(os.stat(str(episode))) is True
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: _Cloud(real_stat(p, *a, **k), 0x20))   # ARCHIVE: ordinary
+    assert path_utils.on_disk(str(episode)) is True
+
+
+def test_every_placeholder_check_is_path_utils_own(tmp_path, monkeypatch):
+    # Connect, the covers, the store and the Send report ask the one rule, so a fix to it reaches all four.
+    from app import library_store, report
+    from app.connect import runner
+    from app.services import covers
+    assert runner._on_disk is covers.on_disk is path_utils.on_disk
+    assert library_store.is_placeholder is path_utils.is_placeholder
+    book = tmp_path / "変な家.epub"
+    book.write_bytes(b"PK")
+    real_stat = os.stat
+    assert report.is_placeholder(str(book)) is False
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: _Cloud(real_stat(p, *a, **k), 0x400000))
+    assert report.is_placeholder(str(book)) is True
+    assert report.is_placeholder(str(tmp_path / "gone.epub")) is False   # gone: the report's walk drops it elsewhere

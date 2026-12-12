@@ -63,6 +63,7 @@ from app import library_watch
 from app.services import window_idle
 from app.path_utils import (CONTENT_EXTENSIONS, TRASH_DAYS, backup_to_trash, decode_text, holds_program,
                             infer_source_type, read_source_marker, restart_trash_clock)
+from app.path_utils import is_placeholder   # noqa: F401  (a cloud file: sources, tracks and no_subs ask `ls.is_placeholder`)
 
 try:
     import msvcrt
@@ -11613,7 +11614,6 @@ SKIP_DIRS = ("$recycle.bin", "#recycle", "@eadir", ".stversions", ".trash", "sys
              "#snapshot", "@recently-snapshot", "~snapshot", ".snapshot",   # + QNAP's / Synology's bins and snapshots
              "node_modules",    # a web project's packages: thousands of folders, its `.ts` files no videos (K6, S9)
              ".appledouble", ".trashes", ".spotlight-v100", ".fseventsd", ".temporaryitems")   # a Mac's (LF-21)
-PLACEHOLDER_ATTRS = 0x1000 | 0x40000 | 0x400000   # OFFLINE · RECALL_ON_OPEN · RECALL_ON_DATA_ACCESS (Connect's `_on_disk`)
 _LINK_TAGS = (0xA000000C, 0xA0000003)              # IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT (a junction)
 _DIGITS = re.compile(r"(\d+)")
 _EPUB_PART = re.compile(r"\.epub#\d+$", re.I)    # an EPUB's part's origin (`<book>.epub#3`)
@@ -11684,12 +11684,6 @@ def is_link(st):
     never walks into one (`skip_dir`), a fresh library never copies or removes through one (`_set_aside`, LF-4)."""
     import stat
     return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_TAGS
-
-
-def is_placeholder(st):
-    """A cloud placeholder (B3, RD-S1): its read would download it, so neither its text nor a video's key is read. A
-    stat with no attributes (POSIX) is an ordinary file (S17)."""
-    return bool(getattr(st, "st_file_attributes", 0) & PLACEHOLDER_ATTRS)
 
 
 def sha256_of(path):

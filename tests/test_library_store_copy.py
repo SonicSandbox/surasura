@@ -13,7 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-from unittest.mock import patch
 
 import pytest
 
@@ -36,8 +35,7 @@ def _mtime(language):
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_every_reader_loads_the_copy_unchanged(language):
-    """The Content Manager's `load_manifest`, `resolve_found_files` and the preview's reader all read the copy as
-    they read today's manifest."""
+    """The Content Manager's `load_manifest` and `resolve_found_files` read the copy as they read today's manifest."""
     from app import analyzer
     data_dir, user_files_dir, doc = library(language)
     write_manifest(user_files_dir, doc)
@@ -52,14 +50,6 @@ def test_every_reader_loads_the_copy_unchanged(language):
     cm.get_manifest_path = lambda: _target(language)
     cm._warn_manifest_once = lambda *a, **k: None
     assert cm.load_manifest() == copy
-
-    preview = pytest.importorskip("modules.youtube_downloader.preview")
-    src = touch(os.path.join(os.environ["SURASURA_TEST_ROOT"], "incoming"), names(language)[30] + " [abcdefghijk].txt")
-    with patch.object(preview, "_library_mode", return_value="json"):   # 2.4.0's preview: 2.5's JSON mode
-        added = preview.commit_to_front([src], language)      # 2.4.0's preview on a 2.5 copy
-    after = read_doc(user_files_dir)
-    assert added and after["surasura_library"] == copy["surasura_library"], "an older writer keeps the key"
-    assert after["schedule"]["PHASE_1_NOW"][1:] == copy["schedule"]["PHASE_1_NOW"]
     store.close()
 
 

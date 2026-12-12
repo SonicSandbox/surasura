@@ -361,57 +361,6 @@ class TestReportGeneration(unittest.TestCase):
         self.assertIn("My Video", html)
 
 
-class TestCommitToFront(unittest.TestCase):
-    def test_commit_copies_and_prepends_manifest(self):
-        root = tempfile.mkdtemp()
-        data_root = os.path.join(root, "data", "ja")
-        uf_root = os.path.join(root, "User Files", "ja")
-        os.makedirs(data_root); os.makedirs(uf_root)
-        # a transcript to commit
-        src = os.path.join(tempfile.mkdtemp(), "Chan - Title [VID].txt")
-        open(src, "w", encoding="utf-8").write("body")
-        # existing manifest with one NOW item
-        manifest_path = os.path.join(uf_root, "master_manifest.json")
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            json.dump({"schedule": {"PHASE_1_NOW": [{"physical_path": "HighPriority/old.txt"}]}}, f)
-
-        with patch.object(pv, "get_data_path", return_value=data_root), \
-             patch.object(pv, "get_user_files_path", return_value=uf_root):
-            added = pv.commit_to_front([src], "ja")
-
-        self.assertEqual(added, ["Chan - Title [VID].txt"])
-        # file copied into HighPriority
-        self.assertTrue(os.path.isfile(os.path.join(data_root, "HighPriority", "Chan - Title [VID].txt")))
-        # prepended to PHASE_1_NOW (front), old entry preserved after it
-        manifest = json.load(open(manifest_path, encoding="utf-8"))
-        now = manifest["schedule"]["PHASE_1_NOW"]
-        self.assertEqual(now[0]["physical_path"], "HighPriority/Chan - Title [VID].txt")
-        self.assertEqual(now[1]["physical_path"], "HighPriority/old.txt")
-
-    def test_an_unreadable_order_is_left_alone_and_nothing_is_added(self):
-        """The manifest is the single source of truth for the library order. One that can't be read
-        (here: saved with a BOM by Notepad; equally a lock or a half-written file) used to be
-        treated as empty — and the preview's entries were written OVER the whole order."""
-        root = tempfile.mkdtemp()
-        data_root = os.path.join(root, "data", "ja")
-        uf_root = os.path.join(root, "User Files", "ja")
-        os.makedirs(data_root); os.makedirs(uf_root)
-        src = os.path.join(tempfile.mkdtemp(), "Chan - Title [VID].txt")
-        open(src, "w", encoding="utf-8").write("body")
-        manifest_path = os.path.join(uf_root, "master_manifest.json")
-        with open(manifest_path, "w", encoding="utf-8-sig") as f:
-            json.dump({"schedule": {"PHASE_1_NOW": [{"physical_path": "HighPriority/old.txt"}]}}, f)
-        before = open(manifest_path, "rb").read()
-
-        with patch.object(pv, "get_data_path", return_value=data_root), \
-             patch.object(pv, "get_user_files_path", return_value=uf_root):
-            with self.assertRaises(pv.PreviewError):
-                pv.commit_to_front([src], "ja")
-
-        self.assertEqual(open(manifest_path, "rb").read(), before, "the order must be untouched")
-        self.assertFalse(os.path.exists(os.path.join(data_root, "HighPriority", "Chan - Title [VID].txt")))
-
-
 class TestPreviewWorkspace(unittest.TestCase):
     def test_a_youtube_video_is_fetched_inside_the_workspace(self):
         # (3.0.12, Kura-PR2; the review's B1) the downloader puts YouTube's videos beside the Processed it is given

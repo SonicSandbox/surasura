@@ -1,26 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The preview's "add to the front of NOW" with the library store (2.5; Library_Store_Spec §7, §10 WP-L7 #1, #6).
+"""The preview's "add to the front of NOW" with the library store (`add_to_front`; Library_Store_Spec §7, §10 WP-L7 #1,
+#6).
 
 Store mode: the transcripts are copied into HighPriority and go in with ONE `insert` at the top of NOW — no other
-file moves, the rest of the order is kept. Read-only mode (a damaged store) refuses, copying nothing. JSON mode (no
-store yet): the manifest as before, its replace under the store's copy lock, so a second process holding the lock
-makes it wait. Every proof runs for Japanese and Chinese, on a temp SURASURA_TEST_ROOT (the suite's conftest).
+file moves, the rest of the order is kept. A damaged store refuses, copying nothing. (2.x's JSON-mode write,
+`commit_to_front`, is gone: lean, Sonic 2026-12-11; 3.0 never wrote in JSON mode, G1.2-18.) Every proof runs for
+Japanese and Chinese, on a temp SURASURA_TEST_ROOT (the suite's conftest).
 """
 import os
-import subprocess
-import sys
 import tempfile
-import time
 from unittest.mock import patch
 
 import pytest
 
 from app import library_store as ls
 from modules.youtube_downloader import preview as pv
-from tests.test_library_store_support import (LANGUAGES, library, names, read_doc, roots, subprocess_env,
-                                              write_manifest)
-
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from tests.test_library_store_support import LANGUAGES, library, names, read_doc, roots, write_manifest
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +56,7 @@ def test_store_mode_adds_the_transcript_with_one_insert_at_the_top_of_now(langua
     src = _transcript(language)
     a, b = _paths(language)
     with a, b, patch.object(ls.Store, "insert", autospec=True, side_effect=ls.Store.insert) as insert:
-        added = pv.commit_to_front([src], language)
+        added = pv.add_to_front([src], language)
     name = os.path.basename(src)
     assert added == [name]
     assert insert.call_count == 1, "one store command"
@@ -83,39 +78,5 @@ def test_read_only_mode_refuses_and_copies_nothing(language):
     copy, files_before = read_doc(user_files_dir), _files(data_dir)
     a, b = _paths(language)
     with a, b, pytest.raises(pv.PreviewError, match="repaired"):
-        pv.commit_to_front([_transcript(language)], language)
+        pv.add_to_front([_transcript(language)], language)
     assert read_doc(user_files_dir) == copy and _files(data_dir) == files_before
-
-
-HOLD = ("import sys, time; sys.path.insert(0, %r)\n"
-        "from app import library_store as ls\n"
-        "lock = ls._copy_lock(ls.library_db_path(%r, %r))\n"
-        "assert lock.acquire(5, 0.001)\n"
-        "open(%r, 'w').close()\n"
-        "time.sleep(0.8)\n"
-        "lock.release(); lock.close()\n")
-
-
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_json_mode_waits_for_the_copy_lock_another_process_holds(language, tmp_path):
-    data_dir, user_files_dir, doc = library(language)
-    write_manifest(user_files_dir, doc)
-    assert pv._library_mode(language, data_dir) == "json"
-    flag = str(tmp_path / "held")
-    holder = subprocess.Popen([sys.executable, "-c", HOLD % (REPO, language, data_dir, flag)], env=subprocess_env())
-    src = _transcript(language)
-    a, b = _paths(language)
-    try:
-        deadline = time.monotonic() + 30
-        while not os.path.exists(flag) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        t0 = time.monotonic()
-        with a, b:
-            pv.commit_to_front([src], language)
-        waited = time.monotonic() - t0
-    finally:
-        holder.wait(30)
-    assert waited > 0.3, f"saved after {waited:.3f} s while another process held the copy lock"
-    now = read_doc(user_files_dir)["schedule"]["PHASE_1_NOW"]
-    assert now[0]["physical_path"] == "HighPriority/" + os.path.basename(src)
-    assert [e["physical_path"] for e in now[1:]] == [e["physical_path"] for e in doc["schedule"]["PHASE_1_NOW"]]

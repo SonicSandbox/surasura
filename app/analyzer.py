@@ -339,6 +339,11 @@ if library_available():         # an installed library not there (offline, or a 
 OUTPUT_CSV = os.path.join(RESULTS_DIR, "priority_learning_list.csv")
 OUTPUT_STATS = os.path.join(RESULTS_DIR, "file_statistics.txt")
 OUTPUT_PROGRESSIVE = os.path.join(RESULTS_DIR, "progressive_learning_list.csv")
+# Its header when it lists no word (a target already met, everything known): its rows' columns but the sentences'
+# (`Context n` / `Src n`, as many as the run keeps), in the order a row makes them below
+PROGRESSIVE_HEAD = ("Sequence", "Source File", "Source Path", "Word", "Orth", "Forms", "Reading", "Kana", "Tier", "Score",
+                    "Occurrences (Global)", "Occurrences (File)", "Count (High)", "Count (Low)", "Count (Goal)",
+                    "Modality", "Baseline %", "Current %", "New %", "Known Count", "Total Count")
 
 
 # --- Classes & Functions ---
@@ -10073,6 +10078,10 @@ def main():
                                 OUTPUT_PROGRESSIVE)
         print(f"Saved progressive report to {OUTPUT_PROGRESSIVE}")
     else:
+        # Written empty (its header alone), never left as it was: the journey drawn below and every reader of the file
+        # (Junban, Connect, surasura-cli) read this run's list — none — never an earlier Generate's (COVERAGE-SPEED D)
+        _page_rows = write_list(lambda tmp: write_rows(tmp, [], list(PROGRESSIVE_HEAD), keep=_page_keep(args, False)),
+                                OUTPUT_PROGRESSIVE)
         print("No progressive words found (all known).")
 
     # --- VISUALIZER REMOVED ---

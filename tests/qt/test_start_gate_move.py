@@ -35,7 +35,7 @@ def _no_mark_of_our_own():
 
 def _st(status="asked", action="start-over"):
     return {"state": first_run.PROFILE_MOVE, "library": os.environ["SURASURA_TEST_ROOT"], "installed": False,
-            "create": False, "recorded": True, "source": None, "installs": [], "note": None, "lists": [],
+            "create": False, "recorded": True, "lists": [],
             "journal": {"action": action, "status": status, "path": "X:/profile-move.json"}}
 
 

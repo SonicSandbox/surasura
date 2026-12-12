@@ -1,22 +1,17 @@
-"""The start gate (W3.5 part 3; S3.1 D3, D11, D12, D13): before the window's services open the library.
+"""The start gate (W3.5 part 3; S3.1 D3, D12): before the window's services open the library.
 
 `gate(app) -> bool` is called by `shell.main()` after the single-instance claim and before `Services()`: the store must
-not open before an import ends, nor on a library that isn't there. It asks `first_run.state()` (file checks only, ~1 ms
+not open on a library that isn't there, nor before a Start over has moved it. It asks `first_run.state()` (file checks only, ~1 ms
 on an everyday start) and returns True at once — no window — when nothing needs doing. Otherwise it opens a small
 window of its own and runs the application's loop until it is safe to go on (True) or the user quits (False):
 
-  * *Bringing your library over from Surasura 2…* — the stage and a hairline progress, *Cancel* (between files: the
-    import's note says unfinished and the next screen offers *Try again*).
   * A library folder this PC has never seen (`LIBRARY_NEW`: a new install, or a library on a drive or online not
     there yet): a welcome step, never made by itself (WZ-9 (c), Sonic 2026-10-15) — *Start my library here* the main
     button (Enter), "Already have a library on a drive or online?" in its tooltip, *Try again*, *Quit*.
   * The refusals — the library folder not there (never made by itself, D3: *Try again*, or the user's own *Start with
-    a new, empty library here*), a library folder holding a program, an unfinished import (never used half, D11; its
-    old folder gone: *Choose the old folder again…* or *Start fresh, keeping what was brought over*), the write check
-    refused (Controlled Folder Access, D12: its steps), an import that stopped — each with its one sentence, *Try
-    again* and *Quit*.
-  * The folder ask (several 2.x installs, each named — the user picks, D11; an import made into another library; 2.x
-    used here with no note naming its folder): a button per install, *Choose the old folder…*, *Start fresh*, *Quit*.
+    a new, empty library here*), a library folder holding a program, the write check refused (Controlled Folder
+    Access, D12: its steps) — each with its one sentence, *Try again* and *Quit*. (2.x's import and its screens are
+    gone: lean, Sonic 2026-12-11.)
   * **Windows won't let Surasura save to the library** (Controlled folder access, 3.0.1: `first_run.run`'s `blocked`
     with reason `cfa`, `app/cfa.py`): one line and two ways out — *Move my library to C:\\Users\\<you>\\Surasura*
     (`library_move.move` on a worker: copied, checked, switched; *Moving your library…* with its progress and
@@ -32,37 +27,28 @@ window of its own and runs the application's loop until it is safe to go on (Tru
     (`stuck`) never opens the window (*Try again*, *Quit*); a note that can't be read is set aside on the learner's
     word only (*Set it aside*).
 
-An everyday start that has quiet work (a GraduatedList to merge, the library recorded for the first time) runs it on a
-worker with no window; the window shows only if that work is refused, or after QUIET_SHOW s (the merge can wait on the
-known-words lock). All work runs on `bridge.run_in_worker`; the gate's thread only paints. Esc does nothing (the gate
+An everyday start that has quiet work (a Blacklist to merge, the library recorded for the first time) runs it on a
+worker with no window; the window shows only if that work is refused, or after QUIET_SHOW s. All work runs on `bridge.run_in_worker`; the gate's thread only paints. Esc does nothing (the gate
 is the start, not an overlay); ✕ is *Quit*. Its strings are here (`strings.py` is another agent's file); the look is
 the application's (`style.apply`).
 """
-import os
 import sys
 import threading
 import time
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, \
-    QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from app import cfa, import_2x, library_move, path_utils, theme
+from app import cfa, library_move, path_utils, theme
 from app.qt import bridge, hud, style, tooltip
 from app.qt import press as qpress
 from app.services import first_run
 
 # --- start_gate: the strings (RS-7: short, what it does for the user; a tip holds anything longer) ------------------ #
 TITLE = "Surasura"
-BRINGING = "Bringing your known words and settings over from Surasura 2…"
-BRINGING_LINE = "Shows and books stay behind: add the folders they're in once it's done."
 GETTING_READY = "Getting your library ready…"
 STARTING = "Starting…"
 STOPPING = "Stopping after this file…"
-STAGES = {"files": "Copying your known words and lists", "settings": "Bringing your settings",
-          "roaming": "Bringing your extras",
-          "graduated": "Adding the words you'd marked known"}      # D23: Finished never marks known (IK-16)
-STAGE_COUNT = "{stage} · {done:,} of {total:,}"
 MISSING_HEADING = "Your library isn't there"
 MISSING_LINE = "Surasura can't find {folder}. Connect its drive or go online, then try again."
 NEW_HEADING = "Welcome to Surasura"
@@ -70,45 +56,16 @@ NEW_LINE = "Surasura will keep your shows, books and known words in this folder:
 PROGRAM_HEADING = "Your library folder holds a Surasura program"
 PROGRAM_LINE = ("Move the program out of {folder}, or run Setup again to choose another folder for your library. Then "
                 "try again.")
-UNFINISHED_HEADING = "Bringing your library over didn't finish"
-UNFINISHED_LINE = "Try again to pick up where it stopped. Your old Surasura is unchanged."
-LOST_HEADING = "Your old Surasura isn't where it was"
-LOST_LINE = ("Bringing your library over from {folder} didn't finish, and it isn't there now. Connect its drive and "
-             "try again, choose where it is now, or start fresh.")
 BLOCKED_HEADING = "Surasura can't save to your library folder"
-STOPPED_HEADING = "Bringing your library over stopped"
 READY_STOPPED_HEADING = "Surasura couldn't get your library ready"
-SET_ASIDE_FAILED = ("Surasura couldn't move what was brought over into a folder of its own ({error}). Close anything "
-                    "using your library folder, then try again.")
 CHECK_HEADING = "Surasura couldn't look at your library"
-ASK_HEADING = "Bring your known words and settings over from Surasura 2?"
-ASK_LINE = "Choose the folder your old Surasura is in, or start fresh."
-ASK_SEVERAL_LINE = "You have more than one Surasura 2. Choose the one to bring over, or start fresh."
-ELSEWHERE_LINE = "Your library was brought over to {folder} on {when}. Bring it over here too, or start fresh."
-ASK_PICK = "Your old Surasura folder"
-INSTALL_LABEL = "{folder}  ·  Surasura {version}  ·  last used {when}"
-INSTALL_TIP = ("Bring your known words, word lists and settings over from this Surasura.\n"
-               "• Shows and books stay behind: add the folders they're in with Add → A folder…")
 LOOKING = "Looking…"
 CANCEL = "Cancel"
-CANCEL_TIP = "Stop bringing your library over.\n• Your old Surasura stays as it is; finish next time."
 TRY_AGAIN = "Try again"
 TRY_AGAIN_TIP = "Look again and carry on."
 BLOCKED_TRY_TIP = "Look again once Surasura is allowed.\n• No need to restart."
 QUIT = "Quit"
 QUIT_TIP = "Close Surasura for now.\n• Nothing is lost."
-CHOOSE = "Choose the old folder…"
-CHOOSE_TIP = ("Bring your known words, word lists and settings from Surasura 2.\n"
-              "• Pick the folder Surasura.exe is in.\n"
-              "• Shows and books stay behind: add the folders they're in with Add → A folder…")
-CHOOSE_OTHER = "Choose another folder…"
-CHOOSE_AGAIN = "Choose the old folder again…"
-CHOOSE_AGAIN_TIP = "Pick where your old Surasura is now.\n• Bringing your library over finishes from there."
-FRESH = "Start fresh"
-FRESH_TIP = "Begin with an empty library.\n• You won't be asked again."
-FRESH_KEEP = "Start fresh, keeping what was brought over"
-FRESH_KEEP_TIP = ("Begin with an empty library.\n"
-                  "• What was brought over so far is kept in a folder of its own inside it.")
 NEW_HERE = "Start with a new, empty library here"
 MISSING_NEW_TIP = "Make an empty library in this folder.\n• Only if your old library is gone for good."
 START_HERE = "Start my library here"
@@ -169,21 +126,8 @@ PRESS_MOVE, PRESS_UNDO, PRESS_OPEN = ("gate", "move-library"), ("gate", "undo-mo
 MOVE_SCREENS = ("move-moving", "move-waiting", "move-ask", "move-didnt", "move-rolled", "move-stuck",
                 "move-unreadable")
 
-PROGRESS_EVERY = 0.05          # s: the import's progress reaches the window at most this often (a stage change always)
+PROGRESS_EVERY = 0.05          # s: the library move's progress reaches the window at most this often
 QUIET_SHOW = 0.3               # s: quiet work still running after this shows *Getting your library ready…*
-
-
-def _throttled(call):
-    """`run_import`'s progress (a worker's call) handed on as `(stage, done, total)`, at most every PROGRESS_EVERY s —
-    always on a new stage and at each stage's end — so a library of many files never floods the window's queue."""
-    last = {"t": 0.0, "stage": None}
-
-    def tick(stage, done, total):
-        now = time.monotonic()
-        if stage != last["stage"] or done >= total or now - last["t"] >= PROGRESS_EVERY:
-            last.update(t=now, stage=stage)
-            call((stage, done, total))
-    return tick
 
 
 class Gate(QWidget):
@@ -202,7 +146,6 @@ class Gate(QWidget):
         self.ended = False
         self.looping = False                      # inside `gate`'s run of the application's loop
         self.working = False
-        self.importing = False                    # the last run was an import (the stopped screen's heading)
         self.quit_after = False
         self.cfa = None                           # the refused library's facts (`first_run.blocked`'s `cfa`)
         self.undoable = False                     # *Undo* offered (the move just done)
@@ -210,7 +153,6 @@ class Gate(QWidget):
         self._cancel = threading.Event()
         self._runs = 0
         self.screen = None
-        self.pick_buttons = []
         style.apply(app)                          # the shell applies the user's look again when its window opens
         self.setObjectName("startgate")
         self.setWindowTitle(TITLE)
@@ -222,9 +164,6 @@ class Gate(QWidget):
         self.heading = self._label("windowheading", root)
         self.line = self._label("windowline", root)
         self.line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.picks = QVBoxLayout()                # the ask's one button per 2.x install (D11: the user picks)
-        self.picks.setSpacing(round(6 * f))
-        root.addLayout(self.picks)
         self.stage = self._label("windowstatus", root)
         self.bar = QProgressBar(self)
         self.bar.setTextVisible(False)
@@ -234,11 +173,11 @@ class Gate(QWidget):
         root.addStretch(1)
         row = QHBoxLayout()
         row.setSpacing(round(10 * f))
-        self.choose_button = self._button(CHOOSE, CHOOSE_TIP, self.choose, row, "primary")
-        self.fresh_button = self._button(FRESH, FRESH_TIP, self.fresh, row)
+        self.choose_button = self._button(CFA_MOVE, CFA_MOVE_TIP, self.choose, row, "primary")
+        self.fresh_button = self._button(START_HERE, START_HERE_TIP, self.fresh, row)
         self.try_button = self._button(TRY_AGAIN, TRY_AGAIN_TIP, self.try_again, row, "primary")
         row.addStretch(1)
-        self.cancel_button = self._button(CANCEL, CANCEL_TIP, self.cancel, row)
+        self.cancel_button = self._button(CANCEL, LIB_CANCEL_TIP, self.cancel, row)
         self.quit_button = self._button(QUIT, QUIT_TIP, self.quit, row)
         root.addLayout(row)
         self.setMinimumWidth(round(theme.size("dialog", style.current()[1])))
@@ -286,29 +225,6 @@ class Gate(QWidget):
             b.style().unpolish(b)
             b.style().polish(b)
 
-    def _picks(self, installs):
-        for b in self.pick_buttons:
-            self.picks.removeWidget(b)
-            b.deleteLater()
-        self.pick_buttons = []
-        for entry in installs:
-            folder = str(entry.get("data_root") or "")
-            label = INSTALL_LABEL.format(folder=folder, version=entry.get("version") or "2",
-                                         when=str(entry.get("last_run") or "")[:10])
-            b = self._button(label, INSTALL_TIP, lambda f=folder: self.pick(f), self.picks)
-            b.setVisible(True)
-            self.pick_buttons.append(b)
-
-    def _ask_line(self, message):
-        st = self.st or {}
-        elsewhere = st.get("elsewhere")
-        if message:
-            return message
-        if elsewhere:
-            return ELSEWHERE_LINE.format(folder=elsewhere.get("to") or "",
-                                         when=str(elsewhere.get("finished") or "")[:10])
-        return ASK_SEVERAL_LINE if len(st.get("installs") or []) > 1 else ASK_LINE
-
     def _action(self):
         journal = (self.st or {}).get("journal") or {}
         return "put-back" if journal.get("action") == "put-back" else "start-over"
@@ -333,7 +249,6 @@ class Gate(QWidget):
         self.bar.setVisible(busy)
         if busy:
             self.bar.setRange(0, 0)
-        self._picks([])
         self._word(self.choose_button, MOVE_NOW[act], MOVE_NOW_TIP[act], "primary")
         other = {"move-ask": (MOVE_KEEP, MOVE_KEEP_TIP, None), "move-unreadable": (MOVE_SET_ASIDE, MOVE_SET_ASIDE_TIP,
                                                                                   None),
@@ -369,7 +284,6 @@ class Gate(QWidget):
         self.bar.setVisible(busy)
         if busy:
             self.bar.setRange(0, 0)
-        self._picks([])
         steps = cfa.allow_steps()
         self._word(self.choose_button, CFA_MOVE.format(target=self._target()), CFA_MOVE_TIP, "primary")
         if name == "lib-moved":
@@ -392,8 +306,8 @@ class Gate(QWidget):
             self.activateWindow()
 
     def show_screen(self, name, message=None):
-        """One of: working, preparing, missing, new, program, unfinished, lost, blocked, stopped, check, ask — its
-        words and its buttons; a Start over's own (`MOVE_SCREENS`); Controlled folder access's (`LIB_SCREENS`)."""
+        """One of: preparing, missing, new, program, blocked, stopped, check — its words and its buttons; a Start
+        over's own (`MOVE_SCREENS`); Controlled folder access's (`LIB_SCREENS`)."""
         if name in MOVE_SCREENS:
             self._move_screen(name, message)
             return
@@ -404,43 +318,29 @@ class Gate(QWidget):
         st = self.st or {}
         library = st.get("library") or ""
         heading, line = {
-            "working": (BRINGING, BRINGING_LINE),
             "preparing": (GETTING_READY, None),
             "missing": (MISSING_HEADING, MISSING_LINE.format(folder=library)),
             "new": (NEW_HEADING, NEW_LINE.format(folder=library)),
             "program": (PROGRAM_HEADING, PROGRAM_LINE.format(folder=library)),
-            "unfinished": (UNFINISHED_HEADING, UNFINISHED_LINE),
-            "lost": (LOST_HEADING, message or LOST_LINE.format(folder=st.get("source") or "")),
             "blocked": (BLOCKED_HEADING, message),
-            "stopped": (STOPPED_HEADING if self.importing else READY_STOPPED_HEADING, message),
+            "stopped": (READY_STOPPED_HEADING, message),
             "check": (CHECK_HEADING, message),
-            "ask": (ASK_HEADING, None),
         }[name]
-        if name == "ask":
-            line = self._ask_line(message)
         self._set(self.heading, heading)
         self._set(self.line, line)
-        busy = name in ("working", "preparing")
+        busy = name == "preparing"
         self._set(self.stage, STARTING if busy else None)
         self.bar.setVisible(busy)
         if busy:
             self.bar.setRange(0, 0)
-        installs = (st.get("installs") or []) if name == "ask" else []
-        self._picks(installs)
-        self._word(self.choose_button, CHOOSE_AGAIN if name == "lost" else CHOOSE_OTHER if installs else CHOOSE,
-                   CHOOSE_AGAIN_TIP if name == "lost" else CHOOSE_TIP, "primary")
-        self._word(self.fresh_button, *{"new": (START_HERE, START_HERE_TIP, "primary"),
-                                        "missing": (NEW_HERE, MISSING_NEW_TIP, None),
-                                        "lost": (FRESH_KEEP, FRESH_KEEP_TIP, None)}.get(name, (FRESH, FRESH_TIP, None)))
+        self._word(self.fresh_button, *(START_HERE, START_HERE_TIP, "primary") if name == "new" else
+                   (NEW_HERE, MISSING_NEW_TIP, None))
         self._word(self.try_button, TRY_AGAIN, BLOCKED_TRY_TIP if name == "blocked" else TRY_AGAIN_TIP,
                    None if name == "new" else "primary")
-        shown = {"working": (self.cancel_button,), "preparing": (),
-                 "ask": (self.choose_button, self.fresh_button, self.quit_button),
+        shown = {"preparing": (),
                  "missing": (self.try_button, self.fresh_button, self.quit_button),
-                 "new": (self.fresh_button, self.try_button, self.quit_button),
-                 "lost": (self.choose_button, self.fresh_button, self.try_button, self.quit_button)}.get(
+                 "new": (self.fresh_button, self.try_button, self.quit_button)}.get(
             name, (self.try_button, self.quit_button))
-        self._word(self.cancel_button, CANCEL, CANCEL_TIP, None)
         for b in (self.choose_button, self.fresh_button, self.try_button, self.cancel_button, self.quit_button):
             b.setVisible(b in shown)
             b.setEnabled(True)
@@ -465,15 +365,6 @@ class Gate(QWidget):
         if value and value[0] == "move-wait":
             if not self.ended and self.working:
                 self._waiting(value[1])
-            return
-        stage, done, total = value
-        if self.ended or self.screen not in ("working", "preparing") or self._cancel.is_set():
-            return
-        name = STAGES.get(stage, stage)
-        self._set(self.stage, STAGE_COUNT.format(stage=name, done=done, total=total) if total > 1 else name)
-        if self.bar.maximum() != max(1, total):
-            self.bar.setRange(0, max(1, total))
-        self.bar.setValue(min(done, total))
 
     # --- the steps --------------------------------------------------------------------------------------------- #
     def start(self):
@@ -497,26 +388,18 @@ class Gate(QWidget):
             self.show_screen("program")
         elif kind == first_run.LIBRARY_NEW:
             self.show_screen("new")
-        elif kind == first_run.IMPORT_UNFINISHED:
-            self.show_screen("lost" if self.st.get("lost") else "unfinished")
-        elif kind == first_run.ASK_FOLDER:
-            self.show_screen("ask")
-        elif kind == first_run.IMPORT:
-            self._run()
         else:
             self._run(quiet=True)
 
-    def _run(self, source=None, fresh=False, quiet=False):
+    def _run(self, fresh=False, quiet=False):
         self.working = True
         self._cancel = threading.Event()
         self._runs += 1
-        self.importing = bool(self.st["state"] in (first_run.IMPORT, first_run.IMPORT_UNFINISHED) or source) and \
-            not fresh
         if not quiet or self.isVisible():         # (quiet work after Try again: the shown window says it works)
-            self.show_screen("working" if self.importing else "preparing")
+            self.show_screen("preparing")
         else:
             QTimer.singleShot(round(QUIET_SHOW * 1000), lambda n=self._runs: self._slow(n))
-        bridge.run_in_worker(first_run.run, self.st, _throttled(self.relay.call), self._cancel.is_set, source, fresh,
+        bridge.run_in_worker(first_run.run, self.st, cancel=self._cancel.is_set, fresh=fresh,
                              then=self._ran, failed=self._crashed)
 
     # --- Fresh library: the move at the start ------------------------------------------------------------------- #
@@ -534,7 +417,7 @@ class Gate(QWidget):
 
         def on_wait(holders):
             relay.call(("move-wait", holders))
-        bridge.run_in_worker(first_run.run, self.st, None, self.moving, None, False, False, True, on_wait,
+        bridge.run_in_worker(first_run.run, self.st, cancel=self.moving, move=True, on_wait=on_wait,
                              then=self._moved, failed=self._crashed)
 
     def _slow_move(self, run):
@@ -649,12 +532,8 @@ class Gate(QWidget):
             self.finish(False)
             return
         status, reason = result["status"], result.get("reason")
-        unfinished = self.st["state"] == first_run.IMPORT_UNFINISHED
         if status == "done":
             self.finish(True)
-        elif status == "cancelled":
-            self.st = dict(self.st, state=first_run.IMPORT_UNFINISHED)
-            self.show_screen("unfinished")
         elif status == "blocked" and reason == "cfa":
             self.cfa = result.get("cfa") or {}
             self.show_screen("cfa", result["message"])
@@ -669,13 +548,6 @@ class Gate(QWidget):
             self.show_screen("new")
         elif reason == "holds_program":
             self.show_screen("program")
-        elif unfinished and reason in ("missing", "not_2x", "other_import"):
-            self.show_screen("lost", result["message"] if reason == "other_import" else None)
-        elif reason in ("missing", "not_2x", "same_folder"):  # Try again can't fix these: the ask's ways out
-            self.st = dict(self.st, state=first_run.ASK_FOLDER)
-            self.show_screen("ask", result["message"])
-        elif reason == "set_aside":
-            self.show_screen("stopped", SET_ASIDE_FAILED.format(error=result["message"]))
         else:
             self.show_screen("stopped", result["message"])
 
@@ -780,8 +652,8 @@ class Gate(QWidget):
         self.show_screen("stopped", str(info[0]))
 
     def try_again(self):
-        """Look again (on a worker): an unfinished import resumes; anything else starts over from its new state. A
-        Start over's screen: the move again (`_move_now`; a stuck one settles from where it is)."""
+        """Look again (on a worker): the start goes on from its new state. A Start over's screen: the move again
+        (`_move_now`; a stuck one settles from where it is)."""
         if self.working:
             return
         if self.screen in MOVE_SCREENS:
@@ -797,7 +669,7 @@ class Gate(QWidget):
         bridge.run_in_worker(first_run.state, then=self._looked_again, failed=self._look_failed)
 
     def _looking(self):
-        for b in [self.choose_button, self.fresh_button, self.try_button] + self.pick_buttons:
+        for b in (self.choose_button, self.fresh_button, self.try_button):
             b.setEnabled(False)
         self._set(self.stage, LOOKING)
 
@@ -805,10 +677,7 @@ class Gate(QWidget):
         if self.ended:
             return
         self.st, self.error = st, None
-        if st["state"] == first_run.IMPORT_UNFINISHED and not st.get("lost"):
-            self._run()
-        else:
-            self.start()
+        self.start()
 
     def _look_failed(self, info):
         if not self.ended:
@@ -816,38 +685,12 @@ class Gate(QWidget):
             self.start()
 
     def choose(self):
-        """The old folder, chosen (the system's folder picker), then checked and brought over (`pick`). A waiting
-        Start over's screen: *Start over now* (`_move_now`)."""
+        """The main button of a waiting Start over's screen (*Start over now*, `_move_now`) and of Controlled folder
+        access's (*Move my library*)."""
         if self.screen in MOVE_SCREENS:
             self._move_now()
-            return
-        if self.screen == "cfa":
+        elif self.screen == "cfa":
             self._move_library()
-            return
-        if self.working:
-            return
-        st = self.st or {}
-        installs = st.get("installs") or []
-        start = installs[0].get("data_root") if installs else st.get("source") if st.get("lost") else ""
-        folder = QFileDialog.getExistingDirectory(self, ASK_PICK, start or "")
-        if folder:
-            self.pick(os.path.normpath(folder))
-
-    def pick(self, folder):
-        """`folder` (chosen, or one of the ask's installs) checked on a worker, then brought over."""
-        if self.working:
-            return
-        self._looking()
-        bridge.run_in_worker(import_2x.check_source, folder, then=lambda c: self._checked(folder, c),
-                             failed=lambda info: self._checked(folder, {"ok": False, "message": str(info[0])}))
-
-    def _checked(self, folder, check):
-        if self.ended:
-            return
-        if check["ok"]:
-            self._run(source=folder)
-        else:
-            self.show_screen("lost" if self.screen == "lost" else "ask", check["message"])
 
     def fresh(self):
         if self.screen in MOVE_SCREENS:
@@ -863,14 +706,14 @@ class Gate(QWidget):
             self._run(fresh=True)
 
     def cancel(self):
-        """Stop between two files: the note says unfinished, the next screen offers Try again."""
+        """Stop the library's move between two files: nothing is changed."""
         if self.working and not self._cancel.is_set():
             self._cancel.set()
             self.cancel_button.setEnabled(False)
             self._set(self.stage, STOPPING)
 
     def quit(self):
-        """Quit now — or, while the import copies, once it has stopped between two files."""
+        """Quit now — or, while the library moves, once it has stopped between two files."""
         if self.ended:
             return
         if self.working:
@@ -910,7 +753,7 @@ class Gate(QWidget):
         if self.ended:
             event.accept()
             return
-        event.ignore()                            # ✕ is Quit (once a running import has stopped)
+        event.ignore()                            # ✕ is Quit (once a running move has stopped)
         self.quit()
 
 

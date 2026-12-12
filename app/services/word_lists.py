@@ -8,7 +8,7 @@ change, byte for byte.
 
 **One Ignore** (Kotoba-WS2; Sonic 2026-11-19: Known · Ignore, everywhere): `Blacklist.txt` (2026-02, "for pesky parse
 issues") did exactly what the Ignore list does — every reader puts both into one set — so `merge_blacklist` folds it
-in once per language, at the start (`first_run.run`, beside the Graduated list's merge): each word the Ignore list
+in once per language, at the start (`first_run.run`): each word the Ignore list
 doesn't name yet (as the run compares them, `_term`) appended as typed, the learner's own comments kept, under one
 marker line naming the file's hash (`BLACKLIST_MARK`: a start cut off between the write and the move adds nothing
 again); the Ignore list backed up first and written as every write here is; then the Blacklist moved to `.trash`

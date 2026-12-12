@@ -75,14 +75,6 @@ def test_every_dispatch_target_is_a_hidden_import():
     assert not missing, f"app_entry.py dispatches to modules the spec doesn't name in hiddenimports: {sorted(missing)}"
 
 
-def test_the_2x_import_and_the_graduatedlist_merge_ride_in_the_build():
-    # The window's first-run page imports both inside a function, and app_entry.py dispatches to neither, so the table
-    # test above can't see them: row 3.1.9b's frozen build had neither in its bundle.
-    for module in ("app.import_2x", "app.graduated_merge"):
-        assert os.path.isfile(os.path.join(PROJECT, *module.split(".")) + ".py"), module
-        assert module in _spec_hiddenimports(), f"{module} is not in Surasura.spec's hiddenimports"
-
-
 def test_the_window_and_its_qt_modules_are_named_and_the_cli_keeps_excluding_pyqt6():
     source = _source(SPEC)
     names = _spec_hiddenimports()

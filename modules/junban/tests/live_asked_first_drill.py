@@ -105,7 +105,7 @@ def main():
                                                 "options": {"allowDuplicate": True}, "tags": [tag, *tags],
                                                 "fields": {front: word, back: sentence}}))
         note = {r[0]: n for r, n in zip(rows, ids)}
-        settings = scene_settings(junban_url=a.url, junban_deck=deck, junban_word_fields={model: front})
+        settings = scene_settings(anki_connect_url=a.url, junban_deck=deck, junban_word_fields={model: front})
         out["model"] = model
 
         def order():

@@ -141,9 +141,6 @@ hiddenimports += ['app.analyzer', 'app.epub_importer', 'app.static_html_generato
                   'app.jiten_converter', 'app.content_importer_gui', 'app.indexer', 'app.arrivals_worker',
                   'app.sentence_corpus', 'app.telemetry', 'app.qt.shell', 'app.replan_preview',
                   'app.services.word_lists']
-# The 2.x -> 3.0 import and the GraduatedList merge (S3.1 D11-D13): the window's first-run page imports them inside a
-# function, so nothing at the top of the import graph names them (row 3.1.9b found both missing from a build).
-hiddenimports += ['app.import_2x', 'app.graduated_merge']
 # The 3.0 window's tools (W3.4 row 2): the .apkg known-words import and Extract, each a child of the window that
 # app_entry.py imports inside its branch.
 hiddenimports += ['app.anki_db_import', 'app.extract']

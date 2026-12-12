@@ -1,4 +1,4 @@
-"""The start gate's decisions (W3.5 part 3; S3.1 D3, D11, D12, D13; Minato's IK-4 / IK-1 Inbox lines). Qt-free: the
+"""The start gate's decisions (W3.5 part 3; S3.1 D3, D11, D12; Minato's IK-4 / IK-1 Inbox lines). Qt-free: the
 window's `app/qt/start_gate.py` asks `state()` before the window's services open the library, and runs `run()` on a
 worker.
 
@@ -13,50 +13,36 @@ worker.
     names it, or the import's note brought a library into it): a NAS or OneDrive folder offline, a drive unplugged.
     Refused, never made again by itself (D3); *Try again* looks again; only the user's own *Start with a new, empty
     library here* makes it (`run(..., fresh=True)`).
-  * `library-holds-program` — the installed library folder holds a Surasura program (a 2.x unzipped into it later):
-    refused, never worked in (D11: the old folder is never written; IK-1). Moving the program out, then *Try again*.
-  * `import-unfinished` — `import.json` says an import into this library didn't finish (cancelled, failed, the PC
-    went off). Refused: a half-copied library is never used (D11); *Try again* resumes it (`run_import`'s default:
-    the files already copied whole are kept; `restart` would copy every one again). `lost` is True when the old folder
-    it came from isn't a 2.x library there any more: the user chooses where it is now (`run(..., source=)`: the note
-    follows it), or starts fresh (`run(..., fresh=True)`: what was copied so far is moved, whole, into a folder of its
-    own in the library, never deleted).
-  * `import` — an installed program with a new or empty library, no import made into it, and 2.5's note naming one
-    2.x install that still holds its library (`import_2x.find_installs`): it is brought over.
-  * `ask-folder` — the same with several 2.x installs (D11: the user picks; `installs` names each), with an import
-    already made into another library (`elsewhere`: asked again, never left empty without a word), or with no note
-    but 2.x's own per-user folder on this PC (2.4 and earlier write no note, but every 2.x keeps its telemetry id,
-    パターン and Koe there): the window asks for the old folder (`check_source`), or the user starts fresh (recorded,
-    never asked again for this library).
-  * `library-new` — an installed program whose library folder isn't there and was never seen here, with nothing to
-    bring over. Nothing on this PC tells a new install's first start from a library offline that this PC never saw:
+  * `library-holds-program` — the installed library folder holds a Surasura program (`path_utils.holds_program`):
+    refused, never worked in (IK-1: an update or an uninstall replaces a program's folder). Moving the program out,
+    then *Try again*.
+  * `library-new` — an installed program whose library folder isn't there and was never seen here. Nothing on this PC tells a new install's first start from a library offline that this PC never saw:
     the installer writes only library.json, with no stamp, and never makes the folder (D2), and a new PC's OneDrive
     Documents not synced yet looks the same. So it is never made by itself: the user's *Start with a new, empty
     library here* makes it (`run(..., fresh=True)`, through the write check `probe_library`, D12: access denied names
-    Controlled Folder Access, `CFA_MESSAGE`), or *Try again* once the drive is back.
+    Controlled Folder Access, `CFA_MESSAGE`), or *Try again* once the drive is back. (Lean: 2.x's import is gone,
+    Sonic 2026-12-11 — a first start always starts fresh.)
   * Windows' Controlled folder access (3.0.1, `app/cfa.py`) — not a state of its own: an installed library inside a
     folder Windows protects while CFA is on is marked `cfa` (registry reads only, never a write here); `run` then makes
     one write check (`cfa.probe`) and answers `blocked` with reason `cfa` when Windows refused it — the gate's *Move my
     library to C:\\Users\\<you>\\Surasura* (`app/library_move.py`) and *Allow Surasura in Windows Security*. A new or
-    missing library's own write check, or an import's, refused there answers the same.
-  * `ready` — anything else. A source run (a developer's tree), a portable program and a test root import nothing
-    unless `import.json` names their own folder as unfinished.
+    missing library's own write check refused there answers the same.
+  * `ready` — anything else (a source run, a portable program, a test root).
 
-An import into a library folder that isn't there yet makes it (`create`: the import fills it, never leaves it empty).
-`run(state, progress, cancel)` runs the import (`run_import`, progress `(stage, done, total)`, `cancel()` between
-files), `graduated_merge.merge_all()` and `word_lists.merge_blacklists()` (Kotoba-WS2: the Blacklist into the Ignore
-list) — at every start that runs it: each is idempotent (no list, nothing done). `needs_run(state)` is False for an
-everyday start, so the gate opens no window and runs nothing: the library there and recorded, no GraduatedList or
-Blacklist waiting.
+`run(state, cancel)` runs `word_lists.merge_blacklists()` (Kotoba-WS2: the Blacklist into the Ignore list) at every
+start that runs it: idempotent (no list, nothing done). `needs_run(state)` is False for an everyday start, so the gate
+opens no window and runs nothing: the library there and recorded, no Blacklist waiting.
 
 `first_run.json` in the Houseki local root records each installed library this gate saw there (and whether its user
 chose to start fresh): what tells a library offline from one never made.
 """
+import errno
 import json
 import os
+import sys
 import time
 
-from app import cfa, graduated_merge, import_2x, path_utils
+from app import cfa, path_utils
 from app.services import word_lists
 
 NOTE = "first_run.json"
@@ -65,15 +51,18 @@ NOTE_VERSION = 1
 PROFILE_MOVE = "profile-move"
 LIBRARY_MISSING = "library-missing"
 HOLDS_PROGRAM = "library-holds-program"
-IMPORT_UNFINISHED = "import-unfinished"
-IMPORT = "import"
-ASK_FOLDER = "ask-folder"
 LIBRARY_NEW = "library-new"
 READY = "ready"
-STATES = (PROFILE_MOVE, LIBRARY_MISSING, HOLDS_PROGRAM, IMPORT_UNFINISHED, IMPORT, ASK_FOLDER, LIBRARY_NEW, READY)
+STATES = (PROFILE_MOVE, LIBRARY_MISSING, HOLDS_PROGRAM, LIBRARY_NEW, READY)
 
-LANGUAGES = import_2x.LANGUAGES
-ASIDE = "Unfinished import from Surasura 2 ({stamp})"     # a fresh start's folder for an unfinished import's copy
+LANGUAGES = ("ja", "zh")
+PROBE_NAME = cfa.PROBE_NAME
+
+CFA_MESSAGE = (
+    "Surasura could not write to {folder}. Windows may be protecting this folder (Controlled folder access). "
+    "To allow Surasura: open Windows Security → Virus & threat protection → Ransomware protection → "
+    "Allow an app through Controlled folder access → Add an allowed app → choose Surasura.exe "
+    "({exe}). Then restart Surasura. Or choose another folder for your library.")
 
 
 # --- The note: which libraries this gate has seen ---------------------------------------------------------------- #
@@ -129,7 +118,7 @@ def record(library, fresh=False):
     note["libraries"][key] = entry
     note["version"] = NOTE_VERSION
     try:
-        import_2x._write_json(note_path(), note)
+        _write_json(note_path(), note)
         return True
     except OSError as e:
         print(f"Start: the first-run note could not be written ({e}).")
@@ -138,157 +127,101 @@ def record(library, fresh=False):
 
 # --- What this start must do ------------------------------------------------------------------------------------- #
 
-def _same(a, b):
-    return bool(a) and bool(b) and _key(a) == _key(b)
+def _write_json(path, data):
+    """Temp file + fsync + `os.replace`: old or new, never half."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
-def _unfinished(note, library):
-    return bool(note) and not note.get("complete") and not note.get("abandoned") and \
-        _same(str(note.get("to") or ""), library)
+def _write_probe(path):
+    with open(path, "wb") as f:
+        f.write(b"surasura")
+    os.remove(path)
 
 
-def legacy_data_here():
-    """Has a 2.x run on this PC? Its per-user folder (`legacy_persistent_root`: the telemetry id, パターン, Koe) holds a
-    file. 3.0 never makes that folder (only the import reads it)."""
-    root = path_utils.legacy_persistent_root()
+def probe_library(folder):
+    """D12: make `folder` if it is missing, then write and delete a test file there -> {ok, reason, message,
+    created}. `reason` is `access_denied` (the message names Controlled Folder Access and how to allow Surasura.exe)
+    or `error`. A folder this probe made is removed again when the write fails, so an unusable library is never
+    taken for one that is there."""
+    folder = os.path.abspath(folder)
+    made, p = [], folder
+    while not os.path.isdir(p):
+        made.append(p)
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    result = {"ok": True, "reason": None, "message": None, "created": bool(made), "folder": folder}
     try:
-        return os.path.isdir(root) and any(os.scandir(root))
-    except OSError:
-        return False
+        os.makedirs(folder, exist_ok=True)
+        _write_probe(os.path.join(folder, f"{PROBE_NAME}-{os.getpid()}.tmp"))
+        return result
+    except OSError as e:
+        exe = sys.executable if path_utils.is_frozen() else "Surasura.exe"
+        if isinstance(e, PermissionError) or getattr(e, "winerror", None) == 5 or \
+                getattr(e, "errno", None) in (errno.EACCES, errno.EPERM):
+            result.update(ok=False, reason="access_denied", message=CFA_MESSAGE.format(folder=folder, exe=exe))
+        else:
+            result.update(ok=False, reason="error", message=f"Surasura could not write to {folder} ({e}).")
+    for d in made:                                  # innermost first; only empty folders this probe made
+        try:
+            os.rmdir(d)
+        except OSError:
+            break
+    return result
 
 
 def lists_waiting(library):
-    """The languages whose GraduatedList.txt or Blacklist.txt waits in `library` (`merge_all`'s and
-    `word_lists.merge_blacklists`' work, Kotoba-WS2): four file checks."""
+    """The languages whose Blacklist.txt waits in `library` (`word_lists.merge_blacklists`' work, Kotoba-WS2): two
+    file checks."""
     return [lang for lang in LANGUAGES
-            if any(os.path.isfile(os.path.join(library, "User Files", lang, name))
-                   for name in (graduated_merge.LIST_FILE, word_lists.BLACKLIST))]
+            if os.path.isfile(os.path.join(library, "User Files", lang, word_lists.BLACKLIST))]
 
 
 def state():
     """What this start must do before the window opens the library (see the module docstring) -> {state, library,
-    installed, create, recorded, source, installs, note, lists, elsewhere, lost}. File checks only: never writes, never
-    raises for a missing or unreadable file."""
+    installed, create, recorded, lists, journal, cfa}. File checks only: never writes, never raises for a missing or
+    unreadable file."""
     installed = path_utils.installed_library()
     library = installed or path_utils.get_user_data_path()
-    note = import_2x.read_import_note()
     out = {"state": READY, "library": library, "installed": bool(installed), "create": False, "recorded": True,
-           "source": None, "installs": [], "note": note, "lists": [], "elsewhere": None, "lost": False,
-           "journal": None, "cfa": bool(installed) and cfa.at_risk(library)}
+           "lists": [], "journal": None, "cfa": bool(installed) and cfa.at_risk(library)}
     from app import profile_reset
     journal = profile_reset.pending()
     if journal is not None and (journal.get("status") != profile_reset.ASKED or not installed
                                 or os.path.isdir(library)):
         out.update(state=PROFILE_MOVE, journal=journal)
         return out
-    seen = None
     if installed:
-        seen = _seen(library)
-        out["recorded"] = seen is not None
+        out["recorded"] = _seen(library) is not None
         if not os.path.isdir(library):
-            if seen is not None or (note and _same(str(note.get("to") or ""), library)):
+            if out["recorded"]:
                 out["state"] = LIBRARY_MISSING
                 return out
             out["create"] = True                  # never seen here: new, or offline and never seen (the docstring)
-        elif import_2x.holds_program(library):
-            out["state"] = HOLDS_PROGRAM          # a program's folder is never a library (IK-1, D11)
+            out["state"] = LIBRARY_NEW            # never made by itself (D3)
             return out
-    if _unfinished(note, library):
-        source = note.get("from")
-        out.update(state=IMPORT_UNFINISHED, source=source,
-                   lost=not (isinstance(source, str) and bool(source) and import_2x.is_2x_folder(source)))
-        return out
-    if not out["create"]:
-        out["lists"] = lists_waiting(library)
-    if not installed:
-        return out
-    elsewhere = bool(note and note.get("complete")) and not _same(str(note.get("to") or ""), library)
-    if (note and note.get("complete") and not elsewhere) or (seen and seen.get("fresh")):
-        return out                                # brought over here already, or a fresh start chosen
-    if not out["create"] and import_2x.library_content(library):
-        return out                                # a library in use: never imported over (D11)
-    installs = import_2x.find_installs()
-    out.update(installs=installs, elsewhere=note if elsewhere else None)
-    if len(installs) == 1 and not elsewhere:
-        out.update(state=IMPORT, source=installs[0]["data_root"])
-    elif installs or legacy_data_here():
-        out["state"] = ASK_FOLDER                 # several: the user picks (D11); brought over elsewhere: asked again
-    elif out["create"]:
-        out["state"] = LIBRARY_NEW                # never made by itself (D3)
+        if path_utils.holds_program(library):
+            out["state"] = HOLDS_PROGRAM          # a program's folder is never a library (IK-1)
+            return out
+    out["lists"] = lists_waiting(library)
     return out
 
 
 def needs_run(st):
     """Does this start need `run` (the gate's worker)? False for an everyday start: ready, the library there and
-    recorded, no GraduatedList or Blacklist waiting."""
+    recorded, no Blacklist waiting."""
     return st["state"] != READY or st["create"] or not st["recorded"] or bool(st["lists"]) or bool(st.get("cfa"))
 
 
 def _result(status="done", reason=None, message=None):
-    return {"status": status, "reason": reason, "message": message, "import": None, "graduated": None,
-            "blacklist": None}
-
-
-def _store_names(library, folder):
-    """[(the library store's file for `library`'s data folder, the one for `folder`'s)] per language: the store is
-    keyed on its data folder's real path (`library_store.library_db_path`)."""
-    from app import library_store
-    return [(library_store.library_db_path(lang, os.path.join(library, "data", lang)),
-             library_store.library_db_path(lang, os.path.join(folder, "data", lang))) for lang in LANGUAGES]
-
-
-def _set_aside(library):
-    """A fresh start over an unfinished import: what it copied (`User Files\\`, `data\\`, and the library store it
-    made, as a set) moved whole into a new folder of its own in the library (ASIDE), the import's note pointed at it
-    -> None when done, else the OSError's words. Renames only: nothing deleted, nothing copied; on a failure every
-    move is put back."""
-    aside = os.path.join(library, ASIDE.format(stamp=time.strftime("%Y-%m-%d %H%M%S")))
-    moved = []
-    try:
-        os.mkdir(aside)
-        moved.append((None, aside))
-        for top in import_2x.LIBRARY_FOLDERS:
-            if os.path.exists(os.path.join(library, top)):
-                os.rename(os.path.join(library, top), os.path.join(aside, top))
-                moved.append((os.path.join(library, top), os.path.join(aside, top)))
-        for old, new in _store_names(library, aside):
-            for suffix in import_2x.STORE_SUFFIXES:
-                if os.path.exists(old + suffix):
-                    os.rename(old + suffix, new + suffix)
-                    moved.append((old + suffix, new + suffix))
-        note = dict(import_2x.read_import_note() or {}, to=aside, set_aside=import_2x._now())
-        import_2x._write_json(import_2x.note_path(), note)
-        return None
-    except OSError as e:
-        for src, dst in reversed(moved):
-            try:
-                if src:
-                    os.rename(dst, src)
-                else:
-                    os.rmdir(dst)
-            except OSError:
-                pass
-        return str(e)
-
-
-def _note_follows(library, source):
-    """The user chose where the old folder of an unfinished import into `library` is now: the note's `from` follows
-    it — only while the folder it names isn't a 2.x library any more (moved, renamed), so two installs are never mixed
-    into one library (`run_import`'s `other_import`). The files already copied are checked against it by sha256."""
-    note = import_2x.read_import_note()
-    origin = str((note or {}).get("from") or "")
-    if _unfinished(note, library) and not (origin and import_2x.is_2x_folder(origin)) and not _same(origin, source):
-        note = dict(note, moved_from=origin)
-        note["from"] = source
-        import_2x._write_json(import_2x.note_path(), note)
-
-
-def _abandon(library):
-    """A fresh start in a library folder made again: an unfinished import into it (its folder gone, nothing of it
-    left) is marked abandoned."""
-    note = import_2x.read_import_note()
-    if _unfinished(note, library):
-        import_2x._write_json(import_2x.note_path(), dict(note, abandoned=import_2x._now()))
+    return {"status": status, "reason": reason, "message": message, "blacklist": None}
 
 
 def blocked(library):
@@ -298,13 +231,11 @@ def blocked(library):
     return out
 
 
-def run(st, progress=None, cancel=None, source=None, fresh=False, restart=False, move=False, on_wait=None):
-    """Do what `state()` said, on a worker -> {status, reason, message, import, graduated}. `status`: done; refused
-    (`reason` library_missing or library_new — never made without the user's `fresh` —, holds_program, set_aside
-    (`message`: the OSError's words), or the import's refusal); blocked (the write check: `message` is CFA_MESSAGE
-    when Windows' folder access denied it); cancelled or failed (the import's: its note says unfinished). `source`:
-    the old folder the user chose; `fresh`: the user starts fresh instead (a missing or new library made, empty; an
-    unfinished import's copy set aside). `restart` is `run_import`'s. The merge runs only once the library is safe.
+def run(st, cancel=None, fresh=False, move=False, on_wait=None):
+    """Do what `state()` said, on a worker -> {status, reason, message, blacklist}. `status`: done; refused (`reason`
+    library_missing or library_new — never made without the user's `fresh` — or holds_program); blocked (the write
+    check: `message` is CFA_MESSAGE when Windows' folder access denied it). `fresh`: the user's *Start with a new, empty
+    library here* (a missing or new library made, empty). The merge runs only once the library is safe.
     `profile-move`: a move left part way (or done, or undone) settled (`profile_reset.recover`); an asked one run only
     with `move` (the restart's own start, or the learner's yes; `on_wait(holders)` while another Surasura program is
     waited for, `cancel` ends that wait), else {"status": "asked"} — the result's `move` holds `profile_reset.run`'s
@@ -325,11 +256,10 @@ def run(st, progress=None, cancel=None, source=None, fresh=False, restart=False,
         return _result("refused", "holds_program", None)
     if kind == LIBRARY_MISSING and not fresh:
         return _result("refused", "library_missing", None)
-    importing = not fresh and (kind in (IMPORT, IMPORT_UNFINISHED) or bool(source))
-    if st["create"] and not (fresh or importing):
+    if st["create"] and not fresh:
         return _result("refused", "library_new", None)     # a folder never seen here: made only by the user's answer
-    if st["installed"] and not importing and (st["create"] or kind == LIBRARY_MISSING):
-        probe = import_2x.probe_library(library)          # an import probes after its own checks (`run_import`)
+    if st["installed"] and (st["create"] or kind == LIBRARY_MISSING):
+        probe = probe_library(library)
         if not probe["ok"]:
             if probe["reason"] == "access_denied" and cfa.at_risk(library):
                 return blocked(library)
@@ -337,35 +267,8 @@ def run(st, progress=None, cancel=None, source=None, fresh=False, restart=False,
     elif st.get("cfa") and os.path.isdir(library) and cfa.probe(library):
         return blocked(library)                           # 3.0.1: a library Windows won't let Surasura write
     out = _result()
-    if fresh and kind == IMPORT_UNFINISHED:
-        failed = _set_aside(library)
-        if failed:
-            return _result("refused", "set_aside", failed)
-    try:
-        if fresh and kind == LIBRARY_MISSING:
-            _abandon(library)
-        elif importing and source and kind == IMPORT_UNFINISHED:
-            _note_follows(library, source)
-    except OSError as e:
-        return _result("failed", "note", f"The import's record could not be written ({e}).")
-    if importing:
-        result = import_2x.run_import(source or st["source"], library, progress=progress, cancel=cancel,
-                                      restart=restart, again=bool(st.get("elsewhere")))
-        out["import"] = result
-        if result["status"] != "done":
-            if result["reason"] == "access_denied" and cfa.at_risk(library):
-                out.update(blocked(library))
-                out["import"] = result
-                return out
-            status = "blocked" if result["reason"] == "access_denied" else result["status"]
-            out.update(status=status, reason=result["reason"], message=result["message"])
-            return out
     if st["installed"]:
         record(library, fresh=fresh)
-    out["graduated"] = graduated_merge.merge_all()
-    for lang, counts in out["graduated"].items():
-        if counts.get("error"):
-            print(f"Start: {lang} Graduated list: {counts['error']}")
     out["blacklist"] = word_lists.merge_blacklists()       # Kotoba-WS2: one Ignore list
     for lang, counts in out["blacklist"].items():
         if counts.get("error"):

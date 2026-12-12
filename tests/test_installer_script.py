@@ -345,12 +345,10 @@ def test_a_folder_holding_a_program_is_never_the_library():
     assert "else if HoldsProgram(LibraryFolder) then" in problem and "LibraryFallback" in problem
 
 
-def test_the_python_side_names_the_same_fallback_and_the_same_marks():
+def test_the_python_side_names_the_same_marks():
     # The seam (Sonic's answer S3.1-7 pending): one constant each side; a different answer is a one-line change there.
-    from app import import_2x
-    code = "\n".join(_sections()["code"])
-    assert f"LibraryFallback = '{import_2x.LIBRARY_FALLBACK}';" in code
-    assert import_2x.PROGRAM_MARKS == ("Surasura.exe", "_internal")
+    from app import path_utils
+    assert path_utils.PROGRAM_MARKS == ("Surasura.exe", "_internal")
 
 
 def test_the_uninstallers_last_message_names_the_kept_previous_version():

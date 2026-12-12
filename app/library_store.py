@@ -61,8 +61,8 @@ if __name__ == "__main__":
 
 from app import library_watch
 from app.services import window_idle
-from app.path_utils import (CONTENT_EXTENSIONS, TRASH_DAYS, backup_to_trash, decode_text, infer_source_type,
-                            read_source_marker, restart_trash_clock)
+from app.path_utils import (CONTENT_EXTENSIONS, TRASH_DAYS, backup_to_trash, decode_text, holds_program,
+                            infer_source_type, read_source_marker, restart_trash_clock)
 
 try:
     import msvcrt
@@ -11963,10 +11963,9 @@ def _store_not_a_source(self, path):
         for up in list(_ancestors(o))[1:]:
             if path_key(up).rstrip("/") in keys or _folder_id(up) in ids:
                 return "That folder holds Surasura's own; choose the folder inside it your shows and books are in."
-    from app import import_2x                        # a Surasura program's folder, or an old one's (the 2.x import
-    for f in forms:                                  # brings no shows: they're added from where 2.x kept them)
+    for f in forms:                                  # a Surasura program's folder, or another library's (its word lists)
         for up in _ancestors(f):
-            if not (import_2x.holds_program(up) or import_2x.is_2x_folder(up)):
+            if not (holds_program(up) or os.path.isdir(os.path.join(up, "User Files"))):
                 continue
             below = os.path.relpath(f, up).replace(os.sep, "/").split("/")
             inside_own = below[0] in OLD_SURASURA_OWN or ".trash" in below or (below[0] == "data" and len(below) <= 2)

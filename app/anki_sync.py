@@ -53,7 +53,7 @@ STATE_VERSION = 1
 # read once more for theirs.
 READING_VERSION = 3
 SOURCE = "AnkiConnect"
-# The source of the words GraduatedList.txt held, merged once into KnownWord.json (app/graduated_merge.py): Replace
+# The source of the words GraduatedList.txt held, merged once into KnownWord.json (3.0's merge, S3.1 D13): Replace
 # keeps them.
 GRADUATED_SOURCE = "GraduatedList"
 GRADUATED_MARK = "graduated"        # an entry the merge raised to KNOWN: kept_graduated keeps it known too
@@ -1511,7 +1511,7 @@ def _replace_held(language, result, known_path, words, url, decks, fields, inclu
 
 
 def kept_graduated(path, language, words):
-    """The old GraduatedList.txt's words (merged once, app/graduated_merge.py: entries of `source: "GraduatedList"`,
+    """The old GraduatedList.txt's words (merged once by 3.0, S3.1 D13: entries of `source: "GraduatedList"`,
     or raised and marked GRADUATED_MARK) in the KnownWord.json at `path`, kept known by every import that replaces
     the file — Anki's Replace, the Jiten and Migaku imports (S3.1 D13, Q4-10): -> those `words` doesn't name, to add,
     known (one the user also dismissed, a marked IGNORED entry, is added KNOWN, `previousStatus: IGNORED`: AD-1); and

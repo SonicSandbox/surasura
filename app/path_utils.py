@@ -41,9 +41,8 @@ def get_base_path():
 # The 3.0 line keeps everything under Houseki\ (G1.3-18): %LOCALAPPDATA%\Houseki\<data name> (the store, the install
 # note, library.json, the per-install folders, the update's state) and %APPDATA%\Houseki\<data name> (token stores,
 # パターン, Koe, the telemetry id, settings.json when installed). The data name is the build's (`data_name()`:
-# "Surasura", "Surasura-test" for a test installer), so a test install never shares a real one's files. 2.x's
-# SonicSandbox roots are read only — by the 2.x import — and hold the shared `anki-writer` lock 2.x and 3.0 both
-# take (app/locks.py).
+# "Surasura", "Surasura-test" for a test installer), so a test install never shares a real one's files. (2.x's
+# SonicSandbox roots are no longer read: lean, Sonic 2026-12-11.)
 #
 # Two layouts, decided by one file: a frozen program whose `<Houseki local root>\library.json`
 # ({"version": 1, "install": <program folder>, "library": <library folder>}, written by the installer) names THIS
@@ -52,7 +51,6 @@ def get_base_path():
 # never moves window state, logs or locks). Anything else frozen is PORTABLE: 2.x's layout, everything beside the exe
 # (dist\Surasura and test builds never touch a real library). Source runs and SURASURA_TEST_ROOT never read the file.
 VENDOR = "Houseki"
-LEGACY_VENDOR = "SonicSandbox"
 LIBRARY_NOTE = "library.json"
 DATA_NAME = "Surasura"
 BUILD_STAMP = "build_stamp.json"
@@ -297,18 +295,6 @@ def _test_redirect(name):
         raise RuntimeError(f"a test reached a real {name.replace('_', ' ')}: set SURASURA_TEST_ROOT")
     return None
 
-def legacy_local_root():
-    """2.x's local root, `_local_base()` + SonicSandbox/Surasura — its installs.json, its library store, its shared
-    `anki-writer` lock. Read only (the 2.x import), never written but for that lock. Under SURASURA_TEST_ROOT:
-    <test root>/legacy_local_root."""
-    return _test_redirect("legacy_local_root") or os.path.join(_local_base(), LEGACY_VENDOR, "Surasura")
-
-def legacy_persistent_root():
-    """2.x's persistent root, `_roaming_base()` + SonicSandbox/Surasura — its パターン databases, Koe's files, the
-    telemetry id. Read only (the 2.x import); never created. Under SURASURA_TEST_ROOT:
-    <test root>/legacy_persistent_root."""
-    return _test_redirect("legacy_persistent_root") or os.path.join(_roaming_base(), LEGACY_VENDOR, "Surasura")
-
 def tools_root():
     """%LOCALAPPDATA%\\Houseki\\tools (the system's local base elsewhere): the shared tools folder (D20; 09-hato-layer
     §3): surasura.json is written there (`tools_entry`, which makes the folder), Torii's install later (3.1). Named
@@ -403,6 +389,12 @@ def release_lock(f):
         pass
 
 INSTALLS_NOTE = "installs.json"
+PROGRAM_MARKS = ("Surasura.exe", "_internal")   # a folder holding either is a Surasura program, never a library
+
+def holds_program(folder):
+    """A folder holding a Surasura program (`Surasura.exe` or `_internal`). It is never a library: Surasura would work
+    on that copy in place, and an update or an uninstall replaces it (IK-1)."""
+    return any(os.path.exists(os.path.join(folder, name)) for name in PROGRAM_MARKS)
 
 def _install_entry_key(entry):
     try:
@@ -437,7 +429,7 @@ def _install_languages(data_root):
 
 def write_install_note(frozen=None):
     """K100: leave a note in the local data root naming this install's data folder, so a later version's first start
-    finds the library (on the 3.0 line, the Houseki root's note; 2.x's SonicSandbox note is the import's). One entry
+    finds the library (the Houseki root's note). One entry
     per install, {data_root, exe, version, languages, last_run}; an install writes only its own.
     Written by the frozen app only, at the dashboard's start and just before an update hands over. A unique temp file
     swapped in, then read back: when this install's entry is missing (another install wrote at the same moment), it
@@ -722,8 +714,8 @@ def ensure_data_setup(language=None):
     if language:
         copy_default_lists(language)
 
-    # 6. Create the IgnoreList if it doesn't exist. GraduatedList.txt is no longer made (3.0 merges it into the known
-    #    words once: app/graduated_merge.py, S3.1 D13), nor Blacklist.txt (merged into the Ignore list once,
+    # 6. Create the IgnoreList if it doesn't exist. GraduatedList.txt is no longer made (3.0 merged it into the known
+    #    words once, S3.1 D13; lean no longer merges an old one), nor Blacklist.txt (merged into the Ignore list once,
     #    Kotoba-WS2: services/word_lists.merge_blacklist).
     list_path = os.path.join(user_files_dir, "IgnoreList.txt")
     if not os.path.exists(list_path):

@@ -1,11 +1,11 @@
 """W3.5 part 3 — the start gate's window (`app/qt/start_gate.py`): before `Services()` opens the library.
 
 What a wrong answer would cost: an everyday start held up by a window or a wait (the gate is on every start); a
-refusal that lets the window open anyway (an offline library made empty, a half import used); a Cancel or ✕ that quits
-mid-copy; Esc closing the start; a button that does nothing or says nothing. The decisions are `first_run`'s (its own
-suite, with the real import); here each screen's buttons are driven against stand-ins for `first_run.run` / `state`,
-and one start runs the real import through `gate()` end to end. USERPROFILE / APPDATA / LOCALAPPDATA point into
-tmp_path; the library is the test root."""
+refusal that lets the window open anyway (an offline library made empty); a Cancel or ✕ that quits mid-move; Esc
+closing the start; a button that does nothing or says nothing. The decisions are `first_run`'s (its own suite); here
+each screen's buttons are driven against stand-ins for `first_run.run` / `state`, and one start runs the real library
+move through `gate()` end to end. USERPROFILE / APPDATA / LOCALAPPDATA point into tmp_path; the library is the test
+root. (2.x's import and its screens are gone: lean, Sonic 2026-12-11.)"""
 import os
 import threading
 import time
@@ -15,9 +15,9 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication
 
-from app import import_2x, path_utils
+from app import path_utils
 from app.qt import start_gate
 from app.services import first_run
 from tests.qt.conftest import wait_until
@@ -33,13 +33,13 @@ def profile(tmp_path, monkeypatch):
 
 def _st(kind, **extra):
     st = {"state": kind, "library": os.path.join(os.environ["SURASURA_TEST_ROOT"], "ライブラリ"), "installed": True,
-          "create": False, "recorded": True, "source": None, "installs": [], "note": None, "lists": []}
+          "create": False, "recorded": True, "lists": []}
     st.update(extra)
     return st
 
 
 class FakeRun:
-    """A stand-in for `first_run.run`: records its calls, reports progress, and (with `hold`) works until cancelled."""
+    """A stand-in for `first_run.run`: records its calls, and (with `hold`) works until cancelled."""
 
     def __init__(self, result=None, hold=False):
         self.calls = []
@@ -47,11 +47,9 @@ class FakeRun:
         self.hold = hold
         self.started = threading.Event()
 
-    def __call__(self, st, progress=None, cancel=None, source=None, fresh=False):
-        self.calls.append({"state": st["state"], "source": source, "fresh": fresh})
+    def __call__(self, st, cancel=None, fresh=False, move=False, on_wait=None):
+        self.calls.append({"state": st["state"], "fresh": fresh})
         self.started.set()
-        if progress is not None:
-            progress("files", 1, 3)
         if self.hold:
             deadline = time.monotonic() + 5
             while not cancel() and time.monotonic() < deadline:
@@ -85,17 +83,17 @@ def test_an_everyday_start_returns_at_once_with_no_window(qapp, monkeypatch):
 
 
 def test_quiet_work_runs_with_no_window_and_goes_on(qapp, monkeypatch):
-    # A new install's library to make, or a GraduatedList to merge: on a worker, no window unless it is refused.
+    # A library recorded for the first time, or a Blacklist to merge: on a worker, no window unless it is refused.
     fake = FakeRun()
     monkeypatch.setattr(first_run, "run", fake)
     g = _gate(qapp, _st(first_run.READY, create=True))
     assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.READY, "source": None, "fresh": False}]
+    assert g.result is True and fake.calls == [{"state": first_run.READY, "fresh": False}]
     assert g.screen is None, "never shown"
 
 
 def test_quiet_work_that_is_refused_shows_why(qapp, monkeypatch):
-    message = import_2x.CFA_MESSAGE.format(folder="D:\\ライブラリ", exe="Surasura.exe")
+    message = first_run.CFA_MESSAGE.format(folder="D:\\ライブラリ", exe="Surasura.exe")
     monkeypatch.setattr(first_run, "run", FakeRun({"status": "blocked", "reason": "access_denied", "message": message}))
     g = _gate(qapp, _st(first_run.READY, create=True))
     assert wait_until(lambda: g.screen == "blocked")
@@ -104,52 +102,7 @@ def test_quiet_work_that_is_refused_shows_why(qapp, monkeypatch):
     assert _visible_buttons(g) == {start_gate.TRY_AGAIN, start_gate.QUIT}
 
 
-# --- bringing a library over ----------------------------------------------------------------------------------------
-
-def test_the_import_shows_its_stage_and_cancel_stops_it_between_files(qapp, monkeypatch):
-    fake = FakeRun(hold=True)
-    monkeypatch.setattr(first_run, "run", fake)
-    g = _gate(qapp, _st(first_run.IMPORT, source="D:\\旧すらすら"))
-    assert g.screen == "working" and g.heading.text() == start_gate.BRINGING
-    assert _visible_buttons(g) == {start_gate.CANCEL} and g.bar.isVisible()
-    assert wait_until(lambda: g.stage.text().startswith(start_gate.STAGES["files"]))
-    assert g.stage.text() == start_gate.STAGE_COUNT.format(stage=start_gate.STAGES["files"], done=1, total=3)
-    assert g.bar.maximum() == 3 and g.bar.value() == 1
-    g.cancel_button.click()
-    assert g.stage.text() == start_gate.STOPPING and not g.cancel_button.isEnabled()
-    assert wait_until(lambda: g.screen == "unfinished")
-    assert not g.ended, "a cancelled import never opens the library"
-    assert _visible_buttons(g) == {start_gate.TRY_AGAIN, start_gate.QUIT}
-
-
-def test_an_import_that_ends_goes_on(qapp, monkeypatch):
-    monkeypatch.setattr(first_run, "run", FakeRun())
-    g = _gate(qapp, _st(first_run.IMPORT, source="D:\\旧すらすら"))
-    assert wait_until(lambda: g.ended)
-    assert g.result is True and not g.isVisible()
-
-
-def test_an_import_that_stops_says_its_sentence(qapp, monkeypatch):
-    said = "Your old Surasura is still open. Close it, then try again."
-    monkeypatch.setattr(first_run, "run", FakeRun({"status": "refused", "reason": "running", "message": said}))
-    g = _gate(qapp, _st(first_run.IMPORT, source="D:\\旧すらすら"))
-    assert wait_until(lambda: g.screen == "stopped")
-    assert g.line.text() == said and not g.ended
-
-
 # --- the refusals ---------------------------------------------------------------------------------------------------
-
-def test_an_unfinished_import_is_refused_and_try_again_resumes_it(qapp, monkeypatch):
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    monkeypatch.setattr(first_run, "state", lambda: _st(first_run.IMPORT_UNFINISHED, source="D:\\旧すらすら"))
-    g = _gate(qapp, _st(first_run.IMPORT_UNFINISHED, source="D:\\旧すらすら"))
-    assert g.screen == "unfinished" and fake.calls == [], "refused first: nothing runs by itself"
-    assert g.heading.text() == start_gate.UNFINISHED_HEADING
-    g.try_button.click()
-    assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.IMPORT_UNFINISHED, "source": None, "fresh": False}]
-
 
 def test_a_missing_library_is_refused_until_it_is_back(qapp, monkeypatch):
     fake = FakeRun()
@@ -184,7 +137,7 @@ def test_a_library_folder_never_seen_is_made_only_when_the_user_chooses_it(qapp,
     assert "Already have a library on a drive or online?" in tip and "Try again" in tip
     g.fresh_button.click()
     assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.LIBRARY_NEW, "source": None, "fresh": True}]
+    assert g.result is True and fake.calls == [{"state": first_run.LIBRARY_NEW, "fresh": True}]
 
 
 def test_enter_on_the_welcome_step_starts_the_library_and_nowhere_else(qapp, monkeypatch):
@@ -200,7 +153,7 @@ def test_enter_on_the_welcome_step_starts_the_library_and_nowhere_else(qapp, mon
     g = _gate(qapp, _st(first_run.LIBRARY_NEW, create=True))
     QTest.keyClick(g, Qt.Key.Key_Return)
     assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.LIBRARY_NEW, "source": None, "fresh": True}]
+    assert g.result is True and fake.calls == [{"state": first_run.LIBRARY_NEW, "fresh": True}]
 
 
 def test_a_missing_library_made_new_is_the_users_explicit_choice(qapp, monkeypatch):
@@ -211,7 +164,7 @@ def test_a_missing_library_made_new_is_the_users_explicit_choice(qapp, monkeypat
     assert g.fresh_button.text() == start_gate.NEW_HERE and g.fresh_button.toolTip() == start_gate.MISSING_NEW_TIP
     g.fresh_button.click()
     assert wait_until(lambda: g.ended)
-    assert fake.calls == [{"state": first_run.LIBRARY_MISSING, "source": None, "fresh": True}]
+    assert fake.calls == [{"state": first_run.LIBRARY_MISSING, "fresh": True}]
 
 
 def test_a_library_folder_holding_a_program_is_refused_with_what_to_do(qapp, monkeypatch):
@@ -224,93 +177,11 @@ def test_a_library_folder_holding_a_program_is_refused_with_what_to_do(qapp, mon
     assert _visible_buttons(g) == {start_gate.TRY_AGAIN, start_gate.QUIT}
 
 
-def test_an_unfinished_import_whose_old_folder_is_gone_offers_two_ways_out(qapp, monkeypatch, tmp_path):
-    # AD-3 (a): Try again can't fix it; choose where it is now, or start fresh keeping what was copied.
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    st = _st(first_run.IMPORT_UNFINISHED, source="D:\\旧すらすら", lost=True)
-    g = _gate(qapp, st)
-    assert g.screen == "lost" and fake.calls == [] and "D:\\旧すらすら" in g.line.text()
-    assert _visible_buttons(g) == {start_gate.CHOOSE_AGAIN, start_gate.FRESH_KEEP, start_gate.TRY_AGAIN,
-                                   start_gate.QUIT}
-    moved = str(tmp_path / "移動した 旧すらすら")
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: moved))
-    monkeypatch.setattr(import_2x, "check_source", lambda folder: {"ok": True, "reason": None, "message": None})
-    g.choose_button.click()
-    assert wait_until(lambda: g.ended)
-    assert fake.calls == [{"state": first_run.IMPORT_UNFINISHED, "source": os.path.normpath(moved), "fresh": False}]
-
-    fake2 = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake2)
-    g2 = _gate(qapp, st)
-    g2.fresh_button.click()
-    assert wait_until(lambda: g2.ended)
-    assert fake2.calls == [{"state": first_run.IMPORT_UNFINISHED, "source": None, "fresh": True}]
-
-
-def test_try_again_on_an_unfinished_import_that_finds_its_folder_gone_shows_the_ways_out(qapp, monkeypatch):
-    said = "The folder D:\\旧すらすら isn't there."
-    monkeypatch.setattr(first_run, "run", FakeRun({"status": "refused", "reason": "missing", "message": said}))
-    monkeypatch.setattr(first_run, "state", lambda: _st(first_run.IMPORT_UNFINISHED, source="D:\\旧すらすら"))
-    g = _gate(qapp, _st(first_run.IMPORT_UNFINISHED, source="D:\\旧すらすら"))
-    g.try_button.click()
-    assert wait_until(lambda: g.screen == "lost")
-    assert start_gate.FRESH_KEEP in _visible_buttons(g) and not g.ended
-
-
-def test_an_import_refused_for_its_folder_offers_start_fresh(qapp, monkeypatch):
-    # AD-3 (b): `same_folder` never changes on Try again; the ask screen's Start fresh is the way out.
-    said = "Choose a library folder outside your old Surasura folder."
-    fake = FakeRun({"status": "refused", "reason": "same_folder", "message": said})
-    monkeypatch.setattr(first_run, "run", fake)
-    g = _gate(qapp, _st(first_run.IMPORT, source="D:\\Documents"))
-    assert wait_until(lambda: g.screen == "ask")
-    assert g.line.text() == said and start_gate.FRESH in _visible_buttons(g)
-    fake.result = {"status": "done", "reason": None, "message": None}
-    g.fresh_button.click()
-    assert wait_until(lambda: g.ended)
-    assert fake.calls[-1] == {"state": first_run.ASK_FOLDER, "source": None, "fresh": True}
-
-
-def test_several_2x_installs_are_each_named_and_the_one_picked_is_brought_over(qapp, monkeypatch):
-    # AD-1 (D11: several -> the user picks).
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    checked = []
-    monkeypatch.setattr(import_2x, "check_source",
-                        lambda folder: checked.append(folder) or {"ok": True, "reason": None, "message": None})
-    installs = [{"data_root": "C:\\Users\\me\\Downloads\\Surasura 2.5", "version": "2.5.0",
-                 "last_run": "2026-10-09T08:00:00"},
-                {"data_root": "D:\\すらすら", "version": "2.4.0", "last_run": "2026-10-01T21:00:00"}]
-    g = _gate(qapp, _st(first_run.ASK_FOLDER, installs=installs))
-    assert g.screen == "ask" and g.line.text() == start_gate.ASK_SEVERAL_LINE
-    shown = [b for b in g.pick_buttons if b.isVisible()]
-    assert [b.text() for b in shown] == [
-        start_gate.INSTALL_LABEL.format(folder=i["data_root"], version=i["version"], when=i["last_run"][:10])
-        for i in installs]
-    assert g.choose_button.text() == start_gate.CHOOSE_OTHER and fake.calls == []
-    found, _count = problems(g)
-    assert found == []
-    shown[1].click()
-    assert wait_until(lambda: g.ended)
-    assert checked == ["D:\\すらすら"]
-    assert fake.calls == [{"state": first_run.ASK_FOLDER, "source": "D:\\すらすら", "fresh": False}]
-
-
-def test_an_import_made_into_another_library_is_named_on_the_ask(qapp, monkeypatch):
-    # AD-4: asked again, with where the earlier import went.
-    monkeypatch.setattr(first_run, "run", FakeRun())
-    note = {"to": "C:\\dev\\surasura", "finished": "2026-10-12T10:00:00", "complete": True}
-    g = _gate(qapp, _st(first_run.ASK_FOLDER, elsewhere=note,
-                        installs=[{"data_root": "D:\\すらすら", "version": "2.5.0", "last_run": "2026-10-05T21:00"}]))
-    assert g.line.text() == start_gate.ELSEWHERE_LINE.format(folder="C:\\dev\\surasura", when="2026-10-12")
-
-
 def test_slow_quiet_work_shows_that_the_library_is_being_got_ready(qapp, monkeypatch):
-    # AD-10: the merge can wait seconds on the known-words lock; a start with nothing on screen looks dead.
+    # AD-10: quiet work can take a moment; a start with nothing on screen looks dead.
     release = threading.Event()
 
-    def slow(st, progress=None, cancel=None, source=None, fresh=False):
+    def slow(st, cancel=None, fresh=False):
         release.wait(5)
         return {"status": "done", "reason": None, "message": None}
     monkeypatch.setattr(first_run, "run", slow)
@@ -325,7 +196,7 @@ def test_slow_quiet_work_shows_that_the_library_is_being_got_ready(qapp, monkeyp
 
 def test_the_blocked_screens_try_again_says_no_restart_is_needed(qapp, monkeypatch):
     # AD-12: the CFA sentence ends "restart Surasura"; Try again works once Surasura is allowed.
-    message = import_2x.CFA_MESSAGE.format(folder="D:\\ライブラリ", exe="Surasura.exe")
+    message = first_run.CFA_MESSAGE.format(folder="D:\\ライブラリ", exe="Surasura.exe")
     monkeypatch.setattr(first_run, "run", FakeRun({"status": "blocked", "reason": "access_denied", "message": message}))
     g = _gate(qapp, _st(first_run.READY, create=True))
     assert wait_until(lambda: g.screen == "blocked")
@@ -334,8 +205,7 @@ def test_the_blocked_screens_try_again_says_no_restart_is_needed(qapp, monkeypat
     assert g.try_button.toolTip() == start_gate.TRY_AGAIN_TIP
 
 
-def test_a_quiet_start_that_breaks_never_says_an_import_stopped(qapp, monkeypatch):
-    # Haiku safety 4: no import ran, so the import's heading would mislead.
+def test_a_quiet_start_that_breaks_says_the_library_couldnt_be_got_ready(qapp, monkeypatch):
     def broken(*a, **k):
         raise OSError("disk gone")
     monkeypatch.setattr(first_run, "run", broken)
@@ -363,65 +233,14 @@ def test_esc_does_nothing_and_the_close_box_is_quit(qapp, monkeypatch):
     assert g.ended and g.result is False
 
 
-def test_quitting_mid_import_waits_for_the_import_to_stop_first(qapp, monkeypatch):
-    fake = FakeRun(hold=True)
-    monkeypatch.setattr(first_run, "run", fake)
-    g = _gate(qapp, _st(first_run.IMPORT, source="D:\\旧すらすら"))
-    assert fake.started.wait(5)
-    g.close()                                             # ✕ while it copies
-    assert not g.ended and g.quit_after
-    assert wait_until(lambda: g.ended)
-    assert g.result is False
-
-
-# --- the folder ask -------------------------------------------------------------------------------------------------
-
-def test_choose_the_old_folder_checks_it_and_brings_it_over(qapp, monkeypatch, tmp_path):
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    chosen = str(tmp_path / "旧すらすら 2.4")
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: chosen))
-    checks = [{"ok": False, "reason": "running", "message": "Your old Surasura is still open. Close it, then try again."},
-              {"ok": True, "reason": None, "message": None}]
-    monkeypatch.setattr(import_2x, "check_source", lambda folder: checks.pop(0))
-    g = _gate(qapp, _st(first_run.ASK_FOLDER))
-    assert g.screen == "ask" and _visible_buttons(g) == {start_gate.CHOOSE, start_gate.FRESH, start_gate.QUIT}
-    g.choose_button.click()
-    assert wait_until(lambda: g.line.text().startswith("Your old Surasura is still open"))
-    assert g.screen == "ask" and fake.calls == []
-    g.choose_button.click()
-    assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.ASK_FOLDER, "source": os.path.normpath(chosen),
-                                                "fresh": False}]
-
-
-def test_a_cancelled_folder_picker_changes_nothing(qapp, monkeypatch):
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
-    g = _gate(qapp, _st(first_run.ASK_FOLDER))
-    g.choose_button.click()
-    QApplication.processEvents()
-    assert g.screen == "ask" and fake.calls == [] and g.choose_button.isEnabled()
-
-
-def test_start_fresh_goes_on_with_an_empty_library(qapp, monkeypatch):
-    fake = FakeRun()
-    monkeypatch.setattr(first_run, "run", fake)
-    g = _gate(qapp, _st(first_run.ASK_FOLDER))
-    g.fresh_button.click()
-    assert wait_until(lambda: g.ended)
-    assert g.result is True and fake.calls == [{"state": first_run.ASK_FOLDER, "source": None, "fresh": True}]
-
-
 # --- every control, and the loop ------------------------------------------------------------------------------------
 
 def test_every_button_is_wired_tipped_and_named(qapp, monkeypatch):
     monkeypatch.setattr(first_run, "run", FakeRun())
-    g = _gate(qapp, _st(first_run.ASK_FOLDER))
+    g = _gate(qapp, _st(first_run.LIBRARY_MISSING))
     found, count = problems(g)
     assert found == [] and count == 5
-    for name in ("new", "missing", "lost", "program", "blocked"):
+    for name in ("new", "missing", "program", "blocked"):
         g.show_screen(name, "…")
         assert problems(g)[0] == [], name
 
@@ -442,19 +261,6 @@ def test_the_gate_runs_until_its_answer_and_leaves_the_loop_as_it_found_it(qapp,
     assert qapp.quitOnLastWindowClosed() == keep
 
 
-def test_a_real_2x_install_is_brought_over_through_the_gate(qapp, monkeypatch, tmp_path):
-    from tests.test_import_2x import _old_install
-    old = _old_install(tmp_path, store=False, languages=("ja",))
-    library = os.environ["SURASURA_TEST_ROOT"]
-    monkeypatch.setattr(path_utils, "installed_library", lambda: library)
-    assert first_run.state()["state"] == first_run.IMPORT
-    assert start_gate.gate(qapp) is True
-    note = import_2x.read_import_note()
-    assert note["complete"] is True and note["from"] == old
-    assert os.path.isfile(os.path.join(library, "User Files", "ja", "KnownWord.json"))
-    assert start_gate.gate(qapp) is True and not first_run.needs_run(first_run.state())
-
-
 def test_enter_on_the_welcome_step_presses_the_button_the_keyboard_is_on(qapp, monkeypatch):
     # Tabbed to Quit, Enter quits: it never makes a library the learner didn't ask for.
     fake = FakeRun()
@@ -472,7 +278,7 @@ def test_enter_on_the_welcome_step_presses_the_button_the_keyboard_is_on(qapp, m
 
 def _cfa_result(library):
     from app import cfa
-    out = {"status": "blocked", "reason": "cfa", "message": cfa.words(library), "import": None, "graduated": None}
+    out = {"status": "blocked", "reason": "cfa", "message": cfa.words(library), "blacklist": None}
     out["cfa"] = {"library": library, "target": os.path.join(os.environ["USERPROFILE"], "Surasura"),
                   "programs": cfa.programs()}
     return out

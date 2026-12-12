@@ -220,8 +220,7 @@ def test_a_test_builds_data_name_gives_it_roots_of_its_own(tmp_path, program, mo
     monkeypatch.setattr(path_utils, "_LIBRARY", {})
     assert path_utils.get_user_data_path() == str(tmp_path / "テスト")
     assert path_utils.get_settings_path().endswith(os.path.join("Houseki", "Surasura-test", "settings.json"))
-    # Legacy roots and the shared tools folder never carry it.
-    assert path_utils.legacy_local_root().endswith(os.path.join("SonicSandbox", "Surasura"))
+    # The shared tools folder never carries it.
     assert path_utils.tools_root() == os.path.join(path_utils._local_base(), "Houseki", "tools")
 
 
@@ -337,15 +336,13 @@ def test_portable_source_and_test_root_libraries_are_always_available(program, m
     assert path_utils.library_available() is True                  # source
 
 
-# --- the Houseki roots, the legacy roots, tools ---------------------------------------------------------------------
+# --- the Houseki roots, tools --------------------------------------------------------------------------------------
 
 @pytest.mark.skipif(not WINDOWS, reason="%LOCALAPPDATA% / %APPDATA% are Windows'")
-def test_windows_roots_move_under_houseki_and_the_legacy_ones_stay_sonicsandbox(monkeypatch, bases):
+def test_windows_roots_move_under_houseki(monkeypatch, bases):
     _outside_pytest(monkeypatch)
     assert path_utils.local_data_root() == os.path.join(bases["local"], "Houseki", "Surasura")
     assert path_utils.get_persistent_user_data_path() == os.path.join(bases["roaming"], "Houseki", "Surasura")
-    assert path_utils.legacy_local_root() == os.path.join(bases["local"], "SonicSandbox", "Surasura")
-    assert path_utils.legacy_persistent_root() == os.path.join(bases["roaming"], "SonicSandbox", "Surasura")
     assert path_utils.tools_root() == os.path.join(bases["local"], "Houseki", "tools")
 
 
@@ -355,34 +352,18 @@ def test_macos_and_linux_roots(tmp_path, monkeypatch, bases):
     monkeypatch.setattr(sys, "platform", "darwin")
     support = os.path.join(home, "Library", "Application Support")
     assert path_utils.local_data_root() == os.path.join(support, "Houseki", "Surasura")
-    assert path_utils.legacy_local_root() == os.path.join(support, "SonicSandbox", "Surasura")
     assert path_utils.tools_root() == os.path.join(support, "Houseki", "tools")
-    # The persistent root keeps 2.x's rule on macOS too ($XDG_DATA_HOME, else ~/.local/share).
-    assert path_utils.legacy_persistent_root() == os.path.join(bases["local"], "SonicSandbox", "Surasura")
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("XDG_DATA_HOME")
     share = os.path.join(home, ".local", "share")
     assert path_utils.local_data_root() == os.path.join(share, "Houseki", "Surasura")
     assert path_utils.get_persistent_user_data_path() == os.path.join(share, "Houseki", "Surasura")
-    assert path_utils.legacy_local_root() == os.path.join(share, "SonicSandbox", "Surasura")
-    assert path_utils.legacy_persistent_root() == os.path.join(share, "SonicSandbox", "Surasura")
 
 
-def test_path_utils_names_the_legacy_roots_and_tools_and_never_creates_them(monkeypatch, bases):
+def test_path_utils_names_tools_and_never_creates_it(monkeypatch, bases):
     # The tools folder is made only by its writer (tools_entry, surasura.json: 09-hato-layer §3), never by naming it.
     _outside_pytest(monkeypatch)
-    for path in (path_utils.legacy_local_root(), path_utils.legacy_persistent_root(), path_utils.tools_root()):
-        assert not os.path.exists(path)
-
-
-def test_the_legacy_roots_move_into_a_test_root_and_a_test_without_one_is_refused(monkeypatch):
-    root = os.environ["SURASURA_TEST_ROOT"]
-    assert path_utils.legacy_local_root() == os.path.join(root, "legacy_local_root")
-    assert path_utils.legacy_persistent_root() == os.path.join(root, "legacy_persistent_root")
-    monkeypatch.delenv("SURASURA_TEST_ROOT")
-    for reach in (path_utils.legacy_local_root, path_utils.legacy_persistent_root):
-        with pytest.raises(RuntimeError, match="SURASURA_TEST_ROOT"):
-            reach()
+    assert not os.path.exists(path_utils.tools_root())
 
 
 def test_the_install_note_is_written_in_the_houseki_root(tmp_path, program, monkeypatch):
@@ -397,137 +378,13 @@ def test_the_install_note_is_written_in_the_houseki_root(tmp_path, program, monk
     assert not os.path.exists(os.path.join(path_utils._local_base(), "SonicSandbox"))
 
 
-# --- the anki-writer lock, in both roots ------------------------------------------------------------------------------
+# --- the anki-writer lock, in the Houseki root ----------------------------------------------------------------------
 
-# A child (a 2.x, or another 3.0) holding the OS lock on one lock file until its stdin closes.
-_HOLDER = r"""
-import sys
-from app import path_utils
-handle = path_utils.try_lock(sys.argv[1])
-print("held" if handle is not None else "busy", flush=True)
-sys.stdin.readline()
-path_utils.release_lock(handle)
-"""
-
-
-def _hold(path):
-    process = subprocess.Popen([sys.executable, "-c", _HOLDER, path], cwd=PROJECT, env=dict(os.environ),
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
-    return process, process.stdout.readline().strip()
-
-
-def _let_go(process):
-    process.stdin.close()
-    process.wait(timeout=10)
-
-
-def _lock_files():
-    return [os.path.join(where, "anki-writer.lock") for where in locks.folders("anki-writer")]
-
-
-def test_the_anki_writer_lock_is_taken_in_both_roots_and_released_in_both():
-    houseki, legacy = _lock_files()
-    assert os.path.commonpath([houseki, path_utils.local_data_root()]) == path_utils.local_data_root()
-    assert os.path.commonpath([legacy, path_utils.legacy_local_root()]) == path_utils.legacy_local_root()
+def test_the_anki_writer_lock_lives_in_the_houseki_root_alone():
+    # Lean (Sonic 2026-12-11): 2.x's SonicSandbox root is no longer taken — no 2.x runs beside this one.
+    assert locks.folders("anki-writer") == [os.path.join(path_utils.local_data_root(), "locks")]
     with locks.take("anki-writer", "順 reorder"):
-        for path in (houseki, legacy):
-            process, first = _hold(path)
-            _let_go(process)
-            assert first == "busy", path
-        # Each root says who holds it: a 2.x waiting on its own root can name this holder.
-        for where in locks.folders("anki-writer"):
-            with open(os.path.join(where, "anki-writer.holder.json"), encoding="utf-8") as f:
-                assert json.load(f)["verb"] == "順 reorder"
-    for path in (houseki, legacy):
-        process, first = _hold(path)
-        _let_go(process)
-        assert first == "held", path
-    assert not any(os.path.exists(os.path.join(where, "anki-writer.holder.json"))
-                   for where in locks.folders("anki-writer"))
-
-
-@pytest.mark.parametrize("which", ["houseki", "legacy"])
-def test_a_holder_in_either_root_blocks_the_take(which):
-    houseki, legacy = _lock_files()
-    process, first = _hold(houseki if which == "houseki" else legacy)
-    try:
-        assert first == "held"
-        with pytest.raises(locks.Busy):
-            locks.take("anki-writer", "Backfill", wait=0.3)
-        assert locks.in_use("anki-writer")
-        assert locks.held_in_process("anki-writer") is None
-        if which == "legacy":
-            # The Houseki lock it got first was let go at once: another 3.0 can look at it freely.
-            other, got = _hold(houseki)
-            _let_go(other)
-            assert got == "held"
-    finally:
-        _let_go(process)
-    with locks.take("anki-writer", "Backfill"):        # free again once the holder is gone
-        pass
-    assert not locks.in_use("anki-writer")
-
-
-def _spy_handles(monkeypatch):
-    """Every OS lock taken (try_lock's open files) and every one let go, in this process."""
-    taken, released = [], []
-    real_try, real_release = path_utils.try_lock, path_utils.release_lock
-
-    def try_lock(path):
-        handle = real_try(path)
-        if handle is not None:
-            taken.append(handle)
-        return handle
-
-    def release_lock(handle):
-        released.append(handle)
-        real_release(handle)
-
-    monkeypatch.setattr(path_utils, "try_lock", try_lock)
-    monkeypatch.setattr(path_utils, "release_lock", release_lock)
-    return taken, released
-
-
-def test_a_take_refused_by_the_legacy_root_lets_the_houseki_lock_go_explicitly(monkeypatch):
-    # Not left to the garbage collector: the Houseki lock is let go the moment the second look fails.
-    process, first = _hold(_lock_files()[1])
-    try:
-        assert first == "held"
-        taken, released = _spy_handles(monkeypatch)
-        with pytest.raises(locks.Busy):
-            locks.take("anki-writer", "Backfill")
-        assert len(taken) == 1 and released == taken
-    finally:
-        _let_go(process)
-
-
-def test_a_release_lets_both_locks_go_newest_first(monkeypatch):
-    taken, released = _spy_handles(monkeypatch)
-    locks.take("anki-writer", "順 reorder").release()
-    assert len(taken) == 2 and released == taken[::-1]
-
-
-def test_a_2x_holder_record_in_the_legacy_root_is_read():
-    legacy = locks.folders("anki-writer")[1]
-    os.makedirs(legacy, exist_ok=True)
-    record = {"program": "Surasura.exe", "pid": 4242, "started": "2026-10-12T09:00:00", "verb": "順 reorder (2.x)"}
-    with open(os.path.join(legacy, "anki-writer.holder.json"), "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False)
-    assert locks.read_holder("anki-writer") == record
-
-
-def test_an_unopenable_legacy_lock_file_is_named(monkeypatch):
-    locks.take("anki-writer", "順 reorder").release()      # both folders made
-    legacy = _lock_files()[1]
-    real_open = open
-
-    def refuse(path, *args, **kwargs):
-        if path == legacy:
-            raise PermissionError("[WinError 5] Access is denied")
-        return real_open(path, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.open", refuse)
-    assert locks.unopenable("anki-writer") == legacy
+        assert locks.read_holder("anki-writer")["verb"] == "順 reorder"
 
 
 def test_a_per_install_lock_stays_in_one_folder():
@@ -557,7 +414,7 @@ def test_setup_leaves_an_existing_graduated_list_alone(ja_resources_dir):
         f.write(raw)
     path_utils.ensure_data_setup("ja")
     with open(path, encoding="utf-8") as f:
-        assert f.read() == raw            # the merge (graduated_merge) retires it, never the setup
+        assert f.read() == raw            # the setup never touches it
 
 
 def _defaults(language, files):

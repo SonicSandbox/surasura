@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every Junban caller reaches the one AnkiConnect address (E1.4 §A), set either way.
+"""Every Junban caller reaches the one AnkiConnect address (E1.4 §A).
 
 2.x read `junban_url` here and `anki_connect_url` in the Anki sync: a hand edit of one split them. Now
 every caller asks `anki_connect.address(settings)`, so a second AnkiConnect on another loopback port
 is reached by the 順 window's two reads, a reorder, a fill and the automatic step — set through the
-one key, and (a 2.x settings.json edited by hand) through `junban_url` alone.
+one key (2.x's `junban_url` is no longer read: lean, Sonic 2026-12-11).
 
-The address rule itself, the dashboard's reads and the source guard: `tests/test_anki_address.py`.
+The address rule itself and the source guard: `tests/test_anki_address.py`.
 """
 from unittest import mock
 
@@ -33,11 +33,10 @@ class _Where:
         return self.fake(request, timeout)
 
 
-@pytest.fixture(params=["anki_connect_url", "junban_url"])
-def address(request):
-    """The custom port, set only through this key (the other left at the default)."""
-    other = {"anki_connect_url": "junban_url", "junban_url": "anki_connect_url"}[request.param]
-    return {request.param: CUSTOM, other: "http://127.0.0.1:8765"}
+@pytest.fixture
+def address():
+    """The custom port, set through the one key."""
+    return {"anki_connect_url": CUSTOM}
 
 
 def _run(fake, call):

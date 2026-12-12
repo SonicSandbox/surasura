@@ -648,9 +648,7 @@ def test_replace_keeps_a_past_graduates_word_still_learning(anki):
     # stays not known: kept, never raised or added back known
     word, other, *_ = WORDS["ja"]
     anki.add(2, other)
-    _write_graduated("ja", [word])
-    from app import graduated_merge
-    assert graduated_merge.merge("ja")["added"] == 1
+    _past_graduate("ja", word)
     assert word_marks.apply("ja", [(word, "learning")]).done
     _replace("ja")
     assert word not in _known("ja") and word in word_marks.learning("ja")
@@ -662,30 +660,16 @@ def test_replace_keeps_a_past_graduates_word_still_learning(anki):
     assert word in _known("ja")
 
 
-@pytest.mark.parametrize("language", ["ja", "zh"])
-def test_the_graduated_merge_never_raises_a_still_learning_word(anki, language):
-    # why (WL ⑦): the one-time merge raises a listed word's not-known entries to known — never one the learner took
-    # back to Still learning (it is marked a Graduate's word, its status kept); the list's other words are added known
-    word, other, *_ = WORDS[language]
-    anki.add(1, word)
-    _sync(language)
-    assert word_marks.apply(language, [(word, "learning")]).done
-    _write_graduated(language, [word, other])
-    from app import graduated_merge
-    out = graduated_merge.merge(language)
-    assert out["error"] is None and out["raised"] == 0 and out["added"] == 1
-    assert _known(language) == {other} and word in word_marks.learning(language)
-    _sync(language, full=True)
-    assert word not in _known(language)
-    word_marks.apply(language, [(word, None)])
-    assert word in _known(language)
-
-
-def _write_graduated(language, words):
-    path = os.path.join(get_user_files_path(language), "GraduatedList.txt")
+def _past_graduate(language, word):
+    """A word an earlier Surasura's one-time GraduatedList merge made known (`source: GraduatedList`, no card), as it
+    sits in a learner's KnownWord.json today (the merge itself is gone: lean, Sonic 2026-12-11)."""
+    entry = anki_sync._entry(word, None, language, anki_sync._now_iso())
+    entry.update({"knownStatus": "KNOWN", "hasCard": 0, "source": anki_sync.GRADUATED_SOURCE})
+    path = os.path.join(get_user_files_path(language), "KnownWord.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    words = _entries(language) + [entry]
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(words) + "\n")
+        json.dump({"source": anki_sync.GRADUATED_SOURCE, "words": words}, f, ensure_ascii=False)
 
 
 # --- the second review's findings ---------------------------------------------------------------------------------- #

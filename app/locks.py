@@ -15,13 +15,10 @@ told `Busy` like another process; the same thread asking again is a programming 
 never a wait on itself.
 
 Where: per install, `<local data>/locks/` (`path_utils.get_local_data_path()`, beside S1.1's
-`update.lock`). A name in `SHARED` lives per user: one Windows user has one Anki, so two installs (a 2.x and
-a 3.0 side by side, an installed copy and a source checkout) must not write it together. It is taken in
-BOTH per-user roots, always in the same order — the Houseki root (`path_utils.local_data_root()/locks/`),
-then 2.x's SonicSandbox root (`path_utils.legacy_local_root()/locks/`) — so a 2.x, which knows only the
-second, and a 3.0 never write Anki at once (S3.1 D14). Each look is non-blocking and a take that gets the
-first but not the second lets the first go, so two takers never wait on each other. Sharedness belongs to
-the name, never the call.
+`update.lock`). A name in `SHARED` lives per user: one Windows user has one Anki, so two installs (an
+installed copy and a source checkout) must not write it together. It is taken in the per-user Houseki root
+(`path_utils.local_data_root()/locks/`); 2.x's SonicSandbox root is no longer taken (lean, Sonic 2026-12-11:
+no 2.x runs beside this one). Sharedness belongs to the name, never the call.
 
 Standard library only, no Tk: `on_wait` and the wait itself run on the waiting worker, so a window
 passes a callback that only posts to its own queue.
@@ -73,12 +70,11 @@ def _check(name):
 
 
 def folders(name):
-    """The folders `name`'s lock lives in, in the order it is taken: a shared name's two per-user roots (Houseki,
-    then SonicSandbox), else the per-install folder alone."""
+    """The folders `name`'s lock lives in, in the order it is taken: a shared name's per-user root (Houseki), else
+    the per-install folder."""
     _check(name)
     if name in SHARED:
-        return [os.path.join(path_utils.local_data_root(), "locks"),
-                os.path.join(path_utils.legacy_local_root(), "locks")]
+        return [os.path.join(path_utils.local_data_root(), "locks")]
     return [os.path.join(path_utils.get_local_data_path(), "locks")]
 
 
@@ -176,8 +172,8 @@ def holder_alive(holder):
 
 
 def read_holder(name):
-    """The holder record of `name` — a shared name's first record found, Houseki's then SonicSandbox's (a 2.x
-    holder writes only the second) — or None when there is none or it can't be read. Never raises."""
+    """The holder record of `name` — the first record found in its folders — or None when there is none or it can't
+    be read. Never raises."""
     try:
         records = [record for _lock, record in _all_paths(name)]
     except (OSError, ValueError, RuntimeError):
@@ -336,7 +332,7 @@ def take(name, verb, wait=0.0, cancel=None, on_wait=None, owner=None):
     try:
         record = {"program": _program(), "pid": os.getpid(),
                   "started": datetime.datetime.now().isoformat(timespec="seconds"), "verb": verb}
-        for record_path in record_paths:       # each root's: a 2.x waiting on its own root can say who holds it
+        for record_path in record_paths:       # each folder's: a waiter can say who holds it
             _write_holder(record_path, record)
         return Held(name, verb, handles, record_paths, waited)
     except BaseException:

@@ -110,7 +110,7 @@ def main():
                                                  "tags": [tag, *extra.get(word, [])],
                                                  "fields": {front: word, back: f"{word}が出てくる場面。"}})
         out["model"] = model
-        base = dict(junban_url=a.url, junban_deck=deck, junban_word_fields={model: front}, enable_junban=True)
+        base = dict(anki_connect_url=a.url, junban_deck=deck, junban_word_fields={model: front}, enable_junban=True)
 
         def marks():
             info = {n["noteId"]: n for n in ask("notesInfo", notes=list(ids.values()))}

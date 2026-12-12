@@ -1,14 +1,9 @@
 """One AnkiConnect address (E1.4 §A): `anki_connect.address(settings)`, read by every Anki caller.
 
-2.x had two keys with the same default — `anki_connect_url` (the Anki sync, the dashboard's reads) and
-`junban_url` (順, Backfill, the automatic step) — so a hand edit of one split the sync from Junban.
-What this file holds:
-  * the rule, over every case a settings.json can be in;
-  * the dashboard's own Anki reads (the automatic sync, Generate's backlog read) and the Anki window
-    reach the address set through either key — the Junban callers are proved in Junban's suite
-    (`modules/junban/tests/test_anki_address_callers.py`);
-  * a source guard: nothing reads either key but `address()` and the named exceptions;
-  * the dashboard's full save writes a hand-edited `junban_url` as `anki_connect_url`.
+2.x had two keys with the same default — `anki_connect_url` and `junban_url` — so a hand edit of one split the sync
+from Junban. Lean (Sonic 2026-12-11) reads only `anki_connect_url`. What this file holds:
+  * the rule, over every case a settings.json can be in (a 2.x `junban_url` left in one is not read);
+  * a source guard: nothing reads either key but `address()` and the named exceptions.
 """
 import os
 import re
@@ -24,42 +19,28 @@ OTHER = "http://localhost:28765"
 
 
 @pytest.mark.parametrize("settings, expected", [
-    ({}, DEFAULT),                                                           # neither set
+    ({}, DEFAULT),                                                           # not set
     (None, DEFAULT),
-    ({"anki_connect_url": DEFAULT, "junban_url": DEFAULT}, DEFAULT),         # both at the default
-    ({"anki_connect_url": DEFAULT, "junban_url": CUSTOM}, CUSTOM),           # a 2.x hand edit of Junban's
-    ({"junban_url": CUSTOM}, CUSTOM),
-    ({"anki_connect_url": CUSTOM, "junban_url": DEFAULT}, CUSTOM),           # the one key, edited
-    ({"anki_connect_url": CUSTOM}, CUSTOM),
-    ({"anki_connect_url": CUSTOM, "junban_url": OTHER}, CUSTOM),             # both custom: the one key wins
-    ({"anki_connect_url": f"  {CUSTOM}\n", "junban_url": DEFAULT}, CUSTOM),  # whitespace
-    ({"anki_connect_url": "   ", "junban_url": f" {OTHER} "}, OTHER),
-    ({"anki_connect_url": "", "junban_url": ""}, DEFAULT),                   # empty strings
-    ({"anki_connect_url": None, "junban_url": None}, DEFAULT),
+    ({"anki_connect_url": DEFAULT}, DEFAULT),
+    ({"anki_connect_url": CUSTOM}, CUSTOM),                                  # the one key, edited
+    ({"anki_connect_url": f"  {CUSTOM}\n"}, CUSTOM),                         # whitespace
+    ({"anki_connect_url": ""}, DEFAULT),                                     # empty string
+    ({"anki_connect_url": None}, DEFAULT),
+    ({"junban_url": CUSTOM}, DEFAULT),                                       # 2.x's key: no longer read (lean)
+    ({"anki_connect_url": OTHER, "junban_url": CUSTOM}, OTHER),
 ])
 def test_the_address_rule(settings, expected):
     assert anki_connect.address(settings) == expected
 
 
-def test_two_different_custom_addresses_are_named_in_the_log_once(capsys):
-    anki_connect._ADDRESS_NOTED.clear()
-    settings = {"anki_connect_url": CUSTOM, "junban_url": OTHER}
-    for _ in range(3):
-        assert anki_connect.address(settings) == CUSTOM
-    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
-    assert len(lines) == 1 and CUSTOM in lines[0] and OTHER in lines[0]
-
-
 # --- the source guard -------------------------------------------------------------------------------- #
 # Where the two keys may be named in code: `address()` itself, the core default, the run signature's
-# non-analysis list, where each setting belongs (`PLACED`, W1.3) and the dashboard's save (which writes `address()`'s
-# answer under the one key and takes the 2.x key out: it writes only its own keys onto the file as it is, W1.3).
+# non-analysis list and where each setting belongs (`PLACED`, W1.3).
 _ALLOWED = {
-    os.path.join("app", "anki_connect.py"): 2,
+    os.path.join("app", "anki_connect.py"): 1,
     os.path.join("app", "settings_manager.py"): 1,
     os.path.join("app", "analyzer.py"): 1,
     os.path.join("app", "settings_placement.py"): 1,
-    os.path.join("app", "import_2x.py"): 5,     # 3.0's import converts a 2.x file: `address()`'s answer, one key
     # 3.0's Settings page names the key, never reads the address: the row and its words, and the write that makes
     # *New cards a day* read Anki again (through `address()`)
     os.path.join("app", "qt", "settings_catalog.py"): 2,

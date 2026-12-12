@@ -99,7 +99,6 @@ Type: filesandordirs; Name: "{app}\licenses"
 [Code]
 const
   // The library's name in the user's folder when <user folder>\Surasura holds a program (a 2.x unzipped there; IK-1).
-  // app/import_2x.py's LIBRARY_FALLBACK says the same.
   LibraryFallback = 'Surasura Library';
   // 3.0.1: Windows Defender's Controlled folder access (app/cfa.py reads the same values): 1 = on. A new library starts
   // in the user's own folder, never in Documents (a folder it protects); with it on, the page says why.
@@ -215,7 +214,7 @@ begin
 end;
 
 // A folder holding a Surasura program (Surasura.exe or _internal: a 2.x unzipped there, or an install) is never a
-// library: 3.0 would work on that copy in place. app/import_2x.py's holds_program asks the same.
+// library: 3.0 would work on that copy in place. app/path_utils.py's holds_program asks the same.
 function HoldsProgram(const Folder: String): Boolean;
 begin
   Result := FileExists(AddBackslash(Folder) + 'Surasura.exe') or DirExists(AddBackslash(Folder) + '_internal');

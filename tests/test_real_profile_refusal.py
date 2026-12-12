@@ -87,8 +87,8 @@ def test_every_root_under_the_real_bases_raises_before_it_is_named_and_works_onc
     monkeypatch.delenv("SURASURA_TEST_ROOT", raising=False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)            # as a run outside pytest
     monkeypatch.delenv("GITBASH", raising=False)                        # and outside with-lock.sh
-    for root in (path_utils.tools_root, path_utils.persistent_root, path_utils.legacy_local_root,
-                 path_utils.legacy_persistent_root, path_utils.local_data_root, path_utils._local_data_root):
+    for root in (path_utils.tools_root, path_utils.persistent_root, path_utils.local_data_root,
+                 path_utils._local_data_root):
         with pytest.raises(RuntimeError, match="refused"):
             root()
     for name in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):

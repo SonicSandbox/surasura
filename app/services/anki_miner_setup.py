@@ -55,6 +55,7 @@ import urllib.request
 import webbrowser
 
 from app.connect import am_release, anki_miner
+from app.connect.ankiconnect_install import _stopped, on_hosts   # the AnkiConnect install's: one host check, one stop
 from app.connect.settings_values import STAR_URL  # noqa: F401  (Anki Miner's GitHub page, one spelling: the wizard's)
 from app.connect.setup import RELEASES  # noqa: F401  (2.x's page; the fallback opens the approved release's, alpha 4 M5)
 
@@ -181,12 +182,7 @@ def look(settings, language):
 # The install route (option b)
 # --------------------------------------------------------------------------- #
 def _github(url):
-    try:
-        parts = urllib.parse.urlsplit(str(url))
-    except (TypeError, ValueError):
-        return False
-    return parts.scheme == "https" and (parts.hostname or "").lower() in HOSTS and not parts.username \
-        and parts.port in (None, 443)
+    return on_hosts(url, HOSTS)
 
 
 def _own_release(url):
@@ -246,15 +242,6 @@ def _clean():
         shutil.rmtree(staging_folder(), ignore_errors=True)
     except Exception:
         pass
-
-
-def _stopped(cancel):
-    if cancel is None:
-        return False
-    try:
-        return bool(cancel.is_set() if hasattr(cancel, "is_set") else cancel())
-    except Exception:
-        return False
 
 
 def _miner_running():

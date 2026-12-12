@@ -239,13 +239,19 @@ def look():
 # --------------------------------------------------------------------------- #
 # The download
 # --------------------------------------------------------------------------- #
-def _ankiweb(url):
+def on_hosts(url, hosts):
+    """Is `url` https to one of `hosts`, on its usual port, with no user name? AnkiWeb's here; GitHub's for Anki
+    Miner's installer (`anki_miner_setup._github`)."""
     try:
         parts = urllib.parse.urlsplit(str(url))
     except (TypeError, ValueError):
         return False
-    return parts.scheme == "https" and (parts.hostname or "").lower() in HOSTS and not parts.username \
+    return parts.scheme == "https" and (parts.hostname or "").lower() in hosts and not parts.username \
         and parts.port in (None, 443)
+
+
+def _ankiweb(url):
+    return on_hosts(url, HOSTS)
 
 
 class _AnkiWebOnly(urllib.request.HTTPRedirectHandler):

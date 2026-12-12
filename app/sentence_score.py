@@ -758,6 +758,11 @@ def _choose(tab, language, keys, n, moment, length, never, order, only, heard_fi
     shared["rows"] = key_rows                       # (`_rows_kept`' arrays read it from the memo)
     exact, by_lemma = key_rows
     asked = {key: k for key in keys for k in [_row_of(key, exact, by_lemma)] if k is not None}
+    places = tab.head.get("places")
+    if not whole and places:
+        # a row with no line that is off the list (a Coverage % word past the cut: COVERAGE-SPEED C) is left out, as a
+        # word under the floor is — the caller's library search; a listed row with no usable line still answers []
+        asked = {key: k for key, k in asked.items() if k in with_lines or k >= len(places) or places[k] >= 0}
     out = {key: [] for key in asked}
     if not asked:
         return out

@@ -154,6 +154,52 @@ def test_one_question_a_sentence_answers_what_one_question_a_word_answers(langua
 
 
 # --------------------------------------------------------------------------- #
+# 3. Connect asks a word past the cut: the library search, as a word under the floor
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("places, left_out", [((0, -1), True), ((0, 1), False)],
+                         ids=["off the list", "on the list"])
+def test_a_row_with_no_line_is_left_out_only_when_it_is_off_the_list(places, left_out, tmp_path):
+    # why: past the cut a row keeps no line (C) — the score must leave it to the caller's library search, as it does a
+    # word under the floor; a listed row with no usable line still answers [] (the pinned rule: no library search)
+    from tests.test_sentence_score import FEST, FESTIVAL, LENGTH, Library, L
+    from app import sentence_score as SS
+    sign = ("看板", "かんばん")
+    lib = Library(tmp_path)
+    tab = lib.table([FEST[0], sign], [("ep01", [FESTIVAL])], lambda f, n, t: L(0, f, n, t, "文化祭"))
+    tab.head["places"] = list(places)
+    for whole in (False, True):
+        got = SS.choose("ja", [FEST[0], sign], moment=lib.moment(), length=LENGTH, table=tab, shown=tab.shown(),
+                        whole=whole)
+        assert [l.text for l in got[FEST[0]]] == [FESTIVAL]
+        if left_out and not whole:
+            assert sign not in got
+        else:
+            assert got[sign] == [], "the redraw (whole) and a listed row: [] as before"
+
+
+def test_best_mining_finds_a_word_past_the_cut_by_the_library_search(monkeypatch):
+    # why: Connect's Best (runner / Swap / remake all ask `sentences.choose`) took the score's [] as "no sentence" — a
+    # word past a Coverage % cut would get none; now it gets the library search's line, as a Level word under its floor
+    from tests.connect.test_e_connect_score import FEST, FESTIVAL, World, _texts
+    from tests.connect.test_kantan_sd_dial import EASY, _key, _lemmas
+    from tests.connect.test_kantan_sd_dial import _library as indexed
+    from tests.test_sentence_score import L
+    from app import sentence_score as SS
+    from app.connect import sentences
+    (new,) = indexed("ja", {"新着第01話.txt": [EASY]}, known=_lemmas(EASY) - {"冒険"})
+    w = World(monkeypatch)
+    monkeypatch.setattr(sentences, "_library", lambda language, store=None, ai=False, only=None, scored=False: {})
+    key = _key(EASY, "冒険")
+    w.table(FEST, [("ep01", [FESTIVAL])], "文化祭")
+    tab = w.lib.table([FEST, key], [("ep01", [FESTIVAL])],
+                      lambda f, n, t: L(0, f, n, t, "文化祭") if "文化祭" in t else None, folder="HighPriority/show")
+    tab.head["places"] = [0, -1]                # the word past the cut: a row, no line, off the list
+    monkeypatch.setattr(SS, "_table", lambda language: tab)
+    got = sentences.choose("ja", [key, FEST], here=new, dial=sentences.BEST, files=[new], young={})
+    assert _texts(got[key]) == [EASY] and got[key][0].cost is None, "the library search's line"
+
+
+# --------------------------------------------------------------------------- #
 # 4. A Generate: the same results/ but the table; kept rows' lines the same, none past the cut
 # --------------------------------------------------------------------------- #
 # Today's path in the Generate's process: `sentence_table.Later` gives no recorder, so every line is packed as the
@@ -212,12 +258,12 @@ def _learned(results):
 
 
 @pytest.mark.parametrize("language, workers, target", [
-    ("ja", 0, 40), ("zh", 0, 20), ("ja", 2, 40), ("ja", 0, 1), ("zh", 0, 1)],
-    ids=["ja cut", "zh cut", "ja cut, workers", "ja met", "zh met"])
+    ("ja", 0, 10), ("zh", 0, 10), ("ja", 2, 10), ("ja", 0, 1), ("zh", 0, 1)],
+    ids=["ja cut", "zh cut", "ja cut, workers", "ja first words", "zh first words"])
 def test_a_coverage_generate_writes_today_s_results_and_the_kept_rows_lines_alone(language, workers, target,
                                                                                   tmp_path, monkeypatch):
     # why: C's promise — every list, the journey and the plan the same bytes; the table keeps each kept row's lines
-    # exactly as the walk offered them and no line past the cut (a met target: no word's line at all)
+    # exactly as the walk offered them and no line past the cut; the switch back (`Later` gives None) is today's path
     from tests import services_helpers as h
     from tests.test_generate_finished import _shows
     from tests.test_services_progress import _outputs
@@ -241,10 +287,9 @@ def test_a_coverage_generate_writes_today_s_results_and_the_kept_rows_lines_alon
     assert [name for name in want if want[name] != got[name]] == [st.TABLE_FILE]
     learned = _learned(results)
     words = [key for key in want_rows if key in learned]
-    if target == 1:
-        assert "Goal Achieved" in log or "by adding 0 words" in log or not learned, log[-2000:]
-    else:
-        assert words, "the cut keeps words with lines"
+    # (the seeded library is 0 % clear and reaches ~40 % only with every word: 10 % and 1 % cut it; a met target —
+    # no word kept — is `replay`'s empty cut above and D's tests)
+    assert words, "the cut keeps words with lines"
     assert set(got_rows) - set(want_rows) == set(), "no row has lines it didn't have"
     past = [key for key in want_rows if key not in got_rows]
     assert past, "rows past the cut lose their lines"

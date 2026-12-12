@@ -175,7 +175,9 @@ from operator import itemgetter
 #    where it uses them (LINEWORDS-WASTE): before them, every read of a file's tokens walked past their overflow pages
 #    (lib20k ~1.2 s of a Generate). Nothing is counted otherwise; an older row holds them in the old place — users rebuild
 #    once.
-SCHEMA_VERSION = 42
+# v43 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 68):
+#    a v42 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
+SCHEMA_VERSION = 43
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

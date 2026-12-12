@@ -1992,6 +1992,7 @@ def _pick(steps, ledger, lang, job, record=True):
         raise Wait(MOVED.format(folder=folder) if folder else NO_VIDEO, look=False)
     pairing = steps.pairing(lang, job)
     before = ledger.picked(jid) or {}
+    mode = _spoilers_now(steps, lang)       # (s6: read before the pick — a switch during it is a mismatch, picked again)
     # Michi-NT (Mattias #XP44T6): its library copy wasn't timed, and the same subtitle re-timed beside its video was
     # found (`_fit`, `retimed_beside`) — picked from that file, for that video, while it is there
     beside = before.get("beside") if book is None and subtitle is None else None
@@ -2030,7 +2031,6 @@ def _pick(steps, ledger, lang, job, record=True):
               "anki_miner": got.get("anki_miner")}
     if sources:
         picked["sources"] = sources                 # Kantan-SD 6: the other episodes its words' lines are cut from
-    mode = _spoilers_now(steps, lang)
     if mode != _ALLOWED:
         picked[SPOILERS] = mode                     # SPOILER-FALLBACK s6: the mode it was picked for (`_spoilers_moved`)
     left = _left_out(got, declined, outcomes, skipped, best)
@@ -2309,7 +2309,7 @@ def _unwatched_of(steps, lang, job, picked):
 
 
 # SPOILER-FALLBACK s6: the *Spoilers* mode a pick was made for (`_pick`; saved only when it isn't Allowed, so a pick
-# with none — Allowed's, or an older Surasura's — reads as Allowed)
+# saved without one — Allowed's, or an older Surasura's — reads as Allowed)
 SPOILERS = "spoilers"
 _ALLOWED = "allowed"            # (`sentences.ALLOWED`, without importing it at every pick)
 

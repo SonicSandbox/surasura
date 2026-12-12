@@ -392,7 +392,7 @@ def test_a_job_switched_to_none_between_two_batches_is_picked_again_and_makes_no
                                                    ("none", "allowed", 1), ("next", "none", 1)])
 def test_a_resumed_job_is_picked_again_only_when_spoilers_changed_since_its_pick(tmp_path, monkeypatch, lang, before,
                                                                                  after, picks):
-    # why: the mode saved with the pick is compared with today's (a pick with none saved: Allowed's) — the same mode
+    # why: the mode saved with the pick is compared with today's (a pick saved without one: Allowed's) — the same mode
     # resumes the saved pick as before (no extra pick, no library read); any change picks again. Back to *Allowed*,
     # the words go home to episode 7 as Allowed lets them; a resumed pick never sends a word twice
     far, waits, ok = WORDS[lang]
@@ -405,6 +405,28 @@ def test_a_resumed_job_is_picked_again_only_when_spoilers_changed_since_its_pick
         assert [pair for pair in tried if pair[1] == HERE] == [], tried
     cards = _cards(tmp_path)
     assert len(cards) == len(set(cards)), f"each word once: {cards}"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_spoilers_switched_to_none_while_the_job_is_being_picked_picks_it_again(tmp_path, monkeypatch, lang):
+    # why: the review's stamp race — *None* set while Best picks under *Allowed* (here: as episode 3's line is picked,
+    # after Best chose 迷宮's own line in episode 7): the pick saves the mode it began under, so the job is picked
+    # again before its timing check, never sent as picked for Allowed
+    far, waits, ok = WORDS[lang]
+    _watched(monkeypatch)
+    _sentences(monkeypatch, lang)
+
+    class Switched(_Steps):
+        def pick(self, lang_, job, video):
+            if job["item_id"] == THERE:
+                self.settings = dict(self.settings, logic={"spoilers": "none"})
+            return super().pick(lang_, job, video)
+    steps, path = Switched(str(tmp_path), _plan(lang, "new"), "allowed", "best"), str(tmp_path / "ledger.sqlite")
+    _run(steps, path, lang)
+    assert steps.log.count(("pick", HERE)) == 2, "picked again"
+    tried = _tried(steps)
+    assert [pair for pair in tried if pair[1] == HERE] == [], f"an attempt cut from unwatched episode 7: {tried}"
+    _assert_waits(path, lang, [waits])
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -431,6 +453,7 @@ def test_a_book_or_an_ask_is_never_picked_again_for_spoilers():
     class S:
         def _settings(self, lang):
             return {"logic": {"spoilers": "none"}}
+    assert runner._ALLOWED == sentences.ALLOWED, "an Allowed pick (none saved) reads as Allowed"
     moved = runner._spoilers_moved
     assert moved(S(), "ja", {"id": 1, "kind": "new"}, {"words": []})
     assert not moved(S(), "ja", {"id": 1, "kind": "new"}, {"words": [], runner.SPOILERS: "none"})

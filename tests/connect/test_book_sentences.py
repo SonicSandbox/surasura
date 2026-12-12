@@ -331,6 +331,20 @@ def test_a_swap_onto_a_sentence_the_learner_chose_keeps_it_though_past_the_cap()
     assert gone["words"] == [] and _too_long(gone) == [key[0]]
 
 
+def test_a_swap_whose_only_sentence_within_the_cap_is_its_old_one_waits():
+    # why (mutant N5: the cap read over every heard sentence, the old card's included): 血の池's sentences in 蜘蛛の糸_02
+    # are 59, 84 and 102 characters; a Swap of its card on the 59 never takes that one again, and with a cap of 80 the
+    # other two are past it — held as too long, never sent on the 84
+    read, tokens = cues.reading(SPIDER, "ja")
+    key = next((t.lemma, t.reading) for t in tokens if t.lemma == "血の池")
+    old = next(pick.book_line(read[t.cue].text) for t in tokens if t.lemma == "血の池"
+               and len(pick.book_line(read[t.cue].text)) == 59)
+    spec = {"word": key[0], "reading": key[1], "avoid": [old], "line": None}
+    got = pick.pick(read, tokens, "ja", lambda k: False, mode="list", listed={}, carded=set(), swap=spec,
+                    sentence_length=(14, 25, 80))
+    assert got["words"] == [] and _too_long(got) == [key[0]]
+
+
 def test_a_videos_card_lines_never_read_the_length():
     # why: video and audio cards keep Michi-CL's rules (the line, its expansion, the 8 s cap) — a sentence length
     # there would move a learner's video mining

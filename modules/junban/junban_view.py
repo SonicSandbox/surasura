@@ -24,7 +24,7 @@ window (`qt_junban.py`) paints what this file answers. Each piece names the Tk m
 * the answers to record (`changed_ticks`, `answers_to_record`), the clauses (moved as they are), the report's lines
   (`report_lines`: `_show_report`) and the window's lifetime lock (`WindowLock`: `_hold_window_lock` / `_close`).
 
-`window_job` is the Tk file's, repeated here as it is there (that file imports tkinter): the 順 window's own preview and
+`window_job` (from the retired Tk window, `gui.py`): the 順 window's own preview and
 run carry a spaced job, so `anki_sync_rule` gives a manual re-order its session sync (IK-11, settled by Haya: the
 rule's header says what 3.0 does).
 """
@@ -53,7 +53,7 @@ LATER = ("flag", "suspend")
 
 def window_job(settings):
     """The 順 window's own preview and run: spaced numbers (E1.1 03; one numbering for every Junban writer), its
-    snapshot as in 2.5 (not automatic). 3.0 (E1.1 04 §5, W3.5 row 7): always (gui.py's `window_job`, as it is)."""
+    snapshot as in 2.5 (not automatic). 3.0 (E1.1 04 §5, W3.5 row 7): always."""
     return spaced.Job()
 
 

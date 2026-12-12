@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """"Put Anki back the way it was before Surasura…" without a toolkit (W3.4 row 6; FT-RUNBOOK D8).
 
-The text helpers below were `first_touch_gui.py`'s (moved as they are: that file imports tkinter at its top, so a Qt
-window importing them from there would drag Tk in); `first_touch_gui` imports them from here. Below them, the flow's
+The text helpers below were the retired Tk window's (`first_touch_gui.py`), moved as they are. Below them, the flow's
 steps as plain functions — the Tk `PutBack`'s workers and its `_planned` decision, for a window that asks its own way
 (the Qt window's in-window confirmations, `qt_put_back.py`): `plan_work` (reads only), `outcome` (what the plan says
 to do next: one line and stop, or the questions), `put_back_work` (the write) and `finished_lines`.

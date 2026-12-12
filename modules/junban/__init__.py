@@ -32,12 +32,12 @@ What is here
 `plan.py` (the pure planner that decides every new position), `undo.py` (the snapshot and the
 restore), `reposition.py` (preflight, dry run, run, restore), `unlisted.py` (what happens to the
 cards not on the list), `pairs.py` (the user's answers to "Same word as one on your list?") and
-`auto.py` (the automatic reorder, a test option). The core dashboard
-reaches it through `open_junban` — a 順 button and an "Enable Anki reordering" toggle that both
-disappear when this folder does — and `auto.run_quietly`, lazily and inside try/except.
+`auto.py` (the automatic reorder, a test option). The window reaches it
+through `open_junban_qt` / `open_backfill_qt` / `open_put_back_qt` — doors that disappear when this
+folder does — and `auto.run_quietly`, lazily and inside try/except.
 
 All heavy imports are deferred inside the functions, so `settings_manager` can import this package
-just to read SETTINGS_DEFAULTS without paying for tkinter, pandas or a tokenizer on every launch.
+just to read SETTINGS_DEFAULTS without paying for Qt, pandas or a tokenizer on every launch.
 """
 
 # Contributed to the app's settings only when this module is importable. The core defaults (and the
@@ -143,7 +143,7 @@ SETTINGS_DEFAULTS = {
     "junban_own_tag": "",
     "junban_order_all": False,
 
-    # --- Anki Backfill (`backfill.py`, `backfill_gui.py`; Patterns_Spec §17) --------------- #
+    # --- Anki Backfill (`backfill.py`, `qt_backfill.py`; Patterns_Spec §17) --------------- #
     # Fills note fields — today パターン — from what Surasura knows. Its own window, its own snapshot.
     "junban_backfill_deck": "",            # "" = every deck
     "junban_backfill_cards": "all",        # "all" (but new cards whose word you know) | "new"
@@ -170,35 +170,11 @@ SETTINGS_DEFAULTS = {
 # stay that way: `reposition.py` honours scope, deck, endpoint, chunk size, the note-type field
 # overrides, the unmatched placement, WP-M's `junban_order` and WP-N's `junban_only_markers`,
 # `touchup.py` honours all six of WP-L's keys plus `junban_tag_markers`, and
-# `app/main.py` owns `enable_junban`. The contract test asserts this set equals the settings nothing
+# Settings' row owns `enable_junban`. The contract test asserts this set equals the settings nothing
 # reads, so a newly added setting has to be either honoured or deliberately declared here. A switch
 # that silently does nothing is worse than a missing one; settings.json claims otherwise, so the
 # user believes it works.
 NOT_YET_IMPLEMENTED = frozenset()
-
-
-def open_junban(host):
-    """Open (or focus) the Junban panel. `host` is the MasterDashboardApp (or anything with `.root`).
-
-    Thin and lazy by contract: the core only ever needs this entry point, and every import that
-    costs anything happens below, after we know the user actually asked for the window. It never
-    raises past a messagebox — a failure here must not take the dashboard down.
-    """
-    from tkinter import messagebox
-    try:
-        from modules.junban.gui import JunbanGui
-        parent = getattr(host, "root", host)
-        win = getattr(host, "junban_window", None)
-        if win is None or not win.winfo_exists():
-            host.junban_window = JunbanGui(parent, app=host)
-        else:
-            win.lift()
-    except Exception as e:
-        # Everything, ImportError included: the panel exists now, so a failed import from inside it
-        # is a real error (a missing `app.ui_theme`, a broken install) and must read as one rather
-        # than as "not finished yet".
-        print(f"Error launching Junban: {e}")
-        messagebox.showerror("Error", f"Could not launch Junban:\n{e}")
 
 
 def open_junban_qt(shell):
@@ -212,26 +188,6 @@ def open_put_back_qt(shell):
     """"Put Anki back…" on the 3.0 line, Settings' door (W3.4 row 6). -> its window, or None when refused (順 busy)."""
     from modules.junban import qt_put_back
     return qt_put_back.open(shell)
-
-
-def open_backfill(host):
-    """Open the Anki Backfill window, or bring it to the front — ONE window, whichever door the user
-    came through (the Anki window, via the dashboard, or 順). `host` keeps the window: the dashboard
-    when there is one, else the 順 window. Never raises past a messagebox."""
-    from tkinter import messagebox
-    try:
-        from modules.junban.backfill_gui import BackfillGui
-        win = getattr(host, "backfill_window", None)
-        if win is None or not win.winfo_exists():
-            parent = getattr(host, "root", host)
-            host.backfill_window = BackfillGui(parent, app=host if hasattr(host, "root") else None)
-        else:
-            win.deiconify()
-            win.lift()
-            win.focus_force()
-    except Exception as e:
-        print(f"Error launching Anki Backfill: {e}")
-        messagebox.showerror("Error", f"Could not open Anki Backfill:\n{e}")
 
 
 def open_backfill_qt(shell):

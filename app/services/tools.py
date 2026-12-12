@@ -9,9 +9,9 @@ writes every line it prints to the tool's own log (`<logs>/<kind>.log`, the comm
 lines), hands each line to `on_line` and, when it ends, **its exit code decides**: 0 is done, anything else failed,
 with the log's path. Cancelling the job ends the child. `on_end(returncode)` (None when it never started) is told last.
 
-`command(argv)` is the frozen / source map the Tk dashboard's `run_command_async` reads too (`SCRIPT_MAP`, the one map
-there): a frozen build runs `Surasura.exe <subcommand>`, source runs `python app/<script>`. Qt-free: nothing here
-waits on the caller's thread — `run` returns the job at once; callbacks run on the tool's thread.
+`command(argv)` is the frozen / source map (`SCRIPT_MAP`, the one map): a frozen build runs
+`Surasura.exe <subcommand>`, source runs `python app/<script>`. Qt-free: nothing here waits on the caller's thread —
+`run` returns the job at once; callbacks run on the tool's thread.
 """
 import os
 import subprocess
@@ -22,27 +22,17 @@ from collections import namedtuple
 
 from app import path_utils
 
-# The frozen build's subcommand for each script (app_entry.py's dispatch) — the one map; the Tk dashboard reads it.
+# The frozen build's subcommand for each script (app_entry.py's dispatch) — the one map.
 SCRIPT_MAP = {
     'analyzer.py': 'analyzer',
-    'epub_importer.py': 'epub_importer',
-    'migaku_db_importer_gui.py': 'migaku_importer',
-    'jiten_db_importer_gui.py': 'jiten_importer',
-    'content_importer_gui.py': 'content_importer',
     'static_html_generator.py': 'static_generator',
     'migaku_converter.py': 'convert_db',
-    'anki_db_importer_gui.py': 'anki_importer',
-    'frequency_list_gui.py': 'frequency_list_manager',
     'indexer.py': 'index',
     'sentence_corpus.py': 'sentence_corpus',
-}
-# The 3.0 window's own tools (W3.4 row 2): the Tk dashboard never starts them.
-QT_SCRIPTS = {
     'anki_db_import.py': 'apkg_known_import',
     'extract.py': 'extract',
     'jiten_converter.py': 'convert_jiten',
 }
-SCRIPT_MAP.update(QT_SCRIPTS)
 CREATE_NO_WINDOW = 0x08000000           # Windows: a console child opens no console window
 
 

@@ -1,6 +1,6 @@
 """The data credits (W3.3 P1): every data source Surasura ships or is built from, with its licence, and the licence
-line of Surasura itself. Moved from `app/main.py` (a pure move: the Tk dashboard imports them from here under its own
-names) so the 3.0 window's Settings reads them without Tk. Pure: no Tk, no Qt.
+line of Surasura itself. Moved from the retired Tk dashboard (`app/main.py`, a pure move) so the 3.0 window's Settings reads
+them without Tk. Pure: no Tk, no Qt.
 """
 import os
 import re

@@ -2,7 +2,7 @@
 """Anki Backfill's view model on the 3.0 line (W3.4 row 5): what the Qt window (`qt_backfill.py`) shows and allows,
 decided here, Qt-free, so it is tested headless and the window only paints the answers.
 
-The rules are the Tk window's (`backfill_gui.py`, left as it is for 2.x), moved out of its class (inv §5), each named by
+The rules are the Tk window's (`backfill_gui.py`, retired: lean 1), moved out of its class (inv §5), each named by
 the Tk method it replaces:
 
 * **The preview is the confirmation** — `Choices.key` (`_key`), `fill_ready` (`_sync_buttons`' Fill rule): Fill only

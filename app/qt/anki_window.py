@@ -2,7 +2,7 @@
 
     probe  ->  pick decks + a field  ->  Sync now        (or: Replace with Anki… / Restore previous…)
 
-The port of the Tk `AnkiSyncGui` (`app/anki_sync_gui.py`, left as it is for the `dashboard` verb). **It decides
+The port of the Tk `AnkiSyncGui` (`app/anki_sync_gui.py`, retired: lean 1). **It decides
 nothing:** the rules are `app/anki_window.py`'s and the engine's (`app/anki_sync.py`); this window reads on workers
 (`bridge.run_in_worker`), paints the answers, and asks.
 

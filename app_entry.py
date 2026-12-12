@@ -30,15 +30,18 @@ if sys.platform == "win32":
 import multiprocessing
 
 
+MB_ICONERROR = 0x10
+
+
 def _error_box(title, text):
-    """The app's one error route before any window exists: a Tk message box (never on a headless call)."""
+    """The app's one error route before any window exists (never on a headless call): Windows' own message box, so it
+    shows even when Qt can't load; elsewhere the words go to stderr."""
     try:
-        import tkinter as tk
-        from tkinter import messagebox
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(title, text)
-        root.destroy()
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, str(text), str(title), MB_ICONERROR)
+        else:
+            print(f"{title}: {text}", file=sys.stderr)
     except Exception:
         pass
 
@@ -58,16 +61,20 @@ def _start_checks(headless):
     return 2
 
 
+NO_PYQT6 = ("Surasura's window needs PyQt6, which isn't installed: install it (pip install -r requirements.txt) "
+            "and start again.")
+
+
 def _qt_window():
-    """The 3.0 window's module (app/qt/shell.py), or None when PyQt6 isn't installed: then the Tk dashboard opens and
-    the log says why (a build or a checkout without the 3.0 line's dependency). Imported here, inside a function, so
-    no headless verb ever loads Qt (tests/test_import_guard.py)."""
+    """The 3.0 window's module (app/qt/shell.py), or None when PyQt6 isn't installed (a checkout without the 3.0 line's
+    dependency): then the log and a message box say so, and the program ends. Imported here, inside a function, so no
+    headless verb ever loads Qt (tests/test_import_guard.py)."""
     try:
         from app.qt import shell
         return shell
     except ImportError as e:
         if (getattr(e, "name", None) or "").split(".")[0] == "PyQt6":
-            log_error(f"The window needs PyQt6, which isn't installed ({e}): opening the Tk dashboard")
+            log_error(f"The window needs PyQt6, which isn't installed ({e})")
             return None
         raise
 
@@ -107,7 +114,7 @@ def _hold_running(command, headless):
 
 
 def init_telemetry():
-    """Telemetry's start (either window): the Tk dashboard's here, the 3.0 window's after its start gate."""
+    """Telemetry's start: the window's, after its start gate."""
     try:
         from app import telemetry
         telemetry.init()
@@ -194,9 +201,8 @@ def main():
 
     multiprocessing.freeze_support()
     # --headless: another program started this subcommand (surasura-cli's generate, P0.3 02-contract §1). A crash is
-    # logged and exits 1, never a Critical Error box; an unknown or missing command exits 2, never opens the dashboard.
+    # logged and exits 1, never a Critical Error box; an unknown or missing command exits 2, never opens the window.
     headless = "--headless" in sys.argv[1:]
-    use_tk = False
     if headless:
         sys.argv = [arg for arg in sys.argv if arg != "--headless"]
     try:
@@ -272,18 +278,6 @@ def main():
                 epub_importer.main()
                 return
 
-            elif command == 'migaku_importer':
-                from app import migaku_db_importer_gui
-                sys.argv = [sys.argv[0]] + sys.argv[2:]
-                migaku_db_importer_gui.main()
-                return
-                
-            elif command == 'jiten_importer':
-                from app import jiten_db_importer_gui
-                sys.argv = [sys.argv[0]] + sys.argv[2:]
-                jiten_db_importer_gui.main()
-                return
-                
             elif command == 'static_generator':
                 from app import static_html_generator
                 sys.argv = [sys.argv[0]] + sys.argv[2:]
@@ -306,18 +300,6 @@ def main():
                 from app import content_importer_gui
                 sys.argv = [sys.argv[0]] + sys.argv[2:] 
                 content_importer_gui.main()
-                return
-
-            elif command == 'frequency_list_manager':
-                from app import frequency_list_gui
-                sys.argv = [sys.argv[0]] + sys.argv[2:]
-                frequency_list_gui.main()
-                return
-
-            elif command == 'anki_importer':
-                from app import anki_db_importer_gui
-                sys.argv = [sys.argv[0]] + sys.argv[2:]
-                anki_db_importer_gui.main()
                 return
 
             elif command == 'index':
@@ -365,30 +347,23 @@ def main():
                     log_error("youtube_preview: the YouTube module is not installed")
                     sys.exit(1)
                 sys.exit(preview.child_main(sys.argv[2:]))
-            elif command == 'dashboard':
-                # The 2.x Tk dashboard, kept reachable on the 3.0 line until nothing opens a Tk window (W3.4's last row
-                # retires it; W2.1 RUNBOOK G-1, IK-14). Falls through to the default start below, in Tk.
-                use_tk = True
             else:
                 log_error(f"Unknown command: {command}")
 
         if headless:
-            log_error("Headless: nothing to run; the dashboard never opens headless")
+            log_error("Headless: nothing to run; the window never opens headless")
             sys.exit(2)
 
-        # Default: the window. On the 3.0 line that is the PyQt6 window (W2.1, the window's spec 01 §1.6); the Tk
-        # dashboard opens for `dashboard`, or when PyQt6 is missing. The window's telemetry starts after its start gate
-        # (`shell.main`): it reads settings.json, which a Start over moves at the gate (Fresh library, R2)
-        window = None if use_tk else _qt_window()
-        if window is not None:
-            log_error("Launching the window")
-            sys.exit(window.main(list(sys.argv), after_gate=init_telemetry) or 0)
+        # Default: the window, the PyQt6 one (W2.1, the window's spec 01 §1.6; the 2.x Tk dashboard is retired, lean 1).
+        # Its telemetry starts after its start gate (`shell.main`): it reads settings.json, which a Start over moves at
+        # the gate (Fresh library, R2)
+        window = _qt_window()
+        if window is None:
+            _error_box("Surasura", NO_PYQT6)
+            sys.exit(1)
+        log_error("Launching the window")
+        sys.exit(window.main(list(sys.argv), after_gate=init_telemetry) or 0)
 
-        init_telemetry()
-        log_error("Launching Dashboard")
-        from app import main as dashboard
-        dashboard.main()
-        
     except Exception as e:
         err_msg = f"CRITICAL ERROR:\n{traceback.format_exc()}"
         log_error(err_msg)

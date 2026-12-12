@@ -35,7 +35,7 @@ def _tsubasa_as_pinned(monkeypatch):
 
 def _dispatch_targets():
     """Every module app_entry.py's main() and _qt_window() import to run a command (`from app import analyzer` ->
-    app.analyzer, `from app.qt import shell` -> app.qt.shell, `from app import main as dashboard` -> app.main)."""
+    app.analyzer, `from app.qt import shell` -> app.qt.shell)."""
     tree = ast.parse(_source(os.path.join(PROJECT, "app_entry.py")))
     targets = set()
     for func in tree.body:
@@ -69,7 +69,7 @@ def _spec_hiddenimports():
 def test_every_dispatch_target_is_a_hidden_import():
     targets = _dispatch_targets()
     # A guard on the guard: the parse found the table (a renamed function would find nothing and pass).
-    assert {"app.analyzer", "app.library_store", "app.arrivals_worker", "app.qt.shell", "app.main",
+    assert {"app.analyzer", "app.library_store", "app.arrivals_worker", "app.qt.shell",
             "modules.junban.patterns_build"} <= targets
     missing = targets - _spec_hiddenimports()
     assert not missing, f"app_entry.py dispatches to modules the spec doesn't name in hiddenimports: {sorted(missing)}"

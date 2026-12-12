@@ -3731,7 +3731,7 @@ def prepare_preview(language, user_files_dir):
     the analyzer's compound table (`unknown_distribution`'s compounds) and one-kanji words, and KnownWord.json's
     IGNORED entries (`ignored_entries`' file part: the names are read at each refresh anyway, so none here — ONE-READ).
     Each is decoded once per process, by whichever caller asks first, and kept as decoded — so nothing here changes a
-    number. The dashboard calls it on a background thread as its window opens (MasterDashboardApp._prepare_preview).
+    number. The window's chores call it on a background thread once it opens (`services/chores.py`).
     Never fatal."""
     try:
         if language == "ja":

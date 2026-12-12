@@ -3,7 +3,7 @@
 Qt-free and Tk-free, beside the engine. The window (`app/qt/importers.py`) reads the deck's fields and a few notes on a
 worker (`read_deck`); the import itself — the tokenizing, CPU work — runs in a child, `app_entry.py apkg_known_import
 --language L --file F --field N` (`main`, headless and dialog-free, its exit code the result), as a `known-import`
-job. The merge (`merge_known`) is the Tk window's `update_known_words` (`app/anki_db_importer_gui.py`, left as it is)
+job. The merge (`merge_known`) is the Tk window's `update_known_words` (the retired `app/anki_db_importer_gui.py`)
 with the data-safety floor raised:
 
   * KnownWord.json's lock (`anki_sync.hold_known_words`) is held from the read to the write, **waited for** (this runs

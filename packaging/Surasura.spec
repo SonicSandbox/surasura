@@ -130,18 +130,17 @@ binaries = []
 # it inside a function, and without it the app would quietly run in JSON mode and the `library_maintain` helper
 # would fail.
 hiddenimports = ['pandas', 'fugashi', 'tkinter', 'ebooklib', 'bs4', 'app.reference_data', 'app.library_store',
-                 'app.anki_connect', 'app.anki_sync', 'app.anki_sync_gui',
+                 'app.anki_connect', 'app.anki_sync',
                  'app.zh_script', 'app.zh_script_data', 'app.names', 'app.katakana_data', 'app.name_data',
                  'app.jmdict_data', 'app.phrases', 'app.phrase_data', 'app.one_kanji_data']
 # The journey's meanings and kanji (J-DATA, app/journey_render.py), imported inside its functions too
 hiddenimports += ['app.gloss_ja_data', 'app.gloss_zh_data', 'app.kanji_data']
 # Every command app_entry.py dispatches to (S3.1 D17; tests/test_packaging_config.py reads app_entry.py and fails while
-# one is missing here): the window, the dashboard and each helper subcommand the programs start.
-hiddenimports += ['app.analyzer', 'app.epub_importer', 'app.migaku_db_importer_gui', 'app.jiten_db_importer_gui',
-                  'app.static_html_generator', 'app.migaku_converter', 'app.jiten_converter',
-                  'app.content_importer_gui', 'app.frequency_list_gui', 'app.anki_db_importer_gui', 'app.indexer',
-                  'app.arrivals_worker', 'app.sentence_corpus', 'app.telemetry', 'app.main', 'app.qt.shell',
-                  'app.replan_preview', 'app.services.word_lists']
+# one is missing here): the window and each helper subcommand the programs start.
+hiddenimports += ['app.analyzer', 'app.epub_importer', 'app.static_html_generator', 'app.migaku_converter',
+                  'app.jiten_converter', 'app.content_importer_gui', 'app.indexer', 'app.arrivals_worker',
+                  'app.sentence_corpus', 'app.telemetry', 'app.qt.shell', 'app.replan_preview',
+                  'app.services.word_lists']
 # The 2.x -> 3.0 import and the GraduatedList merge (S3.1 D11-D13): the window's first-run page imports them inside a
 # function, so nothing at the top of the import graph names them (row 3.1.9b found both missing from a build).
 hiddenimports += ['app.import_2x', 'app.graduated_merge']
@@ -284,8 +283,8 @@ cli_a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=excluded_modules + ['tkinter', '_tkinter', 'tkinterdnd2', 'pandas', 'numpy', 'PyQt6',
-                                 'requests', 'app.main', 'app.telemetry', 'app.static_html_generator'],
+    excludes=excluded_modules + ['tkinter', '_tkinter', 'pandas', 'numpy', 'PyQt6',
+                                 'requests', 'app.telemetry', 'app.static_html_generator'],
     noarchive=False,
     optimize=0,
 )
@@ -330,7 +329,7 @@ tsubasa_a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=excluded_modules + ['tsubasa.gui', 'tsubasa.dev', 'tkinter', '_tkinter', 'tkinterdnd2', 'pandas',
+    excludes=excluded_modules + ['tsubasa.gui', 'tsubasa.dev', 'tkinter', '_tkinter', 'pandas',
                                  'PyQt6', 'requests', 'app', 'modules'],
     noarchive=False,
     optimize=0,

@@ -1,7 +1,7 @@
 """The window's link to Connect (P4.1 row 4.1.6): after a change the window made — a move into the top 20, an ask for
 mining (*Mine now*, *Mine this*, *Mine it too*) — one look, and Connect kicked when it has something to read.
 
-- **The rule** (moved here from the Tk row's `status_row._maybe_kick`, P3.1 row 3.1.9, which now calls it): an event
+- **The rule** (moved here from the retired Tk row's `status_row._maybe_kick`, P3.1 row 3.1.9): an event
   of the placement log Connect hasn't read, or an ask it hasn't taken (`inbox.newest_unread_ask`), Connect not
   running and switched on → one `kick.kick`, **once per newest event or ask**. A kick refused (an update staged,
   Connect starting) uses nothing up: the next change tries again. Running, Connect reads the log and the asks again

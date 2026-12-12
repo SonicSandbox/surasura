@@ -22,8 +22,8 @@ moment is unusual, and stays silent when it does not:
     (`list_current`); without it, a list no older than the library;
   * and it does not send Anki's window to the deck list afterwards (`refresh=False`).
 
-The dashboard calls `run_quietly` on a background thread (`app/main.py` `_maybe_junban_auto`) and
-shows a spinner on the 順 button while it runs, as it does on the Anki button for the known-words sync.
+The window's automation calls `run_quietly` on a background thread (`app/services/automation.py`; the retired
+Tk dashboard's `_maybe_junban_auto`).
 
 The automatic Backfill (2026-09-24, a test option too)
 -----------------------------------------------------

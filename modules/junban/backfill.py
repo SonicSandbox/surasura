@@ -3,7 +3,7 @@
 
     probe -> read the notes in scope -> PREVIEW -> Fill        (and, if it went wrong, Restore)
 
-One window (`backfill_gui.py`, reached from the Anki window and from 順) and one automatic step
+One window (`qt_backfill.py`, reached from the Anki window and from 順) and one automatic step
 (`auto.py`) drive this. Two fills today — パターン, and 例文, one more sentence with the word from the
 user's own library; a later fill is one more entry in `FILLS` and a branch of `Session.value` — the
 preview, the snapshot, Restore and the automatic step are shared.

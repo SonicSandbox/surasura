@@ -881,6 +881,8 @@ def media_type_guess(counts, anilist_id=None, tmdb_id=None):
         return "youtube"
     if kind == "epub":
         return "book"
+    if kind == "manga":
+        return "manga"
     if kind == "text":
         return "text"
     if kind == "audio":                                  # an audiobook alone (Hon, H-7): its title is one
@@ -1300,7 +1302,7 @@ def _heard(e):
 
 def _waits_for(item, media):
     """What Anki Miner can't mine yet, this item being one — Connect's one rule (`connect.library.waits_for`):
-    "books", "audio", else False. Alpha 4 M1 / A4M1-3."""
+    "books", "audio", "manga", else False. Alpha 4 M1 / A4M1-3."""
     from app.connect import library
     return library.waits_for(item, media) or False
 
@@ -1327,7 +1329,7 @@ def _mines(kind):
     setup record last found names it — Connect's jobs' own answer)? Alpha 4 M1; Z-9 (books and texts) known since
     2026-10-28, Z-16 (audio) since 2026-11-02 (Michi-AB)."""
     from app.connect import anki_miner
-    return anki_miner.mines_now("audio" if kind == "audio" else "books")
+    return anki_miner.mines_now(kind if kind in anki_miner.WAITS else "books")     # (manga: its own, M3)
 
 
 # --- building ------------------------------------------------------------------------------------------------------ #

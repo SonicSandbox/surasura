@@ -41,6 +41,7 @@ from itertools import chain
 from app.connect import feed as connect_feed     # P4.1 L2: Connect's kinds (a light module: no Qt, no Tk)
 from app.connect import browser                  # 鵜 Ukai's wait line (standard library only)
 from app.episode_names import identity           # LM1a: the one reading of a file name (pure)
+from app.library_store import media_type_guess    # L3.1's guess of a title's type: one rule, the store's
 from app.path_utils import ONLINE_TYPES, infer_source_type
 from app import tracks                            # Michi-ST: a waiting video's tracks (standard library only)
 from app import no_subs                           # Michi-NS: a waiting video's subtitle, found or made (std library)
@@ -869,30 +870,6 @@ def growth_line(snapshots, added=None):
     then = not snap.get("prior") and (added is None or day_label(added) == day)
     return STRINGS["growth_added" if then else "growth_since"].format(
         day=day, pct=round(pct_of(snap["known"], snap["counted"])))
-
-
-def media_type_guess(counts, anilist_id=None, tmdb_id=None):
-    """A title's type when nobody said — L3.1's `library_store.media_type_guess`, the same rule (computed on read,
-    never stored): from its items' source types ({type: count}) and its ids; None → *Video*."""
-    if not counts:
-        return None
-    kind = max(counts, key=lambda k: (counts[k], k or ""))
-    if kind in ("youtube", "bilibili"):
-        return "youtube"
-    if kind == "epub":
-        return "book"
-    if kind == "text":
-        return "text"
-    if kind == "audio":                                  # an audiobook alone (Hon, H-7): its title is one
-        return "audiobook"
-    if kind == "subtitle":
-        if tmdb_id and str(tmdb_id).startswith("movie:"):
-            return "movie"
-        if anilist_id:
-            return "anime"
-        if tmdb_id and str(tmdb_id).startswith("tv:"):
-            return "drama"
-    return None
 
 
 def source_of(item, work):

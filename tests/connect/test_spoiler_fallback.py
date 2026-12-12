@@ -358,6 +358,7 @@ def test_a_stop_in_the_batch_whose_line_failed_reads_back_only_this_jobs_words_a
     path = str(tmp_path / "ledger.sqlite")
     jobs = _run(steps, path, lang)
     assert [state for _id, _kind, state in jobs] == ["done"], jobs
+    assert steps.read_back, "the Stop's read-back ran"
     assert all(far[0] not in asked for asked in steps.read_back), steps.read_back
     assert [pair for pair in _tried(steps) if pair[1] == HERE] == []
     assert _cards(tmp_path) == [ok[0]]
@@ -380,7 +381,8 @@ def test_mine_now_on_a_job_already_picked_keeps_the_episodes_own_line_for_a_fail
     again = _Steps(str(tmp_path), _plan(lang, "new", "not_found"))
     _run(again, path, lang)
     assert (far[0], HERE) in _tried(again), _tried(again)
-    assert sorted(set(_cards(tmp_path))) == _cards(tmp_path) and {far[0], ok[0]} <= set(_cards(tmp_path))
+    cards = _cards(tmp_path)
+    assert len(cards) == len(set(cards)) and {far[0], ok[0]} <= set(cards), f"each word once: {cards}"
 
 
 # --- COVERAGE-SPEED C: a row the score leaves out never opens the unwatched episode --------------------------------- #

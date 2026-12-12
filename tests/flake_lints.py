@@ -425,7 +425,7 @@ QWAITS_TO_REVIEW = {           # file -> its fixed-time Qt waits today (Flake-P,
     "tests/qt/test_s19_pages.py": 2,
     "tests/qt/test_shell.py": 1,
     "tests/qt/test_tool_icons.py": 2,
-    "tests/qt/test_windows.py": 2,
+    "tests/qt/test_windows.py": 1,
     "tests/qt/test_wizard_load.py": 6,
     "tests/qt/test_word_lists_window.py": 6,
 }

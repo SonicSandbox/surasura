@@ -502,7 +502,6 @@ SHARED_READERS = {
     ("the list file", "app/exports.py", "<module>"): "Export's source table: the list file each export copies",
     ("the list file", "app/library_store.py", "_junban_current"): "the store's study order reads Junban's list",
     ("the list file", "app/replan_preview.py", "_lists"): "the fast re-plan reads both lists",
-    ("the list file", "app/services/journey.py", "_lists"): "the journey reads both lists",
     ("the list file", "app/static_html_generator.py", "<module>"): "the report's pages read the list",
     ("the list file", "modules/junban/reposition.py", "<module>"): "Junban's order reads the list",
     ("the list file", "modules/youtube_downloader/preview.py", "library_contexts_path"):

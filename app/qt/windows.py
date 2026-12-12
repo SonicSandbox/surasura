@@ -857,6 +857,17 @@ def available(opener, settings, language):
         return False
 
 
+def launch(shell, opener):
+    """Open `opener`'s window (every door's one way in: the Settings page's rows, the + Add menu, the Anki window,
+    the wizard, the bar). -> its window, or None when it could not open: that says so in the bar, never a box."""
+    try:
+        return opener.open(shell)
+    except Exception as e:                                # a door that can't open says so in the bar, never a box
+        applog.log("windows", f"{opener.name} didn't open: {e}")
+        say_in_bar(shell, strings.OPEN_FAILED.format(name=opener.label, why=e))
+        return None
+
+
 # --- the modules' look: the windows whose doors name a module are told when it ends ------------------------------ #
 def _found(found):
     _FOUND.update(found)

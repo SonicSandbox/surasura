@@ -416,8 +416,11 @@ def test_the_scores_row_index_is_built_once_a_table_not_once_a_callers_memo(lang
 
 # The chunks' text lengths for CHUNK_BYTES in range(600, 6000, 97), as 3.0-dev 64301d15 built them (sha256 of the
 # JSON list of lists, the number of chunks): G11 changed how a chunk's bytes are counted, never where it closes.
+# zh recorded again for PRESTUDY-NEW (3.0.27): mark 16 (a word whose list Reading is empty while pinyin is shown, so
+# the page sends its key as it is) adds to the zh word rows' marks — the same 70 chunks; with mark 16 off the zh pair
+# is 64301d15's (8f0efd83…, 70) and ja never moves.
 CHUNKS_OF_64301D15 = {"ja": ("7f8a8a225a339ab31a2dbc8d0396fa9a77e412560f048d0386f030e4ed1d0389", 84),
-                      "zh": ("8f0efd8324bd625db6caa029db0189f1a87aad5ad44c2a6e3197fcb8547fa653", 70)}
+                      "zh": ("8c99da61b57f4d2b306fa9cd4001ceb596c31a32f4e954fd94b5152bb313739d", 70)}
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

@@ -297,6 +297,11 @@ Row = namedtuple("Row", Row._fields[:Row._fields.index("string")] + ("seen", "st
 # (Q4), else None. Its stone wears the dashed ✓ while the setting filters (`rows.RowDelegate.spoilers`); None in a
 # cache from before
 Episode = namedtuple("Episode", Episode._fields + ("counted",), defaults=tuple(Episode._field_defaults.values()) + (None,))
+# --- PRESTUDY-NEW (3.0.27): `pn_new`, how many words joined a pre-studied file since its mark and wait for a look (the
+# store's waiting rows, `Store.prestudy_counts`, read with the feed: never at a paint), else None — its stone's lit core
+# (`stone_plan.is_new`) and its tip's line; None in a cache from before
+Episode = namedtuple("Episode", Episode._fields + ("pn_new",),
+                     defaults=tuple(Episode._field_defaults.values()) + (None,))
 Arrival = namedtuple("Arrival", Arrival._fields + ("audio",), defaults=tuple(Arrival._field_defaults.values()) + ("",))
 
 
@@ -1327,7 +1332,7 @@ def _mines(kind):
 
 # --- building ------------------------------------------------------------------------------------------------------ #
 def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=None, show=None, show_key=None,
-             playable=None, elsewhere=None):
+             playable=None, elsewhere=None, pn=None):
     name = item.get("title") or (item.get("rel_path") or "").rsplit("/", 1)[-1]
     audio = item.get("source_type") == "audio"               # Hon (H-6, H-7): an audiobook's one item
     chapter = None if audio or media == "youtube" or media in EPISODIC or media == "podcast" else chapter_part(name)
@@ -1388,7 +1393,8 @@ def _episode(item, work, media, numbers, cards, mining, in_top, line_n, connect=
                  elsewhere=elsewhere.get(item["id"]) if elsewhere and mined else None,       # Michi-CK2
                  level=elsewhere.get(("level", item["id"])) if elsewhere and mined else None,
                  prestudied=item.get("prestudied_at"),                                    # J-STONES
-                 ks=tuple(ks) if ks else None)                                            # COMPREHENSION-1
+                 ks=tuple(ks) if ks else None,                                            # COMPREHENSION-1
+                 pn_new=pn.get(item["id"]) if pn else None)                               # PRESTUDY-NEW
     asked = item.get("mine_asked")                    # asked again after it was mined: it mines again (Sonic's "unless asked")
     deleted = bool(item.get("mined_at")) and not mined and not (asked and str(asked) > str(item["mined_at"]))
     ep = ep._replace(deleted=deleted)
@@ -1757,7 +1763,7 @@ def marked(row, marks, hero=False, keep=False):
 
 
 def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, finished=False, guessed=None,
-         connect=None, meta=None, playable=None, keep=False, elsewhere=None):
+         connect=None, meta=None, playable=None, keep=False, elsewhere=None, pn=None):
     first = piece[0]
     work = works.get(first.get("work_id")) or {}
     group = _is_group(meta, piece)                       # LM11b G1: `meta`, the feed's piece (a group's)
@@ -1766,12 +1772,12 @@ def _row(index, tier, piece, works, numbers, cards, mining, in_top_ids, line_n, 
         media = kinds[_show_key(first)]
         eps = [_episode(it, works.get(it.get("work_id")) or {}, kinds[_show_key(it)], numbers, cards, mining,
                         it["id"] in in_top_ids, line_n, connect, names[_show_key(it)], _show_key(it), playable,
-                        elsewhere)
+                        elsewhere, pn)
                for it in piece]
     else:
         media = _media(work, piece, guessed)
         eps = [_episode(it, work, media, numbers, cards, mining, it["id"] in in_top_ids, line_n, connect,
-                        playable=playable, elsewhere=elsewhere) for it in piece]
+                        playable=playable, elsewhere=elsewhere, pn=pn) for it in piece]
     eps = _counted(eps, {it.get("work_id") for it in piece                                  # SPOILER-SAFE (B2, Q4)
                          if (works.get(it.get("work_id")) or {}).get("seen_before")})
     word = MEDIA_WORD.get(media, "video")
@@ -1918,11 +1924,12 @@ def _group_of(metas, piece):
     return meta if _is_group(meta, piece) else None
 
 
-_Sig = namedtuple("_Sig", "n line_n hero cards mining in_top guess connect play keep elsewhere")
+_Sig = namedtuple("_Sig", "n line_n hero cards mining in_top guess connect play keep elsewhere pn")
 #   a cached row's signature (`_cached_row`), read by name: read by place, the fast path once took Connect's part
 #   (the last, added in P4.1 L2) for the type guess and kept a row whose guess had moved. `play` (row 55): its items'
 #   ▶ answers — checked on the fast path too, so new answers rebuild only the rows whose answer moved. `elsewhere`
-#   (Michi-CK2): its files' and its own ✓ answers (`card_chip`), so a count that moved rebuilds only its rows
+#   (Michi-CK2): its files' and its own ✓ answers (`card_chip`), so a count that moved rebuilds only its rows. `pn`
+#   (PRESTUDY-NEW): its files' waiting counts, None while none has one — a count that moved rebuilds only its row
 
 
 def _same(a, b):
@@ -1954,6 +1961,14 @@ def _elsewhere_sig(elsewhere, piece):
     return sig if any(v is not None for v in sig) else None
 
 
+def _pn_sig(pn, piece):
+    """What a cached row reads of the waiting counts (PRESTUDY-NEW): its files' — None while none of them has one."""
+    if not pn:
+        return None
+    sig = tuple(pn.get(it["id"]) for it in piece)
+    return sig if any(sig) else None
+
+
 def _finished_elsewhere(elsewhere, fin_items):
     """Finished's ✓ answers (Michi-CK2): its files' and its rows' — the section is kept whole while they read the same
     (another tier's answer moving never builds it again)."""
@@ -1967,12 +1982,13 @@ def _finished_elsewhere(elsewhere, fin_items):
 
 
 def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, hero,
-                connect=None, soon_from=None, soon_piece=None, meta=None, playable=None, keep=False, elsewhere=None):
+                connect=None, soon_from=None, soon_piece=None, meta=None, playable=None, keep=False, elsewhere=None,
+                pn=None):
     """`meta`: a group's piece from the feed (LM11b G1), else None. `playable`: ▶'s answers (row 55), else None.
-    `elsewhere`: the ✓ chip's answers (Michi-CK2), else None."""
+    `elsewhere`: the ✓ chip's answers (Michi-CK2), else None. `pn`: the waiting counts (PRESTUDY-NEW), else None."""
     if cache is None:
         row = _row(index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, connect, meta,
-                   playable, keep, elsewhere)
+                   playable, keep, elsewhere, pn)
         row = _as_hero(row) if hero else row
         return row._replace(soon_from=soon_from, soon_piece=soon_piece) if soon_from is not None else row  # P-LF-16
     first = piece[0]
@@ -1993,14 +2009,15 @@ def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top
     # row 55: as shown — found, not found, and not answered yet (R55-A: Up Next's *Looking…*, its tip) each its own
     play = None if playable is None else tuple(playable.get(it["id"]) for it in piece)
     sig_away = _elsewhere_sig(elsewhere, piece)
+    sig_pn = _pn_sig(pn, piece)
     if same_items and cache.same_global and hit[0].hero == hero and hit[0].guess == guess and hit[0].play == play \
-            and hit[0].keep == keep and hit[0].elsewhere == sig_away:
+            and hit[0].keep == keep and hit[0].elsewhere == sig_away and hit[0].pn == sig_pn:
         sig = hit[0]                                 # nothing global moved: the same objects are the same row
     else:
         sig = _Sig(len(piece), line_n, hero, tuple(cards.get(it["id"], 0) for it in piece),
                    tuple(it["id"] in mining for it in piece), tuple(it["id"] in in_top for it in piece), guess,
                    None if connect is None else tuple(connect.get(it["id"]) for it in piece),     # --- P4.1 L2
-                   play, keep, sig_away)
+                   play, keep, sig_away, sig_pn)
     if same_items and hit[0] == sig and (hit[3].soon_from, hit[3].soon_piece) == (soon_from, soon_piece):  # same cut
         row = hit[3]
         if row.index != index:
@@ -2008,7 +2025,7 @@ def _cached_row(cache, index, tier, piece, works, numbers, cards, mining, in_top
         cache.hits += 1
     else:
         row = _row(index, tier, piece, works, numbers, cards, mining, in_top, line_n, finished, guessed, connect, meta,
-                   playable, keep, elsewhere)
+                   playable, keep, elsewhere, pn)
         if hero:
             row = _as_hero(row)
         if soon_from is not None:                    # P-LF-16
@@ -2648,7 +2665,7 @@ def goal_tiles(goal_items, works, guessed=None, before=None, metas=None):
 
 def build(items, works, options, numbers=None, cards=None, mining=(), language="ja", mode="store", reason=None,
           loading=False, busy=False, cache=None, tiers=None, changed=None, changed_works=None, numbers_changed=None,
-          estimates=None, connect=None, pieces=None, playable=None, folders=None, elsewhere=None):
+          estimates=None, connect=None, pieces=None, playable=None, folders=None, elsewhere=None, pn=None):
     """The window's view of the library (see the module's doc). `items` / `works`: {id: feed row}; `options`: the
     feed's {soon_line, mine_line, arrivals_on}; `numbers`: (version, {item_id: (known, counted, n_new)}) or the dict;
     `cards`: {item_id: count}; `mining`: item ids being mined now; `changed`: with `cache`, the item ids changed or gone
@@ -2664,7 +2681,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
     `folders`: (version, {item_id: where its original sits}) for New arrivals' first files, the looks' answers (A4B-8:
     each row names its folder, built here); `elsewhere`: the ✓ chip's answers (`card_chip.Chips`, Michi-CK2:
     {item_id or a row's item ids: how many of its words have a card not made from it}), None: each ✓ its own cards, as
-    before."""
+    before; `pn` (PRESTUDY-NEW): {item_id: words waiting for a look} of the pre-studied files (Current and Soon; never
+    Finished: watched), None: no lit core."""
     numbers_version = None
     if isinstance(numbers, tuple):
         numbers_version, numbers = numbers
@@ -2745,7 +2763,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
             rows.append(_cached_row(cache, len(rows) + 1, tier, piece, works, numbers, cards, mining, in_top,
                                     None if off else line_n, False, guessed, hero=not rows, connect=feed_items,
                                     soon_from=cut, soon_piece=soon_piece if cut is not None else None,
-                                    meta=_group_of(pieces, piece), playable=playable, keep=keep, elsewhere=elsewhere))
+                                    meta=_group_of(pieces, piece), playable=playable, keep=keep, elsewhere=elsewhere,
+                                    pn=pn))
     worst = worst_needs(rows[1:])
     if cache is not None:
         if worst == cache.worst:

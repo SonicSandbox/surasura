@@ -48,6 +48,7 @@ from app.batch_gc import without_cycle_collection
 from app import child_io
 from app.unicode_ranges import HAN, KANA, KANA_LETTERS
 from app import plan_rules  # the rules a Generate and the fast re-plan share (Orth / Forms, the progressive pass)
+from app import sentence_cover   # Coverage % by sentences (COVERAGE-SENT): pure, numpy handed in
 
 # Default Weights (Overwritten by settings.json if present)
 WEIGHT_HIGH = 10
@@ -294,10 +295,16 @@ ENSURE_AUDIO_EXAMPLE = False
 #     build's R3, MAX_WORDS: the proverbs the lists rank, 鴨が葱を背負って来る), a kana ending for a grammar word's kanji
 #     form (しょってくる) and no grammar expression starting inside another inner phrase (それはそうとして:
 #     phrases.MATCHER_VERSION 8). SCHEMA_VERSION 40.
-# 65: a row break (§ A row break; KOTOBA-ROWBREAK): an ASCII space or tab before kanji, katakana, でも or a cry cuts
-#     the Japanese tagger's reading, set against the glued read (焦るな␣階段 is 焦る + な, ミジャ␣君 キミ); the
-#     transcript splitter reads glued. SCHEMA_VERSION 41.
-ENGINE_REVISION = 65
+# 66: Coverage % counts sentences (COVERAGE-SENT, 3.0.27; app/sentence_cover.py): *Choose words by › Coverage %* lists
+#     words until N % of the library's sentences hold no new word (*Known sentences*' count), by the learner's
+#     order — the list's Score order (*By leverage*) or episode by episode, each to N % (*As I'll meet it*); the
+#     word-coverage cut is gone (a learner on it moved over once: `coverage_move`). A Coverage run's list changes
+#     for unchanged args; Level and Word list runs are unchanged.
+# 68 (67 is COVERAGE-SPEED's): a row break (§ A row break; KOTOBA-ROWBREAK): an ASCII space or tab before kanji,
+#     katakana, でも or a cry cuts the Japanese tagger's reading, set against the glued read (焦るな␣階段 is 焦る + な,
+#     ミジャ␣君 キミ); the transcript splitter reads glued. SCHEMA_VERSION 43.
+ENGINE_REVISION = 68
+COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
 LOGIC = {
@@ -6241,7 +6248,11 @@ def _build_analysis_parser():
     parser.add_argument("--visualize", action="store_true", help="Launch visualizer after analysis")
     parser.add_argument("--static", action="store_true", help="Generate static HTML after analysis")
     parser.add_argument("--app-mode", action="store_true", help="Open the static report in a dedicated app window")
-    parser.add_argument("--target-coverage", type=int, default=0, help="Target cumulative coverage percent (0-100)")
+    parser.add_argument("--target-coverage", type=int, default=0,
+                        help="Coverage %%: list words until this percent of the sentences hold no new word (1-100)")
+    parser.add_argument("--coverage-order", choices=("priority", "content"), default="priority",
+                        help="Coverage %%'s order (the study order): priority = the list's Score order, one library "
+                             "target; content = episode by episode, each to the target (COVERAGE-SENT)")
     parser.add_argument("--word-list", action="store_true",
                         help="List the words of this language's word list (User Files/<lang>/word_list_*) in place of "
                              "the level's; without a list file, the level")
@@ -6893,6 +6904,9 @@ def settings_signature(settings, language):
         # A language's own choice and Coverage target (WHITELIST Q7): the same — run_args turns them into the args
         # (`settings_manager.picks`, `coverage_target`).
         "strategy_by_language", "target_coverage_by_language",
+        # Coverage %'s target by sentences (COVERAGE-SENT): the args carry it (`settings_manager.sentence_target`); the
+        # move's record is state the run reads only to decide the move, which its args sign (`coverage_move`)
+        "sentence_target", "sentence_target_by_language", "coverage_moved",
         # Retired: ChineseTokenizer ignores it. A window that saved every default kept writing it
         # back, and each such save cost a full re-analysis.
         "reinforce_segmentation",
@@ -7038,7 +7052,10 @@ def run_signature_parts(language, found_files, args, aside=(), settings=None):
                      # The one-character rule is Japanese only (skip_singles in main()).
                      args.include_single_chars and language != "zh", args.exclude_freq_one, args.reinforce,
                      args.context_min, args.context_max, args.max_contexts, script]
-                    + (["word_list"] if selecting_list else []),
+                    + (["word_list"] if selecting_list else [])
+                    # COVERAGE-SENT: Coverage %'s order, and a word target being moved over (`coverage_move`)
+                    + ([getattr(args, "coverage_order", "priority"), getattr(args, "coverage_move", None)]
+                       if args.target_coverage > 0 else []),
             "engine": f"{_app_version}|schema{_token_index.SCHEMA_VERSION}|rev{ENGINE_REVISION}",
             "debug_word_stats": bool(os.environ.get("SURASURA_DEBUG_WORD_STATS")),
         }
@@ -7360,6 +7377,74 @@ def _forget_redraw(results_dir):
             os.remove(os.path.join(results_dir, name))
         except OSError:
             pass
+
+
+def coverage_move(settings, language, results_dir, args):
+    """COVERAGE-SENT's move (Sonic 12-09: "move over exactly"): the word target (1-100) of a learner already on Coverage
+    %, when this Generate is `language`'s first by sentences — Coverage % chosen, the language's last plan a Coverage
+    plan that counted words (written before `COVERAGE_SENTENCES_REV`), no sentence target of the language's own saved
+    and none moved before (`settings_manager.coverage_move_open`) — else None. The run then works out the sentence %
+    that word target's list gave and lists by it; `save_coverage_move` keeps it, so the move is never found again."""
+    if args.target_coverage <= 0 or settings is None or settings_manager.picks(settings, language) != "coverage":
+        return None
+    if not settings_manager.coverage_move_open(settings, language):
+        return None
+    from app import plan_engine
+    header = plan_engine.read_header(os.path.join(results_dir, PLAN_FILE), formats=(4, 5), whole=False)
+    if not header or header.get("language") != language:
+        return None
+    old = header.get("target_coverage")
+    found = re.search(r"\|rev(\d+)$", str(header.get("engine") or ""))
+    if not (isinstance(old, (int, float)) and old > 0 and found and int(found.group(1)) < COVERAGE_SENTENCES_REV):
+        return None
+    return settings_manager.coverage_target(settings, language)
+
+
+def moved_target(clear, total):
+    """The sentence target a moved word target becomes: the % of sentences its list left clear, rounded down (62.6 →
+    62: never more than the old target gave, so a met target stays met), 1-100."""
+    return min(100, max(1, clear * 100 // total)) if total else None
+
+
+def save_coverage_move(language, words, sentences):
+    """The move kept (COVERAGE-SENT): `language`'s sentence target saved as `sentences`, and `coverage_moved` records
+    [words, sentences] for the window's one-time note — each only where the file holds none for the language yet (a
+    target the learner set meanwhile wins; a value that is no target is none). The settings lock's merge (`save_keys`'
+    update): never over another save. True once written."""
+    def update(on_file):
+        own = on_file.get("sentence_target_by_language")
+        own = dict(own) if isinstance(own, dict) else {}
+        moved = on_file.get("coverage_moved")
+        moved = dict(moved) if isinstance(moved, dict) else {}
+        if not settings_manager.is_target(own.get(language)):     # (a hand-edited null or "abc" is no target)
+            own[language] = sentences
+        if moved.get(language) is None:
+            moved[language] = [words, sentences]
+        on_file["sentence_target_by_language"], on_file["coverage_moved"] = own, moved
+    try:
+        settings_manager.save_keys(update=update)
+        if settings_manager.flush_keys(10):
+            return True
+        print("Warning: the moved Coverage % is still waiting to be saved: the next Generate moves it again.")
+        return False
+    except Exception as e:
+        print(f"Warning: the moved Coverage % couldn't be saved ({e}): set it in Settings.")
+        return False
+
+
+def _moved_args(parts, sentences):
+    """The run signature's args (`run_signature_parts`) as the run after a move signs them: the target `sentences`, no
+    move (its last item, beside the order, when the target is above 0)."""
+    parts = list(parts)
+    parts[2], parts[-1] = sentences, None
+    return parts
+
+
+def cover_before(file_ks):
+    """The library's share of sentences with no new word before the list (COVERAGE-SENT's readout): every file's
+    *Known sentences* together, 0-1; 1 with none counted."""
+    total = sum(k[0] for k in file_ks)
+    return sum(k[1] for k in file_ks) / total if total else 1.0
 
 
 def known_sentences_pct(ks):
@@ -7906,6 +7991,8 @@ def main():
 
     file_stats = []
     file_ks = []                # *Known sentences*: each file's (sentences, clear, one word away), in found_files' order
+    # Coverage % (COVERAGE-SENT): the sentences with a word left to learn, kept beside that count on its runs alone
+    _cover_sets = sentence_cover.Sets() if args.target_coverage > 0 else None
     
     # 3. Process Files (Aggregation Phase)
 
@@ -7926,6 +8013,8 @@ def main():
     # Computed by the shared compute_run_signature() (the dashboard calls the same function in-process
     # to decide whether Generate can just reopen the existing report without spawning this analyzer).
     # Its parts are kept: the plan file (below) carries the same signature without the order, from this very read.
+    # COVERAGE-SENT: a learner already on Coverage % by words is moved over by this run (its args say so: signed apart)
+    args.coverage_move = coverage_move(_settings, language, RESULTS_DIR, args)
     _sig_parts = run_signature_parts(language, found_files, args, aside_files(language, _library["schedule"]),
                                      settings=_settings)
     _run_sig = signature_digest(_sig_parts, chunked=False)
@@ -8552,7 +8641,7 @@ def main():
         if state & 4:
             return (_token_index.W_NAMED if state & 16 else _token_index.W_ONE), key
         return (_token_index.W_BOUND if state & 8 else _token_index.W_UNKNOWN), key
-    _walk = _token_index.Walk(_store, _class_of)
+    _walk = _token_index.Walk(_store, _class_of, words=_table is not None and _file_words is not None)
     _W_NAMED, _W_BOUND = _token_index.W_NAMED, _token_index.W_BOUND
     file_id_cache = {}          # file path -> its multiset as the walk's arrays (key numbers, uses), for the pass (G5)
 
@@ -8664,6 +8753,8 @@ def main():
                 file_unclear += 1
                 if len(unique_lrs) == 1:
                     file_one += 1
+                if _cover_sets is not None:
+                    _cover_sets.add(unique_lrs)     # Coverage % counts these (COVERAGE-SENT): kept on its runs only
 
             # The set phrases here (above): each one counted for its row as a word is; a word living only inside its
             # phrase gives the phrase that use (no count, score or example of its own from it — it still makes the
@@ -8970,6 +9061,8 @@ def main():
             file_piece_cache[file_path] = file_pieces
         coverage = (file_known_words / file_total_words * 100) if file_total_words > 0 else 0
         file_ks.append((file_lines, file_lines - file_unclear, file_one))
+        if _cover_sets is not None:
+            _cover_sets.end_file()
         file_stats.append({
             "File": os.path.basename(file_path),
             "Path": _row_path(file_path, data_dir),
@@ -9694,6 +9787,63 @@ def main():
 
     # The Context / Src columns, once every row is picked: Sentences per word's own number, or under All (0) as many as
     # the row given the most has (`plan_rules.context_columns`). Still the last keys of each row, as before.
+    # Coverage % (COVERAGE-SENT; app/sentence_cover.py): the rows the list keeps — one answer for the list's sentences
+    # (release 2, below) and the list's write, kept for the rows it was asked of. Returns (the kept keys, ascending row
+    # numbers kept, the Cut); a learner moved over (`coverage_move`) first gets the sentence % the old word cut gave.
+    _cover_memo, _cover_learn_at, _cover_moved = [None, None], None, []
+
+    def _word_cut(rows, target):
+        """The retired word cut's rows (the move only): the list's first rows until `target` % of the tokens are known
+        (a phrase row adds none), 0 when met already, every row when never."""
+        total = sum(s['Total Words'] for s in file_stats)
+        known = sum(s['Known Count'] for s in file_stats)
+        if total <= 0:
+            return len(rows)
+        if known * 100 >= target * total:
+            return 0
+        for n, r in enumerate(rows, 1):
+            if (r["Word"], r["Reading"]) not in phrase_keys:
+                known += r['Occurrences']
+            if known * 100 >= target * total:
+                return n
+        return len(rows)
+
+    def _cover_cut(rows):
+        nonlocal _cover_learn_at
+        if _cover_memo[0] is rows:
+            return _cover_memo[1]
+        import numpy as np
+        keys = [(r["Word"], r["Reading"]) for r in rows]
+        phrase = [key in phrase_keys for key in keys]
+        cover = sentence_cover.Cover(_cover_sets or sentence_cover.Sets(), file_ks, keys, phrase, np)
+        if args.coverage_move and not _cover_moved and cover.total:
+            sentences = moved_target(cover.clear_after(_word_cut(rows, args.coverage_move)), cover.total)
+            _cover_moved.append((args.coverage_move, sentences))
+            print(f"Coverage % now counts sentences: {args.coverage_move}% of words was {sentences}% of sentences.")
+            args.target_coverage = sentences
+        if args.coverage_order == sentence_cover.CONTENT:
+            cut = cover.by_episode(args.target_coverage)
+            last = cut.rows[-1] if cut.rows else -1     # a phrase row is kept above the last word kept, as by Score
+            kept_rows = sorted(set(cut.rows) | {i for i in range(last) if phrase[i]})
+            _cover_learn_at = {keys[r]: f for r, f in cut.at.items()}
+        else:
+            cut = cover.by_score(args.target_coverage)
+            kept_rows, _cover_learn_at = cut.rows, None
+        _cover_memo[:] = rows, ({keys[i] for i in kept_rows}, kept_rows, cut)
+        return _cover_memo[1]
+
+    def _cover_keep(listed):
+        """The progressive pass's `keep` (and its files) under Coverage % by episode: a word waits for the file it is
+        learned in (`Cut.at`), so the journey shows it where the cut took it; else `listed` and the files as they are."""
+        if _cover_learn_at is None:
+            return listed, lambda files: files
+        at, learn_at = [0], _cover_learn_at
+
+        def files_of(files):
+            for at[0], file in enumerate(files):
+                yield file
+        return (lambda key: listed(key) and learn_at.get(key, 0) <= at[0]), files_of
+
     _passes = None                  # release 2: the progressive pass the list's sentences were weighed by (below)
     _finished = _chooser = None     # release 2: the table, finished before the list is written, and its one reader
     if picker is None:
@@ -9706,22 +9856,9 @@ def main():
             """The listed words once the coverage target cuts `rows` (as the list is cut below); None: no list."""
             if not rows:
                 return None
-            keys = [(r["Word"], r["Reading"]) for r in rows]
             if args.target_coverage > 0:
-                total = sum(s['Total Words'] for s in file_stats)
-                known = sum(s['Known Count'] for s in file_stats)
-                if total > 0:
-                    if known / total * 100 >= args.target_coverage:
-                        return set()
-                    target, kept = args.target_coverage / 100 * total, set()
-                    for key, r in zip(keys, rows):
-                        kept.add(key)
-                        if key not in phrase_keys:
-                            known += r['Occurrences']
-                        if known >= target:
-                            break
-                    return kept
-            return set(keys)
+                return _cover_cut(rows)[0]
+            return {(r["Word"], r["Reading"]) for r in rows}
 
         try:
             _finished = _finish_table()
@@ -9738,9 +9875,11 @@ def main():
                 # (each file as the pass reads it: the same at every round, only the words listed change — *Only
                 # i+1*'s rounds built them all again, E-L2G 4; kept for the rounds alone)
                 _files_read = list(_progressive_files())
-            _passes = list(plan_rules.progressive_pass(_files_read if _files_read is not None else _progressive_files(),
-                                                       set(known_words_initial), set(known_lemmas_initial),
-                                                       itemgetter(0), _listed, _rank, args.target_coverage))
+            # (Coverage % counts sentences: no file stops at a share of its tokens; by episode, a word waits for its file)
+            _keep, _files_of = _cover_keep(_listed)
+            _passes = list(plan_rules.progressive_pass(
+                _files_of(_files_read if _files_read is not None else _progressive_files()),
+                set(known_words_initial), set(known_lemmas_initial), itemgetter(0), _keep, _rank))
             if _chooser is None:
                 break
             _order, _at = {}, 0
@@ -9812,43 +9951,30 @@ def main():
     if output_rows:
         n_listed = len(output_rows)         # (the rows the list keeps: the coverage target cuts it below)
 
-        # TARGET COVERAGE LOGIC
+        # TARGET COVERAGE LOGIC — Coverage % counts sentences (COVERAGE-SENT): the rows `_cover_cut` keeps, written first
+        # in the list's order (by Score they are its first rows; by episode they need not be)
+        _written = output_rows
         if args.target_coverage > 0:
-            total_tokens = sum(s['Total Words'] for s in file_stats)
-            current_known = sum(s['Known Count'] for s in file_stats)
-            
-            if total_tokens > 0:
-                current_pct = (current_known / total_tokens) * 100
-                print(f"Current Cumulative Coverage: {current_pct:.2f}% (Target: {args.target_coverage}%)")
-                
-                if current_pct >= args.target_coverage:
-                    print(f"Goal Achieved: Target coverage of {args.target_coverage}% is already met ({current_pct:.2f}%).")
-                    n_listed = 0            # (the list's header alone)
-                else:
-                    # Greedy selection logic: the list's first rows, until the target is reached
-                    n_listed = 0
-                    running_known = current_known
-                    target_tokens = (args.target_coverage / 100) * total_tokens
-
-                    for row in output_rows:
-                        n_listed += 1
-                        # A phrase row makes no more of the text known than its words do: coverage is the tokens'.
-                        if (row['Word'], row['Reading']) not in phrase_keys:
-                            running_known += row['Occurrences']
-                        if running_known >= target_tokens:
-                            break
-
-                    final_pct = (running_known / total_tokens) * 100
-
-                    if final_pct >= args.target_coverage:
-                        print(f"Successfully reached {final_pct:.2f}% coverage by adding {n_listed} words.")
-                    else:
-                        print(f"Note: Could only reach {final_pct:.2f}% coverage after adding ALL {n_listed} unknown words.")
-                        print(f"  (This is because some unique tokens remain that were not in the candidate list.)")
-
-        valid_lrs = {(r["Word"], r["Reading"]) for r in output_rows[:n_listed]}
+            valid_lrs, kept_rows, cut = _cover_cut(output_rows)
+            n_listed = len(kept_rows)
+            if len(kept_rows) != (kept_rows[-1] + 1 if kept_rows else 0):
+                _written = [output_rows[i] for i in kept_rows] + [r for r in output_rows
+                                                                  if (r["Word"], r["Reading"]) not in valid_lrs]
+            words = sum(1 for i in kept_rows if (output_rows[i]["Word"], output_rows[i]["Reading"]) not in phrase_keys)
+            pct = 100.0 * cut.clear / cut.total if cut.total else 100.0
+            print(f"Sentences with no new word: {100.0 * cover_before(file_ks):.2f}% now "
+                  f"(Target: {args.target_coverage}%, {args.coverage_order} order)")
+            if not words and cut.reached:
+                print(f"Goal Achieved: {args.target_coverage}% of sentences already hold no new word ({pct:.2f}%).")
+            elif cut.reached:
+                print(f"Successfully reached {pct:.2f}% of sentences with no new word by adding {words} words.")
+            else:
+                print(f"Note: Could only reach {pct:.2f}% of sentences with no new word after adding {words} words.")
+                print("  (The other sentences hold a word said too rarely to be listed.)")
+        else:
+            valid_lrs = {(r["Word"], r["Reading"]) for r in output_rows[:n_listed]}
         _columns = [c for c in dict.fromkeys(chain.from_iterable(output_rows)) if c != "_MinSeq"]   # (a helper key)
-        _page_priority = write_list(lambda tmp: write_rows(tmp, output_rows, _columns, n_listed,
+        _page_priority = write_list(lambda tmp: write_rows(tmp, _written, _columns, n_listed,
                                                            _page_keep(args, True)), OUTPUT_CSV)
         try:
             print(f"Saved priority list to {OUTPUT_CSV}")
@@ -9856,6 +9982,11 @@ def main():
             print("Saved priority list to CSV.")
     else:
         print("No unknown words found!")
+    if _cover_moved and save_coverage_move(language, *_cover_moved[0]):
+        # COVERAGE-SENT: the move kept, once — and the run signed as the run after it (its target the moved one, no
+        # move), the args the window's next Generate passes, so that Generate reuses this one (as the auto band's)
+        _sig_parts = dict(_sig_parts, args=_moved_args(_sig_parts["args"], _cover_moved[0][1]))
+        _run_sig = signature_digest(_sig_parts, chunked=False)
 
     OUTPUT_STATS_JSON = os.path.join(RESULTS_DIR, "file_statistics.json")
     with open(OUTPUT_STATS, 'w', encoding='utf-8') as f:
@@ -10071,10 +10202,10 @@ def main():
     progressive_rows = []
     if _passes is not None and valid_lrs != _l2_valid:
         _passes = None                  # (release 2: the list cut otherwise than its sentences were weighed by: anew)
+    _keep, _files_of = _cover_keep(_listed)
     for seq_idx, ((file_path, _label, _weight, _source_type), (file_rows, baseline_pct, total)) in enumerate(zip(
             found_files, _passes if _passes is not None else plan_rules.progressive_pass(
-                _progressive_files(), session_known, session_lemmas, itemgetter(0), _listed, _rank,
-                args.target_coverage)), 1):
+                _files_of(_progressive_files()), session_known, session_lemmas, itemgetter(0), _keep, _rank)), 1):
         filename = report_name(file_path)
         source_path = _row_path(file_path, data_dir)
         for (lemma, reading), count, known_count, start_pct, end_pct in file_rows:

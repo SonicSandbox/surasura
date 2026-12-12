@@ -1505,10 +1505,11 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
         # alpha 4 M1: a job queued since this look read its inbox (a press's), set aside as the inbox's are
         out["skipped"].append(item_id)
         return
-    if (droppable and only_marked and held_by_prestudy(job)
-            and not (ledger.picked(jid) or {}).get("forced")           # your *Mine anyway* on it is a yes too
-            and not steps.prestudied(lang, item_id)):
+    hold = (droppable and only_marked and held_by_prestudy(job)
+            and not (ledger.picked(jid) or {}).get("forced"))         # your *Mine anyway* on it is a yes too
+    if hold and not steps.prestudied(lang, item_id):
         raise Wait(NOT_PRESTUDIED, look=False)      # PRESTUDIED-MINE: waits for its mark, parked for this run
+    steps.hold_waiting = hold                       # PRESTUDY-NEW: its pick holds the words waiting for a look
     record = not foreign
     _stop_here(steps, ledger, lang, job, step, record)
     if droppable:
@@ -1568,6 +1569,22 @@ def _job(steps, ledger, lang, job, store_now, line, out, only_marked=False):
     ledger.set_state(jid, "done", reason=None)
     ledger.forget_stop(jid)                 # a *Stop* pressed while its cards were filled and ordered: nothing left
     out["done"].append(item_id)
+    _held_seen(steps, ledger, lang, job)
+
+
+def _held_seen(steps, ledger, lang, job):
+    """PRESTUDY-NEW: a job ended whose pick held words waiting for a look (`picked["held"]`) — the words of its episode
+    he has stepped onto since (owed: a step during the job found it open, so its own top-up couldn't join it,
+    `Ledger.queue_level` -> None) get their top-up now (`level.top_up_seen`). Best-effort: a store or ledger that can't
+    be read now leaves them owed, for Connect's next look or his next step."""
+    held = (ledger.picked(job["id"]) or {}).get("held")
+    seen = getattr(steps, "seen_since", None)
+    if not held or seen is None:
+        return
+    try:
+        seen(lang, job, ledger)
+    except Exception as e:
+        log.info("Connect: the words held from job %s weren't looked at again: %s", job["id"], e)
 
 
 def _stop_here(steps, ledger, lang, job, step, record):
@@ -2009,6 +2026,10 @@ def _pick(steps, ledger, lang, job, record=True):
     left = _left_out(got, declined, outcomes, skipped, best)
     if left:
         picked["left"] = left                       # Kantan-MA: why a word of it gets no card (`ledger.left_of`)
+    held = [[w.get("word"), w.get("reading")] for w in got.get("not_offered") or ()
+            if isinstance(w, dict) and w.get("reason") == "waiting"]
+    if held:
+        picked["held"] = held                       # PRESTUDY-NEW: looked at again when the job ends (`_held_seen`)
     if isinstance(pairing, dict) and (pairing.get("verdict") == "transcribed" or (
             pairing.get("producer") == "source" and steps.heard(lang, job))):
         picked["from_audio"] = True                 # Michi-NS (Q5): its subtitle was made from its audio: tagged
@@ -3975,6 +3996,15 @@ class Steps:
         from app import settings_manager
         return settings_manager.prestudied_only(self._settings(lang) if self.live else self.loaded)
 
+    hold_waiting = False    # PRESTUDY-NEW: set by `_job` for the job under way (its pick holds the waiting words)
+
+    def seen_since(self, lang, job, ledger):
+        """PRESTUDY-NEW (`_held_seen`): the words of the job's episode stepped onto while it was open (owed) get their
+        top-up."""
+        from app.connect import level
+        with self._open(lang) as store:
+            return level.top_up_seen(store, ledger, lang, [job["item_id"]])
+
     def prestudied(self, lang, item_id):
         """PRESTUDIED-MINE: is the episode marked pre-studied (the journey's end card or a press: `Store.prestudied_marks`,
         one id through the index on the marked rows)? A busy store raises its Wait (`_open`, or the read's own)."""
@@ -5270,11 +5300,14 @@ class Steps:
         kept = self._pick_context.get(STORE_READS) if borrow else None
         with _held():                       # the store's reads, one open; never around `verbs.pick` (Anki Miner)
             subtitle = given or self.subtitle(lang, job)
+            waiting = None
             if kept is not None:
-                made, got = kept
+                made, got, waiting = kept
             else:
                 with self._open(lang) as store:      # every word Connect ever made, or no pick at all
                     made = library.made_words_for(store, job)   # P4.1: an asked job makes a deleted card again (N15)
+                    if getattr(self, "hold_waiting", False):     # PRESTUDY-NEW: one indexed read a held pick
+                        waiting = frozenset(k for keys in store.prestudy_waiting().values() for k in keys)
                 # P3.3: the re-plan's ranks (a move served), else the list's (None) — its look at the store's versions
                 # in the same open; a re-plan when something moved is the engine's (sub-second, no tokenizer, no Anki)
                 got = self._plan_now(lang)
@@ -5283,6 +5316,7 @@ class Steps:
         if not borrow:
             self._pick_context = {}
         ns = SimpleNamespace(lang=lang, file=subtitle, video=video, reading=reading, words=None, job=str(job["id"]),
+                             waiting=waiting,       # PRESTUDY-NEW: held while *Mine only … pre-studied* holds the job
                              wait=WAIT_S, made=made, listed=got.listed if got is not None else None,
                              held=self._anki_miner_held(lang),
                              unsure=self.unsure(job, subtitle) if reading is None else [],   # Tsu-U
@@ -5303,7 +5337,7 @@ class Steps:
             self._pick_context = {}         # (the next pick reads everything again)
             raise
         if not borrow:
-            self._pick_context[STORE_READS] = (made, got)
+            self._pick_context[STORE_READS] = (made, got, waiting)
         miner = out.get("anki_miner") or {}
         return {"words": out.get("words") or [], "file": subtitle, "subtitle": out.get("subtitle"),
                 "profile": miner.get("profile"), "anki_miner": miner.get("app"),

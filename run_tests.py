@@ -1039,6 +1039,9 @@ def _timing_tests(project_root, ids):
 # are no guards), and the folders whose change makes it the area's guard for --touched-callers.
 # A new guard (a test that scans the app's source) is added here in the same pull request.
 
+# What a Generate's recorded outputs read (the plan-file hash guards below).
+PLAN_HASH_FOLDERS = ("app/", "modules/", "templates/", "tests/plan_file_cases.py", "tests/Test Resources/")
+
 GUARDS = {
     ("modules/junban/tests/test_module_contract.py::"
      "test_every_setting_is_either_honoured_or_declared_inert"): ("app/", "modules/"),
@@ -1103,6 +1106,12 @@ GUARDS = {
     ("tests/test_real_profile_refusal.py::"
      "test_every_live_drill_stops_on_the_real_profile_before_anything_else"): ("tests/connect/",),
     "tests/test_w41_place_names.py": ("app/qt/",),
+    # (TOOLS-QUEUE, 2026-12-11: GitHub caught these after train 131 — five lanes' plan-file hashes, a tooltip's brackets.
+    # The two hash tests run Generates of the recorded libraries, so they move with any output, not one area's code.)
+    "tests/test_plan_file.py::test_every_output_a_generate_wrote_before_is_byte_identical": PLAN_HASH_FOLDERS,
+    ("tests/test_replan_off.py::"
+     "test_off_every_output_is_the_bases_and_the_plan_is_written_all_the_same"): PLAN_HASH_FOLDERS,
+    "tests/qt/test_polish.py::test_a_tooltip_action_is_on_its_own_line_and_never_in_brackets": ("app/services/", "app/qt/"),
 }
 
 GUARDS_BUDGET_S = 120
@@ -1115,6 +1124,10 @@ GUARDS_APART = ("tests/test_packaging_config.py", "tests/test_run_tests_runner.p
                 "tests/test_anki_address.py", "tests/test_scrub.py", "tests/test_cli_imports.py",
                 "tests/test_real_profile_refusal.py")
 GUARDS_APART_LABEL = "tests (apart)"
+# The plan-file hash guards run Generates (44 s + 12 s alone, TOOLS-QUEUE 2026-12-11): a third process beside the two, so
+# the set's wall stays its slowest process (92.3 s before them), not the sum.
+GUARDS_GENERATES = ("tests/test_plan_file.py", "tests/test_replan_off.py")
+GUARDS_GENERATES_LABEL = "tests (generates)"
 
 
 def _public_files(project_root):
@@ -1164,13 +1177,14 @@ def _run_groups(project_root, groups, env, label):
 
 
 def _guard_groups(nodes):
-    """The guard nodes by process, in order: the core suite's (GUARDS_APART's files in a process of their own beside
-    it), then each module suite's."""
+    """The guard nodes by process, in order: the core suite's (GUARDS_APART's files and GUARDS_GENERATES' each in a
+    process of their own beside it), then each module suite's."""
     groups = _by_suite(nodes)
     core = groups.pop("tests", [])
-    apart = set(GUARDS_APART)
-    split = {"tests": [n for n in core if n.split("::", 1)[0] not in apart],
-             GUARDS_APART_LABEL: [n for n in core if n.split("::", 1)[0] in apart]}
+    apart, generates = set(GUARDS_APART), set(GUARDS_GENERATES)
+    split = {"tests": [n for n in core if n.split("::", 1)[0] not in apart | generates],
+             GUARDS_APART_LABEL: [n for n in core if n.split("::", 1)[0] in apart],
+             GUARDS_GENERATES_LABEL: [n for n in core if n.split("::", 1)[0] in generates]}
     return {**{suite: part for suite, part in split.items() if part}, **groups}
 
 

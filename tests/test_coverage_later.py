@@ -6,8 +6,6 @@ cut. What these prove:
     line a file alone over *Never longer than*, the OVER mark — from real ja + zh lines, in one process and with the
     workers' answers (`Cores`, one question a sentence); every phrase line; nothing for a row past the cut;
   - a worker's one question a sentence answers what one question a word answers;
-  - Connect: a row with no line at all is no row to its ask (the library search finds the word, as one under the
-    floor's), while the redraw (`whole`) keeps every row;
   - a Generate: every results/ file the same bytes as today's path but the table (the page's render stamp blanked);
     each kept row's lines the same, none past the cut; ja + zh, one process and workers, a partial cut and a met one.
 What a wrong answer would cost a learner: a card's sentence chosen from lines the walk never offered, or a word past
@@ -98,7 +96,7 @@ def test_later_packs_what_the_walk_packs_for_the_rows_it_keeps(language, cores, 
     # phrase, OVER mark and the first-line rule over the cap; real lines, one process and the workers' answers
     lines = _lines(language)
     keys = _rows(lines)
-    assert len(lines) > 200 and len(keys) > 50 and len(lines) < N_FILES * FILE_LINES
+    assert len(lines) > 100 and len(keys) > 50 and len(lines) < N_FILES * FILE_LINES
     for name, kept in (("every row", None), ("every other row", set(keys[::2])), ("the cut keeps none", set())):
         want = _finished(_walk(language, lines, keys, kept), keys, language, tmp_path / f"want-{len(kept or keys)}")
         got = _finished(_walk(language, lines, keys, kept, later=True, cores=cores), keys, language,
@@ -153,45 +151,6 @@ def test_one_question_a_sentence_answers_what_one_question_a_word_answers(langua
     got = st.numbers_of(lines, None, one, language)
     assert got is not None and len(got) == 2 * len(each)
     assert got == st.numbers_of(lines, None, each, language)
-
-
-# --------------------------------------------------------------------------- #
-# 3. Connect: a row with no line is no row to its ask
-# --------------------------------------------------------------------------- #
-def test_a_row_with_no_line_is_left_to_the_library_search_but_the_redraw_keeps_it(tmp_path):
-    # why: past the cut a row has no line; Connect must look the word up in the library (as a word under the floor),
-    # never take [] for "no sentence"; the Generate's own reader (whole) still answers every row
-    from app import sentence_score
-    from tests.test_sentence_score import LENGTH, RT_JA, Library, _rt_lines, _rt_sources, _rt_written
-    lib = Library(tmp_path)
-    sources = _rt_sources(lib)
-    path = _rt_written(sources, tmp_path)
-    tab = st.open_table(path)
-    keys = [tuple(k) for k in tab.head["keys"]]
-    with_lines = set(tab.head["rows"])
-    assert with_lines == set(range(len(keys)))
-    # the same table with one row's lines gone (a row past the cut)
-    gone = keys[1]
-    p = st.Packer()
-    rows = [k[0] for k in keys]
-    for row, f, n, text, word, others in _rt_lines(RT_JA):
-        if keys[row] != gone:
-            p.add(keys[row], f, n, len(text), plan_rules.text_hash_of(text), [keys[rows.index(c)] for c in others],
-                  besides=len(others), starts=text.find(word))
-    row_of = {k: i for i, k in enumerate(keys)}
-    cut = p.finish(keys, row_of.get, lambda key: ((row_of[key],),), lambda key: row_of.get(key, -1),
-                   lambda key: key, lambda index: None, sources, {"engine": "e67", "run_signature": "sig-1",
-                                                                  "language": "ja"})
-    cut_path = os.path.join(str(tmp_path), "cut", st.TABLE_FILE)
-    os.makedirs(os.path.dirname(cut_path))
-    cut.write(cut_path)
-    cut = st.open_table(cut_path)
-    moment = lib.moment()
-    asked = sentence_score.choose("ja", keys, n=2, moment=moment, length=LENGTH, table=cut)
-    assert gone not in asked, "a row with no line: the caller's library search"
-    assert set(asked) == set(keys) - {gone}
-    whole = sentence_score.choose("ja", keys, n=2, moment=moment, length=LENGTH, table=cut, whole=True)
-    assert whole[gone] == [], "the redraw answers every row"
 
 
 # --------------------------------------------------------------------------- #

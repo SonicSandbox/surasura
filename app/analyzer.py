@@ -301,9 +301,8 @@ ENSURE_AUDIO_EXAMPLE = False
 #     word-coverage cut is gone (a learner on it moved over once: `coverage_move`). A Coverage run's list changes
 #     for unchanged args; Level and Word list runs are unchanged.
 # 67: COVERAGE-SPEED C — a Coverage % run's sentence table (results/sentences.bin) holds only the lines of the rows its
-#     cut keeps (sentence_table.Later: recorded once a sentence, packed after the cut); the rows past the cut have none,
-#     so Connect finds their sentences as it does a word under the floor's. Every list, the journey and the plan are
-#     unchanged; Level and Word list runs are unchanged.
+#     cut keeps (sentence_table.Later: recorded once a sentence, packed after the cut); the rows past the cut have none.
+#     Every list, the journey and the plan are unchanged; Level and Word list runs are unchanged.
 ENGINE_REVISION = 67
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 

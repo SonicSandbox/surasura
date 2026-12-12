@@ -389,9 +389,7 @@ DEFAULT_SETTINGS = {
         },
         "context": {
             "_comment": "min_chars/preferred_max_chars: ideal sentence length range. max_chars: hard cap — sentences longer than this are excluded from candidate examples (a word's own/original sentence is still kept as a fallback). recency_files: tiebreaker only — among sentences that are otherwise equal (same i+1 cost, same length) prefer the one whose other words you met in this file or up to N files earlier; 0 = same file only, -1 = disable.",
-            "search_range": 20,
             "min_chars": sentence_length_default()[0],
-            "max_extra": 2,
             "preferred_max_chars": sentence_length_default()[1],
             "max_contexts": 3,
             "max_chars": 150,

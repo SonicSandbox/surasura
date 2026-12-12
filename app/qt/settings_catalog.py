@@ -601,8 +601,6 @@ NOT_SHOWN = {
     "logic.weights.low": "settings.json only (A5)",
     "logic.weights.goal": "settings.json only (A5)",
     "logic.tiers.thresholds": "settings.json only (A5)",
-    "logic.context.search_range": "settings.json only (A5)",
-    "logic.context.max_extra": "settings.json only (A5)",
     "logic.context.recency_files": "settings.json only (A5)",
     "logic.sentence_boundaries.ja": "settings.json only (A5)",
     "logic.sentence_boundaries.zh": "settings.json only (A5)",

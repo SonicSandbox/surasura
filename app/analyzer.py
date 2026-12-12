@@ -307,7 +307,7 @@ COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sente
 LOGIC = {
     "weights": {"high": 10, "low": 5, "goal": 2},
     "tiers": {"thresholds": [2500, 5000, 7500, 10000]},
-    "context": {"search_range": 20, "min_words": 4, "max_extra": 2, "preferred_max_chars": 50},
+    "context": {"min_words": 4, "preferred_max_chars": 50},
     "sentence_boundaries": {
         "ja": "。｡．！？!?\n",
         "zh": "。｡！？!?\n"
@@ -5046,24 +5046,6 @@ def _sidecar_readings(file_path):
         return None
     return kept if isinstance(kept, dict) else None
 
-def find_context_sentence(full_text, target_surface):
-    sentences = re.split(r'([。！？\n])', full_text)
-    current_sent = ""
-    for part in sentences:
-        current_sent += part
-        if any(d in part for d in '。！？\n'):
-            if target_surface in current_sent:
-                return current_sent.strip()
-            current_sent = ""
-            
-    idx = full_text.find(target_surface)
-    if idx != -1:
-        search_range = LOGIC.get("context", {}).get("search_range", 20)
-        start = max(0, idx - search_range)
-        end = min(len(full_text), idx + search_range)
-        return "..." + full_text[start:end].replace("\n", " ") + "..."
-    return ""
-
 _SIMPLIFIED_SOURCES = {}    # file name -> the name group_sources lists it under: worked out once per name, not per word
 
 
@@ -6738,7 +6720,7 @@ def settings_signature(settings, language):
     _NON_ANALYSIS_LOGIC = {"gui", "importer",
                            "inline_completed_files", "hide_audio_button", "chunk_size", "priority_markers",
                            "automation"}     # D29's switch (3.0): what runs by itself, never what a run reads
-    _UNREAD_CONTEXT = {"search_range", "max_extra", "min_words"}   # no code reads them
+    _UNREAD_CONTEXT = {"search_range", "max_extra", "min_words"}   # no code reads them (an older settings.json's)
     _UNREAD_SELECTION = {"chars_per_minute"}   # the level's readout alone (HOURS-REAL): no run reads it
     # Read by a Japanese run only (measured: flipping any of them leaves every output of a Chinese
     # run byte for byte the same; the one-character rule's --include-single-chars too, in the args).

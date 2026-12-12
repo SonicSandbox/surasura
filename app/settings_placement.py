@@ -94,7 +94,7 @@ PLACED = {
     "logic.spoilers": "analysis",               # SPOILER-SAFE: which files a level-2 Generate's journey lines come from
     "logic.weights.high": "analysis", "logic.weights.low": "analysis", "logic.weights.goal": "analysis",
     "logic.tiers.thresholds": "analysis",
-    "logic.context.search_range": "neither", "logic.context.min_chars": "analysis", "logic.context.max_extra": "neither",
+    "logic.context.min_chars": "analysis",
     "logic.context.preferred_max_chars": "analysis", "logic.context.max_contexts": "analysis",
     "logic.context.max_chars": "analysis", "logic.context.recency_files": "analysis",
     "logic.sentence_boundaries.ja": "analysis:ja", "logic.sentence_boundaries.zh": "analysis:zh",

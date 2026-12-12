@@ -24,6 +24,8 @@ import json
 import os
 import time
 
+from modules.junban.undo import _quarantine   # an unreadable file moved aside, never overwritten (cheap to import)
+
 FILENAME = "junban_pairs.json"
 VERSION = 1
 
@@ -74,13 +76,3 @@ def record(language, answers):
         json.dump({"version": VERSION, "pairs": pairs}, handle, ensure_ascii=False, indent=2)
     os.replace(temporary, path)             # atomic: an interrupted save cannot lose the answers
     return path
-
-
-def _quarantine(path):
-    """Move an unreadable file aside instead of overwriting it (as `undo._quarantine`)."""
-    moved = f"{path}.corrupt-{time.strftime('%Y%m%d%H%M%S')}"
-    try:
-        os.replace(path, moved)
-    except OSError:
-        return None
-    return moved

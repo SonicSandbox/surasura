@@ -26,6 +26,7 @@ from app.connect.ledger import Ledger
 from tests.connect.test_lineup import LINE_UP_311, _record_miner, _until, no_child_left  # noqa: F401
 from tests.test_audiobook_items import _audio_folder, _audio_items, _record
 from tests.test_sources_scan import _drive, _empty, _look, _write
+from tests.connect import add_audio_plan
 
 RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
 SPLIT = os.path.join(RESOURCES, "ja", "books", "split_2x")
@@ -508,5 +509,5 @@ def test_its_text_only_cards_are_looked_at_once_the_joined_book_lines_up_and_the
         assert ledger.conn.execute("SELECT 1 FROM meta WHERE key = ?", (card_sound.SEEN + "ja",)).fetchone() is None
         rec = json.loads(runner._meta(ledger, f"{runner.ADD_AUDIO_ASKED}ja:{runner.book_key(book, sha)}"))
         assert rec["notes"] == [500, 501] and rec["stage"] == runner.ADD_AUDIO_LINED
-    got = add_audio.plan(anki, split["steps"], "ja", book, MAPPING)
+    got = add_audio_plan.plan(anki, split["steps"], "ja", book, MAPPING)
     assert got["lined"] and sorted(got["can"]) == [500] and got["unheard"] == [501]

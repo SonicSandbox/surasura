@@ -142,28 +142,6 @@ def test_with_connect_off_a_look_keeps_nothing_yet_reads_a_pair_kept_while_it_wa
     assert miner.commands() == ["version", "profiles", "check"] * 2 + ["check"]
 
 
-# --- *Add sound* ----------------------------------------------------------------------------------------------- #
-@pytest.mark.parametrize("lang", LANGS)
-def test_add_sound_starts_only_the_export_before_its_cut_once_the_answers_are_kept(miner, monkeypatch, lang):
-    # why: *Add sound* (`add_audio._add`) read Anki Miner with no run set of its own: `version` + `profiles` +
-    # `settings-export` at every press (~3.6 s before the first clip). The first press keeps the pair; a press after it
-    # (or after a look or a Connect run) starts the export alone (it may hold a key: never kept on disk). The press's
-    # plan is a stand-in that finds nothing to cut, so the starts counted are its look-ups alone
-    from app.connect import add_audio
-    seen = []
-    monkeypatch.setattr(add_audio, "plan", lambda anki, steps, language, book, mapping: seen.append(mapping) or {
-        "title": "杜子春", "can": {}, "unheard": [], "has_audio": [], "gone": [], "lined": True,
-        "field": "SentenceAudio"})
-    book = os.path.join(os.path.dirname(__file__), "..", "Test Resources", "ja", "books", "toshisyun_book.txt")
-    s = _settings(miner, lang)
-    add_audio._add(s, lang, book, True, None, None)
-    assert miner.commands() == ["version", "profiles", "settings-export"]
-    add_audio._add(s, lang, book, True, None, None)
-    assert miner.commands() == ["version", "profiles", "settings-export", "settings-export"]
-    assert dict(seen[1].fields) == dict(seen[0].fields), "the same fields as a press that reads all three"
-    assert not os.listdir(os.path.join(verbs._connect_folder(), "add-audio")), "each press's run folder removed"
-
-
 # --- Card sound's audiobook step (AM-START 2) ------------------------------------------------------------------ #
 @pytest.fixture
 def press(miner, monkeypatch, tmp_path):

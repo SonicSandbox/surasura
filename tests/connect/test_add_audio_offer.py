@@ -23,6 +23,7 @@ from app.connect import undo as undoing
 from app.connect.ledger import Ledger
 from tests.connect.test_add_audio import MAPPING, _act_book, book  # noqa: F401 (the fixture)
 from tests.connect.test_lineup_own_subtitle import STAR
+from tests.connect import add_audio_plan
 
 SEEN = card_sound.SEEN + "ja"
 PRESSED = {"ok": True, "id": "r1", "real": 2, "not_cut": 0, "say": None}
@@ -538,7 +539,7 @@ def test_a_book_asked_with_no_card_is_looked_at_once_more_for_its_earlier_copys_
         before = _rows(ledger)
         runner._add_audio_offers(book["steps"], ledger, "ja")
         assert _rows(ledger) == before, "looked at once"
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert {400, 401, 402} <= set(got["can"]), "placed in the book's line-up by their sentences"
 
 

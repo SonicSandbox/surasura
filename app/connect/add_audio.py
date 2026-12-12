@@ -1,23 +1,18 @@
 """*Add audio to these cards* (Kura-AB3, 2026-11-11; spec: TheForge `tracks/pipeline/work/AB3/add-audio-spec.md`;
 PROVISIONAL): the narrator's voice put on the cards Connect made from a book before its audiobook was lined up.
 
-- **Which cards** (`plan`, read only): the notes Connect made from the book's parts (the store's made words, the parts
-  by the EPUB's `<epub>#<n>` origins), still in Anki, whose sentence-audio field — Anki Miner's role `audio` in the
-  profile's mapping — is empty; each one's sentence (its sentence field, markup out) and word placed in the book's
-  line-up (`runner.Steps.lined_up`: its own subtitle checked or trusted, or a finished sync of grade A/B) by
-  `place` — the one cue of the whole book that is (or holds) that sentence, else the one cue inside it holding the word
-  as the sentence writes it (its bold), never a neighbour's (review A1 S1, S3). -> *N can get the narrator's
-  voice · M weren't heard (a skipped passage, a sentence the line-up didn't find) · K have audio already · J gone*.
+- **Which cards** (`book_items`, `made_notes`): the notes Connect made from the book's parts (the store's made words,
+  the parts by the EPUB's `<epub>#<n>` origins); each one's sentence placed in the book's line-up by `place` — the one
+  cue of the whole book that is (or holds) that sentence, else the one cue inside it holding the word as the sentence
+  writes it (its bold), never a neighbour's (review A1 S1, S3). Card sound (`card_sound.py`) asks them since AUDIO-FILL
+  (3.0.21); lean 2 took this file's own plan and write out.
 - **The clips** (`cut`): Anki Miner's `media`, CUT_LINES lines a call (a book's thousand cards never one call: S6),
   one episode per audio file, each cue cut once (two cards of one cue share its clip); each answered line matched back
   to its cue by its start and its text, never by its place alone (S2); a line it cut no clip for is that card skipped —
   never another line's clip.
-- **The write** (`run`): `sentence_audio.fill` — the one sentence-audio writer (only an empty field, read again under
-  Anki's write lock; tagged `TAG`; one Undo record) — then the clips' run folder deleted (Anki holds them now).
-- **Who asks** (`act`, the command line's `add-audio` and the window's one sequence): Connect on, Surasura set up, the
-  ledger there (no ledger: Connect never made a card); the plan without `confirm`; `undo` by the record's id (an
-  *Add audio*'s only); Anki's sync owed after any write, a partial one too, whose Undo id the error carries (S5); every
-  failure in plain words (S4).
+- **Undo** (`act`, the command line's `add-audio --undo`): an *Add audio* made before 3.0.21, by its record's id (an
+  *Add audio*'s only: tagged `TAG`, by `BY`); Connect on, Surasura set up, the ledger there; Anki's sync owed after it;
+  every failure in plain words (`_plain`, S4; Card sound's too).
 
 Light: the standard library; Anki through `sentence_audio.AnkiConnectNotes`, Anki Miner through `anki_miner`.
 """
@@ -25,24 +20,15 @@ import html
 import json
 import os
 import re
-import shutil
 import sqlite3
-import time
 
 from app.connect.lineup import Book  # (a book's cues indexed once: the line-up's index, one class for both)
 
 TAG = "surasura::audio-added"
 BY = "add-audio"
 NO_LEDGER = "Connect hasn't made any cards yet, so there are none to add audio to."
-NOT_LINED = ("「{title}」 isn't lined up with its audiobook yet, so there's nothing to cut the audio from. Pair it with its "
-             "audiobook and let Connect line it up (or trust its subtitle's timing) first.")
-NO_BOOK = "That book isn't in the library: {book}"
-NO_AUDIO_FIELD = "Anki Miner's field mapping names no field for the sentence's audio, so there's nowhere to put it."
 REVIEWING = "You're reviewing in Anki. Add audio again when you're done."
 NO_UNDO = "There's no audio added with that number."
-NO_MINER = "Anki Miner isn't installed: it cuts the clips."
-PART_WRITTEN = ("Some cards got their audio before this stopped ({why}). Undo takes them back: "
-                "surasura-cli add-audio --undo {id}")
 FILE_TROUBLE = "A file Add audio needs couldn't be read or written just now: "
 NO_CLIP = "Anki Miner cut no clip for {n} of its lines (past the audio's end?)"
 NOT_THE_LINES = "{n} of Anki Miner's answers weren't the lines asked for"
@@ -165,48 +151,6 @@ def made_notes(store, items):
     return out
 
 
-def plan(anki, steps, lang, epub, mapping):
-    """What *Add audio* would do now, read only -> {"title", "lined" (bool), "field", "can" {note id: lineup.Cue},
-    "has_audio", "unheard", "gone" [note ids]}."""
-    from app.connect import library, lineup
-    from app.connect import sentence_audio as sa
-    field = (mapping.fields or {}).get("audio") if mapping is not None else None
-    with steps._open(lang) as store:
-        items = book_items(store, epub)
-        notes = made_notes(store, items)
-        book = library.book_of(store, epub)
-    title = (book or {}).get("title") or os.path.splitext(os.path.basename(epub))[0]
-    out = {"title": title, "lined": False, "field": field, "can": {}, "has_audio": [], "unheard": [], "gone": [],
-           "items": items}
-    lined = steps.lined_up(lang, epub)
-    if not lined:
-        return out
-    out["lined"] = True
-    found = Book(lineup.cues(lined["lineup"]))      # (indexed once: `place` for every card)
-    info = {int(n["noteId"]): n for n in anki.notes(sorted(notes)) or () if isinstance(n, dict) and n.get("noteId")}
-    for note_id in sorted(notes):
-        note = info.get(note_id)
-        if note is None:
-            out["gone"].append(note_id)
-            continue
-        fields = note.get("fields") or {}
-        if not field or field not in fields:
-            out["unheard"].append(note_id)
-            continue
-        if sa._why_not(note, field) is not None:
-            out["has_audio"].append(note_id)
-            continue
-        raw = (fields.get(mapping.sentence) or {}).get("value") if mapping.sentence else ""
-        sentence = _text(raw)
-        word = _text((fields.get(mapping.word) or {}).get("value")) or notes[note_id]
-        cue = place(sentence, _form(raw, word), found) if sentence and found else None
-        if cue is None:
-            out["unheard"].append(note_id)
-        else:
-            out["can"][note_id] = cue
-    return out
-
-
 def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll=None, below=False):
     """The clips of `can` ({note id: Cue}) -> {note id: clip path}: Anki Miner's `media`, CUT_LINES cues a call (S6), an
     episode per audio (or video: J-CLIP's one line, `clips.cut`) file, each cue once (two cards of one cue share its clip). Each answered line is matched back to
@@ -302,11 +246,10 @@ def _is_line(cue, line):
     return bool(text) and (cue.text in text or text in cue.text)
 
 
-def act(settings, language, book=None, confirm=False, undo_id=None):
-    """*Add audio to these cards* for `book` (its EPUB), or `undo_id`'s Undo, as the command line and the window both
-    ask it -> the command line's answer: the plan's counts without `confirm` (nothing written); with it what was
-    written ({"id", "filled", "skipped", "not_cut"}); {"skipped": why} with Connect off or Anki switched off for the
-    run. Raises CliError in plain words."""
+def act(settings, language, undo_id):
+    """`undo_id`'s Undo of an *Add audio* made before 3.0.21 (`surasura-cli add-audio --undo`) -> the undo's answer
+    with `language` and `undo`; {"skipped": why} with Connect off or Anki switched off for the run. Raises CliError in
+    plain words."""
     from app.cli.contract import CliError
     from app.connect import undo as undoing
     if not (settings or {}).get("connect_enabled"):
@@ -323,27 +266,19 @@ def act(settings, language, book=None, confirm=False, undo_id=None):
     anki = sa.AnkiConnectNotes(anki_connect.address(settings))
     try:
         with Ledger() as ledger:
-            if undo_id is not None:
-                rec = sa.record(ledger, undo_id)
-                if rec is None or rec.get("by") != BY:     # another path's record (the AI audio's) is its own Undo
-                    raise CliError("bad-data", NO_UNDO, undo=undo_id)
-                done = sa.undo(anki, ledger, undo_id)
-                if done.get("emptied"):
-                    undoing.owe_sync(settings)
-                return dict(done, language=language, undo=undo_id)
-            return _add(settings, language, book, confirm, anki, ledger)
+            rec = sa.record(ledger, undo_id)
+            if rec is None or rec.get("by") != BY:     # another path's record (the AI audio's) is its own Undo
+                raise CliError("bad-data", NO_UNDO, undo=undo_id)
+            done = sa.undo(anki, ledger, undo_id)
+            if done.get("emptied"):
+                undoing.owe_sync(settings)
+            return dict(done, language=language, undo=undo_id)
     except CliError:
         raise
     except BaseException as e:
-        rid = getattr(e, "sentence_audio_id", None)
-        if rid is not None:                     # S5: a write stopped part-way: its cards' sync owed, its Undo named
-            undoing.owe_sync(settings)
         err = _plain(e)
         if err is None:
             raise
-        if rid is not None:
-            err = CliError(err.code, PART_WRITTEN.format(why=err.message.rstrip("."), id=rid),
-                           **dict(err.context, undo=rid, why=err.message.rstrip(".")))
         raise err from None
 
 
@@ -377,46 +312,3 @@ def _plain(e):
     if isinstance(e, OSError):                          # a disk refusing a clip, the job file, the run folder
         return CliError("failed", FILE_TROUBLE + first)
     return None
-
-
-def _add(settings, language, book, confirm, anki, ledger):
-    from app.cli.contract import CliError
-    from app.cli.verbs import _anki_miner_setup, _connect_folder
-    from app.connect import anki_miner, runner
-    from app.connect import sentence_audio as sa
-    if not book or not os.path.isfile(book):
-        raise CliError("bad-data", NO_BOOK.format(book=book), book=book)
-    steps = runner.Steps(settings)
-    run_dir = os.path.join(_connect_folder(), "add-audio", f"{time.time_ns()}")
-    try:
-        # AM-START: a run set of the press's own, so `version` and `profiles` come from the pair kept across runs and
-        # looks (`anki_miner.kept_look_ups`): one start, the export, where it started three before the first clip
-        setup = _anki_miner_setup(settings, language, run_dir, held={})
-        if setup is None:
-            return {"language": language, "skipped": NO_MINER}
-        _version, profile, mapping = setup
-        found = plan(anki, steps, language, book, mapping)
-        counts = {"language": language, "book": found["title"], "can": len(found["can"]),
-                  "unheard": len(found["unheard"]), "has_audio": len(found["has_audio"]), "gone": len(found["gone"])}
-        if not found["lined"]:
-            raise CliError("needs-you", NOT_LINED.format(title=found["title"]), book=book)
-        if not found["field"]:
-            raise CliError("needs-you", NO_AUDIO_FIELD)
-        if not confirm or not found["can"]:
-            seen = sorted(set(found["has_audio"]) | set(found["unheard"]) | set(found["gone"]))
-            return dict(counts, confirm=False, **({"looked": seen} if confirm else {}))
-        troubles = []
-        clips = cut(anki_miner.find(settings), language, profile, found["can"], run_dir, troubles=troubles)
-        done = sa.fill(anki, ledger, clips, field=found["field"], tag=TAG, by=BY)
-        if done["filled"]:
-            from app.connect import undo as undoing
-            undoing.owe_sync(settings)
-        missed = set(found["can"]) - set(clips)            # the press's looked: all but these (the row asks again)
-        looked = sorted((set(found["can"]) | set(found["has_audio"]) | set(found["unheard"]) | set(found["gone"]))
-                        - missed)
-        return dict(counts, confirm=True, id=done["id"], filled=len(done["filled"]), looked=looked,
-                    skipped={str(k): v for k, v in done["skipped"].items()},
-                    not_cut=len(set(found["can"]) - set(clips)),
-                    **({"not_cut_why": troubles[0]} if troubles and set(found["can"]) - set(clips) else {}))
-    finally:
-        shutil.rmtree(run_dir, ignore_errors=True)       # the clips are Anki's now (or were never written)

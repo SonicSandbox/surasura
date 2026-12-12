@@ -13,6 +13,7 @@ import pytest
 from app.connect import add_audio, lineup, sound_source as ss
 from tests.connect.test_add_audio import MAPPING, book  # noqa: F401 (the fixture)
 from tests.test_audiobook_transcripts import _other_lines
+from tests.connect import add_audio_plan
 
 RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
 
@@ -147,7 +148,7 @@ def test_card_sound_indexes_a_paired_book_once_for_all_its_cards(book, monkeypat
     again for that card. Now the book's cues are indexed once and every card is placed in them, each at the cue *Add
     audio* would cut (its own test: the same plan)."""
     monkeypatch.setattr(ss, "_sound_files", lambda language, s: {})
-    want = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
+    want = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
     notes = book["anki"].notes([100, 101, 102, 103, 104, 200, 201, 300])
     real, built = getattr(lineup, "Book", None), []
     assert real is not None, "the book's cue index lives beside the cues"
@@ -168,7 +169,7 @@ def test_a_card_with_no_letters_in_its_sentence_never_takes_a_no_letters_cue(boo
     sentence, no cue — never a ♪-only cue of the book (its clean text is empty too). Before BOOK-ONCE the step's own
     look-up matched the two empty texts and gave the card the music's sound."""
     monkeypatch.setattr(ss, "_sound_files", lambda language, s: {})
-    want = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
+    want = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
     notes = book["anki"].notes(list(want))
     first = notes[0]
     first["fields"][MAPPING.sentence]["value"] = "……。"

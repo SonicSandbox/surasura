@@ -23,6 +23,7 @@ from app.connect.ledger import Ledger
 from tests.connect.test_lineup_own_subtitle import _pair, _trust
 from tests.connect.test_sentence_audio import FakeAnki
 from tests.test_audiobook_transcripts import _other_lines
+from tests.connect import add_audio_plan
 
 MAPPING = fields.Mapping("Mining", "Lapis", {"word": "Expression", "sentence": "Sentence", "audio": "SentenceAudio"},
                          "Expression", "Sentence", None, None)
@@ -60,7 +61,7 @@ def test_the_plan_counts_and_places_each_card_in_its_own_cue_and_writes_nothing(
     """Five cards can get the narrator's voice (each its own sentence's cue, bold markup and all); one has audio
     already; one's sentence isn't in the audiobook; one is gone; the card of another item is no card of this book's.
     Nothing written, no sync started, nothing listened to."""
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["lined"] and got["field"] == "SentenceAudio"
     assert sorted(got["can"]) == [100, 101, 102, 103, 104]
     assert got["has_audio"] == [200] and got["unheard"] == [201] and got["gone"] == [202]
@@ -73,7 +74,7 @@ def test_the_plan_counts_and_places_each_card_in_its_own_cue_and_writes_nothing(
 def test_the_clips_are_each_cards_own_sentence_and_go_into_the_empty_field_only(book, fake_miner, tmp_path):
     """`media` cuts each cue once; every card's clip holds ITS sentence (the fake's clip is the line it cut) — never a
     neighbour's; the writer fills the empty fields, tags them, and leaves the card with audio as it was."""
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert sorted(clips) == [100, 101, 102, 103, 104]
     for k in range(5):
@@ -96,7 +97,7 @@ def test_two_cards_of_one_sentence_share_its_clip_cut_once(book, fake_miner, tmp
     book["anki"].add(105, book["lines"][1], book["lines"][1][:2])
     with book["steps"]._open("ja") as store:
         library.record_batch(store, add_audio.book_items(store, book["book"])[0], {"twin": [105]}, "2026-11-01T00:00:00Z")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert clips[105] == clips[100]
     [asked] = [c for c in fake_miner.calls() if "media_lines" in c]
@@ -105,7 +106,7 @@ def test_two_cards_of_one_sentence_share_its_clip_cut_once(book, fake_miner, tmp
 
 def test_a_line_anki_miner_cut_no_clip_for_leaves_that_card_out(book, fake_miner, tmp_path):
     """A line past the audio's end (its `audio` null): that card gets nothing — never another line's clip."""
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     last = max(got["can"], key=lambda n: got["can"][n].start)
     fake_miner.plan(audio_seconds=got["can"][last].start - 0.1)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
@@ -117,7 +118,7 @@ def test_a_book_not_lined_up_has_nothing_to_cut_and_nothing_is_started(monkeypat
     *Keep them together* the same."""
     pair = _pair(monkeypatch, fake_miner)
     fake_miner.plan(speech={"installed": [], "model": "small"})
-    got = add_audio.plan(FakeAnki(), pair["steps"], "ja", pair["book"], MAPPING)
+    got = add_audio_plan.plan(FakeAnki(), pair["steps"], "ja", pair["book"], MAPPING)
     assert got["lined"] is False and got["can"] == {}
     assert fake_miner.commands() == [] and not lineup.running(pair["rec"]["book"]["key"])
     assert pair["steps"].lined_up("ja", pair["book"]) is None
@@ -138,17 +139,11 @@ def test_a_finished_good_sync_lines_the_book_up_for_it_too(monkeypatch, fake_min
     assert got["lineup"]["grade"] == "A" and fake_miner.commands() == []
 
 
-def test_no_audio_field_in_the_mapping_is_no_card_filled(book):
-    bare = MAPPING._replace(fields={"word": "Expression", "sentence": "Sentence"})
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], bare)
-    assert got["field"] is None and got["can"] == {}
-
-
 def test_act_asks_nothing_of_anki_with_connect_off_or_anki_switched_off(monkeypatch):
-    assert add_audio.act({"connect_enabled": False}, "ja", book="x.epub") == {"skipped": "connect preview off"}
+    assert add_audio.act({"connect_enabled": False}, "ja", "17-ab") == {"skipped": "connect preview off"}
     monkeypatch.setattr("app.cli.verbs.require_set_up", lambda lang: None)
     monkeypatch.setenv("SURASURA_NO_ANKI_SYNC", "1")
-    assert add_audio.act({"connect_enabled": True}, "ja", book="x.epub")["skipped"]
+    assert add_audio.act({"connect_enabled": True}, "ja", "17-ab")["skipped"]
 
 
 def test_the_command_line_takes_add_audio_as_the_books_line_up_and_its_older_undo():
@@ -181,7 +176,7 @@ def test_anki_miner_answering_fewer_lines_than_asked_leaves_that_files_cards_out
             lineup._write_json(path, made)
         return verdict
     monkeypatch.setattr(anki_miner, "api", merged)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     with pytest.raises(anki_miner.AnkiMinerError) as e:
         add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert add_audio.OTHER_COUNT in e.value.message
@@ -195,7 +190,7 @@ def test_the_plan_never_writes_the_line_up_while_a_sync_runs(book, fake_miner):
     import time
     time.sleep(1.0)                                     # its progress written meanwhile
     before = open(os.path.join(lineup.folder(key), lineup.STATE), encoding="utf-8").read()
-    add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert open(os.path.join(lineup.folder(key), lineup.STATE), encoding="utf-8").read() == before
     lineup.stop(key)
 
@@ -248,7 +243,7 @@ def test_an_earlier_shorter_line_inside_the_sentence_never_wins_over_the_sentenc
     def with_fragment(state):
         return [first._replace(start=0.5, end=1.5, text=lineup.clean(sentence[:9]))] + real(state)
     monkeypatch.setattr(lineup, "cues", with_fragment)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][103].start != 0.5 and got["can"][103].text == lineup.clean(sentence)
 
 
@@ -261,7 +256,7 @@ def test_a_sentence_said_twice_in_the_book_is_no_answer(book, monkeypatch):
         again = next(c for c in found if c.text == lineup.clean(book["lines"][3]))
         return found + [again._replace(start=again.start + 100.0, end=again.end + 100.0)]
     monkeypatch.setattr(lineup, "cues", twice)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert 102 not in got["can"] and 102 in got["unheard"]
 
 
@@ -272,7 +267,7 @@ def test_a_card_whose_word_is_its_dictionary_form_is_placed_by_the_form_its_sent
     _made(book, 110, one.replace("でき", "<b>でき</b>"), "できる")
     two = book["lines"][3] + book["lines"][4]           # two cues, said as one sentence on the card
     _made(book, 111, two.replace("求め", "<b>求め</b>"), "求める")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][110].text == lineup.clean(one)
     assert got["can"][111].text == lineup.clean(book["lines"][4]), "the cue holding 求め, never its neighbour"
 
@@ -282,7 +277,7 @@ def test_a_sentence_written_with_furigana_or_entities_is_placed_as_read_aloud(bo
     line = book["lines"][3]                             # 彼は毎日冒険に出かけます。
     _made(book, 120, "<ruby>彼<rt>かれ</rt></ruby>は毎日冒険に<b>出</b>かけます。", "出かける")
     _made(book, 121, " 彼[かれ]は 毎日[まいにち]冒険に出かけます&#12290;", "毎日")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][120].text == got["can"][121].text == lineup.clean(line)
 
 
@@ -302,7 +297,7 @@ def test_a_clip_is_matched_back_by_its_start_and_text_never_by_its_place_alone(b
             lineup._write_json(path, made)
         return verdict
     monkeypatch.setattr(anki_miner, "api", reversed_lines)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert len(clips) == 1, "five reversed: only the middle one is its own line"
     for note_id, clip in clips.items():
@@ -313,7 +308,7 @@ def test_a_clip_is_matched_back_by_its_start_and_text_never_by_its_place_alone(b
 def test_two_cues_of_one_start_are_never_given_one_clip(book, fake_miner, tmp_path):
     """S2: two cues starting at the same moment (an overlapping line): Anki Miner's nearest line is the first's — the
     second's card gets nothing rather than the first's sentence."""
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     a = got["can"][100]
     twin = a._replace(text=got["can"][102].text)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", {100: a, 102: twin}, str(tmp_path / "run"))
@@ -328,7 +323,7 @@ def test_a_book_of_many_cards_is_cut_in_bounded_calls_and_a_later_refusal_keeps_
     a later call refused stops there with the clips already cut (a press again does the rest — only empty fields)."""
     from app.connect import anki_miner
     monkeypatch.setattr(add_audio, "CUT_LINES", 2)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert fake_miner.commands() == ["media", "media", "media"] and sorted(clips) == sorted(got["can"])
     for note_id, clip in clips.items():
@@ -367,45 +362,23 @@ def test_act_says_every_failure_in_plain_words(monkeypatch, tmp_path, raised, co
               "os": PermissionError("the folder is read-only"),
               "sqlite": sqlite3.OperationalError("database is locked")}
 
-    def fails(*a, **k):
-        raise errors[raised]
-    monkeypatch.setattr(add_audio, "_add", fails)
+    _undo_fails(monkeypatch, errors[raised])
     with pytest.raises(CliError) as e:
-        add_audio.act({"connect_enabled": True}, "ja", book="x.epub", confirm=True)
+        add_audio.act({"connect_enabled": True}, "ja", undo_id="17-ab")
     assert e.value.code == code and e.value.message
 
 
-def test_a_write_stopped_part_way_names_its_undo_and_owes_the_sync(book, fake_miner, monkeypatch, tmp_path):
-    """S5: Anki stops answering after two cards were written — the error says so with the Undo's id (and the record
-    is there to take them back), and Anki's sync is owed for the two."""
-    from app import anki_connect
-    from app.cli.contract import CliError
-    owed = _act_ready(monkeypatch, tmp_path)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
-    clips = add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
-    real = book["anki"].update
-
-    def stops(nid, fields):
-        if nid == 102:
-            raise anki_connect.AnkiError("Anki stopped answering")
-        return real(nid, fields)
-    monkeypatch.setattr(book["anki"], "update", stops)
-
-    def add(settings, language, b, confirm, anki, ledger):
-        return sa.fill(book["anki"], ledger, clips, field="SentenceAudio", tag=add_audio.TAG, by=add_audio.BY)
-    monkeypatch.setattr(add_audio, "_add", add)
-    with pytest.raises(CliError) as e:
-        add_audio.act({"connect_enabled": True}, "ja", book="x.epub", confirm=True)
-    rid = e.value.context.get("undo")
-    assert rid and rid in e.value.message and owed
-    with Ledger(str(tmp_path / "ledger.sqlite")) as ledger:
-        assert sorted(sa.record(ledger, rid)["notes"]) == ["100", "101", "102", "103", "104"]
-        assert sa.undo(book["anki"], ledger, rid)["emptied"] == [100, 101]
+def _undo_fails(monkeypatch, error):
+    """`act`'s one path (an older *Add audio*'s Undo) raising `error` once its record is found."""
+    def fails(*a, **k):
+        raise error
+    monkeypatch.setattr(sa, "AnkiConnectNotes", lambda url: FakeAnki())
+    monkeypatch.setattr(sa, "record", lambda ledger, rid: {"by": add_audio.BY})
+    monkeypatch.setattr(sa, "undo", fails)
 
 
-def test_undo_takes_back_only_an_add_audio_and_anki_miner_absent_is_skipped(monkeypatch, tmp_path):
-    """N: `--undo` with another path's record (the AI audio's) is no *Add audio* to take back; Anki Miner not
-    installed is `skipped` (a known answer), never an unknown error code."""
+def test_undo_takes_back_only_an_add_audio(monkeypatch, tmp_path):
+    """N: `--undo` with another path's record (the AI audio's) is no *Add audio* to take back."""
     import json
     from app.cli.contract import CliError
     _act_ready(monkeypatch, tmp_path)
@@ -416,11 +389,6 @@ def test_undo_takes_back_only_an_add_audio_and_anki_miner_absent_is_skipped(monk
     with pytest.raises(CliError) as e:
         add_audio.act({"connect_enabled": True}, "ja", undo_id="9-ai")
     assert e.value.code == "bad-data"
-    epub = tmp_path / "b.epub"
-    epub.write_bytes(b"PK")
-    monkeypatch.setattr("app.cli.verbs._anki_miner_setup", lambda *a, **k: None)
-    assert add_audio.act({"connect_enabled": True}, "ja", book=str(epub), confirm=True)["skipped"] == \
-        "Anki Miner isn't installed: it cuts the clips."
 
 
 # --- review A1 round 2 (Opus adversary, delta d9e610ba..6e3dd3a2) ------------------------------------------------ #
@@ -459,7 +427,7 @@ def test_nothing_cut_says_why_and_a_part_cut_names_why_the_rest_werent(book, fak
     """r2 S2: every run refused (the audio unreadable) is an error in Anki Miner's words, never *0 filled* unexplained;
     a later call refused after some clips: the answer keeps its reason for the rest."""
     from app.connect import anki_miner
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     real = anki_miner.api
 
     def refused(miner, args, **kw):
@@ -493,7 +461,7 @@ def test_a_sentence_that_is_a_cue_once_wins_over_a_longer_line_holding_it_elsewh
         c = next(c for c in found if c.text == lineup.clean(book["lines"][1]))     # 冒険する — card 100
         return found + [c._replace(start=500.0, end=503.0, text=lineup.clean("彼はもう一度冒険するつもりだ"))]
     monkeypatch.setattr(lineup, "cues", also_inside)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][100].text == lineup.clean(book["lines"][1]) and got["can"][100].start != 500.0
 
 
@@ -520,11 +488,9 @@ def test_act_says_the_other_failures_in_plain_words_too(monkeypatch, tmp_path, r
     errors = {"toonew": TooNew(99), "reviewing": sa.Reviewing(), "busy": locks.Busy("anki-writer"),
               "anki": anki_connect.AnkiError("closed"), "file": PermissionError("media-1.json")}
 
-    def fails(*a, **k):
-        raise errors[raised]
-    monkeypatch.setattr(add_audio, "_add", fails)
+    _undo_fails(monkeypatch, errors[raised])
     with pytest.raises(CliError) as e:
-        add_audio.act({"connect_enabled": True}, "ja", book="x.epub", confirm=True)
+        add_audio.act({"connect_enabled": True}, "ja", undo_id="17-ab")
     assert e.value.code == code and e.value.message
     if raised == "file":
         assert "records" not in e.value.message
@@ -542,42 +508,12 @@ def _act_book(book, fake_miner, monkeypatch, tmp_path):
     return owed
 
 
-def test_act_end_to_end_plans_then_fills_and_owes_the_sync(book, fake_miner, monkeypatch, tmp_path):
-    """The command line's sequence with a real book: the plan writes nothing; `--confirm` fills the five, owes the
-    sync, and leaves no run folder behind."""
-    owed = _act_book(book, fake_miner, monkeypatch, tmp_path)
-    plan = add_audio.act({"connect_enabled": True}, "ja", book=book["book"])
-    assert plan["confirm"] is False and plan["can"] == 5 and not owed
-    done = add_audio.act({"connect_enabled": True}, "ja", book=book["book"], confirm=True)
-    assert done["filled"] == 5 and done["not_cut"] == 0 and owed
-    assert not os.listdir(str(tmp_path / "connect" / "add-audio"))
-
-
-def test_act_end_to_end_a_write_stopped_part_way_names_its_undo(book, fake_miner, monkeypatch, tmp_path):
-    """r2 gap: the real `_add` → `fill` stopping part-way (Anki stops answering at the third card): the error names
-    the Undo, the sync is owed, the run folder is gone."""
-    from app import anki_connect
-    from app.cli.contract import CliError
-    owed = _act_book(book, fake_miner, monkeypatch, tmp_path)
-    real = book["anki"].update
-
-    def stops(nid, fields):
-        if nid == 102:
-            raise anki_connect.AnkiError("Anki stopped answering")
-        return real(nid, fields)
-    monkeypatch.setattr(book["anki"], "update", stops)
-    with pytest.raises(CliError) as e:
-        add_audio.act({"connect_enabled": True}, "ja", book=book["book"], confirm=True)
-    assert e.value.code == "anki-closed" and e.value.context["undo"] in e.value.message and owed
-    assert not os.listdir(str(tmp_path / "connect" / "add-audio"))
-
-
 # --- review A1 round 3 (Opus adversary, delta 6e3dd3a2..b0442b67) ------------------------------------------------ #
 def test_every_line_past_the_audios_end_says_so_and_a_part_past_it_names_its_file(book, fake_miner, tmp_path):
     """r3 S2: Anki Miner cut no clip at all (every line past the audio's end, its `audio` null) — an error saying so,
     never *0 cut* unexplained; one line past it: the answer's reason names that file."""
     from app.connect import anki_miner
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     fake_miner.plan(audio_seconds=0.5)
     with pytest.raises(anki_miner.AnkiMinerError) as e:
         add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
@@ -594,7 +530,7 @@ def test_a_refused_file_keeps_anki_miners_own_kind(book, fake_miner, tmp_path, m
     """r3 N3: every file refused as unreadable is Anki Miner's `unreadable` (the command line's bad-data), not a
     generic refusal."""
     from app.connect import anki_miner
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
 
     def unreadable(miner, args, **kw):
         job = lineup._read_json(args[1])
@@ -621,7 +557,7 @@ def test_an_answered_line_without_its_times_is_never_taken_for_the_cue(book, fak
             lineup._write_json(path, made)
         return verdict
     monkeypatch.setattr(anki_miner, "api", no_times)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     with pytest.raises(anki_miner.AnkiMinerError):
         add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
 
@@ -631,7 +567,7 @@ def test_a_short_line_inside_a_card_said_over_several_cues_never_stands_for_it(b
     little to be sure of, and said anywhere) and a long one — is placed on the long one holding its word; the short
     one is never a rival that leaves the card unheard, nor its answer."""
     _made(book, 130, book["lines"][0] + book["lines"][8].replace("冒険", "<b>冒険</b>"), "冒険")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][130].text == lineup.clean(book["lines"][8])
 
 
@@ -640,28 +576,28 @@ def test_a_dictionary_form_not_in_the_sentence_never_holds_its_place(book):
     """B6: no bold, the note's word in its dictionary form (有名だ: the sentence says 有名です) — the sentence alone
     says where (its one long cue), never a word it doesn't hold."""
     _made(book, 140, book["lines"][0] + book["lines"][8], "有名だ")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][140].text == lineup.clean(book["lines"][8])
 
 
 def test_a_kanji_written_as_an_entity_is_read_as_the_kanji(book):
     """B9: 冒 written `&#20882;` in the sentence field is 冒 aloud."""
     _made(book, 141, "彼は毎日&#20882;険に出かけます。", "冒険")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert got["can"][141].text == lineup.clean(book["lines"][3])
 
 
 def test_a_sentence_said_over_two_cues_both_holding_its_word_is_no_answer(book):
     """B10: 冒険 in both long cues of the card's sentence — which one is unknown: unheard (B-14)."""
     _made(book, 142, book["lines"][3] + book["lines"][8], "冒険")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert 142 not in got["can"] and 142 in got["unheard"]
 
 
 def test_a_short_sentence_is_heard_only_as_its_own_cue(book):
     """B12: 冒険家 (3 characters) is no cue of its own, only part of a longer line — never cut from that line."""
     _made(book, 143, "冒険家。", "冒険家")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert 143 not in got["can"] and 143 in got["unheard"]
 
 
@@ -674,7 +610,7 @@ def test_a_sentence_held_by_two_longer_lines_is_no_answer(book, monkeypatch):
         return found + [found[0]._replace(start=600.0, end=603.0, text=lineup.clean("明日も冒険に出かけます"))]
     monkeypatch.setattr(lineup, "cues", again)
     _made(book, 144, "冒険に出かけます。", "冒険")
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert 144 not in got["can"] and 144 in got["unheard"]
 
 
@@ -693,7 +629,7 @@ def test_an_answer_of_another_start_with_the_same_words_is_never_the_cue(book, f
             lineup._write_json(path, made)
         return verdict
     monkeypatch.setattr(anki_miner, "api", later)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     with pytest.raises(anki_miner.AnkiMinerError) as e:
         add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert add_audio.NOT_THE_LINES.format(n=5) in e.value.message
@@ -704,7 +640,7 @@ def test_a_later_call_refused_with_nothing_cut_yet_is_that_calls_own_error(book,
     timeout (Anki Miner's own kind), not a guess from the first call."""
     from app.connect import anki_miner
     monkeypatch.setattr(add_audio, "CUT_LINES", 2)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     fake_miner.plan(audio_seconds=0.5)
     real, calls = anki_miner.api, []
 
@@ -717,17 +653,6 @@ def test_a_later_call_refused_with_nothing_cut_yet_is_that_calls_own_error(book,
     with pytest.raises(anki_miner.AnkiMinerError) as e:
         add_audio.cut(fake_miner.path, "ja", "p-surasura", got["can"], str(tmp_path / "run"))
     assert e.value.kind == "timeout"
-
-
-def test_act_names_why_the_cards_not_cut_got_nothing(book, fake_miner, monkeypatch, tmp_path):
-    """C9: one line past the audio's end — the answer says 4 filled, 1 not cut, and why (that file's reason)."""
-    _act_book(book, fake_miner, monkeypatch, tmp_path)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
-    last = max(got["can"], key=lambda n: got["can"][n].start)
-    fake_miner.plan(audio_seconds=got["can"][last].start - 0.1)
-    done = add_audio.act({"connect_enabled": True}, "ja", book=book["book"], confirm=True)
-    assert done["filled"] == 4 and done["not_cut"] == 1
-    assert done["not_cut_why"].endswith(add_audio.NO_CLIP.format(n=1))
 
 
 # --- AUDIO-WASTE: the book's cues indexed once (`Book`), the same answers as the three passes ---------------------- #
@@ -794,5 +719,5 @@ def test_the_plan_indexes_the_books_cues_once_for_all_its_cards(book, monkeypatc
             built.append(len(found))
             super().__init__(found)
     monkeypatch.setattr(add_audio, "Book", Counted)
-    got = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
+    got = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)
     assert len(got["can"]) >= 4 and len(built) == 1 and built[0] > 4

@@ -20,6 +20,7 @@ from app.connect import ledger as ledger_mod, lineup, sound_source as ss, swap
 from app.connect.ledger import Ledger
 from tests.connect.test_add_audio import MAPPING, book  # noqa: F401 (the fixture)
 from tests.connect.test_sentence_audio import FakeAnki
+from tests.connect import add_audio_plan
 
 RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
 SUBS = {"ja": os.path.join(RESOURCES, "ja", "placed_episode.srt"),
@@ -228,9 +229,8 @@ def test_a_book_card_gets_the_narrators_line_add_audio_would_cut(book, monkeypat
     """The add-audio suite's book: each card Connect made from it is placed in its line-up exactly where *Add audio*
     places it (the same cue), the card with audio is not planned, the one the audiobook never says waits for the
     voice, and the card of another item is no card of this book's."""
-    from app.connect import add_audio
     monkeypatch.setattr(ss, "_sound_files", lambda language, s: {})      # (no episode in this library)
-    want = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
+    want = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
     notes = book["anki"].notes([100, 101, 102, 103, 104, 200, 201, 300])
     got = ss.plan("ja", notes, MAPPING, book["steps"], ledger_path=str(tmp_path / "no-ledger.sqlite"))
     assert want
@@ -533,7 +533,7 @@ def test_a_book_sentence_its_line_up_says_twice_word_for_word_is_none(book, monk
     can't be told, so it waits for the voice — the other cards keep their cues."""
     from app.connect import add_audio
     monkeypatch.setattr(ss, "_sound_files", lambda language, s: {})
-    want = add_audio.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
+    want = add_audio_plan.plan(book["anki"], book["steps"], "ja", book["book"], MAPPING)["can"]
     notes = {n["noteId"]: n for n in book["anki"].notes(list(want))}
     exact = [nid for nid, cue in want.items()
              if cue.text == lineup.clean(add_audio._text(notes[nid]["fields"][MAPPING.sentence]["value"]))]

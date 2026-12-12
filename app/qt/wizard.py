@@ -1308,7 +1308,7 @@ class LanguagePage(_Page):
     id = "language"
 
     def __init__(self, wiz):
-        super().__init__(wiz, S.LANGUAGE_TITLE, S.UPGRADE_LINE if wiz.upgrading else S.LANGUAGE_LINE)
+        super().__init__(wiz, S.LANGUAGE_TITLE, S.LANGUAGE_LINE)
         self.channel = Channel(S.LANGUAGE_CHOICE_NAME, self, gap=0)
         for key in ("ja", "zh"):
             self.channel.add(GlyphChoice(key, self.channel))
@@ -1352,7 +1352,7 @@ class KnownPage(_Page):
         super().__init__(wiz, S.KNOWN_TITLE)
         self.sentence = FadedSentence(wiz.language, self)
         self.box.insertWidget(1, self.sentence)
-        self.line.setText(S.UPGRADE_KNOWN_LINE if wiz.upgrading else S.KNOWN_LINE)
+        self.line.setText(S.KNOWN_LINE)
         self.line.setObjectName("wizsub")
         self.line.setVisible(True)
         self.box.addSpacing(_px(10))
@@ -1360,11 +1360,7 @@ class KnownPage(_Page):
         self.anki = self.channel.add(Choice("anki", S.FROM_ANKI, S.FROM_ANKI_TIP, self.channel, line=S.CHECKING,
                                             dot="off"))
         self.channel.add(Choice("import", S.IMPORT_LIST, S.IMPORT_LIST_TIP, self.channel, line=S.IMPORT_LIST_LINE))
-        if wiz.upgrading:                                 # known words came over: nothing more is the third way
-            self.channel.add(Choice("fresh", S.KEEP_CAME_OVER, S.KEEP_CAME_OVER_TIP, self.channel,
-                                    line=S.KEEP_CAME_OVER_LINE))
-        else:
-            self.channel.add(Choice("fresh", S.START_FRESH, S.START_FRESH_TIP, self.channel, line=S.START_FRESH_LINE))
+        self.channel.add(Choice("fresh", S.START_FRESH, S.START_FRESH_TIP, self.channel, line=S.START_FRESH_LINE))
         self.channel.changed.connect(self._picked)
         self.box.addWidget(self.channel)
         self.box.addSpacing(_px(8))
@@ -1421,8 +1417,7 @@ class KnownPage(_Page):
         how = self._how
         look = self.wiz.anki
         if not self._touched and how == "anki" and (look is None or not look.get("open")):
-            # an upgrader's stand-in is *Keep what came over*: the import already brought the words (IK2-3)
-            return ("fresh" if self.wiz.upgrading else "import") if look is not None else "anki"
+            return "import" if look is not None else "anki"
         return how
 
     def _picked(self, key):
@@ -1515,7 +1510,7 @@ class ShowsPage(_Page):
     id = "shows"
 
     def __init__(self, wiz):
-        super().__init__(wiz, S.SHOWS_TITLE, S.UPGRADE_SHOWS_LINE if wiz.upgrading else "")
+        super().__init__(wiz, S.SHOWS_TITLE, "")
         # --- SRC W1a: the folders your shows and books are in, read where they are (added and looked at on *Next*)
         self.folders = []                   # the folders picked, not read yet (as the dialog gave them)
         self.files = []                     # alpha 8: the files picked, brought in on *Next* (`Wizard._bring_in`)
@@ -3281,7 +3276,6 @@ class SetupWizard(QWidget):
         # the folder and file pickers (the system's own dialogs; tests replace them)
         self.pick_dialog = lambda title, start: QFileDialog.getExistingDirectory(self, title, start)
         self.pick_files_dialog = self._pick_files_dialog
-        self.upgrading = self._upgrading(settings)      # brought over from 2.x: shown once, its choices picked (WZ-8)
         answers = self._preselect(self.language)
         self._build()
         for page in self.pages:
@@ -3326,13 +3320,6 @@ class SetupWizard(QWidget):
         self._junban_found = bool(found)
         self.pages[3]._show()
 
-    def _upgrading(self, settings):
-        try:
-            return bool(getattr(self.api, "upgrading", lambda _s: False)(thaw(settings)))
-        except Exception as e:
-            applog.log("wizard", f"upgrading: {e}")
-            return False
-
     def _reopen_index(self, settings):
         """ONB-2: the step setup opens on — the one after the furthest saved with *Next* (`reopen_at`; closed mid-setup,
         it opens where it was), the steps before it passed (✓); never past *Your list*. Page 1 when nothing was
@@ -3348,16 +3335,6 @@ class SetupWizard(QWidget):
         target = min(ids.index(furthest) + 1, ids.index("level"))      # (*Watching now* shown: the window's view
         self.passed.update(range(target))                               # may not hold its shows yet at the open)
         return target
-
-    def _seen(self):
-        """A 2.x profile's wizard closing unfinished: its pages seen, so it opens once (*Skip* / close keep the rest)."""
-        if not self.upgrading or self._finished:
-            return
-        self._finished = True
-        try:
-            self.api.seen(self.services.settings)
-        except Exception as e:
-            applog.log("wizard", f"seen: {e}")
 
     def _preselect(self, language):
         try:
@@ -3736,7 +3713,6 @@ class SetupWizard(QWidget):
         if self._gone:
             return
         self._gone = True
-        self._seen()
         self._stop_workers()
         if self._run is not None and self._run.behind:    # ONB-2: closed mid-read: the run let go (what it read is
             self._end_read()                              # kept; the window's indexer goes on)
@@ -3764,7 +3740,6 @@ class SetupWizard(QWidget):
     def _shell_closing(self):
         """(`shell.closing`) The window's quit began — ✕, or the update's hand-over — with the wizard up (AD-4)."""
         if not self._gone and not sip.isdeleted(self):
-            self._seen()
             self._stop_workers()
 
     def alive(self, fn):

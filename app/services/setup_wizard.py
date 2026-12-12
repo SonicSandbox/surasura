@@ -12,11 +12,9 @@ each of the six pages starts with, what it writes on *Next*, and the reads and j
   its default is on).
 - **Where a page starts** (`preselect`): a profile that never finished setup gets the draft's preselects (the
   recommended choices); *Set up again* (`onboarding_completed` True) gets what the settings say now.
-- **Upgrading from 2.x** (`upgrading`; Sonic's WZ-8 / P4.1-3 answer, 2026-10-15): set up in 2.x (`onboarding_completed`
-  True) but never shown 3.0's pages (`setup_seen` empty), the whole wizard opens once. Each page shows what the 2.x
-  settings hold; a choice 2.x never had (covers, keeping cards in order, cards made for you) starts at the recommended
-  one, as for a new user. Any close records the pages seen (`seen`), *Skip* and *Finish later* writing nothing else.
-  `setup_seen` holds the version whose pages were seen (`SETUP_VERSION`), so a later version can show its new ones.
+- `setup_seen` holds the version whose pages were seen (`SETUP_VERSION`, written by `finish`), so a later version can
+  show its new ones. (2.x's upgrade pass — a profile set up in 2.x shown every page once, WZ-8 — is gone: lean, Sonic
+  2026-12-11.)
 - **The reads** (`anki_look`, `library_rows`, `level_numbers`) are a worker's: Anki through the Anki window's own reads
   (`app/anki_window.py`), the library through a read-only handle of the store, the level through the Rarity slider's
   recipe (`token_index.preview_frequencies`, `word_selection.band_previews`, D13's `auto_band`).
@@ -55,21 +53,13 @@ BUSY_WAIT_S = 0.5               # K4: a busy library (another save, another look
 
 # --- opening ---------------------------------------------------------------------------------------------------- #
 def should_open(settings):
-    """The wizard opens while setup was never finished (`onboarding_completed` not True), and once for a profile set
-    up in 2.x that never saw these pages (`upgrading`)."""
-    return (settings or {}).get("onboarding_completed") is not True or upgrading(settings)
+    """The wizard opens while setup was never finished (`onboarding_completed` not True)."""
+    return (settings or {}).get("onboarding_completed") is not True
 
 
 def _new(settings):
     """A profile that never finished setup: every page's preselect is the recommended one, and *Next* writes it all."""
     return (settings or {}).get("onboarding_completed") is not True
-
-
-def upgrading(settings):
-    """Set up in 2.x (`onboarding_completed` True: 2.x's first run, brought over by the import) and never shown this
-    version's pages (`setup_seen` empty)."""
-    settings = settings or {}
-    return settings.get("onboarding_completed") is True and not str(settings.get(SEEN) or "").strip()
 
 
 def _language(language):
@@ -104,9 +94,8 @@ def _pair(settings):
 def preselect(settings, language):
     """Every page's starting answers -> {page: answers} (the answers' shapes are `writes`'). A profile that never
     finished setup: the draft's preselects (From Anki, covers on, kept in order, *Leave them*, cards made, Automatic);
-    *Set up again*: what the settings say now; a profile brought over from 2.x (`upgrading`): what its settings say,
-    and the recommended choice where 2.x never asked (covers on, kept in order, cards made) — without saved decks,
-    *What you know* keeps what came over (`fresh`: nothing more brought in). The language, the saved decks and 順's deck
+    *Set up again*: what the settings say now — without saved decks, *What you know* is `fresh` (nothing more brought
+    in). The language, the saved decks and 順's deck
     are always the settings' — never 順's deck while it is the one recorded for the other language (one `junban_deck`
     for both: AD-1)."""
     settings = settings or {}
@@ -124,12 +113,7 @@ def preselect(settings, language):
             now = _current(settings, language, decks, deck, band)
             draft.update({p: now[p] for p in passed})
         return draft
-    out = _current(settings, language, decks, deck, band)
-    if upgrading(settings):         # brought over from 2.x: what 2.x never asked starts at the recommended choice
-        out["shows"]["covers"] = True
-        out["order"]["keep_in_order"] = True
-        out["cards"]["make_cards"] = True
-    return out
+    return _current(settings, language, decks, deck, band)
 
 
 def keeps_order(settings, how, shown):
@@ -227,7 +211,7 @@ def writes(page, answers, settings, language):
         out = {"anki_sync_decks": per_language}
         # The page's "stays in sync" (IK): the automatic known-words sync is gated on `anki_sync_auto`, off by default —
         # turned on by a new profile's From Anki, or by a way or decks the learner changed; an untouched page on *Set up
-        # again* or an upgrade keeps the setting as it is (R2-2: 2.x's own *Keep in sync*).
+        # again* keeps the setting as it is (R2-2).
         was = None if _new(settings) else _current(settings, language, *_reads(settings, language))["known"]
         if was is None or was["how"] != "anki" or list(was["decks"]) != decks:
             out["anki_sync_auto"] = True
@@ -342,14 +326,6 @@ def finish(settings_service):
     """Setup done (Generate pressed, or *Skip* on the last page): `onboarding_completed`, and this version's pages seen
     -> the dict written."""
     changes = {"onboarding_completed": True, SEEN: SETUP_VERSION}
-    settings_service.set(changes)
-    return changes
-
-
-def seen(settings_service):
-    """A 2.x profile's wizard closed (*Finish later*, or the window's quit): this version's pages seen, so it opens
-    once — nothing else written (`onboarding_completed` is already True) -> the dict written."""
-    changes = {SEEN: SETUP_VERSION}
     settings_service.set(changes)
     return changes
 

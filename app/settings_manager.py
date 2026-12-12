@@ -220,8 +220,8 @@ DEFAULT_SETTINGS = {
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
-    # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
-    # sees 3.0's wizard once. Never in a signature.
+    # The version whose setup pages the learner has seen (the setup wizard's `finish`, WZ-8): "" never. Never in a
+    # signature.
     "setup_seen": "",
     # The pages a profile that never finished setup saved with Next (the wizard shows them as saved when it comes back).
     "setup_passed": [],

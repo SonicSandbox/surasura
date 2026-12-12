@@ -49,9 +49,6 @@ ANKI_UNSURE_HOW = _addon.steps_line(unsure=True)
 CHECK_AGAIN = "Check again"
 CHECK_AGAIN_TIP = "Look for Anki again.\n• It also looks every few seconds."
 CHECKING = "Looking for Anki…"
-# Brought over from Surasura 2 (WZ-8): the whole setup once, each page showing the choices already made there
-UPGRADE_LINE = ("Welcome to Surasura 3. Your choices from Surasura 2 are already picked; "
-                "what's new starts at the recommended choice.")
 
 # --- 1 · your language ------------------------------------------------------------------------------------------------ #
 LANGUAGE_TITLE = "What are you learning?"
@@ -94,10 +91,6 @@ IMPORT_JITEN_TIP = "Open the Jiten import: the words you know, from your Jiten a
 IMPORT_FILE = "An Anki deck file…"
 IMPORT_FILE_TIP = "Open the deck-file import: the words you know, from an .apkg file."
 SYNC_STARTED = "Reading the words you know from Anki…"
-UPGRADE_KNOWN_LINE = "The words you know came over from Surasura 2."
-KEEP_CAME_OVER = "Keep what came over"
-KEEP_CAME_OVER_LINE = "Nothing more to bring in"
-KEEP_CAME_OVER_TIP = "Keep the known words from Surasura 2.\n• Add more any time: Settings."
 
 # --- 3 · your shows --------------------------------------------------------------------------------------------------- #
 SHOWS_TITLE = "Bring in what you'll watch and read"
@@ -117,8 +110,6 @@ COVERS_LINE = ("Sends each show's AniList id or name to AniList, and a video's i
                "episode, also asks AniList whether it is still airing, so it isn't finished early. Nothing else.")
 COVERS_TIP = "Covers found by show name; checks if it still airs.\n• Turn it off any time: Settings"
 COVERS_PICTURE_NAME = "A plain tile becomes the show's cover"
-UPGRADE_SHOWS_LINE = ("Your known words and settings came over from Surasura 2. "
-                      "Add the folders your shows and books are in.")
 # the folders your shows and books are in (SRC W1a): read where they are, each text copied into your library
 FOLDERS = "Where are your shows and books?"
 FOLDERS_NAME = "The folders your shows and books are in"

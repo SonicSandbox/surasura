@@ -22,16 +22,9 @@ def ledger(tmp_path):
         yield led
 
 
-class TriedShelfSteps(FakeSteps):
-    """The shelf has already had its one try this run, for every language (the state `_full` reads)."""
-
-    def shelf_tried(self, lang):
-        return True
-
-
 def _run(tmp_path, ledger, plan, looks):
     """Run one job with `plan`; each look's sleep is recorded so a test can count the looks."""
-    steps = TriedShelfSteps(str(tmp_path), dict({"line": {"ja": [1]}, "queue": {"ja": [1]}}, **plan))
+    steps = FakeSteps(str(tmp_path), dict({"line": {"ja": [1]}, "queue": {"ja": [1]}}, **plan))
     slept = []
     summary = runner.run({}, ["ja"], steps=steps, ledger=ledger, sleep=slept.append, looks=looks)
     return steps, summary, slept

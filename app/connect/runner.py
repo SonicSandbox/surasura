@@ -2021,11 +2021,18 @@ def _pick(steps, ledger, lang, job, record=True):
     # SPOILER-FALLBACK: a word the other episode gave no line has only its own, past what you've watched: it waits
     best += [{"word": w["word"], "reading": w["reading"], "waits": True} for w in words if w.get(UNWATCHED)]
     words = [w for w in words if not w.get(UNWATCHED)]
+    if any(w.get("waits") for w in best):
+        # (s6: picked again after a batch — a word this job made already has its card: it waits for nothing)
+        made = {(o["word"], o["reading"]) for o in ledger.outcomes(jid) if o["outcome"] == "made"}
+        best = [w for w in best if not (w.get("waits") and (w["word"], w["reading"]) in made)]
     picked = {"words": words, "file": got.get("file"), "subtitle": got.get("subtitle"),
               "video": video, "pairing": fit_check.version(pairing), "profile": got.get("profile"),
               "anki_miner": got.get("anki_miner")}
     if sources:
         picked["sources"] = sources                 # Kantan-SD 6: the other episodes its words' lines are cut from
+    mode = _spoilers_now(steps, lang)
+    if mode != _ALLOWED:
+        picked[SPOILERS] = mode                     # SPOILER-FALLBACK s6: the mode it was picked for (`_spoilers_moved`)
     left = _left_out(got, declined, outcomes, skipped, best)
     if left:
         picked["left"] = left                       # Kantan-MA: why a word of it gets no card (`ledger.left_of`)
@@ -2299,6 +2306,31 @@ def _unwatched_of(steps, lang, job, picked):
             now.append(settings is not None and _spoiled(settings(lang), lang, picked.get("file")))
         return now[0]
     return unwatched
+
+
+# SPOILER-FALLBACK s6: the *Spoilers* mode a pick was made for (`_pick`; saved only when it isn't Allowed, so a pick
+# with none — Allowed's, or an older Surasura's — reads as Allowed)
+SPOILERS = "spoilers"
+_ALLOWED = "allowed"            # (`sentences.ALLOWED`, without importing it at every pick)
+
+
+def _spoilers_now(steps, lang):
+    """*Spoilers* as it is now (`sentences.spoilers_of`); a stand-in `steps` without settings: Allowed's."""
+    settings = getattr(steps, "_settings", None)
+    if settings is None:
+        return _ALLOWED
+    from app.connect import sentences
+    return sentences.spoilers_of(settings(lang))
+
+
+def _spoilers_moved(steps, lang, job, picked):
+    """SPOILER-FALLBACK s6: was the job's saved pick made under another *Spoilers* mode than today's (switched since,
+    or saved by a Surasura that never said: Allowed's)? Then its lines may be ones *Spoilers* no longer allows (or
+    keeps from it): it is picked again (`Repick`, E17's path) — its made cards kept, never sent again. Never an ask
+    (the learner's press: that episode's own lines) nor a book (its pick never reads *Spoilers*)."""
+    if job.get("asked_at") or job.get("kind") == ASKED or picked.get("reading"):
+        return False
+    return picked.get(SPOILERS, _ALLOWED) != _spoilers_now(steps, lang)
 
 
 # The outcomes that are the line's (or its file's), not the word's: Anki Miner didn't find the word on that line, or
@@ -2656,6 +2688,8 @@ def _fit(steps, ledger, lang, job):
     pairing = steps.pairing(lang, job)
     if fit_check.version(pairing) != picked.get("pairing"):
         raise Repick()                      # E17: hato re-timed it, or a new subtitle
+    if _spoilers_moved(steps, lang, job, picked):
+        raise Repick()                      # SPOILER-FALLBACK s6: picked under another *Spoilers* than today's
     if picked.get("reading"):
         picked["offset"] = 0.0              # Z-9: a book's sentences have no times: nothing to check
         ledger.set_state(jid, "mining", picked=picked)
@@ -2766,6 +2800,8 @@ def _mine(steps, ledger, lang, job, record=True):
             _fail_mining(steps, ledger, lang, job, record)
         if fit_check.version(steps.pairing(lang, job)) != picked.get("pairing"):
             raise Repick()                  # E17 before every batch (intent keeper #7): hato re-timed it meanwhile
+        if _spoilers_moved(steps, lang, job, picked):
+            raise Repick()                  # SPOILER-FALLBACK s6: *Spoilers* changed since the pick (a resumed job)
         if picked.get("beside") and _stamp(picked["beside"]) != picked.get("beside_at"):
             raise Repick()                  # Michi-NT: the subtitle beside its video changed or went since its check
         if any(fit_check.version(steps.pairing(lang, dict(job, item_id=int(item)))) != src.get("pairing")

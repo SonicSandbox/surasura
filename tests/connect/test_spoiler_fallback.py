@@ -238,8 +238,6 @@ def test_under_none_a_restart_after_the_failed_line_never_sends_the_unwatched_li
     _assert_waits(path, lang, [waits, far])
 
 
-@pytest.mark.xfail(strict=True, reason="PROVISIONAL (s5): a pick the old fallback already put back on the unwatched "
-                                       "line is resumed from there — the lead's call (LONGSENT-FIX s5's board NOTE)")
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("kind", ["new", "level"])
 @pytest.mark.parametrize("failure", ["not_found", "run-error"])
@@ -249,7 +247,8 @@ def test_a_pick_the_old_fallback_already_sent_home_is_not_resumed_on_the_unwatch
     # and saved that pick before its next batch; stopped there (an update staged between two batches), the fixed
     # build resumes the saved pick and sends 冒険 from unwatched episode 7. Run 1 is the old writer: this file's
     # harness with `_unwatched_of` answering "allowed" (fa960c19's `_back_home` had no such check; its saved pick is
-    # the same, checked against fa960c19's own runner by the s5 evidence script), the mark stripped as it never wrote it
+    # the same, checked against fa960c19's own runner by the s5 evidence script), the mark stripped as it never wrote it,
+    # and *Spoilers*' mode too (`runner.SPOILERS`: no older build saved one) — so the resumed job is picked again
     far, waits, ok = WORDS[lang]
     _watched(monkeypatch)
     _sentences(monkeypatch, lang)
@@ -264,13 +263,15 @@ def test_a_pick_the_old_fallback_already_sent_home_is_not_resumed_on_the_unwatch
         for w in picked["words"]:
             w.pop(MARK, None)
             (w.get("own") or {}).pop(MARK, None)
+        picked.pop(getattr(runner, "SPOILERS", None), None)
         ledger.set_state(job["id"], job["state"], picked=picked)
         assert [w for w in picked["words"] if w["word"] == far[0]][0].get("from") is None, "the bare own line saved"
     assert [pair for pair in _tried(first) if pair[1] == HERE] == [], "run 1 stopped before its next batch"
-    again = _Steps(str(tmp_path), _plan(lang, kind))
+    again = _Steps(str(tmp_path), _plan(lang, kind, failure))      # (episode 3's line answers the same again)
     _run(again, path, lang)
     tried = _tried(again)
-    assert [pair for pair in tried if pair[1] == HERE] == [], f"an attempt cut from unwatched episode 7: {tried}"
+    assert again.log.count(("pick", HERE)) == 1, "picked again"
+    assert tried == [(far[0], THERE)], f"only 冒険, from watched episode 3: {tried}"
     assert _cards(tmp_path) == [ok[0]]
     _assert_waits(path, lang, [waits, far])
 
@@ -324,6 +325,119 @@ def test_a_waiting_word_is_made_once_after_you_watch_the_episode(tmp_path, monke
     assert _cards(tmp_path) == sorted([far[0], waits[0], ok[0]]), "each word once"
     with Ledger(path) as ledger:
         assert waiting_of(ledger.conn, lang) == {}
+
+
+# --- a pick remembers its *Spoilers* mode: picked under another one, the job is picked again ----------------------- #
+
+def _switch(monkeypatch, tmp_path, lang, kind, before, after, dial, run1):
+    """Run 1 picks under *Spoilers* `before` and stops (`run1`: killed at its timing check, or an update staged after
+    its first batch, whose watched line for the far word answers not found); you set `after`; run 2 resumes it."""
+    _watched(monkeypatch)
+    _sentences(monkeypatch, lang)
+    path = str(tmp_path / "ledger.sqlite")
+    if run1 == "fit":
+        with pytest.raises(Killed):
+            _run(_Steps(str(tmp_path), dict(_plan(lang, kind), kill="fit"), before, dial), path, lang)
+    else:
+        _run(_Steps(str(tmp_path), dict(_plan(lang, kind, "not_found"), staged_after="mine"), before, dial), path,
+             lang)
+    again = _Steps(str(tmp_path), _plan(lang, kind), after, dial)
+    jobs = _run(again, path, lang)
+    assert [state for _id, _kind, state in jobs][:1] == ["done"], jobs
+    return again, path
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("kind", ["new", "level"])
+@pytest.mark.parametrize("dial", ["best", "nearest"])
+def test_a_job_picked_under_allowed_and_resumed_under_none_is_picked_again_from_watched_lines(tmp_path, monkeypatch,
+                                                                                             lang, kind, dial):
+    # why: LONGSENT-FIX s5's case B — picked under *Allowed* (Nearest: every word on episode 7's own line; Best's
+    # level job: the same), stopped at its timing check, and *None* set before it resumes: the saved pick was made for a
+    # mode that no longer holds, so it is picked again (the re-pick path, E17's) — each word cut from a watched line or
+    # waiting, never sent from unwatched episode 7
+    far, waits, ok = WORDS[lang]
+    again, path = _switch(monkeypatch, tmp_path, lang, kind, "allowed", "none", dial, "fit")
+    assert again.log.count(("pick", HERE)) == 1, "picked again"
+    assert again.log.count(("fit", HERE)) == 1, "picked again before its timing check: the old pick is never checked"
+    tried = _tried(again)
+    assert [pair for pair in tried if pair[1] == HERE] == [], f"an attempt cut from unwatched episode 7: {tried}"
+    assert sorted(tried) == sorted([(far[0], THERE), (ok[0], THERE)])
+    assert _cards(tmp_path) == sorted([far[0], ok[0]])
+    _assert_waits(path, lang, [waits])
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("reoffered", [False, True])
+def test_a_job_switched_to_none_between_two_batches_is_picked_again_and_makes_nothing_twice(tmp_path, monkeypatch,
+                                                                                           lang, reoffered):
+    # why: case B's other door — Best under *Allowed* sent 迷宮 from episode 7 (allowed then), 気配 from episode 3, and
+    # 冒険's line there answered not found, so it went back home; an update stopped the job before its next batch and
+    # *None* was set: resumed, it is picked again and 冒険 is cut from episode 3, never sent from episode 7. The cards
+    # made before the switch stay (never sent again, never counted as waiting) — also where the pick offers them again
+    # (`reoffered`: Connect's own pick reads the store's made words, which a job writes only at its end)
+    far, waits, ok = WORDS[lang]
+    if reoffered:
+        monkeypatch.setattr(_Steps, "_carded", lambda self: set())
+    again, path = _switch(monkeypatch, tmp_path, lang, "new", "allowed", "none", "best", "update")
+    assert again.log.count(("pick", HERE)) == 1, "picked again"
+    assert _tried(again) == [(far[0], THERE)]
+    assert _cards(tmp_path) == sorted([far[0], waits[0], ok[0]]), "each word once"
+    with Ledger(path) as ledger:
+        assert waiting_of(ledger.conn, lang) == {}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("before, after, picks", [("none", "none", 0), ("allowed", "allowed", 0),
+                                                   ("none", "allowed", 1), ("next", "none", 1)])
+def test_a_resumed_job_is_picked_again_only_when_spoilers_changed_since_its_pick(tmp_path, monkeypatch, lang, before,
+                                                                                 after, picks):
+    # why: the mode saved with the pick is compared with today's (a pick with none saved: Allowed's) — the same mode
+    # resumes the saved pick as before (no extra pick, no library read); any change picks again. Back to *Allowed*,
+    # the words go home to episode 7 as Allowed lets them; a resumed pick never sends a word twice
+    far, waits, ok = WORDS[lang]
+    again, path = _switch(monkeypatch, tmp_path, lang, "new", before, after, "nearest", "fit")
+    assert again.log.count(("pick", HERE)) == picks
+    tried = _tried(again)
+    if after == "allowed":
+        assert sorted(tried) == sorted([(far[0], HERE), (waits[0], HERE), (ok[0], HERE)])
+    else:
+        assert [pair for pair in tried if pair[1] == HERE] == [], tried
+    cards = _cards(tmp_path)
+    assert len(cards) == len(set(cards)), f"each word once: {cards}"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_mine_now_on_a_job_picked_under_allowed_is_not_picked_again_under_none(tmp_path, monkeypatch, lang):
+    # why: an ask (*Mine now* moved onto the open job) mines the episode's own lines by the learner's press — a
+    # *Spoilers* change since the pick never re-picks it (SPOILER-SAFE leaves asks alone)
+    far, waits, ok = WORDS[lang]
+    _watched(monkeypatch)
+    _sentences(monkeypatch, lang)
+    path = str(tmp_path / "ledger.sqlite")
+    with pytest.raises(Killed):
+        _run(_Steps(str(tmp_path), dict(_plan(lang, "new"), kill="fit"), "allowed"), path, lang)
+    with Ledger(path) as ledger, ledger.transaction():
+        assert ledger.ask(lang, HERE, _now(), store_id="store-1")[0] == "moved"
+    again = _Steps(str(tmp_path), _plan(lang, "new"))
+    _run(again, path, lang)
+    assert again.log.count(("pick", HERE)) == 0, "resumed as picked"
+    assert sorted(_tried(again)) == sorted([(far[0], HERE), (waits[0], HERE), (ok[0], HERE)])
+
+
+def test_a_book_or_an_ask_is_never_picked_again_for_spoilers():
+    # why: a book's pick never reads *Spoilers* (`_best` is a video's), and an ask is the learner's press: neither is
+    # picked again when the mode changed; a pick saved with no mode is Allowed's
+    class S:
+        def _settings(self, lang):
+            return {"logic": {"spoilers": "none"}}
+    moved = runner._spoilers_moved
+    assert moved(S(), "ja", {"id": 1, "kind": "new"}, {"words": []})
+    assert not moved(S(), "ja", {"id": 1, "kind": "new"}, {"words": [], runner.SPOILERS: "none"})
+    assert not moved(S(), "ja", {"id": 1, "kind": "new"}, {"words": [], "reading": "/books/a.epub"})
+    assert not moved(S(), "ja", {"id": 1, "kind": "new", "asked_at": _now()}, {"words": []})
+    assert not moved(S(), "ja", {"id": 1, "kind": "asked"}, {"words": []})
+    assert not moved(object(), "ja", {"id": 1, "kind": "new"}, {"words": []}), "a stand-in without settings: Allowed"
 
 
 # --- the controls: today's fallback where the episode's own line is allowed ------------------------------------------ #

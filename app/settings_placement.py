@@ -28,7 +28,6 @@ PLACED = {
     "target_language": "analysis",
     "zh_script": "analysis:zh", "telemetry_enabled": "neither", "words_per_day": "neither",
     "show_words_per_day": "neither", "onboarding_completed": "neither", "open_count": "neither",
-    "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)
     "ensure_audio_example": "analysis",
     "auto_update_enabled": "neither", "update_check_enabled": "neither", "skipped_version": "neither",
 "source_display": "neither", "word_search_enabled": "report", "line_player": "report",

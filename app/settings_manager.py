@@ -75,7 +75,6 @@ DEFAULT_SETTINGS = {
     "show_words_per_day": True,
     "onboarding_completed": False,
     "open_count": 0,
-    "only_i_plus_one": False,      # retired (SETTINGS-PASS, 3.0.22): read as off — no run reads it (`run_args`)
     "ensure_audio_example": False,
     "update_check_enabled": True,  # ask GitHub at start whether a new version is out (off: no request at all)
     "auto_update_enabled": True,   # one-click in-place updates for minor releases

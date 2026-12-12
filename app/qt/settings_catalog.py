@@ -582,7 +582,6 @@ NOT_SHOWN = {
     "bilibili_cookies": "the downloader's own ⋯ › bilibili.com sign-in (BILIBILI)",
     "bilibili_risk_acknowledged": "the downloader's own ⋯ › bilibili.com sign-in tick (BILIBILI)",
     "connect_mine_words": "retired by the mining model (Kantan-MO): Level + *Cards for every new word*; read once",
-    "only_i_plus_one": "retired (SETTINGS-PASS, 3.0.22): the sentence score puts an i+1 line first already; read as off",
     "connect_clip_cuts": "retired (SETTINGS-PASS): folded into *While cards are made*; read once, while it is unset",
     "connect_low_priority": "retired (SETTINGS-PASS): folded into *While cards are made* (Quiet); read once, the same",
     "junban_order": "retired by the mining model (Kantan-MO): the list's *Study order*; read when it isn't saved",

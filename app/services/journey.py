@@ -52,6 +52,8 @@ import sys
 import threading
 import time
 
+from app.replan_preview import _differs, _lists, _log_shadow   # shadow mode's comparison, its one home
+
 SETTLE_S = 3.0              # seconds after the last move (Sonic: "every 3 seconds unless it's on a laptop")
 SETTLE_BATTERY_S = 30.0     # ... and on a laptop's battery, every 30 seconds
 SETTLE_MAX_S = 3600.0       # a hand-edited setting is held to an hour (a Timer can't wait for ever)
@@ -60,7 +62,6 @@ FIRST_LOOK_S = 0.5          # a burst's timer looks this soon at most, so a shor
 LOOKS = ("start", "settled")   # `changed` reasons that are looks, not changes (nor is a host's ask, "replan: …": it
                                # follows a change or a look already told)
 REDRAW_ARG = "--from-plan"     # F7: the analyzer's redraw of the journey from the plan after a plain move
-SHADOW_LOG = "replan_shadow.log"
 IN_FLIGHT = ("queued", "running", "cancelling")   # the controller's states with a Generate on its way (generate.py)
 BRINGING = ("queued", "running")                  # ... and those of a quiet run that will finish (A2: never stopping)
 
@@ -608,14 +609,7 @@ class JourneyKeeper:
                 print(f"Journey: the window's re-baseline failed: {e}")
 
 
-# --- shadow mode (E1.1 05 §3; the comparison as 2.x's replan_preview makes it) --------------------------------------- #
-PRIORITY_COLUMNS = ("Word", "Reading", "Kana", "Score", "Occurrences", "Count (High)", "Count (Low)", "Count (Goal)", "Orth",
-                    "Forms", "Tier")
-PROGRESSIVE_COLUMNS = ("Sequence", "Source File", "Source Path", "Word", "Reading", "Kana", "Score",
-                       "Occurrences (Global)", "Occurrences (File)", "Count (High)", "Count (Low)", "Count (Goal)", "Known Count",
-                       "Total Count", "Baseline %", "Current %", "New %", "Orth", "Forms", "Tier")
-
-
+# --- shadow mode (E1.1 05 §3; the comparison is replan_preview's: imported above) -------------------------------------- #
 def _load_plan(path):
     try:
         from app import plan_engine
@@ -663,56 +657,3 @@ def _stamped(run_signature):
     return analyzer.read_run_stamp(get_user_file("results")) == run_signature
 
 
-def _lists():
-    from app.path_utils import get_user_file, list_reader
-    out = {}
-    for name, key in (("priority_learning_list.csv", "priority"), ("progressive_learning_list.csv", "progressive")):
-        try:
-            with open(os.path.join(get_user_file("results"), name), encoding="utf-8-sig", newline="") as f:
-                out[key] = list(list_reader(f))
-        except OSError:
-            out[key] = []
-    return out
-
-
-def _same_value(want, got):
-    if isinstance(got, bool) or isinstance(got, str) or got is None:
-        return (want or "") == (got or "")
-    if isinstance(got, int):
-        try:
-            return int(want) == got
-        except (TypeError, ValueError):
-            return False
-    if isinstance(got, float):
-        try:
-            return abs(float(want) - got) <= 1e-9
-        except (TypeError, ValueError):
-            return False
-    return (want or "") == (got or "")
-
-
-def _differs(result, lists):
-    """The first difference between the engine's columns and a Generate's lists (05 §1's plan columns), or ""."""
-    for name, rows, columns in (("priority", result.priority, PRIORITY_COLUMNS),
-                                ("progressive", result.progressive, PROGRESSIVE_COLUMNS)):
-        want = lists.get(name) or []
-        if len(want) != len(rows):
-            return f"{name}: {len(rows)} rows, the Generate wrote {len(want)}"
-        for i, (w, r) in enumerate(zip(want, rows)):
-            for column in columns:
-                if not _same_value(w.get(column), r.get(column)):
-                    return (f"{name} row {i + 1} ({w.get('Word')}): {column} {r.get(column)!r}, "
-                            f"the Generate wrote {w.get(column)!r}")
-    return ""
-
-
-def _log_shadow(line):
-    """One line to `replan_shadow.log` in the local data folder's logs. Never raises."""
-    try:
-        from app.path_utils import get_local_data_path
-        folder = os.path.join(get_local_data_path(), "logs")
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, SHADOW_LOG), "a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " · " + line + "\n")
-    except Exception:
-        pass

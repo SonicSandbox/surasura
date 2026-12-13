@@ -12368,6 +12368,8 @@ def _store_add_source(self, path, placement=None):
     with self._writing():
         rows = self.conn.execute(sql).fetchall()
         same = [r for r in rows if r[1] and path_key(folder_path(r[1])) == key] or [r for r in rows if r[0] in alike]
+        if placement is not None:                    # FINISHED-VIDEOS E4 / E5: never two roots deciding one new file
+            _finished_overlap(self.conn, key, same, placement)
         for root_id, _held, kind in same[:1]:       # its row, its path as first written: its origins' keys stay
             if kind != "source":
                 self.conn.execute("UPDATE roots SET kind = 'source' WHERE id = ?", (root_id,))
@@ -12377,6 +12379,29 @@ def _store_add_source(self, path, placement=None):
                                     "VALUES ('source', ?, ?, 0, ?)", (norm, placement, _now())).lastrowid
         self._copy_dirty()
     return root_id
+
+
+def _finished_overlap(conn, key, same, placement):
+    """FINISHED-VIDEOS E4 / E5 (PROVISIONAL words): a folder added with a placement that is a folder read already
+    without it, inside one, or holding one, is refused with `NotASource` — two roots taking the same new file must never
+    decide between New arrivals and Finished, and a source read before never starts sending its episodes to Finished."""
+    placed = dict(conn.execute("SELECT id, placement FROM roots"))
+    if any(placed.get(r[0]) != placement for r in same):
+        raise NotASource(SOURCE_READ_ALREADY)
+    if same:
+        return
+    for _id, path, _kind in conn.execute("SELECT id, path, kind FROM roots WHERE kind IN ('source', 'source-off')"):
+        other = path_key(folder_path(path)).rstrip("/") + "/" if path else None
+        if other is None:
+            continue
+        if key.rstrip("/").startswith(other) or key.rstrip("/") + "/" == other:
+            raise NotASource(SOURCE_READ_ALREADY)
+        if other.startswith(key.rstrip("/") + "/"):
+            raise NotASource(SOURCE_HOLDS_ONE)
+
+
+SOURCE_READ_ALREADY = "Surasura reads that folder already: finish its shows from their rows"
+SOURCE_HOLDS_ONE = "That folder holds one Surasura reads already: choose the finished folder inside it"
 
 
 def _store_sources(self, all=False, counts=True):

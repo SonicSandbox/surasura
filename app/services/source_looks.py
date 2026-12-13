@@ -283,12 +283,15 @@ class SourceLooks:
         with self._lock:
             self._shown = bool(shown)
 
-    def add(self, path, then=None, first=False, book=None):
+    def add(self, path, then=None, first=False, book=None, placement=None):
         """*Read it where it is*: `then({"path", "root", "refused", "result", "audiobooks"})` on the worker. `book`
         (Kura-AB4: {epub, title}): `path` is that book's audiobook, the learner said (the book's *A folder on your
         computer…*) — the look pairs the one it finds there at its take-in (`sources.scan`'s `book`). `audiobooks`
-        (`_audiobooks_read`): what became of the folder's audiobooks, for the window's words. -> False once closed."""
-        return self._worker.put(self._add, path, then or _nothing, first, book) if not self._closing.is_set() else False
+        (`_audiobooks_read`): what became of the folder's audiobooks, for the window's words. `placement`
+        (FINISHED-VIDEOS: `library_store.FINISHED_PLACEMENT`, Finished's *Add what you finished before…*): written with
+        the root (`Store.add_source`), so every item its looks take in lands in Finished. -> False once closed."""
+        return self._worker.put(self._add, path, then or _nothing, first, book, placement) \
+            if not self._closing.is_set() else False
 
     def find_new_folder(self, root_id, path, then=None, language=None):
         """T6, a gone folder's *Find its new folder...*: `then({"old", "path", "root", "refused", "result", "state",
@@ -665,9 +668,10 @@ class SourceLooks:
             return None
         return settings_manager.placing_rules(rules)
 
-    def _add(self, path, then, first, book=None):
+    def _add(self, path, then, first, book=None, placement=None):
         answer = {"path": path, "root": None, "refused": None, "result": None, "arrivals": 0,
-                  "language": self.language, "audiobooks": None}
+                  "language": self.language, "audiobooks": None, "placement": placement,
+                  "waiting": 0}
         store = None
         try:
             store = self._store()
@@ -676,7 +680,7 @@ class SourceLooks:
             else:
                 from app import library_store as ls
                 try:
-                    root = store.add_source(path)
+                    root = store.add_source(path, **({"placement": placement} if placement else {}))
                 except ls.NotASource as e:
                     answer["refused"] = e.reason
                 else:
@@ -694,6 +698,8 @@ class SourceLooks:
                         item = store.item(item_id)
                         if item is not None and item["tier"] == "arrivals":
                             answer["arrivals"] += 1      # D6: the shows never shown wait there
+                        if item is not None and item["availability"] == "waiting":
+                            answer["waiting"] += 1       # FINISHED-VIDEOS: the videos taken in with no subtitle yet
                     self._follow_watches(store.sources(counts=False))
                     if not answer.get("later"):
                         answer["audiobooks"] = _audiobooks_read(store, path, book)
@@ -702,6 +708,9 @@ class SourceLooks:
         then(answer)
         if store is not None:
             self._publish(store, {})
+        if answer["waiting"]:
+            self._ask_tracks()                           # FINISHED-VIDEOS: its waiting videos' fill, then hato, now —
+            #                                              the one asker a look ends with, never a second
 
     def _stop(self, root_id, then):
         answer = {"root": root_id, "stopped": False, "language": self.language}

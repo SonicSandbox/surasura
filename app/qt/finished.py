@@ -119,6 +119,48 @@ def word_text(word, reading):
     return word if not reading or reading == word else f"{word}（{reading}）"
 
 
+def _videos_apart(paths):
+    """FINISHED-VIDEOS: the picks apart -> (folders that hold a video at any depth: read where they are; videos picked
+    alone: Q3, a line; the rest: today's copy). One walk per picked folder, stopping at its first video."""
+    from app.connect.runner import VIDEO_EXTENSIONS
+    folders, alone, rest = [], [], []
+    for p in paths:
+        if os.path.isdir(p):
+            (folders if _holds_video(p, VIDEO_EXTENSIONS) else rest).append(p)
+        elif os.path.splitext(p)[1].lower() in VIDEO_EXTENSIONS:
+            alone.append(p)
+        else:
+            rest.append(p)
+    return folders, alone, rest
+
+
+def _holds_video(folder, exts):
+    for _where, _dirs, files in os.walk(folder):
+        if any(os.path.splitext(f)[1].lower() in exts for f in files):
+            return True
+    return False
+
+
+def finished_read_line(name, answer):
+    """FINISHED-VIDEOS: the bar's line for a folder read into Finished (`SourceLooks.add`'s answer) — what it added and
+    how many of those wait for subtitles, nothing found there, everything in already, or why it couldn't be read."""
+    refused = answer.get("refused")
+    result = answer.get("result") or {}
+    if refused:
+        return strings.FIN_IMPORT_FAILED.format(why=strings.SOURCES_NO_LIBRARY if refused == "no-library" else
+                                                strings.store_reason(refused))
+    if answer.get("later"):
+        return strings.SOURCES_READ_LATER.format(name=name)
+    if not result.get("reachable", True):
+        return strings.SOURCES_UNREACHABLE.format(name=name)
+    added, waiting = result.get("added") or 0, answer.get("waiting") or 0
+    if added and waiting:
+        return strings.FIN_IMPORTED_WAITING.format(n=f"{added:,}", w=f"{waiting:,}")
+    if added:
+        return strings.FIN_IMPORTED.format(n=f"{added:,}")
+    return strings.FIN_IMPORT_NOTHING if result.get("found") else strings.FIN_IMPORT_NONE_FOUND.format(name=name)
+
+
 def _cant_line(job):
     """HELP-1213: the bar's line for what an import couldn't take (`ImportJob.left`: a file of another kind, a book
     locked or without the library's language, a folder with nothing to take), by its name — or None."""
@@ -646,6 +688,13 @@ class FinishedActions(QObject):
             paths = [p for p in paths if p not in mine]
             if not paths:
                 return None
+        folders, alone, paths = _videos_apart(paths)     # FINISHED-VIDEOS: videos are read where they are
+        if alone:
+            self._say(strings.FIN_IMPORT_VIDEO_FILE)     # Q3: a video picked alone adds nothing (its folder does)
+        for folder in folders:
+            self.read_finished(folder)
+        if not paths:
+            return None
         from app.services import finished_import
         ticket = _ImportTicket("")
         job = finished_import.ImportJob(self.language, paths, _TicketWriter(self.writer, ticket),
@@ -658,6 +707,40 @@ class FinishedActions(QObject):
         self.import_job = job
         self._show_importing(True)
         return job
+
+    def read_finished(self, folder):
+        """FINISHED-VIDEOS: a picked folder that holds videos, read where it is as a source whose items land in Finished
+        (`SourceLooks.add(placement=FINISHED_PLACEMENT)`: the root and its placement in one write, then its first look on
+        the looks' worker; its waiting videos are filled in place by their tracks, hato and the audio, as any source's).
+        What it found said in the bar once the look answers. Without the looks (a 2.x library), copied as text is.
+        -> True when it was asked."""
+        looks = getattr(self.win, "looks", None)
+        if looks is None:
+            return False
+        from app.library_store import FINISHED_PLACEMENT
+        name = os.path.basename(os.path.normpath(folder)) or folder
+        p = qpress.begin(None, ("finished-folder", os.path.normpath(folder)), win=self.win)
+        if p is None:
+            return True                                  # its look asked already, still running: asked once
+        relay = bridge.Relay(self.page)
+        relay.said.connect(lambda answer: self._finished_read(name, answer, relay, p))
+        try:
+            asked = bool(looks.add(os.path.normpath(folder), relay.call, placement=FINISHED_PLACEMENT))
+        except Exception:
+            qpress.end(p, self.win, failed=True)
+            raise
+        if not asked:
+            qpress.end(p, self.win, failed=True)
+        elif looks.busy() if hasattr(looks, "busy") else False:
+            self._say(strings.FIN_IMPORT_READING.format(name=name))
+        return asked
+
+    def _finished_read(self, name, answer, relay, p=None):
+        relay.deleteLater()
+        refused = answer.get("refused")
+        if p is not None and p.live():
+            qpress.end(p, self.win, failed=bool(refused))
+        self._say(finished_read_line(name, answer))
 
     def _show_importing(self, on):
         b = self.page.importer

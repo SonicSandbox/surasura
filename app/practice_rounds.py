@@ -72,7 +72,7 @@ EXAMPLE_CHARS = 120             # a pattern's example note, at most
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
 SKILLS = {"chat": "conversation", "reading": "reading", "quiz": "recognition", "recognize": "recognition",
           "cloze": "recognition", "produce": "output", "write": "writing", "review": "review",
-          "dictation": "listening"}
+          "dictation": "listening", "passage": "reading"}
 LEVEL_RESULTS = 20
 LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10

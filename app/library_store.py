@@ -6455,6 +6455,17 @@ class Store:
                         row["finished_at"] = done
             return out
 
+    def seen_items(self):
+        """Piyo's passage round (2026-12-13): [(rel_path, when)] of every item the learner has seen — watched, or in
+        Finished — newest first; `when` the store's UTC stamp (watched_at, else graduated_at; None before the dates,
+        last). One read transaction."""
+        with self._reading():
+            at = "watched_at" if self._dates_column() else "NULL"
+            rows = [(rel, seen or done) for rel, seen, done in self.conn.execute(
+                f"SELECT rel_path, {at}, graduated_at FROM items WHERE watched != 0 OR tier = 'graduated' "
+                "ORDER BY ord, id")]
+        return sorted(rows, key=lambda row: row[1] or "", reverse=True)
+
     def watched_dates(self, ids=None):
         """Kura-WD: {item id: the date it was marked watched} of every watched item with a date (of `ids` only, when
         given) — a file's own sighting, beside its show's (`seen_dates`). A mark made before the dates is not in it.

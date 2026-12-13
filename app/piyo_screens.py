@@ -32,6 +32,16 @@ MENU = (
     ("surprise", "🎲 Surprise me! (adaptive mix)", "surasura_practice_start(kind=\"workout\")"),
     ("listening", "🎧 Listening (type what Surasura says)", "surasura_practice_start(kind=\"dictation\")"),
 )
+# A bonus line, only when the learner has seen something to read from (status `passage`): after the rest
+BONUS = ("passage", "📚 Bonus: a passage from something you've watched or read",
+         "surasura_practice_start(kind=\"passage\")")
+
+
+def entries(status):
+    """The menu's lines for `status`: MENU, then the bonus passage when there is something seen to read from."""
+    return MENU + ((BONUS,) if status.get("passage") else ())
+
+
 # The progress skills behind each line, for "you haven't practised it since"
 MENU_SKILLS = {"writing": ("writing",), "speaking": ("conversation",), "vocabulary": ("recognition", "output"),
                "reading": ("reading",), "listening": ("listening",)}
@@ -72,7 +82,7 @@ def day_screen(language, status, skills_last, now=None, extra=()):
         lines.append(f"- ⏱️ Today: {status.get('minutes_today', 0)}/{status['daily_minutes']} min")
     lines += [f"- {line}" for line in extra]
     lines += ["", "**What would you like to practice today?**", ""]
-    for n, (key, line, _call) in enumerate(MENU, 1):
+    for n, (key, line, _call) in enumerate(entries(status), 1):
         text = line.replace("{due}", str(status.get("reviews_due", 0)))
         when = since(key, skills_last, now)
         if key == "listening" and status.get("listening_off"):
@@ -90,7 +100,7 @@ def menu(status, skills_last, now=None):
     """The menu's entries [{n, key, line, call[, since]}] — what each number starts."""
     now = now or datetime.now()
     out = []
-    for n, (key, line, call) in enumerate(MENU, 1):
+    for n, (key, line, call) in enumerate(entries(status), 1):
         row = {"n": n, "key": key, "line": line.replace("{due}", str(status.get("reviews_due", 0))),
                "call": call.replace("{vocab}", VOCAB_KINDS[now.toordinal() % len(VOCAB_KINDS)])}
         when = since(key, skills_last, now)
@@ -457,7 +467,7 @@ MIX = {"item": """## Exercise {N}: {step: Warm-up, Drill 1, Drill 2, Task}
 **Type your answer:**"""}
 
 # A kind's screens: what its brief carries (every kind closes with its summary, or SESSION_COMPLETE)
-BY_KIND = {"write": WRITING, "chat": SPEAKING, "reading": READING, "recognize": VOCABULARY, "cloze": VOCABULARY,
+BY_KIND = {"write": WRITING, "chat": SPEAKING, "reading": READING, "passage": READING, "recognize": VOCABULARY, "cloze": VOCABULARY,
            "produce": VOCABULARY, "review": REVIEW, "workout": MIX}
 SKIP = {"recognize": ("produce", "cloze"), "cloze": ("recognize", "produce"), "produce": ("recognize", "cloze")}
 

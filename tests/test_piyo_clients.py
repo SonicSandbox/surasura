@@ -154,3 +154,19 @@ def test_every_piyo_command_is_an_mcp_prompt_for_apps_without_the_plugin():
     assert 'surasura_practice_start(kind="review")' in text and "only particles" in text
     review = next(p for p in listed.prompts if p.name == "piyo-review")
     assert [a.name for a in review.arguments] == ["request"] and "Started only" not in review.description
+
+
+def test_the_ready_guard_reads_the_learners_message_in_a_codex_rollout(tmp_path):
+    def rollout(said):
+        lines = [{"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "Type ready."}]}},
+                 {"type": "response_item", "payload": {"type": "message", "role": "user",
+                  "content": [{"type": "input_text", "text": said}]}}]
+        path = tmp_path / "rollout-2026-12-13T10-00-00-r.jsonl"
+        path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+        return str(path)
+    def play(path):
+        return hooks.handle("pre-tool", {"tool_name": "mcp__surasura__surasura_listening_status",
+                                         "transcript_path": path, "tool_input": {"round_id": "r", "play": True}})[0]
+    assert play(rollout("ready")) == ""
+    assert "deny" in play(rollout("how does this work?"))

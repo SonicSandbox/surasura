@@ -251,3 +251,43 @@ def test_precompact_keeps_the_newest_five_copies(monkeypatch):
     hooks.handle("pre-compact", {})
     kept = sorted(n for n in os.listdir(backups) if n.startswith("precompact-"))
     assert len(kept) == 5 and kept[0] == "precompact-20261201-000003"
+
+
+def _play(path, play=True, name="mcp__surasura__surasura_listening_status"):
+    return _deny({"tool_name": name, "transcript_path": path, "tool_input": {"round_id": "r1", "play": play}})
+
+
+def test_the_player_opens_only_once_the_learner_has_typed_ready(tmp_path):
+    """The instructions come first and the audio only when the learner says so (the learner's report, 2026-12-13:
+    the audio started while the instructions were still on screen)."""
+    asked = _transcript(tmp_path, ("user", "/piyo:listening"), ("say", "Type each line as you hear it. Type ready."))
+    got = _play(asked)
+    assert got["permissionDecision"] == "deny" and "ready" in got["permissionDecisionReason"]
+    assert _play(asked, play=False) is None                       # asking how it's coming along is fine
+    assert _deny({"tool_name": "mcp__surasura__surasura_listening_round", "transcript_path": asked,
+                  "tool_input": {"lines": ["x"]}}) is None
+    for said in ("ready", "Ready!", "I'm ready.", "redo", "Klar", "準備OK", "準備できた！", "好了", "准备好了", "レディ"):
+        assert _play(_transcript(tmp_path, ("say", "Type ready."), ("user", said))) is None, said
+    for said in ("what do I do?", "not ready yet", "ready? what's that"):
+        assert _play(_transcript(tmp_path, ("say", "Type ready."), ("user", said))), said
+    # its polling after ready (tool results are no learner message), in blocks as Claude Code writes them
+    blocks = _transcript(tmp_path, ("user", [{"type": "text", "text": "ready"}]), ("say", "Starting it."),
+                         ("check", ["x"]))
+    assert _play(blocks) is None
+    assert _play(_transcript(tmp_path, ("user", "ready"), ("user", "wait, again?"))) is not None
+
+
+def test_the_ready_guard_is_in_the_plugins_pre_tool_matcher():
+    import re
+    matcher = json.loads(hooks.plugin_files("x")["piyo/hooks/hooks.json"])["hooks"]["PreToolUse"][0]["matcher"]
+    assert re.fullmatch(matcher, "mcp__surasura__surasura_listening_status")
+    assert re.fullmatch(matcher, "mcp__plugin_x_surasura__surasura_listening_status")
+    assert re.fullmatch(matcher, "Write") and not re.fullmatch(matcher, "mcp__surasura__surasura_save_round")
+
+
+def test_a_dictations_rules_ask_for_ready_before_the_player_opens():
+    from app.cli import mcp_server
+    rules = " ".join(mcp_server.dictation_rules("friend", ["冒険"]))
+    assert "type ready" in rules and "never open the player in that reply" in rules
+    assert rules.index("type ready") < rules.index("play=true")
+    assert "type ready" in mcp_server.NEXT[mcp_server.DICTATION]

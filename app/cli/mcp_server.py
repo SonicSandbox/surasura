@@ -1267,8 +1267,8 @@ NEXT = {
              "in. ",
     "write": "Set the first task now, in the language you talk to the learner in. ",
     WORKOUT: "Start the warm-up now: draft its first item, check it, show it once it passes. ",
-    DICTATION: "Write the lines now (shown to no one), check them, send them with surasura_listening_round, and tell "
-               "the learner in a line that Surasura is voicing them. ",
+    DICTATION: "Write the lines now (shown to no one), check them, send them with surasura_listening_round, then tell "
+               "the learner how the round goes and ask them to type ready; open the player only after they do. ",
 }
 AIM_RULE = ("`aim_at` holds the learner's most frequent mistakes lately (a category, how many, the newest example): "
             "where it fits naturally, give them chances to get these right (a gap where the particle goes, a reply "
@@ -1349,10 +1349,12 @@ def dictation_rules(role, recent, keep=True):
         "surasura_check_text(line, mode=\"reading\") — the check surasura_listening_round makes — and rewrite until "
         "it passes.",
         "Never show the lines, or which words they hold, before the learner has typed them: they are the answers.",
-        "Send them all at once with surasura_listening_round(lines, title=\"Dictation\"); call "
-        "surasura_listening_status(round_id) until it is made, then surasura_listening_status(round_id, play=true): "
-        "the player has a pause after each line. Tell the learner to type each line as they hear it, numbered, all "
-        "at once or one by one (replaying is fine).",
+        "Send them all at once with surasura_listening_round(lines, title=\"Dictation\"). In that same reply tell the "
+        "learner how it goes: Surasura's player pauses after each line; type each line as you hear it, numbered, all "
+        "at once or one by one (replaying is fine). Ask them to type ready when they are set, and end there: never "
+        "open the player in that reply.",
+        "Only once they have typed ready: surasura_listening_status(round_id) until it is made, then "
+        "surasura_listening_status(round_id, play=true), and say in one short line that it's playing.",
         "Compare each typed line with yours: kana for a word written in kanji is right (say the kanji in a line); a "
         "missing or wrong sound, particle or word is a mistake. Show your line under theirs, then the feedback "
         "format below for that line.",

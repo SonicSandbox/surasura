@@ -2205,7 +2205,8 @@ def _borrow(steps, lang, job, words):
     this job with its own line beside it (`own`: what Nearest would cut, where it goes back to when the other
     episode gives no card — `_own_lines`) -> (the words, {item id: {"video", "file", "subtitle", "pairing",
     "title"}}: the episodes they are cut from). An episode that can't be picked from now (its subtitle or video
-    gone, the library busy, the word not offered there): its words keep their own lines, as Nearest.
+    gone, the library busy, the word not offered there): its words keep their own lines, as Nearest (one whose own
+    line is unwatched keeps its mark: it waits).
     CONNECT-28 s5 (OPEN 30 a, Sonic 2026-12-12): a word whose line there gives its card another form than its own
     line does (`sent`'s front, `pick.card_front`: それじゃ's own line, それじゃあ's there; 排队 here, 排隊 there) keeps
     its own line too — the card stays the word Nearest makes, and so does its duplicate check. s6 (Sonic 2026-12-13):

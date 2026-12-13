@@ -132,18 +132,27 @@ OWN_FORMS = {
 }
 
 
+@pytest.mark.parametrize("unwatched", [False, True], ids=["watched", "unwatched"])
 @pytest.mark.parametrize("case", [(lang, *c) for lang, cases in OWN_FORMS.items() for c in cases],
                          ids=lambda c: f"{c[0]}-{c[2]}-{c[3]}")
-def test_the_measure_is_the_front_its_own_line_gives_never_the_lists_spelling(tmp_path, monkeypatch, case):
+def test_the_measure_is_the_front_its_own_line_gives_never_the_lists_spelling(tmp_path, monkeypatch, case,
+                                                                              unwatched):
     # why: Nearest's card is named by its own line's front (かっこいい), and that is the card the learner may have:
     # a line there that names it by the list's spelling (格好良い) or a half-width one is another card all the same,
-    # while one that says かっこいい too is the same card with a better sentence
+    # while one that says かっこいい too is the same card with a better sentence — under *Spoilers* too (s6), where
+    # the word that isn't borrowed waits instead of going home
     lang, key, own, there, borrowed = case
-    _best_from(monkeypatch, {key})
+    _best_from(monkeypatch, {key}, unwatched=unwatched)
     steps = FakeSteps(str(tmp_path), {"line": {lang: [1]}, "queue": {lang: [1]}, "words": {"1": [key], "2": [key]},
                                       "fronts": {"1": {key[0]: own}, "2": {key[0]: there}}})
-    jobs, picked, made = _run(steps, str(tmp_path / "ledger.sqlite"), lang)
-    word = next(w for w in picked["words"] if w["word"] == key[0])
+    path = str(tmp_path / "ledger.sqlite")
+    jobs, picked, made = _run(steps, path, lang)
+    word = next((w for w in picked["words"] if w["word"] == key[0]), None)
+    if unwatched and not borrowed:
+        assert word is None and made == [] and "sources" not in picked
+        with Ledger(path) as ledger:
+            assert waiting_of(ledger.conn, lang) == {1: [key]}
+        return
     assert (word.get("from") == 2) is borrowed and word["sent"] == [there if borrowed else own]
     assert ("sources" in picked) is borrowed and made == [key[0]]
 

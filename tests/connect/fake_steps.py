@@ -259,7 +259,10 @@ class FakeSteps:
             words = self.plan.get("words") or {}
             candidates = [tuple(w) for w in words.get(str(job["item_id"]), WORDS.get(job["item_id"], []))]
         carded = self._carded()
-        chosen = [{"word": w, "reading": r, "orth": w, "sent": [w], "line_start": 10.0 + n, "line_end": 12.5 + n,
+        # `fronts` ({item: {word: front}}, CONNECT-28 s5): the form a word's line there names its card by (`sent`)
+        fronts = (self.plan.get("fronts") or {}).get(str(job["item_id"])) or {}
+        chosen = [{"word": w, "reading": r, "orth": w, "sent": [fronts.get(w, w)], "line_start": 10.0 + n,
+                   "line_end": 12.5 + n,
                    "line_text": f"{w}の台詞", "predicted_class": "word"}
                   for n, (w, r) in enumerate(candidates) if w not in carded]
         return {"words": chosen, "file": f"/library/{job['item_id']}.ja.srt", "subtitle": "/runs/copy.srt",

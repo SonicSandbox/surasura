@@ -5606,7 +5606,7 @@ class Store:
             change = self._change(cmd, "merge_works")
             if not self._merge_into(cmd, change, keep_id, list(dict.fromkeys(other_ids))):
                 return None
-            self._drop_apart(keep_id, other_ids)
+            self._drop_apart([o for o in other_ids if o != keep_id], change)
             return change
 
     def split_work(self, item_ids, title):
@@ -5709,12 +5709,18 @@ class Store:
             self._set_meta({"kept_apart": _dumps(pairs + new), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
         return True
 
-    def _drop_apart(self, keep_id, other_ids):
-        pairs = json.loads(self._meta().get("kept_apart") or "[]")
-        gone = set(other_ids)
+    def _drop_apart(self, gone_ids, change):
+        """*Same title as …* / *Same show as…*: the user's *Keep apart* answers naming a title merged away go (the
+        kept title's own stay). The list before and after go in the merge's `change.works["apart"]`, so its Undo gives
+        them back (KEEP-APART s2, `_undo_apart`, as `_carry_apart`)."""
+        before = self._meta().get("kept_apart") or "[]"
+        pairs = json.loads(before)
+        gone = set(gone_ids)
         kept = [p for p in pairs if not gone & set(p)]
         if kept != pairs:
-            self._set_meta({"kept_apart": _dumps(kept)})
+            after = _dumps(kept)
+            self._set_meta({"kept_apart": after})
+            change.works.setdefault("apart", []).append((before, after))
 
     def same_titles(self):
         """*Same title?* (05 §5.3, G2.2-6): groups of works whose folded titles are one show (a8: `show_key`, so `Show`
@@ -6416,8 +6422,9 @@ class Store:
             if apart:
                 raise ValueError(apart)
             merged = self._change(cmd, "merge_works")
-            self._merge_into(cmd, merged, keep, [w for w in works if w != keep])
-            self._drop_apart(keep, works)
+            gone = [w for w in works if w != keep]
+            if self._merge_into(cmd, merged, keep, gone):
+                self._drop_apart(gone, merged)                   # (the kept title's own answers stay: KEEP-APART s2)
         change = self._change(cmd, "join")
         target, created, carved = parts[0][0], [], []
         if not parts[0][2]:                                     # LM11: the first is rows taken out of their piece

@@ -132,7 +132,8 @@ def run_quietly(settings, list_current=None, job=None, settled=None):
     Returns one line for the dashboard's log, or `""` when there is nothing worth saying. Never raises.
 
     `list_current` is the dashboard's answer to "would Generate compute anything new?"
-    (`app.main.journey_is_current`) — the reorder waits on False; the Backfill does not read the list.
+    (`app.main.journey_is_current`) — the reorder waits on False; the Backfill doesn't: its 例文 reads the list whole, in one
+    read (`backfill.list_index`), whichever list is there.
     `job`: the caller's `spaced.Job`, or None (`reorder`).
     `settled`: a list, or None; each step run appends whether it reached Anki and finished (True: it ran, every card
     already in place included, or it needs a deck) or said "not now" / failed (False) — the window's focus keeps

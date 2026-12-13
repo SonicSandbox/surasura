@@ -470,15 +470,23 @@ def list_index(path):
     Orth, Word, Forms, the kana fold, the one-character rule), each row's `(Word, Reading)` by rank, the key
     the token store holds that word under — what 例文 looks a card up by first — and each row's Orth, the
     spelling a card written so is that row's own by (`match.another_word`). `({}, [], [])` for a missing or
-    unreadable list — a card is then read on its own, as before."""
-    index = match.build_index(path, language="ja")
-    if not index.rank_of:
-        return {}, [], []
+    unreadable list — a card is then read on its own, as before.
+
+    ONE read gives both (CARDS-1213): the ranks and the rows from two opens of the file shifted every row when a list
+    was written in between — a Generate, or the redraw from the plan after every plain move (F7) — and a card took
+    another row's word (24 of a learner's phrase cards got another word's 例文)."""
+    words = []
+
+    def rows(handle):
+        for row in list_reader(handle):
+            words.append((str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip()))
+            yield row
     try:
         with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-            words = [(str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip())
-                     for row in list_reader(handle)]
+            index = match.build_index(rows=rows(handle), language="ja")
     except (OSError, UnicodeError, csv.Error):
+        return {}, [], []
+    if not index.rank_of:
         return {}, [], []
     return index.rank_of, words, index.orths
 

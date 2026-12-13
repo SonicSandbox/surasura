@@ -141,7 +141,7 @@ def _result_text(block):
 def open_answers(transcript_path):
     """The answers the learner hasn't given yet: the newest round's words (a cloze, produce, review or mix round) not
     yet in a saved result, and the answers of the newest prompt check since the last saved result."""
-    calls, words, answered, prompt, dictating = {}, [], set(), [], False
+    calls, words, answered, prompt, dictating, spoken = {}, [], set(), [], False, []
     for entry in _entries(transcript_path):
         for block in _blocks(entry):
             if block.get("type") == "tool_use":
@@ -151,7 +151,7 @@ def open_answers(transcript_path):
                     prompt = [str(a) for a in given.get("answers") or [] if isinstance(a, str)]
                 elif name == "surasura_listening_round" and dictating:      # a dictation's lines are its answers
                     lines = given.get("lines")
-                    prompt = [str(x) for x in (lines.splitlines() if isinstance(lines, str) else lines or [])
+                    spoken = [str(x) for x in (lines.splitlines() if isinstance(lines, str) else lines or [])
                               if isinstance(x, str) and x.strip()]
                 elif name == "surasura_save_round" and given.get("results"):
                     for result in given["results"] if isinstance(given["results"], list) else []:
@@ -170,8 +170,10 @@ def open_answers(transcript_path):
                 dictating = kind == "dictation"
                 words = [w.get("word") for w in brief.get("round_words") or [] if isinstance(w, dict)
                          ] if kind in OPEN_KINDS else []
-                answered, prompt = set(), []
-    return [w for w in words if w and w not in answered] + prompt
+                answered, prompt, spoken = set(), [], []
+    # a dictation's lines are in its round words' order: a line goes once its word has a saved result
+    lines = [line for n, line in enumerate(spoken) if n >= len(words) or words[n] not in answered]
+    return [w for w in words if w and w not in answered] + prompt + lines
 
 
 def _last_text(transcript_path):

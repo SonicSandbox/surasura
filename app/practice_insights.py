@@ -26,6 +26,34 @@ ANKI_MISSES = 2                 # a round word missed this many times (and more 
 ANKI_MOST = 10
 REPORT_MISTAKES = 3
 _MILESTONE = re.compile(r"\((\d{4})-(\d{2})\)")
+REPORT_AFTER_HOURS = 4          # last week is done on Monday at this hour (a Sunday-night round saved after midnight)
+REPORT_WEEKS_BACK = 8           # a missed week's report is written when the learner comes back, this many weeks back
+CHECKED = ".weeks-checked"      # practice/sessions/: the newest week looked at (an empty week is looked at once)
+WORD_KINDS = ("recognize", "cloze", "produce", "quiz")     # the answers that are about the word itself
+_READ = {}                      # path -> (mtime, round): each round file parsed once a process
+
+
+def recent_rounds(language, days, now=None):
+    """The rounds saved in the last `days` days (by file time, as `progress` reads them), each parsed once a process
+    while unchanged; unreadable ones passed over."""
+    now = now or datetime.now()
+    cutoff = (now - timedelta(days=days)).timestamp()
+    out = []
+    for mtime, path in pr._newest(language):
+        if mtime < cutoff:
+            break
+        hit = _READ.get(path)
+        if hit and hit[0] == mtime:
+            data = hit[1]
+        else:
+            try:
+                data = pr._read(path, language)
+            except ValueError:
+                data = None
+            _READ[path] = (mtime, data)
+        if data and pr._when(data.get("started")):
+            out.append(data)
+    return out
 
 
 # --- the levels a target leaves ------------------------------------------------------------------------------- #
@@ -49,7 +77,7 @@ def _rung(level, language):
 def _day_minutes(language, since, now):
     """{date: minutes} practised from `since` to `now` (the rounds started then)."""
     out = {}
-    for data in pr._all_rounds(language):
+    for data in recent_rounds(language, (now.date() - since).days + 2, now):
         began = pr._when(data.get("started"))
         if began and since <= began.date() <= now.date():
             out[began.date()] = out.get(began.date(), 0) + pr.minutes_of(data)
@@ -70,17 +98,19 @@ def pace(language, now=None):
         return None
     out = {}
     try:
-        made = pr._when((pr._profile_file(language) or {}).get("created"))   # (the view leaves it out)
+        raw = pr._profile_file(language) or {}                  # (the view leaves these out)
     except (ValueError, OSError, AttributeError):
-        made = None
+        raw = {}
+    made = pr._when(raw.get("daily_minutes_set")) or pr._when(raw.get("created"))   # the goal counts from when set
     since = max(now.date() - timedelta(days=PACE_DAYS - 1), made.date() if made else date.min)
     days = (now.date() - since).days + 1
     if daily:
         minutes = _day_minutes(language, since, now)
-        done, goal = sum(minutes.values()), daily * days
+        # today counts only as far as it has gone: a morning is no day missed
+        done, goal = sum(minutes.values()), daily * (days - 1) + min(daily, minutes.get(now.date(), 0))
         out.update(minutes=done, goal_minutes=goal, days=days, practice_days=len(minutes))
         share = done / goal if goal else 1
-        if days < PACE_NEW_DAYS:
+        if days <= PACE_NEW_DAYS:
             out["status"] = "just_started"
         elif share >= ON_TRACK:
             out["status"] = "on_track"
@@ -106,8 +136,7 @@ def pace(language, now=None):
         if found and (int(found.group(1)), int(found.group(2))) >= (now.year, now.month):
             out["next_milestone"] = step
             break
-    out.setdefault("status", "on_track" if out else "just_started")
-    return out
+    return out or None
 
 
 # --- round words that keep failing ---------------------------------------------------------------------------- #
@@ -118,11 +147,15 @@ def anki_check(language, now=None):
     now = now or datetime.now()
     cutoff = now - timedelta(days=pr.PROGRESS_DAYS)
     tally = {}
-    for data in pr._all_rounds(language):
+    for data in recent_rounds(language, pr.PROGRESS_DAYS, now):
+        round_kind = (data.get("round") or {}).get("kind", pr.PRODUCE)
         words = {w.get(k) for w in data.get("words") or [] if isinstance(w, dict) for k in ("word", "orth")
                  if isinstance(w.get(k), str)}
         for item in data.get("results") or []:
             if not isinstance(item, dict) or not isinstance(item.get("ok"), bool) or item.get("review"):
+                continue
+            kind = item.get("kind") if isinstance(item.get("kind"), str) else round_kind
+            if kind not in WORD_KINDS:      # a dictation's or a task's miss is about its line, not the word
                 continue
             word, when = item.get("word"), pr._when(item.get("at"))
             if word not in words or not when or when < cutoff:
@@ -151,11 +184,13 @@ def week_markdown(language, year, week, rounds, now=None):
         day = pr._when(data["started"]).date()
         minutes[day] = minutes.get(day, 0) + pr.minutes_of(data)
         kind = (data.get("round") or {}).get("kind", pr.PRODUCE)
+        kind = kind if isinstance(kind, str) else "?"
         kinds[kind] = kinds.get(kind, 0) + 1
         for item in data.get("results") or []:
             if not isinstance(item, dict) or not isinstance(item.get("ok"), bool):
                 continue
-            skill = pr.SKILLS.get(item.get("kind") if item.get("kind") in pr.SKILLS else kind)
+            step = item.get("kind")
+            skill = pr.SKILLS.get(step if isinstance(step, str) and step in pr.SKILLS else kind)
             if skill:
                 row = skills.setdefault(skill, [0, 0])
                 row[0], row[1] = row[0] + item["ok"], row[1] + 1
@@ -191,21 +226,37 @@ def week_markdown(language, year, week, rounds, now=None):
 
 
 def weekly_report(language, now=None):
-    """Once a new week has begun: last week's report in practice/sessions/week-YYYY-Www.md -> its path, or None
-    (written already, or no round last week). Never raises: a report that fails is logged."""
+    """Once a week is done (Monday REPORT_AFTER_HOURS on): its report in practice/sessions/week-YYYY-Www.md, and any
+    week before it missed while the learner was away (REPORT_WEEKS_BACK at most) -> the newest path written, or None.
+    A week with no round gets none; a marker keeps the weeks already looked at from being read again. Never raises: a
+    report that fails is logged."""
     now = now or datetime.now()
-    year, week = (now - timedelta(days=7)).isocalendar()[:2]
+    done = (now - timedelta(days=7, hours=REPORT_AFTER_HOURS)).isocalendar()[:2]
     try:
-        path = week_path(language, year, week)
-        if os.path.exists(path):
+        marker = os.path.join(pr.folder(language), pr.SESSIONS, CHECKED)
+        try:
+            with open(marker, encoding="utf-8") as f:
+                checked = tuple(int(x) for x in f.read().strip().split("-W"))
+        except (OSError, ValueError):
+            checked = None
+        if checked == done:
             return None
-        rounds = [d for d in pr._all_rounds(language) if pr._when(d["started"]).isocalendar()[:2] == (year, week)]
-        if not rounds:
-            return None
+        start = date.fromisocalendar(*done, 1) - timedelta(weeks=REPORT_WEEKS_BACK - 1)
+        weeks = {}
+        for data in recent_rounds(language, (now.date() - start).days + 8, now):
+            week = pr._when(data["started"]).isocalendar()[:2]
+            if week <= done and (checked is None or week > checked) and pr._when(data["started"]).date() >= start:
+                weeks.setdefault(week, []).append(data)
         from app.anki_sync import _atomic_write_bytes
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        _atomic_write_bytes(path, week_markdown(language, year, week, rounds, now).encode("utf-8"))
-        return path
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        newest = None
+        for (year, week), rounds in sorted(weeks.items()):
+            path = week_path(language, year, week)
+            if not os.path.exists(path):
+                _atomic_write_bytes(path, week_markdown(language, year, week, rounds, now).encode("utf-8"))
+                newest = path
+        _atomic_write_bytes(marker, f"{done[0]}-W{done[1]:02d}\n".encode("utf-8"))
+        return newest
     except Exception:
         import logging
         logging.getLogger(__name__).exception("Piyo's weekly report wasn't written")

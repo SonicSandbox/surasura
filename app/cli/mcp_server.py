@@ -795,6 +795,9 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         why = listening.why_not(lang, verbs.settings())
         if why:
             raise ToolError(f"A dictation needs Surasura's voices: {why} Pick another kind meanwhile.")
+        if source != PRODUCE_SOURCE and saved is None:
+            raise ToolError(f"A dictation reads only words the learner knows (Surasura voices only such lines): leave "
+                            f"source out, or use source {PRODUCE_SOURCE}.")
     filtered = None
     if saved is None:
         if kind == PRODUCE and batch not in (None, "", 1):
@@ -859,7 +862,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
     elif kind in DRILLS + ("write",):
         rules = drill_rules(kind, role, recent, ahead=source not in ANKI_SOURCES)
     elif kind == DICTATION:
-        rules = dictation_rules(role, recent)
+        rules = dictation_rules(role, recent, keep)
     elif source in ANKI_SOURCES:                        # after the round words' rule: what these words are
         rules.insert(5, ANKI_SOURCES[source]["rule"])
         if filtered:
@@ -876,7 +879,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         out["from_files"] = about
         out["batches"] = batches
     rules.append(feedback_rule(lang))
-    if kind in (PRODUCE, "write", MIX) + DRILLS:
+    if kind in (PRODUCE, "write", MIX, DICTATION) + DRILLS:
         # the target check reads each word with its round reading (臭い is におい here, never くさい)
         state.readings[lang] = {w["word"]: w["reading"] for w in out["round_words"] if w["reading"]}
     if kind == PRODUCE:
@@ -1237,7 +1240,7 @@ def drill_rules(kind, role, recent, ahead=False):
     return rules + ["Keep it short. No translation unless the learner asks."]
 
 
-def dictation_rules(role, recent):
+def dictation_rules(role, recent, keep=True):
     """A dictation's rules (PIYO-FLUENT s3 extras; PROVISIONAL words): one short line per round word, never shown
     before the learner types it, voiced by surasura_listening_round and played with the pause after each line; each
     typed line compared, its mistakes named, saved with a pattern of what was misheard so it comes back as a review."""
@@ -1246,8 +1249,9 @@ def dictation_rules(role, recent):
     return [
         KINDS[DICTATION][1],
         f"Write one short line per round word, in its order: something {who} would say ({register}), 1 sentence, "
-        f"with the round word and otherwise only words the learner knows: {known}, and easy everyday words. Check "
-        "each with surasura_check_text(line, mode=\"chat\", targets=[the word]) and rewrite until it passes.",
+        f"with the round word and otherwise only words the learner knows: {known}. Check each with "
+        "surasura_check_text(line, mode=\"reading\") — the check surasura_listening_round makes — and rewrite until "
+        "it passes.",
         "Never show the lines, or which words they hold, before the learner has typed them: they are the answers.",
         "Send them all at once with surasura_listening_round(lines, title=\"Dictation\"); call "
         "surasura_listening_status(round_id) until it is made, then surasura_listening_status(round_id, play=true): "
@@ -1256,9 +1260,10 @@ def dictation_rules(role, recent):
         "Compare each typed line with yours: kana for a word written in kanji is right (say the kanji in a line); a "
         "missing or wrong sound, particle or word is a mistake. Show your line under theirs, then the feedback "
         "format below for that line.",
-        "Save one result per line: word: its round word, kind dictation, ok, and for a mistake its category and a "
+        ("Save one result per line: word: its round word, kind dictation, ok, and for a mistake its category and a "
         "pattern naming what was misheard (\"long vowels: おばさん vs おばあさん\", \"small っ\", \"は heard as わ\"), so "
-        "it comes back as a review. Never the round word itself as the pattern.",
+        "it comes back as a review. Never the round word itself as the pattern." if keep else
+         "Rounds aren't kept, so there is nothing to save: say in a line which sounds to listen for."),
         "Keep it short. No translation unless the learner asks.",
     ]
 

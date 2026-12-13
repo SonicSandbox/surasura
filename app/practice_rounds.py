@@ -297,6 +297,9 @@ def _session(done, summary, strengths, focus_next):
     return out
 
 
+_AUDIO = {}                         # (lines folder, its mtime) -> seconds: a made round's audio read once a process
+
+
 def audio_seconds(language, round_id):
     """A listening round's voiced lines (practice/<round_id>/lines/NN.wav), in seconds: each heard once. 0 before
     they are made, or when they can't be read."""
@@ -305,14 +308,18 @@ def audio_seconds(language, round_id):
     total = 0.0
     try:
         names = [n for n in os.listdir(here) if n.endswith(".wav")]
+        key = (here, os.path.getmtime(here), len(names))
     except OSError:
         return 0
+    if key in _AUDIO:
+        return _AUDIO[key]
     for name in names:
         try:
             with wave.open(os.path.join(here, name), "rb") as w:
                 total += w.getnframes() / float(w.getframerate() or 1)
         except (OSError, EOFError, wave.Error):
             continue
+    _AUDIO[key] = total
     return total
 
 
@@ -320,7 +327,10 @@ def minutes_of(data):
     """How long a round took, in whole minutes: from its start to its end (or its last save), 1 at least and
     ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times. A listening
     round (made on the PC, never "ended") counts its audio, each line heard once."""
-    if (data.get("round") or {}).get("kind") == "listening" and data.get("language") and data.get("round_id"):
+    choices = data.get("round") or {}
+    if choices.get("kind") == "listening" and data.get("language") and data.get("round_id"):
+        if str(choices.get("title") or "").lower().startswith("dictation"):
+            return 0                        # a dictation's lines: its own round counts the time
         seconds = audio_seconds(data["language"], data["round_id"])
         return max(1, min(ROUND_MINUTES_MOST, round(seconds / 60))) if seconds else 0
     start, end = _when(data.get("started")), _when(data.get("ended") or data.get("saved"))
@@ -908,6 +918,8 @@ def set_profile(language, explain_in=None, level=None, interests=None, start_ove
                 kept = os.path.join(folder(language), f"profile-{stamp}-{n}.json")
             _atomic_write_json(kept, data)
             data = {}
+        if "daily_minutes" in given and given["daily_minutes"] != data.get("daily_minutes"):
+            data["daily_minutes_set"] = datetime.now().isoformat(timespec="seconds")   # the pace counts from here
         for key, value in given.items():
             if value:
                 data[key] = value

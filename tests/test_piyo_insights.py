@@ -27,6 +27,8 @@ def _made(days_ago, **fields):
     path = os.path.join(pr.folder("ja"), pr.PROFILE)
     data = json.load(open(path, encoding="utf-8"))
     data["created"] = (datetime.now() - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    if "daily_minutes_set" in data:
+        data["daily_minutes_set"] = data["created"]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
 
@@ -80,7 +82,7 @@ def test_last_weeks_report_is_written_once_and_never_for_an_empty_week():
     _set_up("ja")
     pr.set_profile("ja", daily_minutes=15)
     now = datetime(2026, 11, 30, 9, 0)                      # a Monday: last week is 2026-W48
-    assert insights.weekly_report("ja", now) is None
+    assert insights.weekly_report("ja", datetime(2026, 11, 30, 2, 0)) is None     # before 04:00 Sunday isn't done
     miss = {"word": "Q1", "ok": False, "category": "particles", "pattern": "は vs が"}
     _round("cloze", datetime(2026, 11, 25, 20, 0), ended_after=20, results=[miss, {"word": "Q2", "ok": True}])
     _round("chat", datetime(2026, 11, 27, 20, 0), ended_after=10)
@@ -91,6 +93,25 @@ def test_last_weeks_report_is_written_once_and_never_for_an_empty_week():
     assert "30 min on 2 days (goal 15 min a day: met on 1)" in text and "recognition 1/2 (50%)" in text
     assert "particles (1)" in text
     assert insights.weekly_report("ja", now) is None        # once
+    assert open(os.path.join(os.path.dirname(path), insights.CHECKED)).read().strip() == "2026-W48"
+
+
+def test_a_week_missed_while_away_gets_its_report_and_an_empty_week_none():
+    _set_up("ja")
+    _round("chat", datetime(2026, 11, 4, 20, 0), ended_after=10)          # 2026-W45; W46-W48 nothing
+    path = insights.weekly_report("ja", datetime(2026, 11, 30, 9, 0))
+    assert path.endswith("week-2026-W45.md")
+    assert [n for n in sorted(os.listdir(os.path.dirname(path))) if n.startswith(("week-", "."))] == [
+        insights.CHECKED, "week-2026-W45.md"]
+
+
+def test_a_new_daily_goal_counts_from_the_day_it_was_set():
+    _set_up("ja")
+    _made(60, name="Mattias")
+    pr.set_profile("ja", daily_minutes=30)                  # set today, months after set-up
+    assert insights.pace("ja")["status"] == "just_started"
+    got = insights.pace("ja", datetime.now().replace(hour=8))
+    assert got["goal_minutes"] == 0                         # this morning: no day missed yet
 
 
 def _wav(path, seconds):
@@ -130,8 +151,10 @@ def test_dictation_starts_with_its_rules_or_says_why_it_cant(monkeypatch):
     _write_list()
     from app import listening
     monkeypatch.setattr(listening, "why_not", lambda *_a: None)
+    from tests.test_piyo_today import TODAYS
+    monkeypatch.setattr(mcp_server, "anki_words", lambda *_a, **_k: list(TODAYS))     # known words stand in for Anki
     async def start(client):
-        return await client.call_tool("surasura_practice_start", {"words": 2, "kind": "dictation", "source": "soon"})
+        return await client.call_tool("surasura_practice_start", {"words": 2, "kind": "dictation"})
     brief = _data(_run(_state(), start))
     text = " ".join(brief["rules"])
     assert "surasura_listening_round" in text and "Never show the lines" in text and "pattern" in text
@@ -139,6 +162,11 @@ def test_dictation_starts_with_its_rules_or_says_why_it_cant(monkeypatch):
     monkeypatch.setattr(listening, "why_not", lambda *_a: "Surasura's voices aren't installed.")
     said = _run(_state(), start)
     assert said.is_error and "needs Surasura's voices" in said.content[0].text
+    monkeypatch.setattr(listening, "why_not", lambda *_a: None)
+    async def soon(client):
+        return await client.call_tool("surasura_practice_start", {"kind": "dictation", "source": "soon"})
+    said = _run(_state(), soon)
+    assert said.is_error and "only words the learner knows" in said.content[0].text
 
 
 def test_a_dictation_line_shown_before_it_is_typed_is_blocked(tmp_path):
@@ -180,3 +208,21 @@ def test_today_and_progress_carry_pace_anki_check_and_the_weekly_report(monkeypa
     assert got["weekly_report"].startswith("week-") and "pace" in got["how_to_use"]
     progress = _data(_run(state, lambda client: client.call_tool("surasura_progress", {})))
     assert progress["pace"]["status"] == "behind" and progress["anki_check"][0]["misses"] == 2
+
+
+def test_a_dictations_later_lines_stay_hidden_after_the_first_lines_result_is_saved(tmp_path):
+    from tests.test_piyo_hooks import BRIEF
+    from app import piyo_hooks as hooks
+    dictation = dict(BRIEF, round=dict(BRIEF["round"], kind="dictation"))
+    lines = ["週末は冒険したよ。", "会議の議事録を書いた。"]
+    def tool(id_, name, given):
+        return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id_, "input": given,
+                                                              "name": f"mcp__surasura__{name}"}]}}
+    entries = [tool("a", "surasura_practice_start", {}),
+               {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a",
+                                                         "content": json.dumps(dictation, ensure_ascii=False)}]}},
+               tool("b", "surasura_listening_round", {"lines": lines}),
+               tool("c", "surasura_save_round", {"results": [{"word": "冒険", "ok": True}]})]
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries), encoding="utf-8")
+    assert hooks.open_answers(str(path)) == ["議事録", lines[1]]

@@ -303,7 +303,10 @@ ENSURE_AUDIO_EXAMPLE = False
 # 68 (67 is COVERAGE-SPEED's): a row break (§ A row break; KOTOBA-ROWBREAK): an ASCII space or tab before kanji,
 #     katakana, でも or a cry cuts the Japanese tagger's reading, set against the glued read (焦るな␣階段 is 焦る + な,
 #     ミジャ␣君 キミ); the transcript splitter reads glued. SCHEMA_VERSION 43.
-ENGINE_REVISION = 68
+# 69: a set phrase whose spelling writes an inner 無い as 〜き (亡き父, 亡き者, 完膚なきまで) is found only where the text
+#     writes 〜き too, with 亡 where the spelling has it — 僕じゃない父 and 穢れ無き者 are no 亡き父 / 亡き者 (KOTOBA-29,
+#     decision PHRASE-INNER-FORM; phrases.MATCHER_VERSION 9). No SCHEMA_VERSION: the token store counts phrases again.
+ENGINE_REVISION = 69
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json

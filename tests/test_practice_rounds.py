@@ -5,8 +5,10 @@ reads back stays short. Real Japanese and Chinese rounds (words and lines from t
 """
 import json
 import os
+import secrets
 import threading
 import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -473,3 +475,175 @@ def test_a_round_with_no_kind_is_read_as_an_older_produce_round_by_the_save_and_
         pr.save("ja", round_id, results=[{"word": "跳躍", "ok": True}])
     pr.save("ja", round_id, results=[{"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True}])
     assert pr.recent_results("ja") == ({"跳躍"}, set())
+
+
+# --- progress (PIYO-FLUENT s2): read from the kept round files alone ----------------------------------------------- #
+NOW = datetime(2026, 12, 12, 20, 0)        # a Saturday, ISO week 2026-W50
+
+
+def _kept(language, kind, results, days_ago, lines=(), round_kind=True):
+    """A round file as `save` writes it, dated `days_ago` before NOW (its results at that time, its file's time too),
+    so every date progress reads is known. Results: (word, ok, extra) — extra the optional keys."""
+    when = NOW - timedelta(days=days_ago)
+    at = when.isoformat(timespec="seconds")
+    round_id = when.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4)
+    data = {"round_id": round_id, "language": language, "started": at, "saved": at,
+            "round": {"words": len(results), "role": "friend", "source": "known", **({"kind": kind} if round_kind else {})},
+            "words": [], "lines": [{"text": t, "at": at} for t in lines], "notes": [],
+            "results": [dict({"word": word, "ok": ok, **extra}, at=at) for word, ok, extra in results]}
+    path = _round_file(language, round_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    stamp = when.timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def test_progress_with_no_rounds_kept_is_all_zero_and_says_no_day_practised():
+    """Empty state: no practice folder at all (a learner who never kept a round) gives zeros, never an error."""
+    got = pr.progress("ja", now=NOW)
+    assert got["rounds"] == 0 and got["answers"] == 0 and got["patterns"] == [] and got["accuracy"] == {}
+    assert got["days_in_a_row"] == 0 and got["last_practised"] is None and got["lately"] == {"right": 0, "of": 0}
+    assert set(got["levels"]) == set(pr.SKILLS.values()) and set(got["levels"].values()) == {0}
+
+
+@pytest.mark.parametrize("language,mistake,word,note,shared", [
+    ("ja", "particles", "冒険", "冒険を出かけます → 冒険に出かけます", "reading"),
+    ("zh", "measure_words", "冒险", "一张冒险 → 一次冒险", "spelling"),
+])
+def test_progress_ranks_mistakes_by_category_with_the_newest_example_and_maps_produce_error_types(
+        language, mistake, word, note, shared):
+    """The top patterns: each category's mistakes counted across kinds (a produce round's error type through
+    category_of: reading_error is reading in Japanese, spelling in Chinese), the most first, each with its newest
+    example; a right answer is no mistake."""
+    _kept(language, "cloze", [(word, False, {"category": mistake, "note": "older"})], days_ago=6)
+    _kept(language, "write", [("task 1", False, {"category": mistake, "note": note, "severity": "yellow"}),
+                              ("task 2", True, {"category": "grammar"})], days_ago=1)
+    _kept(language, "produce", [(word, False, {"error_type": "reading_error", "attempt": 1})], days_ago=2)
+    got = pr.progress(language, now=NOW)
+    assert [(p["category"], p["mistakes"]) for p in got["patterns"]] == [(mistake, 2), (shared, 1)]
+    assert got["patterns"][0]["example"] == {"word": "task 1", "kind": "write", "note": note}
+    assert got["patterns"][1]["example"] == {"word": word, "kind": "produce"}
+    assert got["rounds"] == 3 and got["answers"] == 4
+
+
+def test_progress_accuracy_is_per_kind_and_week_oldest_first_with_the_mean_score_and_only_the_newest_weeks():
+    """Accuracy by week: right of how many and the mean score, per kind, the newest WEEKS weeks only — an older
+    week still counts in the patterns and levels, never in accuracy."""
+    _kept("ja", "reading", [("Q1", True, {"score": 9}), ("Q2", False, {"category": "particles", "score": 6})],
+          days_ago=0)
+    _kept("ja", "reading", [("Q1", True, {}), ("Q2", True, {})], days_ago=7)
+    _kept("ja", "reading", [("Q1", False, {"category": "grammar"})], days_ago=40)
+    _kept("ja", "cloze", [("冒険", True, {"score": 10})], days_ago=8)
+    got = pr.progress("ja", now=NOW)
+    assert got["accuracy"] == {
+        "cloze": [{"week": "2026-W49", "right": 1, "of": 1, "score": 10.0}],
+        "reading": [{"week": "2026-W49", "right": 2, "of": 2}, {"week": "2026-W50", "right": 1, "of": 2, "score": 7.5}]}
+    assert {p["category"] for p in got["patterns"]} == {"particles", "grammar"}
+
+
+def test_the_streak_counts_days_back_from_today_or_from_yesterday_and_a_gap_ends_it():
+    """A practice day is one with a round started or anything saved: nothing yet today keeps yesterday's run; a
+    missed day ends it; a round without results (a chat with kept lines) still counts as practice."""
+    for days_ago in (1, 2, 3, 5):
+        _kept("zh", "chat", [], days_ago=days_ago, lines=["【friend】我们明天去夜市吧。"])
+    got = pr.progress("zh", now=NOW)
+    assert got["days_in_a_row"] == 3 and got["last_practised"] == "2026-12-11" and "or_more" not in got
+    _kept("zh", "chat", [], days_ago=0, lines=["【friend】冒险很难。"])
+    assert pr.progress("zh", now=NOW)["days_in_a_row"] == 4
+
+
+def test_progress_reads_only_the_last_progress_days_and_passes_over_a_file_it_cant_read_leaving_it_as_it_is():
+    _kept("ja", "cloze", [("冒険", False, {"category": "particles"})], days_ago=pr.PROGRESS_DAYS + 5)
+    bad = os.path.join(pr.folder("ja"), "20261211-100000-0badf00d.json")
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write("{not json")
+    before = open(bad, "rb").read()
+    _kept("ja", "recognize", [("危険", True, {})], days_ago=0)
+    got = pr.progress("ja", now=NOW)
+    assert got["rounds"] == 1 and got["patterns"] == [] and got["answers"] == 1
+    assert open(bad, "rb").read() == before
+
+
+def test_levels_go_by_the_share_right_of_each_skills_newest_answers_capped_while_they_are_few():
+    """A level 0-5 per skill: none yet 0; under LEVEL_MIN answers at most LEVEL_FEW_MOST; then LEVELS' steps over the
+    newest LEVEL_RESULTS (an old run of misses no longer counts once 20 newer answers are in)."""
+    assert [pr.level_of([True] * n) for n in (0, 1, 9, 10)] == [0, 2, 2, 5]
+    assert pr.level_of([True] * 9 + [False]) == 5 and pr.level_of([True] * 8 + [False] * 2) == 4
+    assert pr.level_of([True] * 13 + [False] * 7) == 3 and pr.level_of([True] * 10 + [False] * 10) == 2
+    assert pr.level_of([True] * 9 + [False] * 11) == 1
+    _kept("ja", "produce", [("跳躍", False, {"error_type": "retrieval_miss", "attempt": 1})] * 20, days_ago=3)
+    _kept("ja", "produce", [("跳躍", True, {"error_type": "ok", "attempt": 1})] * 20, days_ago=1)
+    _kept("ja", "cloze", [("冒険", True, {})] * 3, days_ago=1)
+    levels = pr.progress("ja", now=NOW)["levels"]
+    assert levels["output"] == 5 and levels["recognition"] == 2 and levels["writing"] == 0
+
+
+def test_a_mix_rounds_answers_count_under_their_steps_kind_and_a_wrong_kind_is_refused():
+    """A mix round's results say their step's kind: accuracy and levels read it; one with none stays under mix (no
+    skill); a kind that isn't a practice kind is refused with nothing saved."""
+    round_id = pr.new_id()
+    pr.save("ja", round_id, start={"round": {"words": 2, "role": "friend", "kind": "mix", "source": "known"},
+                                   "words": []})
+    pr.save("ja", round_id, results=[{"word": "冒険", "ok": True, "kind": "recognize"},
+                                     {"word": "準備", "ok": False, "kind": "cloze", "category": "particles"},
+                                     {"word": "task 1", "ok": True, "kind": "write", "score": 8},
+                                     {"word": "危険", "ok": True}])
+    with pytest.raises(ValueError, match="kind .*is one of chat, reading"):
+        pr.save("ja", round_id, results=[{"word": "冒険", "ok": True, "kind": "listening"}])
+    got = pr.progress("ja")
+    assert set(got["accuracy"]) == {"recognize", "cloze", "write", "mix"}
+    assert got["levels"]["recognition"] == 2 and got["levels"]["writing"] == 2   # 1 of 2, 1 of 1: few
+    assert got["patterns"][0]["example"] == {"word": "準備", "kind": "cloze"}
+    assert len(pr.load("ja", round_id)["results"]) == 4
+
+
+# --- the practice profile ----------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("language,level,interests", [
+    ("ja", "N3", ["アニメ", "料理"]),
+    ("zh", "HSK 4", ["夜市", "冒险小说"]),
+])
+def test_the_profile_is_set_kept_whole_changed_in_part_and_cleared_and_never_listed_as_a_round(
+        language, level, interests):
+    assert pr.profile(language) == {}
+    got = pr.set_profile(language, explain_in="English", level=level, interests=interests + ["  ", interests[0]])
+    assert got == {"explain_in": "English", "level": level, "interests": interests}   # blanks and repeats dropped
+    assert pr.set_profile(language, level="") == {"explain_in": "English", "interests": interests}
+    assert pr.set_profile(language, interests=[]) == {"explain_in": "English"}
+    assert pr.set_profile(language) == {"explain_in": "English"}                     # nothing given: only a read
+    path = os.path.join(pr.folder(language), pr.PROFILE)
+    data = json.loads(open(path, encoding="utf-8").read())
+    assert data["explain_in"] == "English" and "saved" in data
+    assert pr.rounds(language) == [] and pr.last_round(language) is None            # not a round
+    assert pr.progress(language)["rounds"] == 0
+
+
+def test_a_profile_value_too_long_or_not_text_is_refused_with_nothing_saved_and_a_later_key_is_kept():
+    pr.set_profile("ja", level="N4")
+    path = os.path.join(pr.folder("ja"), pr.PROFILE)
+    data = json.loads(open(path, encoding="utf-8").read())
+    data["voice"] = "a later Surasura's key"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    before = open(path, "rb").read()
+    for bad in ({"level": "とても" * 20}, {"explain_in": 3}, {"interests": [f"趣味{n}" for n in range(11)]},
+                {"interests": {"冒険": 1}}):
+        with pytest.raises(ValueError, match="Nothing was saved"):
+            pr.set_profile("ja", **bad)
+    assert open(path, "rb").read() == before
+    pr.set_profile("ja", interests=["冒険"])
+    assert json.loads(open(path, encoding="utf-8").read())["voice"] == "a later Surasura's key"
+
+
+def test_a_profile_that_cant_be_read_is_left_as_it_is_and_said():
+    os.makedirs(pr.folder("zh"), exist_ok=True)
+    path = os.path.join(pr.folder("zh"), pr.PROFILE)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write('["HSK 4"]')
+    before = open(path, "rb").read()
+    with pytest.raises(ValueError, match="left as it is"):
+        pr.profile("zh")
+    with pytest.raises(ValueError, match="left as it is"):
+        pr.set_profile("zh", level="HSK 5")
+    assert open(path, "rb").read() == before

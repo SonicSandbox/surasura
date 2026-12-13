@@ -1337,6 +1337,15 @@ COPY_WHEN_ROWS = (PRESTUDIED_WORDS,)                                            
 # The rows of a copy table that stay out of the copy (the next Generate makes them again)
 COPY_LEAVES = {GROWTH: "kind != 'last'", PRESTUDIED_WORDS: "waiting != 1"}     # PRESTUDY-NEW: seen and owed
 WORK_NOT_COPIED = ("search_key", "feed_in")
+# BILIBILI-P7 (the lead, 12-13): what an older version's rebuild can't take leaves the copy's work rows — an older
+# reader inserts the rows as they are, under its own columns and CHECK — for one key of its own,
+# `surasura_library.works_beside` ({work id: {column: value}}), which older readers never read; this one puts it back
+# (`_write_image`). WORK_BESIDE: columns out of the rows whole (SPOILER-SAFE's, 3.0.27: v3.0.26 had none);
+# COVER_BESIDE: cover sources an older CHECK refuses — the record's five values beside, its row with no cover
+WORK_BESIDE = ("seen_before",)
+COVER_BESIDE = ("bilibili",)
+COVER_FIELDS = ("cover_source", "cover_ref", "cover_path", "cover_fetched_at", "cover_locked")
+WORKS_BESIDE = "works_beside"
 # Meta keys the copy carries when the store holds them (beside epoch, log_seq, mine_line, arrivals_on and the readers)
 COPY_META_KEYS = ("soon_line", "auto_band", "rename_asks", "kept_apart", "show_groups",   # LM2
                   "keep_watched",                                                          # W-1
@@ -8656,6 +8665,7 @@ class Store:
                 if found or name not in COPY_WHEN_ROWS:
                     tables[name] = {"fields": [fields[n] for n in keep], "rows": [[r[n] for n in keep] for r in found]}
             log_seq = self._log_seq()
+        beside = _set_works_aside(tables["works"]) if "works" in tables else {}
         rows.sort(key=lambda r: (TIERS[r["tier"]][3], r["ord"], r["id"]))
         by_tier = {t: [] for t in TIERS}
         waiting = []                                   # K5: an analysed tier's video-only rows, never in the schedule
@@ -8689,6 +8699,8 @@ class Store:
             "tables": tables}
         if waiting:
             doc["surasura_library"]["waiting"] = waiting
+        if beside:
+            doc["surasura_library"][WORKS_BESIDE] = beside
         return doc, meta["state_version"], meta.get("copy_dirty", 0)
 
 
@@ -9473,6 +9485,14 @@ def _write_image(store, image, meta):
         _insert_rows(conn, "works", {"fields": fields + ["search_key"],
                                      "rows": [[r[c] for c in cols] + [""] for r in t["rows"]]})
     work_ids = {r[0] for r in conn.execute("SELECT id FROM works")}
+    for work, values in (image.get(WORKS_BESIDE) or {}).items():  # BILIBILI-P7: back from beside the rows
+        if work not in work_ids:
+            continue
+        if values.get("cover_source") == "bilibili" and not store._bilibili_covers():
+            values = {f: v for f, v in values.items() if f not in COVER_FIELDS}   # its CHECK not widened: no cover
+        if values:
+            conn.execute(f"UPDATE works SET {', '.join(f + ' = ?' for f in values)} WHERE id = ?",
+                         list(values.values()) + [work])
     used = [i["id"] for i in image["items"] if i["id"] is not None]
     next_id = max(used + [0]) + 1
     piece_ids = {r[0] for r in conn.execute("SELECT id FROM pieces")}
@@ -9575,6 +9595,51 @@ def _image_from_manifest(norm, data_dir, graduated_walk=True):
             "imported": imported, "pieces": len(pieces)}
 
 
+def _set_works_aside(table):
+    """BILIBILI-P7: the copy's work rows (`table`, changed in place) without what an older reader can't take —
+    WORK_BESIDE's columns, a COVER_BESIDE source's cover values (its row: no cover) — returned as {work id (str):
+    {column: value}}, the values that aren't NULL."""
+    fields = table["fields"]
+    at = {f: n for n, f in enumerate(fields)}
+    out = [at[f] for f in WORK_BESIDE if f in at]
+    covers = [at[f] for f in COVER_FIELDS if f in at] if "cover_source" in at else []
+    beside = {}
+    for row in table["rows"]:
+        moved = {fields[n]: row[n] for n in out if row[n] is not None}
+        if covers and row[at["cover_source"]] in COVER_BESIDE:
+            for n in covers:
+                moved[fields[n]] = row[n]
+                row[n] = 0 if fields[n] == "cover_locked" else None
+        if moved:
+            beside[str(row[at["id"]])] = moved
+    if out:
+        keep = [n for n in range(len(fields)) if n not in out]
+        table["fields"] = [fields[n] for n in keep]
+        table["rows"] = [[r[n] for n in keep] for r in table["rows"]]
+    return beside
+
+
+def _works_beside(lib):
+    """BILIBILI-P7: a copy's `works_beside`, checked: {work id: {column: value}} — only WORK_BESIDE's and
+    COVER_FIELDS' columns, text / whole-number values, a cover only whole (all five) and of a known source."""
+    block = lib.get(WORKS_BESIDE) if isinstance(lib, dict) else None
+    out = {}
+    if not isinstance(block, dict):
+        return out
+    for key, values in block.items():
+        if not (isinstance(key, str) and key.isdigit() and isinstance(values, dict)):
+            continue
+        kept = {f: v for f, v in values.items() if f in WORK_BESIDE and isinstance(v, str)}
+        cover = {f: values.get(f) for f in COVER_FIELDS}
+        if (set(COVER_FIELDS) <= set(values) and cover["cover_source"] in COVER_SOURCES
+                and all(v is None or isinstance(v, str) for f, v in cover.items() if f != "cover_locked")
+                and cover["cover_locked"] in (0, 1)):
+            kept.update(cover)
+        if kept:
+            out[int(key)] = kept
+    return out
+
+
 def _records(lib):
     """The copy's item records: {rel_key: {field: value}} in their (tier, ord, id) order."""
     out = {}
@@ -9627,7 +9692,7 @@ def _image_from_copy(norm, data_dir, by_records=False):
     for name, table in ((norm.lib.get("tables") or {}).items()):
         if name in COPY_TABLES + COPY_WHEN_ROWS and isinstance(table, dict) and isinstance(table.get("fields"), list):
             tables[name] = {"fields": table["fields"], "rows": [r for r in table.get("rows") or [] if isinstance(r, list)]}
-    return {"items": items, "tables": tables}
+    return {"items": items, "tables": tables, WORKS_BESIDE: _works_beside(norm.lib)}
 
 
 def _copy_meta_block(lib):
@@ -16666,6 +16731,8 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             image["tables"][name] = damaged[name]
         elif name in copy_image["tables"]:
             image["tables"][name] = copy_image["tables"][name]
+            if name == "works":                                # BILIBILI-P7: what came beside its rows
+                image[WORKS_BESIDE] = copy_image.get(WORKS_BESIDE) or {}
     try:
         epoch = max(int(dmeta.get("epoch", 0) or 0), int((lib or {}).get("meta", {}).get("epoch", 0) or 0)) + 1
     except ValueError:

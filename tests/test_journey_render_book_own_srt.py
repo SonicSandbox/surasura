@@ -174,7 +174,7 @@ def test_a_warm_render_reads_no_cue_and_the_timing_check_is_kept_until_the_subti
     os.utime(srt, ns=(os.stat(srt).st_atime_ns, os.stat(srt).st_mtime_ns + 5_000_000_000))
     reads = []
     real = lineup.srt_cues
-    with patch.object(lineup, "srt_cues", side_effect=lambda p: reads.append(p) or real(p)):
+    with patch.object(lineup, "srt_cues", side_effect=lambda p, *rows: reads.append(p) or real(p, *rows)):
         _render(tmp_path, "ja", book, shown, settings=settings)
     assert reads, "a changed subtitle is read again"
 

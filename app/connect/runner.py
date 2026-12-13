@@ -2208,15 +2208,15 @@ def _borrow(steps, lang, job, words):
     gone, the library busy, the word not offered there): its words keep their own lines, as Nearest.
     CONNECT-28 s5 (OPEN 30 a, Sonic 2026-12-12): a word whose line there gives its card another form than its own
     line does (`sent`'s front, `pick.card_front`: それじゃ's own line, それじゃあ's there; 排队 here, 排隊 there) keeps
-    its own line too — the card stays the word Nearest makes, and so does its duplicate check. A word whose own line
-    is past what you've watched (`UNWATCHED`) has no own line to keep: it takes the safe line, as before."""
+    its own line too — the card stays the word Nearest makes, and so does its duplicate check. s6 (Sonic 2026-12-13):
+    under *Spoilers* too — a word whose own line is past what you've watched (`UNWATCHED`) takes the safe line only
+    in its own line's form; otherwise it keeps that mark, so it waits for its episode (`_pick`), never cut there."""
     wanted, fronts = {}, {}
     for w in words:
         if w.get("from") is not None:
             key = (w["word"], w["reading"])
             wanted.setdefault(w["from"], []).append(key)
-            if not w.get(UNWATCHED):
-                fronts[key] = _front(w)
+            fronts[key] = _front(w)
     if not wanted:
         return words, {}
     there, sources = {}, {}

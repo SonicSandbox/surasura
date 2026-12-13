@@ -5,8 +5,9 @@ Best cut それじゃ from episode 03's でも それじゃあ 私の気が… o
 (`pick.card_front`, the form Anki Miner makes and checks for a duplicate), so the learner, who has a それじゃ card,
 got a near-copy that Nearest's own line (a duplicate there) never made. Now such a word keeps its own line and its
 duplicate check; a word whose line there gives the same front is still cut there, and an inflected line (食べた, 食べ
-ます) is the same front (食べる). A word whose own line is past what you've watched has no own line to keep: it still
-takes the safe one.
+ます) is the same front (食べる). Under *Spoilers* too (s6, Sonic 2026-12-13): a word whose own line is past what
+you've watched has no own line to keep, so it borrows only a watched line with its own front — with none, it waits
+for its episode.
 
 Against `FakeSteps` and a real ledger (its pick names each episode's front from the plan's `fronts`), and the real
 pick over real Japanese and Chinese lines for what a front is. No live Anki, no Anki Miner, no sleeps.
@@ -14,8 +15,8 @@ pick over real Japanese and Chinese lines for what a front is. No live Anki, no 
 import pytest
 
 from app import analyzer, cues
-from app.connect import pick, runfile, runner
-from app.connect.ledger import Ledger
+from app.connect import level, pick, runfile, runner
+from app.connect.ledger import Ledger, waiting_of
 from tests.connect.fake_steps import FakeSteps
 
 pytestmark = pytest.mark.usefixtures("_no_real_backoff")
@@ -100,18 +101,23 @@ def test_a_word_whose_line_there_gives_the_same_front_is_still_cut_there_beside_
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_a_word_whose_own_line_is_past_what_you_watched_still_takes_the_safe_line_in_another_form(tmp_path,
-                                                                                                   monkeypatch, lang):
-    # why: *Spoilers* never lets its own line be cut (SPOILER-FALLBACK): there is no own line to keep, so the safe
-    # line elsewhere is still its card's, as before this rule
-    key, there = NEAR[lang]
-    _best_from(monkeypatch, {key}, unwatched=True)
-    steps = _steps(tmp_path, lang, [key], {key[0]: there})
-    jobs, picked, made = _run(steps, str(tmp_path / "ledger.sqlite"), lang)
-    word = next(w for w in picked["words"] if w["word"] == key[0])
-    assert word["from"] == 2 and word["sent"] == [there], "cut from the safe line"
-    assert list(picked["sources"]) == ["2"]
-    assert made == [key[0]]
+def test_a_word_whose_own_line_is_past_what_you_watched_waits_rather_than_take_a_safe_line_in_another_form(
+        tmp_path, monkeypatch, lang):
+    # why: CONNECT-28 s6 (Sonic, 2026-12-13): exact form under *Spoilers* too — its own line can't be cut (SPOILER-
+    # FALLBACK), so a watched line that names its card otherwise (それじゃあ for それじゃ) is no card either: the word
+    # waits for its episode; a word whose watched line gives the same front is still cut there, in the same job
+    near, there = NEAR[lang]
+    same = SAME[lang]
+    _best_from(monkeypatch, {near, same}, unwatched=True)
+    steps = _steps(tmp_path, lang, [near, same], {near[0]: there})
+    path = str(tmp_path / "ledger.sqlite")
+    jobs, picked, made = _run(steps, path, lang)
+    assert [(kind, state) for _id, kind, state in jobs] == [("mine", "done")]
+    assert [w["word"] for w in picked["words"]] == [same[0]], "the near form isn't sent: not its own line, not there"
+    assert picked["words"][0]["from"] == 2 and list(picked["sources"]) == ["2"]
+    assert _mines(steps) == [(1, 1, [same[0]])] and made == [same[0]]
+    with Ledger(path) as ledger:
+        assert waiting_of(ledger.conn, lang) == {1: [near]}, "it waits on its own episode, once"
 
 
 # the word, its own line's front, the other episode's front, borrowed? — the own line's front is the measure, never
@@ -145,11 +151,10 @@ def test_the_measure_is_the_front_its_own_line_gives_never_the_lists_spelling(tm
 # --- with the real `_best` (only the sentences and the watched files stood in: test_spoiler_fallback's harness) --- #
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 @pytest.mark.parametrize("spoilers", ["allowed", "none"])
-def test_the_real_best_keeps_a_near_form_home_and_under_spoilers_still_takes_the_safe_line(tmp_path, monkeypatch,
-                                                                                           lang, spoilers):
-    # why: `_best` marks the word whose own line is unwatched (`UNWATCHED`) and `_borrow` must read that mark — at
-    # *Allowed* a word whose better line names its card otherwise is made from its own episode, beside a word cut
-    # there; with nothing watched both are cut from the watched episode's line, the near form too
+def test_the_real_best_keeps_a_near_form_home_and_under_spoilers_it_waits(tmp_path, monkeypatch, lang, spoilers):
+    # why: `_best` marks the word whose own line is unwatched (`UNWATCHED`) — at *Allowed* a word whose better line
+    # names its card otherwise is made from its own episode, beside a word cut there; with nothing watched it has no
+    # line in its own form to be cut from and waits, beside the word with no watched line at all (s6)
     from tests.connect import test_spoiler_fallback as sf
     far, waits, ok = sf.WORDS[lang]
     sf._watched(monkeypatch)
@@ -163,8 +168,35 @@ def test_the_real_best_keeps_a_near_form_home_and_under_spoilers_still_takes_the
         assert tried == {(far[0], sf.HERE), (waits[0], sf.HERE), (ok[0], sf.THERE)}, tried
         assert sf._cards(tmp_path) == sorted([far[0], waits[0], ok[0]])
     else:
-        assert tried == {(far[0], sf.THERE), (ok[0], sf.THERE)}, tried
-        assert sf._cards(tmp_path) == sorted([far[0], ok[0]])
+        assert tried == {(ok[0], sf.THERE)}, tried
+        assert sf._cards(tmp_path) == [ok[0]]
+        sf._assert_waits(str(tmp_path / "ledger.sqlite"), lang, [waits, far])
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_near_form_that_waited_is_made_once_from_its_own_line_after_you_watch_its_episode(tmp_path, monkeypatch,
+                                                                                            lang):
+    # why: waiting is no loss — once its episode is watched, the look's level job there (`level.unwait`'s) makes it
+    # from its own line, named by its own front, exactly once (or Anki Miner finds it a duplicate, as それじゃ)
+    from tests.connect import test_spoiler_fallback as sf
+    far, waits, ok = sf.WORDS[lang]
+    sf._watched(monkeypatch)
+    sf._sentences(monkeypatch, lang)
+    plan = dict(sf._plan(lang, "new"), fronts={str(sf.THERE): {far[0]: far[0] + "ー"}})
+    path = str(tmp_path / "ledger.sqlite")
+    sf._run(sf._Steps(str(tmp_path), plan, spoilers="none", dial="best"), path, lang)
+    sf._assert_waits(path, lang, [waits, far])
+    sf._watched(monkeypatch, sf.HERE)                       # you watch the mined episode
+    with Ledger(path) as ledger, ledger.transaction():
+        keys = waiting_of(ledger.conn, lang)[sf.HERE]
+        assert ledger.queue_level(lang, sf.HERE, keys, source=level.BEST, store_id="store-1") is not None
+    later = sf._Steps(str(tmp_path), {"line": {lang: [sf.HERE]}, "words": plan["words"], "fronts": plan["fronts"]},
+                      spoilers="none", dial="best")
+    sf._run(later, path, lang)
+    assert sorted(sf._tried(later)) == sorted([(far[0], sf.HERE), (waits[0], sf.HERE)])
+    assert sf._cards(tmp_path) == sorted([far[0], waits[0], ok[0]]), "each word once"
+    with Ledger(path) as ledger:
+        assert waiting_of(ledger.conn, lang) == {}
 
 
 def test_an_older_saved_word_without_its_names_is_compared_by_its_word(monkeypatch):

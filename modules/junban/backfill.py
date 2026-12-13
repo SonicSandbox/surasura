@@ -349,6 +349,11 @@ class Session:
             return tuple(token[:2]) if token else word
         listed = self._list_key(word, sentence)
         if listed is not None:
+            run = self._lemmas(word or "") if self.language == "ja" and self._words is not None else ()
+            if len(run) > 1 and listed[0] == "".join(run):
+                # CARDS-1213: a set phrase's row is its lemmas joined (必要と為る, ヒツヨウトスル), a key no token of the
+                # store has (119 phrase cards got no 例文): the phrase is found as its run of lemmas, as by name
+                return word
             return listed
         tokens = self.tokenize(word or "") if self.tokenize else []
         bare = match.affixes_off(tokens, kana=bool(patterns._KANA_WORD.fullmatch(word or "")))   # お部屋: 部屋

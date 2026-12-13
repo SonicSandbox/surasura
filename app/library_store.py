@@ -1340,9 +1340,11 @@ WORK_NOT_COPIED = ("search_key", "feed_in")
 # BILIBILI-P7 (the lead, 12-13): what an older version's rebuild can't take leaves the copy's work rows — an older
 # reader inserts the rows as they are, under its own columns and CHECK — for one key of its own,
 # `surasura_library.works_beside` ({work id: {column: value}}), which older readers never read; this one puts it back
-# (`_write_image`). WORK_BESIDE: columns out of the rows whole (SPOILER-SAFE's, 3.0.27: v3.0.26 had none);
-# COVER_BESIDE: cover sources an older CHECK refuses — the record's five values beside, its row with no cover
-WORK_BESIDE = ("seen_before",)
+# (`_write_image`). WORK_BESIDE: columns out of the rows whole — none: `seen_before` (3.0.27) stays in the rows, so
+# v3.0.27's rebuild keeps every *Seen it before* mark (v3.0.26's refuses such a copy and writes nothing: the lead,
+# 12-13, A); a later column goes here. COVER_BESIDE: cover sources an older CHECK refuses — the record's five values
+# beside, its row with no cover
+WORK_BESIDE = ()
 COVER_BESIDE = ("bilibili",)
 COVER_FIELDS = ("cover_source", "cover_ref", "cover_path", "cover_fetched_at", "cover_locked")
 WORKS_BESIDE = "works_beside"
@@ -10412,6 +10414,10 @@ def _build(db_path, language, data_dir, user_files_dir, from_folders, retry):
         if 0 < version < STORE_SCHEMA:
             _upgrade(store)                                    # an older store never built: its tables brought up first
         _ensure_schema(store)
+        try:                                    # BILIBILI-P7: an older version's failed build left its tables (its
+            _widen_covers(store)                # CHECK): widened before the copy's bilibili covers go back in
+        except Exception as exc:
+            _log(db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
         failed = _failure(store)
         if failed and not retry and failed.get("app_version") == _app_version():
             return EXIT_NEEDS_YOU                                  # JSON mode until a new version or Try again

@@ -17,6 +17,7 @@ Every event is silent outside what it is for, and a failure anywhere is logged a
 a hook must never stop the learner's AI. The data lives where the server keeps it (practice_rounds.folder).
 `tests/test_piyo_hooks.py`.
 """
+import hashlib
 import json
 import logging
 import os
@@ -264,7 +265,7 @@ def session_start(_payload):
         parts.append("on track")
     report = practice_insights.weekly_report(language)
     lines = [f"[Piyo] {'Welcome back, ' + view['name'] if view.get('name') else 'Welcome back'}: "
-             + " · ".join(parts) + ". Say \"learn with Piyo\" to start today's practice."]
+             + " · ".join(parts) + ". Type /piyo:learn (or say \"learn with Piyo\") to start today's practice."]
     if report:
         lines.append(f"[Piyo] Last week's report is in practice/sessions/{os.path.basename(report)}.")
     for other in LANGUAGES:
@@ -406,15 +407,19 @@ def plugin_files(line):
                         "hooks": [{"type": "command", "command": f"{line} pre-tool", "timeout": 10}]}],
         "PreCompact": run("pre-compact", 15),
         "SessionEnd": run("session-end", 15)}}
-    about = (f"{NAME}'s hooks: the day at a session's start, the answer-leak guard, Piyo's files kept to its tools, "
-             "backups.")
+    from app import piyo_skills
+    about = (f"{NAME}: /piyo:learn and the other practice commands, and the hooks: the day at a session's start, the "
+             "answer-leak guard, Piyo's files kept to its tools, backups.")
+    files = {"piyo/hooks/hooks.json": json.dumps(hooks, indent=2, ensure_ascii=False), **piyo_skills.skill_files()}
+    # Claude Code keeps an installed plugin by its version: a new one only when the content changed (`update`)
+    version = "1.0.0-" + hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()[:8]
     return {
         ".claude-plugin/marketplace.json": json.dumps({"name": "surasura", "owner": {"name": "Surasura"},
                                                        "plugins": [{"name": "piyo", "source": "./piyo",
                                                                     "description": about}]}, indent=2),
-        "piyo/.claude-plugin/plugin.json": json.dumps({"name": "piyo", "description": about,
+        "piyo/.claude-plugin/plugin.json": json.dumps({"name": "piyo", "version": version, "description": about,
                                                        "author": {"name": "Surasura"}}, indent=2),
-        "piyo/hooks/hooks.json": json.dumps(hooks, indent=2, ensure_ascii=False),
+        **files,
         MARKER: MARKER_TEXT,
     }
 

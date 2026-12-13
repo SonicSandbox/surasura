@@ -90,10 +90,14 @@
     comes back as a review. "How am I doing?" also says whether you're on track for your own plan (and how many
     minutes a day would catch up), and which words you keep missing — to look at in Anki; Piyo never changes your
     cards. Each Monday last week's report is written to practice/sessions/week-….md.
-  - Claude Code: the setup's two extra commands add Piyo's hooks — your day when a session starts, a guard that
+  - Claude Code: the setup's two extra commands add Piyo's commands and hooks. /piyo:learn opens your day (streak,
+    reviews due, focus, level → target, and a menu: writing, conversation, words, reading, listening, review,
+    surprise me); /piyo:writing, /piyo:speaking, /piyo:vocab, /piyo:reading, /piyo:review, /piyo:listening,
+    /piyo:progress and /piyo:setup go straight to one. The hooks: your day when a session starts, a guard that
     stops a drill showing its own answer, and Piyo's files changed only through its tools.
   - Every answer gets the same feedback: ✅ what was right, each mistake and why, the corrected sentence, a score
-    out of 10 and 🔴 / 🟡 / 🟢.
+    out of 10 and 🔴 / 🟡 / 🟢. After a 🔴 you type the right version once; every few answers the next ones get
+    easier or harder. A finished round closes with its minutes, answers right, what went well and next time.
 - **Report a problem** (the bug icon, top right): **Send report** shows exactly what goes, your Windows name taken
   out, then sends it to Sonic; **Make a zip instead** keeps it on your PC.
 - Questions: [FAQ](Surasura%20FAQ.md) · [How Parsing Works](How%20Parsing%20Works.md) ·

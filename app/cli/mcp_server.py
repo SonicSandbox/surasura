@@ -137,7 +137,9 @@ FEEDBACK = ("Whenever you judge the learner's own words (an answer, their writin
             "a line; then each mistake on a line of its own — its category, what they wrote → the fix, and why in one "
             "line; then the whole sentence (or text) corrected; then a score out of 10 and one severity for it all: "
             "{severity}. Categories: {categories}. Nothing wrong: ✅, the score and 🟢 alone. In a chat or a "
-            "reading, keep it to one short block after your reply.")
+            "reading, keep it to one short block after your reply. After a 🔴, have them type the corrected version "
+            "once before going on. Every 3-4 answers, look at how many were right: under half, make the next ones "
+            "easier (shorter, a hint); over 70%, harder (longer, rarer words, no hints); in between, keep it there.")
 # A produce round's words come from what the learner knows well (mature in Anki) unless they pick another source: a
 # word they recognise but don't yet say (the output-precision drills, 2026-11-19)
 PRODUCE_SOURCE = "known"
@@ -1171,7 +1173,12 @@ REVIEW_RESULTS = (" In a review round each result also carries review: the item'
                   "R2…); a right answer scores how sure it was (9-10 easy, 7-8 fine, 6 or less a struggle).")
 END_RULE = ("When the round is done, call surasura_save_round with that round_id, done=true, a summary (a line or two: "
             "what they did, how it went), strengths (what went well, up to 5) and focus_next (up to 3: what to work "
-            "on next time). Surasura writes the session's file and carries focus_next into the next round.")
+            "on next time). Surasura writes the session's file and carries focus_next into the next round. Its "
+            "answer says how to close.")
+SESSION_DONE = ("Close with a short 'session complete' block, in the language they want explanations in: ⏱️ minutes, "
+                "✅ answers right of how many (and the %), ✨ what went well (the strengths you saved), 🎯 next time "
+                "(focus_next), 🔥 their streak with a line of encouragement, then goodbye in the target language. If "
+                "they want more, offer the next step of today's plan (surasura_today).")
 LAST_SESSION_RULE = ("`last_session` is how their last round ended: build on its focus_next where it fits this "
                      "round, and say in a line that you're doing so.")
 REVIEWS_DUE = ("`reviews_due`: this many of the learner's own mistakes are due for review today. Before this round, "
@@ -1357,8 +1364,13 @@ PROGRESS_READ = ("Read from the practice rounds kept in the last {days} days. pa
                  "(on_track, a_little_behind, behind, just_started, target_date_passed), minutes of goal_minutes over "
                  "the last days, add_per_day to catch up within a week, levels_to_go and weeks_per_level, the plan's "
                  "next_milestone. anki_check: round words they keep missing here — suggest they look at those cards "
-                 "in Anki (Piyo never changes their cards). Say it to the learner in a few short lines, the good news "
-                 "first; it decides nothing for them.")
+                 "in Anki (Piyo never changes their cards). skills_last: the day each skill was last practised. A "
+                 "pattern with fewer_lately: fewer mistakes this week than the week before — praise it by name. "
+                 "When they ask for their progress or a dashboard, show it as one: 📊 a title with their name; "
+                 "Overview (level → target, streak 🔥, minutes this week); Skills (each: level n/5 as ★, accuracy, "
+                 "last practised or never); Focus areas (the patterns, the most first, eased ones praised); Reviews "
+                 "(due today, this week, mastered); Achievements (earned, then 🔒 locked); then pace in a line. "
+                 "For a quick question, a few short lines instead, the good news first; it decides nothing for them.")
 
 
 def progress_tool(state, language=None):
@@ -1450,14 +1462,82 @@ NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it once, in one li
 
 
 # PIYO-FLUENT s3 (after Fluent's learn session; PROVISIONAL): the day's start
-TODAY_READ = ("Greet them by name in the target language, in a line, with their streak (and whether today keeps it) "
-              "and minutes today against their goal. Then show `suggest` as a short numbered menu in its order (each "
-              "with its why), plus: 'something else' (any kind of round). Start nothing until they pick; then call "
-              "the step's call and follow its rules. Mention focus_next or aim_at in a line where it fits. pace: when "
-              "behind, say so kindly in one line with add_per_day; on track, a word of praise. anki_check: words they "
-              "keep missing here, to look at in Anki (one line, never pressing). plan_today: their own plan's lines for today — "
-              "where they differ from suggest, follow their plan. weekly_report: last week's report "
-              "was just written: offer to sum it up.")
+TODAY_READ = ("Show it the same way each time, in the language they want explanations in (Fluent's day screen): a "
+              "greeting by name in the target language; then status lines: 🔥 streak (and whether today keeps it), "
+              "📚 reviews due, 🎯 status.focus with its why in a few words, ⭐ level → target (status.accuracy: % right "
+              "of their latest answers), ⏱️ minutes today of their daily goal; status.eased: praise it by name in a "
+              "line. plan_today (their own plan's lines for today) goes above the menu. Then `menu` numbered in its "
+              "order: emoji, name, what it is, and 'not practised since <since>' (or 'never') where it has since; the "
+              "review line says how many are due. End with: type a number or a name. Start nothing until they pick; "
+              "then make the pick's call and follow the rules it returns. Words: ask what kind (meaning, gap or "
+              "saying it) only when they didn't say; Surprise me: `suggest` in order, one round after another (where "
+              "plan_today differs, their plan). pace: when behind, say so kindly in one line with add_per_day; on "
+              "track, a word of praise. anki_check: words they keep missing here, to look at in Anki (one line, "
+              "never pressing). weekly_report: last week's report was just written: offer to sum it up.")
+# The day screen's fixed menu (after Fluent's: one entry per skill, PROVISIONAL): key, emoji, name, what it is, the
+# call, the progress skills whose newest practice is its `since`
+MENU = (
+    ("writing", "✍️", "Writing", "a short writing task, corrected", "surasura_practice_start(kind=\"write\")",
+     ("writing",)),
+    ("conversation", "🗣️", "Conversation", "a typed chat in a role (friend, senpai, shopkeeper…)",
+     "surasura_practice_start(kind=\"chat\", role=…)", ("conversation",)),
+    ("words", "📚", "Words", "drills on their Anki words: what a word means, the word left out, saying it",
+     "surasura_practice_start(kind=\"recognize\" | \"cloze\" | \"produce\")", ("recognition", "output")),
+    ("reading", "👀", "Reading", "a short story with their words, or a quiz on lines from their own shows",
+     "surasura_practice_start(kind=\"reading\") or kind=\"quiz\"", ("reading",)),
+    ("listening", "🎧", "Listening", "lines voiced on their PC: type what they hear",
+     "surasura_practice_start(kind=\"dictation\")", ("listening",)),
+    ("review", "🔄", "Review", "their own mistakes, due again", "surasura_practice_start(kind=\"review\")",
+     ("review",)),
+    ("surprise", "🎲", "Surprise me", "today's plan: `suggest`, in order", "the calls in `suggest`", ()),
+)
+SINCE_DAYS = 3                  # a menu entry says since when it wasn't practised once that is this many days or more
+
+
+def today_menu(skills_last, due, now):
+    """The day screen's menu: MENU's entries [{n, key, emoji, name, what, call[, since][, due]}] — since: the day its
+    skills were last practised when SINCE_DAYS or more ago, or "never"."""
+    out = []
+    for n, (key, emoji, name, what, call, skills) in enumerate(MENU, 1):
+        row = {"n": n, "key": key, "emoji": emoji, "name": name, "what": what, "call": call}
+        if skills:
+            days = [skills_last[s] for s in skills if isinstance(skills_last.get(s), str)]
+            if not days:
+                row["since"] = "never"
+            else:
+                last = max(days)
+                try:
+                    old = (now.date() - datetime.fromisoformat(last).date()).days >= SINCE_DAYS
+                except ValueError:
+                    old = False
+                if old:
+                    row["since"] = last
+        if key == "review":
+            row["due"] = due
+        out.append(row)
+    return out
+
+
+def today_status(learner, seen, due, focus_next):
+    """The day screen's status: streak, reviews due, focus (the last session's focus_next first, else the most frequent
+    mistake), level → target and the share right of their latest answers, and the patterns that eased."""
+    out = {"streak": seen.get("days_in_a_row", 0), "reviews_due": due}
+    patterns = [p for p in seen.get("patterns") or [] if isinstance(p, dict)]
+    if focus_next:
+        out["focus"] = {"what": focus_next[0], "why": "their last session's focus for next time"}
+    elif patterns:
+        out["focus"] = {"what": patterns[0].get("category"),
+                        "why": f"their most frequent mistake lately ({patterns[0].get('mistakes')})"}
+    for key in ("level", "target_level"):
+        if learner.get(key):
+            out[key] = learner[key]
+    lately = seen.get("lately") or {}
+    if lately.get("of"):
+        out["accuracy"] = round(100 * lately.get("right", 0) / lately["of"])
+    eased = [p.get("category") for p in patterns if p.get("fewer_lately")]
+    if eased:
+        out["eased"] = eased
+    return out
 
 
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -1552,6 +1632,12 @@ def today_tool(state, language=None):
         suggest.append({"step": "story", "why": "a short story with the next words on their journey",
                         "call": "surasura_practice_start(kind=\"reading\", source=\"soon\")"})
     out["suggest"] = suggest
+    if keep:
+        out["status"] = today_status(learner, seen, due, out.get("focus_next"))
+        out["status"].update(keeps_streak_today=out["keeps_streak_today"], minutes_today=out["minutes_today"])
+        if learner.get("daily_minutes"):
+            out["status"]["daily_minutes"] = learner["daily_minutes"]
+    out["menu"] = today_menu(seen.get("skills_last") or {}, due, datetime.now())
     if not out["set_up"]:
         out["setup"] = NOT_SET_UP
     out["how_to_use"] = TODAY_READ
@@ -1574,9 +1660,11 @@ def _claude_code_hooks():
         import subprocess
         return {"commands": [f"claude plugin marketplace add {subprocess.list2cmdline([folder])}",
                              "claude plugin install piyo@surasura"],
-                "why": "In Claude Code: Piyo's hooks (the day at a session's start, the guard that stops an exercise "
-                       "showing its own answer, Piyo's files kept to its tools). If they aren't installed, offer to "
-                       "run these two commands; they take effect in a new session."}
+                "update": ["claude plugin marketplace update surasura", "claude plugin update piyo@surasura"],
+                "why": "In Claude Code: Piyo's commands (/piyo:learn, /piyo:writing…) and hooks (the day at a "
+                       "session's start, the guard that stops an exercise showing its own answer, Piyo's files kept "
+                       "to its tools). If they aren't installed, offer to run `commands`; installed before but no "
+                       "/piyo:learn, `update`. They take effect in a new session."}
     except Exception:
         return None
 
@@ -1654,6 +1742,13 @@ def save_round(state, round_id, lines=None, notes=None, language=None, results=N
     if done:
         out.update(ended=True, minutes=practice_rounds.minutes_of(data),
                    session_file=practice_rounds.session_path(lang, data))
+        judged = [r for r in data.get("results") or [] if isinstance(r, dict) and isinstance(r.get("ok"), bool)]
+        if judged:
+            out["answers"] = {"right": sum(r["ok"] for r in judged), "of": len(judged)}
+        seen = _progress(lang, every=True)
+        if seen:
+            out["streak"] = seen.get("days_in_a_row", 0)
+        out["how_to_close"] = SESSION_DONE
     return out
 
 

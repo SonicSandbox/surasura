@@ -78,6 +78,7 @@ LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10
 LEVEL_FEW_MOST = 2
 TREND_ROUNDS = 3                # a skill's trend: its newest 3 rounds with answers (PROVISIONAL)
+FEWER_FROM = 2                  # a pattern eased: fewer mistakes this week than the week before's (at least 2)
 TREND_STEP = 10                 # points of accuracy between the oldest and the newest of them
 # The learner's practice profile (a Piyo tool; no Settings row): what to explain in, their level, their interests,
 # in practice/profile.json — user data, written whole under the `practice` lock, never deleted
@@ -557,12 +558,20 @@ def level_of(right):
     return min(level, LEVEL_FEW_MOST) if len(right) < LEVEL_MIN else level
 
 
+def _fewer(halves):
+    """[this week's mistakes, the week before's] -> whether the pattern eased: fewer this week than the FEWER_FROM or
+    more the week before."""
+    return bool(halves) and halves[1] >= FEWER_FROM and halves[0] < halves[1]
+
+
 def progress(language, now=None, files=None):
     """How the learner's practice is going, read from the round files saved in the last PROGRESS_DAYS whole days
     (`files`: the newest that many at most; a file that can't be read is passed over; nothing is written) -> {rounds,
     answers, lately: {right, of} (the newest LEVEL_RESULTS answers), last_practised, days_in_a_row[, or_more],
     patterns: [{category, mistakes, example: {word, kind[, note]}}] (the most mistakes first, PATTERNS_MOST),
-    accuracy: {kind: [{week, right, of[, score]}]} (the newest WEEKS weeks, oldest first), levels: {skill: 0-5}}.
+    accuracy: {kind: [{week, right, of[, score]}]} (the newest WEEKS weeks, oldest first), levels: {skill: 0-5},
+    skills_last: {skill: the day it was last practised}}; a pattern with fewer mistakes this week than the week before
+    says fewer_lately.
     A mistake is a result not ok; its category is its own, or a produce error type's (`category_of`). A result's kind is
     its own (a mix round's step), else its round's (a round with none: an older produce one). A practice day is one
     with a round started or anything saved in it."""
@@ -572,6 +581,8 @@ def progress(language, now=None, files=None):
     weeks = {(now - timedelta(weeks=n)).isocalendar()[:2] for n in range(WEEKS)}
     days, mistakes, examples, tally, oks, every = set(), {}, {}, {}, {}, []
     minutes, sessions = {}, {}               # day -> minutes practised; skill -> [(when, right, of)] a round
+    skill_last, halves = {}, {}             # skill -> its newest practice; category -> [mistakes this week, the week before]
+    week_ago, two_weeks_ago = now - timedelta(days=7), now - timedelta(days=14)
     rounds = answers = 0
     for mtime, path in _newest(language)[:files]:
         if datetime.fromtimestamp(mtime) < cutoff:
@@ -590,6 +601,9 @@ def progress(language, now=None, files=None):
         began = _when(data.get("started"))
         if began and cutoff <= began <= now:
             minutes[began.date()] = minutes.get(began.date(), 0) + minutes_of(data)
+            if isinstance(round_kind, str) and round_kind in SKILLS:
+                skill = SKILLS[round_kind]
+                skill_last[skill] = max(skill_last.get(skill, began), began)
         per_round = {}
         for item in data.get("results") or []:
             when = _when(item.get("at")) if isinstance(item, dict) else None
@@ -617,6 +631,8 @@ def progress(language, now=None, files=None):
             if item["ok"] or category not in CATEGORIES.get(language, CATEGORIES["ja"]):
                 continue
             mistakes[category] = mistakes.get(category, 0) + 1
+            if when >= two_weeks_ago:
+                halves.setdefault(category, [0, 0])[0 if when >= week_ago else 1] += 1
             if category not in examples or when > examples[category][0]:
                 word = item.get("word")
                 example = {"word": word[:WORD_CHARS] if isinstance(word, str) else "", "kind": kind}
@@ -626,6 +642,7 @@ def progress(language, now=None, files=None):
                 examples[category] = (when, example)
         for skill, (when, right, of) in per_round.items():
             sessions.setdefault(skill, []).append((when, right, of))
+            skill_last[skill] = max(skill_last.get(skill, when), when)
     streak, day = 0, now.date()
     if day not in days:
         day -= timedelta(days=1)            # nothing yet today: the run up to yesterday still holds
@@ -641,7 +658,9 @@ def progress(language, now=None, files=None):
     lately = [ok for _w, ok in sorted(every, key=lambda x: x[0], reverse=True)[:LEVEL_RESULTS]]
     out = {"rounds": rounds, "answers": answers, "lately": {"right": sum(lately), "of": len(lately)},
            "last_practised": max(days).isoformat() if days else None, "days_in_a_row": streak,
-           "patterns": [{"category": c, "mistakes": mistakes[c], "example": examples[c][1]} for c in ranked],
+           "patterns": [dict({"category": c, "mistakes": mistakes[c], "example": examples[c][1]},
+                             **({"fewer_lately": True} if _fewer(halves.get(c)) else {})) for c in ranked],
+           "skills_last": {skill: when.date().isoformat() for skill, when in skill_last.items()},
            "accuracy": accuracy,
            "levels": {skill: level_of([ok for _w, ok in sorted(oks.get(skill, ()), key=lambda x: x[0],
                                                                  reverse=True)[:LEVEL_RESULTS]])

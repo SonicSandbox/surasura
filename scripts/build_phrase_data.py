@@ -97,6 +97,8 @@ COMMON = frozenset(("news1", "ichi1", "spec1", "spec2", "gai1"))
 _LATIN = re.compile(r"[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]")
 _JAPANESE = re.compile(f"[{KANA}{HAN}]")
 _KANJI = re.compile(f"[{HAN}]")
+_KANA_LETTER = re.compile("[ぁ-ゖァ-ヶ]")               # as app/phrases.py's _KANA
+_TO_HIRAGANA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}
 # What can't start a phrase, as its first word is read alone: grammar, a conjunction (でまた) or a filler (あの子 —
 # the tagger reads あの alone as one).
 _NEVER_FIRST = frozenset(("助詞", "助動詞", "接尾辞", "接続詞"))
@@ -214,6 +216,21 @@ def read_alone(tagger, joins, spelling):
         orth = analyzer._sanitize_term(f.orthBase or word.surface)
         out.append((lemma, f.lForm or f.kana or "", word.surface, orth, f.pos1, f.pos2))
     return out
+
+
+def inner_forms(tokens, key):
+    """The phrase data's eighth field (app/phrases.py `Phrase.forms`, `as_written`): for each word before the last of a
+    spelling read as `tokens` (`read_alone`), the kana the spelling ends it in where that is a form of its own — its
+    surface and dictionary form both end in kana, and in other ones (行き場所: 行き, not 行く: き) — else "-"; "" when no
+    inner word is in a form; None when `tokens` are not the phrase's words `key` (it keeps the matcher's 〜き check)."""
+    if tuple(t[0] for t in tokens) != tuple(key):
+        return None
+    out = []
+    for _lemma, _reading, surface, orth, *_pos in tokens[:-1]:
+        end, base = surface[-1:].translate(_TO_HIRAGANA), orth[-1:].translate(_TO_HIRAGANA)
+        out.append(end if surface != orth and _KANA_LETTER.match(end) and _KANA_LETTER.match(base) and end != base
+                   else "-")
+    return "".join(out).rstrip("-")
 
 
 def shape(tokens, spelling, compounds):
@@ -587,14 +604,14 @@ def display(c, jpdb, jiten):
 # --- the module --------------------------------------------------------------------------------------------------- #
 
 def rows_of(kept):
-    """[lemmas, readings, roles, spelling, its reading, pre-noun, grammar] per phrase: the row's Reading is the
+    """[lemmas, readings, roles, spelling, its reading, pre-noun, grammar, forms] per phrase: the row's Reading is the
     dictionary's reading of the spelling shown (モシカシタラ for もしかしたら, not the words' own readings run together),
     else theirs; pre-noun 1 when JMdict classes the phrase only as a pre-noun adjectival, 2 when it is usually written
     in kana too (`pre_noun_mark`); grammar 1 for a grammar expression (RG), 2 for one ending in a verb JMdict gives no
-    conjugation class (found only before a word of its own)."""
+    conjugation class (found only before a word of its own); forms each inner word's form of its own (`inner_forms`)."""
     return sorted([["|".join(c["key"]), "|".join(c["readings"]), c["bound"], c["display"],
-                    c["spelled"].get(c["display"]) or "".join(c["readings"]), pre_noun_mark(c), c.get("grammar", 0)]
-                   for c in kept])
+                    c["spelled"].get(c["display"]) or "".join(c["readings"]), pre_noun_mark(c), c.get("grammar", 0),
+                    c.get("forms")] for c in kept])
 
 
 def blob(obj):
@@ -603,8 +620,9 @@ def blob(obj):
 
 
 def write_module(rows, created, path=OUTPUT):
-    for key, readings, role, shown, reading, prenoun, grammar in rows:
+    for key, readings, role, shown, reading, prenoun, grammar, forms in rows:
         lemmas = key.split("|")
+        assert forms is None or (len(forms) < len(lemmas) and not forms.endswith("-")), key
         assert 2 <= len(lemmas) <= MAX_WORDS and all(lemmas) and " " not in key, key
         assert len(readings.split("|")) == len(lemmas) == len(role) and shown and reading and prenoun in (0, 1, 2), key
         assert grammar in (0, 1, 2) and (not grammar or (role[0] == "g" and set(role) <= {"g", "b"})), key
@@ -614,6 +632,7 @@ def write_module(rows, created, path=OUTPUT):
         f.write(TEMPLATE.format(revision=revision, created=created or "", count=len(rows),
                                 n_bound=sum(1 for r in rows if "b" in r[2]), n_prenoun=sum(1 for r in rows if r[5]),
                                 n_kana=sum(1 for r in rows if r[5] == 2), n_grammar=sum(1 for r in rows if r[6]),
+                                n_forms=sum(1 for r in rows if r[7]), n_unread=sum(1 for r in rows if r[7] is None),
                                 body=body))
     return revision
 
@@ -648,8 +667,12 @@ def main(argv=None):
         # Before the corpus pass: a phrase with a form of its own (もしかしたら) is found only in that form
         # (phrases.fixed_form), so the matcher needs the spelling it shows.
         c["display"] = display(c, jpdb, jiten)
+    tagger, joins = analyzer.Tagger(), analyzer.affix_joins()
+    for c in cands:
+        # and its words before the last in a form of their own (行き場所: 行き): the matcher finds it only in that form
+        c["forms"] = inner_forms(read_alone(tagger, joins, c["display"]), c["key"])
     rows = [["|".join(c["key"]), "|".join(c["readings"]), c["roles"], c["display"], "", pre_noun_mark(c),
-             c.get("grammar", 0)] for c in cands]
+             c.get("grammar", 0), c["forms"]] for c in cands]
     log(f"R7: the shared set's text, {args.workers} workers...")
     t1 = time.time()
     words, found, sentences, files = corpus_pass(rows, args.workers, log)
@@ -735,14 +758,16 @@ TEMPLATE = '''"""Idioms and set phrases the list can offer — GENERATED, DO NOT
 Regenerate with:  python scripts/build_phrase_data.py   (after scripts/build_reference_data.py)
 
 Revision: {revision}
-  PHRASES  {count:,} set phrases -> [lemmas, readings, roles, spelling, reading, pre-noun, grammar]: each phrase's words
+  PHRASES  {count:,} set phrases -> [lemmas, readings, roles, spelling, reading, pre-noun, grammar, forms]: each phrase's words
            as the tokenizer reads them (UniDic lemmas and readings, `|`-joined), each word's role — "c" a real word,
            "b" a real word that lives only inside the phrase ({n_bound:,} phrases hold one), "l" a light verb or
            adjective, "g" grammar — the dictionary's commonest spelling with its reading, and 1 when JMdict classes
            the phrase only as a pre-noun adjectival ({n_prenoun:,} phrases), 2 when it also says it is usually
            written in kana ({n_kana:,} of them, found only so); grammar 1 for a grammar expression ({n_grammar:,}:
            かもしれない, として — every word in it the expression's there), 2 for one ending in a verb JMdict
-           doesn't conjugate (という, に対する: found only before a word of its own). app/phrases.py finds them in a sentence's words;
+           doesn't conjugate (という, に対する: found only before a word of its own); forms, for each word before the
+           last, the kana the spelling ends it in where that is a form of its own (行き場所: き; "-" the dictionary
+           form; {n_forms:,} phrases hold one), null where the spelling reads as other words ({n_unread:,}). app/phrases.py finds them in a sentence's words;
            Settings -> "Idioms and set phrases on your list" lists the ones a library meets often enough.
 
 Derived from JMdict (JMdict created {created}), a dictionary of the JMdict/EDICT project, property of the Electronic

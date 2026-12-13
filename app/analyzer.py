@@ -306,7 +306,12 @@ ENSURE_AUDIO_EXAMPLE = False
 # 69: a set phrase whose spelling writes an inner 無い as 〜き (亡き父, 亡き者, 完膚なきまで) is found only where the text
 #     writes 〜き too, with 亡 where the spelling has it — 僕じゃない父 and 穢れ無き者 are no 亡き父 / 亡き者 (KOTOBA-29,
 #     decision PHRASE-INNER-FORM; phrases.MATCHER_VERSION 9). No SCHEMA_VERSION: the token store counts phrases again.
-ENGINE_REVISION = 69
+# 70: every word before a set phrase's last that its spelling writes in a form of its own is that form in the text, or
+#     said short (ん, っ): 行く場所 is no 行き場所, 気にならない no 気になれない, じゃありません no であります; かもしんない is
+#     かもしれない (KOTOBA-31, decision PHRASE-FORM-SAID-SHORT; phrase data's forms field, phrases.MATCHER_VERSION 10).
+#     And a caption's two rows that end and start in katakana are joined with no space (`_join_lines`): ギブアンド /
+#     テイクだ is ギブアンドテイク, never ギブ + アンド + テーク (decision SPACE-CUTS, amended 12-13). SCHEMA_VERSION 44.
+ENGINE_REVISION = 70
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -710,7 +715,8 @@ class Tagger:
 # Measured by KOTOBA-R6 s5–s9 (scorecard 0 broken; lib20k: 0.6 % of lines moved, about 7 in 8 of the changed ones
 # right). The transcript splitter reads glued (`Tagger(row_breaks=False)`), so no transcript sentence is cut
 # elsewhere. A change here changes cached tokenization: SCHEMA_VERSION + ENGINE_REVISION.
-_ROW_START = re.compile(f"[{HAN}ァ-ヺヽ-ヿㇰ-ㇿｦ-ｯｱ-ﾝ]")         # a kanji or katakana start: the space cuts
+_ROW_KATAKANA = "ァ-ヺヽ-ヿㇰ-ㇿｦ-ｯｱ-ﾝ"
+_ROW_START = re.compile(f"[{HAN}{_ROW_KATAKANA}]")         # a kanji or katakana start: the space cuts
 _SPACE_RUN = re.compile(r"[ \t]+")
 
 
@@ -4415,8 +4421,12 @@ def close_caption(members, language='ja'):
 # boundary the subtitler broke the line at, and the sentence it shows drops it — the same text. But not between two
 # lines of one character each (ENGINE_REVISION 51): no subtitler breaks a line after one character — such lines are a
 # line typeset one character an event (an effect's お / 願 / い …, one timing), and a space after each made the tagger
-# read every character as a word (御 + 願 for お願い).
+# read every character as a word (御 + 願 for お願い). Nor between a line that ends in katakana (a stretch mark or a
+# half-width voicing mark aside) and one that starts in it (KOTOBA-31, decision SPACE-CUTS amended 2026-12-13): a
+# subtitler's row break inside one katakana word — ギブアンド / テイクだ — read with a space is ギブ + アンド + テーク,
+# three words (MeCab never reads a word across a space); glued it is ギブアンドテイク.
 _HANGUL_RE = re.compile('[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]')
+_KATAKANA_ROW_RE = re.compile(f"[{_ROW_KATAKANA}]")         # as § A row break's
 
 
 def _wide(ch):
@@ -4430,7 +4440,9 @@ def _join_lines(lines, language='ja'):
             return " ".join(lines)
         text = lines[0]
         for before, line in zip(lines, lines[1:]):
-            text += line if len(before) == 1 == len(line) else " " + line
+            glued = len(before) == 1 == len(line) or (_KATAKANA_ROW_RE.match(line)
+                                                       and _KATAKANA_ROW_RE.match(before.rstrip("ーｰﾞﾟ")[-1:]))
+            text += line if glued else " " + line
         return text
     text = lines[0]
     for line in lines[1:]:

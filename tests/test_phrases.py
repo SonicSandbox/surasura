@@ -555,3 +555,68 @@ def test_a_second_thread_searching_while_the_first_builds_the_trie_finds_the_sam
     first = Racing(ROWS)
     assert first.find(words, sentence) == alone == [(1, 4, 0)]
     assert seen == [alone]
+
+
+def _shipped(*shown):
+    """The shipped rows (app/phrase_data.py) of the phrases shown so, with their forms field."""
+    from app import phrase_data
+    by_shown = {row[3]: row for row in phrase_data.phrases()}
+    return phrases.PhraseSet([by_shown[s] for s in shown])
+
+
+FORM_PHRASES = ("行き場所", "気になれない", "であります", "何があろうと", "すご技", "じゃないか", "かもしれない",
+                "話にならない", "知らんぷり", "そうこなくっちゃ", "嫌になる", "後になって", "だけでなく", "さもなくば",
+                "亡き父", "亡き者", "とうの昔")
+
+
+def test_a_word_the_dictionary_spells_in_a_form_of_its_own_is_another_word_in_another_form(tokenizer):
+    """MATCHER_VERSION 10, decision PHRASE-FORM-SAID-SHORT: a phrase is found by its words' lemmas, so a word before its
+    last that the dictionary spells in a form of its own (行き場所's 行き, 気になれない's なれ, であります's で) was met in
+    every form of it — 'the place I go' (行く場所) counted as 'a place to go', 'I don't feel like it' (気にならない) as
+    'can't bring myself to', the polite negative じゃありません as the formal であります. Another form is another word or
+    construction: none of these is the phrase. Lines from the 2,000- and 20,000-file test libraries."""
+    found_in = _shipped(*FORM_PHRASES)
+    assert _found(found_in, tokenizer, "見掛けない顔ね行く場所はあるの？") == []
+    assert _found(found_in, tokenizer, "そんな気にならない。") == []
+    assert _found(found_in, tokenizer, "もうそんな段階じゃありません。") == []
+    assert _found(found_in, tokenizer, "その先に何があると思う？") == []
+    assert _found(found_in, tokenizer, "あんなすごい技！") == []
+    assert _found(found_in, tokenizer, "何が事実か事実でないか考えてみよう。") == []
+    assert _found(found_in, tokenizer, "「日没前に、やっておかなければならないことが、山のようにあります」。") == []
+    # the 亡 of 亡き stays: 穢れ無き者 'without' is no 亡き者 'the dead', 僕じゃない父 no 亡き父 — and the phrase the
+    # wrong match hid is found again
+    assert _found(found_in, tokenizer, "一万の穢れ無き者たちです。") == []
+    assert _found(found_in, tokenizer, "僕じゃない父のためだ。") == []
+    assert _found(found_in, tokenizer, "本当だ分かってるじゃなきゃとうの昔に申請してる。") == [("父の昔", "とうの昔")]
+
+
+def test_the_same_form_said_short_is_still_the_phrase(tokenizer):
+    """Said casually, a form's last kana becomes ん or っ (かもしんない, 話になんない), or the っ goes (そうこなくちゃ for
+    そうこなくっちゃ), or an old text writes っ full-size (後になつて): the same word in the same form, still the phrase.
+    A phrase written as the dictionary writes it is found as before (亡き父の断絶)."""
+    found_in = _shipped(*FORM_PHRASES)
+    assert [w for _r, w in _found(found_in, tokenizer, "またダメかもしんない...。")] == ["かもしんない"]
+    assert [w for _r, w in _found(found_in, tokenizer, "話になんないんだけど。")] == ["話になんない"]
+    assert [w for _r, w in _found(found_in, tokenizer, "もう知らぬ振りはできない。")] == ["知らぬ振り"]
+    assert [w for _r, w in _found(found_in, tokenizer, "そうこなくちゃな！")] == ["そうこなくちゃ"]
+    assert [w for _r, w in _found(found_in, tokenizer, "思わせぶりな態度にはもう嫌んなるくらい免疫ついてんの｡")] == ["嫌んなる"]
+    assert [w for _r, w in _found(found_in, tokenizer, "この意味が分かるのは後になつてからだった。")] == ["後になつて"]
+    assert [w for _r, w in _found(found_in, tokenizer, "拝啓伯父上と亡き父の断絶は不幸な出来事でした。")] == ["亡き父"]
+
+
+def test_the_price_another_form_with_the_same_meaning_is_lost_too(tokenizer):
+    """The accepted price (PHRASE-FORM-SAID-SHORT): no rule of forms tells a form with the same meaning from one with
+    another — だけじゃなく says だけでなく with では fused to じゃ, さもなければ says さもなくば with ない's なけれ; both go."""
+    found_in = _shipped(*FORM_PHRASES)
+    assert _found(found_in, tokenizer, "でねあたしも毎日のことに追われるだけじゃなく。") == []
+    assert _found(found_in, tokenizer, "さもなければ戦いだ。") == []
+
+
+def test_a_phrase_with_no_forms_read_keeps_the_classical_naki_check(tokenizer):
+    """A spelling the build could not read as its words has no forms (None): the matcher keeps the 〜き check there
+    (`as_naki`), as before MATCHER_VERSION 10 — and an empty forms field asks nothing of the words."""
+    unread = phrases.PhraseSet([NAKI_ROWS[0] + [0, 0, None]])
+    assert _found(unread, tokenizer, "僕じゃない父のためだ。") == []
+    assert _found(unread, tokenizer, "拝啓伯父上と亡き父の断絶は不幸な出来事でした。") == [("無い父", "亡き父")]
+    none = phrases.PhraseSet([ROWS[0] + [0, 0, ""]])
+    assert _found(none, tokenizer, "やっと気がついた。") == [("気が付く", "気がつい")]

@@ -196,9 +196,10 @@ def test_the_spelling_shown_reads_as_the_phrase_does(bpd, tmp_path, monkeypatch)
 def test_the_module_is_written_with_its_attribution(bpd, tmp_path):
     """The generated module decodes to the rows written, with JMdict's date, a revision and the EDRDG's licence."""
     path = tmp_path / "phrase_data.py"
-    rows = [["気|が|為る", "キ|ガ|スル", "cgl", "気がする", "キガスル", 0, 0], ["罪|無い", "ツミ|ナイ", "cl", "罪なき", "ツミナキ", 1, 0],
-            ["ああ|言う", "アア|イウ", "cc", "ああいう", "アアイウ", 2, 0], ["か|も|知れる|ない", "カ|モ|シレル|ナイ", "ggbg",
-            "かもしれない", "カモシレナイ", 0, 1]]
+    rows = [["気|が|為る", "キ|ガ|スル", "cgl", "気がする", "キガスル", 0, 0, ""],
+            ["罪|無い", "ツミ|ナイ", "cl", "罪なき", "ツミナキ", 1, 0, ""],
+            ["ああ|言う", "アア|イウ", "cc", "ああいう", "アアイウ", 2, 0, None],
+            ["か|も|知れる|ない", "カ|モ|シレル|ナイ", "ggbg", "かもしれない", "カモシレナイ", 0, 1, "--れ"]]
     revision = bpd.write_module(rows, "2026-09-28", str(path))
     spec = importlib.util.spec_from_file_location("toy_phrase_data", str(path))
     module = importlib.util.module_from_spec(spec)
@@ -209,9 +210,11 @@ def test_the_module_is_written_with_its_attribution(bpd, tmp_path):
     assert "pre-noun adjectival (2 phrases), 2 when it also says it is usually written in kana (1 of them" in doc
     assert "grammar 1 for a grammar expression (1:" in doc
     with pytest.raises(AssertionError):
-        bpd.write_module([["気", "キ", "c", "気", "キ", 0, 0]], "", str(path))      # one word is no phrase
+        bpd.write_module([["気", "キ", "c", "気", "キ", 0, 0, ""]], "", str(path))      # one word is no phrase
     with pytest.raises(AssertionError):     # a grammar expression starts with grammar, every other word its own
-        bpd.write_module([["気|が|為る", "キ|ガ|スル", "cgl", "気がする", "キガスル", 0, 1]], "", str(path))
+        bpd.write_module([["気|が|為る", "キ|ガ|スル", "cgl", "気がする", "キガスル", 0, 1, ""]], "", str(path))
+    with pytest.raises(AssertionError):     # one mark a word before the last, never a trailing "-"
+        bpd.write_module([["気|が|為る", "キ|ガ|スル", "cgl", "気がする", "キガスル", 0, 0, "--"]], "", str(path))
 
 
 def test_a_phrase_is_marked_pre_noun_only_when_jmdict_classes_it_so_and_nothing_else():
@@ -253,3 +256,34 @@ def test_a_pre_noun_adjectival_usually_written_in_kana_is_marked_2(bpd):
     assert bpd.pre_noun_mark(cand(True, True, ["有り得べき"])) == 1           # no spelling in kana to be found in
     assert bpd.pre_noun_mark(cand(True, False, ["罪なき", "罪無き"])) == 1
     assert bpd.pre_noun_mark(cand(False, True, ["もったいない"])) == 0
+
+
+@pytest.fixture
+def words(bpd, read):
+    """A headword's words read as the build reads them (`read`'s switches), `read_alone`'s tuples."""
+    tagger, joins = analyzer.Tagger(), analyzer.affix_joins()
+    return lambda spelling: bpd.read_alone(tagger, joins, spelling)
+
+
+@pytest.mark.parametrize("spelling, key, forms", [
+    ("行き場所", "行く|場所", "き"),              # the stem 行き, not 行く: a form of its own
+    ("気になれない", "気|に|成る|ない", "--れ"),     # the potential なれ
+    ("亡き父", "無い|父", "き"),                  # 無い's classical 〜き
+    ("知らんぷり", "知る|ず|振り", "らん"),         # 知ら, and ず said ん (the matcher asks nothing of a short sound)
+    ("かもしれない", "か|も|知れる|ない", "--れ"),
+    ("気がする", "気|が|為る", ""),               # no word before the last in a form
+    ("腑に落ちる", "腑|に|落ちる", ""),
+])
+def test_each_word_before_the_last_is_marked_with_the_form_its_spelling_writes(words, bpd, spelling, key, forms):
+    """The data's eighth field (`inner_forms`, read by app/phrases.py `as_written`): for each word before a phrase's
+    last, the kana its spelling ends it in where that is not the word's dictionary form, "-" where it is; nothing
+    after the last such word. Real headwords, read as the build reads them."""
+    tokens = words(spelling)
+    assert "|".join(t[0] for t in tokens) == key
+    assert bpd.inner_forms(tokens, tuple(key.split("|"))) == forms
+
+
+def test_a_spelling_read_as_other_words_has_no_forms(words, bpd):
+    """A spelling whose words are not the phrase's key (the table keeps 40 such rows from an older reading) gets None:
+    the matcher keeps its 〜き check for it."""
+    assert bpd.inner_forms(words("行き場所"), ("行く", "所")) is None

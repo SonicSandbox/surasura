@@ -150,6 +150,31 @@ def test_a_two_row_caption_counts_the_word_the_rows_say(tmp_path):
     assert ("君", "キミ") in [(lemma, reading) for lemma, reading, *_rest in tokens]
 
 
+def test_a_row_break_inside_a_katakana_word_joins_its_rows(tmp_path):
+    # Why: KOTOBA-31 (decision SPACE-CUTS amended 2026-12-13): a subtitler broke ギブアンドテイク 'give and take' over
+    # two rows (ギブアンド / テイクだ); joined with a space, MeCab read ギブ + アンド + テーク, and Connect made three
+    # cards of one line. Two katakana rows now join with no space, so the one word is counted.
+    path = tmp_path / "ep09.ja.srt"
+    path.write_text("1\n00:00:01,000 --> 00:00:03,000\nギブアンド\nテイクだ\n", encoding="utf-8")
+    text = analyzer.extract_text(str(path), "ja")
+    assert "ギブアンドテイクだ" in text
+    lemmas = [lemma for lemma, *_rest in analyzer.JapaneseTokenizer().tokenize(text)]
+    assert "ギブアンドテイク" in lemmas and not {"ギブ", "アンド", "テーク"} & set(lemmas)
+
+
+@pytest.mark.parametrize("rows, joined", [
+    (["ギブアンド", "テイクだ"], "ギブアンドテイクだ"),          # katakana | katakana: one word on two rows
+    (["本日のおすすめはコーヒー", "ゼリーです"], "本日のおすすめはコーヒーゼリーです"),   # a stretch mark ends the row: still katakana
+    (["ｷﾞﾌﾞｱﾝﾄﾞ", "ﾃｲｸだ"], "ｷﾞﾌﾞｱﾝﾄﾞﾃｲｸだ"),            # half-width katakana, as the tagger reads it
+    (["すげー", "ハンバーグだな"], "すげー ハンバーグだな"),    # hiragana before the stretch: the space stays
+    (["ケン", "君の番だ"], "ケン 君の番だ"),                  # katakana | kanji: the row break cuts, as before
+    (["準備はできた", "ノートを出して"], "準備はできた ノートを出して"),   # hiragana | katakana: as before
+])
+def test_only_two_katakana_rows_join_with_no_space(rows, joined):
+    # Why: the join is katakana | katakana only — every other row break keeps its one space (and SPACE-CUTS' cut).
+    assert analyzer._join_lines(rows, "ja") == joined
+
+
 def test_tv_captions_read_whole_with_their_row_breaks(ja_resources_dir):
     # Why: real TV captions (rows joined by spaces) through the reader and the tokenizer: every caption's text is
     # kept and nothing fails on its row breaks.

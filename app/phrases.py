@@ -11,9 +11,11 @@ and gives each phrase the library meets as often as the list's cut-off asks a ro
 A phrase is found by its words' lemmas, so any form of it counts: 気がついた, 気が付いて and 気がつく are all 気が付く,
 and 目を輝かせて is 目を輝かせる. But a phrase that ends in a form of its own — もしかしたら's たら, そういうことなら's
 なら, never the dictionary form た or だ; ごめんなさい's なさい, ざまあみろ's みろ, 何にせよ's せよ, だけでなく's なく — is
-that form only: そういうことだ, 何にする and だけじゃない are other expressions (`fixed_form`). So is one whose spelling
-writes a word before its last as 無い's classical 〜き — 亡き父, 亡き者, 完膚なきまで — and with 亡 where it writes 亡き:
-僕じゃない父 and 穢れ無き者 'without' are no 亡き父 or 亡き者 'the dead' (`classical_naki`). A phrase JMdict classes only as a pre-noun adjectival (ああいう, こういう, ひどすぎる — adj-pn) stands
+that form only: そういうことだ, 何にする and だけじゃない are other expressions (`fixed_form`). So is a word before its
+last that the spelling writes in a form of its own — 行き場所's 行き, 気になれない's なれ, 亡き父's 亡き: the text ends that
+word in the same kana, or says it short (ん, っ: かもしんない, 話になんない), else it is another word or construction
+(行く場所, 気にならない, 僕じゃない父: `Phrase.forms`, `as_written`) — and with 亡 where the spelling writes 亡き: 穢れ無き者
+'without' is no 亡き者 'the dead' (`classical_naki`). A phrase JMdict classes only as a pre-noun adjectival (ああいう, こういう, ひどすぎる — adj-pn) stands
 only before a word of its own (ああいう人, ああいうの), never inflected: ああ言って is the words 'say so'
 (`before_a_noun`) — and one JMdict says is usually written in kana (そういった, どういう) only as written in kana:
 with the verb's kanji, そう言ったのは is 'that he said so'. At each place in a sentence the longest phrase wins and the
@@ -52,14 +54,18 @@ from app.unicode_ranges import HAN
 # it), a light verb or adjective ("l") or grammar ("g").
 CONTENT, BOUND, LIGHT, GRAMMAR = "c", "b", "l", "g"
 
-Phrase = namedtuple("Phrase", "key readings roles display word reading prenoun grammar", defaults=(0, 0))
+Phrase = namedtuple("Phrase", "key readings roles display word reading prenoun grammar forms",
+                    defaults=(0, 0, None))
 Phrase.__doc__ = """One set phrase: `key` its words' lemmas, `readings` theirs (UniDic lForm), `roles` one letter per
 word (above), `display` the dictionary's commonest spelling; `word` and `reading` are the list row's Word and Reading —
 the lemmas joined (気が付く, 若しか為るた) and the dictionary's reading of the spelling shown (キガツク, モシカシタラ);
 `prenoun`: 1 when JMdict classes it only as a pre-noun adjectival, 2 when it also says it is usually written in kana
 (`before_a_noun`), else 0; `grammar`: 1 for a grammar expression (かもしれない, として: every word in it is the
 expression's there, and Connect sends it as it sends grammar words — `connect_send_grammar`), 2 for one ending in a word
-JMdict gives no conjugation class (という, に対する: found only as a pre-noun phrase is, `before_a_noun`), else 0."""
+JMdict gives no conjugation class (という, に対する: found only as a pre-noun phrase is, `before_a_noun`), else 0;
+`forms`: for each word before the last, the kana the spelling ends it in where that is a form of its own (行き場所: き,
+気になれない: --れ), "-" where it is the word's dictionary form, "" when no inner word is in a form (`as_written`) — None
+when the build could not read the spelling as the phrase's words (40 phrases: the 〜き check of `as_naki` instead)."""
 
 # The aspect verbs after a verb's て (UniDic lemmas): a grammar expression ending in て followed by one is no expression
 # there — 本体についている is 付く 'be attached' + ている, never について 'about'. Only these: a verb that is also a word of
@@ -76,8 +82,10 @@ TE_AUXILIARIES = frozenset(("居る", "有る", "仕舞う", "置く"))
 # spelling of that form (しょってくる: `ends_as`), and a grammar expression inside a longer phrase never starts inside
 # another phrase found there (それはそうとして holds それはそうと, never として 'as': `_inside`). 9: a phrase whose
 # spelling writes an inner 無い as 〜き is 〜き in the text, with 亡 where the spelling has it (`classical_naki`: 僕じゃない父
-# and 穢れ無き者 are no 亡き父 / 亡き者).
-MATCHER_VERSION = 9
+# and 穢れ無き者 are no 亡き父 / 亡き者). 10: every word before the last that a phrase's spelling writes in a form of its
+# own is that form in the text, or said short (`as_written`: 行く場所 is no 行き場所, 気にならない no 気になれない;
+# かもしんない is かもしれない), in place of 9's 〜き test; the 亡 of 亡き stays (decision PHRASE-FORM-SAID-SHORT).
+MATCHER_VERSION = 10
 
 # Phrase.prenoun: a pre-noun adjectival JMdict says is usually written in kana (its "uk" on every sense).
 KANA_ONLY = 2
@@ -181,28 +189,43 @@ def classical_naki(phrase):
     return key.index("無い"), written.group().startswith("亡")
 
 
-def as_naki(naki, surface):
-    """Does the text's word at a phrase's classical 無い (`classical_naki`'s `naki`), spelled `surface`, end in き as
-    that form does — katakana read as hiragana, never judged where it ends in anything but kana (a kanji: 無) — and
-    hold 亡 where the phrase's spelling does? ない, なく and なきゃ are other forms; 穢れ無き者 and 剣なき者 are
-    'without', never 亡き者 'the dead' (the price, accepted: a 亡き phrase written in kana — 我々なき後 — is lost with
-    them)."""
+def as_naki(naki, surface, ki=True):
+    """Does the text's word at a phrase's classical 無い (`classical_naki`'s `naki`), spelled `surface`, hold 亡 where
+    the phrase's spelling does — and, `ki` (a phrase with no `forms`: `as_written` judges the rest), end in き as that
+    form does, katakana read as hiragana, never judged where it ends in anything but kana (a kanji: 無)? ない, なく and
+    なきゃ are other forms; 穢れ無き者 and 剣なき者 are 'without', never 亡き者 'the dead' (the price, accepted: a 亡き
+    phrase written in kana — 我々なき後 — is lost with them)."""
     if naki[1] and "亡" not in surface:
         return False
-    return not _KANA.match(surface[-1:]) or surface[-1:].translate(_HIRAGANA) == "き"
+    return not ki or not _KANA.match(surface[-1:]) or surface[-1:].translate(_HIRAGANA) == "き"
+
+
+def as_written(places, tokens, start):
+    """Does the match at `start` write each word before its last that the phrase's spelling writes in a form of its
+    own as that form — `places`, (word, the kana the spelling ends it in) from `Phrase.forms`, a short sound left out —
+    ending it in that kana (katakana read as hiragana) or said short (ん, っ: かもしんない for かもしれない, 話になんない
+    for 話にならない)? A word ending in anything but kana (a kanji) is not judged. 行く場所 is no 行き場所, 気にならない no
+    気になれない, じゃありません no であります: another word or construction (decision PHRASE-FORM-SAID-SHORT; the price,
+    accepted: だけじゃなく for だけでなく, さもなければ for さもなくば)."""
+    for k, want in places:
+        end = tokens[start + k][2][-1:]
+        if _KANA.match(end) and end.translate(_HIRAGANA) not in (want, "ん", "っ"):
+            return False
+    return True
 
 
 class PhraseSet:
     """Every phrase, and the trie that finds them in a sentence's words (`find`)."""
 
     def __init__(self, entries):
-        """`entries`: [key, readings, roles, display, reading, prenoun, grammar] per phrase — key and readings
-        `|`-joined, as app/phrase_data.py stores them; `reading` (the row's, the display's own) defaults to the words'
-        readings run together, `prenoun` (0, 1 or 2) and `grammar` (0 or 1) to 0 — or Phrase tuples."""
+        """`entries`: [key, readings, roles, display, reading, prenoun, grammar, forms] per phrase — key and
+        readings `|`-joined, as app/phrase_data.py stores them; `reading` (the row's, the display's own) defaults to the
+        words' readings run together, `prenoun` (0, 1 or 2) and `grammar` (0 or 1) to 0, `forms` to None — or Phrase
+        tuples."""
         self.entries = []
         self._by_word = {}
         # made on the first search (Generate mostly reads the store's matches)
-        self._trie = self.firsts = self._fixed = self._nakis = self._nests = None
+        self._trie = self.firsts = self._fixed = self._nakis = self._forms = self._nests = None
         same = {}                           # one string per lemma, reading and roles, however many phrases hold it
         for entry in entries:
             if not isinstance(entry, Phrase):
@@ -211,13 +234,14 @@ class PhraseSet:
                 readings = tuple([same.setdefault(s, s) for s in readings.split("|")])
                 reading = entry[4] if len(entry) > 4 and entry[4] else "".join(readings)
                 entry = Phrase(key, readings, same.setdefault(roles, roles), display, "".join(key), reading,
-                               int(entry[5] or 0) if len(entry) > 5 else 0, int(entry[6] or 0) if len(entry) > 6 else 0)
+                               int(entry[5] or 0) if len(entry) > 5 else 0, int(entry[6] or 0) if len(entry) > 6 else 0,
+                               entry[7] if len(entry) > 7 else None)
             self._by_word.setdefault(entry.word, len(self.entries))
             self.entries.append(entry)
 
     def _search(self):
         """The trie `find` walks — each phrase's lemmas, one level a word — the lemmas a phrase starts with, and
-        whether each phrase has a form of its own (`fixed_form`, and an inner one: `classical_naki`)."""
+        whether each phrase has a form of its own (`fixed_form`, and inner ones: `classical_naki`, `forms`)."""
         if self._trie is None:
             trie = {}
             for index, entry in enumerate(self.entries):
@@ -227,6 +251,10 @@ class PhraseSet:
                 node[_END] = index
             self._fixed = [fixed_form(entry) for entry in self.entries]
             self._nakis = [classical_naki(entry) for entry in self.entries]     # 17 of the 13,782 hold one
+            # each inner word in a form of its own, (word, kana) — a short sound (ん, っ) in the spelling asks nothing;
+            # () for none (3,126 of the 13,782 hold one), None for a spelling the build couldn't read (`as_naki`)
+            self._forms = [None if entry.forms is None else tuple(
+                (k, want) for k, want in enumerate(entry.forms) if want not in "-んっ") for entry in self.entries]
             # The shorter phrases inside each one (`_inside`), as the dictionary writes them: another phrase's words
             # in a row in its words, said in it too — the shorter one's reading, its last kana aside (a form of its
             # own there), in the longer one's (身に余る in 身に余る光栄, 痛い目に遭う in 痛い目に遭わせる; never どやる
@@ -258,8 +286,9 @@ class PhraseSet:
     def find(self, tokens, text, places=None):
         """[(start, end, index)] — the phrases in one sentence: `tokens` are the analyzer's (lemma, reading, surface,
         orth), `text` the sentence they were read from. Longest first at each place, then on after it; a match that
-        ends in another form than the phrase's own (`fixed_form`) or writes its classical 無い in another
-        (`classical_naki`: 僕じゃない父 is no 亡き父), a pre-noun adjectival standing before no noun or
+        ends in another form than the phrase's own (`fixed_form`) or writes a word before its last in another than the
+        spelling's (`as_written`: 行く場所 is no 行き場所; 僕じゃない父 no 亡き父, nor 穢れ無き者 亡き者: `classical_naki`),
+        a pre-noun adjectival standing before no noun or
         written with a kanji where it is usually written in kana (`before_a_noun`), or a match whose surfaces are
         not one run of `text` (it stood across a mark the tokenizer dropped), is none, and the next shorter phrase at
         that place is tried. Most sentences hold no phrase's first word and are passed over in C.
@@ -312,13 +341,14 @@ class PhraseSet:
             if node is None:
                 break
             j += 1
-        fixed, nakis, entries = self._fixed, self._nakis, self.entries
+        fixed, nakis, forms, entries = self._fixed, self._nakis, self._forms, self.entries
         for end, index in reversed(ends):
             entry = entries[index]
-            last, naki = tokens[end - 1], nakis[index]
+            last, naki, places = tokens[end - 1], nakis[index], forms[index]
             if (fixed[index] and own_form(entry, last[3]) and not ends_as(entry, last[2])
-                    or naki and not as_naki(naki, tokens[i + naki[0]][2])):
-                continue                # そういうことだ is not そういうことなら, だけじゃない not だけでなく, じゃない父 not 亡き父
+                    or places and not as_written(places, tokens, i)
+                    or naki and not as_naki(naki, tokens[i + naki[0]][2], places is None)):
+                continue                # そういうことだ is not そういうことなら, 行く場所 not 行き場所, じゃない父 not 亡き父
             if (entry.prenoun or entry.grammar == AS_WRITTEN) and not before_a_noun(entry, tokens, i, end, text):
                 continue                # ああ言って is not ああいう, と言った not という
             if entry.grammar and end < n and lemmas[end] in TE_AUXILIARIES and entry.key[-1] == "て":

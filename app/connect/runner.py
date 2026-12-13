@@ -2205,11 +2205,18 @@ def _borrow(steps, lang, job, words):
     this job with its own line beside it (`own`: what Nearest would cut, where it goes back to when the other
     episode gives no card — `_own_lines`) -> (the words, {item id: {"video", "file", "subtitle", "pairing",
     "title"}}: the episodes they are cut from). An episode that can't be picked from now (its subtitle or video
-    gone, the library busy, the word not offered there): its words keep their own lines, as Nearest."""
-    wanted = {}
+    gone, the library busy, the word not offered there): its words keep their own lines, as Nearest.
+    CONNECT-28 s5 (OPEN 30 a, Sonic 2026-12-12): a word whose line there gives its card another form than its own
+    line does (`sent`'s front, `pick.card_front`: それじゃ's own line, それじゃあ's there; 排队 here, 排隊 there) keeps
+    its own line too — the card stays the word Nearest makes, and so does its duplicate check. A word whose own line
+    is past what you've watched (`UNWATCHED`) has no own line to keep: it takes the safe line, as before."""
+    wanted, fronts = {}, {}
     for w in words:
         if w.get("from") is not None:
-            wanted.setdefault(w["from"], []).append((w["word"], w["reading"]))
+            key = (w["word"], w["reading"])
+            wanted.setdefault(w["from"], []).append(key)
+            if not w.get(UNWATCHED):
+                fronts[key] = _front(w)
     if not wanted:
         return words, {}
     there, sources = {}, {}
@@ -2218,7 +2225,11 @@ def _borrow(steps, lang, job, words):
         try:
             video = steps.video(lang, other)
             got = steps.pick(lang, other, video) if video is not None else None
-            found = {(g["word"], g["reading"]): g for g in (got or {}).get("words") or ()}
+            found = {}
+            for g in (got or {}).get("words") or ():
+                key = (g["word"], g["reading"])
+                if key not in fronts or _front(g) == fronts[key]:
+                    found[key] = g
             if got is None or got.get("absent") or not got.get("subtitle") or not any(k in found for k in keys):
                 continue
             sources[str(item_id)] = {"video": video, "file": got.get("file"), "subtitle": got["subtitle"],
@@ -2238,6 +2249,11 @@ def _borrow(steps, lang, job, words):
         # (`listed` is the word's own: the other episode's pick was asked for it by name)
         out.append(own if got is None else dict(got, **{"from": w["from"], "own": own, "listed": own.get("listed")}))
     return out, sources
+
+
+def _front(word):
+    """The form a picked word's card is named by (its first name sent: `pick.card_front`), its word without one."""
+    return (word.get("sent") or [word["word"]])[0]
 
 
 def _own_lines(picked, which, unwatched=lambda w: False):

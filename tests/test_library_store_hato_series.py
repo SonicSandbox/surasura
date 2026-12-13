@@ -328,6 +328,53 @@ def test_the_helpers_run_rejoins_them(language, monkeypatch):
     store.close()
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_rejoins_undo_gives_his_keep_apart_answers_back_byte_for_byte(language, monkeypatch):
+    """KEEP-APART: he kept "Hato/<show>" apart from another show; the rejoin carries that answer to the show's title (it
+    is about the show now), and its one Undo gives the answer back to "Hato/<show>" — meta.kept_apart byte for byte as
+    it was, never a pair left on the show's title (an Undo that left it would keep the show from that other show for
+    good, an answer he never gave)."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    w = names(language)
+    show = w[90]
+    title = _show(store, data_dir, show)
+    other = _show(store, data_dir, w[93])
+    old = _work(store, _old_rule(store, data_dir, monkeypatch, language, show, show, (5, 6))[0])
+    assert store.keep_apart([other, old])
+    before = store.meta()["kept_apart"]
+    change = store.join_hato_folders()
+    assert change is not None and _work(store, store.conn.execute(
+        "SELECT id FROM items WHERE work_id = ? LIMIT 1", (title,)).fetchone()[0]) == title
+    assert json.loads(store.meta()["kept_apart"]) == [sorted([title, other])], "his answer is about the show now"
+    store.undo(change)
+    assert old in _titles(store)
+    assert store.meta()["kept_apart"] == before, "the Undo gives his answer back as it was"
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_rejoin_reads_his_keep_apart_again_after_each_join(language, monkeypatch):
+    """KEEP-APART: two of the old rule's titles of one show (two series folders), kept apart by him. The first joins the
+    show and carries his answer onto it; the second must then find the show kept apart from it and stay as it stands —
+    a *Keep apart* read once before the pass (the stale set) would join it, against his answer."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    w = names(language)
+    show = w[90]
+    title = _show(store, data_dir, show)
+    first = _work(store, _old_rule(store, data_dir, monkeypatch, language, show, show, (5,))[0])  # (by its folder)
+    second = _work(store, _old_rule(store, data_dir, monkeypatch, language, w[92], show, (6,), anilist=None)[0])  # (by name)
+    assert len({title, first, second}) == 3
+    assert store.keep_apart([first, second])
+    assert store.join_hato_folders() is not None
+    titles = _titles(store)
+    assert first not in titles, "the first joins the show"
+    assert second in titles and titles[second][0] == f"Hato/{w[92]}", "kept apart from it: as it stands"
+    assert json.loads(store.meta()["kept_apart"]) == [sorted([title, second])]
+    store.close()
+
+
 # --------------------------------------------------------------------------- #
 # HATO-VIDEO-SHOW (a Send report of 2026-11-27): hato hands over an episode with no show — it joins the title whose
 # videos sit beside its video
@@ -665,6 +712,37 @@ def test_the_helpers_run_heals_them(language, monkeypatch):
     store = ls.open_store(language, data_dir, user_files_dir)
     assert [_work(store, i) for i in items] == [title]
     assert store.meta().get(ls.HATO_VIDEO_JOINED)
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_heal_reads_his_keep_apart_again_after_each_join_and_its_undo_gives_it_back(language, monkeypatch):
+    """KEEP-APART: his show holds two seasons' videos (he joined them: *Same title as…*); hato's drops of each season
+    stand as split titles beside them, kept apart by him. The first heals into the show and carries his answer onto
+    it; the second must then find the show kept apart from it and stay (a *Keep apart* read once before the pass would
+    join it); the heal's one Undo gives his answer back to the first, meta.kept_apart byte for byte."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    share = _share()
+    show = names(language)[90]
+    title = _season_show(store, data_dir, share, language, show, (5, 6))
+    later = _season_show(store, data_dir, share, language, show, (1, 2), season="Season 03")
+    assert store.merge_works(title, [later]) is not None
+    first = _work(store, _split_before_the_fix(store, data_dir, language, share, show, (7,), monkeypatch)[0])
+    second = _work(store, _split_before_the_fix(store, data_dir, language, share, show, (3,), monkeypatch,
+                                                season="Season 03")[0])
+    assert len({title, first, second}) == 3
+    assert store.keep_apart([first, second])
+    before = store.meta()["kept_apart"]
+    _heal_mark(store)
+    change = store.join_hato_by_video()
+    assert change is not None
+    assert _count(store, first) == 0 and _count(store, title) == 5, "the first heals into the show"
+    assert _count(store, second) == 1, "kept apart from it: as it stands"
+    assert json.loads(store.meta()["kept_apart"]) == [sorted([title, second])]
+    store.undo(change)
+    assert _count(store, first) == 1 and _count(store, title) == 4
+    assert store.meta()["kept_apart"] == before, "the Undo gives his answer back as it was"
     store.close()
 
 

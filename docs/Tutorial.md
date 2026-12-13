@@ -73,7 +73,7 @@
   quizzes, ask it to "make me say my words" (kind *produce*): one word you know at a time, a short scene,
   a few easy words banned, and the word comes back later if it didn't come.
   - A story ends with a few questions on it. *recognize*: what a word means in a line of yours. *cloze*: a line of
-    yours with the word left out. *write*: a short message or diary entry, corrected. *mix*: a warm-up, two
+    yours with the word left out. *write*: a short message or diary entry, corrected. *workout*: a warm-up, two
     drills on your most frequent mistakes, then a task.
   - Ask "how am I doing?": your top mistakes, how many right each week, days in a row and a level per skill,
     from your kept rounds. Tell it your level, your interests and the language to explain in: it keeps them.

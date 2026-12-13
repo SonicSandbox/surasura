@@ -577,7 +577,7 @@ def test_real_store_the_importer_stops_when_asked_and_adds_nothing(real, tmp_pat
     before = len(store.ids("graduated"))
     started = threading.Event()
 
-    def slow_copy(data_dir, sources, progress=None, cancel=None):
+    def slow_copy(data_dir, sources, progress=None, cancel=None, **_kw):     # (HELP-1213: + language, left)
         started.set()
         deadline = time.monotonic() + 10
         while not cancel() and time.monotonic() < deadline:
@@ -805,3 +805,57 @@ def test_open_its_folder_opens_the_shows_own_folder_on_a_worker(fin, monkeypatch
     win.finished.menu_pick(row, "folder")
     assert wait_until(lambda: opened == [there], 3)
     assert asked == [(tuple(e.id for e in row.episodes), tuple(e.rel_path for e in row.episodes if e.rel_path), ())]
+
+
+# --- HELP-1213 (a learner's #help report, 12-13): an EPUB added to Finished ---------------------------------------- #
+def test_real_store_a_book_picked_through_files_lands_in_finished_as_its_parts_with_its_toast(real, tmp_path,
+                                                                                               monkeypatch):
+    # The learner's whole walk: the heading's button, *Files…*, an EPUB picked — its parts in Finished, *Added N*.
+    from tests.test_services_finished_import import _book
+    store, win, writer = real()
+    epub = _book(tmp_path / "Downloads" / "銀河鉄道の夜.epub", "銀河鉄道の夜", "ja")
+    asked = []
+    monkeypatch.setattr(finished.QFileDialog, "getOpenFileNames", lambda *a: asked.append(a) or ([epub], ""))
+    before = len(store.ids("graduated"))
+    win.page_widgets["finished"].importer.click()
+    files = next(a for a in win.finished.last_menu.actions() if a.text() == strings.FIN_IMPORT_FILES[0])
+    assert "EPUB" in files.toolTip()
+    files.trigger()
+    assert "*.epub" in asked[0][3] and "*.srt" in asked[0][3], "the picker shows books beside subtitles and texts"
+    assert wait_until(lambda: win.finished.import_job is None, 15)
+    assert wait_until(lambda: len(store.ids("graduated")) > before + 1, 10)
+    added = len(store.ids("graduated")) - before
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED.format(n=str(added)), 5)
+    assert win.bar_line.full() != strings.FIN_IMPORT_NOTHING
+
+
+def test_real_store_a_book_it_cant_take_is_named_with_why_never_nothing_new(real, tmp_path):
+    from tests.test_services_finished_import import _book
+    store, win, writer = real()
+    english = _book(tmp_path / "Night.epub", "Night", "en",
+                    lines=["Giovanni ran down the hill as the festival lights came on."] * 40)
+    before = len(store.ids("graduated"))
+    win.finished.import_paths([english])
+    want = strings.FIN_IMPORT_CANT.format(name="Night.epub", why=strings.FIN_IMPORT_CANT_WHY["text"])
+    assert wait_until(lambda: win.bar_line.full() == want, 15)
+    assert len(store.ids("graduated")) == before and not win.toasts.shown
+
+
+def test_real_store_what_it_takes_is_added_and_what_it_cant_is_named_beside_the_toast(real, tmp_path):
+    store, win, writer = real()
+    folder = _a_show_folder(tmp_path)
+    picture = tmp_path / "表紙.jpg"
+    picture.write_bytes(b"\xff\xd8\xff\xe0 not content")
+    episode = str(folder / sorted(os.listdir(folder))[0])
+    win.finished.import_paths([episode, str(picture)])
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED_ONE.format(name=os.path.basename(episode)),
+                      15)
+    assert wait_until(lambda: win.bar_line.full() == strings.FIN_IMPORT_CANT.format(
+        name="表紙.jpg", why=strings.FIN_IMPORT_CANT_WHY["kind"]), 5)
+
+
+def test_the_cant_line_counts_what_it_couldnt_take_and_names_the_first():
+    job = type("Job", (), {"left": [("表紙.jpg", "kind"), ("写真", "empty")]})()
+    assert finished._cant_line(job) == strings.FIN_IMPORT_CANT_N.format(n="2", name="表紙.jpg",
+                                                                       why=strings.FIN_IMPORT_CANT_WHY["kind"])
+    assert finished._cant_line(type("Job", (), {"left": []})()) is None

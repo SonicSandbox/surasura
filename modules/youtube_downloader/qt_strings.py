@@ -86,6 +86,9 @@ UPDATING = "Updating yt-dlp…"
 FAILED = "Something went wrong: {why}"
 FINISHED = "Finished."
 NONE_NEW = "Finished: no new transcripts."
+# HELP-1213 (PROVISIONAL words): a run that made nothing and said what went wrong ends on its first problem
+NONE_NEW_WHY = "No new transcripts: {why}"
+NONE_NEW_WHY_N = "No new transcripts ({n} problems): {why}"
 # Until W3.2 routes them into the library (its arrivals), the new files stay where yt-dlp put them (IK-32).
 NEW_KEPT = "{what} in your library folder."
 NEW_ROUTED = "Finished: {what} handed to your library."

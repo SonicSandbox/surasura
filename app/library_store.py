@@ -17829,15 +17829,40 @@ def renew_after_put_back(language, data_dir, user_files_dir):
 # file (I3). Tk-free, so Phase 2's Content Manager calls these instead of its own copies.
 # ------------------------------------------------------------------------------------------------ #
 
-def copy_into_finished(data_dir, sources, progress=None, cancel=None):
+def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=None, left=None):
     """The Finished importer's job (05 §5.8, run off the window's thread, outside the write lock): each content file
     picked — or in a folder picked, the folder keeping its name — copied into `data/<lang>/Graduated/`, which the disk
     sync never walks; a file already in the library is listed as it is, never copied. A taken name copies as
     `name_1.ext`; nothing is overwritten, the user's files stay where they were. `progress(done, total)`; `cancel()`
-    True stops between files. Returns the paths relative to the data folder, for `Store.import_finished`."""
+    True stops between files. Returns the paths relative to the data folder, for `Store.import_finished`.
+    HELP-1213: an EPUB (`path_utils.file_kind`'s book; read with the library's `language`) comes in as its parts — split
+    by `sources.book_parts`, the one splitter a folder's look and Extract use, named by `sources.part_names` — in a
+    folder named for it (`Graduated/<book>/`; in a folder picked, where the EPUB was). `left` (a list): each file
+    picked that isn't taken, and each book found that can't be split, as (its name, why): "kind" (no subtitle, text or
+    book), "locked" (a shop's DRM), "text" (no text of the library's language); a folder picked with nothing to take:
+    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid."""
     import shutil
+    from app.path_utils import file_kind
     plan = []
+
+    def cant(name, why):
+        if left is not None:
+            left.append((name, why))
+
+    def book(path, folder_rel):
+        """An EPUB's parts into the plan, as (their bytes, `<folder_rel>/<book>/<part name>`)."""
+        from app import sources as library_sources
+        parts, why = library_sources.book_parts(path, language) if language else (None, "kind")
+        if not parts:
+            cant(os.path.basename(path), why or "text")
+            return
+        base = os.path.splitext(os.path.basename(path))[0]
+        names = library_sources.part_names(base, len(parts), [p.label for p in parts])
+        plan.extend((p.data, f"{folder_rel}/{base}/{name}") for p, name in zip(parts, names))
+
     for source in sources:
+        if cancel is not None and cancel():
+            break
         rel = library_rel(data_dir, source) if os.path.isabs(source) else None
         if rel is not None and os.path.exists(os.path.join(data_dir, rel)):
             full = os.path.join(data_dir, rel)
@@ -17851,13 +17876,24 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None):
             continue
         if os.path.isdir(source):
             base = os.path.basename(os.path.normpath(source))
+            planned, said = len(plan), len(left) if left is not None else 0
             for folder, _dirs, files in sorted(os.walk(source)):
+                inner_dir = os.path.relpath(folder, source).replace("\\", "/")
                 for name in sorted(files):
                     if is_content_name(name):
                         inner = os.path.relpath(os.path.join(folder, name), source).replace("\\", "/")
                         plan.append((os.path.join(folder, name), f"{GRADUATED_FOLDER}/{base}/{inner}"))
+                    elif file_kind(name) == "book":
+                        book(os.path.join(folder, name),
+                             f"{GRADUATED_FOLDER}/{base}" + ("" if inner_dir == "." else f"/{inner_dir}"))
+            if len(plan) == planned and (left is None or len(left) == said):
+                cant(base, "empty")
         elif os.path.isfile(source) and is_content_name(source):
             plan.append((source, f"{GRADUATED_FOLDER}/{os.path.basename(source)}"))
+        elif os.path.isfile(source) and file_kind(source) == "book":
+            book(source, GRADUATED_FOLDER)
+        elif os.path.isfile(source):
+            cant(os.path.basename(source), "kind")
     out = []
     for n, (src, rel) in enumerate(plan):
         if cancel is not None and cancel():
@@ -17870,7 +17906,11 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None):
                 candidate = f"{stem}_{k}{ext}"
             dst = os.path.join(data_dir, *candidate.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
+            if isinstance(src, bytes):             # a book's part (`book`): written, never over a file
+                with open(dst, "xb") as f:
+                    f.write(src)
+            else:
+                shutil.copy2(src, dst)
             rel = candidate
         out.append(rel)
         if progress is not None:

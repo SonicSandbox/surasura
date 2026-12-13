@@ -82,7 +82,7 @@ WHATIF_CLOSE_TIP = "Close: nothing moves (Esc)"
 WHATIF_CLOSE_NAME = "Close"
 FIN_IMPORT = "Add what you finished before…"
 FIN_IMPORT_TIP = "Add what you finished before Surasura. Its sentences can be your examples."
-FIN_IMPORT_FILES = ("Files…", "Choose subtitle or text files you finished")
+FIN_IMPORT_FILES = ("Files…", "Choose subtitles, texts or books (EPUB) you finished")   # (HELP-1213: books too)
 FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished (it keeps its name)")
 FIN_IMPORT_PICK = "Add what you finished before"
 FIN_IMPORT_STOP = "Stop adding"
@@ -95,6 +95,14 @@ FIN_IMPORT_LATER = "Still saving what you finished before: it's added once the l
 FIN_IMPORT_FAILED = "Couldn't add it to Finished: {why}"
 FIN_IMPORT_IN_LIBRARY = "{name} is in your library already: finish it from its row, with the choice for its cards"
 FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them from their rows"
+# HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
+FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
+FIN_IMPORT_CANT = "Can't add {name}: {why}"
+FIN_IMPORT_CANT_N = "Can't add {n} of these — {name}: {why}"
+FIN_IMPORT_CANT_WHY = {"kind": "Surasura reads subtitles, texts and books (EPUB)",
+                       "locked": "the book is locked by its shop (DRM)",
+                       "text": "it holds no text in this library's language",
+                       "empty": "no subtitles, texts or books in it"}
 # --- end W3.2 Q4
 # --- W3.2 Q8: the rest of Current's ⋯ (app/qt/item_menu.py), the ✂ seam and drop-to-join -------------------------- #
 ITEM_MENU = {

@@ -5,8 +5,9 @@ One JSON file per round in `User Files/<lang>/practice/` (user data: never commi
 Surasura): the round's choices (role, kind, source), its words with their lines, so it can be done again exactly as it
 was, and what the learner asked to keep — lines (the AI's checked replies, the learner's answers) and notes ("mixes up
 冒険 and 危険"). A later round reads back only a little of it (`context`: the newest rounds' newest lines and notes,
-CONTEXT_CHARS at most), so saved rounds never flood the AI's context. A produce round also keeps its `results`: each
-attempt as the AI judged it (`ERROR_TYPES`), a log only — nothing reads it back or schedules from it yet.
+CONTEXT_CHARS at most), so saved rounds never flood the AI's context. A round also keeps its `results`: each attempt
+as the AI judged it (a produce round's `ERROR_TYPES`; any kind's category, severity and score), a log — produce's
+word picking reads its own (`recent_results`); nothing schedules from it.
 
 Writes are Surasura's own files only: each save reads the round, adds to it and writes it whole with a temp file and
 os.replace (`anki_sync._atomic_write_json`), under the `practice` lock, so a crash mid-save leaves the round as it was
@@ -39,6 +40,19 @@ LAST_SCAN = 5                   # round files `last_round` reads at most, newest
 ERROR_TYPES = ("retrieval_miss", "reading_error", "morphological_error", "collocation_mismatch", "tone_drift", "ok")
 WORD_CHARS = 30
 TRIES_MOST = 20
+# Every kind's results (PIYO-FLUENT, 2026-12-12; after Fluent's feedback format, github.com/m98/fluent, MIT — the idea,
+# none of its text): an attempt may also carry the mistake's category, its severity and a score out of SCORE_MOST.
+# The categories by language (PROVISIONAL names): five shared, then each language's own. A produce round's error
+# types each fall into one (`category_of`), so every kind's mistakes can be counted together.
+CATEGORIES = {
+    "ja": ("word_choice", "word_order", "grammar", "politeness", "spelling", "particles", "reading"),
+    "zh": ("word_choice", "word_order", "grammar", "politeness", "spelling", "measure_words", "aspect"),
+}
+_ERROR_CATEGORY = {"retrieval_miss": "word_choice", "reading_error": "reading", "morphological_error": "grammar",
+                   "collocation_mismatch": "word_choice", "tone_drift": "politeness", "ok": None}
+SEVERITIES = ("red", "yellow", "green")         # 🔴 the meaning is lost · 🟡 understood, but wrong · 🟢 polish
+SCORE_MOST = 10
+PRODUCE = "produce"                             # its results keep their own shape: error_type and attempt required
 # A word passed (ok) in a produce round is left out of the next produce rounds for this long (live testing,
 # 2026-11-21: known gave 俳優, 跳躍, トロール three rounds running, all ok the first time): `recent_results`
 FRESH_DAYS = 7
@@ -117,37 +131,65 @@ def _texts(values, what):
     return out
 
 
-def _results(values):
-    """A produce round's results a save adds, each {word, error_type, attempt, ok[, note]} checked; anything else ->
-    ValueError saying what to send. Nothing is saved when one is wrong."""
+def category_of(error_type, language):
+    """The category (CATEGORIES) a produce round's error type falls into, None for ok: a reading error is a reading
+    one in Japanese, a spelling one (the character, its tone) in Chinese."""
+    category = _ERROR_CATEGORY.get(error_type)
+    return "spelling" if category == "reading" and language == "zh" else category
+
+
+def _int_in(value, low, high):
+    return not isinstance(value, bool) and isinstance(value, int) and low <= value <= high
+
+
+def _results(values, language="ja", kind=None):
+    """The results a save adds, each checked: {word, ok[, error_type, attempt, category, severity, score, note]} —
+    a produce round's (`kind` PRODUCE) need error_type and attempt, as they always did; every kind may add the
+    mistake's category (`language`'s CATEGORIES), its severity (SEVERITIES) and a score (0 to SCORE_MOST). Anything
+    else -> ValueError saying what to send. Nothing is saved when one is wrong."""
     if values is None:
         return []
     if isinstance(values, dict):
         values = [values]
+    shape = "{word, error_type, attempt, ok}" if kind == PRODUCE else "{word, ok}"
     if not isinstance(values, list):
-        raise ValueError("results is a list of {word, error_type, attempt, ok}.")
+        raise ValueError(f"results is a list of {shape}.")
     if len(values) > PER_SAVE:
         raise ValueError(f"At most {PER_SAVE} results in one save: save the rest in another call.")
+    categories = CATEGORIES.get(language, CATEGORIES["ja"])
     out = []
     for value in values:
         if not isinstance(value, dict):
-            raise ValueError("Each result is {word, error_type, attempt, ok}. Nothing was saved.")
-        extra = set(value) - {"word", "error_type", "attempt", "ok", "note"}
+            raise ValueError(f"Each result is {shape}. Nothing was saved.")
+        extra = set(value) - {"word", "error_type", "attempt", "ok", "note", "category", "severity", "score"}
         if extra:
-            raise ValueError(f"A result holds word, error_type, attempt, ok and an optional note, not "
-                             f"{', '.join(sorted(map(str, extra)))}. Nothing was saved.")
-        word, kind, attempt, ok = (value.get(k) for k in ("word", "error_type", "attempt", "ok"))
+            raise ValueError(f"A result holds word, ok, error_type, attempt and an optional category, severity, score "
+                             f"and note, not {', '.join(sorted(map(str, extra)))}. Nothing was saved.")
+        word, error, attempt, ok = (value.get(k) for k in ("word", "error_type", "attempt", "ok"))
         if not isinstance(word, str) or not word.strip() or len(word.strip()) > WORD_CHARS:
-            raise ValueError(f"A result's word is the round word, {WORD_CHARS} characters at most. Nothing was saved.")
-        if kind not in ERROR_TYPES:
-            raise ValueError(f"A result's error_type is one of {', '.join(ERROR_TYPES)}, not {kind!r}. Nothing was "
+            raise ValueError(f"A result's word is the round word (a question's or a task's: its number, Q1, task 1), "
+                             f"{WORD_CHARS} characters at most. Nothing was saved.")
+        if (kind == PRODUCE or error is not None) and error not in ERROR_TYPES:
+            raise ValueError(f"A result's error_type is one of {', '.join(ERROR_TYPES)}, not {error!r}. Nothing was "
                              f"saved.")
-        if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= TRIES_MOST:
+        if (kind == PRODUCE or attempt is not None) and not _int_in(attempt, 1, TRIES_MOST):
             raise ValueError(f"A result's attempt is which try it was: a number from 1 to {TRIES_MOST}. Nothing was "
                              f"saved.")
         if not isinstance(ok, bool):
             raise ValueError("A result's ok is true when the attempt passed, else false. Nothing was saved.")
-        item = {"word": word.strip(), "error_type": kind, "attempt": attempt, "ok": ok}
+        category, severity, score = (value.get(k) for k in ("category", "severity", "score"))
+        if category is not None and category not in categories:
+            raise ValueError(f"A result's category is one of {', '.join(categories)}, not {category!r}. Nothing was "
+                             f"saved.")
+        if severity is not None and severity not in SEVERITIES:
+            raise ValueError(f"A result's severity is one of {', '.join(SEVERITIES)}, not {severity!r}. Nothing was "
+                             f"saved.")
+        if score is not None and not _int_in(score, 0, SCORE_MOST):
+            raise ValueError(f"A result's score is a whole number from 0 to {SCORE_MOST}. Nothing was saved.")
+        item = {"word": word.strip(), **({"error_type": error} if error is not None else {}),
+                **({"attempt": attempt} if attempt is not None else {}), "ok": ok,
+                **{k: v for k, v in (("category", category), ("severity", severity), ("score", score))
+                   if v is not None}}
         note = value.get("note")
         if note is not None:
             note = str(note).strip()
@@ -161,13 +203,13 @@ def _results(values):
 
 def save(language, round_id, start=None, lines=None, notes=None, results=None):
     """Keep a round: written the first time with `start` (the brief's round: its choices and words), then each later
-    save adds `lines`, `notes` and a produce round's `results` (`_results`) and marks it done again. -> the round as
+    save adds `lines`, `notes` and `results` (`_results`, in the round's kind's shape) and marks it done again. -> the round as
     saved. ValueError (said as what to do) for an unknown round, an unreadable file, too many or too long texts, a
     result that isn't one; `contract.CliError` (busy) when the lock is held."""
     from app.anki_sync import _atomic_write_json
     from app.cli import contract
     path = _path(language, round_id)
-    lines, notes, results = _texts(lines, "lines"), _texts(notes, "notes"), _results(results)
+    lines, notes = _texts(lines, "lines"), _texts(notes, "notes")
     now = datetime.now().isoformat(timespec="seconds")
     with contract.take_lock("practice", "saving a practice round", wait=5.0):
         data = _read(path, language)
@@ -178,6 +220,8 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None):
             data = {"round_id": round_id, "language": language, "started": now,
                     "round": dict(start.get("round") or {}), "words": list(start.get("words") or []),
                     "lines": [], "notes": []}
+        # the round's kind: produce's shape (a round with no kind is an older produce one, as `recent_results` reads it)
+        results = _results(results, language, data["round"].get("kind", PRODUCE))
         data["saved"] = now
         for key, new in (("lines", lines), ("notes", notes)):
             data[key] = data.get(key, []) + [{"text": text, "at": now} for text in new]
@@ -208,7 +252,8 @@ def _newest(language):
 def recent_results(language, days=None, now=None):
     """What the produce rounds of the last `days` (FRESH_DAYS) logged -> (passed, missed): the words with an ok
     attempt, and the words with only misses. Read from the round files saved in that time (a file that can't be read
-    is passed over); a result's own `at` must be in it too. Words as the AI logged them, NFKC."""
+    is passed over; another kind's round too — a round with no kind is an older produce one); a result's own `at`
+    must be in it too. Words as the AI logged them, NFKC."""
     import unicodedata
     from datetime import timedelta
     cutoff = (now or datetime.now()) - timedelta(days=FRESH_DAYS if days is None else days)
@@ -220,6 +265,8 @@ def recent_results(language, days=None, now=None):
             data = _read(path, language)
         except ValueError:
             continue
+        if (data or {}).get("round", {}).get("kind", PRODUCE) != PRODUCE:
+            continue                        # a recognition or a cloze passed is no word said: produce's own log only
         for item in (data or {}).get("results") or []:
             if not isinstance(item, dict) or not isinstance(item.get("word"), str):
                 continue

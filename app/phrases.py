@@ -238,7 +238,10 @@ class PhraseSet:
                 inner for a in range(len(entry.key)) for b in range(a + 1, len(entry.key) + (a > 0))
                 for inner in (by_key.get(entry.key[a:b]),)
                 if inner is not None and entries[inner].reading[:-1] in entry.reading) or none for entry in entries]
-            self._trie, self.firsts = trie, frozenset(trie)
+            # the trie last: `find` takes a built trie as the sign that the rest is built too (a second thread
+            # searching meanwhile — one set a process, `load` — met `firsts` still None when it came first)
+            self.firsts = frozenset(trie)
+            self._trie = trie
         return self._trie
 
     def __len__(self):

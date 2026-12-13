@@ -525,3 +525,33 @@ def test_a_phrase_the_wrong_naki_match_hid_is_found_again(tokenizer):
     starts on とう; with 亡き父 refused there, the search goes on and finds it."""
     found_in = phrases.PhraseSet(NAKI_ROWS)
     assert _found(found_in, tokenizer, "本当だ分かってるじゃなきゃとうの昔に申請してる。") == [("父の昔", "とうの昔")]
+
+
+def test_a_second_thread_searching_while_the_first_builds_the_trie_finds_the_same(tokenizer):
+    """The trie is built on the first search (`_search`), and `find` takes a built trie as the sign that everything
+    else it reads is built too — so the list of the words a phrase starts with (`firsts`) must be set before it. One
+    shared set (`phrases.load()`, one per process) is searched from more than one thread; here a second thread searches
+    at the very moment the first one publishes the trie, and must find what one thread alone finds (before the fix it
+    met `firsts` still None and failed)."""
+    import threading
+
+    sentence, words = next(iter(tokenizer.tokenize_sentences("やっと気がついた。")))
+    alone = phrases.PhraseSet(ROWS).find(words, sentence)
+    seen = []
+
+    class Racing(phrases.PhraseSet):
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if name == "_trie" and value is not None and not seen:
+                def search():
+                    try:
+                        seen.append(self.find(words, sentence))
+                    except Exception as error:      # the race's failure, reported by the assert below
+                        seen.append(error)
+                other = threading.Thread(target=search, daemon=True)
+                other.start()
+                other.join(timeout=30)
+
+    first = Racing(ROWS)
+    assert first.find(words, sentence) == alone == [(1, 4, 0)]
+    assert seen == [alone]

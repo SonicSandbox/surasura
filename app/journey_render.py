@@ -35,9 +35,10 @@ from collections import namedtuple
 from itertools import accumulate
 
 SHAPE = 1                       # the shape's version (SHAPE.md); a change is a NOTE to the page first
-SHAPE_MINOR = 2                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
+SHAPE_MINOR = 3                 # 1.1 (2026-11-22): additive only — the head's `minor`, a source's item id, the seven
 #                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before. 1.2 (PRESTUDY-NEW,
-#                                 2026-12-10): the head's `pn` and a word's mark 16 (`prestudy`), additive the same way
+#                                 2026-12-10): the head's `pn` and a word's mark 16 (`prestudy`), additive the same way.
+#                                 1.3 (2026-12-13): the head's `ready_list` (Ready to watch's list), additive the same way
 MARKER = "<!--JOURNEY-DATA-->"  # where the page's template takes the data, once
 WORD_MEMO = "journey_words.json"   # in results/, beside the ▶'s memos: `WordMemo`
 SHOWN_FILE = "shown.json.gz"        # in results/: the list reader's shown lines (`analyzer.SHOWN_FILE`), its silent ones
@@ -46,6 +47,7 @@ MEMO_FORMAT = 1                 # in the memo's keys: bump when a meaning's JSON
 CHUNK_EPISODES = 100
 CHUNK_BYTES = 240_000           # a chunk's JSON closes past this (≈ 60–80 KB gzipped for Japanese sentences)
 AHEAD = 3                       # "its count in the next few episodes": its own and the next two
+READY_LIST_MAX = 5              # *Ready to watch*'s list: the episodes with the fewest new words (head "ready_list")
 GZIP_LEVEL = 4                  # level 6 took 2.5x as long for 9 % less (2k: 0.36 s -> 0.14 s)
 KIND_TIERS = ("now", "soon", "goal")        # `library_store.ANALYSED`: the head's tier 0 · 1 · 2
 
@@ -1228,47 +1230,59 @@ def _plan_words(plan, word_id, n):
         return None
 
 
-def _ready(plan, names, eps, kw, by_name):
-    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
-    there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
-    — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
-    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
-    but never studied counts against it. The counts table holds each file's uses of the listed rows only, so an episode
-    is learned when its line there holds no key — an earlier episode's word as much as its own. The plan's own tables
-    (an older run's, every key, learned or not) are asked for the page words' keys instead, and with none of those (the
-    list unread, or no page word in the plan) nothing is told ready. An episode with a new word of its own is never
-    read; no plan, or no line for an episode: not ready (today's look). `kw` `_plan_words`', `names` / `by_name` as
-    `_ahead`'s."""
+def _new_words(plan, names, eps, kw, by_name):
+    """Each episode's new words -> {episode index: n} (Ready to watch's list, 2026-12-13): the distinct listed words in
+    it (not known or ignored at the run the page is drawn from), wherever each was first met — the very count the ▶
+    reads (`_ready`: an episode is ready at 0). Only the episodes the ▶ may mark: not watched, its file there, not a
+    set-aside namesake, and a line in the plan. The counts table's keys of a file are its listed ones, each once
+    (`keys_of`); an older run's plan keeps every key, so its line's keys are asked against the page words' keys, and
+    with none of those (the list unread, or no page word in the plan) nothing can be counted: {}. An episode's own new
+    words on the page count too, where its plan line lacks them (an older plan's). `kw` `_plan_words`', `names` /
+    `by_name` as `_ahead`'s."""
     if plan is None or kw is None:
-        return []
+        return {}
     try:
         keys_of = getattr(plan.per_file, "keys_of", None)       # the counts table's: a slice, no line made
         undone = None
         if keys_of is None:
             undone = {k for k in kw if k >= 0}  # the page words' keys: the listed ones, none learned yet
             if not undone:
-                return []
-        out = []
+                return {}
+        out = {}
         for e, ep in enumerate(eps):
             name = names[e]
             if name is None or ep[10] & 3:                      # a set-aside namesake · watched · missing
-                continue
-            if ep[7]:                                           # a new word of its own, not learned yet
                 continue
             f = by_name.get(name)
             if f is None:
                 continue
             if keys_of is not None:
-                if len(keys_of(f)):                             # a listed word in it, wherever first met
-                    continue
-            else:                               # a set's isdisjoint walks the line's keys in C
+                n = len(keys_of(f))
+            else:
                 line = plan.per_file[f]
-                if not (undone.isdisjoint(line["main"][0::2]) and undone.isdisjoint(line["ph"][0::2])):
-                    continue
-            out.append(e)
+                n = len(undone.intersection(line["main"][0::2]).union(undone.intersection(line["ph"][0::2])))
+            out[e] = max(n, ep[7])                              # its own new words, if its line lacks them
         return out
     except Exception:
-        return []
+        return {}
+
+
+def _ready(new_words):
+    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
+    there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
+    — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
+    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
+    but never studied counts against it. `new_words` `_new_words`': ready is none left; no plan, or no line for an
+    episode: not ready (today's look)."""
+    return [e for e, n in new_words.items() if n == 0]
+
+
+def _ready_list(new_words, eps):
+    """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13): the episodes with the
+    fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then library order; at most
+    `READY_LIST_MAX`. `new_words` `_new_words`' (so the ▶'s skips: watched, missing, a set-aside namesake)."""
+    order = sorted(new_words, key=lambda e: (new_words[e], -(eps[e][6] if eps[e][6] is not None else -1), e))
+    return [[e, new_words[e]] for e in order[:READY_LIST_MAX]]
 
 
 def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):
@@ -1434,8 +1448,11 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
     carded = bytearray(len(words))
     if keys:
         carded = bytearray(1 if in_anki(row, keys, owners, language) else 0 for _e, row in words)
-    for e in _ready(plan, names, eps, kw, plan_files) if plan_files is not None else ():
+    new_words = _new_words(plan, names, eps, kw, plan_files) if plan_files is not None else {}
+    for e in _ready(new_words):
         eps[e][10] |= 8
+    ready_list = _ready_list(new_words, eps)
+    del new_words
     pn, pre_write = prestudy(eps, words, facts if facts else None)      # PRESTUDY-NEW: the words waiting for a look
     del names
     del plan_files
@@ -1609,7 +1626,8 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
             "shows": shows, "eps": eps, "finished": [], "orders": {"freq": freq if freq is not None else []},
             "chunks": ranges, "dirs": [], "blobs": sorted(blobs),
             "counts": {"eps": len(eps), "words": len(words), "shows": len(shows),
-                       "with_new": sum(1 for e in eps if e[7])}}
+                       "with_new": sum(1 for e in eps if e[7])},
+            "ready_list": ready_list}
     if pn:
         head["pn"] = {str(e): offsets for e, offsets in pn.items()}   # PRESTUDY-NEW: an episode's words waiting
     return Render(head, chunks, blobs, stone_pictures(), pre_write)

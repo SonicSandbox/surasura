@@ -131,6 +131,7 @@ def test_the_side_key_is_read_checked():
         "1": {"cover_source": "bilibili", "cover_ref": BV, "cover_path": "cache:b.jpg", "cover_fetched_at": None,
               "cover_locked": 0},
         "2": {"cover_source": "bilibili", "cover_ref": BV},                                 # not whole
+        "8": {"cover_source": "bilibili", "cover_locked": 0},                             # not whole either
         "3": {"cover_source": "nicovideo", "cover_ref": "sm9", "cover_path": None, "cover_fetched_at": None,
               "cover_locked": 0},                                                          # unknown source
         "4": {"title = 'x', cover_ref": "y", "title": "台北夜市一日游"},                     # never a column
@@ -167,4 +168,51 @@ def test_an_older_versions_failed_build_is_widened_before_the_covers_go_back(lan
     assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
     again = ls.open_store(language, data_dir, user_files_dir)
     assert ls.COVER_CHECK in ls._works_sql(again.conn) and _covers(again.conn) == want
+    again.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_store_whose_check_was_never_widened_still_rebuilds_without_its_bilibili_covers(language):
+    # why: an edit refused once (`cover_check_refused`) is never tried again; a rebuild into that store's tables must
+    # still build — every other cover and every *Seen it before* mark — only the bilibili covers left out
+    store, works = _rich(language)
+    want = [r for r in _covers(store.conn)]
+    db = store.db_path
+    store.close()
+    data_dir, user_files_dir = roots(language)
+    assert ls.maintain(language, data_dir, user_files_dir) in (ls.EXIT_DONE, ls.EXIT_NOTHING)
+    _gone(db)
+    shutil.copyfile(os.path.join(FIXTURES, f"library_v2_3.0.26_{language}.db"), db)
+    conn = sqlite3.connect(db, isolation_level=None)
+    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sqlite_sequence'"
+                                ).fetchall():
+        conn.execute(f'DELETE FROM "{name}"')
+    conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [
+        ("migration_failed", json.dumps({"at": "2026-12-12T00:00:00Z", "app_version": "3.0.26", "error": "x"})),
+        (ls.COVER_CHECK_REFUSED, json.dumps({"at": "2026-12-12T00:00:00Z", "error": "refused"}))])
+    conn.close()
+    assert ls.maintain(language, data_dir, user_files_dir) == ls.EXIT_DONE
+    again = ls.open_store(language, data_dir, user_files_dir)
+    got = _covers(again.conn)
+    assert ls.COVER_CHECK not in ls._works_sql(again.conn)
+    assert [g[1] for g in got] == [w[1] for w in want], "every mark"
+    assert [g for g in got if g[0] not in works[:2]] == [w for w in want if w[0] not in works[:2]]
+    assert [g[2:] for g in got if g[0] in works[:2]] == [(None, None, None, None, 0)] * 2
+    again.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_repair_from_the_copy_puts_the_bilibili_covers_back(language):
+    # why: Repair builds the works from the copy when the damaged file can't give them: what came beside the rows
+    # comes back with them
+    store, _works = _rich(language)
+    want = _covers(store.conn)
+    db = store.db_path
+    store.close()
+    data_dir, user_files_dir = roots(language)
+    assert ls.maintain(language, data_dir, user_files_dir) in (ls.EXIT_DONE, ls.EXIT_NOTHING)
+    _gone(db)
+    assert ls.maintain(language, data_dir, user_files_dir, repair=True) == ls.EXIT_DONE
+    again = ls.open_store(language, data_dir, user_files_dir)
+    assert _covers(again.conn) == want
     again.close()

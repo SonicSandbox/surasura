@@ -282,3 +282,27 @@ def test_a_new_store_needs_no_edit(language):
     assert ls.COVER_CHECK in ls._works_sql(store.conn) and store._bilibili_covers()
     assert ls._widen_covers(store) is False and _baks(store.db_path) == []
     store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("wrong", ["syntax", "a column", "too wide"])
+def test_a_wrong_new_check_never_reaches_the_store(language, wrong, monkeypatch):
+    # why: the guards before the write — the new SQL made in a blank database with the same columns, and the probe
+    # after it — are what stand between a mistake in COVER_CHECK and a learner's unreadable file
+    db = _fixture(language)
+    store = _helper(language, db)
+    before = _everything(store.conn)
+    sql = ls._works_sql(store.conn)
+    bad = {"syntax": ls.COVER_CHECK[:-1],
+           "a column": ls.COVER_CHECK + "), cover_extra TEXT CHECK (1 = 1",
+           "too wide": ls.COVER_CHECK.replace("'bilibili', ", "'bilibili', 'bilibili.tv', ")}[wrong]
+    monkeypatch.setattr(ls, "COVER_CHECK", bad)
+    if wrong == "syntax":
+        with pytest.raises(sqlite3.DatabaseError):
+            ls._widen_covers(store)
+    else:
+        assert ls._widen_covers(store) is False
+    assert ls._works_sql(store.conn) == sql
+    assert _everything(store.conn, but=(ls.COVER_CHECK_REFUSED,)) == before
+    assert (_baks(db) == []) == (wrong != "too wide"), "the probe runs after the .bak; the others before it"
+    store.close()

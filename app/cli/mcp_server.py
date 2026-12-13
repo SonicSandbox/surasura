@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Annotated, List, Optional
 
 from app.anki_words import SOURCES as ANKI_SOURCES
@@ -1292,8 +1293,11 @@ NO_PROGRESS = ("Keeping practice rounds is off in Surasura (Settings → Connect
 PROGRESS_READ = ("Read from the practice rounds kept in the last {days} days. patterns: the most frequent mistakes, "
                  "each with its newest example. accuracy: per kind and week, how many answers were right of how many "
                  "(score: their mean out of 10). days_in_a_row: days with practice up to today (or yesterday). "
-                 "levels: 0-5 per skill from its newest {most} answers (0: none yet). Say it to the learner in a few "
-                 "short lines, the good news first; it decides nothing for them.")
+                 "levels: 0-5 per skill from its newest {most} answers (0: none yet). minutes: practised today and "
+                 "this week, against their daily goal. trend: per skill, improving, steady or slipping over its newest "
+                 "rounds. reviews: their review queue. achievements: earned (with the day) and locked (how to get "
+                 "them). goal: their target level and date, weeks left. Say it to the learner in a few short lines, "
+                 "the good news first; it decides nothing for them.")
 
 
 def progress_tool(state, language=None):
@@ -1311,6 +1315,10 @@ def progress_tool(state, language=None):
         out["reviews_note"] = str(e)
     else:
         out["reviews"] = {k: queue[k] for k in ("today", "tomorrow", "this_week", "later", "items", "mastered")}
+    out["achievements"] = practice_rounds.achievements(lang)
+    goal = practice_rounds.goal_of(lang)
+    if goal:
+        out["goal"] = goal
     if not out["rounds"]:
         out["note"] = ("No practice rounds are kept from the last "
                        f"{practice_rounds.PROGRESS_DAYS} days yet: offer a first round.")
@@ -1359,6 +1367,74 @@ PROFILE_FIELDS = ("name", "explain_in", "level", "target_level", "target_date", 
                   "interests", "focus", "plan")
 NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it in one line (the prompt Set up Piyo, or just ask the "
               "learner the setup's questions and save them with surasura_profile).")
+
+
+# PIYO-FLUENT s3 (after Fluent's learn session; PROVISIONAL): the day's start
+TODAY_READ = ("Greet them by name in the target language, in a line, with their streak (and whether today keeps it) "
+              "and minutes today against their goal. Then show `suggest` as a short numbered menu in its order (each "
+              "with its why), plus: 'something else' (any kind of round). Start nothing until they pick; then call "
+              "the step's call and follow its rules. Mention focus_next or aim_at in a line where it fits.")
+
+
+def today_tool(state, language=None):
+    """surasura_today: the learner's day at a glance and a suggested session (read only): reviews first when due, a
+    mix on their top mistakes, a round on today's Anki words, then a listening round of them."""
+    from app import practice_reviews, practice_rounds
+    lang = state.language(language)
+    try:
+        learner = practice_rounds.profile(lang)
+    except ValueError:
+        learner = {}
+    out = {"language": lang, "set_up": not practice_rounds.missing(learner)}
+    if learner.get("name"):
+        out["name"] = learner["name"]
+    keep = state.keep_rounds()
+    seen, due = {}, 0
+    if keep:
+        seen = _progress(lang) or {}
+        try:
+            due = practice_reviews.queue(lang)["today"]
+        except ValueError:
+            due = 0
+        out.update(streak=seen.get("days_in_a_row", 0),
+                   keeps_streak_today=seen.get("last_practised") == datetime.now().date().isoformat(),
+                   minutes_today=(seen.get("minutes") or {}).get("today", 0), reviews_due=due)
+        last = practice_rounds.last_session(lang)
+        if last and last.get("focus_next"):
+            out["focus_next"] = last["focus_next"]
+        if seen.get("patterns"):
+            out["aim_at"] = seen["patterns"][:practice_rounds.AIM_AT]
+    else:
+        out["note"] = OFF
+    if learner.get("daily_minutes"):
+        out["daily_minutes"] = learner["daily_minutes"]
+    todays = 0
+    try:
+        todays = len(anki_words(state, lang, "today", ANKI_WORDS_MOST))
+    except Exception as e:                  # Anki closed or busy, no deck: today's words are left out, never a failure
+        out["anki"] = "closed" if getattr(e, "anki", None) == "closed" else "unavailable"
+    out["todays_words"] = todays
+    suggest = []
+    if due:
+        suggest.append({"step": "review", "why": f"{due} of their own mistakes are due today",
+                        "call": "surasura_practice_start(kind=\"review\")"})
+    if out.get("aim_at"):
+        suggest.append({"step": "mix", "why": "drills on their most frequent mistakes lately: " + ", ".join(
+            p["category"] for p in out["aim_at"]), "call": "surasura_practice_start(kind=\"mix\")"})
+    if todays:
+        suggest.append({"step": "today's words", "why": f"the {todays} words they learned in Anki today, in a story",
+                        "call": "surasura_practice_start(kind=\"reading\", source=\"today\")"})
+        suggest.append({"step": "listening", "why": "today's words heard in Surasura's voices",
+                        "call": "surasura_words(which=\"today\"), then a few short lines with them, checked, sent "
+                                "with surasura_listening_round"})
+    if not suggest:
+        suggest.append({"step": "story", "why": "a short story with the next words on their journey",
+                        "call": "surasura_practice_start(kind=\"reading\", source=\"soon\")"})
+    out["suggest"] = suggest
+    if not out["set_up"]:
+        out["setup"] = NOT_SET_UP
+    out["how_to_use"] = TODAY_READ
+    return out
 
 
 def profile_tool(state, fields=None, start_over=False, language=None):
@@ -1880,7 +1956,8 @@ INSTRUCTIONS = (
     "words they know (kind produce: \"make me say my words\", source known by default), what a word means in a "
     "line of theirs (kind recognize), a line of theirs with the word left out (kind cloze), a short writing task, "
     "corrected (kind write), a mixed round aimed at their most frequent mistakes (kind mix) and their own mistakes "
-    "due again (kind review; surasura_reviews lists them) are all welcome; a "
+    "due again (kind review; surasura_reviews lists them) are all welcome; when they come to practise with no "
+    "round in mind, surasura_today gives their day and a plan to offer; a "
     "short story is a good first round. surasura_progress says how their practice is going; surasura_profile keeps "
     "what they tell you about themselves (the language to explain in, their level, their interests). The choices: words (1-20, default 5), role (friend, coworker, boss, customer, senpai, kohai, "
     "shopkeeper, teacher, child), kind, source (soon: the next words on their journey, what they watch or read next; "
@@ -2025,6 +2102,14 @@ def build(state=None, warm=True, serving=False, calls=None):
         return _answered(progress_tool, state, language or None)
 
     @server.tool(annotations=reads)
+    def surasura_today(language: str = "") -> dict:
+        """The learner's day at the start of a practice conversation (read only): their name, streak, minutes today
+        against their daily goal, reviews due, top mistakes, last round's focus_next, how many words they learned in
+        Anki today, and a suggested session in order (reviews, a mix on their mistakes, a round on today's words, a
+        listening round). Call it first when they come to practise without asking for a round."""
+        return _answered(today_tool, state, language or None)
+
+    @server.tool(annotations=reads)
     def surasura_reviews(language: str = "") -> dict:
         """The learner's review queue (read only): their own mistake patterns and grammar rules that FSRS-7 brings
         back — how many are due today, tomorrow, this week and later, how many are mastered, and today's items. Never
@@ -2155,6 +2240,13 @@ def build(state=None, warm=True, serving=False, calls=None):
         "when, minutes a day, why you learn, how you like to learn, what you want to focus on; then a plan."))
     def setup() -> str:
         return SETUP_PROMPT
+
+    @server.prompt(name="learn", title=f"Learn with {NAME}", description=(
+        "Today's session with your tutor: your streak, reviews due, your top mistakes and today's Anki words, and a "
+        "suggested order to practise in."))
+    def learn() -> str:
+        return ("Start today's practice with Piyo: call surasura_today and follow its how_to_use. Adapt as you go: "
+                "aim at 60-70% right, and after each round offer the next step of its plan.")
 
     return server, state
 

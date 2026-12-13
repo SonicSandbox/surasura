@@ -76,6 +76,8 @@ LEVEL_RESULTS = 20
 LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10
 LEVEL_FEW_MOST = 2
+TREND_ROUNDS = 3                # a skill's trend: its newest 3 rounds with answers (PROVISIONAL)
+TREND_STEP = 10                 # points of accuracy between the oldest and the newest of them
 # The learner's practice profile (a Piyo tool; no Settings row): what to explain in, their level, their interests,
 # in practice/profile.json — user data, written whole under the `practice` lock, never deleted
 PROFILE = "profile.json"
@@ -511,6 +513,7 @@ def progress(language, now=None, files=None):
     cutoff = datetime.combine(now.date() - timedelta(days=PROGRESS_DAYS), time.min)     # whole days: a day read is read whole
     weeks = {(now - timedelta(weeks=n)).isocalendar()[:2] for n in range(WEEKS)}
     days, mistakes, examples, tally, oks, every = set(), {}, {}, {}, {}, []
+    minutes, sessions = {}, {}               # day -> minutes practised; skill -> [(when, right, of)] a round
     rounds = answers = 0
     for mtime, path in _newest(language)[:files]:
         if datetime.fromtimestamp(mtime) < cutoff:
@@ -526,6 +529,10 @@ def progress(language, now=None, files=None):
         stamps = [data.get("started"), data.get("saved")] + [item.get("at") for key in ("lines", "notes", "results")
                                                              for item in data.get(key) or [] if isinstance(item, dict)]
         days.update(when.date() for when in map(_when, stamps) if when and cutoff <= when <= now)
+        began = _when(data.get("started"))
+        if began and cutoff <= began <= now:
+            minutes[began.date()] = minutes.get(began.date(), 0) + minutes_of(data)
+        per_round = {}
         for item in data.get("results") or []:
             when = _when(item.get("at")) if isinstance(item, dict) else None
             if when is None or not cutoff <= when <= now or not isinstance(item.get("ok"), bool):
@@ -544,6 +551,8 @@ def progress(language, now=None, files=None):
                     row[2].append(item["score"])
             if kind in SKILLS:
                 oks.setdefault(SKILLS[kind], []).append((when, item["ok"]))
+                row = per_round.setdefault(SKILLS[kind], [when, 0, 0])
+                row[0], row[1], row[2] = max(row[0], when), row[1] + item["ok"], row[2] + 1
             category, error = item.get("category"), item.get("error_type")
             if not isinstance(category, str):           # (a hand edit's list or number is no category)
                 category = category_of(error, language) if isinstance(error, str) else None
@@ -557,6 +566,8 @@ def progress(language, now=None, files=None):
                 if note:
                     example["note"] = note[:EXAMPLE_CHARS] + ("…" if len(note) > EXAMPLE_CHARS else "")
                 examples[category] = (when, example)
+        for skill, (when, right, of) in per_round.items():
+            sessions.setdefault(skill, []).append((when, right, of))
     streak, day = 0, now.date()
     if day not in days:
         day -= timedelta(days=1)            # nothing yet today: the run up to yesterday still holds
@@ -579,7 +590,157 @@ def progress(language, now=None, files=None):
                       for skill in dict.fromkeys(SKILLS.values())}}
     if streak and day < cutoff.date():
         out["or_more"] = True               # the run reaches the first day read: it may go back further
+    week = now.isocalendar()[:2]
+    daily = _daily_minutes(language)
+    out["minutes"] = {"today": minutes.get(now.date(), 0),
+                      "this_week": sum(m for d, m in minutes.items() if d.isocalendar()[:2] == week)}
+    if daily:
+        out["minutes"].update(daily_goal=daily, goal_days_this_week=sum(
+            1 for d, m in minutes.items() if d.isocalendar()[:2] == week and m >= daily))
+    out["trend"] = {skill: trend_of(rows) for skill, rows in sessions.items() if len(rows) >= 2}
     return out
+
+
+# Achievements (PIYO-FLUENT s3, after Fluent's; every name and step PROVISIONAL): read from the kept rounds (and the
+# profile and the reviews), never stored: each with the day it was first earned
+ACHIEVEMENTS = (
+    ("set_up", "Set up", "set up Piyo"),
+    ("first_round", "First round", "finish a first round"),
+    ("streak_3", "Three days running", "practise 3 days in a row"),
+    ("streak_7", "A week running", "practise 7 days in a row"),
+    ("streak_30", "A month running", "practise 30 days in a row"),
+    ("streak_100", "A hundred days", "practise 100 days in a row"),
+    ("rounds_10", "Ten rounds", "do 10 rounds"),
+    ("rounds_50", "Fifty rounds", "do 50 rounds"),
+    ("rounds_100", "A hundred rounds", "do 100 rounds"),
+    ("every_kind", "Tried it all", "try every kind of round"),
+    ("first_review", "First review", "do a first review round"),
+    ("reviews_50", "Fifty reviews", "answer 50 reviews"),
+    ("first_mastered", "First mastered", "take a mistake pattern to mastery 5"),
+    ("goal_week", "Goal week", "meet the daily goal 7 days in a row"),
+    ("clean_week", "Clean week", "a week of 3 or more practice days with no 🔴"),
+)
+ROUND_KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review")
+
+
+def _all_rounds(language):
+    """Every round file that can be read, oldest started first (a file that can't be read is passed over)."""
+    out = []
+    for _mtime, path in _newest(language):
+        try:
+            data = _read(path, language)
+        except ValueError:
+            continue
+        if data and _when(data.get("started")):
+            out.append(data)
+    return sorted(out, key=lambda d: _when(d["started"]))
+
+
+def achievements(language, now=None):
+    """-> {earned: [{id, name, earned: YYYY-MM-DD}], locked: [{id, name, how}]}, replayed from every kept round."""
+    from datetime import timedelta
+    now = now or datetime.now()
+    won = {}
+
+    def win(key, day):
+        if key not in won and day <= now.date():
+            won[key] = day
+    try:
+        view = _profile_file(language)
+    except ValueError:
+        view = {}
+    if not missing(_profile_view(view)):
+        created = _when(view.get("created") or view.get("saved"))
+        win("set_up", created.date() if created else now.date())
+    days, minutes, kinds, reviews, reds = set(), {}, set(), 0, {}
+    for n, data in enumerate(_all_rounds(language), 1):
+        day = _when(data["started"]).date()
+        if n == 1:
+            win("first_round", day)
+        for most in (10, 50, 100):
+            if n == most:
+                win(f"rounds_{most}", day)
+        kind = data["round"].get("kind", PRODUCE)
+        kinds.add(kind)
+        if set(ROUND_KINDS) <= kinds:
+            win("every_kind", day)
+        if kind == "review":
+            win("first_review", day)
+        days.add(day)
+        minutes[day] = minutes.get(day, 0) + minutes_of(data)
+        for item in data.get("results") or []:
+            if not isinstance(item, dict):
+                continue
+            if kind == "review" or item.get("review"):
+                reviews += 1
+                if reviews == 50:
+                    win("reviews_50", day)
+            if item.get("severity") == "red":
+                reds.setdefault(day.isocalendar()[:2], True)
+    run, last = 0, None
+    for day in sorted(days):
+        run = run + 1 if last and day - last == timedelta(days=1) else 1
+        last = day
+        for most in (3, 7, 30, 100):
+            if run == most:
+                win(f"streak_{most}", day)
+    daily = _profile_view(view).get("daily_minutes")
+    if daily:
+        run, last = 0, None
+        for day in sorted(d for d, m in minutes.items() if m >= daily):
+            run = run + 1 if last and day - last == timedelta(days=1) else 1
+            last = day
+            if run == 7:
+                win("goal_week", day)
+    weeks = {}
+    for day in days:
+        weeks.setdefault(day.isocalendar()[:2], []).append(day)
+    for week, in_it in sorted(weeks.items()):
+        end = max(in_it) + timedelta(days=7 - max(in_it).isoweekday())
+        if end < now.date() and len(in_it) >= 3 and week not in reds:
+            win("clean_week", end)
+    try:
+        from app import practice_reviews
+        mastered = [practice_reviews._when(i.get("last")) for i in practice_reviews.load(language).values()
+                    if practice_reviews.mastery_of(i) == 5]
+        if any(mastered):
+            win("first_mastered", min(m for m in mastered if m).date())
+    except ValueError:
+        pass
+    return {"earned": [{"id": key, "name": name, "earned": won[key].isoformat()} for key, name, _how in ACHIEVEMENTS
+                       if key in won],
+            "locked": [{"id": key, "name": name, "how": how} for key, name, how in ACHIEVEMENTS if key not in won]}
+
+
+def goal_of(language, now=None):
+    """Where the learner stands against their own goal: {level, target_level, target_date, weeks_left} as far as the
+    profile says; None without a target."""
+    now = now or datetime.now()
+    try:
+        view = profile(language)
+    except ValueError:
+        return None
+    if not view.get("target_level") and not view.get("target_date"):
+        return None
+    out = {k: view[k] for k in ("level", "target_level", "target_date") if k in view}
+    if "target_date" in view:
+        out["weeks_left"] = max(0, round((_date(view["target_date"]) - now.date()).days / 7, 1))
+    return out
+
+
+def trend_of(rows):
+    """A skill's way lately, from its newest TREND_ROUNDS rounds with answers [(when, right, of)]: improving when the
+    newest is TREND_STEP points or more over the oldest of them, slipping when as far under, else steady."""
+    newest = sorted(rows, key=lambda r: r[0])[-TREND_ROUNDS:]
+    first, last = (100 * r[1] / r[2] for r in (newest[0], newest[-1]))
+    return "improving" if last - first >= TREND_STEP else "slipping" if first - last >= TREND_STEP else "steady"
+
+
+def _daily_minutes(language):
+    try:
+        return profile(language).get("daily_minutes")
+    except ValueError:
+        return None
 
 
 def _profile_path(language):

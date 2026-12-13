@@ -70,7 +70,7 @@ def test_the_ai_app_sees_the_read_only_tools_one_that_keeps_rounds_one_that_asks
     tools, prompts = _run(_state(), calls)
     names = [t.name for t in tools.tools]
     assert names == ["surasura_practice_start", "surasura_check_text", "surasura_words", "surasura_rounds",
-                     "surasura_save_round", "surasura_progress", "surasura_reviews", "surasura_profile", "surasura_help_topics",
+                     "surasura_save_round", "surasura_progress", "surasura_today", "surasura_reviews", "surasura_profile", "surasura_help_topics",
                      "surasura_help", "surasura_help_search", "surasura_diagnose", "surasura_send_report", "surasura_cards_to_translate",
                      "surasura_write_translations", "surasura_undo_translations", "surasura_listening_round",
                      "surasura_listening_status"]
@@ -85,7 +85,7 @@ def test_the_ai_app_sees_the_read_only_tools_one_that_keeps_rounds_one_that_asks
         # every read gives the same answer again but the round's start: each call is a new round_id
         assert a.idempotent_hint is (tool.name not in ("surasura_practice_start",) + acts)
     prompt = prompts.prompts[0]
-    assert [p.name for p in prompts.prompts] == ["practice", "setup"]        # PIYO-FLUENT s3: Set up Piyo
+    assert [p.name for p in prompts.prompts] == ["practice", "setup", "learn"]       # PIYO-FLUENT s3: Set up, Learn with Piyo
     assert prompt.name == "practice" and [a.name for a in prompt.arguments] == ["words", "role", "kind", "source"]
 
 

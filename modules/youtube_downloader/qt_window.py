@@ -304,8 +304,11 @@ class DownloaderWindow(windows.SecondaryWindow):
                 ends.call((kind, None, None, True, on_complete))
 
         def run(job):
+            heard = []                                      # (HELP-1213) its lines, for the problems it said
+
             def said(text):
                 text = str(text)
+                heard.append(text)
                 if text.strip():
                     job.progress(text.strip())              # the bar's line while it runs
                 lines(text)
@@ -322,7 +325,7 @@ class DownloaderWindow(windows.SecondaryWindow):
                 job.finish(ok=False, message=S.FAILED.format(why=error))
             else:
                 job.finish(ok=True, cancelled=cancelled)
-            ends.call((kind, result, error, cancelled, on_complete))
+            ends.call((kind, result, error, cancelled, on_complete, view.problems(heard)))
         self.job = self.shell.services.registry.submit(KIND, _LABELS[kind], start, cancel=cancel, on_quit="cancel")
         self._job_state = None
         self._follow(self.shell.services.registry.snapshot())
@@ -430,13 +433,13 @@ class DownloaderWindow(windows.SecondaryWindow):
             relay.deleteLater()
         except RuntimeError:                                # gone with the main window already
             pass
-        kind, result, error, cancelled, on_complete = payload
+        kind, result, error, cancelled, on_complete, *said = payload
         if error is not None:
             line = S.FAILED.format(why=error)
         elif cancelled:
             line = S.STOPPED_KEPT.format(what=S.new_transcripts(len(result))) if result else S.STOPPED
         elif kind == "download":
-            line = self._handed(result or [], on_complete)
+            line = self._handed(result or [], on_complete, said[0] if said else ())
         else:
             line = S.FINISHED
         if kind == "download" and getattr(self, "_left_out", False):   # (BILIBILI s3) the links YouTube's tick kept
@@ -453,12 +456,18 @@ class DownloaderWindow(windows.SecondaryWindow):
             self.end_write(line)
         self._sync()
 
-    def _handed(self, created, on_complete):
+    def _handed(self, created, on_complete, problems=()):
         """The created files (only entries that weren't there before) to the run's `on_complete`, as the Tk window
         handed them to the Content Manager; no callback yet (W3.2): they wait in the library folder, and the line says
-        so."""
+        so. HELP-1213: a run that made nothing and said `problems` (`view.problems`, as setup's and a playlist's rest
+        say theirs) ends on the first one (a bilibili.com link with no sign-in names ⋯ › bilibili.com sign-in), and
+        how many there were."""
         if not created:
-            return S.NONE_NEW
+            if not problems:
+                return S.NONE_NEW
+            if len(problems) == 1:
+                return S.NONE_NEW_WHY.format(why=problems[0])
+            return S.NONE_NEW_WHY_N.format(n=f"{len(problems):,}", why=problems[0])
         if on_complete is None:
             return S.NEW_KEPT.format(what=S.new_transcripts(len(created)))
         try:

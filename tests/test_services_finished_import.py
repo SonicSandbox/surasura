@@ -495,3 +495,124 @@ def test_a_copy_with_the_same_size_and_time_but_other_words_is_no_twin_and_is_ke
     assert h.until(lambda: lib.heard.saved)
     assert len(job.copied) == 1 and os.path.isfile(job.copied[0]), "the new episode kept, not trashed as a twin"
     assert os.path.basename(job.copied[0]) == f"[Group] {title} - 01.{tag}_1.srt"
+
+
+# --- HELP-1213 (a learner's #help report, 12-13): a book finished before comes in as its parts ------------------- #
+def _book(path, title, language, chapters=3, lines=None):
+    """A real EPUB in Downloads: `chapters` chapters of tests/Test Resources' sentences in `language` (or `lines`)."""
+    from ebooklib import epub
+    if lines is None:
+        with open(os.path.join(h.RESOURCES, language, "context_test.txt"), encoding="utf-8") as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    book = epub.EpubBook()
+    book.set_identifier("help-1213-" + title)
+    book.set_title(title)
+    book.set_language(language)
+    body = "".join(f"<p>{ln}</p>" for ln in lines) * 10
+    items = []
+    for n in range(1, chapters + 1):
+        c = epub.EpubHtml(title=f"第{n}章", file_name=f"c{n}.xhtml", lang=language)
+        c.content = f"<html><body><h1>第{n}章</h1>{body}</body></html>"
+        book.add_item(c)
+        items.append(c)
+    book.toc = items
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav"] + items
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    epub.write_epub(str(path), book)
+    return str(path)
+
+
+BOOK = {"ja": "銀河鉄道の夜", "zh": "城南旧事"}
+
+
+def test_an_epub_picked_comes_into_finished_as_its_parts_dated_earlier_and_the_epub_stays_where_it_was(lib, tmp_path):
+    # The learner's report: an EPUB picked in *Add what you finished before…* was skipped, and the line said it was in
+    # Finished already. It must come in as the library's own add brings a book: split into its parts (one splitter).
+    title = BOOK[lib.language]
+    epub_path = _book(tmp_path / "Downloads" / f"{title}.epub", title, lib.language)
+    before = _snapshot(os.path.dirname(epub_path))
+    job = lib.run([epub_path])
+    assert job.outcome == "imported" and job.left == []
+    assert h.until(lambda: lib.heard.saved)
+    rows = lib.finished()
+    from app import sources
+    parts, _why = sources.book_parts(epub_path, lib.language)
+    names = sources.part_names(title, len(parts), [p.label for p in parts])
+    assert sorted(rows) == sorted(f"Graduated/{title}/{n}" for n in names) and len(rows) >= 2
+    assert all(r["graduated_at"] is None for r in rows.values()), "dated Earlier"
+    assert len({r["work_id"] for r in rows.values()}) == 1, "one title: the book"
+    for name, part in zip(names, parts):
+        with open(os.path.join(lib.data_dir, ls.GRADUATED_FOLDER, title, name), "rb") as f:
+            assert f.read() == part.data, "the parts as the library's own split writes them"
+    assert not any(p.endswith(".epub") for p in lib.graduated_files()), "the EPUB itself is never a row"
+    assert _snapshot(os.path.dirname(epub_path)) == before, "the learner's EPUB untouched, still where it was"
+
+
+def test_an_epub_in_a_folder_picked_comes_in_beside_the_folders_subtitles(lib, tmp_path):
+    folder = lib.show_folder(str(tmp_path / "Downloads"))
+    title = BOOK[lib.language]
+    _book(os.path.join(folder, "原作", f"{title}.epub"), title, lib.language, chapters=1)
+    job = lib.run([folder])
+    assert job.outcome == "imported" and job.left == []
+    show = SHOW[lib.language][0]
+    assert f"Graduated/{show}/原作/{title}/{title}.txt" in lib.finished(), "a one-part book: one text, in its folder"
+    assert len(lib.finished()) == 4
+
+
+def test_the_same_epub_imported_again_adds_nothing_twice(lib, tmp_path):
+    title = BOOK[lib.language]
+    epub_path = _book(tmp_path / "Downloads" / f"{title}.epub", title, lib.language)
+    lib.run([epub_path])
+    assert h.until(lambda: lib.heard.saved)
+    files, rows = lib.graduated_files(), sorted(lib.finished())
+    again = lib.run([epub_path])
+    assert again.copied == [] and again.left == []
+    assert lib.graduated_files() == files and sorted(lib.finished()) == rows, "no name_1 copies, no second rows"
+
+
+def test_a_book_with_no_text_in_the_librarys_language_is_named_with_why_never_nothing_new(lib, tmp_path):
+    # An English translation (K6: no text of the library's language) can't be taken: said by its name, and the job
+    # says what it couldn't take, never "nothing new" as if it were in Finished already.
+    english = _book(tmp_path / "Downloads" / "Night on the Galactic Railroad.epub", "Night", "en",
+                    lines=["Giovanni ran down the hill as the festival lights came on."] * 40)
+    picture = tmp_path / "Downloads" / "表紙.jpg"
+    picture.write_bytes(b"\xff\xd8\xff\xe0 not content")
+    job = lib.run([english, str(picture)])
+    assert job.outcome == "nothing" and lib.heard.saved == []
+    assert job.left == [("Night on the Galactic Railroad.epub", "text"), ("表紙.jpg", "kind")]
+    assert lib.graduated_files() == []
+
+
+def test_a_folder_with_nothing_it_can_take_is_named_never_nothing_new(lib, tmp_path):
+    empty = tmp_path / "写真"
+    empty.mkdir()
+    (empty / "cover.jpg").write_bytes(b"\xff\xd8\xff")
+    job = lib.run([str(empty)])
+    assert job.outcome == "nothing" and job.left == [("写真", "empty")]
+
+
+def test_a_locked_book_is_named_as_locked(lib, tmp_path, monkeypatch):
+    # A shop's DRM (B6): `sources.book_parts` says "locked"; the import passes that on, by the book's name.
+    title = BOOK[lib.language]
+    epub_path = _book(tmp_path / "Downloads" / f"{title}.epub", title, lib.language)
+    from app import sources
+    monkeypatch.setattr(sources, "_locked", lambda path: True)
+    job = lib.run([epub_path])
+    assert job.outcome == "nothing" and job.left == [(f"{title}.epub", "locked")]
+
+
+def test_a_damaged_book_is_named_and_the_rest_still_comes_in(lib, tmp_path, monkeypatch):
+    # (HELP-1213 review) One EPUB whose reading raises must not fail the whole import: the folder's subtitles land.
+    folder = lib.show_folder(str(tmp_path / "Downloads"))
+    title = BOOK[lib.language]
+    _book(os.path.join(folder, f"{title}.epub"), title, lib.language, chapters=1)
+    from app import sources
+
+    def broken(path, language, by=None):
+        raise ValueError("a damaged zip member")
+    monkeypatch.setattr(sources, "book_parts", broken)
+    job = lib.run([folder])
+    assert job.outcome == "imported" and job.left == [(f"{title}.epub", "text")]
+    assert len(lib.finished()) == 3

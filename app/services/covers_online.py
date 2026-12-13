@@ -50,7 +50,7 @@ from collections import OrderedDict, deque, namedtuple
 from urllib.parse import parse_qs, urlsplit
 
 from app import path_utils
-from app.episode_names import show_key
+from app.episode_names import season_folder, show_key
 from app.services import airing, covers
 
 ANILIST_API = "https://graphql.anilist.co"
@@ -126,6 +126,7 @@ _BRACKETS = re.compile(r"\[[^\]]*\]|【[^】]*】|\{[^}]*\}")
 _TECH = re.compile(r"(?i)\b(?:\d{3,4}p|[48]k|x26[45]|h\.?26[45]|hevc|avc|aac|flac|10-?bit|bd(?:rip)?|"
                    r"blu-?ray|web-?(?:dl|rip)|dvd(?:rip)?|hdtv|dual[- ]audio|multi-?subs?|[0-9a-f]{8})\b")
 _PARENS = re.compile(r"\(([^)]*)\)")
+_RANGE = re.compile(r"\s*(?:ep?\.?\s*)?\d{1,3}\s*[-~–]\s*\d{1,4}\s*", re.I)   # `(01-13)`: a release's episodes
 _SXXEXX = re.compile(r"(?i)\bs(\d{1,2})\s?e\d{1,4}\b.*$")
 _EPISODE = re.compile(r"(?i)(?:\s[-–—]\s*\d{1,4}(?:v\d)?\b|(?<!\S)(?:ep?\.?|episode|#)\s?\d{1,4}\b|第\s*\d+\s*[話回])"
                       r".*$")
@@ -145,7 +146,8 @@ LONG_SEASON = 30                            # episodes: a season longer (a long-
 def clean_title(raw):
     """(title, year) of a work's name as AniList may be asked it: its last path part only, without the file's
     extension, release group, hash, resolution, codec or episode (`[SubsPlease] Sousou no Frieren - 01 (1080p)
-    [ABCD1234].mkv` → `Sousou no Frieren`); an `S02E05` becomes `Season 2`. `year`: one the name holds in brackets
+    [ABCD1234].mkv` → `Sousou no Frieren`), or a release's episode range and tag in brackets (`Overlord S1 (01-13)
+    (Webrip)` → `Overlord S1`, FINISHED-ROWS); an `S02E05` becomes `Season 2`. `year`: one the name holds in brackets
     (`(2013)`), else None (never sent: the gate's)."""
     s = unicodedata.normalize("NFKC", str(raw or ""))
     s = re.split(r"[\\/]", s)[-1]
@@ -154,7 +156,8 @@ def clean_title(raw):
     year = int(m.group(1)) if m else None
     s = _YEAR.sub(" ", s)
     s = _BRACKETS.sub(" ", s)
-    s = _PARENS.sub(lambda p: " " if _TECH.search(p.group(1)) or not p.group(1).strip() else p.group(0), s)
+    s = _PARENS.sub(lambda p: " " if _TECH.search(p.group(1)) or _RANGE.fullmatch(p.group(1)) or
+                    not p.group(1).strip() else p.group(0), s)
     if "_" in s and " " not in s.strip("_"):
         s = s.replace("_", " ")
     if " " not in s.strip() and s.count(".") >= 2:
@@ -269,6 +272,23 @@ def _sequel(media, base, season, year):
         number, length = number + 1, count
         if number == season:
             return at if year is None or _year_of(at) == year else None
+
+
+def folder_name(w, name):
+    """FINISHED-ROWS (Sonic's Finished, 12-13: `Go-toubun no Hanayome - 01.mkv` in a source folder `5-toubun no
+    Hanayome`, AniList's own romaji): (cleaned name, year) of the first folder a title's originals sit in alone
+    (`covers.originals`' own folders — never a season folder: the show's is next to it), when it names another show
+    than `name` (`show_key`) — the third name `Fetcher._search` asks, once; else None."""
+    for folder in w.own_folders or ():
+        base = os.path.basename(os.path.normpath(str(folder)))
+        if not base or season_folder(base) is not None:
+            continue
+        other, year = clean_title(base)
+        key = show_key(other)
+        if key and key != show_key(name) and key != show_key(search_text(name)):
+            return other, year
+        return None
+    return None
 
 
 def gate(name, media, year=None):
@@ -643,6 +663,9 @@ class Fetcher:
             return 0
         try:
             match = self._lookup(name, year)
+            other = folder_name(w, name) if match is None else None
+            if other is not None:                   # FINISHED-ROWS: its source folder's own name, asked once
+                match = self._lookup(*other)
         except _Failed:
             self._failed(w)
             return 0

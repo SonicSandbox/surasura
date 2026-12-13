@@ -119,6 +119,19 @@ def word_text(word, reading):
     return word if not reading or reading == word else f"{word}（{reading}）"
 
 
+def _cant_line(job):
+    """HELP-1213: the bar's line for what an import couldn't take (`ImportJob.left`: a file of another kind, a book
+    locked or without the library's language, a folder with nothing to take), by its name — or None."""
+    left = getattr(job, "left", None) or []
+    if not left:
+        return None
+    name, why = left[0]
+    why = strings.FIN_IMPORT_CANT_WHY.get(why, why)
+    if len(left) == 1:
+        return strings.FIN_IMPORT_CANT.format(name=name, why=why)
+    return strings.FIN_IMPORT_CANT_N.format(n=f"{len(left):,}", name=name, why=why)
+
+
 class _ImportTicket(drag.Ticket):
     """The importer's ticket, kept in the drag controller's `tickets` while it copies and lands, so Ctrl+Z then takes
     the import back as it lands (AD2-5; L1 N6). `taken_back`: its Undo was asked before it landed (the controller
@@ -608,7 +621,9 @@ class FinishedActions(QObject):
 
     def _choose(self, how):
         if how == "files":
-            paths, _f = QFileDialog.getOpenFileNames(self.page, strings.FIN_IMPORT_PICK, windows.content_folder())
+            patterns = " ".join("*" + ext for ext in path_utils.CONTENT_EXTENSIONS + path_utils.BOOK_EXTENSIONS)
+            paths, _f = QFileDialog.getOpenFileNames(self.page, strings.FIN_IMPORT_PICK, windows.content_folder(),
+                                                     strings.FIN_IMPORT_FILTER.format(patterns=patterns))
         else:
             folder = QFileDialog.getExistingDirectory(self.page, strings.FIN_IMPORT_PICK, windows.content_folder())
             paths = [folder] if folder else []
@@ -670,7 +685,7 @@ class FinishedActions(QObject):
             return
         self._settle(job.ticket)
         if outcome == "nothing":
-            self._say(strings.FIN_IMPORT_NOTHING)
+            self._say(_cant_line(job) or strings.FIN_IMPORT_NOTHING)
         elif outcome == "cancelled":
             self._say(strings.FIN_IMPORT_STOPPED)
         elif outcome == "stopped":                  # T2: the writer stopped first — its journal lands it next start
@@ -705,7 +720,7 @@ class FinishedActions(QObject):
             self._say(strings.FIN_IMPORT_FAILED.format(why=why))
             return
         if not got.get("changed"):
-            self._say(strings.FIN_IMPORT_NOTHING)
+            self._say(_cant_line(job) or strings.FIN_IMPORT_NOTHING)    # (HELP-1213: what it couldn't take, named)
             return
         if ticket.taken_back or self.moves is None:
             return
@@ -714,6 +729,9 @@ class FinishedActions(QObject):
         ticket.text = strings.FIN_IMPORTED_ONE.format(name=os.path.basename(job.paths[0])) \
             if n == 1 and len(job.paths) == 1 else strings.FIN_IMPORTED.format(n=f"{n:,}")
         self.moves._toast(ticket)
+        cant = _cant_line(job)
+        if cant:                                    # HELP-1213: what it couldn't take, in the bar beside the toast
+            self._say(cant)
 
     def _say(self, text):
         moves = self.moves

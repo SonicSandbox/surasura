@@ -471,8 +471,15 @@ def test_a_season_or_specials_folder_is_read_one_way(folder, season):
     ("Sousou no Frieren", "Sousou no Frieren"),                             # a show folder: its name
     ("夜市", "夜市"),
     ("Season 1", "Season 1"),                                               # nothing above it: as written
-    ("Hoshizora Kissa/Part 2", "Hoshizora Kissa/Part 2"),                   # no season: as written (grouping's)
-    ("Hoshizora Kissa/Subs", "Hoshizora Kissa/Subs"),
+    ("Hoshizora Kissa/Part 2", "Hoshizora Kissa Part 2"),                   # a part: the show in front (FINISHED-ROWS)
+    ("Hoshizora Kissa/Subs", "Subs"),                                       # (a subtitles folder: `subtitles_home`'s)
+    ("Overlord/S01/Overlord S1 (01-13)", "Overlord Season 1"),              # FINISHED-ROWS: a season folder higher up
+    ("Overlord/S03/Overlord S3 (01-13) (Webrip)", "Overlord Season 3"),     # (the release folder names the show again)
+    ("Hoshizora Kissa/Season 1/Part 2", "Hoshizora Kissa Season 1 Part 2"),  # a part below the season stays
+    ("Processed/peko vlog - Podcast (playlist)", "peko vlog - Podcast (playlist)"),   # no season: its last folder
+    ("Hoshizora Kissa/1", "Hoshizora Kissa/1"),                              # a last folder of no letters names no
+    ("Hoshizora Kissa/2024-03", "Hoshizora Kissa/2024-03"),                  # show: the path as before
+    ("鬼灭之刃/第二季/鬼灭之刃 第二季 全集", "鬼灭之刃 Season 2"),
     ("", ""),
 ])
 def test_a_folder_works_title_names_a_season_folder_with_its_show(path, title):

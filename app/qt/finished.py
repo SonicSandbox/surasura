@@ -691,8 +691,12 @@ class FinishedActions(QObject):
         folders, alone, paths = _videos_apart(paths)     # FINISHED-VIDEOS: videos are read where they are
         if alone:
             self._say(strings.FIN_IMPORT_VIDEO_FILE)     # Q3: a video picked alone adds nothing (its folder does)
+        looks = getattr(self.win, "looks", None)
         for folder in folders:
-            self.read_finished(folder)
+            if looks is None:
+                paths.append(folder)                     # (no looks — a 2.x library: copied as before)
+            else:
+                self.read_finished(folder)
         if not paths:
             return None
         from app.services import finished_import

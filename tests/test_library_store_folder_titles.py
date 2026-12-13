@@ -83,7 +83,7 @@ def test_a_show_folder_or_any_other_folder_keeps_its_name_as_written(language):
         store.take_in(root, [one, part], first=True)
         works = _works(store)
         assert works[_work_of(store, one["rel"])][:2] == (w[54], [])
-        assert works[_work_of(store, part["rel"])][:2] == (f"{w[55]}/Part 2", [])
+        assert works[_work_of(store, part["rel"])][:2] == (f"{w[55]} Part 2", [f"{w[55]}/Part 2"])   # FINISHED-ROWS
 
 
 def _as_before_alpha7(store, rels):

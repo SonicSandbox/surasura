@@ -168,3 +168,48 @@ def test_the_preview_window_hands_the_sign_in_and_tick_as_they_stand_to_its_run(
     assert wait_until(lambda: seen and not p.running)
     url, bilibili, runs = seen[0]
     assert url == VIDEO and bilibili == {"cookies": "firefox", "acknowledged": True} and runs.bilibili == bilibili
+
+
+# --- HELP-1213 (a learner's #help report, 12-13): a run that made nothing says why, never only "no new transcripts" #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_bilibili_com_link_without_a_sign_in_ends_saying_where_to_sign_in_never_only_no_new(main, monkeypatch,
+                                                                                               language):
+    # The learner ticked bilibili's risk but never chose a sign-in: the real downloader turns the link away before any
+    # call. The done line is what they read last — it must name ⋯ › bilibili.com sign-in, not "no new transcripts".
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    main.services.settings.set({"target_language": language})
+    w = _downloader(main)
+    wait_until(lambda: w.language == language)
+    w.bilibili_risk.trigger()                                        # the tick, no sign-in
+    w.links.setPlainText(VIDEO)
+    w.download.click()
+    wait_until(lambda: w.running is None)
+    assert w.status.text() == S.NONE_NEW_WHY.format(why=core.BILIBILI_NO_LOGIN.format(url=VIDEO))
+    assert S.BILIBILI_MENU in w.status.text()
+
+
+def test_several_problems_and_nothing_made_count_them_and_say_the_first(main, monkeypatch):
+    # Two bilibili.com links yt-dlp couldn't read (signed in, both private): nothing came in, two things went wrong.
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+
+    def extract(urls, folder, log=print, **k):
+        for u in urls:
+            log(f"  ! could not read {u}: this video is private")
+    monkeypatch.setattr(core, "extract", extract)
+    w = _downloader(main, ack=True)
+    other = "https://www.bilibili.com/video/BV1xx411c7mD"
+    w.links.setPlainText(f"{VIDEO}\n{other}")
+    w.download.click()
+    wait_until(lambda: w.running is None)
+    assert w.status.text() == S.NONE_NEW_WHY_N.format(n="2", why=f"could not read {VIDEO}: this video is private")
+
+
+def test_a_run_that_made_nothing_and_said_nothing_wrong_still_says_no_new_transcripts(main, monkeypatch):
+    # Everything asked was in the library already: no problem to name, the plain line stays.
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    monkeypatch.setattr(core, "extract", lambda urls, folder, log=print, **k: log("  [skip] already have it"))
+    w = _downloader(main, ack=True)
+    w.links.setPlainText("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    w.download.click()
+    wait_until(lambda: w.running is None)
+    assert w.status.text() == S.NONE_NEW

@@ -86,6 +86,18 @@ def test_an_ass_copy_for_the_op_keeps_the_op_and_leaves_the_dialogue_out(tmp_pat
         "the line, the one its expansion takes (0:01), and NEAR_ROWS more in the file's order (the sign, 1:33)"
 
 
+def test_the_first_line_writing_a_word_is_kept_so_its_card_keeps_its_place_in_the_episodes_order(tmp_path):
+    # why: Anki Miner adds an episode's cards in the order their words first appear in the file it is handed (3.13
+    # strict_card_order): cut away, a word's first line moved its card's place and its media files' names (the s3
+    # render proof: 3 of 90 notes before this rule). 君 is first sung in the OP at 0:01, its card's line is at 1:43
+    words = [{"word": "君", "surface": "君", "line_start": 103.0, "line_expansion": [0, 0]}]
+    got = runfile.near_lines(EPISODE, words, str(tmp_path / "near"))
+    kept = [line[:24] for line in _dialogue(got)]
+    assert kept[0] == b"Dialogue: 0,0:00:01.00,0" and b"Dialogue: 0,0:00:04.50,0" not in kept, \
+        "the OP's line that first writes 君, alone (no window around it: no word is named there)"
+    assert len(kept) == 1 + len([line for line in _dialogue(EPISODE) if not line.startswith(b"Dialogue: 0,0:00:0")])
+
+
 def test_a_word_named_by_its_events_text_keeps_that_event_the_first_holding_it(tmp_path):
     # why: Anki Miner names a line_text by the first line holding it; named on the whole file (no earlier event holds
     # it there), the copy keeps that event and drops none before it that could hold it
@@ -181,7 +193,7 @@ def test_best_sends_another_episode_its_near_copy_named_as_the_whole_file_names_
     theirs = [w for w in _words(source, lang, 60) if w.get("line_start") is not None][:3]
     assert theirs, "the premise: real words picked from the episode's lines"
     done, words = best_call(lang, source, theirs, "job-near")
-    monkeypatch.setattr(runfile, "near_lines", lambda subtitle, _words, _folder: subtitle)
+    monkeypatch.setattr(runfile, "near_lines", lambda subtitle, *_rest: subtitle)
     whole, _ = best_call(lang, source, theirs, "job-whole")
     near, sent_whole = fake_miner.run_files()
     assert near["episodes"][0]["subtitle_file"] == sent_whole["episodes"][0]["subtitle_file"], "its own: whole"

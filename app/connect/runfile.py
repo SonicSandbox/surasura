@@ -415,6 +415,7 @@ def named_by_text(subtitle, words, features=(), language=None):
 NEAR_S = 30.0       # Anki Miner's longest merged sentence (3.13 `services/cue_merge.py` MAX_MERGED_SECONDS)
 NEAR_ROWS = 2       # events kept past a named line's expansion on each side, in the file's order
 _SRT_TIMING = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
+_MARKUP = re.compile(r"\{[^}]*\}|\\[nNh]|</?[A-Za-z][^<>]*>")
 _ASS_TIME = re.compile(r"^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$")
 
 
@@ -460,8 +461,11 @@ def near_lines(subtitle, words, folder):
     path: a copy in `folder` (its own name, its own bytes: encoding, BOM, line ends) holding only the cues near a line
     `words` (that episode's run file entries, named by `episode`) name — every cue within NEAR_S of it (any merge
     Anki Miner can make of it, ties at one start included) and NEAR_ROWS past its `line_expansion` in the file's
-    order — each kept cue as the file writes it, every other line (header, styles) kept. Anki Miner then reads the
-    same lines at the same times for every named word, so it names, merges and cuts the same: the same cards. Named
+    order — and the first cue writing a word (its `surface` or `word`): Anki Miner makes an episode's cards in the
+    order their words first appear in the file it is handed (3.13 `strict_card_order`, on by default), so the new
+    cards' order and their media files' names stay the same. Each kept cue as the file writes it, every other line
+    (header, styles) kept. Anki Miner then reads the same lines at the same times for every named word, so it names,
+    merges and cuts the same: the same cards. Named
     on the whole file first (`named_by_text`), so a `line_text` names the first event holding it there too. `subtitle`
     itself (sent whole, as before: slower, never another card) when anything is unsure: an entry naming no line by its
     `line_start` or `line_text` (Anki Miner then chooses among the whole episode's lines), a `line_text` no event
@@ -481,8 +485,14 @@ def near_lines(subtitle, words, folder):
     cues = [u for u in units if u[4] is not None]
     if not cues:
         return subtitle
+    # (each cue's text without its markup, as Anki Miner reads it; a sung line too — a Generate's reader drops those)
+    shown = [_fold(_MARKUP.sub("", c[4].replace("\r", ""))) for c in cues]
     keep = set()
     for w in words:
+        forms = [f for f in (_fold(w.get("surface")), _fold(w.get("word"))) if f]
+        first = next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
+        if first is not None:
+            keep.add(first)
         if w.get("line_start") is not None:
             at = float(w["line_start"])
             named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)

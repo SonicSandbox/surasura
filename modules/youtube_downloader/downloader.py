@@ -419,6 +419,10 @@ def build_sidecar(info, cues, place=None):
     }
     if place:
         payload['playlist'] = dict(place)
+    # (BILIBILI-P7) a bilibili.com video's thumbnail address, its title's cover (`covers_online._bilibili`, which
+    # asks bilibili's image server only); a YouTube one's is built from its id, bilibili.tv's isn't asked
+    if isinstance(info.get('thumbnail'), str) and site_of(payload['url']) == 'bilibili.com':
+        payload['thumbnail'] = info['thumbnail']
     return payload
 
 

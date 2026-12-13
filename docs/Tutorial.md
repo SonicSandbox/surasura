@@ -77,6 +77,17 @@
     drills on your most frequent mistakes, then a task.
   - Ask "how am I doing?": your top mistakes, how many right each week, days in a row and a level per skill,
     from your kept rounds. Tell it your level, your interests and the language to explain in: it keeps them.
+  - *Set up Piyo* asks your name, your level now and the one you aim at, by when, minutes a day and why you
+    learn, then writes a plan with you. *Learn with Piyo* (or just "let's practise") starts your day: your streak,
+    reviews due, then a suggested order — reviews, a mix on your mistakes, a story with today's Anki words, a
+    listening round of them.
+  - *review*: your own mistakes come back. A missed pattern or grammar point ("は vs が", "〜てしまう") is
+    scheduled with FSRS-7 and comes back as a fresh exercise when it is due — never a word: Anki has those.
+  - A round's end keeps a session file (practice/sessions/) with its mistakes, strengths and what to work on next;
+    the next round builds on it. Achievements, minutes against your goal and a trend per skill show in "how am I
+    doing?". Piyo backs up its files every day (practice/backups/).
+  - Claude Code: the setup's two extra commands add Piyo's hooks — your day when a session starts, a guard that
+    stops a drill showing its own answer, and Piyo's files changed only through its tools.
   - Every answer gets the same feedback: ✅ what was right, each mistake and why, the corrected sentence, a score
     out of 10 and 🔴 / 🟡 / 🟢.
 - **Report a problem** (the bug icon, top right): **Send report** shows exactly what goes, your Windows name taken

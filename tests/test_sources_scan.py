@@ -1458,9 +1458,11 @@ def test_a_folder_of_videos_waits_in_new_arrivals_and_a_subtitle_later_fills_the
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_the_videos_of_a_show_already_shown_never_wait(language):
-    """Only a show never shown waits: a video-only folder of a show that already has an item (its subtitles came by
-    another folder, a 2.x folder or hato) adds nothing; its subtitles join that show when they come."""
+def test_the_videos_of_an_episode_already_shown_never_wait_but_its_other_episodes_do(language):
+    """A video-only folder of a show that already has an item (its subtitles came by another folder, a 2.x folder or
+    hato): the video of an episode shown adds nothing — its subtitle joins that item when it comes — while
+    FINISHED-VIDEOS (Q5, Sonic 12-13: in every folder) lets the show's other episodes wait, so hato is asked for them;
+    a video that reads no episode (a film) of a shown show still never waits."""
     store, data_dir = _empty(language)
     a = _SHOWS[language][0]
     src = _drive("driveA")
@@ -1469,9 +1471,88 @@ def test_the_videos_of_a_show_already_shown_never_wait(language):
         root = store.add_source(src)
         _look(store, language, root, first=True)
         other = _drive("driveB")
-        _video(os.path.join(other, a, "ep02.mkv"))
+        _video(os.path.join(other, a, "ep01.mkv"))
+        _video(os.path.join(other, a, "ep02.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 2 ")
+        _video(os.path.join(other, a, "The Movie.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska film ")
         result = _look(store, language, store.add_source(other), full=True)
-        assert result["added"] == 0 and _items(store) == 1 and store.ordered("arrivals") == []
+        assert result["added"] == 1 and _items(store) == 2
+        assert [(e["physical_path"], av) for _i, e, av in store.ordered("arrivals")] == \
+            [(f"Library/{a}/ep02.mkv", "waiting")]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("first", (True, False))
+def test_a_folder_with_subtitles_for_some_episodes_lets_its_other_videos_wait(language, first):
+    """FINISHED-VIDEOS (Q5, Sonic 12-13: everywhere): episodes 1 and 2 with their subtitles, 3 and 4 videos alone, and
+    a second release of episode 1 — 1 and 2 are taken in with their videos; 3 and 4 wait (*No subtitles yet*, hato asked
+    for them); episode 1's other release never waits beside it (A5); a creditless ending never waits (A32). Before,
+    no video of a folder with our text ever waited."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][1]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    for n in (1, 2, 3, 4):
+        _video(os.path.join(folder, f"{a} - {n:02d}.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska %d " % n)
+    _video(os.path.join(folder, f"[Other] {a} - 01 (1080p).mkv"), body=b"\x1a\x45\xdf\xa3 another release 1 ")
+    _video(os.path.join(folder, f"{a} - NCED.mkv"), body=b"\x1a\x45\xdf\xa3 creditless ending ")
+    for n in (1, 2):
+        _write(os.path.join(folder, f"{a} - {n:02d}.{_OURS[language]}.srt"), _text(language, n))
+    with store:
+        root = store.add_source(src)
+        result = _look(store, language, root, first=first)
+        assert result["added"] == 4 and _items(store) == 4
+        rows = {e["physical_path"]: (store.item(i)["availability"], bool(store.item(i)["entry"]))
+                for t in ls.TIERS for i, e, _a in store.ordered(t)}
+        waiting = sorted(p for p, (av, _e) in rows.items() if av == "waiting")
+        assert waiting == [f"Library/{a}/{a} - 03.mkv", f"Library/{a}/{a} - 04.mkv"]
+        texts = sorted(p for p, (av, _e) in rows.items() if av != "waiting")
+        assert texts == [f"Library/{a}/{a} - 01.{_OURS[language]}.srt", f"Library/{a}/{a} - 02.{_OURS[language]}.srt"]
+        again = _look(store, language, root, full=True)
+        assert again["added"] == 0 and _items(store) == 4                       # recorded: never a second item
+        _write(os.path.join(folder, f"{a} - 03.{_OURS[language]}.srt"), _text(language, 3))
+        filled = _look(store, language, root)
+        assert (filled["added"], filled["attached"]) == (0, 1) and _items(store) == 4   # filled in place
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_removed_episodes_video_never_waits_beside_the_others(language):
+    """A removed episode's text, kept out, still claims its own video (it never waits), and no longer holds back the
+    folder's other videos (Q5): episode 2 with no text at all waits."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][0]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    _video(os.path.join(folder, f"{a} - 01.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 1 ")
+    _write(os.path.join(folder, f"{a} - 01.{_OURS[language]}.srt"), _text(language, 1))
+    with store:
+        root = store.add_source(src)
+        _look(store, language, root)
+        (ep1,) = [i for t in ls.TIERS for i, _e, _a in store.ordered(t)]
+        assert store.remove([ep1]) is not None
+        _video(os.path.join(folder, f"{a} - 02.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 2 ")
+        result = _look(store, language, root, full=True)
+        assert result["added"] == 1
+        assert [(e["physical_path"], av) for t in ls.TIERS for _i, e, av in store.ordered(t)] == \
+            [(f"Library/{a}/{a} - 02.mkv", "waiting")]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_finished_folders_look_lands_every_episode_in_finished(language):
+    """FINISHED-VIDEOS end to end at the look: a folder added with Finished's placement — its subtitled episode and
+    its videos alone all land in Finished, *Earlier*; nothing in New arrivals or Current."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][1]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    for n in (1, 2, 3):
+        _video(os.path.join(folder, f"{a} - {n:02d}.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska %d " % n)
+    _write(os.path.join(folder, f"{a} - 01.{_OURS[language]}.srt"), _text(language, 1))
+    with store:
+        root = store.add_source(src, placement=ls.FINISHED_PLACEMENT)
+        result = _look(store, language, root, full=True)
+        assert result["added"] == 3
+        assert [t for t in ls.TIERS if store.ordered(t)] == ["graduated"]
+        assert sorted(av for _i, _e, av in store.ordered("graduated")) == ["available", "waiting", "waiting"]
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -1995,13 +2076,14 @@ def test_the_known_books_are_gathered_once_a_look(monkeypatch):
 
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_the_videos_of_a_show_already_shown_are_asked_about_once(language, monkeypatch):
-    """H21 (S19): a video-only folder of a show already shown asks the library once whether its show is shown; later
-    looks — the next start's full one too — remember it by the videos' stats and read no item."""
+    """H21 (S19): a video-only folder of an episode already shown (FINISHED-VIDEOS Q5: its episode, no longer its whole
+    show) asks the library once whether it is shown; later looks — the next start's full one too — remember it by the
+    videos' stats and read no item."""
     store, data_dir = _empty(language)
     a = _SHOWS[language][0]
     src, other = _drive("driveA"), _drive("driveB")
     _write(os.path.join(src, a, "ep01.srt"), _text(language, 1))
-    _video(os.path.join(other, a, "ep02.mkv"))
+    _video(os.path.join(other, a, "ep01.mkv"))
     with store:
         _look(store, language, store.add_source(src), first=True)
         second = store.add_source(other)
@@ -2012,6 +2094,34 @@ def test_the_videos_of_a_show_already_shown_are_asked_about_once(language, monke
         monkeypatch.setattr(store, "ordered", lambda tier: read.append(tier) or real(tier))
         assert _look(store, language, second)["added"] == 0 and read == []
         assert _items(store) == 1 and store.ordered("arrivals") == []
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_look_state_from_before_q5_asks_once_more_about_a_shows_missing_episodes(language):
+    """FINISHED-VIDEOS (Q5): the look state before it remembered a whole shown show's videos (`shown`) and never asked
+    about them again; that key is dropped, so a missing episode's video, skipped before, waits at the next look —
+    and the state from then on is the episodes' own (`shown_ep`)."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][0]
+    src, other = _drive("driveA"), _drive("driveB")
+    _write(os.path.join(src, a, "ep01.srt"), _text(language, 1))
+    video = _video(os.path.join(other, a, "ep02.mkv"))
+    with store:
+        _look(store, language, store.add_source(src), first=True)
+        second = store.add_source(other)
+        _look(store, language, second, full=True)
+        meta = store.meta()
+        cache = sources._load_cache(language, (meta.get("store_id"), meta.get("epoch")))
+        held = cache["roots"][str(second)]
+        assert sources.SHOWN not in held                                         # ep02 waits now: nothing kept
+        st = os.stat(video)
+        held.pop("dirs", None)                                                   # (listed again)
+        held["shown"] = {ls.path_key(os.path.abspath(video)): [st.st_size, st.st_mtime_ns]}   # the state before
+        for i, _e, _a in store.ordered("arrivals"):
+            store.remove([i], exclude=False)
+        sources._save_cache(language, cache)
+        sources._LOOKED.clear()
+        assert _look(store, language, second)["added"] == 1                      # asked again: it waits
 
 
 # --- subtitles in a `Subs` folder pair with the videos above them --------------------------------------------------- #

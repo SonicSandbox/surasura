@@ -143,6 +143,8 @@ NOT_READ_CLOUD = "It's in the cloud and not on this computer yet."
 _GUARD = threading.Lock()
 _RUNNING = set()                # stores a look is running on (their path keys): never two at once
 _LOOKED = set()                 # (store, source) looked at in full this run: later looks list only what changed
+SHOWN = "shown_ep"              # a source's look state: the videos of an episode shown already (H21; FINISHED-VIDEOS Q5:
+#                                 the key before it, "shown", held a whole show's — dropped, so those are asked again)
 _EMPTIED = set()                # A5K-2: the stores whose library folder this run's first look checked
 _KEPT = {}                      # F13b: {a store's key: (mark, its origins)} as the last look read them (`_load`)
 KEPT_STORES = 2                 # the stores whose origins are kept between looks (one a language)
@@ -1219,7 +1221,8 @@ class _Look:
         self.by_folder = None        # {folder key: {(show, episode): (version, Origin)}}: the releases already in
         self.books_in = None         # {an EPUB's sha256: {part: (item_id, rel)}}: the books already in
         self.book_keys = None        # the EPUBs known (their path keys, from their parts' origins and exclusions)
-        self.shown = None            # the folder keys of the shows with an item that isn't waiting
+        self.shown = None            # {folder key: its file names} of the shows with an item that isn't waiting
+        self.shown_eps = {}          # FINISHED-VIDEOS (Q5): {folder key: the episodes those names read}, when asked
         self.follow = {}             # {a v2's origin: (its episode's Origin, path, stat, folder)}: copied after take_in
         self.origins = None          # read when a folder is listed (`_load`)
         self.videos = None           # {video key: item id} of the origins' records, read once a look
@@ -1320,8 +1323,10 @@ class _Look:
         # the ones it saw
         self.no_text = (held.get("books") if mine and isinstance(held.get("books"), dict) else None) or {}
         self.no_text_kept = {} if self.full else dict(self.no_text)
-        # The videos of a show already shown, by their stats (H21): never asked about again until they change
-        self.shown_videos = (held.get("shown") if mine and isinstance(held.get("shown"), dict) else None) or {}
+        # The videos of an episode already shown, by their stats (H21): never asked about again until they change.
+        # FINISHED-VIDEOS (Q5): kept under `shown_ep` — the list before it held a whole show's videos, so its
+        # missing episodes are asked about once more
+        self.shown_videos = (held.get(SHOWN) if mine and isinstance(held.get(SHOWN), dict) else None) or {}
         self.shown_kept = {} if self.full else dict(self.shown_videos)
         # A folder's show is read below the outermost source holding it, so overlapping sources never split it (K6)
         self.base = path
@@ -1380,7 +1385,7 @@ class _Look:
         if self.skip_stamp is not None:
             entry["skip_stamp"] = self.skip_stamp
         if self.shown_kept:
-            entry["shown"] = self.shown_kept
+            entry[SHOWN] = self.shown_kept
         try:                                                 # T6: the volume it was read on (`reach`'s `dev`)
             entry["dev"] = os.stat(path).st_dev
         except OSError:                                      # A10: a stat that failed keeps the one recorded
@@ -1558,13 +1563,17 @@ class _Look:
             waits = [(folder, path, st, show_of(os.path.basename(path)))
                      for path, st in self._waiting(vids)] if vids and not epubs else []
             kept = any(_key(t[1]) in self.ex_paths for t in texts)   # a removed episode's text (kept out, never a
-            if waits and not episodes and not kept:          # pick) still counts: its video never waits. Videos and
-                for w in waits:                              # none of our text yet: they wait (K5)
-                    self.out["found"] += 1
-                    self.shows.add(ls.search_fold(w[3], self.language))
-                    new.append(w)
-            elif waits and episodes and all(e[4] == "new" for e in episodes):   # LF-19: wait too if the rule refuses every pick
-                self.held_videos.append((waits, {e[1] for e in episodes}))
+            # pick) still counts: its video never waits. FINISHED-VIDEOS (Q5, Sonic 12-13: in every folder): beside our
+            # text, a video no text of the folder is of — by the one pairing rule, or by its episode — waits too (K5)
+            alone = waits if not episodes and not kept else \
+                self._unclaimed(waits, texts, episodes, vids, show_of) if waits else []
+            for w in alone:
+                self.out["found"] += 1
+                self.shows.add(ls.search_fold(w[3], self.language))
+                new.append(w)
+            paired = [w for w in waits if w not in alone]
+            if paired and episodes and all(e[4] == "new" for e in episodes):   # LF-19: wait too if the rule refuses every pick
+                self.held_videos.append((paired, {e[1] for e in episodes}))
             self._say()
         return seen, new, known, books
 
@@ -3038,6 +3047,31 @@ class _Look:
             out.append(vids[low])
         return sorted(out)
 
+    def _unclaimed(self, waits, texts, episodes, vids, show_of):
+        """FINISHED-VIDEOS (Q5): of a folder's waiting videos (`_waiting`'s, as `waits`' rows), those no text there is
+        of — never its video by the one pairing rule (`_video_for`), nor of its episode in its show (`_same_episode`:
+        another release's) — whatever text it is: new, already in, or kept out (a removed episode's video never
+        waits). A text that goes with no video and reads no episode (`<Show> Hangyaku 01.srt`, `Mob Psycho 100.srt`:
+        A10's never-a-guess) could be any of them: none waits, as before (PROVISIONAL). One pass over the texts."""
+        paths, eps = set(), set()
+        for name, path in [(t[0], t[1]) for t in texts] + [(e[0], e[1]) for e in episodes]:
+            vname, _by = self._video_for(path, name, vids)
+            show = show_of(name)
+            mine = self._same_episode(name, show)
+            if vname is not None:
+                paths.add(_key(vids[vname][0]))
+            elif not mine:
+                return []
+            eps.update((show, e) for e in mine)
+        return [w for w in waits if _key(w[1]) not in paths and
+                not any((w[3], e) in eps for e in self._same_episode(os.path.basename(w[1]), w[3]))]
+
+    def _same_episode(self, name, show):
+        """FINISHED-VIDEOS (Q5): the episodes a name reads, as two names of one show are compared — each number it
+        claims (A13) and whether it is a special; its season and part left out, so a name that writes none is never
+        read as another episode than one that does (two seasons' `01` are one: the video doesn't wait, as before)."""
+        return {(k[2], k[4]) for k in self._claims(name, show)}
+
     def _late(self):
         """LM1b (A19, A20): a known text of a folder listed, recorded with no video, whose video is there now (by
         `_video_for`'s rule) — or whose recorded video was renamed (gone, and one beside it of the same size and content
@@ -3162,7 +3196,7 @@ class _Look:
         k = self._episode_key(name, show)
         if k is not None and k in self._waits(show):         # A5: its episode waits already, on another video
             return None
-        if self.shown_videos.get(_key(path)) == stats or self._is_shown(show):
+        if self.shown_videos.get(_key(path)) == stats or self._is_shown(show, name):
             self.shown_kept[_key(path)] = stats              # asked about once (H21): until the video changes
             return None
         f = {"origin": os.path.abspath(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns, "show": show,
@@ -3278,16 +3312,28 @@ class _Look:
             pass
         self.back = []
 
-    def _is_shown(self, show):
+    def _is_shown(self, show, name=None):
         """Has this show an item that isn't waiting (any place)? Its folder key, as the store groups a show's title
-        (`Library/<show>` and a 2.x `HighPriority/<show>` are one). One read of the items per look, when needed."""
+        (`Library/<show>` and a 2.x `HighPriority/<show>` are one). One read of the items per look, when needed.
+        FINISHED-VIDEOS (Q5, Sonic 12-13): `name` (a video's) that reads an episode — is that episode shown (an item's
+        file name of the show reads it, `_same_episode`)? So a show's other episodes wait too; a name that reads none
+        (a film) asks for the show, as before. Each show's episodes read once a look, when first asked."""
         if self.shown is None:
-            self.shown = set()
+            self.shown = {}
             for tier in ls.TIERS:
                 for _i, entry, availability in self.store.ordered(tier):
                     if availability != "waiting":
-                        self.shown.add(ls.folder_key_of(str(entry.get("physical_path") or "")))
-        return ls.folder_key_of(f"{ls.CONTENT_FOLDER}/{show}/x") in self.shown
+                        path = str(entry.get("physical_path") or "")
+                        self.shown.setdefault(ls.folder_key_of(path), []).append(path.rsplit("/", 1)[-1])
+        fk = ls.folder_key_of(f"{ls.CONTENT_FOLDER}/{show}/x")
+        if fk not in self.shown:
+            return False
+        mine = self._same_episode(name, show) if name else set()
+        if not mine:
+            return True
+        if fk not in self.shown_eps:
+            self.shown_eps[fk] = {e for n in self.shown[fk] for e in self._same_episode(n, show)}
+        return bool(mine & self.shown_eps[fk])
 
     def _same(self, path, st):
         """The original as listed still (its size and time): else it is being written."""

@@ -507,7 +507,8 @@ def near_lines(subtitle, words, folder):
                 at = float(w["line_start"])
                 named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)
             elif w.get("line_text") is not None and not srt:
-                named = next((i for i, c in enumerate(cues) if c[4].strip() == w["line_text"].strip()), None)
+                text = w["line_text"].strip()
+                named = next((i for i, c in enumerate(cues) if c[4].strip() == text), None)  # vet: ok — one a word
                 if named is None:
                     return subtitle
             else:

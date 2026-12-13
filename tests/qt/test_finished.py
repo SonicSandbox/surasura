@@ -859,3 +859,24 @@ def test_the_cant_line_counts_what_it_couldnt_take_and_names_the_first():
     assert finished._cant_line(job) == strings.FIN_IMPORT_CANT_N.format(n="2", name="表紙.jpg",
                                                                        why=strings.FIN_IMPORT_CANT_WHY["kind"])
     assert finished._cant_line(type("Job", (), {"left": []})()) is None
+
+
+def test_real_store_a_twin_already_in_finished_beside_a_locked_book_names_the_book_never_only_nothing_new(
+        real, tmp_path, monkeypatch):
+    # (HELP-1213 review) The store adds nothing (the episode is in Finished already), but a book couldn't be taken:
+    # the line names the book, never only "nothing new" (the learner would think the book was in Finished).
+    from tests.test_services_finished_import import _book
+    from app import sources
+    store, win, writer = real()
+    folder = _a_show_folder(tmp_path, n=1)
+    episode = str(next(folder.iterdir()))
+    win.finished.import_paths([episode])
+    assert wait_until(lambda: win.toasts.card.base == strings.FIN_IMPORTED_ONE.format(name=os.path.basename(episode)),
+                      15)
+    win.toasts.close()
+    assert wait_until(lambda: win.finished.import_job is None and writer.pending() == 0, 10)
+    locked = _book(tmp_path / "ストア" / "銀河鉄道の夜.epub", "銀河鉄道の夜", "ja")
+    monkeypatch.setattr(sources, "_locked", lambda path: True)
+    win.finished.import_paths([episode, locked])
+    want = strings.FIN_IMPORT_CANT.format(name="銀河鉄道の夜.epub", why=strings.FIN_IMPORT_CANT_WHY["locked"])
+    assert wait_until(lambda: win.bar_line.full() == want, 15)

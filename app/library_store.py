@@ -17852,7 +17852,11 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=N
     def book(path, folder_rel):
         """An EPUB's parts into the plan, as (their bytes, `<folder_rel>/<book>/<part name>`)."""
         from app import sources as library_sources
-        parts, why = library_sources.book_parts(path, language) if language else (None, "kind")
+        try:
+            parts, why = library_sources.book_parts(path, language) if language else (None, "kind")
+        except Exception as e:                     # a damaged book never stops the rest of the import
+            print(f"Finished import: a book couldn't be read: {e!r}")
+            parts, why = None, "text"
         if not parts:
             cant(os.path.basename(path), why or "text")
             return

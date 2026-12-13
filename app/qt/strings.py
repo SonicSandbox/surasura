@@ -98,8 +98,8 @@ FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them
 # HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
 FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
 FIN_IMPORT_CANT = "Can't add {name}: {why}"
-FIN_IMPORT_CANT_N = "Can't add {n} of these — {name}: {why}"
-FIN_IMPORT_CANT_WHY = {"kind": "Surasura reads subtitles, texts and books (EPUB)",
+FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
+FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
                        "locked": "the book is locked by its shop (DRM)",
                        "text": "it holds no text in this library's language",
                        "empty": "no subtitles, texts or books in it"}

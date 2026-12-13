@@ -720,7 +720,7 @@ class FinishedActions(QObject):
             self._say(strings.FIN_IMPORT_FAILED.format(why=why))
             return
         if not got.get("changed"):
-            self._say(strings.FIN_IMPORT_NOTHING)
+            self._say(_cant_line(job) or strings.FIN_IMPORT_NOTHING)    # (HELP-1213: what it couldn't take, named)
             return
         if ticket.taken_back or self.moves is None:
             return

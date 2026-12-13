@@ -201,7 +201,7 @@ def test_several_problems_and_nothing_made_count_them_and_say_the_first(main, mo
     w.links.setPlainText(f"{VIDEO}\n{other}")
     w.download.click()
     wait_until(lambda: w.running is None)
-    assert w.status.text() == S.NONE_NEW_WHY_N.format(n=2, why=f"could not read {VIDEO}: this video is private")
+    assert w.status.text() == S.NONE_NEW_WHY_N.format(n="2", why=f"could not read {VIDEO}: this video is private")
 
 
 def test_a_run_that_made_nothing_and_said_nothing_wrong_still_says_no_new_transcripts(main, monkeypatch):

@@ -601,3 +601,18 @@ def test_a_locked_book_is_named_as_locked(lib, tmp_path, monkeypatch):
     monkeypatch.setattr(sources, "_locked", lambda path: True)
     job = lib.run([epub_path])
     assert job.outcome == "nothing" and job.left == [(f"{title}.epub", "locked")]
+
+
+def test_a_damaged_book_is_named_and_the_rest_still_comes_in(lib, tmp_path, monkeypatch):
+    # (HELP-1213 review) One EPUB whose reading raises must not fail the whole import: the folder's subtitles land.
+    folder = lib.show_folder(str(tmp_path / "Downloads"))
+    title = BOOK[lib.language]
+    _book(os.path.join(folder, f"{title}.epub"), title, lib.language, chapters=1)
+    from app import sources
+
+    def broken(path, language, by=None):
+        raise ValueError("a damaged zip member")
+    monkeypatch.setattr(sources, "book_parts", broken)
+    job = lib.run([folder])
+    assert job.outcome == "imported" and job.left == [(f"{title}.epub", "text")]
+    assert len(lib.finished()) == 3

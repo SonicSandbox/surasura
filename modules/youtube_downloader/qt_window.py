@@ -467,7 +467,7 @@ class DownloaderWindow(windows.SecondaryWindow):
                 return S.NONE_NEW
             if len(problems) == 1:
                 return S.NONE_NEW_WHY.format(why=problems[0])
-            return S.NONE_NEW_WHY_N.format(n=len(problems), why=problems[0])
+            return S.NONE_NEW_WHY_N.format(n=f"{len(problems):,}", why=problems[0])
         if on_complete is None:
             return S.NEW_KEPT.format(what=S.new_transcripts(len(created)))
         try:

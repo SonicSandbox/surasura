@@ -269,3 +269,18 @@ def test_a_wrong_kind_names_the_new_ones():
         return await client.call_tool("surasura_practice_start", {"kind": "flashcards"})
     said = _said(_run(_state(), calls))
     assert all(kind in said for kind in KINDS)
+
+
+def test_a_cloze_line_that_still_gives_its_word_away_once_blanked_is_passed_for_the_next(monkeypatch):
+    """高く跳ぶ彼の跳躍は… blanked is 高く跳ぶ彼の＿＿は…: 跳, the rare kanji of 跳躍, still shows it — the next line is
+    taken; with no such line the word has none."""
+    lines = [{"line": "高く跳ぶ彼の跳躍は見事だった。", "from": "第01話.txt", "surface": "跳躍"},
+             {"line": "彼の跳躍は見事だった。", "from": "第02話.txt", "surface": "跳躍"}]
+    monkeypatch.setattr(mcp_server, "_library_lines", lambda state, language, found, limit, files=None,
+                        surfaces=False: [{"word": "跳躍", "orth": "跳躍", "reading": "チョウヤク", "kana": "チョウヤク",
+                                          "lines": lines if found[0]["word"] == "跳躍" else []}])
+    state = _state(known_texts=[line["line"] for line in lines])
+    assert mcp_server.cloze_lines(state, "ja", [{"orth": "跳躍"}]) == (
+        [{"word": "跳躍", "line": "彼の＿＿は見事だった。", "from": "第02話.txt"}], [])
+    lines.pop()
+    assert mcp_server.cloze_lines(state, "ja", [{"orth": "跳躍"}]) == ([], ["跳躍"])

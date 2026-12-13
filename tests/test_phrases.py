@@ -463,3 +463,65 @@ def test_a_grammar_expression_never_starts_inside_another_phrase_found_inside(to
     assert [w for w, _ in _found(found_in, tokenizer, "それはそうとして、明日はどうする？")] == [
         "其れはそうと為るて", "其れはそうと"]
     assert [w for w, _ in _found(found_in, tokenizer, "主として学生が使う。")] == ["主と為るて", "と為るて"]
+
+
+# Real rows of app/phrase_data.py whose dictionary spelling writes an inner 無い in its classical 〜き (亡き, なき, 無き —
+# the tagger's lemma 無い, as for the modern ない / なく), and とうの昔, which 亡き父 hid in じゃなきゃとうの昔.
+NAKI_ROWS = [
+    ["無い|父", "ナイ|チチ", "lc", "亡き父", "ナキチチ"],
+    ["無い|者", "ナイ|モノ", "lc", "亡き者", "ナキモノ"],
+    ["無い|者|に|為る", "ナイ|モノ|ニ|スル", "lcgl", "亡き者にする", "ナキモノニスル"],
+    ["無い|後", "ナイ|アト", "lc", "亡き後", "ナキアト"],
+    ["完膚|無い|まで", "カンプ|ナイ|マデ", "blg", "完膚なきまで", "カンプナキマデ"],
+    ["事|無い|を|得る", "コト|ナイ|ヲ|エル", "clgc", "事なきを得る", "コトナキヲエル"],
+    ["無い|物|強請り", "ナイ|モノ|ネダリ", "lcb", "ないものねだり", "ナイモノネダリ"],
+    ["父|の|昔", "トウ|ノ|ムカシ", "cgc", "とうの昔", "トウノムカシ"],
+]
+
+
+def test_a_phrase_whose_inner_word_the_dictionary_writes_naki_is_never_found_in_the_modern_nai(tokenizer):
+    """亡き父 'my late father', 亡き者 'the dead', 亡き後 'after one's death' (MATCHER_VERSION 9, decision
+    PHRASE-INNER-FORM): their 亡き is 無い's classical form, and the tagger gives the modern ない / なく the same lemma —
+    so 'a father who isn't me' (僕じゃない父) and 'not you but mother' (ではなく) were counted as the late father. A phrase
+    whose dictionary spelling writes its inner 無い as 〜き is that 〜き only; one written as the dictionary writes it
+    stays (亡き父の断絶, ガンダルフ亡き後, 完膚なきまで: no 亡 in its spelling, so なき in kana is it), and so does the
+    shorter phrase inside it (亡き者にする holds 亡き者). Lines from the 2,000-file test library."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "僕じゃない父のためだ。") == []
+    assert _found(found_in, tokenizer, "人間ではない者に全未来を委ねてください。") == []
+    assert _found(found_in, tokenizer, "人は、家族タイプに生まれついた者とそうじゃない者が居ると。") == []
+    assert _found(found_in, tokenizer, "ああそんなに重要じゃないあとでかけ直すよ。") == []
+    assert _found(found_in, tokenizer, "拝啓伯父上と亡き父の断絶は不幸な出来事でした。") == [("無い父", "亡き父")]
+    assert _found(found_in, tokenizer, "ガンダルフ亡き後希望はないだろう。") == [("無い後", "亡き後")]
+    assert _found(found_in, tokenizer, "いかなる建物も中の人間ごと完膚なきまでにぶちのめす。") == [
+        ("完膚無いまで", "完膚なきまで")]
+    assert _found(found_in, tokenizer, "ドン・マロニを亡き者にしたい。") == [
+        ("無い者に為る", "亡き者にし"), ("無い者", "亡き者")]
+    # the word judged is the phrase's 無い, wherever it stands (事 written こと before it is no 〜き to judge), and a
+    # phrase the dictionary itself writes with the modern ない is found as before
+    assert _found(found_in, tokenizer, "幸い、ことなきを得た。") == [("事無いを得る", "ことなきを得")]
+    assert _found(found_in, tokenizer, "それはないものねだりだよ。") == [("無い物強請り", "ないものねだり")]
+
+
+def test_a_phrase_the_dictionary_writes_with_naki_in_kanji_needs_that_kanji(tokenizer):
+    """Where the dictionary writes 亡き (亡き者, 亡き後), the text writes 亡 too: 穢れ無き者 'the Unsullied' and 剣なき者
+    'those without a sword' are 'without', never 'the dead'. The price (accepted, PHRASE-INNER-FORM): 亡き後 written in
+    kana (我々なき後) is lost too."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "一万の穢れ無き者たちです。") == []
+    assert _found(found_in, tokenizer, "剣なき者はただ殺されるだけ。") == []
+    assert _found(found_in, tokenizer, "我々なき後誰を頼る気だ？") == []
+    assert [phrases.classical_naki(entry) for entry in found_in.entries] == [
+        (0, True), (0, True), (0, True), (0, True), (1, False), (1, False), None, None]
+    # the spelling's own 〜き decides: a 亡 in another word of it asks nothing, and なきゃ is no 〜き
+    assert phrases.classical_naki(phrases.Phrase(("亡国", "無い", "者"), ("ボウコク", "ナイ", "モノ"), "clc",
+                                                 "亡国無き者", "亡国無い者", "ボウコクナキモノ")) == (1, False)
+    assert phrases.classical_naki(phrases.Phrase(("為る", "無い", "ゃ", "行く", "ない"), ("スル", "ナイ", "ャ", "イク", "ナイ"),
+                                                 "lggcg", "しなきゃいけない", "為る無いゃ行くない", "シナキャイケナイ")) is None
+
+
+def test_a_phrase_the_wrong_naki_match_hid_is_found_again(tokenizer):
+    """じゃなきゃとうの昔に: なきゃ (無い) + とう (父, read トウ) was found as 亡き父 and hid とうの昔 'long ago', which
+    starts on とう; with 亡き父 refused there, the search goes on and finds it."""
+    found_in = phrases.PhraseSet(NAKI_ROWS)
+    assert _found(found_in, tokenizer, "本当だ分かってるじゃなきゃとうの昔に申請してる。") == [("父の昔", "とうの昔")]

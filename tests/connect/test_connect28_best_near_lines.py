@@ -98,6 +98,41 @@ def test_the_first_line_writing_a_word_is_kept_so_its_card_keeps_its_place_in_th
     assert len(kept) == 1 + len([line for line in _dialogue(EPISODE) if not line.startswith(b"Dialogue: 0,0:00:0")])
 
 
+_ASS_TIME = re.compile(rb"(\d):(\d\d):(\d\d)\.(\d\d)")
+
+
+def _spread_ja(tmp_path, scale=3):
+    """library_episode.ass as it is (BOM, CRLF, its events), every time × `scale`: its lines further apart."""
+    def stretch(m):
+        h, mi, se, cs = (int(x) for x in m.groups())
+        t = (((h * 60 + mi) * 60 + se) * 100 + cs) * scale
+        return b"%d:%02d:%02d.%02d" % (t // 360000, t // 6000 % 60, t // 100 % 60, t % 100)
+    path = tmp_path / "第05話.ja.ass"
+    path.write_bytes(_ASS_TIME.sub(stretch, open(EPISODE, "rb").read()))
+    return str(path)
+
+
+def test_an_inflected_first_line_of_a_kanji_word_is_kept_too(tmp_path):
+    # why: Anki Miner orders an episode's cards by the first line its tokenizer reads each word on, inflected too
+    # (3.13 `_apply_strict_card_order`, by `mined_form`): 来る is first read in 今日初めて来たので (1:40 × 3 = 5:00),
+    # never written 来る; its card's line is また返しに来ます。 (2:04 × 3 = 6:12) — 72 s on, past the window and the rows
+    path = _spread_ja(tmp_path)
+    words = [{"word": "来る", "line_start": 612.6, "line_expansion": [0, 0]}]
+    got = runfile.near_lines(path, words, str(tmp_path / "near"))
+    texts = [t for _s, t in runfile._events(got, "ja")]
+    assert "いえ…今日初めて来たので" in texts, "the stem 来's line before the word's own"
+    assert "また返しに来ます。" in texts and len(texts) < len(runfile._events(path, "ja"))
+    assert "遠い空の向こうまで" not in texts, "a line without the stem still goes"
+
+
+def test_a_kana_or_chinese_word_keeps_no_more_than_its_own_first_line(tmp_path):
+    # why: the stem is a kanji word's alone — a word of kana, or Chinese (no okurigana), keeps what it kept before
+    for word in ("どうぞ", "图书"):
+        words = [{"word": word, "line_start": 612.6, "line_expansion": [0, 0]}]
+        got = runfile.near_lines(_spread_ja(tmp_path), words, str(tmp_path / "near"))
+        assert "いえ…今日初めて来たので" not in [t for _s, t in runfile._events(got, "ja")], word
+
+
 def test_a_word_named_by_its_events_text_keeps_that_event_the_first_holding_it(tmp_path):
     # why: Anki Miner names a line_text by the first line holding it; named on the whole file (no earlier event holds
     # it there), the copy keeps that event and drops none before it that could hold it
@@ -135,6 +170,10 @@ def test_an_srt_copy_keeps_its_blocks_as_written_crlf_and_bom_and_reads_the_same
     ("every line near a named one: nothing to leave out", [{"word": "本", "line_start": 93.1}],
      os.path.join(RESOURCES, "ja", "tv_captions.ass")),
     ("no words", [], EPISODE),
+    ("an .srt's line_text: Anki Miner names it among the whole file's cues",
+     [{"word": "牛肉面", "line_text": "我们先点一碗牛肉面，"}], NIGHT_MARKET),
+    ("an entry this can't read", [{"word": "用紙", "line_start": 103.0, "line_expansion": 2}], EPISODE),
+    ("a time this can't read", [{"word": "用紙", "line_start": "1:43"}], EPISODE),
 ])
 def test_when_unsure_the_whole_subtitle_goes_as_before(tmp_path, why, words, path):
     assert runfile.near_lines(path, words, str(tmp_path / "near")) == path, why
@@ -161,6 +200,38 @@ def test_an_ass_event_that_cant_be_read_sends_the_whole_file(tmp_path):
     bad = tmp_path / "bad.ass"
     bad.write_bytes(open(EPISODE, "rb").read().replace(b"Dialogue: 0,0:02:08.00", b"Dialogue: 0,soon"))
     assert runfile.near_lines(str(bad), [{"word": "用紙", "line_start": 103.0}], str(tmp_path / "near")) == str(bad)
+
+
+def test_an_ass_event_cut_short_sends_the_whole_file(tmp_path):
+    # why: an event with fewer fields than its Format (a broken line) is unreadable — never an IndexError in the mine
+    bad = tmp_path / "bad.ass"
+    bad.write_bytes(open(EPISODE, "rb").read().replace(b"Dialogue: 0,0:02:08.00,0:02:10.00,Default,,0,0,0,,",
+                                                       b"Dialogue: 0,0:02:08.00"))
+    assert runfile.near_lines(str(bad), [{"word": "用紙", "line_start": 103.0}], str(tmp_path / "near")) == str(bad)
+
+
+def test_an_ssa_file_is_cut_as_an_ass_is(tmp_path):
+    ssa = tmp_path / "library_episode.ssa"
+    ssa.write_bytes(open(EPISODE, "rb").read())
+    got = runfile.near_lines(str(ssa), [{"word": "空", "line_start": 4.5}], str(tmp_path / "near"))
+    assert got == str(tmp_path / "near" / "library_episode.ssa") and len(_dialogue(got)) < len(_dialogue(EPISODE))
+
+
+def test_an_srt_without_a_bom_and_with_lf_rows_stays_so(tmp_path):
+    # why: the copy is the file's own bytes: no BOM added where it had none, LF kept LF
+    lf = tmp_path / "第05集.zh.srt"
+    lf.write_bytes(open(_spread_zh(tmp_path), "rb").read()[3:].replace(b"\r\n", b"\n"))
+    got = runfile.near_lines(str(lf), [{"word": "牛肉面", "line_start": 132.0}], str(tmp_path / "near"))
+    data = open(got, "rb").read()
+    assert got != str(lf) and not data.startswith(b"\xef\xbb\xbf") and b"\r" not in data and data.split(b"\n")[0].isdigit()
+
+
+def test_a_copy_never_goes_over_its_own_subtitle(tmp_path):
+    # why: a near folder that is the subtitle's own would replace the learner's file: it goes whole instead
+    path = _spread_zh(tmp_path)
+    before = open(path, "rb").read()
+    assert runfile.near_lines(path, [{"word": "牛肉面", "line_start": 132.0}], str(tmp_path)) == path
+    assert open(path, "rb").read() == before
 
 
 @pytest.fixture

@@ -417,6 +417,7 @@ NEAR_ROWS = 2       # events kept past a named line's expansion on each side, in
 _SRT_TIMING = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
 _MARKUP = re.compile(r"\{[^}]*\}|\\[nNh]|</?[A-Za-z][^<>]*>")
 _ASS_TIME = re.compile(r"^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$")
+_OKURIGANA = re.compile(r"[\u3041-\u309f]+$")     # a word's trailing hiragana: 食べる's べる, 美しい's しい
 
 
 def _clock(h, m, s, frac):
@@ -448,8 +449,10 @@ def _units(lines, srt):
             if not {"Start", "End", "Text"} <= set(fields):
                 raise ValueError("an [Events] Format without Start, End and Text")
             parts = bare.split(":", 1)[1].split(",", len(fields) - 1)
+            if len(parts) < len(fields):
+                raise ValueError(f"an event that can't be read: {bare[:60]!r}")
             a, b = (_ASS_TIME.match(parts[fields.index(k)]) for k in ("Start", "End"))
-            if len(parts) < len(fields) or a is None or b is None:
+            if a is None or b is None:
                 raise ValueError(f"an event that can't be read: {bare[:60]!r}")
             text = parts[fields.index("Text")] if bare.startswith("Dialogue:") else None
             out.append((i, i + 1, _clock(*a.groups()), _clock(*b.groups()), text))
@@ -488,24 +491,34 @@ def near_lines(subtitle, words, folder):
     # (each cue's text without its markup, as Anki Miner reads it; a sung line too — a Generate's reader drops those)
     shown = [_fold(_MARKUP.sub("", c[4].replace("\r", ""))) for c in cues]
     keep = set()
-    for w in words:
-        forms = [f for f in (_fold(w.get("surface")), _fold(w.get("word"))) if f]
-        first = next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
-        if first is not None:
-            keep.add(first)
-        if w.get("line_start") is not None:
-            at = float(w["line_start"])
-            named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)
-        elif w.get("line_text") is not None and not srt:
-            named = next((i for i, c in enumerate(cues) if c[4].strip() == w["line_text"].strip()), None)
-            if named is None:
+    try:
+        for w in words:
+            forms = [f for f in (_fold(w.get("surface")), _fold(w.get("word"))) if f]
+            first = next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
+            if first is not None:
+                keep.add(first)
+            # Anki Miner orders by the first line its tokenizer reads the word on, inflected too (`mined_form`: 食べた
+            # for 食べる): a word led by a kanji keeps every line writing its stem (the word without its trailing
+            # hiragana, in every form it inflects to) up to its first exact form
+            stem = _OKURIGANA.sub("", _fold(w.get("word")) or "")
+            if stem and stem != _fold(w.get("word")):
+                keep.update(i for i, text in enumerate(shown[:len(shown) if first is None else first]) if stem in text)
+            if w.get("line_start") is not None:
+                at = float(w["line_start"])
+                named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)
+            elif w.get("line_text") is not None and not srt:
+                named = next((i for i, c in enumerate(cues) if c[4].strip() == w["line_text"].strip()), None)
+                if named is None:
+                    return subtitle
+            else:
                 return subtitle
-        else:
-            return subtitle
-        before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
-        start, end = cues[named][2], cues[named][3]
-        keep.update(i for i, c in enumerate(cues) if c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)
-        keep.update(range(max(0, named - int(before) - NEAR_ROWS), min(len(cues), named + int(after) + NEAR_ROWS + 1)))
+            before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
+            start, end = cues[named][2], cues[named][3]
+            keep.update(i for i, c in enumerate(cues) if c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)
+            keep.update(range(max(0, named - int(before) - NEAR_ROWS),
+                              min(len(cues), named + int(after) + NEAR_ROWS + 1)))
+    except (TypeError, ValueError, AttributeError):      # an entry this can't read: the whole file, as before
+        return subtitle
     drop = {line for i, c in enumerate(cues) if i not in keep for line in range(c[0], c[1])}
     drop.update(line for u in units if u[4] is None for line in range(u[0], u[1]))     # (a Comment: no line to Anki Miner)
     if not drop:

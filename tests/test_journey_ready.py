@@ -214,3 +214,63 @@ def test_the_plans_own_tables_read_an_earlier_word_met_inside_a_set_phrase(langu
              {"main": [3, 1, 4, 5], "ph": (), "prog": (100, 90)}]
     plan = Counts({}, plan.files, plan.keys, lines)
     assert _ready(jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())) == [False, False, True]
+
+# --- the Ready to watch list (Sonic's feature 2, 2026-12-13): the episodes with the fewest new words ---------------- #
+# `head["ready_list"]`: [[episode index, new words], …], at most `jr.READY_LIST_MAX`. *New words* is the same count the
+# ▶ reads, never made again: each distinct listed word (not known or ignored at the Generate) in the episode, wherever
+# it was first met. Fewest first, then the higher *% known*, then library order; the ▶'s own skips (watched, missing).
+def _ready_list(out):
+    return out.head["ready_list"]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_ready_list_puts_the_episodes_with_the_fewest_new_words_first(language, setup):
+    rows, plan, w = setup(language)
+    # nothing learned: ep01 holds w0 w1 (2), ep02 holds w2 and ep01's w0 (2: counted where met, not first met),
+    # ep03 holds w3 and a known word (1): ep03 first, then the tie in library order
+    out = jr.build(language, rows, facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[2, 1], [0, 2], [1, 2]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_episode_on_the_ready_list_with_none_left_is_exactly_one_with_the_mark(language, setup):
+    # w0 and w2 studied: ep02 holds none (the ▶), ep01 and ep03 one each
+    rows, plan, w = setup(language, learned={0, 2})
+    out = jr.build(language, rows, facts=_facts(), backlog={w[1], w[3]}, plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[1, 0], [0, 1], [2, 1]]
+    assert [e for e, n in _ready_list(out) if n == 0] == [e for e, r in enumerate(_ready(out)) if r]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_ready_list_leaves_out_a_watched_episode_and_a_missing_file(language, setup):
+    rows, plan, w = setup(language, learned={0, 2})
+    out = jr.build(language, rows, facts=_facts(watched={1}, missing={2}), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[0, 1]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_ready_list_ties_go_to_the_higher_share_known(language, tmp_path):
+    # ep01 and ep03 hold one new word each; ep03's line says more of it is known (95 % against 90 %): it goes first
+    lines = [[0, 2, 1, 1], [2, 3, 0, 2, 4, 1], [3, 1, 4, 5]]
+    rows, plan, w = _setup(language, learned={0, 2}, lines=lines)
+    plan = Counts({}, plan.files, plan.keys, [dict(line, prog=(100, 95) if f == 2 else (100, 90))
+                                              for f, line in enumerate(plan.per_file)])
+    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[1, 0], [2, 1], [0, 1]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_the_ready_list_holds_at_most_its_max(language, setup, monkeypatch):
+    assert jr.READY_LIST_MAX == 5
+    monkeypatch.setattr(jr, "READY_LIST_MAX", 2)
+    rows, plan, w = setup(language)
+    out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[2, 1], [0, 2]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_with_no_plan_the_ready_list_is_empty(language, setup):
+    rows, plan, w = setup(language)
+    # no Generate's counts: nothing can be counted, so no list (the page then draws no section)
+    assert _ready_list(jr.build(language, rows, facts=_facts(), pitch=_NoPitch())) == []
+    assert _ready_list(jr.build(language, [], pitch=_NoPitch())) == []

@@ -79,9 +79,9 @@ MATCHES = 3
 SPOT_TIMEOUT = 20 * 60.0        # the spot-check's two calls, each (the model loads, three clips heard)
 MATCHED, NOT_MATCHED = "match", "no-match"
 
-# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its rows joined, its
-# markup out: `shown`), the length *Never longer than* reads (`split`); None where it isn't known (a cue made elsewhere:
-# never sent as the book)
+# `size` (LONGSENT-FIX): the cue's own characters as its card shows them (the subtitle's text, its markup out: `shown`,
+# its rows joined by the one space the card puts where a row breaks: `_ROW_BREAK`, CONNECT-28), the length *Never longer
+# than* reads (`split`); None where it isn't known (a cue made elsewhere: never sent as the book)
 Cue = namedtuple("Cue", "audio subtitle start end text unit size", defaults=(None, None))
 
 
@@ -364,15 +364,16 @@ def _blocks(text):
                 break
 
 
-def srt_cues(path):
-    """[(start, end, text)] of an SRT (Anki Miner's: UTF-8), in order; [] when it can't be read."""
+def srt_cues(path, rows=""):
+    """[(start, end, text)] of an SRT (Anki Miner's: UTF-8), in order, each cue's rows joined by `rows`; [] when it
+    can't be read."""
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             text = f.read()
     except OSError:
         return []
-    return [(_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), "".join(rows[1:]).strip())
-            for rows, m in _blocks(text)]
+    return [(_seconds(*m.groups()[:4]), _seconds(*m.groups()[4:]), rows.join(lines[1:]).strip())
+            for lines, m in _blocks(text)]
 
 
 def lines_only(subtitle, words, folder):
@@ -422,6 +423,10 @@ _OVERRIDE = re.compile(r"\{\\[^}]*\}")
 _BREAK = re.compile(r"\\[nNh]")
 _STAMP = re.compile(r"<\d{2,}:\d{2}(?::\d{2})?\.\d{3}>")
 _TAG = re.compile(r"""</?[A-Za-z][A-Za-z0-9:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+# CONNECT-28 s1: where a cue's rows break, Anki Miner's card shows one space — it keeps the rows apart until it folds
+# each run of white space to one (`clean_subtitle_text` -> `collapse_whitespace`, v3.14.0): a row break with the spaces
+# at its rows' ends is one space on the card (a run inside a row is counted as it was: not a row's)
+_ROW_BREAK = re.compile(r"\s*\n\s*")
 
 
 def shown(text):
@@ -452,9 +457,10 @@ def cues(state):
                 not os.path.isfile(f["audio_file"]) or not os.path.isfile(f["subtitle_file"]):
             continue
         units = f.get("units") or {}
-        for n, (start, end, text) in enumerate(srt_cues(f["subtitle_file"]), 1):
-            text = shown(text).strip()          # L1: an own subtitle's markup counts for nothing (an italic line)
-            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(text)))
+        for n, (start, end, rows) in enumerate(srt_cues(f["subtitle_file"], "\n"), 1):
+            text = shown(rows.replace("\n", "")).strip()     # L1: an own subtitle's markup counts for nothing (italics)
+            card = _ROW_BREAK.sub(" ", shown(rows).strip()) if "\n" in rows else text    # s1: a row break, one space
+            out.append(Cue(f["audio_file"], f["subtitle_file"], start, end, clean(text), units.get(str(n)), len(card)))
     return out
 
 

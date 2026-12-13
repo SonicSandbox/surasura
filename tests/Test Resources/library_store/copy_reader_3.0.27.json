@@ -1,0 +1,37 @@
+{
+ "made_by": "Surasura 3.0.27 (v3.0.27 tag, e80a11e4): a store it rebuilt from a copy, its tables' SQL",
+ "copy_tables": [
+  "roots",
+  "pieces",
+  "trash",
+  "exclusions",
+  "anki_links",
+  "anki_changes",
+  "pairings",
+  "placement_log",
+  "made_words",
+  "made_lines",
+  "works",
+  "growth",
+  "prestudied_words"
+ ],
+ "work_not_copied": [
+  "search_key",
+  "feed_in"
+ ],
+ "tables": {
+  "roots": "CREATE TABLE roots (\n      id INTEGER PRIMARY KEY,\n      kind TEXT NOT NULL,\n      path TEXT,\n      placement TEXT,\n      catalogue_only INTEGER NOT NULL DEFAULT 0,\n      created_at TEXT NOT NULL)",
+  "pieces": "CREATE TABLE pieces (id INTEGER PRIMARY KEY, title TEXT, kind TEXT, created_at TEXT NOT NULL)",
+  "trash": "CREATE TABLE trash (\n      id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, root_id INTEGER NOT NULL, rel_path TEXT NOT NULL,\n      tier TEXT NOT NULL, prev_id INTEGER, next_id INTEGER,\n      entry TEXT NOT NULL, item_state TEXT NOT NULL,\n      trashed_path TEXT,\n      removed_at TEXT NOT NULL, restored_at TEXT, text_forgotten INTEGER NOT NULL DEFAULT 0)",
+  "exclusions": "CREATE TABLE exclusions (\n      id INTEGER PRIMARY KEY, root_id INTEGER, pattern TEXT NOT NULL, kind TEXT NOT NULL,\n      created_at TEXT NOT NULL, note TEXT)",
+  "anki_links": "CREATE TABLE anki_links (\n      item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,\n      note_id INTEGER NOT NULL, source TEXT, linked_at TEXT NOT NULL,\n      PRIMARY KEY (item_id, note_id))",
+  "anki_changes": "CREATE TABLE anki_changes (\n      id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, action TEXT NOT NULL,\n      notes TEXT NOT NULL, before TEXT, after TEXT, at TEXT NOT NULL, reverted_at TEXT)",
+  "pairings": "CREATE TABLE pairings (\n      content_key TEXT PRIMARY KEY,\n      item_id INTEGER REFERENCES items(id) ON DELETE CASCADE,\n      pairing TEXT NOT NULL,\n      paired_at TEXT NOT NULL)",
+  "placement_log": "CREATE TABLE placement_log (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      item_id INTEGER NOT NULL,\n      kind TEXT NOT NULL,\n      by TEXT NOT NULL,\n      explicit INTEGER NOT NULL,\n      state_version INTEGER NOT NULL,\n      at TEXT NOT NULL)",
+  "made_words": "CREATE TABLE made_words (\n      item_id  INTEGER NOT NULL,\n      word     TEXT NOT NULL,\n      note_ids TEXT NOT NULL,\n      made_at  TEXT NOT NULL,\n      batch    TEXT,\n      PRIMARY KEY (item_id, word))",
+  "made_lines": "CREATE TABLE made_lines (\n      note_id  INTEGER PRIMARY KEY,\n      item_id  INTEGER NOT NULL,\n      start_ms INTEGER,\n      end_ms   INTEGER,\n      line_fp  TEXT,\n      made_at  TEXT NOT NULL)",
+  "works": "CREATE TABLE works (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      title         TEXT NOT NULL,\n      title_by_user INTEGER NOT NULL DEFAULT 0,\n      titles        TEXT NOT NULL DEFAULT '[]',\n      search_key    TEXT NOT NULL,\n      folder_key    TEXT,\n      anilist_id    INTEGER,\n      tmdb_id       TEXT,\n      youtube_channel TEXT,\n      media_type    TEXT,\n      media_type_by TEXT,\n      cover_source  TEXT CHECK (cover_source IN ('anilist', 'tmdb', 'youtube', 'file', 'user', 'generated')),\n      cover_ref     TEXT,\n      cover_path    TEXT,\n      cover_fetched_at TEXT,\n      cover_locked  INTEGER NOT NULL DEFAULT 0,\n      feed_in       INTEGER NOT NULL DEFAULT 0,\n      created_at    TEXT NOT NULL, seen_before TEXT)",
+  "growth": "CREATE TABLE growth (\n      item_id INTEGER NOT NULL,\n      kind    TEXT NOT NULL,\n      known   INTEGER NOT NULL,\n      counted INTEGER NOT NULL,\n      unknown INTEGER NOT NULL,\n      at      TEXT NOT NULL,\n      prior   INTEGER NOT NULL DEFAULT 0,\n      PRIMARY KEY (item_id, kind))",
+  "prestudied_words": "CREATE TABLE prestudied_words (\n      item_id INTEGER NOT NULL,\n      word    TEXT NOT NULL,\n      reading TEXT NOT NULL,\n      waiting INTEGER NOT NULL DEFAULT 0,\n      PRIMARY KEY (item_id, word, reading))"
+ }
+}

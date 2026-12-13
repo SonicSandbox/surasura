@@ -246,6 +246,43 @@ def test_the_modules_are_looked_for_once_and_never_on_the_windows_thread(main, m
     assert again.buttons["ghost"].isHidden()
 
 
+def test_a_look_that_failed_is_asked_again_never_stuck_as_looking(main, monkeypatch):
+    # YT-DOOR: a look whose worker failed left its modules in `_LOOKING` for the whole session, so no later look asked
+    # for them again and + Add's YouTube entry stayed out until the next start. A failed look lets them go.
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)  # the window's own look ended (first frame)
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
+    real = windows.module_present
+    broken = [True]
+
+    def present(name):
+        if broken[0]:
+            raise RuntimeError("the modules' folder couldn't be read")
+        return real(name)
+    monkeypatch.setattr(windows, "module_present", present)
+    windows.look()
+    assert wait_until(lambda: not windows._LOOKING), "a failed look kept its modules as being looked for"
+    assert windows._FOUND == {}
+    broken[0] = False
+    windows.look()                                                     # the next asker (Settings, Anki, setup)
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)
+
+
+def test_the_settings_pages_look_failing_still_finds_the_doors_modules(main, monkeypatch):
+    # YT-DOOR: the Settings page looks for the doors' modules beside its tools (hato, Anki Miner); its worker failing
+    # there left the doors as being looked for, and the window's own look then skipped them for the session.
+    from app.qt import settings_page
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)  # the window's own look ended
+    monkeypatch.setattr(windows, "_FOUND", {})
+    monkeypatch.setattr(windows, "_LOOKING", set())
+
+    def failing(_settings):
+        raise RuntimeError("hato's look broke")
+    monkeypatch.setattr(settings_page, "_tools_found", failing)
+    main.show_tab("settings")                                          # the page made: its own look asks first
+    assert wait_until(lambda: "youtube_downloader" in windows._FOUND, 10), "the doors' modules never looked for"
+
+
 def test_a_close_the_window_refuses_leaves_it_open_and_the_only_one_of_its_kind(main):
     class Busy(Probe):
         def closeEvent(self, event):

@@ -863,8 +863,14 @@ def look():
     wanted = sorted({op.module for op in OPENERS if op.module} - set(_FOUND) - _LOOKING)
     if wanted:
         _LOOKING.update(wanted)
-        bridge.run_in_worker(_look_for, wanted, then=_found,
-                             failed=lambda info: applog.log("windows", f"looking for the modules: {info[1]}"))
+        bridge.run_in_worker(_look_for, wanted, then=_found, failed=lambda info: look_failed(wanted, info))
+
+
+def look_failed(wanted, info):
+    """A look's worker failed: logged, and its modules no longer being looked for — the next asker (Settings, the Anki
+    window, setup) asks again (YT-DOOR: kept as looking, a door stayed hidden for the session)."""
+    applog.log("windows", f"looking for the modules: {info[1]}")
+    _LOOKING.difference_update(wanted)
 
 
 def follow_doors(widget):

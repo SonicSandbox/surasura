@@ -1,0 +1,182 @@
+"""Piyo's extras after Fluent (PIYO-FLUENT s3 extras, 2026-12-13): the pace against the learner's own plan, the round
+words to look at in Anki, last week's report, dictation rounds, a listening round's audio in the minutes and the
+strengths of the last three sessions. Real Japanese rounds and real WAV files.
+
+**Why it matters:** a tutor that knows its student says early when they fall behind their own plan, and how little a
+day would catch up; a word missed again and again in Piyo is one to look at in Anki; a dictation's line shown before
+it is typed is a spent exercise.
+"""
+import json
+import os
+import wave
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from app import practice_insights as insights, practice_rounds as pr
+from app.cli import mcp_server
+from tests.test_mcp_server import _data, _run, _set_up, _state, _write_list
+from tests.test_piyo_today import _round, _today
+
+pytest.importorskip("mcp")
+
+
+def _made(days_ago, **fields):
+    """A profile made `days_ago` days ago, with `fields`."""
+    pr.set_profile("ja", **fields)
+    path = os.path.join(pr.folder("ja"), pr.PROFILE)
+    data = json.load(open(path, encoding="utf-8"))
+    data["created"] = (datetime.now() - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def test_pace_on_track_behind_and_just_started():
+    _set_up("ja")
+    now = datetime.now().replace(hour=21, minute=0, second=0, microsecond=0)
+    _made(1, daily_minutes=20)
+    assert insights.pace("ja", now)["status"] == "just_started"
+    _made(9, daily_minutes=20)                              # 10 days with today
+    for n in range(10):
+        _round(started=now - timedelta(days=n, hours=1), ended_after=20)
+    got = insights.pace("ja", now)
+    assert got["status"] == "on_track" and got["minutes"] == 200 and got["goal_minutes"] == 200
+    _made(19, daily_minutes=20)                             # the same 200 minutes over 20 days: half the goal
+    got = insights.pace("ja", now)
+    assert got["status"] == "a_little_behind" and got["practice_days"] == 10
+    assert got["add_per_day"] == 18                         # (400 × 0.8 − 200) / 7, rounded up
+
+
+def test_pace_counts_the_levels_and_weeks_and_names_the_next_milestone():
+    _set_up("ja")
+    now = datetime(2026, 12, 13, 12, 0)
+    target = (now.date() + timedelta(weeks=40)).isoformat()
+    _made(30, level="N4", target_level="N2", target_date=target,
+          plan=["Milestone 1 (2026-11): kana", "Milestone 2 (2027-03): N3 grammar", "Milestone 3 (2027-09): N2"])
+    got = insights.pace("ja", now)
+    assert got["levels_to_go"] == 2 and got["weeks_left"] == 40.0 and got["weeks_per_level"] == 20.0
+    assert got["next_milestone"].startswith("Milestone 2")
+    _made(30, level="beginner", target_level="N5", target_date="2026-01-01")
+    got = insights.pace("ja", now)
+    assert got["status"] == "target_date_passed" and got["levels_to_go"] == 1
+    assert insights._rung("HSK 3", "zh") == 3 and insights._rung("N3", "zh") is None
+
+
+def test_anki_check_lists_round_words_missed_more_than_right_and_nothing_else():
+    _set_up("ja")
+    now = datetime.now()
+    def a_round(results):
+        rid = pr.new_id()
+        pr.save("ja", rid, start={"round": {"kind": "cloze"}, "words": [{"word": "冒険"}, {"word": "議事録"}]})
+        pr.save("ja", rid, results=results)
+    a_round([{"word": "冒険", "ok": False}, {"word": "議事録", "ok": False}])
+    a_round([{"word": "冒険", "ok": False}, {"word": "議事録", "ok": True}, {"word": "Q1", "ok": False}])
+    a_round([{"word": "議事録", "ok": True}])
+    got = insights.anki_check("ja", now)
+    assert [r["word"] for r in got] == ["冒険"] and got[0]["misses"] == 2 and got[0]["right"] == 0
+
+
+def test_last_weeks_report_is_written_once_and_never_for_an_empty_week():
+    _set_up("ja")
+    pr.set_profile("ja", daily_minutes=15)
+    now = datetime(2026, 11, 30, 9, 0)                      # a Monday: last week is 2026-W48
+    assert insights.weekly_report("ja", now) is None
+    miss = {"word": "Q1", "ok": False, "category": "particles", "pattern": "は vs が"}
+    _round("cloze", datetime(2026, 11, 25, 20, 0), ended_after=20, results=[miss, {"word": "Q2", "ok": True}])
+    _round("chat", datetime(2026, 11, 27, 20, 0), ended_after=10)
+    path = insights.weekly_report("ja", now)
+    assert path.endswith(os.path.join("sessions", "week-2026-W48.md"))
+    text = open(path, encoding="utf-8").read()
+    assert text.startswith("# Week 2026-W48 · 2026-11-23 to 2026-11-29")
+    assert "30 min on 2 days (goal 15 min a day: met on 1)" in text and "recognition 1/2 (50%)" in text
+    assert "particles (1)" in text
+    assert insights.weekly_report("ja", now) is None        # once
+
+
+def _wav(path, seconds):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * int(8000 * seconds))
+
+
+def test_a_listening_rounds_minutes_are_its_audio():
+    _set_up("ja")
+    from app import listening
+    rid = pr.new_id()
+    listening.keep_record("ja", rid, ["冒険は楽しい。", "議事録を書く。"])
+    data = pr.load("ja", rid)
+    assert pr.minutes_of(data) == 0                         # not voiced yet
+    for n in (1, 2):
+        _wav(os.path.join(pr.folder("ja"), rid, "lines", f"{n:02d}.wav"), 75)
+    assert pr.minutes_of(data) == 2                         # 150 s heard once
+
+
+def test_last_session_carries_the_strengths_of_the_last_three():
+    _set_up("ja")
+    for n, strength in enumerate(("て-form", "keigo", "counters", "particles")):
+        rid = pr.new_id(datetime.now() - timedelta(hours=4 - n))
+        pr.save("ja", rid, start={"round": {"kind": "chat"}, "words": []})
+        pr.save("ja", rid, done=True, strengths=[strength], focus_next=[f"next {n}"])
+    got = pr.last_session("ja")
+    assert got["focus_next"] == ["next 3"] and got["sessions"] == 3
+    assert got["strengths_lately"] == ["particles", "counters", "keigo"]
+
+
+def test_dictation_starts_with_its_rules_or_says_why_it_cant(monkeypatch):
+    _set_up("ja")
+    _write_list()
+    from app import listening
+    monkeypatch.setattr(listening, "why_not", lambda *_a: None)
+    async def start(client):
+        return await client.call_tool("surasura_practice_start", {"words": 2, "kind": "dictation", "source": "soon"})
+    brief = _data(_run(_state(), start))
+    text = " ".join(brief["rules"])
+    assert "surasura_listening_round" in text and "Never show the lines" in text and "pattern" in text
+    assert "surasura_listening_round" in brief["next"]
+    monkeypatch.setattr(listening, "why_not", lambda *_a: "Surasura's voices aren't installed.")
+    said = _run(_state(), start)
+    assert said.is_error and "needs Surasura's voices" in said.content[0].text
+
+
+def test_a_dictation_line_shown_before_it_is_typed_is_blocked(tmp_path):
+    from tests.test_piyo_hooks import BRIEF, _stop
+    from app import piyo_hooks as hooks
+    dictation = dict(BRIEF, round=dict(BRIEF["round"], kind="dictation"))
+    line = "週末は山で冒険したよ。"
+    entries = [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "input": {},
+                                                       "name": "mcp__surasura__surasura_practice_start"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a",
+                                                  "content": json.dumps(dictation, ensure_ascii=False)}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "b", "input": {"lines": [line]},
+                                                       "name": "mcp__surasura__surasura_listening_round"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": f"Listen and type it! (Hint: {line})"}]}},
+    ]
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries), encoding="utf-8")
+    assert _stop(str(path))["decision"] == "block"
+    assert hooks.open_answers(str(path))[-1] == line
+
+
+def test_today_and_progress_carry_pace_anki_check_and_the_weekly_report(monkeypatch):
+    _set_up("ja")
+    _write_list()
+    state = _state()
+    state.keep_rounds = lambda: True
+    _made(10, daily_minutes=30, name="Mattias")
+    rid = pr.new_id(datetime.now() - timedelta(days=8))
+    pr.save("ja", rid, start={"round": {"kind": "cloze"}, "words": [{"word": "冒険"}]})
+    pr.save("ja", rid, results=[{"word": "冒険", "ok": False}])
+    pr.save("ja", rid, results=[{"word": "冒険", "ok": False}])
+    data = json.load(open(os.path.join(pr.folder("ja"), rid + ".json"), encoding="utf-8"))
+    data["started"] = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    with open(os.path.join(pr.folder("ja"), rid + ".json"), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    got = _data(_today(state, monkeypatch))
+    assert got["pace"]["status"] == "behind" and got["anki_check"][0]["word"] == "冒険"
+    assert got["weekly_report"].startswith("week-") and "pace" in got["how_to_use"]
+    progress = _data(_run(state, lambda client: client.call_tool("surasura_progress", {})))
+    assert progress["pace"]["status"] == "behind" and progress["anki_check"][0]["misses"] == 2

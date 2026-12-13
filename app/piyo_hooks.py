@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 LANGUAGES = ("ja", "zh")
 EVENTS = ("session-start", "prompt", "stop", "pre-tool", "pre-compact", "session-end")
 PIYO_TOOLS = ("surasura_practice_start", "surasura_today")
-OPEN_KINDS = ("cloze", "produce", "review")   # the kinds whose round words stay hidden until answered (a mix shows
+OPEN_KINDS = ("cloze", "produce", "review", "dictation")   # the kinds whose round words stay hidden until answered (a mix shows
                                               # its words on purpose: its warm-up asks what one means)
 PRECOMPACT_KEPT = 5
 PLUGIN = "piyo-plugin"
@@ -141,7 +141,7 @@ def _result_text(block):
 def open_answers(transcript_path):
     """The answers the learner hasn't given yet: the newest round's words (a cloze, produce, review or mix round) not
     yet in a saved result, and the answers of the newest prompt check since the last saved result."""
-    calls, words, answered, prompt = {}, [], set(), []
+    calls, words, answered, prompt, dictating = {}, [], set(), [], False
     for entry in _entries(transcript_path):
         for block in _blocks(entry):
             if block.get("type") == "tool_use":
@@ -149,6 +149,10 @@ def open_answers(transcript_path):
                 calls[block.get("id")] = name
                 if name == "surasura_check_text" and given.get("mode") == "prompt":
                     prompt = [str(a) for a in given.get("answers") or [] if isinstance(a, str)]
+                elif name == "surasura_listening_round" and dictating:      # a dictation's lines are its answers
+                    lines = given.get("lines")
+                    prompt = [str(x) for x in (lines.splitlines() if isinstance(lines, str) else lines or [])
+                              if isinstance(x, str) and x.strip()]
                 elif name == "surasura_save_round" and given.get("results"):
                     for result in given["results"] if isinstance(given["results"], list) else []:
                         if isinstance(result, dict):
@@ -163,6 +167,7 @@ def open_answers(transcript_path):
                 if not isinstance(brief, dict) or "round" not in brief:
                     continue
                 kind = (brief.get("round") or {}).get("kind")
+                dictating = kind == "dictation"
                 words = [w.get("word") for w in brief.get("round_words") or [] if isinstance(w, dict)
                          ] if kind in OPEN_KINDS else []
                 answered, prompt = set(), []
@@ -246,8 +251,20 @@ def session_start(_payload):
     if view.get("daily_minutes"):
         parts.append(f"{minutes.get('today', 0)}/{view['daily_minutes']} min today")
     parts.append(f"📅 {due} review{'s' * (due != 1)} due")
+    from app import practice_insights
+    try:
+        pace = practice_insights.pace(language) or {}
+    except Exception:
+        pace = {}
+    if pace.get("status") in ("a_little_behind", "behind"):
+        parts.append(f"behind your plan: +{pace.get('add_per_day', 0)} min a day catches up")
+    elif pace.get("status") == "on_track":
+        parts.append("on track")
+    report = practice_insights.weekly_report(language)
     lines = [f"[Piyo] {'Welcome back, ' + view['name'] if view.get('name') else 'Welcome back'}: "
              + " · ".join(parts) + ". Say \"learn with Piyo\" to start today's practice."]
+    if report:
+        lines.append(f"[Piyo] Last week's report is in practice/sessions/{os.path.basename(report)}.")
     for other in LANGUAGES:
         if other != language:
             try:

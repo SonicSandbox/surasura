@@ -86,6 +86,10 @@
   - A round's end keeps a session file (practice/sessions/) with its mistakes, strengths and what to work on next;
     the next round builds on it. Achievements, minutes against your goal and a trend per skill show in "how am I
     doing?". Piyo backs up its files every day (practice/backups/).
+  - *dictation*: Surasura's voices read a short line per word; you type what you hear, and what you mishear
+    comes back as a review. "How am I doing?" also says whether you're on track for your own plan (and how many
+    minutes a day would catch up), and which words you keep missing — to look at in Anki; Piyo never changes your
+    cards. Each Monday last week's report is written to practice/sessions/week-….md.
   - Claude Code: the setup's two extra commands add Piyo's hooks — your day when a session starts, a guard that
     stops a drill showing its own answer, and Piyo's files changed only through its tools.
   - Every answer gets the same feedback: ✅ what was right, each mistake and why, the corrected sentence, a score

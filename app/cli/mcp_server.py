@@ -100,14 +100,18 @@ KINDS = {
     # scheduled by FSRS-7 (app/practice_reviews.py) — patterns and grammar rules, never words (Anki has those)
     "review": ("chat", "A review of the learner's own mistakes that are due again (review_items): one exercise "
                        "per item, made from words they know."),
+    # PIYO-FLUENT s3 extras (PROVISIONAL): Surasura's voices read the lines, the learner types what they hear
+    "dictation": ("chat", "A dictation: one short line per round word, voiced by Surasura on the learner's PC; they "
+                          "type each line as they hear it and you compare."),
 }
 PRODUCE = "produce"
 DRILLS = ("recognize", "cloze")
 MIX = "mix"
 REVIEW = "review"
+DICTATION = "dictation"
 # The kinds where the learner brings out the words (say them, fill them in, write with them): their words come from
 # what the learner knows well unless they pick another source (PROVISIONAL, as produce's since 2026-11-19)
-KNOWN_FIRST = (PRODUCE, "cloze", "write", MIX, REVIEW)
+KNOWN_FIRST = (PRODUCE, "cloze", "write", MIX, REVIEW, DICTATION)
 # A mix round aims at 60-70 % right (PROVISIONAL): its brief says where to start from the newest answers kept
 # (practice_rounds.progress's `lately`), the AI steps up or down as the round goes
 MIX_AIM = (60, 70)
@@ -785,6 +789,12 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         raise ToolError("`words` is how many words to practise: a number from 1 to 20.")
     if kind == REVIEW:
         return review_start(state, lang, role, words, keep, again)
+    if kind == DICTATION:
+        from app import listening
+        from app.cli import verbs
+        why = listening.why_not(lang, verbs.settings())
+        if why:
+            raise ToolError(f"A dictation needs Surasura's voices: {why} Pick another kind meanwhile.")
     filtered = None
     if saved is None:
         if kind == PRODUCE and batch not in (None, "", 1):
@@ -848,6 +858,8 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         rules = mix_rules(role, recent, ahead=source not in ANKI_SOURCES)
     elif kind in DRILLS + ("write",):
         rules = drill_rules(kind, role, recent, ahead=source not in ANKI_SOURCES)
+    elif kind == DICTATION:
+        rules = dictation_rules(role, recent)
     elif source in ANKI_SOURCES:                        # after the round words' rule: what these words are
         rules.insert(5, ANKI_SOURCES[source]["rule"])
         if filtered:
@@ -1162,6 +1174,8 @@ NEXT = {
              "in. ",
     "write": "Set the first task now, in the language you talk to the learner in. ",
     MIX: "Start the warm-up now: draft its first item, check it, show it once it passes. ",
+    DICTATION: "Write the lines now (shown to no one), check them, send them with surasura_listening_round, and tell "
+               "the learner in a line that Surasura is voicing them. ",
 }
 AIM_RULE = ("`aim_at` holds the learner's most frequent mistakes lately (a category, how many, the newest example): "
             "where it fits naturally, give them chances to get these right (a gap where the particle goes, a reply "
@@ -1221,6 +1235,32 @@ def drill_rules(kind, role, recent, ahead=False):
             "mistake: say in a line how it would fit.",
         ]
     return rules + ["Keep it short. No translation unless the learner asks."]
+
+
+def dictation_rules(role, recent):
+    """A dictation's rules (PIYO-FLUENT s3 extras; PROVISIONAL words): one short line per round word, never shown
+    before the learner types it, voiced by surasura_listening_round and played with the pause after each line; each
+    typed line compared, its mistakes named, saved with a pattern of what was misheard so it comes back as a review."""
+    who, register = ROLES[role]
+    known = '、'.join(recent) or '(none recorded yet)'
+    return [
+        KINDS[DICTATION][1],
+        f"Write one short line per round word, in its order: something {who} would say ({register}), 1 sentence, "
+        f"with the round word and otherwise only words the learner knows: {known}, and easy everyday words. Check "
+        "each with surasura_check_text(line, mode=\"chat\", targets=[the word]) and rewrite until it passes.",
+        "Never show the lines, or which words they hold, before the learner has typed them: they are the answers.",
+        "Send them all at once with surasura_listening_round(lines, title=\"Dictation\"); call "
+        "surasura_listening_status(round_id) until it is made, then surasura_listening_status(round_id, play=true): "
+        "the player has a pause after each line. Tell the learner to type each line as they hear it, numbered, all "
+        "at once or one by one (replaying is fine).",
+        "Compare each typed line with yours: kana for a word written in kanji is right (say the kanji in a line); a "
+        "missing or wrong sound, particle or word is a mistake. Show your line under theirs, then the feedback "
+        "format below for that line.",
+        "Save one result per line: word: its round word, kind dictation, ok, and for a mistake its category and a "
+        "pattern naming what was misheard (\"long vowels: おばさん vs おばあさん\", \"small っ\", \"は heard as わ\"), so "
+        "it comes back as a review. Never the round word itself as the pattern.",
+        "Keep it short. No translation unless the learner asks.",
+    ]
 
 
 def mix_rules(role, recent, ahead=False):
@@ -1296,8 +1336,12 @@ PROGRESS_READ = ("Read from the practice rounds kept in the last {days} days. pa
                  "levels: 0-5 per skill from its newest {most} answers (0: none yet). minutes: practised today and "
                  "this week, against their daily goal. trend: per skill, improving, steady or slipping over its newest "
                  "rounds. reviews: their review queue. achievements: earned (with the day) and locked (how to get "
-                 "them). goal: their target level and date, weeks left. Say it to the learner in a few short lines, "
-                 "the good news first; it decides nothing for them.")
+                 "them). goal: their target level and date, weeks left. pace: against their own plan — status "
+                 "(on_track, a_little_behind, behind, just_started, target_date_passed), minutes of goal_minutes over "
+                 "the last days, add_per_day to catch up within a week, levels_to_go and weeks_per_level, the plan's "
+                 "next_milestone. anki_check: round words they keep missing here — suggest they look at those cards "
+                 "in Anki (Piyo never changes their cards). Say it to the learner in a few short lines, the good news "
+                 "first; it decides nothing for them.")
 
 
 def progress_tool(state, language=None):
@@ -1319,13 +1363,30 @@ def progress_tool(state, language=None):
     goal = practice_rounds.goal_of(lang)
     if goal:
         out["goal"] = goal
+    out.update(_insights(lang))
     if not out["rounds"]:
         out["note"] = ("No practice rounds are kept from the last "
                        f"{practice_rounds.PROGRESS_DAYS} days yet: offer a first round.")
     return out
 
 
-REVIEWS_READ = ("today: due today (late ones too); tomorrow, this_week, later: due then. items: every pattern and rule "
+def _insights(language):
+    """pace and anki_check (app/practice_insights.py) for progress and the daily start, each left out when empty or
+    when it can't be read just now."""
+    from app import practice_insights
+    out = {}
+    for key, read in (("pace", practice_insights.pace), ("anki_check", practice_insights.anki_check)):
+        try:
+            got = read(language)
+        except Exception:
+            contract.log.exception("mcp: Piyo's %s wasn't read", key)
+            continue
+        if got:
+            out[key] = got
+    return out
+
+
+REVIEWS_READ = ("today: due now (late ones too); later_today, tomorrow, this_week, later: due then. items: every pattern and rule "
                 "kept; mastered: at mastery 5 (0-5, from how long FSRS-7 expects them remembered). due: today's, the "
                 "least remembered first. Say it in a line or two; offer a review round when some are due.")
 
@@ -1373,7 +1434,10 @@ NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it in one line (th
 TODAY_READ = ("Greet them by name in the target language, in a line, with their streak (and whether today keeps it) "
               "and minutes today against their goal. Then show `suggest` as a short numbered menu in its order (each "
               "with its why), plus: 'something else' (any kind of round). Start nothing until they pick; then call "
-              "the step's call and follow its rules. Mention focus_next or aim_at in a line where it fits.")
+              "the step's call and follow its rules. Mention focus_next or aim_at in a line where it fits. pace: when "
+              "behind, say so kindly in one line with add_per_day; on track, a word of praise. anki_check: words they "
+              "keep missing here, to look at in Anki (one line, never pressing). weekly_report: last week's report "
+              "was just written: offer to sum it up.")
 
 
 def today_tool(state, language=None):
@@ -1404,6 +1468,11 @@ def today_tool(state, language=None):
             out["focus_next"] = last["focus_next"]
         if seen.get("patterns"):
             out["aim_at"] = seen["patterns"][:practice_rounds.AIM_AT]
+        out.update(_insights(lang))
+        from app import practice_insights
+        report = practice_insights.weekly_report(lang)
+        if report:
+            out["weekly_report"] = os.path.basename(report)
     else:
         out["note"] = OFF
     if learner.get("daily_minutes"):
@@ -1959,7 +2028,8 @@ INSTRUCTIONS = (
     "words they know (kind produce: \"make me say my words\", source known by default), what a word means in a "
     "line of theirs (kind recognize), a line of theirs with the word left out (kind cloze), a short writing task, "
     "corrected (kind write), a mixed round aimed at their most frequent mistakes (kind mix) and their own mistakes "
-    "due again (kind review; surasura_reviews lists them) are all welcome; when they come to practise with no "
+    "due again (kind review; surasura_reviews lists them), lines voiced on their PC to type (kind dictation) are "
+    "all welcome; when they come to practise with no "
     "round in mind, surasura_today gives their day and a plan to offer; a "
     "short story is a good first round. surasura_progress says how their practice is going; surasura_profile keeps "
     "what they tell you about themselves (the language to explain in, their level, their interests). The choices: words (1-20, default 5), role (friend, coworker, boss, customer, senpai, kohai, "
@@ -2030,11 +2100,11 @@ def build(state=None, warm=True, serving=False, calls=None):
     @server.tool(annotations=starts, description=(
         "Start a practice round with the learner's choices. words: 1-20. role: who's talking — friend, coworker, "
         "boss, customer, senpai, kohai, shopkeeper, teacher, child. kind: chat, reading (a story, then questions), "
-        "quiz, produce (they say words they know), recognize (what a word means), cloze (their line, "
-        "the word left out), write (a short task, corrected), mix (drills on their top mistakes) or review (their "
-        "mistakes due; words: how many). source (default "
+        "quiz, produce (say known words), recognize (what a word means), cloze (their line, "
+        "the word left out), write (a short task, corrected), mix (drills on their top mistakes), review (their "
+        "mistakes due) or dictation (type what's read). source (default "
         f"soon; known for produce, cloze, write and mix): {SOURCE_CHOICES}. language: ja or zh (default: "
-        "Surasura's). again: a past round's round_id (surasura_rounds). Returns the rules, known words, the "
+        "Surasura's). again: a past round_id (surasura_rounds). Returns the rules, known words, the "
         "round's words with their lines, and (rounds kept) its round_id and earlier rounds' notes."))
     def surasura_practice_start(words: int = 5, role: str = "friend", kind: str = "chat", source: str = "",
                                 language: str = "", again: str = "",
@@ -2228,7 +2298,7 @@ def build(state=None, warm=True, serving=False, calls=None):
         "Start a practice round, four words in this order: how many words (1-20), who's talking (friend, coworker, "
         "boss, customer, senpai, kohai, shopkeeper, teacher, child), what kind (chat, reading = a short story, quiz, "
         "produce = say words you know, recognize, cloze, write, mix = a warm-up, two drills and a task, review = your "
-        "mistakes due again), from what "
+        "mistakes due again, dictation = type lines voiced on your PC), from what "
         "(soon = the next words on your journey, top = your list's top words, mix; from Anki: "
         + ", ".join(ANKI_SOURCES) + "; default soon, known for produce, cloze, write and mix). "
         "E.g. 5 friend reading soon."))

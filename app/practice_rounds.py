@@ -71,7 +71,8 @@ EXAMPLE_CHARS = 120             # a pattern's example note, at most
 # Each kind's skill (a result may say its own kind: a mix round's steps); a level 0-5 per skill from its newest
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
 SKILLS = {"chat": "conversation", "reading": "reading", "quiz": "recognition", "recognize": "recognition",
-          "cloze": "recognition", "produce": "output", "write": "writing", "review": "review"}
+          "cloze": "recognition", "produce": "output", "write": "writing", "review": "review",
+          "dictation": "listening"}
 LEVEL_RESULTS = 20
 LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10
@@ -296,9 +297,32 @@ def _session(done, summary, strengths, focus_next):
     return out
 
 
+def audio_seconds(language, round_id):
+    """A listening round's voiced lines (practice/<round_id>/lines/NN.wav), in seconds: each heard once. 0 before
+    they are made, or when they can't be read."""
+    import wave
+    here = os.path.join(folder(language), str(round_id or ""), "lines")
+    total = 0.0
+    try:
+        names = [n for n in os.listdir(here) if n.endswith(".wav")]
+    except OSError:
+        return 0
+    for name in names:
+        try:
+            with wave.open(os.path.join(here, name), "rb") as w:
+                total += w.getnframes() / float(w.getframerate() or 1)
+        except (OSError, EOFError, wave.Error):
+            continue
+    return total
+
+
 def minutes_of(data):
     """How long a round took, in whole minutes: from its start to its end (or its last save), 1 at least and
-    ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times."""
+    ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times. A listening
+    round (made on the PC, never "ended") counts its audio, each line heard once."""
+    if (data.get("round") or {}).get("kind") == "listening" and data.get("language") and data.get("round_id"):
+        seconds = audio_seconds(data["language"], data["round_id"])
+        return max(1, min(ROUND_MINUTES_MOST, round(seconds / 60))) if seconds else 0
     start, end = _when(data.get("started")), _when(data.get("ended") or data.get("saved"))
     if not start or not end or end < start:
         return 0
@@ -420,19 +444,38 @@ def _write_session_file(language, data):
         logging.getLogger(__name__).exception("the session file of %s wasn't written", data.get("round_id"))
 
 
+LAST_SESSIONS = 3
+
+
 def last_session(language):
-    """The newest ended round's strengths and focus_next (the newest LAST_SCAN round files looked in) -> {round_id,
-    ended, strengths, focus_next} or None."""
-    for _mtime, path in _newest(language)[:LAST_SCAN]:
+    """The newest ended round's strengths and focus_next, with the strengths of the LAST_SESSIONS newest ended rounds
+    (Fluent's session analyser: what holds across sessions; the newest LAST_SCAN round files looked in) -> {round_id,
+    ended, strengths, focus_next[, strengths_lately, sessions]} or None."""
+    found = []
+    for _mtime, path in _newest(language)[:LAST_SCAN * LAST_SESSIONS]:
         try:
             data = _read(path, language)
         except ValueError:
             continue
         session = (data or {}).get("session")
         if isinstance(session, dict) and (session.get("focus_next") or session.get("strengths")):
-            return {"round_id": data.get("round_id"), "ended": str(data.get("ended", ""))[:16],
-                    **{k: session[k] for k in ("strengths", "focus_next") if isinstance(session.get(k), list)}}
-    return None
+            found.append((data, session))
+            if len(found) == LAST_SESSIONS:
+                break
+    if not found:
+        return None
+    data, session = found[0]
+    out = {"round_id": data.get("round_id"), "ended": str(data.get("ended", ""))[:16],
+           **{k: session[k] for k in ("strengths", "focus_next") if isinstance(session.get(k), list)}}
+    if len(found) > 1:
+        lately = []
+        for _d, s in found:
+            for strength in s.get("strengths") or [] if isinstance(s.get("strengths"), list) else []:
+                if isinstance(strength, str) and strength not in lately:
+                    lately.append(strength)
+        out["strengths_lately"] = lately[:STRENGTHS_MOST]
+        out["sessions"] = len(found)
+    return out
 
 
 def load(language, round_id):
@@ -625,7 +668,7 @@ ACHIEVEMENTS = (
     ("goal_week", "Goal week", "meet the daily goal 7 days in a row"),
     ("clean_week", "Clean week", "a week of 3 or more practice days with no 🔴"),
 )
-ROUND_KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review")
+ROUND_KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review", "dictation")
 
 
 def _all_rounds(language):

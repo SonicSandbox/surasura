@@ -20,7 +20,7 @@ from tests.test_mcp_server import ZH_LIST, _data, _run, _set_up, _state, _write_
 
 pytest.importorskip("mcp")
 
-KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review")
+KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review", "dictation")
 
 
 def _start(state, args):

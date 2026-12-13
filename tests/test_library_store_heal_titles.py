@@ -536,3 +536,76 @@ def test_a_store_shaped_like_his_heals_in_one_change_and_one_undo_puts_every_row
         store.undo(change)
         assert _rows(store) == before and _table(store, rows) == table
         assert store.meta().get(ls.TITLES_HEALED) and store.heal_titles() is None
+
+
+# --- the review's two (Haiku lenses, refuters confirmed): an answer carried by an earlier join, a show another holds
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_keep_apart_carried_by_an_earlier_join_in_the_repair_still_holds(language):
+    """He kept hato's long-titled title apart from `<show>!`; the repair's id step joins that title into his `<show>`
+    (its cover's id), so his answer is now about `<show>` — and the show-key step that follows never joins `<show>!`
+    into it."""
+    store, data_dir = _empty(language)
+    src = _source_root()
+    w = names(language)
+    with store:
+        root = store.add_source(src)
+        his, ids = _id_and_cover(store, language, data_dir, root, src, w[81], f"{w[81]} {w[82]} {w[83]}")
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(ls.Store, "_same_show_folder", lambda self, fk, rel, cache=None, **_kw: None)
+            rels = _take(store, language, data_dir, root, src, {f"{w[81]}!": (3,)}, before_a8=False)
+        bang = _work_of(store, rels[f"{w[81]}!"][0])
+        assert store.keep_apart([ids, bang])
+        _unmark(store, ls.TITLES_HEALED)
+        assert store.heal_titles() is not None
+        works = _works(store)
+        assert ids not in works, "the id's title joined his"
+        assert bang in works and his in works, "his answer, carried to his title, holds"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_hatos_title_whose_show_another_title_holds_is_never_joined_beside_its_video(language, monkeypatch):
+    """hato's drops stand as a title of their own, but the show their records name is another title's (its AniList id):
+    the repair leaves them to the show's own rules, never joining them into the title beside their video."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    w = names(language)
+    share = _share()
+    beside = _season_show(store, data_dir, share, language, w[94], (1, 2))
+    with monkeypatch.context() as patched:
+        patched.setattr(ls.Store, "_beside_show", lambda *a, **k: None)
+        items = [_part_two(store, language, "handoff_first", share, w[94], e) for e in (13, 14)]
+    drops = _work(store, items[0])
+    other = _season_show(store, data_dir, _share("other"), language, w[96], (1,), n=1)
+    with store._command("test_ids", "sync") as cmd:             # the show's id is the other title's
+        store.conn.execute("UPDATE works SET anilist_id = NULL WHERE id = ?", (drops,))
+        store.conn.execute("UPDATE works SET anilist_id = ? WHERE id = ?", (ANILIST + 77, other))
+        cmd.touch()
+    _unmark(store, ls.TITLES_HEALED)
+    store.heal_titles()
+    assert [_work(store, i) for i in items] == [drops, drops]
+    assert beside != drops
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_id_whose_cover_two_titles_show_joins_neither(language):
+    """Two titles without an id both show the AniList cover 207329 (the fetch's answer for each): the id's title is
+    neither's for sure, and the repair leaves all three as they are."""
+    store, data_dir = _empty(language)
+    src = _source_root()
+    w = names(language)
+    with store:
+        root = store.add_source(src)
+        his, ids = _id_and_cover(store, language, data_dir, root, src, w[81], f"{w[81]} {w[82]} {w[83]}")
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(ls.Store, "_same_show_folder", lambda self, fk, rel, cache=None, **_kw: None)
+            rels = _take(store, language, data_dir, root, src, {w[97]: (1,)}, before_a8=False)
+        second = _work_of(store, rels[w[97]][0])
+        with store._command("test_ids", "sync") as cmd:
+            store.conn.execute("UPDATE works SET cover_source = 'anilist', cover_ref = '207329', cover_locked = 0 "
+                               "WHERE id = ?", (second,))
+            cmd.touch()
+        _unmark(store, ls.TITLES_HEALED)
+        store.heal_titles()
+        works = _works(store)
+        assert his in works and ids in works and second in works

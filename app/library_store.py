@@ -702,7 +702,8 @@ def _season_last(below):
 
 def folder_title(below):
     """A folder work's title from its folder below the tier (`_below_tier`): `episode_names.folder_title`'s one rule
-    (a season or specials folder named with the show above it, any other folder as written)."""
+    (a season or specials folder named with the show above it, wherever it is in the path; any other path its last
+    folder — FINISHED-ROWS)."""
     from app.episode_names import folder_title as title_of
     return title_of(below)
 
@@ -3705,7 +3706,8 @@ class Store:
             self._set_meta({TITLES_HEALED: 1})
             change = self._change(cmd, "heal_titles")
             change.works = {"rows": [], "items": [], "fields": [], "created": []}
-            apart = {tuple(sorted(p)) for p in json.loads(self._meta().get("kept_apart") or "[]")}
+            def apart(a, b):        # *Keep apart*, read at each join: an earlier one carries his answers on
+                return sorted((a, b)) in [sorted(p) for p in json.loads(self._meta().get("kept_apart") or "[]")]
 
             def free(wid):          # nothing of the learner's on it, still there
                 w = self._work_row(wid)
@@ -3713,7 +3715,7 @@ class Store:
 
             def join(keep, other):
                 if keep == other or free(other) is None or self._work_row(keep) is None or \
-                        self._grouped_together([keep, other]) or tuple(sorted((keep, other))) in apart or \
+                        self._grouped_together([keep, other]) or apart(keep, other) or \
                         self._titles_apart([keep, other]) or \
                         _media_family(self.media_type(keep)[0]) != _media_family(self.media_type(other)[0]):
                     return False
@@ -3800,14 +3802,15 @@ class Store:
                 rows = self.conn.execute("SELECT id, rel_path FROM items WHERE work_id = ?", (wid,)).fetchall()
                 if not rows or not all(_in_hato(r) and folder_key_of(r) is not None for _i, r in rows):
                     continue
-                found = set()
+                found, memo = set(), {}                 # (`memo`: each video folder read once for this title)
                 for item_id, rel in rows:
                     records = [_json_dict(t) for (t,) in self.conn.execute(
                         f"SELECT pairing FROM pairings p WHERE item_id = ? AND NOT {_ORIGIN_ROW}", (item_id,))]
-                    if not records or any(r is None or not _show_title(r) for r in records):
-                        found = None                    # (a row never handed over, or one naming no show: not this)
-                        break
-                    found |= {self._beside_show(r, rel) for r in records}
+                    if not records or any(r is None or not _show_title(r) or self._work_by_record(r) not in (None, wid)
+                                          for r in records):
+                        found = None                    # (a row never handed over, one naming no show, or a show
+                        break                           # another title holds: not this — the show's own rules')
+                    found |= {self._beside_show(r, rel, memo) for r in records}
                     if None in found or len(found) > 1:
                         break
                 if found and len(found) == 1 and None not in found:
@@ -5319,13 +5322,14 @@ class Store:
                 seasons.add(ep[0])
         return not seasons or season in seasons
 
-    def _beside_show(self, record, rel):
+    def _beside_show(self, record, rel, memo=None):
         """FINISHED-ROWS (Sonic's Finished, 12-13: hato named S01's second cour `Mushoku Tensei: … Part 2`, and its 10
         episodes, their videos in the learner's `S01` folder, stood as a title of their own beside `Season 1`): the
         title of hato's drop `rel` whose record names a show no title holds — the ONE title beside its video
         (`_video_folder_work`), only in a folder below a source's own (a source's top folder holds loose files of many
-        shows: `Downloads`) and only of the record's season (`_season_of_work`). None otherwise: a title of its own."""
-        beside = self._video_folder_work(record, rel)
+        shows: `Downloads`) and only of the record's season (`_season_of_work`). None otherwise: a title of its own.
+        `memo`: `_video_folder_work`'s, for a pass of many."""
+        beside = self._video_folder_work(record, rel, memo)
         if beside is None:
             return None
         folder = path_key(str(record.get("video_path")).strip().replace("\\", "/").rpartition("/")[0])

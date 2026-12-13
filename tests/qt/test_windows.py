@@ -246,10 +246,19 @@ def test_the_modules_are_looked_for_once_and_never_on_the_windows_thread(main, m
     assert again.buttons["ghost"].isHidden()
 
 
+def _first_look_over(main):
+    """The window's own look (asked by its first frame, a 0 ms timer after the paint) over: a test's reset of the
+    look is never filled by it afterwards."""
+    assert wait_until(lambda: main._first_painted)
+    for _ in range(5):
+        QApplication.processEvents()                                   # its `_frame_flushed` ran
+    assert wait_until(lambda: not windows._LOOKING)
+
+
 def test_a_look_that_failed_is_asked_again_never_stuck_as_looking(main, monkeypatch):
     # YT-DOOR: a look whose worker failed left its modules in `_LOOKING` for the whole session, so no later look asked
     # for them again and + Add's YouTube entry stayed out until the next start. A failed look lets them go.
-    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)  # the window's own look ended (first frame)
+    _first_look_over(main)
     monkeypatch.setattr(windows, "_FOUND", {})
     monkeypatch.setattr(windows, "_LOOKING", set())
     real = windows.module_present
@@ -272,7 +281,7 @@ def test_the_settings_pages_look_failing_still_finds_the_doors_modules(main, mon
     # YT-DOOR: the Settings page looks for the doors' modules beside its tools (hato, Anki Miner); its worker failing
     # there left the doors as being looked for, and the window's own look then skipped them for the session.
     from app.qt import settings_page
-    assert wait_until(lambda: "youtube_downloader" in windows._FOUND)  # the window's own look ended
+    _first_look_over(main)
     monkeypatch.setattr(windows, "_FOUND", {})
     monkeypatch.setattr(windows, "_LOOKING", set())
 

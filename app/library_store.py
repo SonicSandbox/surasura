@@ -491,7 +491,14 @@ LOG_KEEP_DAYS = 30               # the placement log keeps at most the trash clo
 # Per title (L2.2 05 §5.4): the window's 11 types, and where a work's cover came from (05 §5.5)
 MEDIA_TYPES = ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book", "lightnovel", "manga",
                "game", "text")
-COVER_SOURCES = ("anilist", "tmdb", "youtube", "file", "user", "generated")
+COVER_SOURCES = ("anilist", "tmdb", "youtube", "bilibili", "file", "user", "generated")   # bilibili: BILIBILI-P7
+# BILIBILI-P7 (3.0.28): `works.cover_source`'s CHECK takes 'bilibili' (a bilibili.com video's thumbnail). A store made
+# before it is widened in place (`_widen_covers`, SQLite's documented CHECK edit: lang_altertable.html § "Making other
+# kinds of table schema changes"): no schema version, no row rewritten, so an older 3.0.x still writes (a 'bilibili'
+# record shows no picture there: not in its `SHOWN`). The edit is an exact replace of the IN list as these wrote it.
+COVER_CHECK_BEFORE = "cover_source IN ('anilist', 'tmdb', 'youtube', 'file', 'user', 'generated')"
+COVER_CHECK = "cover_source IN ('anilist', 'tmdb', 'youtube', 'bilibili', 'file', 'user', 'generated')"
+COVER_CHECK_REFUSED = "cover_check_refused"     # meta: why the edit rolled back (`_widen_covers`: never tried again)
 # how a type is taken in (read · listened · played; any other, and None, watched): a new show folder never joins a title
 # taken in another way (`Store._same_show_folder`: a book's EPUBs beside a show's subtitles stay two titles)
 _MEDIA_FAMILY = {"book": "read", "lightnovel": "read", "manga": "read", "text": "read", "audiobook": "audio",
@@ -1264,7 +1271,7 @@ SCHEMA_2_SQL = (
       youtube_channel TEXT,
       media_type    TEXT,
       media_type_by TEXT,
-      cover_source  TEXT CHECK (cover_source IN ('anilist', 'tmdb', 'youtube', 'file', 'user', 'generated')),
+      cover_source  TEXT CHECK (cover_source IN ('anilist', 'tmdb', 'youtube', 'bilibili', 'file', 'user', 'generated')),
       cover_ref     TEXT,
       cover_path    TEXT,
       cover_fetched_at TEXT,
@@ -2575,6 +2582,13 @@ class Store:
         if not getattr(self, "_seen", False):                  # a reader made with `Store.__new__` has none
             self._seen = any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)"))
         return self._seen
+
+    def _bilibili_covers(self):
+        """BILIBILI-P7: whether this store's `cover_source` CHECK takes 'bilibili' yet (`_widen_covers`, the helper's
+        step: read again until it does)."""
+        if not getattr(self, "_covers_widened", False):         # a reader made with `Store.__new__` has none
+            self._covers_widened = COVER_CHECK in (_works_sql(self.conn) or "")
+        return self._covers_widened
 
     def feed_work_cols(self):
         """SPOILER-SAFE: FEED_WORK_FIELDS as a SELECT's columns — `seen_before` read as NULL on a store still without
@@ -7340,6 +7354,8 @@ class Store:
             raise ValueError(f"unknown cover source {source!r}")
         if path is not None and not str(path).startswith(("cache:", "user:")):
             raise ValueError("a cover's path is 'cache:<name>' or 'user:<name>'")
+        if source == "bilibili" and not self._bilibili_covers():
+            return None                                 # BILIBILI-P7: its CHECK not widened yet (the helper's step)
         with self._command("set_cover") as cmd:
             row = self.conn.execute("SELECT cover_locked, cover_source, cover_path FROM works WHERE id = ?",
                                     (work_id,)).fetchone()
@@ -7347,7 +7363,8 @@ class Store:
                 return None
             if unlock and not locked and row[1] != source:
                 return None                             # Mado-CV: the lock it lets go was replaced since
-            if (not locked and source in ("anilist", "tmdb", "youtube") and row[1] not in (None, "generated")
+            if (not locked and source in ("anilist", "tmdb", "youtube", "bilibili")
+                    and row[1] not in (None, "generated")
                     and not (row[1] == source and (row[2] is None or str(row[2]).startswith("cache:")))):
                 return None                             # a fetch never over disk art or another source (B2)
             change = self._change(cmd, "set_cover")
@@ -9005,6 +9022,81 @@ def _upgrade_1_to_2(store):
 _UPGRADES[1] = _upgrade_1_to_2
 
 
+def _works_sql(conn):
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'works'").fetchone()
+    return row[0] if row else None
+
+
+def _widen_covers(store):
+    """BILIBILI-P7: `works.cover_source`'s CHECK widened to COVER_CHECK in place on a store made before it — the
+    helper's step, under the maintenance lock, once a store (`COVER_CHECK` then in its SQL: one schema read a run).
+    SQLite's documented edit, every guard first: the IN list found exactly once as written (else nothing), the new SQL
+    made in a blank database with the same columns, quick_check ok, a `.bak` (`_backup_db`, as `_upgrade`); then one
+    transaction: `writable_schema` on, the one row's SQL replaced, `schema_version` + 1 (every other connection reads
+    the schema again), `writable_schema` off, `integrity_check` ok and the CHECK now taking 'bilibili' — else rolled
+    back, the store as it was (its covers stay off for bilibili) and why kept in meta, never tried again. No schema
+    version, no row rewritten. Returns whether it widened."""
+    conn = store.conn
+    sql = _works_sql(conn)
+    if sql is None or COVER_CHECK in sql or sql.count(COVER_CHECK_BEFORE) != 1:
+        return False                                   # none yet · done · not as these wrote it: left as it is
+    if COVER_CHECK_REFUSED in store._meta() or conn.execute("PRAGMA user_version").fetchone()[0] != STORE_SCHEMA:
+        return False
+    new = sql.replace(COVER_CHECK_BEFORE, COVER_CHECK)
+    blank = sqlite3.connect(":memory:")                # SQLite's caution: a wrong SQL here makes the file unreadable
+    try:
+        blank.execute(new)
+        same = (blank.execute("PRAGMA table_xinfo(works)").fetchall() ==
+                conn.execute("PRAGMA table_xinfo(works)").fetchall())
+    finally:
+        blank.close()
+    if not same or quick_check(conn, store.db_path) != "ok":
+        return False
+    _backup_db(conn, store.db_path)
+    try:
+        with store._writing():
+            if _works_sql(conn) != sql:
+                return False
+            version = conn.execute("PRAGMA schema_version").fetchone()[0]
+            conn.execute("PRAGMA writable_schema = ON")
+            try:
+                conn.execute("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'works' AND sql = ?",
+                             (new, sql))
+                conn.execute(f"PRAGMA schema_version = {version + 1}")
+            finally:
+                conn.execute("PRAGMA writable_schema = OFF")
+            rows = [r[0] for r in conn.execute("PRAGMA integrity_check")]
+            if rows != ["ok"] or _works_sql(conn) != new:
+                raise StoreError("the cover check's edit: " + "; ".join(map(str, rows[:5])))
+            first = conn.execute("SELECT MIN(id) FROM works").fetchone()[0]
+            if first is not None:                      # the new CHECK itself, asked: 'bilibili' in, nothing else
+                conn.execute("SAVEPOINT widen_probe")
+                try:
+                    conn.execute("UPDATE works SET cover_source = 'bilibili' WHERE id = ?", (first,))
+                    try:
+                        conn.execute("UPDATE works SET cover_source = 'bilibili.tv' WHERE id = ?", (first,))
+                    except sqlite3.IntegrityError:
+                        pass
+                    else:
+                        raise StoreError("the cover check's edit took a source outside COVER_SOURCES")
+                finally:
+                    conn.execute("ROLLBACK TO widen_probe")
+                    conn.execute("RELEASE widen_probe")
+    except Exception as exc:
+        if isinstance(exc, StoreBusy):
+            return False                               # busy: the next helper run tries again
+        _log(store.db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
+        try:
+            with store._writing():
+                store._set_meta({COVER_CHECK_REFUSED: _dumps({"at": _now(), "error": f"{type(exc).__name__}: {exc}",
+                                                             "app_version": _app_version()})})
+        except Exception:
+            pass
+        return False
+    store._covers_widened = True
+    return True
+
+
 def _next_id(conn, table):
     """The next id past every id the table ever issued (K30)."""
     seq = conn.execute("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = ?), 0), "
@@ -10361,6 +10453,10 @@ def _maintain_locked(db_path, language, data_dir, user_files_dir, from_folders, 
             except UpgradeFailed as exc:
                 _log(db_path, f"upgrade failed: {exc}")
                 return EXIT_NEEDS_YOU                          # schema 1 still; the next helper run tries again
+        try:
+            did = _widen_covers(store) or did                  # BILIBILI-P7: once a store, its own .bak first
+        except Exception as exc:                # (its .bak failed, or its checks: nothing edited) the run goes on
+            _log(db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
         if check_integrity and not did:
             result = quick_check(store.conn, db_path)
             if result != "ok":

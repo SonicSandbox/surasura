@@ -82,8 +82,43 @@ KINDS = {
                         "order given: for each, the role's line in the target language and a short brief in the "
                         "learner's own language with a goal only that precise word fits; the learner answers in a "
                         "sentence or two."),
+    # PIYO-FLUENT (2026-12-12; after Fluent's practice loop, github.com/m98/fluent, MIT — its ideas, none of its text;
+    # every word PROVISIONAL): two drills beside produce and a writing task
+    "recognize": ("chat", "A recognition drill: one round word at a time, shown in a line from the learner's own "
+                          "content (or, when it has none, a short line you write in words they know); the learner "
+                          "says what the word means there, in their own language."),
+    "cloze": ("chat", "A cloze drill: one line from the learner's own content at a time with a round word left out "
+                      "as ＿＿ (`cloze_lines`); the learner fills in the word."),
+    "write": ("chat", "A writing task: one short task at a time, set in the learner's own language (a message, a "
+                      "diary entry, a reply); the learner writes it in the target language and you correct it."),
 }
 PRODUCE = "produce"
+DRILLS = ("recognize", "cloze")
+# The kinds where the learner brings out the words (say them, fill them in, write with them): their words come from
+# what the learner knows well unless they pick another source (PROVISIONAL, as produce's since 2026-11-19)
+KNOWN_FIRST = (PRODUCE, "cloze", "write")
+BLANK = "＿＿"
+# One feedback format for every kind (PIYO-FLUENT; after Fluent's feedback formatter — the idea, none of its text;
+# every word, emoji and category name PROVISIONAL): practice_rounds.CATEGORIES by language, each said here
+SEVERITY = (("red", "🔴", "the meaning is lost or wrong"), ("yellow", "🟡", "understood, but wrong"),
+            ("green", "🟢", "right, or only a polish"))
+CATEGORY_ABOUT = {
+    "word_choice": "the wrong word for the meaning, or the wrong partner word",
+    "word_order": "the words in the wrong order",
+    "grammar": "a conjugation, a form or a pattern",
+    "politeness": "too casual or too polite for who they talk to",
+    "spelling": "written wrong: kana, kanji or characters",
+    "particles": "は, が, を, に, で, へ, と…",
+    "reading": "the right word, read wrong",
+    "measure_words": "个, 张, 本, 只…",
+    "aspect": "了, 过, 着",
+}
+FEEDBACK = ("Whenever you judge the learner's own words (an answer, their writing, a reply they write in the target "
+            "language), give feedback in this one format, in the language you talk to them in: ✅ what was right, in "
+            "a line; then each mistake on a line of its own — its category, what they wrote → the fix, and why in one "
+            "line; then the whole sentence (or text) corrected; then a score out of 10 and one severity for it all: "
+            "{severity}. Categories: {categories}. Nothing wrong: ✅, the score and 🟢 alone. In a chat or a "
+            "reading, keep it to one short block after your reply.")
 # A produce round's words come from what the learner knows well (mature in Anki) unless they pick another source: a
 # word they recognise but don't yet say (the output-precision drills, 2026-11-19)
 PRODUCE_SOURCE = "known"
@@ -538,11 +573,11 @@ def _lines_pass(language, library, rows, most, skip=()):
     wanted = {key for _row, key, *_rest in rows if key}
     phrases = {row["word"]: phrase for row, _key, phrase, *_rest in rows if phrase}
     best = sentence_corpus.best_for(language, wanted, phrases=phrases or None, files=files)
-    return ({name: [(text, os.path.basename(files[at]) if 0 <= at < len(files) else "")
-                    for _others, text, _surface, at in found] for name, found in best.items()}, files)
+    return ({name: [(text, os.path.basename(files[at]) if 0 <= at < len(files) else "", surface)
+                    for _others, text, surface, at in found] for name, found in best.items()}, files)
 
 
-def _library_lines(state, language, found, limit, files=None):
+def _library_lines(state, language, found, limit, files=None, surfaces=False):
     """Anki's words ([{"word"}]) as round words, at most `limit`, each once by the word the card is
     (`_card_reading`), with its reading (a word in kana alone read as written, as the list shows it:
     `plan_rules.kana_as_written`) and up to LINES_PER_WORD of the best lines for it in the learner's library
@@ -551,7 +586,8 @@ def _library_lines(state, language, found, limit, files=None):
     look 0.01 s and the 30 files holding the words 0.4 s, the same lines); a word those give no line (揚げる among
     上げる's files, a phrase whose words stand apart) is looked for once more in every file holding it — none when
     the library has none, or its sentences aren't read yet. `files`: the library these passes read (the episodes a
-    round of the struggling words coming up asks about), else the whole library."""
+    round of the struggling words coming up asks about), else the whole library. `surfaces`: each line also says how
+    it writes the word (`surface`: a cloze's blank)."""
     from app import plan_rules, practice, sentence_corpus
     tokenizer = state.checker(language).tokenizer       # before `_reading`: a checker still loading needs its lock
     rows, seen = [], set()
@@ -577,8 +613,8 @@ def _library_lines(state, language, found, limit, files=None):
     for row, key, _phrase, _look, reading in rows:
         if language == "ja" and reading:           # もん モン beside 物's モノ, as the list shows a kana spelling
             reading = plan_rules.kana_as_written(row["word"]) or reading
-        lines = [{"line": text.strip(), "from": name}
-                 for text, name in (best.get(key if key else row["word"]) or [])[:LINES_PER_WORD]]
+        lines = [dict({"line": text.strip(), "from": name}, **({"surface": surface} if surfaces else {}))
+                 for text, name, surface in (best.get(key if key else row["word"]) or [])[:LINES_PER_WORD]]
         out.append({"word": key[0] if key else row["word"], "orth": row["word"],
                     "reading": key[1] if key else reading, "kana": reading, "lines": lines})
     return out
@@ -645,6 +681,42 @@ def patterns_of(state, language, word, reading, stores):
     return out or None
 
 
+def feedback_rule(language):
+    """The one feedback format (FEEDBACK) with `language`'s categories: the same rule in every kind's brief."""
+    from app import practice_rounds
+    return FEEDBACK.format(
+        severity=" / ".join(f"{emoji} {about}" for _name, emoji, about in SEVERITY),
+        categories="; ".join(f"{name} ({CATEGORY_ABOUT[name]})" for name in practice_rounds.CATEGORIES[language]))
+
+
+def cloze_lines(state, language, targets):
+    """A cloze round's lines: each round word's best lines in the learner's library as the one reader gives them
+    (`_library_lines`: the sentence dictionary's ranking, from the files *Spoilers* lets in), the word left out as
+    BLANK where the line writes it (the dictionary's own surface: 待って of 待つ leaves ＿＿て) — a line kept only when
+    it passes the prompt check with the word and every later round word as its answers (the word twice, a kanji
+    that gives it away, a word still to come: the next line) -> ([{word, line, from}], [the round words with no such
+    line]), in the round's order."""
+    from app import practice
+    found = {w["orth"]: w for w in _library_lines(state, language, [{"word": w["orth"]} for w in targets],
+                                                  len(targets), surfaces=True)}
+    out, none = [], []
+    for at, w in enumerate(targets):
+        # the word and those still to come (never a later word in an earlier word's line: produce's R5), at most
+        # what one check takes
+        hidden = [w["orth"]] + [t["orth"] for t in targets[at + 1:]][:practice.WORDS_MOST - 1]
+        for line in (found.get(w["orth"]) or {}).get("lines", []):
+            surface = line.get("surface") or ""
+            if not surface or surface not in line["line"]:
+                continue
+            blanked = line["line"].replace(surface, BLANK)
+            if len(blanked) <= practice.LOOK_CHARS and check(state, blanked, practice.PROMPT, language, answers=hidden)["pass"]:
+                out.append({"word": w["orth"], "line": blanked, "from": line["from"]})
+                break
+        else:
+            none.append(w["orth"])
+    return out, none
+
+
 def fresh(language, n, keep=True):
     """The produce round's `fresh_order` for `n` words, from the results its rounds logged lately (nothing logged, or
     rounds not kept — then no saved round is read: the source's order with its variety)."""
@@ -684,7 +756,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         role, kind, source = choices.get("role"), choices.get("kind"), choices.get("source")
         words = len(practice_rounds.words(saved)) or choices.get("words") or 5
     role, kind = str(role or "friend").lower(), str(kind or "chat").lower()
-    source = str(source or (PRODUCE_SOURCE if kind == PRODUCE else "soon")).lower()
+    source = str(source or (PRODUCE_SOURCE if kind in KNOWN_FIRST else "soon")).lower()
     source = OLD_SOURCES.get(source, source)
     if role not in ROLES:
         raise ToolError(f"No role {role!r}. Pick one of: {', '.join(ROLES)}.")
@@ -749,8 +821,14 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         "as its reasons say and check again. Show only a draft that passed.",
         "Keep it short yet natural. No translation unless the learner asks.",
     ]
+    if kind == "reading":
+        rules.insert(-1, READING_QUESTIONS)
+    elif kind == "quiz":
+        rules.insert(-1, QUIZ_PROMPTS)
     if kind == PRODUCE:
         rules = produce_rules(role, recent, weak=source in WEAK_SOURCES)
+    elif kind in DRILLS + ("write",):
+        rules = drill_rules(kind, role, recent, ahead=source not in ANKI_SOURCES)
     elif source in ANKI_SOURCES:                        # after the round words' rule: what these words are
         rules.insert(5, ANKI_SOURCES[source]["rule"])
         if filtered:
@@ -766,9 +844,11 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         out["round"]["batch"] = batch
         out["from_files"] = about
         out["batches"] = batches
-    if kind == PRODUCE:
+    rules.append(feedback_rule(lang))
+    if kind in (PRODUCE, "write") + DRILLS:
         # the target check reads each word with its round reading (臭い is におい here, never くさい)
         state.readings[lang] = {w["word"]: w["reading"] for w in out["round_words"] if w["reading"]}
+    if kind == PRODUCE:
         with patterns_open(lang) as stores:             # opened for this round only (Backfill may replace them)
             for w in out["round_words"]:
                 found = patterns_of(state, lang, w["word"], w["reading"], stores)
@@ -788,7 +868,10 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         if kind == PRODUCE:
             rules.append("After you judge each attempt, call surasura_save_round with that round_id and results=[{word, "
                          "error_type, attempt, ok}]: the round word, its error type, which try it was (1, 2, …) and "
-                         "whether it passed. Surasura keeps them as the round's log.")
+                         "whether it passed, and, as in every kind, the feedback's category, severity and score. "
+                         "Surasura keeps them as the round's log.")
+        else:
+            rules.append(RESULTS)
         kept = practice_rounds.context(lang, first=again)
         if kept:
             out["context"] = kept
@@ -809,9 +892,20 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         lines = [dict(line, word=w["orth"]) for w in targets for line in w["lines"][:1]]
         random.shuffle(lines)
         out["quiz_lines"] = lines
+    elif kind == "cloze":
+        out["cloze_lines"], none = cloze_lines(state, lang, [{"orth": w["word"]} for w in out["round_words"]])
+        if none:
+            out["no_line"] = none
+            rules.append(f"These round words have no line from the learner's content that hides them well: "
+                         f"{'、'.join(none)}. For each, write a short line in words they know with the word left out "
+                         f"as {BLANK}, and check it with surasura_check_text(line, mode=\"chat\", targets=[the word]) "
+                         "before you show it.")
     again_line = (f"The learner can do this round again later: surasura_practice_start(again=\"{out['round_id']}\"). "
                   if keep else "")
-    if kind == PRODUCE:
+    if kind in NEXT:
+        out["next"] = NEXT[kind] + again_line + "When the round is done, say in a line or two how it went, then offer "\
+                                               "another round."
+    elif kind == PRODUCE:
         # every round word not yet produced, never only the current one: word 1's scenario must not show word 3
         targets = json.dumps([w["word"] for w in out["round_words"]], ensure_ascii=False)
         out["next"] = ("Write the first word's scenario now: draft it, check it with surasura_check_text(draft, "
@@ -821,8 +915,8 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
                          "easily and which to practise again, then offer another round.")
     else:
         out["next"] = ("Write your first reply now: draft it, call surasura_check_text, show it once it passes. "
-                       + again_line + "Once every round word has come up, offer another round: a story, a chat or a "
-                                      "quiz.")
+                       + again_line + "Once every round word has come up, offer another round: a story, a chat, a "
+                                      "quiz, a drill (recognize, cloze, produce) or a writing task.")
         if filtered and batch < batches:
             out["next"] += (f" This is batch {batch} of {batches}: for the next words, surasura_practice_start with "
                             f"the same choices and batch {batch + 1}.")
@@ -894,6 +988,81 @@ def produce_rules(role, recent, weak=False):
     ]
 
 
+READING_QUESTIONS = (
+    "After the reading, ask 4-6 questions about it, one at a time, each once the last is answered: the main idea, a "
+    "detail, what one of the round's words means there (a word in context), and something the reading implies but "
+    "never says (an inference). Write each question in the target language in words the learner knows, and check it "
+    "first with surasura_check_text(question, mode=\"chat\"). They may answer in either language: judge each answer "
+    "in the feedback format below, then ask the next. After the last, say how many they got right.")
+QUIZ_PROMPTS = (
+    "Before you show a question, check it with surasura_check_text(question, mode=\"prompt\", answers=[its answer: "
+    "the meaning you will accept, the reading (in kana) or the word for a fill-in]): it fails when the question shows "
+    "its own answer. Rewrite until it passes.")
+RESULTS = ("After you judge each answer, call surasura_save_round with that round_id and results=[{word, ok, category, "
+           "severity, score}]: the round word (a question's or a task's number: Q1, task 1), whether it was right, the "
+           "main mistake's category and the severity (left out when it was right) and the score out of 10. Surasura "
+           "keeps them as the round's log.")
+NEXT = {
+    "recognize": "Show the first word's line now: draft it, check it with mode prompt and its meanings as answers, "
+                 "show it once it passes. ",
+    "cloze": "Show the first line of cloze_lines now, with a short question in the language you talk to the learner "
+             "in. ",
+    "write": "Set the first task now, in the language you talk to the learner in. ",
+}
+
+
+def drill_rules(kind, role, recent, ahead=False):
+    """A recognition drill's, a cloze's or a writing task's rules (PIYO-FLUENT; PROVISIONAL words): one item at a
+    time, each prompt checked against its own answer first (mode prompt: `practice.Checker`'s answers), the learner's
+    answer judged in the feedback format. `ahead`: the round's words are still ahead of the learner (soon, top, mix):
+    a cloze offers a choice."""
+    who, register = ROLES[role]
+    known = '、'.join(recent) or '(none recorded yet)'
+    rules = [KINDS[kind][1]]
+    if kind == "recognize":
+        rules += [
+            "One word a reply: the round word in one of its lines (round_words' lines; with none, write a short line "
+            f"in words the learner knows: {known}, and easy everyday words, checked with mode chat), and the "
+            "question what it means there. Never a translation, a gloss or a hint of its meaning in the prompt.",
+            "Before you show a prompt, check it with surasura_check_text(prompt, mode=\"prompt\", answers=[the "
+            "meanings you will accept, in the learner's own language]): it fails when the prompt shows its own answer. "
+            "Rewrite until it passes.",
+            "A meaning that fits the line is right, even in other words; a meaning of the word that doesn't fit this "
+            "line is half right: say which fits here. After a miss, give the meaning with one short example, and "
+            "bring the word back once at the round's end.",
+        ]
+    elif kind == "cloze":
+        rules += [
+            f"One line a reply, from cloze_lines in their order: show it as it is ({BLANK} is the round word), with a "
+            "short question in the language you talk to the learner in. Never the word, its reading or a kanji of it "
+            "in the question or a hint; a hint is about meaning only. Check anything you write around the line with "
+            f"surasura_check_text(text, mode=\"prompt\", answers=[the word]).",
+            ("These words are still ahead of the learner (the next on their journey, or their list's top words): give "
+             "a choice of 3 with each line, the word and two words they know that are clearly wrong in the gap (by "
+             "grammar or by meaning), in random order; a choice shows the word on purpose, so leave it out of the "
+             "check." if ahead else
+             "They know these words: ask them to fill in the word; after a miss, a choice of 3 (the word and two "
+             "words they know that are clearly wrong in the gap), in random order; a choice shows the word on "
+             "purpose, so leave it out of the check."),
+            "The word is right in any form that fits the gap (a verb's ending as the line needs it); the right word "
+            "with the wrong kanji or kana is a spelling mistake. After two misses, show the word and its reading.",
+        ]
+    else:
+        rules += [
+            f"One task a reply, set in the language you talk to the learner in (never the target language): something "
+            f"they might really write — a message to {who}, a diary entry, a reply to a short message, a note. Say "
+            f"who it's for, the register ({register}) and the length (2-5 sentences), and suggest 2-3 of the round's "
+            "words to use (they know them).",
+            "A task that quotes a message in the target language for them to answer: check that message first with "
+            "surasura_check_text(message, mode=\"chat\").",
+            "Check their text with surasura_check_text(text, mode=\"answer\", targets=[the words you suggested]) — "
+            "what it holds and which suggested words came —, then correct it in the feedback format below: the "
+            "corrected text kept as close to theirs as you can, in words they know. A suggested word left out is no "
+            "mistake: say in a line how it would fit.",
+        ]
+    return rules + ["Keep it short. No translation unless the learner asks."]
+
+
 OFF = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so nothing is saved "
        "and no saved round is read. The learner can turn it on there.")
 
@@ -944,22 +1113,25 @@ def rounds_tool(state, limit=10, language=None):
             "to_do_one_again": "surasura_practice_start(again=<its round_id>)"}
 
 
-def check(state, text, mode="chat", language=None, targets=None, avoid=None):
+def check(state, text, mode="chat", language=None, targets=None, avoid=None, answers=None):
     """The checker's verdict on a draft; with `targets` / `avoid` (a produce round's words, its banned crutch words)
-    also where they are, each target read as a card's word is (`_card_reading`) with its produce round's reading when
-    it has one. mode answer: the learner's own text, no verdict (`practice.ANSWER`)."""
+    also where they are, each target read as a card's word is (`_card_reading`) with its drill round's reading when
+    it has one. mode answer: the learner's own text, no verdict (`practice.ANSWER`); mode prompt: a drill's or a
+    quiz's prompt against its own `answers` (`practice.PROMPT`)."""
     from mcp.server.mcpserver.exceptions import ToolError
     from app import practice
-    if mode not in practice.MODES + (practice.ANSWER,):
-        raise ToolError(f"mode is chat (a short reply), reading (a story or longer reading) or answer (the learner's "
-                        f"own answer in a produce round), not {mode!r}.")
+    if mode not in practice.MODES + (practice.ANSWER, practice.PROMPT):
+        raise ToolError(f"mode is chat (a short reply), reading (a story or longer reading), answer (the learner's "
+                        f"own answer or text) or prompt (a drill's or a quiz's question, with its answers), not "
+                        f"{mode!r}.")
     lang = state.language(language)
     readings = dict(state.readings.get(lang) or {})
 
     def resolve(tokenizer, language, word):
         key, phrase, look, reading = _card_reading(tokenizer, language, word)
         return key, phrase, look, readings.get(word) or reading
-    return state.checker(lang).check(text, mode, targets=targets or (), avoid=avoid or (), resolve=resolve)
+    return state.checker(lang).check(text, mode, targets=targets or (), avoid=avoid or (), resolve=resolve,
+                                     answers=answers or ())
 
 
 CLOSED_TODAY = ("Anki isn't open (or AnkiConnect didn't answer): only Anki knows which cards were first studied today "
@@ -1368,9 +1540,10 @@ INSTRUCTIONS = (
     "lines from their own shows and books. When the learner wants to practise (\"let's practise\", \"write me a story "
     "with my words\", \"chat with me as my senpai\", \"quiz me\"), start a round with surasura_practice_start and "
     "follow the rules it returns; when they talk about studying, you may offer one. Stories (kind reading), chats "
-    "(kind chat), quizzes on lines from their own content (kind quiz) and output drills where the learner says "
-    "words they know (kind produce: \"make me say my words\", source known by default) are all welcome; a short "
-    "story is a good first round. The choices: words (1-20, default 5), role (friend, coworker, boss, customer, senpai, kohai, "
+    "(kind chat), quizzes on lines from their own content (kind quiz), output drills where the learner says "
+    "words they know (kind produce: \"make me say my words\", source known by default), what a word means in a "
+    "line of theirs (kind recognize), a line of theirs with the word left out (kind cloze) and a short writing task, "
+    "corrected (kind write) are all welcome; a short story is a good first round. The choices: words (1-20, default 5), role (friend, coworker, boss, customer, senpai, kohai, "
     "shopkeeper, teacher, child), kind, source (soon: the next words on their journey, what they watch or read next; "
     "top: their list's top words, the most used in their library; mix; from Anki: "
     + "; ".join(f"{name}: {about['short']}" for name, about in ANKI_SOURCES.items())
@@ -1436,15 +1609,13 @@ def build(state=None, warm=True, serving=False, calls=None):
                            open_world_hint=False)    # opens Surasura's Report a problem; the learner sends, never this
 
     @server.tool(annotations=starts, description=(
-        "Start a practice round with the learner's choices. words: how many words to practise (1-20). role: who's "
-        "talking — friend, coworker, boss, customer, senpai, kohai, shopkeeper, teacher, child. kind: chat, reading "
-        "(a short story), quiz (on lines from their own content) or produce (the learner says words they know). "
-        "source (default soon; known for produce): "
-        f"{SOURCE_CHOICES}. language: ja or zh "
-        "(default: Surasura's). again: a past round's round_id (surasura_rounds) to do it again with the same role, "
-        "kind and words. Returns the round's rules, the known words to use (newly learned first), the round's words "
-        "with lines from their library (produce: and their patterns), and while rounds are kept its round_id and what "
-        "earlier rounds kept."))
+        "Start a practice round with the learner's choices. words: 1-20. role: who's talking — friend, coworker, "
+        "boss, customer, senpai, kohai, shopkeeper, teacher, child. kind: chat, reading (a story, then questions), "
+        "quiz, produce (they say words they know), recognize (a word's meaning in their line), cloze (their line, "
+        "the word left out) or write (a short task, corrected). source (default soon; known for produce, cloze and "
+        f"write): {SOURCE_CHOICES}. language: ja or zh (default: Surasura's). again: a past round's round_id "
+        "(surasura_rounds) to do it again. Returns the round's rules, the known words to use, the round's words with "
+        "lines from their library, and while rounds are kept its round_id and what earlier rounds kept."))
     def surasura_practice_start(words: int = 5, role: str = "friend", kind: str = "chat", source: str = "",
                                 language: str = "", again: str = "",
                                 upcoming: Annotated[int, Field(description=COMING_UP_ON["upcoming"])] = 0,
@@ -1455,16 +1626,19 @@ def build(state=None, warm=True, serving=False, calls=None):
 
     @server.tool(annotations=reads)
     def surasura_check_text(text: str, mode: str = "chat", language: str = "", targets: Optional[List[str]] = None,
-                            avoid: Optional[List[str]] = None) -> dict:
+                            avoid: Optional[List[str]] = None, answers: Optional[List[str]] = None) -> dict:
         """Check a draft in the learner's language against the words they know, read as Surasura's lists read them.
         mode: chat (a short reply: at most one new word, in an otherwise-known sentence), reading (a longer text:
-        one new word per sentence at most, new words under 3%) or answer (the learner's own answer in a produce round:
-        no verdict). Returns pass, and when it fails, reasons that say which word to replace; per sentence the new
-        words; the known and newly learned words used. targets (a produce round's words) and avoid (its banned crutch
-        words), up to 10 each: also returns the text checked, the words as Surasura read them, per target found (how:
-        lemma, written, reading or near_reading — the last two a reading_error candidate — and the form used) and per
-        banned word present. In a draft, a target found fails it: the word is never shown before the learner says it."""
-        return _answered(check, state, text, mode, language or None, targets, avoid)
+        one new word per sentence at most, new words under 3%), answer (the learner's own answer or writing: no
+        verdict) or prompt (a drill's or a quiz's question, with answers: it fails when it shows one of them; no
+        verdict on new words). Returns pass, and when it fails, reasons that say which word to replace; per sentence
+        the new words; the known and newly learned words used. targets (a produce round's words) and avoid (its
+        banned crutch words), up to 10 each: also returns the text checked, the words as Surasura read them, per
+        target found (how: lemma, written, reading or near_reading — the last two a reading_error candidate — and the
+        form used) and per banned word present. In a draft, a target found fails it: the word is never shown before
+        the learner says it. answers (mode prompt, up to 10): what the question asks for — the word, its reading in
+        kana, or the meanings you will accept in the learner's own language."""
+        return _answered(check, state, text, mode, language or None, targets, avoid, answers)
 
     @server.tool(annotations=reads, description=(
         "The learner's words. which: recent (the words to practise: still being learned in Anki, the least settled "
@@ -1486,10 +1660,13 @@ def build(state=None, warm=True, serving=False, calls=None):
                             language: str = "", results: Optional[List[dict]] = None) -> dict:
         """Keep a practice round so the learner can do it again (once at its start, as its brief says), and the lines
         or notes the learner asks to keep for later rounds: lines are your checked replies or their answers, notes
-        what to remember (each 300 characters at most; 20 lines and 20 notes at most a call). results (a produce
-        round's attempts, 20 at most a call): [{word, error_type, attempt, ok}] — error_type one of retrieval_miss,
-        reading_error, morphological_error, collocation_mismatch, tone_drift, ok; attempt the try (1, 2, …); ok
-        whether it passed; an optional short note. Writes only Surasura's own round file."""
+        what to remember (each 300 characters at most; 20 lines and 20 notes at most a call). results (each answer as
+        you judged it, 20 at most a call): [{word, ok}] — word the round word (a question's or a task's number: Q1,
+        task 1), ok whether it was right; a produce round's also error_type (retrieval_miss, reading_error,
+        morphological_error, collocation_mismatch, tone_drift, ok) and attempt (the try: 1, 2, …); any round's
+        optional category (the feedback's: word_choice, word_order, grammar, politeness, spelling; Japanese also
+        particles, reading; Chinese also measure_words, aspect), severity (red, yellow, green), score (0-10) and a
+        short note. Writes only Surasura's own round file."""
         return _answered(save_round, state, round_id, lines, notes, language or None, results)
 
     @server.tool(annotations=reads, structured_output=False)    # (its words once: never doubled)
@@ -1580,8 +1757,9 @@ def build(state=None, warm=True, serving=False, calls=None):
     @server.prompt(title=f"Practise with {NAME}", description=(
         "Start a practice round, four words in this order: how many words (1-20), who's talking (friend, coworker, "
         "boss, customer, senpai, kohai, shopkeeper, teacher, child), what kind (chat, reading = a short story, quiz, "
-        "produce = say words you know), from what (soon = the next words on your journey, top = your list's top "
-        "words, mix; from Anki: " + ", ".join(ANKI_SOURCES) + "; default soon, known for produce). "
+        "produce = say words you know, recognize, cloze, write), from what (soon = the next words on your journey, "
+        "top = your list's top words, mix; from Anki: " + ", ".join(ANKI_SOURCES) + "; default soon, known for "
+        "produce, cloze and write). "
         "E.g. 5 friend reading soon."))
     def practice(words: str = "5", role: str = "friend", kind: str = "chat", source: str = "") -> str:
         source = f", source=\"{source}\"" if source else ""

@@ -477,6 +477,8 @@ def test_a_season_or_specials_folder_is_read_one_way(folder, season):
     ("Overlord/S03/Overlord S3 (01-13) (Webrip)", "Overlord Season 3"),     # (the release folder names the show again)
     ("Hoshizora Kissa/Season 1/Part 2", "Hoshizora Kissa Season 1 Part 2"),  # a part below the season stays
     ("Processed/peko vlog - Podcast (playlist)", "peko vlog - Podcast (playlist)"),   # no season: its last folder
+    ("Hoshizora Kissa/1", "Hoshizora Kissa/1"),                              # a last folder of no letters names no
+    ("Hoshizora Kissa/2024-03", "Hoshizora Kissa/2024-03"),                  # show: the path as before
     ("鬼灭之刃/第二季/鬼灭之刃 第二季 全集", "鬼灭之刃 Season 2"),
     ("", ""),
 ])

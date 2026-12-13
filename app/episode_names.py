@@ -370,7 +370,7 @@ def folder_title(path):
     cover): a season folder higher up names it the same way, the release folders below it that name the show again
     dropped (`Overlord Season 1`), any other part below it kept after it; a path with no season folder is its last
     folder (`Processed/<channel>` → `<channel>`), the folder above in front when that one only says a part (`<show>/Part
-    2` → `<show> Part 2`, PROVISIONAL) — never the whole path. One folder: its name; nothing above it: as written. Pure."""
+    2` → `<show> Part 2`, PROVISIONAL) — never the whole path, bar a last folder of no letters (`<show>/1`: as written). One folder: its name; nothing above it: as written. Pure."""
     parts = (path or "").split("/")
     kind = season_folder(parts[-1]) if len(parts) > 1 else None
     if kind is None:
@@ -386,6 +386,8 @@ def folder_title(path):
         last = unicodedata.normalize("NFKC", parts[-1]).strip()
         if _PART.fullmatch(last):
             return f"{folder_title('/'.join(parts[:-1]))} {parts[-1].strip()}"
+        if not any(ch.isalpha() for ch in last):
+            return path                                 # (`<show>/1`: a bare number names no show — as written)
         return parts[-1].strip()
     above = folder_title("/".join(parts[:-1]))
     if not above.strip():

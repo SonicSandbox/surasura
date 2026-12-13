@@ -73,13 +73,13 @@
   quizzes, ask it to "make me say my words" (kind *produce*): one word you know at a time, a short scene,
   a few easy words banned, and the word comes back later if it didn't come.
   - A story ends with a few questions on it. *recognize*: what a word means in a line of yours. *cloze*: a line of
-    yours with the word left out. *write*: a short message or diary entry, corrected. *mix*: a warm-up, two
+    yours with the word left out. *write*: a short message or diary entry, corrected. *workout*: a warm-up, two
     drills on your most frequent mistakes, then a task.
   - Ask "how am I doing?": your top mistakes, how many right each week, days in a row and a level per skill,
     from your kept rounds. Tell it your level, your interests and the language to explain in: it keeps them.
   - *Set up Piyo* asks your name, your level now and the one you aim at, by when, minutes a day and why you
     learn, then writes a plan with you. *Learn with Piyo* (or just "let's practise") starts your day: your streak,
-    reviews due, then a suggested order — reviews, a mix on your mistakes, a story with today's Anki words, a
+    reviews due, then a suggested order — reviews, a workout on your mistakes, a story with today's Anki words, a
     listening round of them.
   - *review*: your own mistakes come back. A missed pattern or grammar point ("は vs が", "〜てしまう") is
     scheduled with FSRS-7 and comes back as a fresh exercise when it is due — never a word: Anki has those.

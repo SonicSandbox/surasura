@@ -108,9 +108,9 @@ def test_every_kept_brief_says_how_many_reviews_are_due_and_to_offer_them_first(
     brief = _run(state, chat)
     assert brief["reviews_due"] == 1 and mcp_server.REVIEWS_DUE in brief["rules"]
     async def mix(client):
-        return _data(await client.call_tool("surasura_practice_start", {"words": 2, "kind": "mix", "source": "soon"}))
+        return _data(await client.call_tool("surasura_practice_start", {"words": 2, "kind": "workout", "source": "soon"}))
     brief = _run(state, mix)
-    assert brief["review_items"][0]["label"] == WA_GA["pattern"] and mcp_server.MIX_REVIEWS in brief["rules"]
+    assert brief["review_items"][0]["label"] == WA_GA["pattern"] and mcp_server.WORKOUT_REVIEWS in brief["rules"]
 
 
 def test_surasura_reviews_lists_the_queue_read_only():

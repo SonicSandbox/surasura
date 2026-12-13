@@ -65,7 +65,7 @@ def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(
     assert got["name"] == "Mattias" and got["set_up"] is True and got["streak"] == 1
     assert got["keeps_streak_today"] is True and got["minutes_today"] >= 20 and got["daily_minutes"] == 30
     assert got["reviews_due"] == 1 and got["todays_words"] == 2 and got["todays_word_list"] == ["冒険", "議事録"] and got["aim_at"][0]["category"] == "particles"
-    assert [s["step"] for s in got["suggest"]] == ["review", "mix", "today's words", "listening"]
+    assert [s["step"] for s in got["suggest"]] == ["review", "workout", "today's words", "listening"]
     assert "surasura_listening_round" in got["suggest"][3]["call"]
     assert "Start nothing until they pick" in got["how_to_use"]
 

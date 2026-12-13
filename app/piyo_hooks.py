@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 LANGUAGES = ("ja", "zh")
 EVENTS = ("session-start", "prompt", "stop", "pre-tool", "pre-compact", "session-end")
 PIYO_TOOLS = ("surasura_practice_start", "surasura_today")
-OPEN_KINDS = ("cloze", "produce", "review", "dictation")   # the kinds whose round words stay hidden until answered (a mix shows
+OPEN_KINDS = ("cloze", "produce", "review", "dictation")   # the kinds whose round words stay hidden until answered (a workout shows
                                               # its words on purpose: its warm-up asks what one means)
 PRECOMPACT_KEPT = 5
 PLUGIN = "piyo-plugin"
@@ -140,7 +140,7 @@ def _result_text(block):
 
 
 def open_answers(transcript_path):
-    """The answers the learner hasn't given yet: the newest round's words (a cloze, produce, review or mix round) not
+    """The answers the learner hasn't given yet: the newest round's words (a cloze, produce, review or workout round) not
     yet in a saved result, and the answers of the newest prompt check since the last saved result."""
     calls, words, answered, prompt, dictating, spoken = {}, [], set(), [], False, []
     for entry in _entries(transcript_path):

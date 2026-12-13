@@ -220,7 +220,7 @@ def test_cli_piyo_hook_reads_stdin_and_never_opens_the_json_channel(project_root
 
 # --- after the whole-branch review (2026-12-13) ------------------------------------------------------------------ #
 def test_a_mix_warm_up_that_names_its_word_is_not_blocked(tmp_path):
-    mix = dict(BRIEF, round=dict(BRIEF["round"], kind="mix"))
+    mix = dict(BRIEF, round=dict(BRIEF["round"], kind="workout"))
     assert _stop(_transcript(tmp_path, ("start", mix), ("say", "Warm-up: 冒険 はどういう意味?"))) is None
 
 

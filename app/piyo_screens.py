@@ -29,7 +29,7 @@ MENU = (
      "surasura_practice_start(kind=\"{vocab}\")"),
     ("reading", "👀 Reading (comprehension)", "surasura_practice_start(kind=\"reading\")"),
     ("review", "🔄 Spaced Review (today's {due} due items)", "surasura_practice_start(kind=\"review\")"),
-    ("surprise", "🎲 Surprise me! (adaptive mix)", "surasura_practice_start(kind=\"mix\")"),
+    ("surprise", "🎲 Surprise me! (adaptive mix)", "surasura_practice_start(kind=\"workout\")"),
     ("listening", "🎧 Listening (type what Surasura says)", "surasura_practice_start(kind=\"dictation\")"),
 )
 # The progress skills behind each line, for "you haven't practised it since"
@@ -454,7 +454,7 @@ MIX = {"item": """## Exercise {N}: {step: Warm-up, Drill 1, Drill 2, Task}
 
 # A kind's screens: what its brief carries (every kind closes with its summary, or SESSION_COMPLETE)
 BY_KIND = {"write": WRITING, "chat": SPEAKING, "reading": READING, "recognize": VOCABULARY, "cloze": VOCABULARY,
-           "produce": VOCABULARY, "review": REVIEW, "mix": MIX}
+           "produce": VOCABULARY, "review": REVIEW, "workout": MIX}
 SKIP = {"recognize": ("produce", "cloze"), "cloze": ("recognize", "produce"), "produce": ("recognize", "cloze")}
 
 RULE = ("Lay the round out on these `screens` (Fluent's), every time the same: the same headings, bold labels, "
@@ -466,7 +466,7 @@ def screens(kind, language):
     """The screens of a kind's round, its target language named."""
     found = BY_KIND.get(kind, {})
     out = {key: text for key, text in found.items() if key not in SKIP.get(kind, ())}
-    if kind == "mix" or "summary" not in out:
+    if kind == "workout" or "summary" not in out:
         out["summary"] = SESSION_COMPLETE
     if kind not in ("write", "chat", "reading"):
         out.setdefault("feedback", FEEDBACK)

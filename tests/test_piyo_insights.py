@@ -250,4 +250,4 @@ def test_a_missing_plan_asks_for_the_plan_alone_and_the_profile_offers_claude_co
 
 def test_drills_on_past_mistakes_never_announce_the_mistake():
     assert mcp_server.NO_RECALL in mcp_server.review_rules("friend", [])
-    assert mcp_server.NO_RECALL in mcp_server.mix_rules("friend", [])
+    assert mcp_server.NO_RECALL in mcp_server.workout_rules("friend", [])

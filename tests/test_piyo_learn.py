@@ -30,7 +30,7 @@ def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_l
     got = _data(_today(state, monkeypatch))
     menu = {row["key"]: row for row in got["menu"]}
     assert list(menu) == ["writing", "speaking", "vocabulary", "reading", "review", "surprise", "listening"]
-    assert menu["surprise"]["call"] == 'surasura_practice_start(kind="mix")'
+    assert menu["surprise"]["call"] == 'surasura_practice_start(kind="workout")'
     screen = got["screen"]
     assert "Mattiasさん！ 👋" in screen.splitlines()[0]
     for line in ("**Today's Status:**", "- 🔥 Streak: 1 day", f"- 📚 Review items due: {got['reviews_due']}",

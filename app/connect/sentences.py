@@ -1306,8 +1306,11 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         log.info("Connect: the sentence score wasn't asked (%s)", language, exc_info=True)
         scored = None
     if scored:                              # (at level 0 None: nothing here runs)
-        got = {key: c for key, c in scored.items() if c or not nearest}  # Nearest: an episode it holds no line of
-        out.update(got)                                                   # is read as today
+        # a row with no line the score can use (Nearest: the episode holds none of the word; a line past the
+        # learner's Length, where media can't be cut, `never`) is read as a word that is no row is: the list and the
+        # library search below (CONNECT-28 s3: under Best it was the answer, no sentence at all)
+        got = {key: c for key, c in scored.items() if c}
+        out.update(got)
         keys = [key for key in keys if key not in got]
         if not keys:
             return out

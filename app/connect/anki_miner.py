@@ -1466,12 +1466,17 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
         # Kantan-SD 6: a Best sentence's episode, cut in the same call (one start, one dictionary load) — its own run
         # folder and result, the job's tag, its own show's and episode's (TAGS-118)
         other = f"{run_id}-s{n}"
-        episodes.append(runfile.episode(
+        borrowed = runfile.episode(
             other, extra["video"], extra["subtitle"],
             runfile.word_requests(extra["words"], named, app=info.get("app")),
             tags=" ".join(t for t in (runfile.job_tag(job), *runfile.card_tags(extra.get("show"), extra.get("place")))
                           if t),
-            subtitle_offset=float(extra.get("subtitle_offset") or 0.0), features=named, language=language))
+            subtitle_offset=float(extra.get("subtitle_offset") or 0.0), features=named, language=language)
+        # CONNECT-28 s3: its words named on the whole file, it is sent the lines near theirs only (Anki Miner reads
+        # every line it is handed: ~0.9 s an episode saved) — the same lines at the same times, the same cards
+        borrowed["subtitle_file"] = os.path.abspath(runfile.near_lines(
+            borrowed["subtitle_file"], borrowed["words"], os.path.join(run_dir, "near", other)))
+        episodes.append(borrowed)
         others.append((other, extra["words"]))
     # BOOK-CARD: a book's or a text's run cuts no sound — under the audio card it makes the sentence card (Card sound
     # turns it into the audio card once it has sound: AUDIO-FILL)

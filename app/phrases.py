@@ -91,7 +91,7 @@ _HIRAGANA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}      # katakan
 _KANJI = re.compile(f"[{HAN}]")             # Unicode's Han (app/unicode_ranges.py)
 _KANA = re.compile("[ぁ-ゖァ-ヶ]")             # a kana letter: what an ending is spelled in
 _O_ROW = frozenset("おこごそぞとどのほぼぽもよろをょオコゴソゾトドノホボポモヨロヲョ")   # before う: a long vowel (そう)
-_NAKI = re.compile("[亡無な]き")             # 無い's classical form as a spelling writes it (`classical_naki`)
+_NAKI = re.compile("[亡無な]き(?![ゃゅょ])")   # 無い's classical form as a spelling writes it, never なきゃ (`classical_naki`)
 
 
 def before_a_noun(phrase, tokens, start, end, text):
@@ -175,16 +175,18 @@ def classical_naki(phrase):
     phrase's last word — so 亡き父 'my late father' was found in 僕じゃない父 'a father who isn't me' (decision
     PHRASE-INNER-FORM). Decided once a phrase, with the trie (`_search`)."""
     key = phrase.key
-    if "無い" not in key[:-1] or not _NAKI.search(phrase.display):
+    written = _NAKI.search(phrase.display) if "無い" in key[:-1] else None
+    if written is None:
         return None
-    return key.index("無い"), "亡" in phrase.display
+    return key.index("無い"), written.group().startswith("亡")
 
 
 def as_naki(naki, surface):
     """Does the text's word at a phrase's classical 無い (`classical_naki`'s `naki`), spelled `surface`, end in き as
-    that form does — katakana read as hiragana, never judged where it ends in a kanji — and hold 亡 where the phrase's
-    spelling does? ない, なく and なきゃ are other forms; 穢れ無き者 and 剣なき者 are 'without', never 亡き者 'the
-    dead' (the price, accepted: 亡き後 written in kana, 我々なき後, is lost with them)."""
+    that form does — katakana read as hiragana, never judged where it ends in anything but kana (a kanji: 無) — and
+    hold 亡 where the phrase's spelling does? ない, なく and なきゃ are other forms; 穢れ無き者 and 剣なき者 are
+    'without', never 亡き者 'the dead' (the price, accepted: a 亡き phrase written in kana — 我々なき後 — is lost with
+    them)."""
     if naki[1] and "亡" not in surface:
         return False
     return not _KANA.match(surface[-1:]) or surface[-1:].translate(_HIRAGANA) == "き"
@@ -253,7 +255,8 @@ class PhraseSet:
     def find(self, tokens, text, places=None):
         """[(start, end, index)] — the phrases in one sentence: `tokens` are the analyzer's (lemma, reading, surface,
         orth), `text` the sentence they were read from. Longest first at each place, then on after it; a match that
-        ends in another form than the phrase's own (`fixed_form`), a pre-noun adjectival standing before no noun or
+        ends in another form than the phrase's own (`fixed_form`) or writes its classical 無い in another
+        (`classical_naki`: 僕じゃない父 is no 亡き父), a pre-noun adjectival standing before no noun or
         written with a kanji where it is usually written in kana (`before_a_noun`), or a match whose surfaces are
         not one run of `text` (it stood across a mark the tokenizer dropped), is none, and the next shorter phrase at
         that place is tried. Most sentences hold no phrase's first word and are passed over in C.

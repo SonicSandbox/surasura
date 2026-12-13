@@ -513,6 +513,11 @@ def test_a_phrase_the_dictionary_writes_with_naki_in_kanji_needs_that_kanji(toke
     assert _found(found_in, tokenizer, "我々なき後誰を頼る気だ？") == []
     assert [phrases.classical_naki(entry) for entry in found_in.entries] == [
         (0, True), (0, True), (0, True), (0, True), (1, False), (1, False), None, None]
+    # the spelling's own 〜き decides: a 亡 in another word of it asks nothing, and なきゃ is no 〜き
+    assert phrases.classical_naki(phrases.Phrase(("亡国", "無い", "者"), ("ボウコク", "ナイ", "モノ"), "clc",
+                                                 "亡国無き者", "亡国無い者", "ボウコクナキモノ")) == (1, False)
+    assert phrases.classical_naki(phrases.Phrase(("為る", "無い", "ゃ", "行く", "ない"), ("スル", "ナイ", "ャ", "イク", "ナイ"),
+                                                 "lggcg", "しなきゃいけない", "為る無いゃ行くない", "シナキャイケナイ")) is None
 
 
 def test_a_phrase_the_wrong_naki_match_hid_is_found_again(tokenizer):

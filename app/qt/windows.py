@@ -554,6 +554,9 @@ OPENERS += [Opener("word-lists", _wls.WORD_LISTS_NAME, _wls.WORD_LISTS_TIP, alwa
 from app.qt import settings_strings as _ss  # noqa: E402
 OPENERS += [Opener("library-folders", _ss.FOLDERS_NAME, _ss.DOORS["library-folders"][1], always,
                    lambda shell: importlib.import_module("app.qt.settings_sources").open_window(shell))]
+# Sonic's feature 1 (2026-12-13): Settings › App's *Your stats* (four figures, read only)
+OPENERS += [Opener("stats", strings.STATS_NAME, _ss.DOORS["stats"][1], always,
+                   lambda shell: importlib.import_module("app.qt.stats_window").open_window(shell))]
 # Kantan-B2: Settings › Anki & mining's *Words it won't mine again* (cards you deleted in Anki, each with Allow again)
 OPENERS += [Opener("unmined-words", strings.UNMINED_NAME, _ss.DOORS["unmined-words"][1], always,
                    lambda shell: importlib.import_module("app.qt.unmined_words").open_window(shell))]

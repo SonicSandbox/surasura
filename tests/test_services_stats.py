@@ -94,3 +94,90 @@ def test_coverage_leaves_out_a_show_with_nothing_counted_and_a_work_it_cannot_na
     last = {1: {"known": 0, "counted": 0}, 2: {"known": 5, "counted": 10}}
     assert stats.coverage_by_show(items, works, last) == []
     assert stats.coverage_by_show([], {}, {}) == []
+
+
+# --- the reader, on a real store ------------------------------------------------------------------------------------ #
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+
+from app import library_store as ls  # noqa: E402
+from tests.test_library_store_support import LANGUAGES, migrated, roots  # noqa: E402
+
+
+class _Tokens:
+    """A token store reader: each watched file's (seconds, spoken, chars), as `token_index.Store.lengths_by_path`."""
+    def __init__(self, lengths):
+        self.lengths, self.closed = lengths, False
+
+    def lengths_by_path(self, paths):
+        return {p: self.lengths[p] for p in paths if p in self.lengths}
+
+    def close(self):
+        self.closed = True
+
+
+def _hashes(*paths):
+    out = {}
+    for p in paths:
+        for suffix in ("", "-wal"):
+            if os.path.exists(p + suffix):
+                with open(p + suffix, "rb") as f:
+                    out[p + suffix] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_reader_reads_the_four_figures_from_the_store_and_the_known_file_and_writes_nothing(language):
+    store = migrated(language)
+    data_dir, user_files_dir = roots(language)
+    ids = [i for i, _tier in store.scheduled_ids()]
+    feed = {row["id"]: row for row in store.read_feed()["items"]}
+    a, b, c = ids[:3]
+    store.set_watched([a, b])
+    store.record_made(a, [("冒険", [501]), ("準備", [502])])
+    store.record_made(c, [("授業", [503])])
+    store.record_growth({feed[a]["rel_path"]: (90, 100, 5), feed[b]["rel_path"]: (45, 50, 2)})
+    watched = {i: store.watched_dates([i])[i] for i in (a, b)}
+    made_month = store.made_dates()[0][:7]
+    store.close()
+    known = os.path.join(user_files_dir, "KnownWord.json")
+    with open(known, "w", encoding="utf-8") as f:
+        json.dump([{"dictForm": "冒険", "knownStatus": "KNOWN", "created": "2026-10-03T09:00:00"},
+                   {"dictForm": "準備", "knownStatus": "KNOWN", "created": "2026-11-03T09:00:00"}], f, ensure_ascii=False)
+    full = {i: os.path.join(data_dir, *feed[i]["rel_path"].split("/")) for i in (a, b)}
+    tokens = _Tokens({full[a]: (1440.0, 1, 0), full[b]: (1800.0, 1, 0)})          # 24 min and 30 min
+    before = _hashes(ls.library_db_path(language, data_dir), known)
+
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: tokens)
+
+    assert out["store"] is True
+    assert out["known"] == {"total": 2, "undated": 0, "months": [["2026-10", 1], ["2026-11", 2]]}
+    assert out["made"]["total"] == 3 and out["made"]["months"] == [[made_month, 3]]
+    assert out["hours"]["total"] == pytest.approx(0.9) and out["hours"]["undated"] == 0
+    assert {m for m, _h in out["hours"]["months"]} == {watched[a][:7], watched[b][:7]}
+    assert tokens.closed, "the token reader is closed after its one read"
+    # a's and b's show(s): known over counted summed, as the window's row
+    shows = {row[0]: row for row in out["coverage"]}
+    works = {feed[a]["work_id"], feed[b]["work_id"]}
+    assert set(shows) == works
+    assert len(works) == 1, "the library's first two episodes are one show's"
+    assert shows[feed[a]["work_id"]][2:] == [90.0, 135, 150]
+    assert _hashes(ls.library_db_path(language, data_dir), known) == before, "the reader writes nothing"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_with_no_store_the_reader_still_reads_the_known_words_and_the_rest_is_empty(language, tmp_path):
+    data_dir, user_files_dir = str(tmp_path / "data"), str(tmp_path / "uf")
+    os.makedirs(user_files_dir)
+    with open(os.path.join(user_files_dir, "KnownWord.json"), "w", encoding="utf-8") as f:
+        json.dump({"words": [{"dictForm": "夜市", "knownStatus": "KNOWN", "created": "2026-11-05T10:00:00"}]}, f)
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: None)
+    assert out == {"known": {"total": 1, "undated": 0, "months": [["2026-11", 1]]}, "made": stats.EMPTY,
+                   "hours": stats.EMPTY, "coverage": [], "store": False}
+
+
+def test_an_unreadable_known_file_is_an_empty_figure(tmp_path):
+    (tmp_path / "KnownWord.json").write_bytes(b"\xff\xfe{not json")
+    out = stats.read("ja", str(tmp_path / "data"), str(tmp_path), settings={}, open_tokens=lambda: None)
+    assert out["known"] == stats.EMPTY and out["store"] is False

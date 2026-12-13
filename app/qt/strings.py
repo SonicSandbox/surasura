@@ -1076,6 +1076,31 @@ OPEN_FAILED = "{name} couldn't open: {why}"
 CONFIRM_NO = "Cancel"
 CONFIRM_NO_TIP = "Leave everything as it is (Esc does the same)"
 
+# The Stats window (Sonic's feature 1, 2026-12-13): four figures from what Surasura already keeps, read only
+STATS_NAME = "Stats"
+STATS_TIP = "Words known over time, cards made, hours watched and how much of each show you know."
+STATS_READING = "Reading your stats…"
+STATS_READ_FAILED = "Your stats couldn't be read: {why}"
+STATS_KNOWN = "Words known"
+STATS_KNOWN_TIP = "Your known words, by the month each became known\n• From your known words file (KnownWord.json)"
+STATS_MADE = "Cards made"
+STATS_MADE_TIP = "The cards Surasura made, by month\n• A card you deleted in Anki since still counts: it was made"
+STATS_HOURS = "Hours watched"
+STATS_HOURS_TIP = ("The episodes you marked watched, by month, each its own length\n"
+                   "• A file with no times counts as your Episode length setting")
+STATS_HOURS_TOTAL = "{h:.1f} h"
+STATS_UNDATED = "{n} from before Surasura kept dates"
+STATS_UNDATED_HOURS = "{h:.1f} h from before Surasura kept dates"
+STATS_NONE_YET = "Nothing yet"
+STATS_MONTH_TIP = "{month}: {value}"
+STATS_SPAN = "{first} – {last}"
+STATS_COVERAGE = "Coverage by show"
+STATS_COVERAGE_TIP = "How much of each show's words you know, from your last Generate\n• The same % as the main window's rows"
+STATS_COVERAGE_COLUMNS = ("Show", "% known", "Words known")
+STATS_COVERAGE_COUNT = "{known:,} of {counted:,}"
+STATS_COVERAGE_EMPTY = "Run Generate to see how much of each show you know"
+STATS_NO_LIBRARY = "No library yet: add something to watch, then Generate"
+
 # The frequency lists (from the Tk Frequency List Manager)
 FREQ_NAME = "Frequency lists"
 FREQ_TIP = "Add or remove general frequency lists (CSV)."

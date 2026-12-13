@@ -7546,6 +7546,15 @@ class Store:
                         out[item_id].add(word)
         return out
 
+    def made_dates(self):
+        """The Stats page's *Cards made* (feature 1, 2026-12-13): every `made_words` row's `made_at`, one a word Connect
+        made a card for from an item — a card deleted in Anki since still counted (it was made). [] on a store without
+        the table. One read transaction; writes nothing."""
+        with self._reading():
+            if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'made_words'").fetchone():
+                return []
+            return [r[0] for r in self.conn.execute("SELECT made_at FROM made_words")]
+
     def record_anki_changes(self, changes, by="connect"):     # P4.1 L2 (TF fix 10): `by`, the caller
         """The re-plan's record of the cards it changed for an item (05 §5.7, D14): [(item_id, action, [note ids],
         before, after)], one short write; *Put back* restores exactly these, never more. Returns the record ids.

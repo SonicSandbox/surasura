@@ -445,6 +445,8 @@ BILIBILI_FOLDER = "Bilibili"       # (BILIBILI, 3.0.27; Sonic's B5) the download
 ONLINE_FOLDERS = (YOUTUBE_FOLDER, BILIBILI_FOLDER)      # the downloader's own folders, each `<channel>/…` below it
 WALK_FOLDERS = tuple(TIERS[t][1] for t in ANALYSED) + (CONTENT_FOLDER,)   # what the disk sync walks and watches
 SOURCE_PRODUCER = "source"       # an origin record's producer, and the placement log's name for a scan's take-in
+FINISHED_PLACEMENT = "finished"  # FINISHED-VIDEOS: `roots.placement` of a folder added through Finished's button (D16's
+#                                  reserved column): every new item it takes in lands in Finished, dated *Earlier*
 SOURCE_KEY = "src:"              # an origin row's `pairings.content_key`: "src:" + path_key(<absolute origin>) (B1)
 # An origin record's fields Connect never reads (`pairing_of` strips them, so none moves its pairing version): the
 # original's stats a re-copy rewrites (`update_origin`), and D5's mark (`moved_to`, written by `take_in`'s `moved_from`)
@@ -12345,10 +12347,15 @@ def _store_not_a_source(self, path):
     return None
 
 
-def _store_add_source(self, path):
+def _store_add_source(self, path, placement=None):
     """A folder Surasura reads where it is (SRC-10) -> its root id. Refused with `NotASource` (its `reason` for the
     window) before anything is written (`_not_a_source`). The same folder again, however written, is its row — turned
-    back on when it was stopped, so it is never copied in a second time."""
+    back on when it was stopped, so it is never copied in a second time. `placement` (FINISHED-VIDEOS):
+    `FINISHED_PLACEMENT` for Finished's *Add what you finished before…* — written in the same INSERT as the root, so a
+    crash never leaves a plain source that would send its videos to New arrivals; a folder already a row keeps its
+    own placement (a source read before never starts sending its new episodes to Finished)."""
+    if placement not in (None, FINISHED_PLACEMENT):
+        raise ValueError(f"unknown placement {placement!r}")
     reason = self._not_a_source(path)
     if reason:
         raise NotASource(reason)
@@ -12367,13 +12374,13 @@ def _store_add_source(self, path):
                 self._copy_dirty()
             return root_id
         root_id = self.conn.execute("INSERT INTO roots (kind, path, placement, catalogue_only, created_at) "
-                                    "VALUES ('source', ?, NULL, 0, ?)", (norm, _now())).lastrowid
+                                    "VALUES ('source', ?, ?, 0, ?)", (norm, placement, _now())).lastrowid
         self._copy_dirty()
     return root_id
 
 
 def _store_sources(self, all=False, counts=True):
-    """[{id, path, on, items}] of the sources being read (`all`: the stopped ones too), in the order added; `items` =
+    """[{id, path, on, items, placement}] of the sources being read (`all`: the stopped ones too), in the order added; `items` =
     the live items with an origin under its folder, whichever source recorded it (the offline line's count: *its 412
     episodes are kept*; item 8b: a show's folder added inside a folder read before counts the episodes that one took
     in) — by the origin keys' path, `/`-ended (`…\\Show` never counts `…\\Show S2`); an origin whose original
@@ -12385,16 +12392,16 @@ def _store_sources(self, all=False, counts=True):
     kinds = ("source", "source-off") if all else ("source",)
     out = []
     with self._reading():
-        rows = self.conn.execute(f"SELECT id, path, kind FROM roots WHERE kind IN ({','.join('?' * len(kinds))}) "
-                                 "ORDER BY id", kinds).fetchall()
-        for i, p, k in rows:
+        rows = self.conn.execute(f"SELECT id, path, kind, placement FROM roots WHERE kind IN "
+                                 f"({','.join('?' * len(kinds))}) ORDER BY id", kinds).fetchall()
+        for i, p, k, placed in rows:
             held = 0
             if counts and p:
                 prefix = SOURCE_KEY + path_key(os.path.abspath(p)).rstrip("/") + "/"
                 held = self.conn.execute(f"SELECT COUNT(DISTINCT p.item_id) FROM pairings p WHERE p.content_key >= ? "
                                          f"AND p.content_key < ? AND NOT {_VERSION_ROW} AND NOT {_MOVED_ROW}",
                                          (prefix, prefix[:-1] + "0")).fetchone()[0]
-            out.append({"id": i, "path": p, "on": k == "source", "items": held})
+            out.append({"id": i, "path": p, "on": k == "source", "items": held, "placement": placed})
     return out
 
 
@@ -13407,9 +13414,10 @@ def _store_take_in(self, root_id, found, first=False, rules=None):
                                          _natural(os.path.basename(str(f.get("rel") or f["origin"])))))
     nested = self._depth > 0          # inside an outer write (P1): its rollback would leave the waiting videos' copy wrong
     with self._command("take_in", SOURCE_PRODUCER) as cmd:
-        row = self.conn.execute("SELECT kind FROM roots WHERE id = ?", (root_id,)).fetchone()
+        row = self.conn.execute("SELECT kind, placement FROM roots WHERE id = ?", (root_id,)).fetchone()
         if row is None or row[0] != "source":
             raise NotASource("That folder isn't being read any more.")
+        finished = row[1] == FINISHED_PLACEMENT      # FINISHED-VIDEOS: its every new item lands in Finished
         change = self._change(cmd, "take_in")
         change.attached, change.placed, change.recorded = [], {}, {}    # recorded: {origin: item_id}
         change.skipped = {"known": [], "excluded": [], "gone": []}
@@ -13494,7 +13502,8 @@ def _store_take_in(self, root_id, found, first=False, rules=None):
                     item_id = by_bytes[same]
                     spare[p[1]] = p[2]
                 elif held is None and gap is None:
-                    item_id = self._take_new(cmd, change, p, key, record, f, first, rules, works, episodes, runs)
+                    item_id = self._take_new(cmd, change, p, key, record, f, first, rules, works, episodes, runs,
+                                             finished=finished)
                     change.recorded[origin] = item_id
                     by_bytes.setdefault(same, item_id)
                     for k in _video_keys(f):                 # H9: the same video later in this batch finds it
@@ -13607,11 +13616,14 @@ def _store_write_origin(self, key, item_id, record):
                       (key, item_id, json.dumps(record, sort_keys=True, ensure_ascii=False), _now()))
 
 
-def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, works, episodes=None, runs=None):
+def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, works, episodes=None, runs=None,
+                    finished=False):
     """One new item of `take_in`: its title (the folder's — `Library/<show>` and a 2.x `HighPriority/<show>` are one —
     else the record's show, else a new one), its place (`_source_spot`), its origin record, its events. A video with
     no text copy (K5: its `rel` the video's name, no file made) is 'waiting': in New arrivals even on setup's scan,
-    never placed by a rule, never counted."""
+    never placed by a rule, never counted. `finished` (FINISHED-VIDEOS, a root added through Finished's button):
+    Finished's end for every new item, waiting or not, dated *Earlier* (`graduated_at` NULL) and logged `finished`, as
+    `import_finished` does — before an audiobook's book, a show's run and the placing rule."""
     rel = prepared[1]
     audio = record.get("audiobook") if isinstance(record.get("audiobook"), dict) else None
     waiting = (record.get("video_path") is not None or audio is not None) and not is_content_name(rel)
@@ -13634,7 +13646,10 @@ def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, w
     if first == SORT and _tier_2x(record.get("origin")) in CURRENT:
         first = True                                 # K8: a 2.x library's NOW / Soon folder keeps Current, unsorted
     runs = runs if first and first != SORT and not waiting else None
-    if joined:
+    if finished:                                     # FINISHED-VIDEOS: the learner said it is finished (Q6: *Earlier*)
+        tier, where = "graduated", ("end",)
+        runs = None
+    elif joined:
         tier, where = joined[1], ("after", joined[2])
     elif first and not waiting and _tier_2x(record.get("origin")) in ("goal", "graduated"):
         # K8: a 2.x library's Goal folder read as his library's folder; a7: its Graduated one lands in Finished (Sonic
@@ -13656,7 +13671,9 @@ def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, w
         _run_insert(runs[work], (item_id, tier, None, rel), where)
     cmd.touch(() if joined else {tier}, availability=prepared[4][2] == "missing")   # (a waiting row moves no count)
     change.added.append(item_id)
-    if first:
+    if finished:
+        cmd.event(item_id, "finished", 1)            # (the import's event: never placed by a rule, never mined)
+    elif first:
         cmd.quiet.add(item_id)                       # S1: setup's scan logs nothing (a back-fill's rule)
     else:
         cmd.event(item_id, "placed", 0)              # SRC-2: silent, the source's, never explicit

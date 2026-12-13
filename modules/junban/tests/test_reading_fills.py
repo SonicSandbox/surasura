@@ -13,8 +13,9 @@ What this file guards, most costly first:
   * Connect's run fills both on the 11-09 card's shape, with the ticks at their default (パターン only) and the card
     in a deck that isn't Backfill's, and Restore takes them back;
   * the furigana is Anki's own form (what `{{furigana:SentenceFurigana}}` reads), the `<b>` round the word kept;
-  * pitch only for one word read as the card reads it — never a phrase, a name or a cry (measured: 95% on one word,
-    52% / 60% for a compound / a phrase — those stay empty).
+  * pitch only for one word read as the card reads it — never a name or a cry (measured: 95% on one word, 52% / 60%
+    for a compound / a phrase); since CARDS-1213 (the learner's ruling, 2026-12-13) a phrase's card takes its first
+    content word's accent, with that word's own pattern in PitchCategories (the journey page keeps one word only).
 
 Real Japanese: lines of `tests/Test Resources/ja/readings_sample.srt` and the 杜子春 book; real Lapis field names.
 """
@@ -107,6 +108,54 @@ def test_a_phrase_a_name_a_cry_or_another_reading_is_left_empty(tagger):
     assert readings.pitch("", "", tagger) == ("", "no word")
 
 
+def test_a_phrase_takes_its_first_content_words_accent_never_a_particles_a_prefixs_or_sonos(tagger):
+    # CARDS-1213: seven white fronts (必要とする, 距離を置く, 今もなお, その下に, に渡って …): Kanjium holds single words
+    # only, so Anki Miner left PitchPosition empty; the learner's ruling — the first content word's pitch
+    assert readings.pitch("必要とする", "ひつようとする", tagger, phrases=True) == ("0", None)
+    assert readings.pitch("距離を置く", "きょりをおく", tagger, phrases=True) == ("1", None)
+    assert readings.pitch("今もなお", "いまもなお", tagger, phrases=True) == ("1", None)
+    assert readings.pitch("その下に", "そのしたに", tagger, phrases=True) == ("0", None), "その points: 下 is said"
+    assert readings.pitch("に渡って", "にわたって", tagger, phrases=True) == ("0", None), "the particle before: 渡る"
+    assert readings.pitch("頭が痛い", "あたまがいたい", tagger, phrases=True) == ("2,3", None)    # line 11
+    # without `phrases` (the journey page's rule, its pitch line drawn over the whole reading): still one word only
+    assert readings.pitch("距離を置く", "きょりをおく", tagger) == ("", "phrase")
+
+
+def test_a_phrase_whose_first_word_is_a_name_or_read_another_way_stays_empty(tagger):
+    assert readings.pitch("立川さん", "たちかわさん", tagger, phrases=True) == ("", "name")       # line 8
+    assert readings.pitch("手を挙げる", "しゅをあげる", tagger, phrases=True) == ("", "reading differs")
+    assert readings.pitch("距離を置く", "", tagger, phrases=True) == ("", "reading differs"), "kanji: never guessed"
+    assert readings.pitch("ってことだ", "ってことだ", tagger, phrases=True)[0] in ("2", ""), "こと or nothing, never って"
+
+
+def test_a_phrases_pattern_is_its_first_words_own_by_that_words_morae(tagger):
+    # 話 3 is odaka of はなし (3 morae); counted against はなしがはずむ's 7 the card would say nakadaka — amber for green
+    assert readings.phrase_category("話が弾む", "はなしがはずむ", tagger) == "odaka"
+    assert readings.phrase_category("頭が痛い", "あたまがいたい", tagger) == "nakadaka"
+    assert readings.phrase_category("目をつむる", "めをつむる", tagger) == "atamadaka"            # line 4
+    assert readings.phrase_category("必要とする", "ひつようとする", tagger) == "heiban"
+    assert readings.phrase_category("試合", "しあい", tagger) == "", "one word: the card counts its morae itself"
+    assert readings.phrase_category("立川さん", "たちかわさん", tagger) == "", "a name: no pitch, no pattern"
+
+
+def test_a_phrase_card_gets_both_fields_and_a_pattern_already_there_is_kept():
+    head = _note(0, "頭が痛い", "あたまがいたい", "ウッ、<b>頭が痛い</b>……")
+    shut = _note(1, "目をつむる", "めをつむる", "今回だけは<b>目をつむる</b>よ。")
+    shut[0]["fields"]["PitchCategories"]["value"] = "heiban"         # someone's own: never overwritten
+    shop = _note(2, "店", "みせ", "この<b>店</b>、すごく気に入ったよ。")
+    fake = _fake(head, shut, shop)
+    settings = _settings(junban_backfill_fills=["pitch"])
+    with _patched(fake):
+        scope = backfill.gather(URL, settings)
+    planned = backfill.plan(scope, _Session(), settings, auto=True)
+    assert planned["edits"] == {
+        head[0]["noteId"]: {"PitchPosition": {"before": "", "after": "2,3"},
+                            "PitchCategories": {"before": "", "after": "nakadaka"}},
+        shut[0]["noteId"]: {"PitchPosition": {"before": "", "after": "1"}},
+        shop[0]["noteId"]: {"PitchPosition": {"before": "", "after": "2"}}}
+    assert planned["by_fill"]["pitch"] == {"fill": 3}
+
+
 def test_a_kana_word_without_a_reading_field_is_read_as_written(tagger):
     assert readings.pitch("すごい", "", tagger)[1] is None
     assert readings.pitch("試合", "", tagger) == ("", "reading differs"), "kanji with no reading: never guessed"
@@ -181,14 +230,17 @@ def test_connects_run_fills_the_reported_cards_shape_whatever_the_ticks_and_the_
     got = {nid: {k: v["value"] for k, v in fake.notes[nid]["fields"].items()} for nid in fake.notes}
     first, second = got[reported[0]["noteId"]], got[one_word[0]["noteId"]]
     assert first["SentenceFurigana"].startswith("「メリット、か。お 前[まえ]は<b>あくまでも</b>損得[そんとく]で")
-    assert first["PitchPosition"] == "", "a phrase: left empty, never guessed"
+    # CARDS-1213: a phrase takes its first content word's accent (あくまで 1,2) and that word's own pattern
+    assert (first["PitchPosition"], first["PitchCategories"]) == ("1,2", "atamadaka")
     assert second["SentenceFurigana"].startswith("<b>試合[しあい]</b>に 勝[か]って") and second["PitchPosition"] == "0"
-    assert {k for k in first if first[k] != before[k]} == {"SentenceFurigana"}
+    assert second["PitchCategories"] == "", "one word: the card counts its own morae"
+    assert {k for k in first if first[k] != before[k]} == {"SentenceFurigana", "PitchPosition", "PitchCategories"}
     with _patched(fake):
         back = backfill.restore_run(settings, "backfill-20261121-120000-000")
     assert back["ok"], back
     assert fake.notes[reported[0]["noteId"]]["fields"]["SentenceFurigana"]["value"] == ""
     assert fake.notes[one_word[0]["noteId"]]["fields"]["PitchPosition"]["value"] == ""
+    assert fake.notes[reported[0]["noteId"]]["fields"]["PitchCategories"]["value"] == "", "the pattern comes back too"
 
 
 def test_a_card_a_swap_rewrote_in_place_gets_its_new_lines_furigana_studied_and_known_too():

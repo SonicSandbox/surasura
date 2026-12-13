@@ -447,9 +447,10 @@ def test_the_profile_is_set_through_its_tool_read_back_and_carried_by_every_brie
                                                                          "source": "soon"}))
         return empty, saved, bad, read, brief
     empty, saved, bad, read, brief = _run(state, calls)
-    assert empty == {"language": language, "profile": {}}
+    assert empty["profile"] == {} and empty["set_up"] is False and "name" in empty["missing"]
     profile = {"explain_in": "English", "level": level, "interests": interests}
-    assert saved == {"language": language, "saved": True, "profile": profile} and read["profile"] == profile
+    assert saved["saved"] is True and saved["profile"] == profile and read["profile"] == profile
+    assert "Keeping practice rounds is off" in saved["note"]          # PIYO-FLUENT s3: setup says it
     assert "40 characters at most. Nothing was saved." in _said(bad)
     assert brief["profile"] == profile and mcp_server.PROFILE_RULE in brief["rules"]
     from app.path_utils import get_user_files_path
@@ -481,8 +482,9 @@ def test_the_instructions_and_the_tools_name_progress_and_the_profile_and_say_wh
     assert "surasura_profile keeps what they tell you" in mcp_server.INSTRUCTIONS
     assert "read only" in tools["surasura_progress"].description
     assert "Writes only Surasura's own profile file" in tools["surasura_profile"].description
-    assert set(tools["surasura_profile"].input_schema["properties"]) == {"explain_in", "level", "interests",
-                                                                        "language"}
+    assert set(tools["surasura_profile"].input_schema["properties"]) == {      # PIYO-FLUENT s3: the setup's fields
+        "explain_in", "level", "interests", "language", "name", "target_level", "target_date", "daily_minutes", "goal",
+        "style", "focus", "plan", "start_over"}
     assert "mix round's step: recognize, cloze, produce, write" in tools["surasura_save_round"].description
 
 

@@ -899,6 +899,11 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         if seen and seen["patterns"]:
             out["aim_at"] = seen["patterns"][:practice_rounds.AIM_AT]
             rules.append(AIM_RULE)
+        last = practice_rounds.last_session(lang)
+        if last:
+            out["last_session"] = last
+            rules.append(LAST_SESSION_RULE)
+        rules.append(END_RULE)
         due = _reviews_due(lang)
         if due:
             out["reviews_due"] = len(due)
@@ -919,6 +924,9 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
     if learner:
         out["profile"] = learner
         rules.append(PROFILE_RULE)
+    elif keep:
+        out["set_up"] = False
+        rules.append(NOT_SET_UP)
     if kind == PRODUCE and source in WEAK_SOURCES:
         out["note"] = ("These are words the learner is still weak on, so each starts with an easier step (a cloze or a "
                        "choice) before free production. For free production of words they know well, source known "
@@ -1037,6 +1045,7 @@ def review_start(state, lang, role, limit, keep, again=None):
         f"Surasura keeps this round: call surasura_save_round(round_id=\"{round_id}\") once now, before your first "
         "reply.",
         RESULTS + REVIEW_RESULTS,
+        END_RULE,
     ]
     try:
         learner = practice_rounds.profile(lang)
@@ -1133,6 +1142,11 @@ PATTERNS = (" When a mistake is a pattern or a grammar rule worth bringing back,
             "comes back. Never a word as the label: words come back in Anki. Surasura brings it back in a review round.")
 REVIEW_RESULTS = (" In a review round each result also carries review: the item's id from review_items (its word: R1, "
                   "R2…); a right answer scores how sure it was (9-10 easy, 7-8 fine, 6 or less a struggle).")
+END_RULE = ("When the round is done, call surasura_save_round with that round_id, done=true, a summary (a line or two: "
+            "what they did, how it went), strengths (what went well, up to 5) and focus_next (up to 3: what to work "
+            "on next time). Surasura writes the session's file and carries focus_next into the next round.")
+LAST_SESSION_RULE = ("`last_session` is how their last round ended: build on its focus_next where it fits this "
+                     "round, and say in a line that you're doing so.")
 REVIEWS_DUE = ("`reviews_due`: this many of the learner's own mistakes are due for review today. Before this round, "
                "offer in one line a short review round first (surasura_practice_start(kind=\"review\")); go on with "
                "this round if they'd rather.")
@@ -1317,28 +1331,71 @@ def reviews_tool(state, language=None):
     return {"language": lang, "keep": True, **practice_reviews.queue(lang), "how_to_read": REVIEWS_READ}
 
 
-def profile_tool(state, explain_in=None, level=None, interests=None, language=None):
+# PIYO-FLUENT s3 (after Fluent's setup, its steps in our words; PROVISIONAL): what the Set up Piyo prompt asks the AI to do
+SETUP_PROMPT = (
+    "Set the learner up with Piyo, Surasura's tutor, step by step:\n"
+    "1. Call surasura_profile with nothing to read what is kept. If it is set up already, show it in a few lines and "
+    "ask: update some of it, keep it, or start over (start_over=true keeps the old one beside it). Stop here if they "
+    "keep it.\n"
+    "2. Welcome them in two lines: Piyo practises with their own words from Surasura, brings their mistakes back on a "
+    "schedule (FSRS-7: patterns and grammar, never words — Anki has those), and keeps their progress.\n"
+    "3. Ask in two or three short batches, one batch a message, and wait for each answer: what to call them; the "
+    "language to explain in; their level now (their words: beginner, N4, HSK 3… or not sure) and the level they aim "
+    "at; by when (a date, or a rough time they can give); minutes a day (5-240); why they learn (travel, work, an "
+    "exam, living there, family, for fun…); how they like to learn (conversational, academic, immersive, balanced); "
+    "what they want to focus on (speaking, reading, writing, listening, grammar, politeness…) and a few interests.\n"
+    "4. Level not sure: a placement check of 5 short items, easy to hard, in words they know (call "
+    "surasura_words(which=\"known\") for them, and check each item with surasura_check_text(item, "
+    "mode=\"prompt\", answers=[its answer])). Say the level you'd put them at and let them change it.\n"
+    "5. Write a plan with them: a week's schedule in a few short lines (which days, which kinds of round: reviews "
+    "first when due, a mix on their top mistakes, rounds on today's Anki words, listening rounds) and 2-4 milestones "
+    "toward the target level and date.\n"
+    "6. Save it all in one call: surasura_profile(name, explain_in, level, target_level, target_date (YYYY-MM-DD), "
+    "daily_minutes, goal, style, focus, interests, plan). If it says keeping rounds is off, tell them how to turn it "
+    "on: without it Piyo keeps no rounds, reviews or progress.\n"
+    "7. Sum it up in a few lines and offer a first round now (a short story with today's words is a good start).\n"
+    "Talk to them in the language they pick for explaining from step 3 on. Save only what they tell you.")
+PROFILE_FIELDS = ("name", "explain_in", "level", "target_level", "target_date", "daily_minutes", "goal", "style",
+                  "interests", "focus", "plan")
+NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it in one line (the prompt Set up Piyo, or just ask the "
+              "learner the setup's questions and save them with surasura_profile).")
+
+
+def profile_tool(state, fields=None, start_over=False, language=None):
     """surasura_profile: read the learner's practice profile, or set what is given (practice_rounds.set_profile)."""
     from mcp.server.mcpserver.exceptions import ToolError
     from app import practice_rounds
     from app.cli import verbs
     lang = state.language(language)
-    if explain_in is None and level is None and interests is None:
-        return {"language": lang, "profile": practice_rounds.profile(lang)}
+    fields = {k: v for k, v in (fields or {}).items() if v is not None}
+    if not fields and not start_over:
+        view = practice_rounds.profile(lang)
+        out = {"language": lang, "profile": view, "set_up": not practice_rounds.missing(view)}
+        if practice_rounds.missing(view):
+            out["missing"] = practice_rounds.missing(view)
+        return out
     verbs.require_set_up(lang)
     try:
-        return {"language": lang, "saved": True,
-                "profile": practice_rounds.set_profile(lang, explain_in, level, interests)}
+        view = practice_rounds.set_profile(lang, start_over=bool(start_over), **fields)
     except OSError as e:                    # the file held open by another program, the disk full: nothing changed
         raise ToolError(f"Surasura couldn't write the profile just now ({e.strerror or e}); nothing was changed. "
                         "Try again in a moment.")
+    out = {"language": lang, "saved": True, "profile": view, "set_up": not practice_rounds.missing(view),
+           "folder": practice_rounds.folder(lang)}
+    if practice_rounds.missing(view):
+        out["missing"] = practice_rounds.missing(view)
+    if not state.keep_rounds():
+        out["note"] = ("Keeping practice rounds is off, so Piyo keeps no rounds, reviews or sessions: the learner can "
+                       "turn it on in Surasura (Settings → Connections → Keep practice rounds).")
+    return out
 
 
 OFF = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so nothing is saved "
        "and no saved round is read. The learner can turn it on there.")
 
 
-def save_round(state, round_id, lines=None, notes=None, language=None, results=None):
+def save_round(state, round_id, lines=None, notes=None, language=None, results=None, done=False, summary=None,
+               strengths=None, focus_next=None):
     """Keep a round (its first save writes what its brief gave), adding the lines and notes the learner asked for, and
     a produce round's results (each attempt judged: practice_rounds.ERROR_TYPES)."""
     from mcp.server.mcpserver.exceptions import ToolError
@@ -1355,7 +1412,8 @@ def save_round(state, round_id, lines=None, notes=None, language=None, results=N
         raise ToolError(OFF)
     verbs.require_set_up(lang)
     try:
-        data = practice_rounds.save(lang, round_id, start=start, lines=lines, notes=notes, results=results)
+        data = practice_rounds.save(lang, round_id, start=start, lines=lines, notes=notes, results=results,
+                                    done=bool(done), summary=summary, strengths=strengths, focus_next=focus_next)
     except OSError as e:                    # the file held open by another program, the disk full: nothing was changed
         raise ToolError(f"Surasura couldn't write the round just now ({e.strerror or e}); nothing was changed. Try "
                         "again in a moment.")
@@ -1363,6 +1421,13 @@ def save_round(state, round_id, lines=None, notes=None, language=None, results=N
     out = {"saved": True, "round_id": round_id, "lines_kept": len(data["lines"]), "notes_kept": len(data["notes"])}
     if data.get("results"):
         out["results_kept"] = len(data["results"])
+    if data.get("reviewed"):
+        out["reviews"] = data["reviewed"]           # the items this save made or rated, with their next due
+    if data.get("reviews_note"):
+        out["reviews_note"] = data["reviews_note"]
+    if done:
+        out.update(ended=True, minutes=practice_rounds.minutes_of(data),
+                   session_file=practice_rounds.session_path(lang, data))
     return out
 
 
@@ -1932,7 +1997,9 @@ def build(state=None, warm=True, serving=False, calls=None):
 
     @server.tool(annotations=keeps)
     def surasura_save_round(round_id: str, lines: Optional[List[str]] = None, notes: Optional[List[str]] = None,
-                            language: str = "", results: Optional[List[dict]] = None) -> dict:
+                            language: str = "", results: Optional[List[dict]] = None, done: bool = False,
+                            summary: str = "", strengths: Optional[List[str]] = None,
+                            focus_next: Optional[List[str]] = None) -> dict:
         """Keep a practice round so the learner can do it again (once at its start, as its brief says), and the lines
         or notes the learner asks to keep for later rounds: lines are your checked replies or their answers, notes
         what to remember (each 300 characters at most; 20 lines and 20 notes at most a call). results (each answer as
@@ -1943,8 +2010,11 @@ def build(state=None, warm=True, serving=False, calls=None):
         particles, reading; Chinese also measure_words, aspect), severity (red, yellow, green), score (0-10), kind (a
         mix round's step: recognize, cloze, produce, write), a short note, and pattern or rule (a mistake worth
         bringing back, a short label: never a word) or review (a review round's item id): those become reviews that
-        FSRS-7 brings back. Writes only Surasura's own round file and reviews file."""
-        return _answered(save_round, state, round_id, lines, notes, language or None, results)
+        FSRS-7 brings back. At the round's end: done=true with a summary (a few lines), strengths (up to 5) and
+        focus_next (up to 3: what to work on next time, which the next round's brief carries); it ends the round and
+        writes its session file. Writes only Surasura's own round, reviews and session files."""
+        return _answered(save_round, state, round_id, lines, notes, language or None, results, done, summary or None,
+                         strengths, focus_next)
 
     @server.tool(annotations=reads)
     def surasura_progress(language: str = "") -> dict:
@@ -1963,12 +2033,23 @@ def build(state=None, warm=True, serving=False, calls=None):
 
     @server.tool(annotations=keeps)
     def surasura_profile(explain_in: Optional[str] = None, level: Optional[str] = None,
-                         interests: Optional[List[str]] = None, language: str = "") -> dict:
-        """The learner's practice profile, which every round's brief carries: explain_in (the language to talk to
-        them in, e.g. English), level (their own words: beginner, N3, HSK 4…) and interests (up to 10, a few words
-        each). With nothing given it reads the profile; else it sets what is given ("" or [] clears one) and keeps
-        the rest. Set it only with what the learner tells you. Writes only Surasura's own profile file."""
-        return _answered(profile_tool, state, explain_in, level, interests, language or None)
+                         interests: Optional[List[str]] = None, language: str = "", name: Optional[str] = None,
+                         target_level: Optional[str] = None, target_date: Optional[str] = None,
+                         daily_minutes: Optional[int] = None, goal: Optional[str] = None, style: Optional[str] = None,
+                         focus: Optional[List[str]] = None, plan: Optional[List[str]] = None,
+                         start_over: bool = False) -> dict:
+        """The learner's practice profile, which every round's brief carries (Piyo's setup keeps it): name, explain_in
+        (the language to talk to them in), level (now: beginner, N3, HSK 4…), target_level, target_date (YYYY-MM-DD),
+        daily_minutes (5-240), goal (travel, work, an exam…), style (conversational, academic, immersive, balanced),
+        interests (up to 10), focus (up to 5 areas they want) and plan (up to 12 short lines: a week's schedule and
+        milestones). With nothing given it reads the profile and says what the setup still misses; else it sets what
+        is given ("" or [] clears one) and keeps the rest. start_over: the old profile is kept beside it, the new one
+        starts from what is given. Set it only with what the learner tells you. Writes only Surasura's own profile file (with start_over, its copy
+        too)."""
+        return _answered(profile_tool, state, {"explain_in": explain_in, "level": level, "interests": interests,
+                                               "name": name, "target_level": target_level, "target_date": target_date,
+                                               "daily_minutes": daily_minutes, "goal": goal, "style": style,
+                                               "focus": focus, "plan": plan}, start_over, language or None)
 
     @server.tool(annotations=reads, structured_output=False)    # (its words once: never doubled)
     def surasura_help_topics() -> str:
@@ -2068,6 +2149,12 @@ def build(state=None, warm=True, serving=False, calls=None):
         return (f"Start a Surasura practice round: call surasura_practice_start(words={words}, role=\"{role}\", "
                 f"kind=\"{kind}\"{source}) and follow its rules exactly. Check every draft with "
                 f"surasura_check_text before you show it. Then begin the round.")
+
+    @server.prompt(name="setup", title=f"Set up {NAME}", description=(
+        "Set up Piyo as your tutor: your name, the language to explain in, your level now and the one you aim at, by "
+        "when, minutes a day, why you learn, how you like to learn, what you want to focus on; then a plan."))
+    def setup() -> str:
+        return SETUP_PROMPT
 
     return server, state
 

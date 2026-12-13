@@ -81,6 +81,22 @@ LEVEL_FEW_MOST = 2
 PROFILE = "profile.json"
 PROFILE_CHARS = 40
 INTERESTS_MOST = 10
+# PIYO-FLUENT s3 (after Fluent's setup; PROVISIONAL): the setup's fields — texts of PROFILE_CHARS, the day to reach the
+# target level, minutes a day, and short lists (how many, how long each)
+PROFILE_TEXTS = ("name", "explain_in", "level", "target_level", "goal", "style")
+PROFILE_ABOUT = {"name": "what to call them", "explain_in": "the language to explain in",
+                 "level": "the learner's own words: beginner, N3, HSK 4…", "target_level": "the level they aim at",
+                 "goal": "why they learn: travel, work, an exam…", "style": "conversational, academic, immersive or "
+                                                                         "balanced"}
+PROFILE_LISTS = {"interests": (INTERESTS_MOST, PROFILE_CHARS), "focus": (5, PROFILE_CHARS), "plan": (12, 120)}
+DAILY_MINUTES = (5, 240)
+SETUP_KEYS = ("name", "explain_in", "level", "target_level", "daily_minutes", "goal")
+SESSIONS = "sessions"
+BACKUPS = "backups"
+SESSION_CHARS = 120             # a strength or a focus, at most
+STRENGTHS_MOST = 5
+FOCUS_MOST = 3
+ROUND_MINUTES_MOST = 120        # a round counts this many minutes at most (left open overnight)
 # A round file's shape: `round` is there and every key that is there holds this type, else the file "isn't a round" and is left alone (a save
 # never writes over it, a listing and a read-back pass it over).
 _SHAPE = (("round", dict), ("words", list), ("lines", list), ("notes", list), ("results", list))
@@ -251,7 +267,44 @@ def _results(values, language="ja", kind=None):
     return out
 
 
-def save(language, round_id, start=None, lines=None, notes=None, results=None):
+def _session(done, summary, strengths, focus_next):
+    """A round's end as the AI sums it up (Fluent's session analyzer, in our words): {summary, strengths, focus_next},
+    each checked; {} when it isn't the end."""
+    if not done:
+        if summary or strengths or focus_next:
+            raise ValueError("summary, strengths and focus_next go with done=true, at the round's end. Nothing was "
+                             "saved.")
+        return {}
+    out = {}
+    if summary is not None and str(summary).strip():
+        if len(str(summary).strip()) > TEXT_CHARS:
+            raise ValueError(f"A round's summary is a few lines, {TEXT_CHARS} characters at most. Nothing was saved.")
+        out["summary"] = str(summary).strip()
+    for key, values, most in (("strengths", strengths, STRENGTHS_MOST), ("focus_next", focus_next, FOCUS_MOST)):
+        if values is None:
+            continue
+        values = [values] if isinstance(values, str) else values
+        if not isinstance(values, list):
+            raise ValueError(f"{key} is a list of short texts. Nothing was saved.")
+        kept = [str(v).strip() for v in values if v is not None and str(v).strip()]
+        if len(kept) > most or any(len(v) > SESSION_CHARS for v in kept):
+            raise ValueError(f"{key}: at most {most}, each {SESSION_CHARS} characters at most. Nothing was saved.")
+        if kept:
+            out[key] = kept
+    return out
+
+
+def minutes_of(data):
+    """How long a round took, in whole minutes: from its start to its end (or its last save), 1 at least and
+    ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times."""
+    start, end = _when(data.get("started")), _when(data.get("ended") or data.get("saved"))
+    if not start or not end or end < start:
+        return 0
+    return max(1, min(ROUND_MINUTES_MOST, round((end - start).total_seconds() / 60)))
+
+
+def save(language, round_id, start=None, lines=None, notes=None, results=None, done=False, summary=None,
+         strengths=None, focus_next=None):
     """Keep a round: written the first time with `start` (the brief's round: its choices and words), then each later
     save adds `lines`, `notes` and `results` (`_results`, in the round's kind's shape) and marks it done again. -> the round as
     saved. ValueError (said as what to do) for an unknown round, an unreadable file, too many or too long texts, a
@@ -260,6 +313,7 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None):
     from app.cli import contract
     path = _path(language, round_id)
     lines, notes = _texts(lines, "lines"), _texts(notes, "notes")
+    session = _session(done, summary, strengths, focus_next)
     now = datetime.now().isoformat(timespec="seconds")
     with contract.take_lock("practice", "saving a practice round", wait=5.0):
         data = _read(path, language)
@@ -278,7 +332,12 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None):
             data[key] = data.get(key, []) + [{"text": text, "at": now} for text in new]
         if results:
             data["results"] = data.get("results", []) + [dict(item, at=now) for item in results]
+        if done:
+            data["ended"] = now
+            if session:
+                data["session"] = session
         _atomic_write_json(path, data)
+        _write_session_file(language, data)
     if results:                             # the round is kept: then its mistakes to bring back (practice_reviews)
         from app import practice_reviews
         try:
@@ -304,6 +363,69 @@ def _no_word_labels(results, data):
             raise ValueError(f"\"{label}\" is a round word: words come back in Anki, not here. Name the pattern "
                              "behind the mistake instead (e.g. \"を vs が with 好き\"), or leave pattern out. Nothing "
                              "was saved.")
+
+
+def session_markdown(data):
+    """A round as a session file (Fluent's session record, in our words): what was done, the time, the answers and
+    their mean score, each mistake with its category, the strengths and what to work on next."""
+    choices = data.get("round") or {}
+    results = [r for r in data.get("results") or [] if isinstance(r, dict) and isinstance(r.get("ok"), bool)]
+    right = sum(r["ok"] for r in results)
+    scores = [r["score"] for r in results if _int_in(r.get("score"), 0, SCORE_MOST)]
+    session = data.get("session") if isinstance(data.get("session"), dict) else {}
+    out = [f"# {str(data.get('started', ''))[:10]} · {choices.get('kind', PRODUCE)} with {choices.get('role', '?')}",
+           "", f"- Round: `{data.get('round_id', '')}` · source {choices.get('source', '?')}",
+           f"- Time: {minutes_of(data)} min" + ("" if data.get("ended") else " (not ended)")]
+    if results:
+        out.append(f"- Answers: {right} of {len(results)} right" +
+                   (f" · mean score {sum(scores) / len(scores):.1f}/10" if scores else ""))
+    words = [w.get("orth") or w.get("word") for w in data.get("words") or [] if isinstance(w, dict) and w.get("word")]
+    if words:
+        out.append("- Words: " + "、".join(map(str, words)))
+    if session.get("summary"):
+        out += ["", session["summary"]]
+    misses = [r for r in results if not r["ok"]]
+    if misses:
+        out += ["", "## Mistakes", "", "| Item | Category | Severity | Pattern | Note |", "| --- | --- | --- | --- | --- |"]
+        for r in misses:
+            cells = [r.get("word", ""), r.get("category", ""), r.get("severity", ""),
+                     r.get("pattern") or r.get("rule") or r.get("review") or "", r.get("note", "")]
+            out.append("| " + " | ".join(str(c).replace("|", "/").replace("\n", " ") for c in cells) + " |")
+    for key, title in (("strengths", "Strengths"), ("focus_next", "Focus next")):
+        if session.get(key):
+            out += ["", f"## {title}", ""] + [f"- {item}" for item in session[key]]
+    return "\n".join(out) + "\n"
+
+
+def session_path(language, data):
+    return os.path.join(folder(language), SESSIONS, f"{str(data.get('started', ''))[:10]}-{data['round_id']}.md")
+
+
+def _write_session_file(language, data):
+    """The round's session file, written again from the round on every save (a view: the round file is the record).
+    A failure is only logged: the round is kept."""
+    from app.anki_sync import _atomic_write_bytes
+    try:
+        os.makedirs(os.path.join(folder(language), SESSIONS), exist_ok=True)
+        _atomic_write_bytes(session_path(language, data), session_markdown(data).encode("utf-8"))
+    except OSError:
+        import logging
+        logging.getLogger(__name__).exception("the session file of %s wasn't written", data.get("round_id"))
+
+
+def last_session(language):
+    """The newest ended round's strengths and focus_next (the newest LAST_SCAN round files looked in) -> {round_id,
+    ended, strengths, focus_next} or None."""
+    for _mtime, path in _newest(language)[:LAST_SCAN]:
+        try:
+            data = _read(path, language)
+        except ValueError:
+            continue
+        session = (data or {}).get("session")
+        if isinstance(session, dict) and (session.get("focus_next") or session.get("strengths")):
+            return {"round_id": data.get("round_id"), "ended": str(data.get("ended", ""))[:16],
+                    **{k: session[k] for k in ("strengths", "focus_next") if isinstance(session.get(k), list)}}
+    return None
 
 
 def load(language, round_id):
@@ -480,66 +602,119 @@ def _profile_file(language):
     return data
 
 
-def _fits(value):
-    return isinstance(value, str) and 0 < len(value.strip()) <= PROFILE_CHARS
+def _fits(value, most=PROFILE_CHARS):
+    return isinstance(value, str) and 0 < len(value.strip()) <= most
 
 
 def _profile_view(data):
-    """The profile as a brief carries it: a value a hand edit made odd (not text, too long) left out."""
-    out = {k: data[k].strip() for k in ("explain_in", "level") if _fits(data.get(k))}
-    interests = data.get("interests")
-    interests = [i.strip() for i in interests if _fits(i)] if isinstance(interests, list) else []
-    if interests:
-        out["interests"] = interests[:INTERESTS_MOST]
+    """The profile as a brief carries it: a value a hand edit made odd (not text, too long, not a date) left out."""
+    out = {k: data[k].strip() for k in PROFILE_TEXTS if _fits(data.get(k))}
+    if isinstance(data.get("target_date"), str) and _date(data["target_date"]):
+        out["target_date"] = data["target_date"]
+    if _int_in(data.get("daily_minutes"), *DAILY_MINUTES):
+        out["daily_minutes"] = data["daily_minutes"]
+    for key, (most, chars) in PROFILE_LISTS.items():
+        values = data.get(key)
+        values = [v.strip() for v in values if _fits(v, chars)] if isinstance(values, list) else []
+        if values:
+            out[key] = values[:most]
     return out
 
 
+def _date(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
 def profile(language):
-    """The learner's practice profile -> {explain_in, level, interests} as far as it is set ({} with none; a value a
-    hand edit made odd is left out). ValueError when the file can't be read (it is left alone)."""
+    """The learner's practice profile -> its fields as far as they are set ({} with none; a value a hand edit made odd
+    is left out). ValueError when the file can't be read (it is left alone)."""
     return _profile_view(_profile_file(language))
 
 
-def _profile_text(value, what):
-    if not isinstance(value, str) or len(value.strip()) > PROFILE_CHARS:
-        raise ValueError(f"{what} is a few words, {PROFILE_CHARS} characters at most. Nothing was saved.")
+def missing(view):
+    """The setup's fields (SETUP_KEYS) a profile doesn't have yet."""
+    return [k for k in SETUP_KEYS if k not in view]
+
+
+def _profile_text(value, what, most=PROFILE_CHARS):
+    if not isinstance(value, str) or len(value.strip()) > most:
+        raise ValueError(f"{what} is a few words, {most} characters at most. Nothing was saved.")
     return value.strip()
 
 
-def set_profile(language, explain_in=None, level=None, interests=None):
+def _given(fields):
+    """The profile fields a call sets, each checked (None: left as it is; "" or []: cleared) -> {key: value}."""
+    given = {}
+    for key, value in fields.items():
+        if value is None:
+            continue
+        if key in PROFILE_TEXTS:
+            given[key] = _profile_text(value, f"{key} ({PROFILE_ABOUT[key]})")
+        elif key == "target_date":
+            if value != "" and _date(value) is None:
+                raise ValueError("target_date is the day they want to reach target_level by, as YYYY-MM-DD. Nothing "
+                                 "was saved.")
+            given[key] = value
+        elif key == "daily_minutes":
+            if value != "" and value != 0 and not _int_in(value, *DAILY_MINUTES):
+                raise ValueError(f"daily_minutes is how long they want to practise a day: {DAILY_MINUTES[0]} to "
+                                 f"{DAILY_MINUTES[1]}. Nothing was saved.")
+            given[key] = value or None
+        elif key in PROFILE_LISTS:
+            most, chars = PROFILE_LISTS[key]
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, list):
+                raise ValueError(f"{key} is a list of short texts. Nothing was saved.")
+            kept = [i for i in dict.fromkeys(_profile_text(i, f"Each of {key}", chars) for i in value) if i]
+            if len(kept) > most:
+                raise ValueError(f"At most {most} {key}. Nothing was saved.")
+            given[key] = kept
+        else:
+            raise ValueError(f"The profile has no {key}. Nothing was saved.")
+    return given
+
+
+def set_profile(language, explain_in=None, level=None, interests=None, start_over=False, **fields):
     """Set what is given of the practice profile (None: left as it is; "" or []: cleared), read back whole, and
     write it whole (a temp file and os.replace, under the `practice` lock); keys a later Surasura added are kept.
-    -> the profile (`profile`). ValueError (said as what to do) for a value that isn't one or a file that can't be
-    read; `contract.CliError` (busy) when the lock is held."""
+    `start_over`: the profile as it was is kept beside it first (profile-YYYYMMDD.json, never deleted) and only what
+    is given now is set. -> the profile (`profile`). ValueError (said as what to do) for a value that isn't one or a
+    file that can't be read; `contract.CliError` (busy) when the lock is held."""
     from app.anki_sync import _atomic_write_json
     from app.cli import contract
-    given = {}
-    for key, value, what in (("explain_in", explain_in, "explain_in (the language to explain in)"),
-                             ("level", level, "level (the learner's own words: beginner, N3, HSK 4…)")):
-        if value is not None:
-            given[key] = _profile_text(value, what)
-    if interests is not None:
-        if isinstance(interests, str):
-            interests = [interests]
-        if not isinstance(interests, list):
-            raise ValueError("interests is a list of a few words each. Nothing was saved.")
-        kept = list(dict.fromkeys(_profile_text(i, "Each interest") for i in interests))
-        kept = [i for i in kept if i]
-        if len(kept) > INTERESTS_MOST:
-            raise ValueError(f"At most {INTERESTS_MOST} interests. Nothing was saved.")
-        given["interests"] = kept
-    if not given:
+    given = _given(dict(fields, explain_in=explain_in, level=level, interests=interests))
+    if not given and not start_over:
         return profile(language)
     with contract.take_lock("practice", "saving the practice profile", wait=5.0):
         data = _profile_file(language)      # unreadable: ValueError, the file left as it is
+        if start_over and data:
+            stamp, n = datetime.now().strftime("%Y%m%d"), 1
+            kept = os.path.join(folder(language), f"profile-{stamp}.json")
+            while os.path.exists(kept):
+                n += 1
+                kept = os.path.join(folder(language), f"profile-{stamp}-{n}.json")
+            _atomic_write_json(kept, data)
+            data = {}
         for key, value in given.items():
             if value:
                 data[key] = value
             else:
                 data.pop(key, None)
         data["saved"] = datetime.now().isoformat(timespec="seconds")
+        data.setdefault("created", data["saved"])
         _atomic_write_json(_profile_path(language), data)
+    ensure_folders(language)
     return _profile_view(data)
+
+
+def ensure_folders(language):
+    """Piyo's folders, made when missing: practice/, its sessions/ (one markdown file a round) and backups/."""
+    for sub in ("", SESSIONS, BACKUPS):
+        os.makedirs(os.path.join(folder(language), sub), exist_ok=True)
 
 
 def last_round(language):

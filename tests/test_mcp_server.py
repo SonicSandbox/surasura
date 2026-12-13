@@ -84,7 +84,8 @@ def test_the_ai_app_sees_the_read_only_tools_one_that_keeps_rounds_one_that_asks
         assert a.destructive_hint is False and a.open_world_hint is False
         # every read gives the same answer again but the round's start: each call is a new round_id
         assert a.idempotent_hint is (tool.name not in ("surasura_practice_start",) + acts)
-    (prompt,) = prompts.prompts
+    prompt = prompts.prompts[0]
+    assert [p.name for p in prompts.prompts] == ["practice", "setup"]        # PIYO-FLUENT s3: Set up Piyo
     assert prompt.name == "practice" and [a.name for a in prompt.arguments] == ["words", "role", "kind", "source"]
 
 

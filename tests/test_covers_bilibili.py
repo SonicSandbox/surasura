@@ -129,3 +129,17 @@ def test_the_window_asks_again_for_a_bilibili_cover_whose_file_went():
     assert QC._askable((1, "bilibili", None, None, False)), "no path: asked again"
     assert not QC._askable((1, "bilibili", None, "cache:bilibili-x.jpg", True))
     assert "bilibili" in QC.SHOWN and "bilibili" in C._ONLINE
+
+
+@pytest.mark.parametrize("thumbnail", ["https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                                       "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21.jpg",
+                                       "https://evil.example\n@i0.hdslb.com/bfs/archive/abc.jpg"])
+def test_a_thumbnail_on_another_trusted_server_or_a_broken_address_is_never_asked(anilist, blocked, thumbnail):
+    # why: the gate trusts AniList's and YouTube's servers for their own covers; a bilibili title's address comes from
+    # yt-dlp's answer, so it is held to bilibili's image server alone
+    rel = _title("zh", "夜市小吃日记", "台北夜市一日游", thumbnail)
+    pen = Pen()
+    f = fetcher(pen, anilist, language="zh")
+    f.image_hosts += ("anilist.co", "ytimg.com")       # the gate trusts both real servers, as in the app
+    f.want([_want(rel)])
+    assert f.run_once() == 0 and pen.covers == [] and anilist.gets == [] and blocked == []

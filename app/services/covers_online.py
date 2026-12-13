@@ -666,10 +666,12 @@ class Fetcher:
             return 0
         found = bilibili_video(w)
         url = found and _sidecar_thumbnail(self.data_dir or path_utils.get_data_path(self.language), found[0])
-        if not url:
+        url = url and bilibili_image(url)
+        host = (urlsplit(url or "").hostname or "").lower()
+        if not url or not any(host == h or host.endswith("." + h) for h in self.bilibili_hosts if h):
             self._finished(w)
-            return 0
-        return self._land(w, "bilibili", found[1], bilibili_image(url))
+            return 0                                # (an address off bilibili's image server: never asked)
+        return self._land(w, "bilibili", found[1], url)
 
     def _cached_video(self, video_id):
         """The covers cache's file of a YouTube video's thumbnail in this language — the name `_land` gives it — or
@@ -920,9 +922,11 @@ def _sidecar_thumbnail(data_dir, rel):
         with open(os.path.splitext(os.path.join(data_dir, *str(rel).split("/")))[0] + path_utils.SIDECAR_SUFFIX,
                   encoding="utf-8") as f:
             url = json.load(f).get("thumbnail")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return None
-    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")) or any(c <= " " for c in url):
+        return None
+    return url
 
 
 def bilibili_image(url):

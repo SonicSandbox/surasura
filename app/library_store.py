@@ -9051,6 +9051,8 @@ def _widen_covers(store):
     back, the store as it was (its covers stay off for bilibili) and why kept in meta, never tried again. No schema
     version, no row rewritten. Returns whether it widened."""
     conn = store.conn
+    if store._depth:
+        return False                                   # never inside another write: its COMMIT would keep a failed edit
     sql = _works_sql(conn)
     if sql is None or COVER_CHECK in sql or sql.count(COVER_CHECK_BEFORE) != 1:
         return False                                   # none yet · done · not as these wrote it: left as it is
@@ -9066,11 +9068,15 @@ def _widen_covers(store):
         blank.close()
     if not same or quick_check(conn, store.db_path) != "ok":
         return False
-    _backup_db(conn, store.db_path)
     try:
         with store._writing():
             if _works_sql(conn) != sql:
                 return False
+            reader = _read_only(store.db_path, 5000)   # under the write lock (a busy run takes no .bak: BAK_KEEP),
+            try:                                       # by a reader of its own: WAL lets it read beside this write
+                _backup_db(reader, store.db_path)
+            finally:
+                reader.close()
             version = conn.execute("PRAGMA schema_version").fetchone()[0]
             conn.execute("PRAGMA writable_schema = ON")
             try:
@@ -9629,7 +9635,7 @@ def _works_beside(lib):
     if not isinstance(block, dict):
         return out
     for key, values in block.items():
-        if not (isinstance(key, str) and key.isdigit() and isinstance(values, dict)):
+        if not (isinstance(key, str) and key.isascii() and key.isdigit() and isinstance(values, dict)):
             continue
         kept = {f: v for f, v in values.items() if f in WORK_BESIDE and isinstance(v, str)}
         cover = {f: values.get(f) for f in COVER_FIELDS}

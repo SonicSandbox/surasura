@@ -306,3 +306,34 @@ def test_a_wrong_new_check_never_reaches_the_store(language, wrong, monkeypatch)
     assert _everything(store.conn, but=(ls.COVER_CHECK_REFUSED,)) == before
     assert (_baks(db) == []) == (wrong != "too wide"), "the probe runs after the .bak; the others before it"
     store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_busy_store_takes_no_bak_and_is_tried_at_the_next_run(language, monkeypatch):
+    # why: the store keeps its newest BAK_KEEP .bak files; one taken at every busy helper run would push the older
+    # ones (the pre-upgrade backup among them) out
+    db = _fixture(language)
+    store = _helper(language, db)
+
+    def busy(*_a, **_k):
+        raise ls.StoreBusy("the library is busy; try again")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store._wlock, "acquire", busy)
+        for _run in range(3):
+            assert ls._widen_covers(store) is False
+    assert _baks(db) == [] and ls.COVER_CHECK_REFUSED not in store.meta()
+    assert ls._widen_covers(store) is True and len(_baks(db)) == 1
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_never_inside_another_write(language):
+    # why: inside an outer write, the edit's own rollback can't happen — the outer COMMIT would keep a failed edit
+    db = _fixture(language)
+    store = _helper(language, db)
+    sql = ls._works_sql(store.conn)
+    with store._writing():
+        assert ls._widen_covers(store) is False
+    assert ls._works_sql(store.conn) == sql and _baks(db) == []
+    store.close()

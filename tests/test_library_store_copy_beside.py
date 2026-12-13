@@ -139,7 +139,9 @@ def test_the_side_key_is_read_checked():
                "cover_locked": 0},                                                         # not an id
         "6": {"cover_source": "bilibili", "cover_ref": BV, "cover_path": None, "cover_fetched_at": None,
               "cover_locked": 2},                                                          # not a lock
-        "7": "bilibili"}}
+        "7": "bilibili",
+        "²": {"cover_source": "bilibili", "cover_ref": BV, "cover_path": None, "cover_fetched_at": None,
+              "cover_locked": 0}}}                                                         # a digit int() refuses
     assert ls._works_beside(lib) == {1: lib[ls.WORKS_BESIDE]["1"]}
     assert ls._works_beside({}) == {} and ls._works_beside({ls.WORKS_BESIDE: ["1"]}) == {}
 

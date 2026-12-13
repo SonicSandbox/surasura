@@ -91,6 +91,37 @@ def skill_text(name):
     return "\n".join(head) + "\n\n# Piyo: " + name + "\n\n" + body + COMMON + "\n"
 
 
+# Codex reads the same SKILL.md; its own file says a learner-only skill never starts by itself (`$name` still does)
+CODEX_LEARNER_ONLY = "policy:\n  allow_implicit_invocation: false\n"
+
+
 def skill_files():
-    """{plugin-relative path: text} of every skill."""
-    return {f"piyo/skills/{name}/SKILL.md": skill_text(name) for name in SKILLS}
+    """{plugin-relative path: text} of every skill, with Codex's policy file beside each learner-only one."""
+    out = {}
+    for name, (_about, learner_only, _body) in SKILLS.items():
+        out[f"piyo/skills/{name}/SKILL.md"] = skill_text(name)
+        if learner_only:
+            out[f"piyo/skills/{name}/agents/openai.yaml"] = CODEX_LEARNER_ONLY
+    return out
+
+
+def prompt_text(name, request=""):
+    """What an MCP prompt of `name` hands the AI (Claude Desktop, Codex: no plugin's /piyo:<name> there)."""
+    _about, _learner_only, body = SKILLS[name]
+    said = f"\n\nWhat the learner asked for: \"{request}\" — use it for the round's choices." if request else ""
+    return f"Piyo: {name}.\n\n{body}{said}"
+
+
+def desktop_skill_text():
+    """One SKILL.md, "piyo", for Claude Desktop's Customize → Skills (an upload holds one skill): every command as a
+    section, started only when the learner asks for it."""
+    about = ("Piyo, Surasura's Japanese and Chinese practice partner: today's session, writing, speaking, vocabulary, "
+             "reading, review, listening, progress and setup, through Surasura's tools. Use when the learner asks to "
+             "learn or practise with Piyo, or names one of these.")
+    parts = ["---", "name: piyo", "description: " + json.dumps(about, ensure_ascii=False), "---", "",
+             "# Piyo", "", "Do what the section of the learner's request says. These are Surasura's tools: if they "
+             "aren't available, say Surasura must be running and added to Claude Desktop as an MCP server, and stop. "
+             "Never read or write Piyo's files yourself: the tools do it.", ""]
+    for name, (about, _learner_only, body) in SKILLS.items():
+        parts += [f"## {name}", "", about, "", body, ""]
+    return "\n".join(parts)

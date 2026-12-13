@@ -31,6 +31,12 @@ PIYO_TOOLS = ("surasura_practice_start", "surasura_today")
 OPEN_KINDS = ("cloze", "produce", "review", "dictation")   # the kinds whose round words stay hidden until answered (a workout shows
                                               # its words on purpose: its warm-up asks what one means)
 PRECOMPACT_KEPT = 5
+# the tools the pre-tool guard reads: Claude Code's, then Codex's (its patch tool and shell tools; names per its docs,
+# untested in Codex itself)
+EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+SHELL_TOOLS = ("Bash", "PowerShell", "shell", "exec_command", "local_shell", "unified_exec")
+PATCH_TOOLS = ("apply_patch",)
+_PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 PLUGIN = "piyo-plugin"
 MARKER = "made-by-surasura.txt"
 MARKER_TEXT = ("Surasura made this folder (Piyo's hooks for Claude Code) and writes it again when its install moves. "
@@ -105,9 +111,60 @@ def _entries(transcript_path):
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
-                    yield entry
+                    entry = _from_codex(entry) if entry.get("type") == "response_item" else entry
+                    if entry:
+                        yield entry
     except (OSError, TypeError):
         return
+
+
+def _codex_output(output):
+    """A Codex tool result's text: a string as it is; an MCP result ({"content": [...]}, or its structuredContent)
+    as the text Claude Code's transcript would hold."""
+    if isinstance(output, str):
+        try:
+            parsed = json.loads(output)
+        except ValueError:
+            return output
+        if not isinstance(parsed, dict) or "round" in parsed:
+            return output
+        output = parsed
+    if isinstance(output, dict):
+        if isinstance(output.get("structuredContent"), dict):
+            return json.dumps(output["structuredContent"], ensure_ascii=False)
+        content = output.get("content")
+        if isinstance(content, list):
+            return "".join(c.get("text", "") for c in content if isinstance(c, dict))
+        if isinstance(content, str):
+            return _codex_output(content)
+        return json.dumps(output, ensure_ascii=False)
+    return ""
+
+
+def _from_codex(entry):
+    """A Codex rollout line (its transcript; not a stable format, its docs say) as the entry Claude Code's transcript
+    has: an assistant message, a tool call or a tool result -> that entry; anything else -> None (left out)."""
+    item = entry.get("payload")
+    if not isinstance(item, dict):
+        return None
+    kind = item.get("type")
+    if kind == "message" and item.get("role") == "assistant":
+        text = "".join(c.get("text", "") for c in item.get("content") or [] if isinstance(c, dict))
+        return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+    if kind in ("function_call", "custom_tool_call"):
+        given = item.get("arguments", item.get("input"))
+        if isinstance(given, str):
+            try:
+                given = json.loads(given)
+            except ValueError:
+                given = {"input": given}
+        return {"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": item.get("call_id"), "name": item.get("name"),
+            "input": given if isinstance(given, dict) else {}}]}}
+    if kind in ("function_call_output", "custom_tool_call_output"):
+        return {"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": item.get("call_id"), "content": _codex_output(item.get("output"))}]}}
+    return None
 
 
 def _blocks(entry):
@@ -233,7 +290,14 @@ def _language():
     return verbs.language(None, verbs.settings())
 
 
-def session_start(_payload):
+def _codex(payload):
+    """Whether Codex runs this hook: it sets PLUGIN_ROOT beside Claude Code's CLAUDE_PLUGIN_ROOT, and its transcript
+    is a rollout-….jsonl."""
+    path = str(payload.get("transcript_path") or "")
+    return bool(os.environ.get("PLUGIN_ROOT")) or os.path.basename(path).startswith("rollout-")
+
+
+def session_start(payload):
     from app import practice_reviews, practice_rounds
     language = _language()
     try:
@@ -265,7 +329,8 @@ def session_start(_payload):
         parts.append("on track")
     report = practice_insights.weekly_report(language)
     lines = [f"[Piyo] {'Welcome back, ' + view['name'] if view.get('name') else 'Welcome back'}: "
-             + " · ".join(parts) + ". Type /piyo:learn (or say \"learn with Piyo\") to start today's practice."]
+             + " · ".join(parts) + (". Say \"learn with Piyo\" to start today's practice." if _codex(payload) else
+                                   ". Type /piyo:learn (or say \"learn with Piyo\") to start today's practice.")]
     if report:
         lines.append(f"[Piyo] Last week's report is in practice/sessions/{os.path.basename(report)}.")
     for other in LANGUAGES:
@@ -289,7 +354,9 @@ def stop_guard(payload):
     transcript = payload.get("transcript_path")
     if not transcript or not piyo_conversation(transcript):
         return ""
-    leak = find_leak(_last_text(transcript), open_answers(transcript))
+    last = payload.get("last_assistant_message")         # Codex gives it; Claude Code's is the transcript's last
+    last = last if isinstance(last, str) and last.strip() else _last_text(transcript)
+    leak = find_leak(last, open_answers(transcript))
     return json.dumps({"decision": "block", "reason": BLOCK.format(what=leak)}, ensure_ascii=False) if leak else ""
 
 
@@ -298,11 +365,26 @@ def pre_tool_guard(payload):
     if not folders:
         return ""
     name, given = str(payload.get("tool_name") or ""), payload.get("tool_input") or {}
+    if not isinstance(given, dict):
+        given = {"command": given} if name not in PATCH_TOOLS else {"input": given}
     hit = None
-    if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+    if name in EDIT_TOOLS:
         hit = _inside(given.get("file_path") or given.get("notebook_path") or "", folders)
-    elif name in ("Bash", "PowerShell"):
-        command = str(given.get("command") or "")
+    elif name in PATCH_TOOLS:                       # Codex: every file a patch adds, changes, deletes or moves to
+        cwd = str(payload.get("cwd") or "")
+        for text in _strings(given):
+            for found in _PATCH_FILE.findall(text):
+                path = (found[0] or found[1]).strip()
+                hit = _inside(os.path.join(cwd, path) if cwd and not os.path.isabs(path) else path, folders)
+                if hit:
+                    break
+            if hit:
+                break
+    elif name in SHELL_TOOLS:
+        command = given.get("command") or given.get("cmd") or ""
+        if isinstance(command, (list, tuple)):      # Codex gives argv: ["bash", "-lc", "…"]
+            command = " ".join(str(c) for c in command)
+        command = str(command)
         for part in _PARTS.split(command):
             flat = part.replace("\\", "/").lower()
             for _language, folder in folders:
@@ -318,6 +400,18 @@ def pre_tool_guard(payload):
         return ""
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                               "permissionDecisionReason": DENY.format(folder=hit)}}, ensure_ascii=False)
+
+
+def _strings(value):
+    """Every string inside a tool's input, however nested."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
 
 
 def pre_compact(_payload):
@@ -405,7 +499,7 @@ def plugin_files(line):
         "SessionStart": run("session-start", 15),
         "UserPromptSubmit": run("prompt"),
         "Stop": run("stop"),
-        "PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "PreToolUse": [{"matcher": "|".join(EDIT_TOOLS + SHELL_TOOLS + PATCH_TOOLS),
                         "hooks": [{"type": "command", "command": f"{line} pre-tool", "timeout": 10}]}],
         "PreCompact": run("pre-compact", 15),
         "SessionEnd": run("session-end", 15)}}
@@ -421,6 +515,16 @@ def plugin_files(line):
                                                                     "description": about}]}, indent=2),
         "piyo/.claude-plugin/plugin.json": json.dumps({"name": "piyo", "version": version, "description": about,
                                                        "author": {"name": "Surasura"}}, indent=2),
+        # Codex (developers.openai.com/plugins/build/plugins): the same skills and hooks, its own manifest and
+        # marketplace (`codex plugin marketplace add <this folder>`); its hooks are reviewed with /hooks before they run
+        ".agents/plugins/marketplace.json": json.dumps({
+            "name": "surasura", "interface": {"displayName": "Surasura"},
+            "plugins": [{"name": "piyo", "source": {"source": "local", "path": "./piyo"},
+                         "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                         "category": "Education"}]}, indent=2),
+        "piyo/.codex-plugin/plugin.json": json.dumps({"name": "piyo", "version": version, "description": about,
+                                                      "author": {"name": "Surasura"}, "skills": "./skills/"},
+                                                     indent=2),
         **files,
         MARKER: MARKER_TEXT,
     }
@@ -450,3 +554,35 @@ def write_plugin(command=None):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _atomic_write_bytes(path, data)
     return root
+
+
+DESKTOP_ZIP = "piyo-desktop.zip"
+
+
+def write_desktop_skill():
+    """Claude Desktop's skill (`piyo_skills.desktop_skill_text`) as a zip to upload, in Surasura's plugin folder ->
+    its path; None when the folder isn't Surasura's. Written atomically, only when it would change."""
+    import io
+    import zipfile
+    from app import piyo_skills
+    from app.anki_sync import _atomic_write_bytes
+    root = plugin_folder()
+    if os.path.isdir(root) and os.listdir(root) and not os.path.isfile(os.path.join(root, MARKER)):
+        return None
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        info = zipfile.ZipInfo("piyo/SKILL.md", date_time=(2026, 1, 1, 0, 0, 0))   # fixed: same text, same bytes
+        z.writestr(info, piyo_skills.desktop_skill_text().encode("utf-8"), zipfile.ZIP_DEFLATED)
+    data = buf.getvalue()
+    path = os.path.join(root, DESKTOP_ZIP)
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return path
+    except OSError:
+        pass
+    os.makedirs(root, exist_ok=True)
+    if not os.path.isfile(os.path.join(root, MARKER)):
+        _atomic_write_bytes(os.path.join(root, MARKER), MARKER_TEXT.encode("utf-8"))
+    _atomic_write_bytes(path, data)
+    return path

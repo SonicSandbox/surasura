@@ -85,7 +85,9 @@ def test_the_ai_app_sees_the_read_only_tools_one_that_keeps_rounds_one_that_asks
         # every read gives the same answer again but the round's start: each call is a new round_id
         assert a.idempotent_hint is (tool.name not in ("surasura_practice_start",) + acts)
     prompt = prompts.prompts[0]
-    assert [p.name for p in prompts.prompts] == ["practice", "setup", "learn"]       # PIYO-FLUENT s3: Set up, Learn with Piyo
+    from app import piyo_skills                     # PIYO-FLUENT s3: Set up, Learn with Piyo; then Piyo's other commands
+    assert [p.name for p in prompts.prompts] == ["practice", "setup", "learn"] + [
+        f"piyo-{n}" for n in piyo_skills.SKILLS if n not in ("learn", "setup")]
     assert prompt.name == "practice" and [a.name for a in prompt.arguments] == ["words", "role", "kind", "source"]
 
 

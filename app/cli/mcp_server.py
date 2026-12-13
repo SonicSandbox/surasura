@@ -2522,7 +2522,26 @@ def build(state=None, warm=True, serving=False, calls=None):
         return ("Start today's practice with Piyo: call surasura_today and follow its how_to_use. Adapt as you go: "
                 "aim at 60-70% right, and after each round offer the next step of its plan.")
 
+    # Piyo's commands as prompts too: Claude Desktop and Codex have no plugin's /piyo:<name> (learn and setup above)
+    from app import piyo_skills
+    for name in piyo_skills.SKILLS:
+        if name in ("learn", "setup"):
+            continue
+
+        server.prompt(name=f"piyo-{name}", title=f"{NAME}: {name}",
+                      description=piyo_skills.SKILLS[name][0].split(" Started only")[0])(_skill_prompt(name))
+
     return server, state
+
+
+def _skill_prompt(name):
+    """The MCP prompt function of Piyo's command `name`: one optional argument, what the learner asked for."""
+    from app import piyo_skills
+
+    def command(request: str = "") -> str:
+        return piyo_skills.prompt_text(name, request)
+    command.__name__ = f"piyo_{name}"
+    return command
 
 
 # --- Settings → Connections: the one-press setup text, per AI app (the learner pastes it into their AI, or runs it) -- #
@@ -2560,6 +2579,15 @@ def _plugin_step(folder):
             f"claude plugin marketplace add {where}\nclaude plugin install piyo@surasura\n")
 
 
+def _codex_plugin_step(folder):
+    """Codex's second step: the same plugin folder, as Codex reads it (its marketplace in .agents/plugins/)."""
+    import subprocess
+    where = subprocess.list2cmdline([folder])
+    return ("Then add Piyo's commands and hooks as a plugin: run this command, install piyo from Surasura's "
+            "marketplace with /plugins, and approve its hooks with /hooks.\n\n"
+            f"codex plugin marketplace add {where}\n")
+
+
 def setup_text(app, command=None, plugin=None):
     """What *Copy* puts on the clipboard for `app` (APPS): one sentence the learner can paste straight to their AI, and
     the exact line or entry, this install's path filled in. Surasura never writes another app's settings itself."""
@@ -2579,20 +2607,38 @@ def setup_text(app, command=None, plugin=None):
                 "`claude mcp list`.\n\n"
                 f"claude mcp add --scope user{flags} surasura -- {line}\n" + "\n"
                 + (_plugin_step(plugin) + "\n" if plugin else "") + _then(app))
+    if (plugin is None and command is None and app in ("codex", "claude-desktop")):
+        try:                                        # the window's Copy: Surasura writes the plugin's folder first
+            from app import piyo_hooks
+            plugin = piyo_hooks.write_plugin()
+        except OSError:
+            contract.log.exception("mcp: Piyo's plugin wasn't written")
     if app == "codex":
         flags = "".join(f" --env {k}={subprocess.list2cmdline([v])}" for k, v in env.items())
         return (f"Add {NAME}, Surasura's practice chat, to Codex: run this command, then check it with "
                 "`codex mcp list`.\n\n"
-                f"codex mcp add{flags} surasura -- {line}\n" + "\n" + _then(app))
+                f"codex mcp add{flags} surasura -- {line}\n" + "\n"
+                + (_codex_plugin_step(plugin) + "\n" if plugin else "") + _then(app))
     if app == "claude-desktop":
         entry = {"command": exe, "args": list(args)}
         if env:
             entry["env"] = env
-        config = os.path.join(os.environ.get("APPDATA", "%APPDATA%"), "Claude", "claude_desktop_config.json")
-        return (f"Add {NAME}, Surasura's practice chat, to Claude Desktop: in {config}, add this entry inside "
-                "\"mcpServers\" (make the file with {\"mcpServers\": {}} if it isn't there, and keep any servers "
+        skill = None
+        if plugin and command is None:
+            try:
+                from app import piyo_hooks
+                skill = piyo_hooks.write_desktop_skill()
+            except OSError:
+                contract.log.exception("mcp: Piyo's Claude Desktop skill wasn't written")
+        elif plugin:
+            skill = os.path.join(plugin, "piyo-desktop.zip")
+        return (f"Add {NAME}, Surasura's practice chat, to Claude Desktop: open Settings → Developer → Edit Config "
+                "(that opens claude_desktop_config.json wherever this install keeps it), add this entry inside "
+                "\"mcpServers\" (make the file with {\"mcpServers\": {}} if it's empty, and keep any servers "
                 "already in it), then quit Claude Desktop fully and open it again.\n\n"
-                + json.dumps({"surasura": entry}, indent=2) + "\n" + "\n" + _then(app))
+                + json.dumps({"surasura": entry}, indent=2) + "\n" + "\n"
+                + (f"Optional: upload Piyo's commands as a skill under Customize → Skills → + → Upload a skill: "
+                   f"{skill}\n\n" if skill else "") + _then(app))
     raise ValueError(f"app must be one of {', '.join(APPS)}")
 
 

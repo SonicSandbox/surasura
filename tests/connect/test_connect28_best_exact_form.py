@@ -114,6 +114,59 @@ def test_a_word_whose_own_line_is_past_what_you_watched_still_takes_the_safe_lin
     assert made == [key[0]]
 
 
+# the word, its own line's front, the other episode's front, borrowed? — the own line's front is the measure, never
+# the list's spelling: 格好良い said かっこいい here and ｶｯｺいい there (Bocchi 01 / 02), or 格好良い there; a traditional
+# file mined under a simplified list (排隊) against a simplified file's 排队; the same spelling both sides
+OWN_FORMS = {
+    "ja": [(("格好良い", "カッコウヨイ"), "かっこいい", "ｶｯｺいい", False),
+           (("格好良い", "カッコウヨイ"), "かっこいい", "格好良い", False),
+           (("格好良い", "カッコウヨイ"), "かっこいい", "かっこいい", True)],
+    "zh": [(("排队", "páiduì"), "排隊", "排队", False),
+           (("排队", "páiduì"), "排隊", "排隊", True)],
+}
+
+
+@pytest.mark.parametrize("case", [(lang, *c) for lang, cases in OWN_FORMS.items() for c in cases],
+                         ids=lambda c: f"{c[0]}-{c[2]}-{c[3]}")
+def test_the_measure_is_the_front_its_own_line_gives_never_the_lists_spelling(tmp_path, monkeypatch, case):
+    # why: Nearest's card is named by its own line's front (かっこいい), and that is the card the learner may have:
+    # a line there that names it by the list's spelling (格好良い) or a half-width one is another card all the same,
+    # while one that says かっこいい too is the same card with a better sentence
+    lang, key, own, there, borrowed = case
+    _best_from(monkeypatch, {key})
+    steps = FakeSteps(str(tmp_path), {"line": {lang: [1]}, "queue": {lang: [1]}, "words": {"1": [key], "2": [key]},
+                                      "fronts": {"1": {key[0]: own}, "2": {key[0]: there}}})
+    jobs, picked, made = _run(steps, str(tmp_path / "ledger.sqlite"), lang)
+    word = next(w for w in picked["words"] if w["word"] == key[0])
+    assert (word.get("from") == 2) is borrowed and word["sent"] == [there if borrowed else own]
+    assert ("sources" in picked) is borrowed and made == [key[0]]
+
+
+# --- with the real `_best` (only the sentences and the watched files stood in: test_spoiler_fallback's harness) --- #
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("spoilers", ["allowed", "none"])
+def test_the_real_best_keeps_a_near_form_home_and_under_spoilers_still_takes_the_safe_line(tmp_path, monkeypatch,
+                                                                                           lang, spoilers):
+    # why: `_best` marks the word whose own line is unwatched (`UNWATCHED`) and `_borrow` must read that mark — at
+    # *Allowed* a word whose better line names its card otherwise is made from its own episode, beside a word cut
+    # there; with nothing watched both are cut from the watched episode's line, the near form too
+    from tests.connect import test_spoiler_fallback as sf
+    far, waits, ok = sf.WORDS[lang]
+    sf._watched(monkeypatch)
+    sf._sentences(monkeypatch, lang)
+    plan = dict(sf._plan(lang, "new"), fronts={str(sf.THERE): {far[0]: far[0] + "ー"}})   # (a drawn-out front there)
+    steps = sf._Steps(str(tmp_path), plan, spoilers=spoilers, dial="best")
+    jobs = sf._run(steps, str(tmp_path / "ledger.sqlite"), lang)
+    assert [state for _id, _kind, state in jobs] == ["done"], jobs
+    tried = set(sf._tried(steps))
+    if spoilers == "allowed":
+        assert tried == {(far[0], sf.HERE), (waits[0], sf.HERE), (ok[0], sf.THERE)}, tried
+        assert sf._cards(tmp_path) == sorted([far[0], waits[0], ok[0]])
+    else:
+        assert tried == {(far[0], sf.THERE), (ok[0], sf.THERE)}, tried
+        assert sf._cards(tmp_path) == sorted([far[0], ok[0]])
+
+
 def test_an_older_saved_word_without_its_names_is_compared_by_its_word(monkeypatch):
     # why: a word with no `sent` (a stand-in's, or a pick saved before it carried one) is named by its word: the same
     # word there is cut there, a longer form is not — never an error out of the pick

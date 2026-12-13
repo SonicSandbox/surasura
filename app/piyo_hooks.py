@@ -11,7 +11,7 @@ add it. Surasura never edits Claude Code's own settings.
   to do: void the item, save no result for it, pose another.
 - pre-tool: an edit of a file in a Surasura practice/ folder (Write, Edit, MultiEdit, NotebookEdit), or a shell command
   that writes there, is denied: Piyo's files are written through its tools.
-- pre-compact and session-end: a copy of practice/ (precompact/, and the day's dated one).
+- pre-compact and session-end: a copy of practice/ (precompact-<time>/, the newest 5 kept; the day's dated one).
 
 Every event is silent outside what it is for, and a failure anywhere is logged and answered with nothing (exit 0):
 a hook must never stop the learner's AI. The data lives where the server keeps it (practice_rounds.folder).
@@ -27,7 +27,9 @@ log = logging.getLogger(__name__)
 LANGUAGES = ("ja", "zh")
 EVENTS = ("session-start", "prompt", "stop", "pre-tool", "pre-compact", "session-end")
 PIYO_TOOLS = ("surasura_practice_start", "surasura_today")
-OPEN_KINDS = ("cloze", "produce", "review", "mix")       # the kinds whose round words stay hidden until answered
+OPEN_KINDS = ("cloze", "produce", "review")   # the kinds whose round words stay hidden until answered (a mix shows
+                                              # its words on purpose: its warm-up asks what one means)
+PRECOMPACT_KEPT = 5
 PLUGIN = "piyo-plugin"
 MARKER = "made-by-surasura.txt"
 MARKER_TEXT = ("Surasura made this folder (Piyo's hooks for Claude Code) and writes it again when its install moves. "
@@ -39,10 +41,14 @@ BLOCK = ("ANSWER SHOWN: the end of your message shows {what} — an answer the l
          "its question. Keep the answer to yourself.")
 DENY = ("Piyo's files in {folder} are written only through Surasura's tools (surasura_save_round, surasura_profile): "
         "a direct change could break the learner's rounds, reviews or profile. Use the tools instead.")
-# A shell command that writes: these verbs (with a practice/ path in the command), or a redirect into one
-_WRITES = re.compile(r"(\bsed\s+(-\w*\s+)*-i|\brm\b|\bmv\b|\btee\b|\btruncate\b|\brmdir\b|\bdel\b|\berase\b|"
+# A shell command that writes: one of these verbs in the same part of the command (split at ; && || |) as a
+# practice/ path, or a redirect into one. The short PowerShell aliases count only where a part starts.
+_WRITES = re.compile(r"(\bsed\s+(-\w*\s+)*-i|\brm\b|\bmv\b|\bcp\b|\btee\b|\btruncate\b|\brmdir\b|\berase\b|"
+                     r"\bxcopy\b|\brobocopy\b|\bgit\s+(checkout|restore|clean)\b|\bunzip\b|\btar\s+-?x|"
                      r"Remove-Item|Set-Content|Add-Content|Clear-Content|Out-File|Move-Item|Rename-Item|New-Item|"
-                     r"\bri\b|\bsc\b|\bac\b|WriteAll|\.write\(|json\.dump\()", re.I)
+                     r"Copy-Item|Expand-Archive|WriteAll|\.write\(|json\.dump\()", re.I)
+_ALIASES = re.compile(r"^\s*(?:&\s*)?(del|copy|move|ren|ri|rni|sc|ac|clc|cpi|mi|ni|rm|cp|mv)\b", re.I)
+_PARTS = re.compile(r"&&|\|\||[;|\n]")
 _REDIRECT = re.compile(r">{1,2}\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s|;&<>]+))")
 # Fluent's structure checks, for a message written its way: a bold prompt line, then nothing after it
 _TERMINATOR = re.compile(r"^[ \t]*\*\*(?:(?:Type|Write)\b[^*\n]*|Answer[ \t]+\w[^*\n]*)\*\*[^\w\n]*$", re.M)
@@ -189,6 +195,8 @@ def find_leak(text, answers):
     """What in the message leaks an answer -> a few words, or None. Fluent's checks on its own prompt line (anything
     after it, two of them, an answer-key line before it), then Piyo's: the last paragraph — where an exercise ends —
     showing an open answer."""
+    if not answers:
+        return None                         # no exercise open: a summary or feedback is never held back
     terms = list(_TERMINATOR.finditer(text))
     if len(terms) > 1:
         return "two exercise prompts"
@@ -228,7 +236,7 @@ def session_start(_payload):
         return "[Piyo] Piyo isn't set up yet: say \"set up Piyo\" (or use the prompt Set up Piyo) to start.\n"
     if not _keeps():
         return "[Piyo] Keeping practice rounds is off in Surasura, so Piyo keeps no progress or reviews.\n"
-    seen = practice_rounds.progress(language, files=practice_rounds.AIM_SCAN)
+    seen = practice_rounds.progress(language)            # every round: the streak is never cut short
     try:
         due = practice_reviews.queue(language)["today"]
     except ValueError:
@@ -275,13 +283,16 @@ def pre_tool_guard(payload):
         hit = _inside(given.get("file_path") or given.get("notebook_path") or "", folders)
     elif name in ("Bash", "PowerShell"):
         command = str(given.get("command") or "")
-        flat = command.replace("\\", "/").lower()
-        for _language, folder in folders:
-            if not any(form in flat for form in _forms(folder)):
-                continue
-            targets = [t for found in _REDIRECT.findall(command) for t in found if t and _inside(t, folders)]
-            if targets or _WRITES.search(command):
-                hit = folder
+        for part in _PARTS.split(command):
+            flat = part.replace("\\", "/").lower()
+            for _language, folder in folders:
+                if not any(form in flat for form in _forms(folder)):
+                    continue
+                targets = [t for found in _REDIRECT.findall(part) for t in found if t and _inside(t, folders)]
+                if targets or _WRITES.search(part) or _ALIASES.match(part):
+                    hit = folder
+                    break
+            if hit:
                 break
     if not hit:
         return ""
@@ -291,7 +302,16 @@ def pre_tool_guard(payload):
 
 def pre_compact(_payload):
     from app import practice_rounds
-    saved = [language for language, _f in practice_folders() if practice_rounds.backup_to(language, "precompact")]
+    import shutil
+    from datetime import datetime
+    saved = []
+    for language, folder in practice_folders():
+        if practice_rounds.backup_to(language, "precompact-" + datetime.now().strftime("%Y%m%d-%H%M%S")):
+            saved.append(language)
+        backups = os.path.join(folder, practice_rounds.BACKUPS)
+        older = sorted(n for n in os.listdir(backups) if n.startswith("precompact-") and not n.endswith(".part"))
+        for name in older[:-PRECOMPACT_KEPT]:           # the newest few kept: one bad state never replaces them all
+            shutil.rmtree(os.path.join(backups, name), ignore_errors=True)
     return "[Piyo] Practice files backed up before compacting.\n" if saved else ""
 
 

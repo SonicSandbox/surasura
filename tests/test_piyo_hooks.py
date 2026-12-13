@@ -150,6 +150,8 @@ def test_session_start_says_streak_and_reviews_due_or_offers_setup(monkeypatch):
     round_id = pr.new_id()
     pr.save("ja", round_id, start={"round": {"kind": "cloze", "role": "friend"}, "words": []})
     pr.save("ja", round_id, results=[{"word": "Q1", "ok": False, "category": "particles", "pattern": "は vs が"}])
+    from tests.test_mcp_piyo_reviews import _due_now
+    _due_now()
     text, _ = hooks.handle("session-start", {})
     assert text.startswith("[Piyo] Welcome back, Mattias: 🔥 1 days in a row") and "/30 min today" in text
     assert "1 review due" in text and "learn with Piyo" in text
@@ -159,7 +161,9 @@ def test_pre_compact_and_session_end_back_up():
     _set_up("ja")
     pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
     text, _ = hooks.handle("pre-compact", {})
-    assert "backed up" in text and os.listdir(os.path.join(pr.folder("ja"), "backups", "precompact"))
+    copies = [n for n in os.listdir(os.path.join(pr.folder("ja"), "backups")) if n.startswith("precompact-")]
+    assert "backed up" in text and len(copies) == 1
+    assert os.listdir(os.path.join(pr.folder("ja"), "backups", copies[0]))
     hooks.handle("session-end", {})
     assert os.path.isdir(os.path.join(pr.folder("ja"), "backups", datetime.now().strftime("%Y%m%d")))
 
@@ -212,3 +216,38 @@ def test_cli_piyo_hook_reads_stdin_and_never_opens_the_json_channel(project_root
     out = io.StringIO()
     assert hooks.main(["stop"], stdin=io.StringIO(""), stdout=out) == 0 and out.getvalue() == ""
     assert hooks.main(["sideways"], stdin=io.StringIO("{}"), stdout=out) == 2
+
+
+# --- after the whole-branch review (2026-12-13) ------------------------------------------------------------------ #
+def test_a_mix_warm_up_that_names_its_word_is_not_blocked(tmp_path):
+    mix = dict(BRIEF, round=dict(BRIEF["round"], kind="mix"))
+    assert _stop(_transcript(tmp_path, ("start", mix), ("say", "Warm-up: 冒険 はどういう意味?"))) is None
+
+
+def test_two_bold_lines_in_feedback_are_not_blocked_when_no_exercise_is_open(tmp_path):
+    done = _transcript(tmp_path, ("start", BRIEF), ("save", [{"word": "冒険", "ok": True}, {"word": "議事録", "ok": True}]),
+                       ("say", "**Write this down:** great round.\n\n**Write tomorrow:** a diary entry."))
+    assert _stop(done) is None
+
+
+def test_pre_tool_denies_a_copy_in_and_allows_unrelated_writes_beside_a_read():
+    _set_up("ja")
+    pr.ensure_folders("ja")
+    slash = pr.folder("ja").replace("\\", "/")
+    for command in (f'cp old.json "{slash}/20261201-000000-aaaaaaaa.json"',
+                    f'Copy-Item x.json "{pr.folder("ja")}\\reviews.json"', f'del "{pr.folder("ja")}\\reviews.json"'):
+        assert _deny({"tool_name": "Bash", "tool_input": {"command": command}}), command
+    for command in (f'ls "{slash}" && rm build.log', f'grep ac "{slash}/reviews.json"',
+                    f'cat "{slash}/profile.json" | grep sc'):
+        assert _deny({"tool_name": "Bash", "tool_input": {"command": command}}) is None, command
+
+
+def test_precompact_keeps_the_newest_five_copies(monkeypatch):
+    _set_up("ja")
+    pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
+    backups = os.path.join(pr.folder("ja"), "backups")
+    for n in range(7):
+        os.makedirs(os.path.join(backups, f"precompact-20261201-00000{n}"))
+    hooks.handle("pre-compact", {})
+    kept = sorted(n for n in os.listdir(backups) if n.startswith("precompact-"))
+    assert len(kept) == 5 and kept[0] == "precompact-20261201-000003"

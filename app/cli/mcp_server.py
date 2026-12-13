@@ -1277,12 +1277,12 @@ def mix_start(seen):
     return f"Their newest {of} answers kept: {right} right ({share}%), so {where}."
 
 
-def _progress(language):
-    """practice_rounds.progress for a round's brief (the newest AIM_SCAN round files), or None when it can't be read
-    just now (a round still starts)."""
+def _progress(language, every=False):
+    """practice_rounds.progress for a round's brief (the newest AIM_SCAN round files; every: all of them, for a streak
+    that is never cut short), or None when it can't be read just now (a round still starts)."""
     from app import practice_rounds
     try:
-        return practice_rounds.progress(language, files=practice_rounds.AIM_SCAN)
+        return practice_rounds.progress(language, files=None if every else practice_rounds.AIM_SCAN)
     except Exception:
         contract.log.exception("mcp: the practice progress wasn't read")
         return None
@@ -1391,7 +1391,7 @@ def today_tool(state, language=None):
     keep = state.keep_rounds()
     seen, due = {}, 0
     if keep:
-        seen = _progress(lang) or {}
+        seen = _progress(lang, every=True) or {}
         try:
             due = practice_reviews.queue(lang)["today"]
         except ValueError:
@@ -1410,7 +1410,10 @@ def today_tool(state, language=None):
         out["daily_minutes"] = learner["daily_minutes"]
     todays = 0
     try:
-        todays = len(anki_words(state, lang, "today", ANKI_WORDS_MOST))
+        words = [w.get("word") for w in anki_words(state, lang, "today", ANKI_WORDS_MOST) if w.get("word")]
+        todays = len(words)
+        if words:
+            out["todays_word_list"] = words
     except Exception as e:                  # Anki closed or busy, no deck: today's words are left out, never a failure
         out["anki"] = "closed" if getattr(e, "anki", None) == "closed" else "unavailable"
     out["todays_words"] = todays
@@ -2128,7 +2131,7 @@ def build(state=None, warm=True, serving=False, calls=None):
         daily_minutes (5-240), goal (travel, work, an exam…), style (conversational, academic, immersive, balanced),
         interests (up to 10), focus (up to 5 areas they want) and plan (up to 12 short lines: a week's schedule and
         milestones). With nothing given it reads the profile and says what the setup still misses; else it sets what
-        is given ("" or [] clears one) and keeps the rest. start_over: the old profile is kept beside it, the new one
+        is given ("" or [] clears one; daily_minutes 0) and keeps the rest. start_over: the old profile is kept beside it, the new one
         starts from what is given. Set it only with what the learner tells you. Writes only Surasura's own profile file (with start_over, its copy
         too)."""
         return _answered(profile_tool, state, {"explain_in": explain_in, "level": level, "interests": interests,

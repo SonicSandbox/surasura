@@ -59,10 +59,12 @@ def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(
     miss = {"word": "Q1", "ok": False, "category": "particles", "severity": "yellow", "score": 5,
             "pattern": "は vs が for a new topic"}
     _round("cloze", datetime.now() - timedelta(minutes=30), results=[miss])
+    from tests.test_mcp_piyo_reviews import _due_now
+    _due_now()                                                          # the miss's hours have passed
     got = _data(_today(state, monkeypatch))
     assert got["name"] == "Mattias" and got["set_up"] is True and got["streak"] == 1
     assert got["keeps_streak_today"] is True and got["minutes_today"] >= 20 and got["daily_minutes"] == 30
-    assert got["reviews_due"] == 1 and got["todays_words"] == 2 and got["aim_at"][0]["category"] == "particles"
+    assert got["reviews_due"] == 1 and got["todays_words"] == 2 and got["todays_word_list"] == ["冒険", "議事録"] and got["aim_at"][0]["category"] == "particles"
     assert [s["step"] for s in got["suggest"]] == ["review", "mix", "today's words", "listening"]
     assert "surasura_listening_round" in got["suggest"][3]["call"]
     assert "Start nothing until they pick" in got["how_to_use"]

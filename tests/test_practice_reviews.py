@@ -134,3 +134,16 @@ def test_grade_of_and_mastery_of_edges():
     assert rv.mastery_of({}) == 0
     for days, level in ((0.5, 1), (1, 2), (6.9, 2), (7, 3), (21, 4), (59, 4), (60, 5), (400, 5)):
         assert rv.mastery_of({"reviews": 3, "state": {"stability": days}}) == level, days
+
+
+def test_a_zero_stability_or_a_wrong_count_is_out_of_shape():
+    good = {"items": {"particles-x": {"label": "x", "state": {"stability": 1.0, "stability_fast": 1.0,
+                                                             "difficulty": 5.0}, "reviews": 1, "due": None}}}
+    assert rv.shape_ok(good)
+    for bad in ({"stability": 0}, {"stability_fast": 0}):
+        item = json.loads(json.dumps(good))
+        item["items"]["particles-x"]["state"].update(bad)
+        assert not rv.shape_ok(item)
+    item = json.loads(json.dumps(good))
+    item["items"]["particles-x"]["reviews"] = "3"
+    assert not rv.shape_ok(item)

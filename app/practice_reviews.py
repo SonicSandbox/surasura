@@ -102,10 +102,18 @@ def shape_ok(data):
             return False
         state = item.get("state")
         if state is not None and not (isinstance(state, dict) and all(
-                isinstance(state.get(k), (int, float)) and not isinstance(state.get(k), bool)
-                for k in ("stability", "stability_fast", "difficulty"))):
+                _number(state.get(k)) for k in ("stability", "stability_fast", "difficulty"))
+                and state["stability"] > 0 and state["stability_fast"] > 0):
+            return False                    # (a zero stability would stop FSRS-7 rating the item ever again)
+        if not all(_number(item[k]) for k in ("reviews", "lapses") if k in item):
+            return False
+        if not all(item[k] is None or isinstance(item[k], str) for k in ("last", "due") if k in item):
             return False
     return True
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def load(language):
@@ -205,13 +213,13 @@ def _due_date(item):
 
 
 def due(language, now=None, limit=10):
-    """The items due by the end of today, the least likely remembered first (FSRS-7's retrievability now), at most
-    `limit`, each as `view` shows it."""
+    """The items due now (late ones too; one missed this morning waits for its hours, not the next brief), the least
+    likely remembered first (FSRS-7's retrievability now), at most `limit`, each as `view` shows it."""
     now = now or datetime.now()
     rows = []
     for item in load(language).values():
-        day = _due_date(item)
-        if day is None or day > now.date() or not isinstance(item.get("state"), dict):
+        when = _when(item.get("due"))
+        if when is None or when > now or not isinstance(item.get("state"), dict):
             continue
         last = _when(item.get("last")) or now
         rows.append((fsrs7.retrievability(item["state"], max((now - last).total_seconds() / 86400, 0)), item))
@@ -225,16 +233,18 @@ def queue(language, now=None):
     now = now or datetime.now()
     today = now.date()
     items = load(language)
-    counts = {"today": 0, "tomorrow": 0, "this_week": 0, "later": 0}
+    counts = {"today": 0, "later_today": 0, "tomorrow": 0, "this_week": 0, "later": 0}
     soonest = None
     for item in items.values():
-        day = _due_date(item)
-        if day is None:
+        when = _when(item.get("due"))
+        if when is None:
             continue
-        bucket = ("today" if day <= today else "tomorrow" if day == today + timedelta(days=1)
+        day = when.date()
+        bucket = ("today" if when <= now else "later_today" if day == today
+                  else "tomorrow" if day == today + timedelta(days=1)
                   else "this_week" if day <= today + timedelta(days=6) else "later")
         counts[bucket] += 1
-        if day > today and (soonest is None or item["due"] < soonest):
-            soonest = item["due"]
+        if when > now and (soonest is None or when < soonest):
+            soonest = when
     return dict(counts, items=len(items), mastered=sum(mastery_of(i) == 5 for i in items.values()),
-                due=due(language, now, SHOWN_MOST), soonest=str(soonest)[:16] if soonest else None)
+                due=due(language, now, SHOWN_MOST), soonest=soonest.isoformat(timespec="minutes") if soonest else None)

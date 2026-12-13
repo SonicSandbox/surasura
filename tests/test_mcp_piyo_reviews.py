@@ -120,9 +120,13 @@ def test_surasura_reviews_lists_the_queue_read_only():
     async def calls(client):
         return _data(await client.call_tool("surasura_reviews", {}))
     got = _run(state, calls)
-    assert got["items"] == 1 and got["today"] + got["tomorrow"] == 1 and got["mastered"] == 0
-    assert "least remembered first" in got["how_to_read"]
+    assert got["items"] == 1 and got["today"] == 0 and got["mastered"] == 0       # a miss waits for its hours
+    assert got["later_today"] + got["tomorrow"] == 1 and got["soonest"]
     assert open(practice_reviews.path("ja"), encoding="utf-8").read() == before
+    _due_now()
+    got = _run(state, calls)
+    assert got["today"] == 1 and got["due"][0]["label"] == WA_GA["pattern"]
+    assert "least remembered first" in got["how_to_read"]
 
 
 def test_a_pattern_that_is_a_round_word_is_refused():

@@ -345,8 +345,12 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None, d
         from app import practice_reviews
         try:
             reviewed = practice_reviews.apply(language, round_id, results)
-        except ValueError as e:             # reviews.json can't be read: the round is kept, the reviews left alone
-            data = dict(data, reviews_note=str(e))
+        except Exception as e:              # reviews.json can't be read or is busy: the round is saved all the same,
+            import logging                  # and says so (a save that looked failed would be sent again, twice kept)
+            logging.getLogger(__name__).exception("Piyo's reviews weren't updated for %s", round_id)
+            data = dict(data, reviews_note=str(e) if isinstance(e, ValueError) else
+                        "The round is saved; its reviews weren't updated this time (the reviews file was busy or "
+                        "unreadable). Don't save the results again.")
         else:
             if reviewed:
                 data = dict(data, reviewed=reviewed)
@@ -882,8 +886,8 @@ _DATED = re.compile(r"\d{8}\Z")
 
 def backup_to(language, name):
     """Copy every file of practice/ (rounds, reviews, profile: the folders in it aside) into practice/backups/<name>/,
-    replacing what was there -> the folder, or None when there is nothing to copy. A file that can't be copied is
-    passed over (logged)."""
+    replacing what was there -> the folder, or None when there is nothing to copy or a file can't be copied (logged;
+    the copy before it stays: a folder there is always a whole copy)."""
     import shutil
     source = folder(language)
     try:
@@ -893,13 +897,19 @@ def backup_to(language, name):
     if not files:
         return None
     target = os.path.join(source, BACKUPS, name)
-    os.makedirs(target, exist_ok=True)
+    building = target + ".part"             # copied whole first: a dated folder there is a finished one
+    shutil.rmtree(building, ignore_errors=True)
+    os.makedirs(building, exist_ok=True)
     for entry in files:
         try:
-            shutil.copy2(entry.path, os.path.join(target, entry.name))
+            shutil.copy2(entry.path, os.path.join(building, entry.name))
         except OSError:
             import logging
             logging.getLogger(__name__).exception("Piyo's backup passed over %s", entry.name)
+            shutil.rmtree(building, ignore_errors=True)
+            return None
+    shutil.rmtree(target, ignore_errors=True)
+    os.replace(building, target)
     return target
 
 

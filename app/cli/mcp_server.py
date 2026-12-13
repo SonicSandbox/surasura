@@ -693,19 +693,23 @@ def cloze_lines(state, language, targets):
     """A cloze round's lines: each round word's best lines in the learner's library as the one reader gives them
     (`_library_lines`: the sentence dictionary's ranking, from the files *Spoilers* lets in), the word left out as
     BLANK where the line writes it (the dictionary's own surface: 待って of 待つ leaves ＿＿て) — a line kept only when
-    it passes the prompt check with the word as its answer (the word twice, a kanji that gives it away: the next
-    line) -> ([{word, line, from}], [the round words with no such line]), in the round's order."""
+    it passes the prompt check with the word and every later round word as its answers (the word twice, a kanji
+    that gives it away, a word still to come: the next line) -> ([{word, line, from}], [the round words with no such
+    line]), in the round's order."""
     from app import practice
     found = {w["orth"]: w for w in _library_lines(state, language, [{"word": w["orth"]} for w in targets],
                                                   len(targets), surfaces=True)}
     out, none = [], []
-    for w in targets:
+    for at, w in enumerate(targets):
+        # the word and those still to come (never a later word in an earlier word's line: produce's R5), at most
+        # what one check takes
+        hidden = [w["orth"]] + [t["orth"] for t in targets[at + 1:]][:practice.WORDS_MOST - 1]
         for line in (found.get(w["orth"]) or {}).get("lines", []):
             surface = line.get("surface") or ""
             if not surface or surface not in line["line"]:
                 continue
             blanked = line["line"].replace(surface, BLANK)
-            if len(blanked) <= practice.LOOK_CHARS and check(state, blanked, practice.PROMPT, language, answers=[w["orth"]])["pass"]:
+            if len(blanked) <= practice.LOOK_CHARS and check(state, blanked, practice.PROMPT, language, answers=hidden)["pass"]:
                 out.append({"word": w["orth"], "line": blanked, "from": line["from"]})
                 break
         else:

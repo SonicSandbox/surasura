@@ -131,13 +131,10 @@ def test_a_cloze_round_gives_its_lines_from_the_library_with_the_word_left_out_a
                                                                        "source": "struggling"}))
     assert brief["round"]["kind"] == "cloze"
     lines = {line["word"]: line for line in brief["cloze_lines"]}
-    assert set(lines) == {"危険", "準備", "冒険"}
-    assert lines["危険"] == {"word": "危険", "line": "冒険は＿＿だが、価値がある。", "from": "第01話.txt"}
-    assert lines["準備"]["line"] == "冒険の＿＿はできていますか？"
-    # 冒険's line hides every 冒険 it has, and no kept line shows its own word
-    for word, line in lines.items():
-        assert mcp_server.BLANK in line["line"] and word not in line["line"]
-    assert "no_line" not in brief
+    # the round is 危険, 準備, 冒険: 危険's and 準備's only lines say 冒険, still to come — never a later word in an
+    # earlier word's line, so the AI writes theirs; 冒険, the last, has its own
+    assert brief["no_line"] == ["危険", "準備"]
+    assert lines == {"冒険": {"word": "冒険", "line": "＿＿は危険だが、価値がある。", "from": "第01話.txt"}}
     assert any("from cloze_lines in their order" in rule for rule in brief["rules"])
     assert any("ask them to fill in the word" in rule for rule in brief["rules"])      # Anki's: words they know
     assert brief["next"].startswith("Show the first line of cloze_lines now")
@@ -155,6 +152,15 @@ def test_a_cloze_of_words_still_ahead_offers_a_choice_and_a_word_with_no_line_is
     assert "give a choice of 3 with each line" in rules
     assert "no line from the learner's content that hides them well: 議事録" in rules
     assert 'surasura_check_text(line, mode="chat", targets=[the word])' in rules
+
+
+def test_a_cloze_line_is_blanked_where_the_line_writes_its_word():
+    """準備 alone: 冒険の準備は… is its line, the blank where the dictionary found the word."""
+    _library("ja", JA_LINES, [JA_DECK])
+    state = _state(known_texts=JA_LINES)
+    lines, none = mcp_server.cloze_lines(state, "ja", [{"orth": "準備"}, {"orth": "危険"}])
+    assert lines == [{"word": "準備", "line": "冒険の＿＿はできていますか？", "from": "第01話.txt"},
+                     {"word": "危険", "line": "冒険は＿＿だが、価値がある。", "from": "第01話.txt"}] and none == []
 
 
 def test_a_cloze_line_comes_only_from_what_spoilers_lets_in(monkeypatch):

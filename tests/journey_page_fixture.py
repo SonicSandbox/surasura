@@ -303,8 +303,9 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     }
     if pn:
         head["pn"] = pn
-    # SHAPE 1.3: Ready to watch's list, as the render makes it (`journey_render._ready_list`): the unwatched episodes
-    # there, fewest new words first (a ready one none; another its own new words, at least one), then the higher %
+    # SHAPE 1.3: Ready to watch's list, shaped as the render's (`journey_render._ready_list`; the fixture has no plan,
+    # so a stand-in count): the unwatched episodes there, fewest new words first (a ready one none; another its own
+    # new words, at least one), then the higher %
     head["ready_list"] = [[k, n] for n, _p, k in sorted(
         (0 if e[10] & 8 else max(e[7], 1), -e[6], k) for k, e in enumerate(eps) if not e[10] & 3)[:5]]
     return {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}

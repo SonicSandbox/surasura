@@ -274,3 +274,34 @@ def test_with_no_plan_the_ready_list_is_empty(language, setup):
     # no Generate's counts: nothing can be counted, so no list (the page then draws no section)
     assert _ready_list(jr.build(language, rows, facts=_facts(), pitch=_NoPitch())) == []
     assert _ready_list(jr.build(language, [], pitch=_NoPitch())) == []
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_episodes_own_new_word_counts_on_the_ready_list_where_its_plan_line_lacks_it(language, setup):
+    # ep03's line holds no listed word (an older plan's), yet its own w3 is on the page, not learned: it counts 1
+    rows, plan, w = setup(language, lines=[[0, 2, 1, 1], [2, 3, 0, 2], []])
+    out = jr.build(language, rows, facts=_facts(), backlog=set(w), plan=plan, pitch=_NoPitch())
+    assert _ready_list(out) == [[2, 1], [0, 2], [1, 2]]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_older_plans_set_phrase_uses_count_once_on_the_ready_list(language):
+    # an older plan keeps a file's set-phrase uses apart ("ph"): w0 inside a phrase in ep02 counts; met both in and out
+    # of a phrase, once
+    rows, plan, w = _setup(language, learned={2, 3})
+    for main, n in (([2, 3, 4, 1], 1), ([2, 3, 0, 1], 1)):
+        lines = [{"main": [0, 2, 1, 1], "ph": (), "prog": (100, 90)}, {"main": main, "ph": [0, 1], "prog": (100, 90)},
+                 {"main": [3, 1, 4, 5], "ph": (), "prog": (100, 90)}]
+        out = jr.build(language, rows, facts=_facts(), plan=Counts({}, plan.files, plan.keys, lines), pitch=_NoPitch())
+        assert _ready_list(out) == [[2, 0], [1, n], [0, 2]], main
+
+
+def test_the_ready_list_takes_five_and_puts_an_unknown_share_after_a_known_one():
+    # straight on the list's own rule: seven episodes one new word each; ep 0's % known unknown (None), ep 3's not a
+    # number: both after every known share, then library order; five kept
+    eps = [[None] * 14 for _ in range(7)]
+    for e, pct in enumerate([None, 80.0, 99.0, "x", 85.0, 90.0, 70.0]):
+        eps[e][6] = pct
+    assert jr._ready_list({e: 1 for e in range(7)}, eps) == [[2, 1], [5, 1], [4, 1], [1, 1], [6, 1]]
+    assert jr._ready_list({}, eps) == []
+    assert jr._ready_list({9: 1}, eps) == []          # an index the page lacks: no list, never the page's draw

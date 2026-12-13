@@ -543,11 +543,27 @@
         const [i0] = list[list.length - 1];
         r = await press(() => rows[rows.length - 1].click());
         ok("…and a click on a row opens that episode, the picker closed", J.S.ep === i0 && !rail.isOpen(), `${J.S.ep} vs ${i0}`);
-        const real = page.readyList;
-        page.readyList = () => [];
+        const H = page.head, kept = H.ready_list, [w0] = kept[0];
+        H.eps[w0][10] |= 1;                              /* watched on the page since the Generate: its row goes */
+        await press(() => rail.picker());
+        ok("…an episode marked watched since leaves the list", !page.readyList().some(([i]) => i === w0) && page.readyList().length === kept.length - 1 && rail._p.list.filter((k) => k[0] === "r").length === kept.length - 1, rail._p.list.slice(0, 7).join(" "));
+        rail.close(); H.eps[w0][10] &= ~1;
+        const twin = page.readyList().map(([i]) => i).find((i) => page.canPre(i) && !page.ep(i).pre.on);
+        if (twin != null) {                              /* its stone pressed in the list: its show's row shows the same */
+          await press(() => rail.picker());
+          const P2 = rail._p, k = page.readyList().findIndex(([i]) => i === twin);
+          P2.scroll.scrollTop = 0; P2.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
+          const rrow = P2.rows.get("r" + k);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          const want = page.stone(twin, twin === page.where().ep), got = rrow.querySelector(".st").outerHTML;
+          ok("…a stone pressed on a Ready to watch row is marked there at once", page.ep(twin).pre.on && got === (new DOMParser().parseFromString(want, "text/html").body.firstElementChild || {}).outerHTML, `${page.ep(twin).pre.on}`);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          rail.close();
+        }
+        delete H.ready_list;                             /* a page from before any Generate: no list in its head */
         await press(() => rail.picker());
         ok("…with no list (no Generate yet) the picker has no such group", !rail._p.list.includes("gr") && rail._p.list[0] !== "r0", rail._p.list.slice(0, 3).join(" "));
-        rail.close(); page.readyList = real;
+        rail.close(); H.ready_list = kept;
       }
       r = await press(() => { rail.picker(); rail.close(); });
       budget(ok, "open then close the picker with no press inside", r, ["doc", "picker"]);

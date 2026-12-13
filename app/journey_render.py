@@ -25,6 +25,7 @@ this module, so a 3.0.18 learner's journey is what it was.
 import base64
 import math
 import gzip
+import heapq
 import json
 import os
 import re
@@ -1268,12 +1269,12 @@ def _new_words(plan, names, eps, kw, by_name):
 
 
 def _ready(new_words):
-    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): not watched, its file
-    there, and every word in it learned, wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned)
-    — known (studied in Anki at least once: the known-words sync reads only studied notes, `anki_sync`) or ignored.
-    Both are off the list at the run the page is drawn from, so a word still listed is one not learned yet: a card made
-    but never studied counts against it. `new_words` `_new_words`': ready is none left; no plan, or no line for an
-    episode: not ready (today's look)."""
+    """The episodes ready to watch -> [episode index] (READY-WATCH, 3.0.23; the flag's bit 8): every word in it learned,
+    wherever it was first met (READY-LEARNED, 3.0.24, Sonic: ready means learned) — known (studied in Anki at least
+    once: the known-words sync reads only studied notes, `anki_sync`) or ignored. Both are off the list at the run the
+    page is drawn from, so a word still listed is one not learned yet: a card made but never studied counts against it.
+    `new_words` `_new_words`' (which already left out the watched, the missing, a set-aside namesake and an episode with
+    no plan line): ready is none left."""
     return [e for e, n in new_words.items() if n == 0]
 
 
@@ -1281,8 +1282,12 @@ def _ready_list(new_words, eps):
     """*Ready to watch*'s list -> [[episode index, new words], …] (Sonic's feature 2, 2026-12-13): the episodes with the
     fewest new words, then the higher *% known* (the picker's own figure, `eps`' 6), then library order; at most
     `READY_LIST_MAX`. `new_words` `_new_words`' (so the ▶'s skips: watched, missing, a set-aside namesake)."""
-    order = sorted(new_words, key=lambda e: (new_words[e], -(eps[e][6] if eps[e][6] is not None else -1), e))
-    return [[e, new_words[e]] for e in order[:READY_LIST_MAX]]
+    try:
+        order = heapq.nsmallest(READY_LIST_MAX, new_words, key=lambda e: (
+            new_words[e], -(eps[e][6] if isinstance(eps[e][6], (int, float)) else -1), e))
+        return [[e, new_words[e]] for e in order]
+    except Exception:                                   # never the page's draw: no list, as with no plan
+        return []
 
 
 def _ahead(plan, names, word_eps, word_id, by_name=None, kw=None):

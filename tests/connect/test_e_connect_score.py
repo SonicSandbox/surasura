@@ -498,7 +498,30 @@ def test_a_new_arrivals_episode_still_gives_cards_before_the_next_generate(monke
     key = _key(EASY, "冒険")
     got = sentences.choose("ja", [key, FEST], here=new, dial=sentences.BEST, files=[new], young={})
     assert _texts(got[key]) == [EASY] and got[key][0].here and got[key][0].cost is None
-    assert got[FEST] == [], "a row of the table: the score's answer (its one file is outside `files`)"
+    assert got[FEST] == [], "a row of the table: its one file is outside `files`, and the library search inside them finds none either"
+
+
+ZH_EASY = "今天我们要去台北的夜市吃东西。"        # zh/night_market.srt's line 1 (its 我们 / 今天 known)
+ZH_HARD = "台北的夜市每天晚上都很热闹，人山人海。"
+
+
+@pytest.mark.parametrize("lang,word,easy,hard", [("ja", "冒険", None, None), ("zh", "夜市", ZH_EASY, ZH_HARD)])
+def test_best_a_table_row_with_no_line_it_can_use_goes_on_to_the_library_search(monkeypatch, lang, word, easy, hard):
+    # why (COME-BACK-TO 12-13, CONNECT-28 s3): a word that is no row of the table gets the library search; a row whose
+    # lines can't be made (here: their media can't be cut) got [] — no sentence at all, though the library holds a line
+    # it can make. Under Best now as under Nearest: the score's empty row goes on to the list and the library search
+    from tests.connect.test_kantan_sd_dial import EASY, HARD, _key, _lemmas
+    from tests.connect.test_kantan_sd_dial import _library as indexed
+    easy, hard = easy or EASY, hard or HARD
+    (new,) = indexed(lang, {"新着第01話.txt": [easy]}, known=_lemmas(easy, lang) - {word})
+    w = World(monkeypatch, language=lang)
+    key = _key(easy, word, lang)
+    w.table(key, [("ep01", [hard])], word)                  # a row of the table, its one line where media can't be cut
+    w.place("ep01", 1)
+    got = sentences.choose(lang, [key], here=new, dial=sentences.BEST, young={}, reach=lambda item: item != 1)[key]
+    assert _texts(got) == [easy] and got[0].here and got[0].cost is None, "the library search's line"
+    assert sentences.choose(lang, [key], here=new, dial=sentences.NEAREST, young={},
+                            reach=lambda item: item != 1)[key][:1] == got[:1], "Nearest finds it as before"
 
 
 def test_nearest_in_an_episode_the_table_holds_no_line_of_the_word_reads_it_as_today(monkeypatch):

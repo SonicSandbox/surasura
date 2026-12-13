@@ -1,0 +1,406 @@
+"""Piyo's hooks for Claude Code (PIYO-FLUENT s3, 2026-12-13; after Fluent's hooks, github.com/m98/fluent, MIT — the
+ideas, none of their text; every word PROVISIONAL): `surasura-cli piyo-hook <event>` reads the hook's JSON on stdin
+and answers on stdout, as Claude Code's hooks expect. A plugin Surasura writes into its own folder (`write_plugin`,
+User Files/piyo-plugin/) points Claude Code at it; Settings → Connections' Claude Code setup gives the two commands that
+add it. Surasura never edits Claude Code's own settings.
+
+- session-start: one line of the learner's day (streak, minutes against the goal, reviews due), or how to set up Piyo.
+- prompt: in a Piyo conversation only, a one-line reminder that an exercise ends at its question.
+- stop: in a Piyo conversation only, a message whose last paragraph shows an answer still open (a round word not yet
+  answered in a cloze, produce or review round, or the answer of the newest prompt check) is blocked once, with what
+  to do: void the item, save no result for it, pose another.
+- pre-tool: an edit of a file in a Surasura practice/ folder (Write, Edit, MultiEdit, NotebookEdit), or a shell command
+  that writes there, is denied: Piyo's files are written through its tools.
+- pre-compact and session-end: a copy of practice/ (precompact/, and the day's dated one).
+
+Every event is silent outside what it is for, and a failure anywhere is logged and answered with nothing (exit 0):
+a hook must never stop the learner's AI. The data lives where the server keeps it (practice_rounds.folder).
+`tests/test_piyo_hooks.py`.
+"""
+import json
+import logging
+import os
+import re
+import sys
+
+log = logging.getLogger(__name__)
+LANGUAGES = ("ja", "zh")
+EVENTS = ("session-start", "prompt", "stop", "pre-tool", "pre-compact", "session-end")
+PIYO_TOOLS = ("surasura_practice_start", "surasura_today")
+OPEN_KINDS = ("cloze", "produce", "review", "mix")       # the kinds whose round words stay hidden until answered
+PLUGIN = "piyo-plugin"
+MARKER = "made-by-surasura.txt"
+MARKER_TEXT = ("Surasura made this folder (Piyo's hooks for Claude Code) and writes it again when its install moves. "
+               "Delete this file to keep your own changes: Surasura then leaves the folder alone.\n")
+REMINDER = ("[Piyo] If your next message poses an exercise, end it at the question: no answer, no hint of it, nothing "
+            "after it.")
+BLOCK = ("ANSWER SHOWN: the end of your message shows {what} — an answer the learner hasn't given yet. That item is "
+         "spent: tell them in a line it doesn't count, save no result for it, and pose a different item, ending at "
+         "its question. Keep the answer to yourself.")
+DENY = ("Piyo's files in {folder} are written only through Surasura's tools (surasura_save_round, surasura_profile): "
+        "a direct change could break the learner's rounds, reviews or profile. Use the tools instead.")
+# A shell command that writes: these verbs (with a practice/ path in the command), or a redirect into one
+_WRITES = re.compile(r"(\bsed\s+(-\w*\s+)*-i|\brm\b|\bmv\b|\btee\b|\btruncate\b|\brmdir\b|\bdel\b|\berase\b|"
+                     r"Remove-Item|Set-Content|Add-Content|Clear-Content|Out-File|Move-Item|Rename-Item|New-Item|"
+                     r"\bri\b|\bsc\b|\bac\b|WriteAll|\.write\(|json\.dump\()", re.I)
+_REDIRECT = re.compile(r">{1,2}\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s|;&<>]+))")
+# Fluent's structure checks, for a message written its way: a bold prompt line, then nothing after it
+_TERMINATOR = re.compile(r"^[ \t]*\*\*(?:(?:Type|Write)\b[^*\n]*|Answer[ \t]+\w[^*\n]*)\*\*[^\w\n]*$", re.M)
+_ANSWER_KEY = re.compile(r"^[ \t]*\**[ \t]*(?:answer|correct answer|answer key|expected|答案|正确答案|正解|答え)"
+                         r"[ \t]*\**[ \t]*[:：]", re.I | re.M)
+_KANA = re.compile(r"[぀-ヿ]+\Z")
+
+
+# --- where Piyo's files are --------------------------------------------------------------------------------- #
+def practice_folders():
+    """Each language's practice/ folder that is there -> [(language, folder)]."""
+    from app import practice_rounds
+    out = []
+    for language in LANGUAGES:
+        try:
+            path = practice_rounds.folder(language)
+        except Exception:
+            continue
+        if os.path.isdir(path):
+            out.append((language, path))
+    return out
+
+
+def _forms(path):
+    """A folder as a command may write it: its own form, with / for \\, and Git Bash's /c/… form; lowercase."""
+    plain = os.path.normcase(os.path.abspath(path)).replace("\\", "/").lower().rstrip("/")
+    forms = {plain}
+    if re.match(r"[a-z]:/", plain):
+        forms.add("/" + plain[0] + plain[2:])
+    return forms
+
+
+def _inside(path, folders):
+    path = re.sub(r"^/([a-zA-Z])/", r"\1:/", str(path))       # Git Bash's /c/… is C:/…
+    try:
+        target = os.path.normcase(os.path.abspath(os.path.expanduser(path)))
+    except (TypeError, ValueError):
+        return None
+    for _language, folder in folders:
+        root = os.path.normcase(os.path.abspath(folder))
+        if target == root or target.startswith(root + os.sep):
+            return folder
+    return None
+
+
+# --- the transcript ----------------------------------------------------------------------------------------- #
+def _entries(transcript_path):
+    try:
+        with open(transcript_path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    yield entry
+    except (OSError, TypeError):
+        return
+
+
+def _blocks(entry):
+    content = (entry.get("message") or {}).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _tool(name):
+    """A tool_use's Surasura tool name (mcp__surasura__surasura_save_round -> surasura_save_round), else ''."""
+    last = str(name or "").split("__")[-1]
+    return last if last.startswith("surasura_") else ""
+
+
+def piyo_conversation(transcript_path):
+    """Whether this conversation used Piyo: a surasura_practice_start or surasura_today call in it."""
+    for entry in _entries(transcript_path):
+        if entry.get("type") == "assistant" and any(
+                b.get("type") == "tool_use" and _tool(b.get("name")) in PIYO_TOOLS for b in _blocks(entry)):
+            return True
+    return False
+
+
+def _result_text(block):
+    content = block.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(c.get("text", "") for c in content if isinstance(c, dict))
+    return ""
+
+
+def open_answers(transcript_path):
+    """The answers the learner hasn't given yet: the newest round's words (a cloze, produce, review or mix round) not
+    yet in a saved result, and the answers of the newest prompt check since the last saved result."""
+    calls, words, answered, prompt = {}, [], set(), []
+    for entry in _entries(transcript_path):
+        for block in _blocks(entry):
+            if block.get("type") == "tool_use":
+                name, given = _tool(block.get("name")), block.get("input") or {}
+                calls[block.get("id")] = name
+                if name == "surasura_check_text" and given.get("mode") == "prompt":
+                    prompt = [str(a) for a in given.get("answers") or [] if isinstance(a, str)]
+                elif name == "surasura_save_round" and given.get("results"):
+                    for result in given["results"] if isinstance(given["results"], list) else []:
+                        if isinstance(result, dict):
+                            answered.add(str(result.get("word", "")))
+                            answered.add(str(result.get("review", "")))
+                    prompt = []
+            elif block.get("type") == "tool_result" and calls.get(block.get("tool_use_id")) == "surasura_practice_start":
+                try:
+                    brief = json.loads(_result_text(block))
+                except ValueError:
+                    continue                    # a refused start: the round before it still holds
+                if not isinstance(brief, dict) or "round" not in brief:
+                    continue
+                kind = (brief.get("round") or {}).get("kind")
+                words = [w.get("word") for w in brief.get("round_words") or [] if isinstance(w, dict)
+                         ] if kind in OPEN_KINDS else []
+                answered, prompt = set(), []
+    return [w for w in words if w and w not in answered] + prompt
+
+
+def _last_text(transcript_path):
+    text = ""
+    for entry in _entries(transcript_path):
+        if entry.get("type") == "assistant":
+            chunk = "".join(b.get("text", "") for b in _blocks(entry) if b.get("type") == "text")
+            if chunk.strip():
+                text = chunk
+    return text
+
+
+def _shows(text, answer):
+    """Whether `text` shows `answer`: a word of the learner's language as written; a meaning in another language as a
+    whole word. Too short to tell (a particle, a 1-2 kana reading, a 1-2 letter word) -> never: the server's prompt
+    check (surasura_check_text mode prompt) reads those properly."""
+    answer = answer.strip()
+    if len(answer) < 2 or (_KANA.match(answer) and len(answer) < 3):
+        return False
+    if re.match(r"[A-Za-z]", answer):
+        return len(answer) >= 3 and re.search(r"\b" + re.escape(answer) + r"\b", text, re.I) is not None
+    return answer in text
+
+
+def find_leak(text, answers):
+    """What in the message leaks an answer -> a few words, or None. Fluent's checks on its own prompt line (anything
+    after it, two of them, an answer-key line before it), then Piyo's: the last paragraph — where an exercise ends —
+    showing an open answer."""
+    terms = list(_TERMINATOR.finditer(text))
+    if len(terms) > 1:
+        return "two exercise prompts"
+    if terms:
+        if text[terms[0].end():].strip():
+            return "text after the prompt line"
+        if _ANSWER_KEY.search(text[:terms[0].start()].split("\n#")[-1]):
+            return "an answer line above the prompt"
+    paragraphs = [p for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    last = paragraphs[-1] if paragraphs else ""
+    for answer in answers:
+        if _shows(last, answer):
+            return f"「{answer.strip()}」"
+    return None
+
+
+# --- the events --------------------------------------------------------------------------------------------- #
+def _keeps():
+    from app import practice_rounds
+    from app.cli import verbs
+    return practice_rounds.keeps(verbs.settings())
+
+
+def _language():
+    from app.cli import verbs
+    return verbs.language(None, verbs.settings())
+
+
+def session_start(_payload):
+    from app import practice_reviews, practice_rounds
+    language = _language()
+    try:
+        view = practice_rounds.profile(language)
+    except ValueError:
+        view = {}
+    if practice_rounds.missing(view) and not view:
+        return "[Piyo] Piyo isn't set up yet: say \"set up Piyo\" (or use the prompt Set up Piyo) to start.\n"
+    if not _keeps():
+        return "[Piyo] Keeping practice rounds is off in Surasura, so Piyo keeps no progress or reviews.\n"
+    seen = practice_rounds.progress(language, files=practice_rounds.AIM_SCAN)
+    try:
+        due = practice_reviews.queue(language)["today"]
+    except ValueError:
+        due = 0
+    parts = [f"🔥 {seen['days_in_a_row']} days in a row"]
+    minutes = seen.get("minutes") or {}
+    if view.get("daily_minutes"):
+        parts.append(f"{minutes.get('today', 0)}/{view['daily_minutes']} min today")
+    parts.append(f"📅 {due} review{'s' * (due != 1)} due")
+    lines = [f"[Piyo] {'Welcome back, ' + view['name'] if view.get('name') else 'Welcome back'}: "
+             + " · ".join(parts) + ". Say \"learn with Piyo\" to start today's practice."]
+    for other in LANGUAGES:
+        if other != language:
+            try:
+                n = practice_reviews.queue(other)["today"]
+            except (ValueError, OSError):
+                n = 0
+            if n:
+                lines.append(f"[Piyo] {other}: {n} review{'s' * (n != 1)} due too.")
+    return "\n".join(lines) + "\n"
+
+
+def prompt_reminder(payload):
+    return REMINDER + "\n" if piyo_conversation(payload.get("transcript_path")) else ""
+
+
+def stop_guard(payload):
+    if payload.get("stop_hook_active"):
+        return ""                               # asked once already: never a loop
+    transcript = payload.get("transcript_path")
+    if not transcript or not piyo_conversation(transcript):
+        return ""
+    leak = find_leak(_last_text(transcript), open_answers(transcript))
+    return json.dumps({"decision": "block", "reason": BLOCK.format(what=leak)}, ensure_ascii=False) if leak else ""
+
+
+def pre_tool_guard(payload):
+    folders = practice_folders()
+    if not folders:
+        return ""
+    name, given = str(payload.get("tool_name") or ""), payload.get("tool_input") or {}
+    hit = None
+    if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        hit = _inside(given.get("file_path") or given.get("notebook_path") or "", folders)
+    elif name in ("Bash", "PowerShell"):
+        command = str(given.get("command") or "")
+        flat = command.replace("\\", "/").lower()
+        for _language, folder in folders:
+            if not any(form in flat for form in _forms(folder)):
+                continue
+            targets = [t for found in _REDIRECT.findall(command) for t in found if t and _inside(t, folders)]
+            if targets or _WRITES.search(command):
+                hit = folder
+                break
+    if not hit:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                              "permissionDecisionReason": DENY.format(folder=hit)}}, ensure_ascii=False)
+
+
+def pre_compact(_payload):
+    from app import practice_rounds
+    saved = [language for language, _f in practice_folders() if practice_rounds.backup_to(language, "precompact")]
+    return "[Piyo] Practice files backed up before compacting.\n" if saved else ""
+
+
+def session_end(_payload):
+    from app import practice_rounds
+    for language, _folder in practice_folders():
+        practice_rounds.backup_today(language)
+    return ""
+
+
+HANDLERS = {"session-start": session_start, "prompt": prompt_reminder, "stop": stop_guard,
+            "pre-tool": pre_tool_guard, "pre-compact": pre_compact, "session-end": session_end}
+
+
+def handle(event, payload):
+    """One hook event -> (what to print, exit code). Never raises: a failure is logged and answered with nothing."""
+    try:
+        return HANDLERS[event](payload if isinstance(payload, dict) else {}), 0
+    except KeyError:
+        return "", 0 if event in HANDLERS else 2
+    except Exception:
+        log.exception("piyo-hook %s failed", event)
+        return "", 0
+
+
+def main(argv, stdin=None, stdout=None):
+    """`surasura-cli piyo-hook <event>`: the hook's JSON on stdin, the answer on stdout -> the exit code."""
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    if not argv or argv[0] not in HANDLERS:
+        sys.stderr.write(f"surasura-cli piyo-hook: one of {', '.join(EVENTS)}\n")
+        return 2
+    try:
+        raw = stdin.read()
+        payload = json.loads(raw) if raw.strip() else {}
+    except (ValueError, OSError, UnicodeDecodeError):
+        payload = {}
+    text, code = handle(argv[0], payload)
+    if text:
+        try:
+            stdout.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+        stdout.write(text)
+        stdout.flush()
+    return code
+
+
+# --- the plugin Claude Code installs -------------------------------------------------------------------------- #
+def hook_command(command=None):
+    """The shell line that runs `surasura-cli piyo-hook` for this install (mcp_server.server_command's program):
+    the program by its full path with / (Claude Code runs hooks in a POSIX shell on Windows too); a source checkout
+    with its PYTHONPATH in front."""
+    from app.cli import mcp_server
+    exe, args, env = command or mcp_server.server_command()
+    head = '"' + exe.replace("\\", "/") + '"'
+    if args[:2] == ["-m", "app.cli"]:
+        head += " -m app.cli"
+    prefix = "".join(f'{k}="{v.replace(chr(92), "/")}" ' for k, v in env.items())
+    return prefix + head + " piyo-hook"
+
+
+def plugin_files(line):
+    """{relative path: text} of the plugin for `line` (hook_command's)."""
+    from app.practice import NAME
+    def run(event, timeout=10):
+        return [{"hooks": [{"type": "command", "command": f"{line} {event}", "timeout": timeout}]}]
+    hooks = {"hooks": {
+        "SessionStart": run("session-start", 15),
+        "UserPromptSubmit": run("prompt"),
+        "Stop": run("stop"),
+        "PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+                        "hooks": [{"type": "command", "command": f"{line} pre-tool", "timeout": 10}]}],
+        "PreCompact": run("pre-compact", 15),
+        "SessionEnd": run("session-end", 15)}}
+    about = (f"{NAME}'s hooks: the day at a session's start, the answer-leak guard, Piyo's files kept to its tools, "
+             "backups.")
+    return {
+        ".claude-plugin/marketplace.json": json.dumps({"name": "surasura", "owner": {"name": "Surasura"},
+                                                       "plugins": [{"name": "piyo", "source": "./piyo",
+                                                                    "description": about}]}, indent=2),
+        "piyo/.claude-plugin/plugin.json": json.dumps({"name": "piyo", "description": about,
+                                                       "author": {"name": "Surasura"}}, indent=2),
+        "piyo/hooks/hooks.json": json.dumps(hooks, indent=2, ensure_ascii=False),
+        MARKER: MARKER_TEXT,
+    }
+
+
+def plugin_folder():
+    from app.path_utils import get_user_files_path
+    return os.path.join(get_user_files_path(), PLUGIN)
+
+
+def write_plugin(command=None):
+    """Write the plugin into Surasura's own folder (User Files/piyo-plugin/) -> the folder; None when the folder is
+    there without Surasura's marker (the learner's own: left alone). A file is written only when it would change."""
+    from app.anki_sync import _atomic_write_bytes
+    root = plugin_folder()
+    if os.path.isdir(root) and os.listdir(root) and not os.path.isfile(os.path.join(root, MARKER)):
+        return None
+    for rel, text in plugin_files(hook_command(command)).items():
+        path = os.path.join(root, *rel.split("/"))
+        data = (text if text.endswith("\n") else text + "\n").encode("utf-8")
+        try:
+            with open(path, "rb") as f:
+                if f.read() == data:
+                    continue
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _atomic_write_bytes(path, data)
+    return root

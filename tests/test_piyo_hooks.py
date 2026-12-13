@@ -1,0 +1,214 @@
+"""Piyo's Claude Code hooks (app/piyo_hooks.py, PIYO-FLUENT s3, after Fluent's): the leak guard on a cloze round's
+real transcript, the guard on Piyo's files, the day's summary, the backups, the plugin Surasura writes, and the CLI
+branch. Transcripts are written as Claude Code writes them (JSON lines; tool_use and tool_result blocks).
+
+**Why it matters:** a drill whose answer shows is a spent item that would count as learnt; a direct edit of a round
+or the reviews file could cost the learner their history; and a hook that speaks outside Piyo, or fails loudly, would
+get in the way of everything else the learner does with Claude Code.
+"""
+import io
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+
+import pytest
+
+from app import piyo_hooks as hooks
+from app import practice_reviews, practice_rounds as pr
+from tests.test_mcp_server import _set_up
+
+BRIEF = {"language": "ja", "round": {"words": 2, "role": "friend", "kind": "cloze", "source": "known"},
+         "round_words": [{"word": "冒険", "reading": "ぼうけん", "lines": []},
+                         {"word": "議事録", "reading": "ぎじろく", "lines": []}], "round_id": "20261213-200000-aaaaaaaa"}
+
+
+def _transcript(tmp_path, *turns):
+    """A transcript: ("start", brief) · ("check", answers) · ("save", results) · ("say", text) · ("user", text)."""
+    lines, n = [], 0
+    for kind, value in turns:
+        n += 1
+        if kind == "start":
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
+                          "name": "mcp__surasura__surasura_practice_start", "input": {"kind": "cloze"}}]}})
+            lines.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}",
+                          "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}]}})
+        elif kind == "check":
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
+                          "name": "mcp__surasura__surasura_check_text",
+                          "input": {"text": "…", "mode": "prompt", "answers": value}}]}})
+        elif kind == "save":
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
+                          "name": "mcp__surasura__surasura_save_round",
+                          "input": {"round_id": BRIEF["round_id"], "results": value}}]}})
+        elif kind == "say":
+            lines.append({"type": "assistant", "message": {"content": [{"type": "text", "text": value}]}})
+        else:
+            lines.append({"type": "user", "message": {"content": value}})
+    path = tmp_path / "transcript.jsonl"
+    path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def _stop(path, active=False):
+    text, code = hooks.handle("stop", {"transcript_path": path, "stop_hook_active": active})
+    assert code == 0
+    return json.loads(text) if text else None
+
+
+def test_stop_blocks_a_cloze_question_that_shows_its_open_answer(tmp_path):
+    shown = _transcript(tmp_path, ("start", BRIEF), ("check", ["冒険"]), ("say",
+                        "【friend】一行目だよ。\n\n＿＿は危険だが、価値がある。（ヒント：冒険）"))
+    block = _stop(shown)
+    assert block["decision"] == "block" and "「冒険」" in block["reason"] and "save no result" in block["reason"]
+    later = _transcript(tmp_path, ("start", BRIEF), ("say", "＿＿は危険だが、価値がある。\n\n次は議事録の話だよ。"))
+    assert "「議事録」" in _stop(later)["reason"]               # a word still to come shows: blocked too
+
+
+def test_stop_lets_feedback_on_an_answered_item_and_a_clean_question_through(tmp_path):
+    clean = _transcript(tmp_path, ("start", BRIEF), ("check", ["冒険"]), ("say", "＿＿は危険だが、価値がある。何が入る？"))
+    assert _stop(clean) is None
+    after = _transcript(tmp_path, ("start", BRIEF), ("check", ["冒険"]), ("user", "冒険"),
+                        ("save", [{"word": "冒険", "ok": True, "score": 9}]), ("check", ["議事録"]),
+                        ("say", "✅ 冒険、正解！\n\n会議の＿＿を確認してください。何が入る？"))
+    assert _stop(after) is None
+
+
+def test_stop_keeps_fluents_structure_checks(tmp_path):
+    after_prompt = _transcript(tmp_path, ("start", BRIEF), ("say", "## Q1\n\n＿＿は危険だ。\n\n**Type your answer:**\n\n冒険"))
+    assert "after the prompt line" in _stop(after_prompt)["reason"]
+    key = _transcript(tmp_path, ("start", BRIEF), ("say", "## Q1\n\nAnswer: 冒険\n\n**Type your answer:**"))
+    assert "answer line" in _stop(key)["reason"]
+
+
+def test_stop_is_silent_outside_a_piyo_conversation_and_when_stop_hook_active(tmp_path):
+    other = _transcript(tmp_path, ("say", "Here's the fix.\n\nAnswer: 42"))
+    assert _stop(other) is None
+    shown = _transcript(tmp_path, ("start", BRIEF), ("say", "冒険は危険だ。"))
+    assert _stop(shown, active=True) is None
+    assert hooks.handle("stop", {}) == ("", 0)
+
+
+def test_short_answers_are_left_to_the_servers_prompt_check(tmp_path):
+    particle = _transcript(tmp_path, ("start", dict(BRIEF, round_words=[])), ("check", ["が", "ga", "あい"]),
+                           ("say", "猫＿＿来た。何が入る？"))
+    assert _stop(particle) is None
+    recognize = dict(BRIEF, round=dict(BRIEF["round"], kind="recognize"))      # the word shows on purpose
+    meaning = _transcript(tmp_path, ("start", recognize), ("check", ["adventure"]), ("say", "What does 冒険 mean? An adventure?"))
+    assert "adventure" in _stop(meaning)["reason"]
+
+
+def test_a_chat_rounds_words_are_no_secret(tmp_path):
+    chat = _transcript(tmp_path, ("start", dict(BRIEF, round=dict(BRIEF["round"], kind="chat"))),
+                       ("say", "【friend】冒険の話をしようよ。"))
+    assert _stop(chat) is None
+
+
+def test_the_prompt_reminder_only_in_a_piyo_conversation(tmp_path):
+    assert hooks.handle("prompt", {"transcript_path": _transcript(tmp_path, ("say", "hi"))}) == ("", 0)
+    text, _code = hooks.handle("prompt", {"transcript_path": _transcript(tmp_path, ("start", BRIEF))})
+    assert text.startswith("[Piyo] If your next message poses an exercise")
+
+
+def _deny(payload):
+    text, code = hooks.handle("pre-tool", payload)
+    assert code == 0
+    return json.loads(text)["hookSpecificOutput"] if text else None
+
+
+def test_pre_tool_denies_an_edit_of_a_practice_file_and_a_shell_write_but_not_a_read():
+    _set_up("ja")
+    pr.ensure_folders("ja")
+    folder = pr.folder("ja")
+    review = os.path.join(folder, "reviews.json")
+    got = _deny({"tool_name": "Edit", "tool_input": {"file_path": review}})
+    assert got["permissionDecision"] == "deny" and "surasura_save_round" in got["permissionDecisionReason"]
+    assert _deny({"tool_name": "Write", "tool_input": {"file_path": os.path.join(folder, "sessions", "x.md")}})
+    assert _deny({"tool_name": "Write", "tool_input": {"file_path": os.path.join(os.path.dirname(folder), "x.md")}}) is None
+    slash = folder.replace("\\", "/")
+    for command in (f'rm "{slash}/reviews.json"', f"sed -i 's/a/b/' '{slash}/profile.json'",
+                    f'echo {{}} > "{slash}/reviews.json"', f'Remove-Item "{folder}\\reviews.json"',
+                    f'Set-Content -Path "{folder}\\profile.json" -Value x'):
+        assert _deny({"tool_name": "Bash", "tool_input": {"command": command}}), command
+    for command in (f'cat "{slash}/reviews.json"', f'ls "{slash}"', f'cat "{slash}/reviews.json" > /tmp/copy.json',
+                    f'Get-Content "{folder}\\profile.json"', "rm -rf build/"):
+        assert _deny({"tool_name": "Bash", "tool_input": {"command": command}}) is None, command
+
+
+def test_pre_tool_is_silent_when_piyo_has_no_folder_yet():
+    assert hooks.handle("pre-tool", {"tool_name": "Write", "tool_input": {"file_path": "x"}}) == ("", 0)
+
+
+def test_session_start_says_streak_and_reviews_due_or_offers_setup(monkeypatch):
+    _set_up("ja")
+    monkeypatch.setattr(hooks, "_language", lambda: "ja")
+    monkeypatch.setattr(hooks, "_keeps", lambda: True)
+    text, _ = hooks.handle("session-start", {})
+    assert "isn't set up yet" in text
+    pr.set_profile("ja", name="Mattias", daily_minutes=30)
+    round_id = pr.new_id()
+    pr.save("ja", round_id, start={"round": {"kind": "cloze", "role": "friend"}, "words": []})
+    pr.save("ja", round_id, results=[{"word": "Q1", "ok": False, "category": "particles", "pattern": "は vs が"}])
+    text, _ = hooks.handle("session-start", {})
+    assert text.startswith("[Piyo] Welcome back, Mattias: 🔥 1 days in a row") and "/30 min today" in text
+    assert "1 review due" in text and "learn with Piyo" in text
+
+
+def test_pre_compact_and_session_end_back_up():
+    _set_up("ja")
+    pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
+    text, _ = hooks.handle("pre-compact", {})
+    assert "backed up" in text and os.listdir(os.path.join(pr.folder("ja"), "backups", "precompact"))
+    hooks.handle("session-end", {})
+    assert os.path.isdir(os.path.join(pr.folder("ja"), "backups", datetime.now().strftime("%Y%m%d")))
+
+
+def test_a_failing_hook_is_silent_and_never_stops_the_ai(monkeypatch):
+    def boom(_payload):
+        raise RuntimeError("settings.json mid-save")
+    monkeypatch.setitem(hooks.HANDLERS, "session-start", boom)
+    assert hooks.handle("session-start", {}) == ("", 0)
+    assert hooks.handle("nope", {}) == ("", 2)
+
+
+def test_the_plugin_is_written_once_with_this_installs_cli_and_kept_when_not_ours():
+    _set_up("ja")
+    command = (r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {})
+    root = hooks.write_plugin(command)
+    files = json.load(open(os.path.join(root, "piyo", "hooks", "hooks.json"), encoding="utf-8"))["hooks"]
+    assert set(files) == {"SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PreCompact", "SessionEnd"}
+    assert files["Stop"][0]["hooks"][0]["command"] == '"C:/Program Files/Surasura/surasura-cli.exe" piyo-hook stop'
+    assert "Write|Edit" in files["PreToolUse"][0]["matcher"]
+    market = json.load(open(os.path.join(root, ".claude-plugin", "marketplace.json"), encoding="utf-8"))
+    assert market["name"] == "surasura" and market["plugins"][0]["name"] == "piyo"
+    stamp = os.path.getmtime(os.path.join(root, "piyo", "hooks", "hooks.json"))
+    hooks.write_plugin(command)
+    assert os.path.getmtime(os.path.join(root, "piyo", "hooks", "hooks.json")) == stamp     # unchanged: not written
+    os.remove(os.path.join(root, hooks.MARKER))
+    assert hooks.write_plugin((r"D:\Other\surasura-cli.exe", ["mcp"], {})) is None             # not ours any more
+    assert "Program Files" in open(os.path.join(root, "piyo", "hooks", "hooks.json"), encoding="utf-8").read()
+    source = hooks.hook_command((sys.executable, ["-m", "app.cli", "mcp"], {"PYTHONPATH": r"C:\src\surasura"}))
+    assert source.startswith('PYTHONPATH="C:/src/surasura" "') and source.endswith('" -m app.cli piyo-hook')
+
+
+def test_the_claude_code_setup_adds_the_plugin_step_only_with_a_plugin_folder():
+    from app.cli import mcp_server
+    command = (r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {})
+    assert "claude plugin" not in mcp_server.setup_text("claude-code", command)
+    text = mcp_server.setup_text("claude-code", command, plugin=r"C:\Users\x\User Files\piyo-plugin")
+    assert 'claude plugin marketplace add "C:\\Users\\x\\User Files\\piyo-plugin"' in text
+    assert "claude plugin install piyo@surasura" in text
+    assert text.rstrip("\n").splitlines()[-1].startswith("Once it's added")
+
+
+def test_cli_piyo_hook_reads_stdin_and_never_opens_the_json_channel(project_root, tmp_path):
+    path = _transcript(tmp_path, ("start", BRIEF), ("say", "冒険は危険だ。"))
+    run = subprocess.run([sys.executable, "-m", "app.cli", "piyo-hook", "stop"], cwd=str(project_root),
+                         input=json.dumps({"transcript_path": path}).encode("utf-8"), capture_output=True, timeout=60)
+    assert run.returncode == 0
+    answer = json.loads(run.stdout.decode("utf-8"))
+    assert answer["decision"] == "block" and "冒険" in answer["reason"]
+    out = io.StringIO()
+    assert hooks.main(["stop"], stdin=io.StringIO(""), stdout=out) == 0 and out.getvalue() == ""
+    assert hooks.main(["sideways"], stdin=io.StringIO("{}"), stdout=out) == 2

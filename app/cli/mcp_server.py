@@ -2277,7 +2277,16 @@ def _then(app):
     return f"Once it's added, tell me how to start a round: in a new chat, just say: {STARTER}\n"
 
 
-def setup_text(app, command=None):
+def _plugin_step(folder):
+    """Claude Code's second step: Piyo's hooks as a plugin from Surasura's own folder (app/piyo_hooks.py)."""
+    import subprocess
+    where = subprocess.list2cmdline([folder])
+    return ("Then add Piyo's hooks (your day when a session starts, the guard that keeps a drill's answer hidden, "
+            "Piyo's files kept to its tools, backups): run these two commands.\n\n"
+            f"claude plugin marketplace add {where}\nclaude plugin install piyo@surasura\n")
+
+
+def setup_text(app, command=None, plugin=None):
     """What *Copy* puts on the clipboard for `app` (APPS): one sentence the learner can paste straight to their AI, and
     the exact line or entry, this install's path filled in. Surasura never writes another app's settings itself."""
     import json
@@ -2286,9 +2295,16 @@ def setup_text(app, command=None):
     line = subprocess.list2cmdline([exe] + list(args))
     if app == "claude-code":
         flags = "".join(f" -e {k}={subprocess.list2cmdline([v])}" for k, v in env.items())
+        if plugin is None and command is None:      # the window's Copy: Surasura writes the plugin's folder first
+            try:
+                from app import piyo_hooks
+                plugin = piyo_hooks.write_plugin()
+            except OSError:
+                contract.log.exception("mcp: Piyo's hooks plugin wasn't written")
         return (f"Add {NAME}, Surasura's practice chat, to Claude Code: run this command, then check it with "
                 "`claude mcp list`.\n\n"
-                f"claude mcp add --scope user{flags} surasura -- {line}\n" + "\n" + _then(app))
+                f"claude mcp add --scope user{flags} surasura -- {line}\n" + "\n"
+                + (_plugin_step(plugin) + "\n" if plugin else "") + _then(app))
     if app == "codex":
         flags = "".join(f" --env {k}={subprocess.list2cmdline([v])}" for k, v in env.items())
         return (f"Add {NAME}, Surasura's practice chat, to Codex: run this command, then check it with "

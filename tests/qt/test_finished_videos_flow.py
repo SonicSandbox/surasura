@@ -91,6 +91,8 @@ def test_real_window_a_finished_folder_of_videos_waits_fills_and_undoes_whole(re
                       ["available", "available", "waiting"], 20)
     assert sorted(set(store.ids("graduated")) - before) == mine                   # filled in place, still Finished
     assert wait_until(lambda: sum(1 for e in _fin_episodes(win) if e.waiting) == 1, 10)
+    from app.services.view_rows import STRINGS as ROW_WORDS                     # E10: the row says it, Current's words
+    assert [r.line.endswith(" · " + ROW_WORDS["no_subs"]) for _i, r in finished_rows(win)] == [True]
     copies = [os.path.join(store.data_dir, *store.item(i)["rel_path"].split("/")) for i in mine
               if store.item(i)["availability"] == "available"]
     assert len(copies) == 2 and all(os.path.isfile(p) for p in copies)

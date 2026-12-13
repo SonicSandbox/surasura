@@ -580,11 +580,11 @@ def test_levels_go_by_the_share_right_of_each_skills_newest_answers_capped_while
     assert levels["output"] == 5 and levels["recognition"] == 2 and levels["writing"] == 0
 
 
-def test_a_mix_rounds_answers_count_under_their_steps_kind_and_a_wrong_kind_is_refused():
-    """A mix round's results say their step's kind: accuracy and levels read it; one with none stays under mix (no
+def test_a_workouts_answers_count_under_their_steps_kind_and_a_wrong_kind_is_refused():
+    """A workout's results say their step's kind: accuracy and levels read it; one with none stays under workout (no
     skill); a kind that isn't a practice kind is refused with nothing saved."""
     round_id = pr.new_id()
-    pr.save("ja", round_id, start={"round": {"words": 2, "role": "friend", "kind": "mix", "source": "known"},
+    pr.save("ja", round_id, start={"round": {"words": 2, "role": "friend", "kind": "workout", "source": "known"},
                                    "words": []})
     pr.save("ja", round_id, results=[{"word": "冒険", "ok": True, "kind": "recognize"},
                                      {"word": "準備", "ok": False, "kind": "cloze", "category": "particles"},
@@ -593,7 +593,7 @@ def test_a_mix_rounds_answers_count_under_their_steps_kind_and_a_wrong_kind_is_r
     with pytest.raises(ValueError, match="kind .*is one of chat, reading"):
         pr.save("ja", round_id, results=[{"word": "冒険", "ok": True, "kind": "listening"}])
     got = pr.progress("ja")
-    assert set(got["accuracy"]) == {"recognize", "cloze", "write", "mix"}
+    assert set(got["accuracy"]) == {"recognize", "cloze", "write", "workout"}
     assert got["levels"]["recognition"] == 2 and got["levels"]["writing"] == 2   # 1 of 2, 1 of 1: few
     assert got["patterns"][0]["example"] == {"word": "準備", "kind": "cloze"}
     assert len(pr.load("ja", round_id)["results"]) == 4

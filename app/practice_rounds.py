@@ -316,6 +316,7 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None, d
     path = _path(language, round_id)
     lines, notes = _texts(lines, "lines"), _texts(notes, "notes")
     session = _session(done, summary, strengths, focus_next)
+    backup_today(language)
     now = datetime.now().isoformat(timespec="seconds")
     with contract.take_lock("practice", "saving a practice round", wait=5.0):
         data = _read(path, language)
@@ -867,9 +868,77 @@ def set_profile(language, explain_in=None, level=None, interests=None, start_ove
                 data.pop(key, None)
         data["saved"] = datetime.now().isoformat(timespec="seconds")
         data.setdefault("created", data["saved"])
+        if not profile_shape_ok(data):
+            raise ValueError("The practice profile wasn't saved: it came out of shape (the file was left as it was).")
+        backup_today(language)
         _atomic_write_json(_profile_path(language), data)
     ensure_folders(language)
     return _profile_view(data)
+
+
+BACKUP_DAYS = 30                # Piyo's own dated backups kept this long (PROVISIONAL); the round files never trimmed
+_DATED = re.compile(r"\d{8}\Z")
+
+
+def backup_to(language, name):
+    """Copy every file of practice/ (rounds, reviews, profile: the folders in it aside) into practice/backups/<name>/,
+    replacing what was there -> the folder, or None when there is nothing to copy. A file that can't be copied is
+    passed over (logged)."""
+    import shutil
+    source = folder(language)
+    try:
+        files = [e for e in os.scandir(source) if e.is_file() and e.name.endswith(".json")]
+    except OSError:
+        return None
+    if not files:
+        return None
+    target = os.path.join(source, BACKUPS, name)
+    os.makedirs(target, exist_ok=True)
+    for entry in files:
+        try:
+            shutil.copy2(entry.path, os.path.join(target, entry.name))
+        except OSError:
+            import logging
+            logging.getLogger(__name__).exception("Piyo's backup passed over %s", entry.name)
+    return target
+
+
+def backup_today(language, now=None):
+    """Once a day, before the day's first write: a copy of practice/ in practice/backups/YYYYMMDD/ (Fluent's daily
+    backup); the dated copies older than BACKUP_DAYS go — Piyo's own copies only, never another folder or a round.
+    -> the folder made, or None (made already today, or nothing to copy). Never raises: a backup that fails is
+    logged, and the write goes on."""
+    from datetime import timedelta
+    now = now or datetime.now()
+    try:
+        backups = os.path.join(folder(language), BACKUPS)
+        made = None
+        if not os.path.isdir(os.path.join(backups, now.strftime("%Y%m%d"))):
+            made = backup_to(language, now.strftime("%Y%m%d"))
+        oldest = (now - timedelta(days=BACKUP_DAYS)).strftime("%Y%m%d")
+        for entry in os.scandir(backups) if os.path.isdir(backups) else ():
+            if entry.is_dir() and _DATED.match(entry.name) and entry.name < oldest:
+                import shutil
+                shutil.rmtree(entry.path, ignore_errors=True)
+        return made
+    except OSError:
+        import logging
+        logging.getLogger(__name__).exception("Piyo's daily backup wasn't made")
+        return None
+
+
+def profile_shape_ok(data):
+    """Whether `data` is a profile Piyo can read back: a dict whose known fields hold their types (checked before every
+    write; a field a later Surasura added is let through)."""
+    if not isinstance(data, dict):
+        return False
+    for key in PROFILE_TEXTS:
+        if key in data and not isinstance(data[key], str):
+            return False
+    if "daily_minutes" in data and not _int_in(data["daily_minutes"], *DAILY_MINUTES):
+        return False
+    return all(isinstance(data[k], list) and all(isinstance(v, str) for v in data[k]) for k in PROFILE_LISTS
+               if k in data)
 
 
 def ensure_folders(language):

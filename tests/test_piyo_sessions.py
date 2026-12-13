@@ -124,3 +124,49 @@ def test_the_setup_prompt_names_every_question_and_the_profile_call():
                   "milestones", "target_date (YYYY-MM-DD)", "keeping rounds is off", "offer a first round",
                   "never words"):
         assert words in text, words
+
+
+# --- the server's own hooks: the day's backup, the shape before a write ------------------------------------------ #
+def test_the_first_save_of_the_day_backs_up_and_the_second_does_not():
+    _set_up("ja")
+    first = pr.new_id()
+    pr.save("ja", first, start=START)                      # nothing to copy before the very first round
+    day = os.path.join(pr.folder("ja"), "backups", datetime.now().strftime("%Y%m%d"))
+    assert not os.path.isdir(day)
+    second = pr.new_id()
+    pr.save("ja", second, start=START)                     # the day's first write with something kept: copied
+    assert os.listdir(day) == [first + ".json"]
+    pr.save("ja", second, notes=["が for a new topic"])
+    assert os.listdir(day) == [first + ".json"]            # once a day
+    assert pr.backup_to("ja", "precompact").endswith(os.path.join("backups", "precompact"))
+    assert sorted(os.listdir(os.path.join(pr.folder("ja"), "backups", "precompact"))) == sorted(
+        [first + ".json", second + ".json"])
+
+
+def test_old_dated_backups_go_and_nothing_else_does():
+    _set_up("ja")
+    pr.save("ja", pr.new_id(), start=START)
+    backups = os.path.join(pr.folder("ja"), "backups")
+    now = datetime(2026, 12, 13, 9, 0)
+    for name in ("20261101", "20261114", "20261113", "precompact", "mine"):
+        os.makedirs(os.path.join(backups, name), exist_ok=True)
+    pr.backup_today("ja", now=now)
+    assert sorted(os.listdir(backups)) == ["20261113", "20261114", "20261213", "mine", "precompact"]   # 30 days kept
+    assert len([f for f in os.listdir(pr.folder("ja")) if f.endswith(".json")]) == 1     # the round never goes
+
+
+def test_a_wrong_shape_is_never_written():
+    _set_up("ja")
+    pr.set_profile("ja", level="N4")
+    before = open(os.path.join(pr.folder("ja"), pr.PROFILE), encoding="utf-8").read()
+    assert not pr.profile_shape_ok({"level": 4}) and not pr.profile_shape_ok({"plan": "one line"})
+    assert pr.profile_shape_ok({"level": "N4", "later_field": {"x": 1}})
+    import app.practice_rounds as module
+    real = module.profile_shape_ok
+    module.profile_shape_ok = lambda data: False
+    try:
+        with pytest.raises(ValueError, match="came out of shape"):
+            pr.set_profile("ja", level="N3")
+    finally:
+        module.profile_shape_ok = real
+    assert open(os.path.join(pr.folder("ja"), pr.PROFILE), encoding="utf-8").read() == before

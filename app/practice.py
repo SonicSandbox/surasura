@@ -344,7 +344,7 @@ class Checker:
         from app.anki_match import fold_kana
         # a reading asked for (ぼうけん, in kana alone) is shown only by its kana, in either script: the word in kanji
         # (冒険, which a reading question shows on purpose) gives no reading away
-        readings = [a for a in answers if self.japanese and _KANA_ONLY.fullmatch(a)]
+        readings = {a for a in answers if self.japanese and _KANA_ONLY.fullmatch(a)}
         own = [a for a in answers if a not in readings and analyzer.has_target_language(a, self.language)]
         with _reading(self.japanese):
             looked = self._look(text, {}, own, (), resolve)["targets"] if own else []

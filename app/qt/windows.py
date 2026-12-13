@@ -857,8 +857,9 @@ def _moves_doors(keys):
     return any(k == "target_language" or k.startswith("enable_") for k in keys)
 
 
-def _look():
-    """The optional modules no one has looked for yet, looked for on a worker (once per process)."""
+def look():
+    """The optional modules no one has looked for yet, looked for on a worker (once per process): asked by the window
+    once it is up (+ Add's doors, YT-DOOR) and by each window with doors of its own (`follow_doors`)."""
     wanted = sorted({op.module for op in OPENERS if op.module} - set(_FOUND) - _LOOKING)
     if wanted:
         _LOOKING.update(wanted)
@@ -870,7 +871,7 @@ def follow_doors(widget):
     """(Row 3.) A window with doors of its own: `widget.refresh()` is called when the modules were looked for — the
     look started now if no one asked yet (the Settings tab's row may not exist)."""
     _ROWS.add(widget)
-    _look()
+    look()
 
 
 class _Doors(QWidget):
@@ -903,7 +904,7 @@ class _Doors(QWidget):
         heard = getattr(self.shell, "bridge", None)
         if heard is not None:
             heard.settings_written.connect(self._written)
-        _look()
+        look()
 
     def _written(self, keys):
         if _moves_doors(keys):

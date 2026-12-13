@@ -856,6 +856,8 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
     ]
     if kind == "reading":
         rules.insert(-1, READING_QUESTIONS)
+    elif kind == "chat":
+        rules.insert(-1, CHAT_JUDGING)
     elif kind == "quiz":
         rules.insert(-1, QUIZ_PROMPTS)
     if kind == PRODUCE:
@@ -1153,9 +1155,19 @@ def produce_rules(role, recent, weak=False):
 READING_QUESTIONS = (
     "After the reading, ask 4-6 questions about it, one at a time, each once the last is answered: the main idea, a "
     "detail, what one of the round's words means there (a word in context), and something the reading implies but "
-    "never says (an inference). Write each question in the target language in words the learner knows, and check it "
+    "never says (an inference), and a true-or-false statement. The main idea and the word in context as a choice of 3 "
+    "(a, b, c). Write each question in the target language in words the learner knows, and check it "
     "first with surasura_check_text(question, mode=\"chat\"). They may answer in either language: judge each answer "
-    "in the feedback format below, then ask the next. After the last, say how many they got right.")
+    "in the feedback format below (after a miss, quote the line of the reading that answers it), then ask the next. "
+    "After the last, say how many they got right, and list the round's words as they came up: word, meaning, its "
+    "line.")
+# A chat judged as Fluent's speaking practice is (after Fluent's: the idea, none of its text; PROVISIONAL)
+CHAT_JUDGING = ("Judge each reply of theirs for getting the message across first: was it clear, did it answer (5 of "
+                "the score's 10), then grammar (3), then word choice (2). Note grammar only where it blurs the "
+                "meaning, and give a more natural way to say it (\"you could also say …\", checked with mode chat). "
+                "After 3-4 exchanges on one topic, move to another. Once they're warmed up, or from an intermediate "
+                "level, offer a short role-play: set the scene in the language you talk to them in, say who they play "
+                "and who you are, then start.")
 QUIZ_PROMPTS = (
     "Before you show a question, check it with surasura_check_text(question, mode=\"prompt\", answers=[its answer: "
     "the meaning you will accept, the reading (in kana) or the word for a fill-in]): it fails when the question shows "
@@ -1254,6 +1266,12 @@ def drill_rules(kind, role, recent, ahead=False):
             "what it holds and which suggested words came —, then correct it in the feedback format below: the "
             "corrected text kept as close to theirs as you can, in words they know. A suggested word left out is no "
             "mistake: say in a line how it would fit.",
+            "Pick the scenario by their level: everyday messages at first; an opinion, a complaint, a request or an "
+            "inquiry higher up. Set it out as Scenario, Task and Requirements (length, what it must include, the "
+            "register). Let them write it all: never correct mid-way.",
+            "In the corrections, put 🔴 first, then 🟡, then 🟢, and check what's missing (a greeting, a closing, what "
+            "the task asked for) and the structure too. Give the score with a breakdown: grammar, vocabulary, "
+            "structure, getting it across (each out of 10). Under 7: offer a rewrite with the corrections.",
         ]
     return rules + ["Keep it short. No translation unless the learner asks."]
 

@@ -97,3 +97,15 @@ def test_the_plugin_carries_the_skills_and_a_version_that_follows_them(monkeypat
     monkeypatch.setitem(piyo_skills.SKILLS, "learn", ("changed", True, "changed"))
     changed = json.loads(piyo_hooks.plugin_files("surasura-cli piyo-hook")["piyo/.claude-plugin/plugin.json"])
     assert changed["version"] != version
+
+
+def test_a_chat_a_reading_and_a_writing_task_are_run_as_fluents_are(monkeypatch):
+    state = _kept()
+
+    def rules(kind):
+        got = _data(_run(state, lambda client: client.call_tool("surasura_practice_start", {"kind": kind, "words": 2, "source": "soon"})))
+        return " ".join(got["rules"])
+    chat, reading, write = rules("chat"), rules("reading"), rules("write")
+    assert "getting the message across first" in chat and "role-play" in chat
+    assert "true-or-false" in reading and "quote the line" in reading
+    assert "Scenario, Task and Requirements" in write and "offer a rewrite" in write

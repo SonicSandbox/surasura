@@ -136,3 +136,17 @@ def test_the_greeting_is_in_chinese_for_chinese():
     assert piyo_screens.greeting("zh", "Mattias", morning) == "早上好，Mattias！"
     assert piyo_screens.greeting("ja", "Mattias", morning) == "おはよう、Mattiasさん！"
     assert "Chinese Speaking Practice" in piyo_screens.screens("chat", "zh")["opening"]
+
+
+def test_no_ai_voice_means_no_listening_on_the_menu_or_in_the_plan(monkeypatch):
+    """A build without the AI voice (Piyo learning, 2026-12-13: a local build has no modules/irodori): the day screen
+    says why Listening isn't there, its menu entry has no call, and the plan suggests no listening step."""
+    from app import listening
+    monkeypatch.setattr(listening, "why_not", lambda *_a, **_k: listening.NO_VOICE)
+    state = _kept()
+    pr.set_profile("ja", name="Mattias", level="N3", target_level="N1", daily_minutes=30)
+    got = _data(_today(state, monkeypatch, voice=False))
+    row = {r["key"]: r for r in got["menu"]}["listening"]
+    assert row["call"] is None and row["unavailable"] == listening.NO_VOICE
+    assert "7. 🎧 Listening (type what Surasura says) — not available: " + listening.NO_VOICE in got["screen"]
+    assert "listening" not in [s["step"] for s in got["suggest"]]

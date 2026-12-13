@@ -75,7 +75,9 @@ def day_screen(language, status, skills_last, now=None, extra=()):
     for n, (key, line, _call) in enumerate(MENU, 1):
         text = line.replace("{due}", str(status.get("reviews_due", 0)))
         when = since(key, skills_last, now)
-        if when == "never":
+        if key == "listening" and status.get("listening_off"):
+            text += " — not available: " + status["listening_off"]
+        elif when == "never":
             text += " — not practised yet"
         elif when:
             text += f" — you haven't practised it since {when[5:].replace('-', '/')}"
@@ -92,7 +94,9 @@ def menu(status, skills_last, now=None):
         row = {"n": n, "key": key, "line": line.replace("{due}", str(status.get("reviews_due", 0))),
                "call": call.replace("{vocab}", VOCAB_KINDS[now.toordinal() % len(VOCAB_KINDS)])}
         when = since(key, skills_last, now)
-        if when:
+        if key == "listening" and status.get("listening_off"):
+            row.update(call=None, unavailable=status["listening_off"])
+        elif when:
             row["since"] = when
         out.append(row)
     return out

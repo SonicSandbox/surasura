@@ -39,8 +39,10 @@ def _round(kind="chat", started=None, ended_after=20, results=(), language="ja")
     return round_id
 
 
-def _today(state, monkeypatch, words=TODAYS):
+def _today(state, monkeypatch, words=TODAYS, voice=True):
     monkeypatch.setattr(mcp_server, "anki_words", lambda *_a, **_k: list(words))
+    if voice:                                           # a build with the AI voice (a dev checkout has none)
+        monkeypatch.setattr(mcp_server, "listening_off", lambda _lang: None)
     return _run(state, lambda client: client.call_tool("surasura_today", {}))
 
 

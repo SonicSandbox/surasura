@@ -1496,8 +1496,19 @@ TODAY_READ = ("Show `screen` exactly as it is, character for character (Fluent's
               "before it or inside it, nothing left out. Under it, at most: anki_check (words they keep missing here, "
               "to look at in Anki, one line, never pressing) and, with weekly_report, an offer to sum up last week. "
               "Start nothing until they pick; then make the picked number's `call` from `menu` and follow the rules "
-              "it returns, on its `screens`. Vocabulary: rotate meaning (recognize), gap (cloze) and saying it "
+              "it returns, on its `screens`; an entry with `unavailable` has no call: say why in a line, offer another. Vocabulary: rotate meaning (recognize), gap (cloze) and saying it "
               "(produce) round by round, unless they ask for one. Not set up: after the screen, offer the setup once.")
+
+
+def listening_off(lang):
+    """Why this Surasura can't voice a listening round in `lang` now (a build without the AI voice, a language with
+    none yet) -> one sentence, or None: the day screen and the plan offer no listening without a voice."""
+    from app import listening
+    from app.cli import verbs
+    try:
+        return listening.why_not(lang, verbs.settings())
+    except Exception:                                   # the voice couldn't even be asked: none to offer
+        return listening.NO_VOICE
 
 
 def today_status(learner, seen, due, focus_next):
@@ -1622,9 +1633,11 @@ def today_tool(state, language=None):
     if out.get("aim_at"):
         suggest.append({"step": "workout", "why": "drills on their most frequent mistakes lately: " + ", ".join(
             p["category"] for p in out["aim_at"]), "call": "surasura_practice_start(kind=\"workout\")"})
+    voice_off = listening_off(lang)
     if todays:
         suggest.append({"step": "today's words", "why": f"the {todays} words they learned in Anki today, in a story",
                         "call": "surasura_practice_start(kind=\"reading\", source=\"today\")"})
+    if todays and not voice_off:
         suggest.append({"step": "listening", "why": "today's words heard in Surasura's voices",
                         "call": "surasura_words(which=\"today\"), then a few short lines with them, checked, sent "
                                 "with surasura_listening_round"})
@@ -1636,6 +1649,8 @@ def today_tool(state, language=None):
     out["status"] = today_status(learner, seen, due, out.get("focus_next"))
     out["status"].update(name=learner.get("name"), keeps_streak_today=out.get("keeps_streak_today", False),
                          minutes_today=out.get("minutes_today", 0))
+    if voice_off:
+        out["status"]["listening_off"] = voice_off
     if learner.get("daily_minutes"):
         out["status"]["daily_minutes"] = learner["daily_minutes"]
     now = datetime.now()

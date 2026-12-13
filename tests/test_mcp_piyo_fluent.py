@@ -531,7 +531,7 @@ def test_the_round_kind_mix_is_now_workout_and_the_source_mix_still_takes_the_jo
 
 def _without_the_source(text):
     """`text` with the source mix's own mentions taken out (soon / top / mix, "mix (the two in turn)", "mix;")."""
-    return re.sub(r"\bmix\b(?= \(the two in turn\)|;|\))|(?<=top / )mix\b|(?<=source=\")mix\b", "", text)
+    return re.sub(r"\bmix\b(?= \(the two in turn\)|;)|(?<=top / )mix\b", "", text)
 
 
 def test_no_text_the_ai_or_the_learner_reads_calls_a_round_kind_mix_and_each_names_the_workout():

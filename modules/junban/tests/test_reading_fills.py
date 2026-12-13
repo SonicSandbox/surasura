@@ -115,6 +115,7 @@ def test_a_phrase_takes_its_first_content_words_accent_never_a_particles_a_prefi
     assert readings.pitch("距離を置く", "きょりをおく", tagger, phrases=True) == ("1", None)
     assert readings.pitch("今もなお", "いまもなお", tagger, phrases=True) == ("1", None)
     assert readings.pitch("その下に", "そのしたに", tagger, phrases=True) == ("0", None), "その points: 下 is said"
+    assert readings.pitch("ほんのわずか", "ほんのわずか", tagger, phrases=True) == ("1", None), "ほんの (0) points: わずか is said"
     assert readings.pitch("に渡って", "にわたって", tagger, phrases=True) == ("0", None), "the particle before: 渡る"
     assert readings.pitch("頭が痛い", "あたまがいたい", tagger, phrases=True) == ("2,3", None)    # line 11
     # without `phrases` (the journey page's rule, its pitch line drawn over the whole reading): still one word only

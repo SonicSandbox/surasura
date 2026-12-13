@@ -46,7 +46,7 @@ SHAPES = ("row", "tile", "stack", "stand", "art")
 #   opened row's standing cover (each the picture filling its box, centred, its corners rounded) · art: a Current row's
 #   wide strip (from `art-focus` down, its fade to nothing baked in, as `rows.art`)
 _RADIUS = {"row": "cover-row", "tile": "cover-tile", "stack": "cover-stack", "stand": "cover-tile"}
-SHOWN = ("file", "user", "anilist", "tmdb", "youtube")      # the record's sources that name a picture
+SHOWN = ("file", "user", "anilist", "tmdb", "youtube", "bilibili")      # the record's sources that name a picture
 
 _held = OrderedDict()           # key -> (QPixmap, path, stat)
 _bytes = [0]
@@ -194,7 +194,8 @@ def _landed(key, out):
         return                                  # let go meanwhile (`clear`: another library)
     if out is None:
         _broken.add(key)
-        if key[1] in ("anilist", "youtube") and str(key[3] or "").startswith("cache:") and _online["fetcher"]:
+        if (key[1] in ("anilist", "youtube", "bilibili") and str(key[3] or "").startswith("cache:")
+                and _online["fetcher"]):
             ask((key[:4] + (False,),), gone=True)   # --- W3.2 L3 S3 / S4: its downloaded file went: asked again
     else:
         image, path, stat = out
@@ -674,7 +675,8 @@ def _askable(ref, gone=False):
     """What the cover record alone says: no cover, an unlocked generated one, or an online one whose file went (no
     path; or `gone`: the decoder found its cache file missing — the fetcher checks again on its worker)."""
     _w, source, _rel, path, locked = tuple(ref)[:5]
-    return not locked and (source in (None, "generated") or (source in ("anilist", "youtube") and (not path or gone)))
+    return not locked and (source in (None, "generated") or (source in ("anilist", "youtube", "bilibili")
+                                                           and (not path or gone)))
 
 
 def ask(refs, gone=False):

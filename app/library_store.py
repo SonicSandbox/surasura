@@ -491,7 +491,14 @@ LOG_KEEP_DAYS = 30               # the placement log keeps at most the trash clo
 # Per title (L2.2 05 §5.4): the window's 11 types, and where a work's cover came from (05 §5.5)
 MEDIA_TYPES = ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book", "lightnovel", "manga",
                "game", "text")
-COVER_SOURCES = ("anilist", "tmdb", "youtube", "file", "user", "generated")
+COVER_SOURCES = ("anilist", "tmdb", "youtube", "bilibili", "file", "user", "generated")   # bilibili: BILIBILI-P7
+# BILIBILI-P7 (3.0.28): `works.cover_source`'s CHECK takes 'bilibili' (a bilibili.com video's thumbnail). A store made
+# before it is widened in place (`_widen_covers`, SQLite's documented CHECK edit: lang_altertable.html § "Making other
+# kinds of table schema changes"): no schema version, no row rewritten, so an older 3.0.x still writes (a 'bilibili'
+# record shows no picture there: not in its `SHOWN`). The edit is an exact replace of the IN list as these wrote it.
+COVER_CHECK_BEFORE = "cover_source IN ('anilist', 'tmdb', 'youtube', 'file', 'user', 'generated')"
+COVER_CHECK = "cover_source IN ('anilist', 'tmdb', 'youtube', 'bilibili', 'file', 'user', 'generated')"
+COVER_CHECK_REFUSED = "cover_check_refused"     # meta: why the edit rolled back (`_widen_covers`: never tried again)
 # how a type is taken in (read · listened · played; any other, and None, watched): a new show folder never joins a title
 # taken in another way (`Store._same_show_folder`: a book's EPUBs beside a show's subtitles stay two titles)
 _MEDIA_FAMILY = {"book": "read", "lightnovel": "read", "manga": "read", "text": "read", "audiobook": "audio",
@@ -1264,7 +1271,7 @@ SCHEMA_2_SQL = (
       youtube_channel TEXT,
       media_type    TEXT,
       media_type_by TEXT,
-      cover_source  TEXT CHECK (cover_source IN ('anilist', 'tmdb', 'youtube', 'file', 'user', 'generated')),
+      cover_source  TEXT CHECK (cover_source IN ('anilist', 'tmdb', 'youtube', 'bilibili', 'file', 'user', 'generated')),
       cover_ref     TEXT,
       cover_path    TEXT,
       cover_fetched_at TEXT,
@@ -1330,6 +1337,17 @@ COPY_WHEN_ROWS = (PRESTUDIED_WORDS,)                                            
 # The rows of a copy table that stay out of the copy (the next Generate makes them again)
 COPY_LEAVES = {GROWTH: "kind != 'last'", PRESTUDIED_WORDS: "waiting != 1"}     # PRESTUDY-NEW: seen and owed
 WORK_NOT_COPIED = ("search_key", "feed_in")
+# BILIBILI-P7 (the lead, 12-13): what an older version's rebuild can't take leaves the copy's work rows — an older
+# reader inserts the rows as they are, under its own columns and CHECK — for one key of its own,
+# `surasura_library.works_beside` ({work id: {column: value}}), which older readers never read; this one puts it back
+# (`_write_image`). WORK_BESIDE: columns out of the rows whole — none: `seen_before` (3.0.27) stays in the rows, so
+# v3.0.27's rebuild keeps every *Seen it before* mark (v3.0.26's refuses such a copy and writes nothing: the lead,
+# 12-13, A); a later column goes here. COVER_BESIDE: cover sources an older CHECK refuses — the record's five values
+# beside, its row with no cover
+WORK_BESIDE = ()
+COVER_BESIDE = ("bilibili",)
+COVER_FIELDS = ("cover_source", "cover_ref", "cover_path", "cover_fetched_at", "cover_locked")
+WORKS_BESIDE = "works_beside"
 # Meta keys the copy carries when the store holds them (beside epoch, log_seq, mine_line, arrivals_on and the readers)
 COPY_META_KEYS = ("soon_line", "auto_band", "rename_asks", "kept_apart", "show_groups",   # LM2
                   "keep_watched",                                                          # W-1
@@ -2575,6 +2593,13 @@ class Store:
         if not getattr(self, "_seen", False):                  # a reader made with `Store.__new__` has none
             self._seen = any(r[1] == "seen_before" for r in self.conn.execute("PRAGMA table_info(works)"))
         return self._seen
+
+    def _bilibili_covers(self):
+        """BILIBILI-P7: whether this store's `cover_source` CHECK takes 'bilibili' yet (`_widen_covers`, the helper's
+        step: read again until it does)."""
+        if not getattr(self, "_covers_widened", False):         # a reader made with `Store.__new__` has none
+            self._covers_widened = COVER_CHECK in (_works_sql(self.conn) or "")
+        return self._covers_widened
 
     def feed_work_cols(self):
         """SPOILER-SAFE: FEED_WORK_FIELDS as a SELECT's columns — `seen_before` read as NULL on a store still without
@@ -7340,6 +7365,8 @@ class Store:
             raise ValueError(f"unknown cover source {source!r}")
         if path is not None and not str(path).startswith(("cache:", "user:")):
             raise ValueError("a cover's path is 'cache:<name>' or 'user:<name>'")
+        if source == "bilibili" and not self._bilibili_covers():
+            return None                                 # BILIBILI-P7: its CHECK not widened yet (the helper's step)
         with self._command("set_cover") as cmd:
             row = self.conn.execute("SELECT cover_locked, cover_source, cover_path FROM works WHERE id = ?",
                                     (work_id,)).fetchone()
@@ -7347,7 +7374,8 @@ class Store:
                 return None
             if unlock and not locked and row[1] != source:
                 return None                             # Mado-CV: the lock it lets go was replaced since
-            if (not locked and source in ("anilist", "tmdb", "youtube") and row[1] not in (None, "generated")
+            if (not locked and source in ("anilist", "tmdb", "youtube", "bilibili")
+                    and row[1] not in (None, "generated")
                     and not (row[1] == source and (row[2] is None or str(row[2]).startswith("cache:")))):
                 return None                             # a fetch never over disk art or another source (B2)
             change = self._change(cmd, "set_cover")
@@ -8639,6 +8667,7 @@ class Store:
                 if found or name not in COPY_WHEN_ROWS:
                     tables[name] = {"fields": [fields[n] for n in keep], "rows": [[r[n] for n in keep] for r in found]}
             log_seq = self._log_seq()
+        beside = _set_works_aside(tables["works"]) if "works" in tables else {}
         rows.sort(key=lambda r: (TIERS[r["tier"]][3], r["ord"], r["id"]))
         by_tier = {t: [] for t in TIERS}
         waiting = []                                   # K5: an analysed tier's video-only rows, never in the schedule
@@ -8672,6 +8701,8 @@ class Store:
             "tables": tables}
         if waiting:
             doc["surasura_library"]["waiting"] = waiting
+        if beside:
+            doc["surasura_library"][WORKS_BESIDE] = beside
         return doc, meta["state_version"], meta.get("copy_dirty", 0)
 
 
@@ -9003,6 +9034,87 @@ def _upgrade_1_to_2(store):
 
 
 _UPGRADES[1] = _upgrade_1_to_2
+
+
+def _works_sql(conn):
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'works'").fetchone()
+    return row[0] if row else None
+
+
+def _widen_covers(store):
+    """BILIBILI-P7: `works.cover_source`'s CHECK widened to COVER_CHECK in place on a store made before it — the
+    helper's step, under the maintenance lock, once a store (`COVER_CHECK` then in its SQL: one schema read a run).
+    SQLite's documented edit, every guard first: the IN list found exactly once as written (else nothing), the new SQL
+    made in a blank database with the same columns, quick_check ok, a `.bak` (`_backup_db`, as `_upgrade`); then one
+    transaction: `writable_schema` on, the one row's SQL replaced, `schema_version` + 1 (every other connection reads
+    the schema again), `writable_schema` off, `integrity_check` ok and the CHECK now taking 'bilibili' — else rolled
+    back, the store as it was (its covers stay off for bilibili) and why kept in meta, never tried again. No schema
+    version, no row rewritten. Returns whether it widened."""
+    conn = store.conn
+    if store._depth:
+        return False                                   # never inside another write: its COMMIT would keep a failed edit
+    sql = _works_sql(conn)
+    if sql is None or COVER_CHECK in sql or sql.count(COVER_CHECK_BEFORE) != 1:
+        return False                                   # none yet · done · not as these wrote it: left as it is
+    if COVER_CHECK_REFUSED in store._meta() or conn.execute("PRAGMA user_version").fetchone()[0] != STORE_SCHEMA:
+        return False
+    new = sql.replace(COVER_CHECK_BEFORE, COVER_CHECK)
+    blank = sqlite3.connect(":memory:")                # SQLite's caution: a wrong SQL here makes the file unreadable
+    try:
+        blank.execute(new)
+        same = (blank.execute("PRAGMA table_xinfo(works)").fetchall() ==
+                conn.execute("PRAGMA table_xinfo(works)").fetchall())
+    finally:
+        blank.close()
+    if not same or quick_check(conn, store.db_path) != "ok":
+        return False
+    try:
+        with store._writing():
+            if _works_sql(conn) != sql:
+                return False
+            reader = _read_only(store.db_path, 5000)   # under the write lock (a busy run takes no .bak: BAK_KEEP),
+            try:                                       # by a reader of its own: WAL lets it read beside this write
+                _backup_db(reader, store.db_path)
+            finally:
+                reader.close()
+            version = conn.execute("PRAGMA schema_version").fetchone()[0]
+            conn.execute("PRAGMA writable_schema = ON")
+            try:
+                conn.execute("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'works' AND sql = ?",
+                             (new, sql))
+                conn.execute(f"PRAGMA schema_version = {version + 1}")
+            finally:
+                conn.execute("PRAGMA writable_schema = OFF")
+            rows = [r[0] for r in conn.execute("PRAGMA integrity_check")]
+            if rows != ["ok"] or _works_sql(conn) != new:
+                raise StoreError("the cover check's edit: " + "; ".join(map(str, rows[:5])))
+            first = conn.execute("SELECT MIN(id) FROM works").fetchone()[0]
+            if first is not None:                      # the new CHECK itself, asked: 'bilibili' in, nothing else
+                conn.execute("SAVEPOINT widen_probe")
+                try:
+                    conn.execute("UPDATE works SET cover_source = 'bilibili' WHERE id = ?", (first,))
+                    try:
+                        conn.execute("UPDATE works SET cover_source = 'bilibili.tv' WHERE id = ?", (first,))
+                    except sqlite3.IntegrityError:
+                        pass
+                    else:
+                        raise StoreError("the cover check's edit took a source outside COVER_SOURCES")
+                finally:
+                    conn.execute("ROLLBACK TO widen_probe")
+                    conn.execute("RELEASE widen_probe")
+    except Exception as exc:
+        if isinstance(exc, StoreBusy):
+            return False                               # busy: the next helper run tries again
+        _log(store.db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
+        try:
+            with store._writing():
+                store._set_meta({COVER_CHECK_REFUSED: _dumps({"at": _now(), "error": f"{type(exc).__name__}: {exc}",
+                                                             "app_version": _app_version()})})
+        except Exception:
+            pass
+        return False
+    store._covers_widened = True
+    return True
 
 
 def _next_id(conn, table):
@@ -9381,6 +9493,14 @@ def _write_image(store, image, meta):
         _insert_rows(conn, "works", {"fields": fields + ["search_key"],
                                      "rows": [[r[c] for c in cols] + [""] for r in t["rows"]]})
     work_ids = {r[0] for r in conn.execute("SELECT id FROM works")}
+    for work, values in (image.get(WORKS_BESIDE) or {}).items():  # BILIBILI-P7: back from beside the rows
+        if work not in work_ids:
+            continue
+        if values.get("cover_source") == "bilibili" and not store._bilibili_covers():
+            values = {f: v for f, v in values.items() if f not in COVER_FIELDS}   # its CHECK not widened: no cover
+        if values:
+            conn.execute(f"UPDATE works SET {', '.join(f + ' = ?' for f in values)} WHERE id = ?",
+                         list(values.values()) + [work])
     used = [i["id"] for i in image["items"] if i["id"] is not None]
     next_id = max(used + [0]) + 1
     piece_ids = {r[0] for r in conn.execute("SELECT id FROM pieces")}
@@ -9483,6 +9603,51 @@ def _image_from_manifest(norm, data_dir, graduated_walk=True):
             "imported": imported, "pieces": len(pieces)}
 
 
+def _set_works_aside(table):
+    """BILIBILI-P7: the copy's work rows (`table`, changed in place) without what an older reader can't take —
+    WORK_BESIDE's columns, a COVER_BESIDE source's cover values (its row: no cover) — returned as {work id (str):
+    {column: value}}, the values that aren't NULL."""
+    fields = table["fields"]
+    at = {f: n for n, f in enumerate(fields)}
+    out = [at[f] for f in WORK_BESIDE if f in at]
+    covers = [at[f] for f in COVER_FIELDS if f in at] if "cover_source" in at else []
+    beside = {}
+    for row in table["rows"]:
+        moved = {fields[n]: row[n] for n in out if row[n] is not None}
+        if covers and row[at["cover_source"]] in COVER_BESIDE:
+            for n in covers:
+                moved[fields[n]] = row[n]
+                row[n] = 0 if fields[n] == "cover_locked" else None
+        if moved:
+            beside[str(row[at["id"]])] = moved
+    if out:
+        keep = [n for n in range(len(fields)) if n not in out]
+        table["fields"] = [fields[n] for n in keep]
+        table["rows"] = [[r[n] for n in keep] for r in table["rows"]]
+    return beside
+
+
+def _works_beside(lib):
+    """BILIBILI-P7: a copy's `works_beside`, checked: {work id: {column: value}} — only WORK_BESIDE's and
+    COVER_FIELDS' columns, text / whole-number values, a cover only whole (all five) and of a known source."""
+    block = lib.get(WORKS_BESIDE) if isinstance(lib, dict) else None
+    out = {}
+    if not isinstance(block, dict):
+        return out
+    for key, values in block.items():
+        if not (isinstance(key, str) and key.isascii() and key.isdigit() and isinstance(values, dict)):
+            continue
+        kept = {f: v for f, v in values.items() if f in WORK_BESIDE and isinstance(v, str)}
+        cover = {f: values.get(f) for f in COVER_FIELDS}
+        if (set(COVER_FIELDS) <= set(values) and cover["cover_source"] in COVER_SOURCES
+                and all(v is None or isinstance(v, str) for f, v in cover.items() if f != "cover_locked")
+                and cover["cover_locked"] in (0, 1)):
+            kept.update(cover)
+        if kept:
+            out[int(key)] = kept
+    return out
+
+
 def _records(lib):
     """The copy's item records: {rel_key: {field: value}} in their (tier, ord, id) order."""
     out = {}
@@ -9535,7 +9700,7 @@ def _image_from_copy(norm, data_dir, by_records=False):
     for name, table in ((norm.lib.get("tables") or {}).items()):
         if name in COPY_TABLES + COPY_WHEN_ROWS and isinstance(table, dict) and isinstance(table.get("fields"), list):
             tables[name] = {"fields": table["fields"], "rows": [r for r in table.get("rows") or [] if isinstance(r, list)]}
-    return {"items": items, "tables": tables}
+    return {"items": items, "tables": tables, WORKS_BESIDE: _works_beside(norm.lib)}
 
 
 def _copy_meta_block(lib):
@@ -10255,6 +10420,10 @@ def _build(db_path, language, data_dir, user_files_dir, from_folders, retry):
         if 0 < version < STORE_SCHEMA:
             _upgrade(store)                                    # an older store never built: its tables brought up first
         _ensure_schema(store)
+        try:                                    # BILIBILI-P7: an older version's failed build left its tables (its
+            _widen_covers(store)                # CHECK): widened before the copy's bilibili covers go back in
+        except Exception as exc:
+            _log(db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
         failed = _failure(store)
         if failed and not retry and failed.get("app_version") == _app_version():
             return EXIT_NEEDS_YOU                                  # JSON mode until a new version or Try again
@@ -10361,6 +10530,10 @@ def _maintain_locked(db_path, language, data_dir, user_files_dir, from_folders, 
             except UpgradeFailed as exc:
                 _log(db_path, f"upgrade failed: {exc}")
                 return EXIT_NEEDS_YOU                          # schema 1 still; the next helper run tries again
+        try:
+            did = _widen_covers(store) or did                  # BILIBILI-P7: once a store, its own .bak first
+        except Exception as exc:                # (its .bak failed, or its checks: nothing edited) the run goes on
+            _log(db_path, f"cover check not widened: {type(exc).__name__}: {exc}")
         if check_integrity and not did:
             result = quick_check(store.conn, db_path)
             if result != "ok":
@@ -16570,6 +16743,8 @@ def repair_store(db_path, language, data_dir, user_files_dir, lock):
             image["tables"][name] = damaged[name]
         elif name in copy_image["tables"]:
             image["tables"][name] = copy_image["tables"][name]
+            if name == "works":                                # BILIBILI-P7: what came beside its rows
+                image[WORKS_BESIDE] = copy_image.get(WORKS_BESIDE) or {}
     try:
         epoch = max(int(dmeta.get("epoch", 0) or 0), int((lib or {}).get("meta", {}).get("epoch", 0) or 0)) + 1
     except ValueError:

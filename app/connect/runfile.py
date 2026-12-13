@@ -408,6 +408,115 @@ def named_by_text(subtitle, words, features=(), language=None):
     return out
 
 
+
+# CONNECT-28 s3: Anki Miner parses and filters every line of each episode it is handed before it looks for the named
+# words (3.13 `orchestration/episode_processor.py` phases 1-2): ~0.9 s an episode, ~9 s of a Best call's 10 other
+# episodes for their 1-14 words. Their copy keeps the lines near a named one only.
+NEAR_S = 30.0       # Anki Miner's longest merged sentence (3.13 `services/cue_merge.py` MAX_MERGED_SECONDS)
+NEAR_ROWS = 2       # events kept past a named line's expansion on each side, in the file's order
+_SRT_TIMING = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
+_ASS_TIME = re.compile(r"^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$")
+
+
+def _clock(h, m, s, frac):
+    return int(h) * 3600 + int(m) * 60 + int(s) + (int(frac.ljust(3, "0")) / 1000.0 if frac else 0.0)
+
+
+def _units(lines, srt):
+    """Each cue of a subtitle's `lines` (split at "\n", each as the file writes it) -> [(first line, last line + 1,
+    start s, end s, its Text as written)], in the file's order: an .srt's blocks (a block from its number row, if any,
+    to the next block's), an .ass / .ssa's Dialogue and Comment events (Text None for a Comment). Everything else
+    (the header, the styles, a blank row before the first block) belongs to no cue."""
+    out = []
+    if srt:
+        at = [i for i, line in enumerate(lines) if _SRT_TIMING.search(line)]
+        starts = [i - 1 if i and lines[i - 1].strip().isdigit() else i for i in at]
+        for n, (i, first) in enumerate(zip(at, starts)):
+            m = _SRT_TIMING.search(lines[i])
+            out.append((first, starts[n + 1] if n + 1 < len(at) else len(lines), _clock(*m.groups()[:4]),
+                        _clock(*m.groups()[4:]), "\n".join(lines[i + 1:starts[n + 1] if n + 1 < len(at) else None])))
+        return out
+    events, fields = False, None
+    for i, line in enumerate(lines):
+        bare = line.strip()
+        if bare.startswith("[") and bare.endswith("]"):
+            events = bare == "[Events]"
+        elif events and bare.startswith("Format:"):
+            fields = [f.strip() for f in bare[7:].split(",")]
+        elif events and fields and bare.startswith(("Dialogue:", "Comment:")):
+            if not {"Start", "End", "Text"} <= set(fields):
+                raise ValueError("an [Events] Format without Start, End and Text")
+            parts = bare.split(":", 1)[1].split(",", len(fields) - 1)
+            a, b = (_ASS_TIME.match(parts[fields.index(k)]) for k in ("Start", "End"))
+            if len(parts) < len(fields) or a is None or b is None:
+                raise ValueError(f"an event that can't be read: {bare[:60]!r}")
+            text = parts[fields.index("Text")] if bare.startswith("Dialogue:") else None
+            out.append((i, i + 1, _clock(*a.groups()), _clock(*b.groups()), text))
+    return out
+
+
+def near_lines(subtitle, words, folder):
+    """CONNECT-28 s3: the subtitle a Best sentence's other episode (`anki_miner.mine_batch`'s `more`) is sent -> its
+    path: a copy in `folder` (its own name, its own bytes: encoding, BOM, line ends) holding only the cues near a line
+    `words` (that episode's run file entries, named by `episode`) name — every cue within NEAR_S of it (any merge
+    Anki Miner can make of it, ties at one start included) and NEAR_ROWS past its `line_expansion` in the file's
+    order — each kept cue as the file writes it, every other line (header, styles) kept. Anki Miner then reads the
+    same lines at the same times for every named word, so it names, merges and cuts the same: the same cards. Named
+    on the whole file first (`named_by_text`), so a `line_text` names the first event holding it there too. `subtitle`
+    itself (sent whole, as before: slower, never another card) when anything is unsure: an entry naming no line by its
+    `line_start` or `line_text` (Anki Miner then chooses among the whole episode's lines), a `line_text` no event
+    writes, a file that isn't an .ass / .ssa / .srt in UTF-8, one that can't be read or written, or nothing to leave
+    out."""
+    srt = str(subtitle).lower().endswith(".srt")
+    if not (srt or str(subtitle).lower().endswith((".ass", ".ssa"))) or not words:
+        return subtitle
+    try:
+        with open(subtitle, "rb") as f:
+            data = f.read()
+        bom = data.startswith(b"\xef\xbb\xbf")
+        lines = data[3 if bom else 0:].decode("utf-8").split("\n")
+        units = _units(lines, srt)
+    except (OSError, UnicodeError, ValueError):
+        return subtitle
+    cues = [u for u in units if u[4] is not None]
+    if not cues:
+        return subtitle
+    keep = set()
+    for w in words:
+        if w.get("line_start") is not None:
+            at = float(w["line_start"])
+            named = min(range(len(cues)), key=lambda i: abs(cues[i][2] - at))  # vet: ok — one pass a word (1-14)
+        elif w.get("line_text") is not None and not srt:
+            named = next((i for i, c in enumerate(cues) if c[4].strip() == w["line_text"].strip()), None)
+            if named is None:
+                return subtitle
+        else:
+            return subtitle
+        before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
+        start, end = cues[named][2], cues[named][3]
+        keep.update(i for i, c in enumerate(cues) if c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)
+        keep.update(range(max(0, named - int(before) - NEAR_ROWS), min(len(cues), named + int(after) + NEAR_ROWS + 1)))
+    drop = {line for i, c in enumerate(cues) if i not in keep for line in range(c[0], c[1])}
+    drop.update(line for u in units if u[4] is None for line in range(u[0], u[1]))     # (a Comment: no line to Anki Miner)
+    if not drop:
+        return subtitle
+    dest = os.path.join(folder, os.path.basename(subtitle))
+    if os.path.abspath(dest) == os.path.abspath(subtitle):
+        return subtitle
+    tmp = f"{dest}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write((b"\xef\xbb\xbf" if bom else b"")
+                    + "\n".join(line for i, line in enumerate(lines) if i not in drop).encode("utf-8"))
+        return replace_held(tmp, dest)
+    except (OSError, ValueError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return subtitle
+
 def episode(run_id, video, subtitle, words, tags="", subtitle_offset=0.0, audio=False, names=None, features=(),
             language=None):
     """One episode of a run: its video and subtitle (absolute paths), the words, the job's tags, and the subtitle's

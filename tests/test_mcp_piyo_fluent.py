@@ -9,6 +9,7 @@ prompt); a cloze line must be the learner's own, from what *Spoilers* lets in, w
 it; and every kind's feedback reads the same, so a learner (and the progress view after) can compare rounds.
 """
 import os
+import re
 
 import pytest
 
@@ -20,7 +21,7 @@ from tests.test_mcp_server import ZH_LIST, _data, _run, _set_up, _state, _write_
 
 pytest.importorskip("mcp")
 
-KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix")
+KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "workout")
 
 
 def _start(state, args):
@@ -205,7 +206,7 @@ def test_a_writing_task_is_set_in_the_learners_language_checked_as_an_answer_and
     assert brief["next"].startswith("Set the first task now")
 
 
-@pytest.mark.parametrize("kind", ["write", "cloze", "mix"])
+@pytest.mark.parametrize("kind", ["write", "cloze", "workout"])
 def test_the_kinds_where_the_learner_brings_the_words_out_take_the_words_they_know_well_by_default(kind):
     _library("ja", JA_LINES, [JA_DECK])
     brief = _data(_call(_deck(), _state(known_texts=JA_LINES), "surasura_practice_start", {"words": 2,
@@ -261,7 +262,7 @@ def test_the_round_tool_the_prompt_and_the_instructions_name_every_kind():
     start = next(t for t in tools.tools if t.name == "surasura_practice_start").description
     for kind in KINDS:
         assert kind in start and kind in prompts.prompts[0].description and f"kind {kind}" in mcp_server.INSTRUCTIONS
-    assert "known for produce, cloze, write and mix" in start
+    assert "known for produce, cloze, write and workout" in start
     check = next(t for t in tools.tools if t.name == "surasura_check_text")
     assert "answers" in check.input_schema["properties"] and "prompt (a drill's or a quiz's question" in \
         check.description
@@ -294,7 +295,7 @@ def test_a_cloze_line_that_still_gives_its_word_away_once_blanked_is_passed_for_
     assert mcp_server.cloze_lines(state, "ja", [{"orth": "跳躍"}]) == ([], ["跳躍"])
 
 
-# --- session 2: progress, the top mistakes in the brief, mix, the profile ------------------------------------- #
+# --- session 2: progress, the top mistakes in the brief, workout, the profile --------------------------------- #
 def _kept_mistakes(language, counts, kind="cloze"):
     """A kept round of `kind` whose results hold `counts` mistakes per category (each a real word of the round)."""
     round_id = practice_rounds.new_id()
@@ -306,8 +307,8 @@ def _kept_mistakes(language, counts, kind="cloze"):
     return round_id
 
 
-def test_progress_through_the_tool_sums_a_mix_rounds_answers_by_their_steps_with_the_top_mistake_and_today():
-    """The loop a learner walks: a mix round started and judged through the client, then "how am I doing?" —
+def test_progress_through_the_tool_sums_a_workouts_answers_by_their_steps_with_the_top_mistake_and_today():
+    """The loop a learner walks: a workout started and judged through the client, then "how am I doing?" —
     progress reads that round's file alone: its mistake with the example's note, accuracy under each step's kind,
     today as a practice day, a level per skill, and how to say it."""
     _library("ja", JA_LINES, [JA_DECK])
@@ -317,7 +318,8 @@ def test_progress_through_the_tool_sums_a_mix_rounds_answers_by_their_steps_with
     note = "議事録が確認 → 議事録を確認"
 
     async def calls(client):
-        brief = _data(await client.call_tool("surasura_practice_start", {"words": 2, "kind": "mix", "source": "soon"}))
+        brief = _data(await client.call_tool("surasura_practice_start", {"words": 2, "kind": "workout",
+                                                                         "source": "soon"}))
         await client.call_tool("surasura_save_round", {"round_id": brief["round_id"], "results": [
             {"word": "冒険", "ok": True, "kind": "recognize", "score": 9},
             {"word": "議事録", "ok": False, "kind": "cloze", "category": "particles", "severity": "yellow",
@@ -334,7 +336,7 @@ def test_progress_through_the_tool_sums_a_mix_rounds_answers_by_their_steps_with
     assert got["accuracy"]["cloze"][0]["right"] == 0 and got["accuracy"]["write"][0]["score"] == 8.0
     assert got["levels"]["recognition"] == 2 and got["levels"]["writing"] == 2 and got["levels"]["reading"] == 0
     assert "it decides nothing for them" in got["how_to_read"] and "90 days" in got["how_to_read"]
-    assert "kind is the step" not in " ".join(brief["rules"]) and mcp_server.MIX_RESULTS.strip() in " ".join(
+    assert "kind is the step" not in " ".join(brief["rules"]) and mcp_server.WORKOUT_RESULTS.strip() in " ".join(
         brief["rules"])
 
 
@@ -375,8 +377,8 @@ def test_a_round_with_rounds_kept_off_reads_no_mistakes_for_its_aim(monkeypatch)
     assert "aim_at" not in brief and "round_id" not in brief
 
 
-def test_a_mix_round_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_lines_hidden_in_code():
-    """Mix (Japanese, words still ahead): four named steps, the drills on aim_at's first two patterns, the task
+def test_a_workout_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_lines_hidden_in_code():
+    """Workout (Japanese, words still ahead): four named steps, the drills on aim_at's first two patterns, the task
     checked as an answer, the 60-70 % aim, every item checked against its answer, the cloze lines made in code as a
     cloze round's are, and where to start from the newest answers kept."""
     _library("ja", JA_LINES, [JA_DECK])
@@ -384,9 +386,9 @@ def test_a_mix_round_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_
     state = _state(known_texts=JA_LINES)
     state.keep_rounds = lambda: True
     _kept_mistakes("ja", [("particles", 6), ("grammar", 4)])
-    brief = _data(_start(state, {"words": 2, "kind": "mix", "source": "soon"}))
+    brief = _data(_start(state, {"words": 2, "kind": "workout", "source": "soon"}))
     rules = " ".join(brief["rules"])
-    assert brief["mode"] == "chat" and brief["round"]["kind"] == "mix"
+    assert brief["mode"] == "chat" and brief["round"]["kind"] == "workout"
     for words in ("Warm-up, Drill 1, Drill 2, Task", "one drill on each of the first two patterns in aim_at",
                   "Aim at 60-70% right", "below 50% so far, make the next item a step easier", "above 70%, a step "
                   "harder", 'mode="prompt", answers=[its answer', 'mode="answer", targets=[the round\'s words]',
@@ -400,23 +402,23 @@ def test_a_mix_round_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_
     assert brief["next"].startswith("Start the warm-up now")
 
 
-def test_a_chinese_mix_round_from_anki_asks_for_its_words_without_a_choice_and_starts_in_the_middle_with_none_kept():
+def test_a_chinese_workout_from_anki_asks_for_its_words_without_a_choice_and_starts_in_the_middle_with_none_kept():
     _library("zh", ZH_LINES, ["中文"])
     fake = CardCollection()
     fake.card_note("挑战", [{"ivl": 3, "lapses": 2}], deck="中文")
     fake.card_note("勇敢地", [{"ivl": 3, "lapses": 1}], deck="中文")
-    brief = _data(_call(fake, _zh_state(keep=False), "surasura_practice_start", {"words": 2, "kind": "mix",
+    brief = _data(_call(fake, _zh_state(keep=False), "surasura_practice_start", {"words": 2, "kind": "workout",
                                                                                  "source": "struggling"}))
     rules = " ".join(brief["rules"])
-    assert "still ahead of the learner" not in rules and mcp_server.mix_start({}) in brief["rules"]
+    assert "still ahead of the learner" not in rules and mcp_server.workout_start({}) in brief["rules"]
     assert mcp_server.feedback_rule("zh") in brief["rules"] and "aim_at" not in brief
     assert [line["word"] for line in brief["cloze_lines"]] == ["挑战", "勇敢地"]
 
 
 @pytest.mark.parametrize("right,where", [(9, "start a step easier"), (10, "start in the middle"),
                                          (14, "start in the middle"), (15, "start a step harder")])
-def test_where_a_mix_round_starts_goes_by_the_share_right_of_the_newest_answers(right, where):
-    said = mcp_server.mix_start({"lately": {"right": right, "of": 20}})
+def test_where_a_workout_starts_goes_by_the_share_right_of_the_newest_answers(right, where):
+    said = mcp_server.workout_start({"lately": {"right": right, "of": 20}})
     assert said == f"Their newest 20 answers kept: {right} right ({round(100 * right / 20)}%), so {where}."
 
 
@@ -483,14 +485,14 @@ def test_the_instructions_and_the_tools_name_progress_and_the_profile_and_say_wh
     assert "Writes only Surasura's own profile file" in tools["surasura_profile"].description
     assert set(tools["surasura_profile"].input_schema["properties"]) == {"explain_in", "level", "interests",
                                                                         "language"}
-    assert "mix round's step: recognize, cloze, produce, write" in tools["surasura_save_round"].description
+    assert "workout's step: recognize, cloze, produce, write" in tools["surasura_save_round"].description
 
 
-def test_a_mix_round_with_few_answers_kept_or_none_readable_starts_in_the_middle_and_says_why():
-    assert mcp_server.mix_start({"lately": {"right": 9, "of": 9}}).startswith("Only 9 answers are kept so far")
-    assert "start in the middle" in mcp_server.mix_start({"lately": {"right": 0, "of": 3}})
-    assert mcp_server.mix_start(None).startswith("Their kept answers couldn't be read just now")
-    assert mcp_server.mix_start({}).startswith("No answers are kept yet")
+def test_a_workout_with_few_answers_kept_or_none_readable_starts_in_the_middle_and_says_why():
+    assert mcp_server.workout_start({"lately": {"right": 9, "of": 9}}).startswith("Only 9 answers are kept so far")
+    assert "start in the middle" in mcp_server.workout_start({"lately": {"right": 0, "of": 3}})
+    assert mcp_server.workout_start(None).startswith("Their kept answers couldn't be read just now")
+    assert mcp_server.workout_start({}).startswith("No answers are kept yet")
 
 
 def test_a_rounds_brief_reads_only_the_newest_round_files_for_its_aim(monkeypatch):
@@ -508,3 +510,46 @@ def test_a_rounds_brief_reads_only_the_newest_round_files_for_its_aim(monkeypatc
     brief = _data(_start(state, {"words": 1, "kind": "chat", "source": "soon"}))
     assert [p["category"] for p in brief["aim_at"]] == ["spelling"]
     assert [p["category"] for p in practice_rounds.progress("ja")["patterns"]] == ["particles", "spelling"]
+
+
+# --- session 3: the round kind is workout; the source mix keeps its name -------------------------------------- #
+def test_the_round_kind_mix_is_now_workout_and_the_source_mix_still_takes_the_journey_and_the_list_in_turn():
+    """Sonic renamed the kind (the source mix keeps its name): kind "mix" is refused with the kinds named (no round
+    file kept with it was ever released), and a workout from the source mix takes soon's and top's words in turn."""
+    _write_list()                           # the list: 冒険 議事録 散歩 · the journey: 散歩 議事録 冒険
+
+    async def calls(client):
+        return (await client.call_tool("surasura_practice_start", {"words": 2, "kind": "mix"}),
+                await client.call_tool("surasura_practice_start", {"words": 2, "kind": "workout", "source": "mix"}))
+    old, workout = _run(_state(), calls)
+    said = _said(old)
+    assert said.startswith("No kind 'mix'") and "workout" in said
+    workout = _data(workout)
+    assert workout["round"]["kind"] == "workout" and workout["round"]["source"] == "mix"
+    assert [w["word"] for w in workout["round_words"]] == ["散歩", "冒険"]          # one of each in turn
+
+
+def _without_the_source(text):
+    """`text` with the source mix's own mentions taken out (soon / top / mix, "mix (the two in turn)", "mix;")."""
+    return re.sub(r"\bmix\b(?= \(the two in turn\)|;)|(?<=top / )mix\b", "", text)
+
+
+def test_no_text_the_ai_or_the_learner_reads_calls_a_round_kind_mix_and_each_names_the_workout():
+    """The tool texts, the instructions, the prompt, Settings' Piyo help, the guide and README: every "mix" left is
+    the source's; the kind is called a workout."""
+    from app.qt import settings_strings
+
+    async def calls(client):
+        return await client.list_tools(), await client.list_prompts()
+    tools, prompts = _run(_state(), calls)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    piyo = [line for name in ("README.md", os.path.join("docs", "Tutorial.md"))
+            for line in open(os.path.join(root, name), encoding="utf-8").read().splitlines() if "Piyo" in line
+            or "*write*" in line or "*workout*" in line or "drills on your most frequent" in line]
+    texts = {"instructions": mcp_server.INSTRUCTIONS, "prompt": prompts.prompts[0].description,
+             "settings": settings_strings.PRACTICE_THEN, "docs": "\n".join(piyo),
+             **{t.name: t.description for t in tools.tools}}
+    for name, text in texts.items():
+        assert not re.search(r"(?i)\bmix(ed)?\b", _without_the_source(text)), (name, text)
+    for name in ("instructions", "prompt", "settings", "docs", "surasura_practice_start", "surasura_save_round"):
+        assert "workout" in texts[name], name

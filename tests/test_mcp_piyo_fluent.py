@@ -383,7 +383,7 @@ def test_a_mix_round_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_
     _write_list()
     state = _state(known_texts=JA_LINES)
     state.keep_rounds = lambda: True
-    _kept_mistakes("ja", [("particles", 4), ("grammar", 2)])
+    _kept_mistakes("ja", [("particles", 6), ("grammar", 4)])
     brief = _data(_start(state, {"words": 2, "kind": "mix", "source": "soon"}))
     rules = " ".join(brief["rules"])
     assert brief["mode"] == "chat" and brief["round"]["kind"] == "mix"
@@ -391,9 +391,11 @@ def test_a_mix_round_warms_up_drills_the_top_mistakes_then_sets_a_task_with_its_
                   "Aim at 60-70% right", "below 50% so far, make the next item a step easier", "above 70%, a step "
                   "harder", 'mode="prompt", answers=[its answer', 'mode="answer", targets=[the round\'s words]',
                   "still ahead of the learner", mcp_server.feedback_rule("ja"),
-                  "Their newest 6 answers kept: 0 right (0%), so start a step easier."):
+                  "Their newest 10 answers kept: 0 right (0%), so start a step easier."):
         assert words in rules, words
-    assert "cloze_lines" in brief and "no_line" not in brief
+    # the list's next words have no line in this library: the AI writes one, checked, as in a cloze round
+    assert brief["cloze_lines"] == [] and brief["no_line"] == [w["word"] for w in brief["round_words"]]
+    assert any(r.startswith("These round words have no line from the learner's content") for r in brief["rules"])
     assert [p["category"] for p in brief["aim_at"]] == ["particles", "grammar"]
     assert brief["next"].startswith("Start the warm-up now")
 
@@ -406,7 +408,7 @@ def test_a_chinese_mix_round_from_anki_asks_for_its_words_without_a_choice_and_s
     brief = _data(_call(fake, _zh_state(keep=False), "surasura_practice_start", {"words": 2, "kind": "mix",
                                                                                  "source": "struggling"}))
     rules = " ".join(brief["rules"])
-    assert "still ahead of the learner" not in rules and mcp_server.mix_start(None) in brief["rules"]
+    assert "still ahead of the learner" not in rules and mcp_server.mix_start({}) in brief["rules"]
     assert mcp_server.feedback_rule("zh") in brief["rules"] and "aim_at" not in brief
     assert [line["word"] for line in brief["cloze_lines"]] == ["挑战", "勇敢地"]
 
@@ -482,3 +484,27 @@ def test_the_instructions_and_the_tools_name_progress_and_the_profile_and_say_wh
     assert set(tools["surasura_profile"].input_schema["properties"]) == {"explain_in", "level", "interests",
                                                                         "language"}
     assert "mix round's step: recognize, cloze, produce, write" in tools["surasura_save_round"].description
+
+
+def test_a_mix_round_with_few_answers_kept_or_none_readable_starts_in_the_middle_and_says_why():
+    assert mcp_server.mix_start({"lately": {"right": 9, "of": 9}}).startswith("Only 9 answers are kept so far")
+    assert "start in the middle" in mcp_server.mix_start({"lately": {"right": 0, "of": 3}})
+    assert mcp_server.mix_start(None).startswith("Their kept answers couldn't be read just now")
+    assert mcp_server.mix_start({}).startswith("No answers are kept yet")
+
+
+def test_a_rounds_brief_reads_only_the_newest_round_files_for_its_aim(monkeypatch):
+    """The brief's aim reads AIM_SCAN files at most (a round's start stays quick with months of rounds kept):
+    with it at 1, only the newest round's mistake is aimed at."""
+    _set_up("ja")
+    _write_list()
+    state = _state()
+    state.keep_rounds = lambda: True
+    older = _kept_mistakes("ja", [("particles", 5)])
+    stamp = os.path.getmtime(os.path.join(practice_rounds.folder("ja"), older + ".json")) - 60
+    os.utime(os.path.join(practice_rounds.folder("ja"), older + ".json"), (stamp, stamp))
+    _kept_mistakes("ja", [("spelling", 1)], kind="write")
+    monkeypatch.setattr(practice_rounds, "AIM_SCAN", 1)
+    brief = _data(_start(state, {"words": 1, "kind": "chat", "source": "soon"}))
+    assert [p["category"] for p in brief["aim_at"]] == ["spelling"]
+    assert [p["category"] for p in practice_rounds.progress("ja")["patterns"]] == ["particles", "spelling"]

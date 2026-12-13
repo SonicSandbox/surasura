@@ -611,6 +611,8 @@ def test_the_profile_is_set_kept_whole_changed_in_part_and_cleared_and_never_lis
     assert got == {"explain_in": "English", "level": level, "interests": interests}   # blanks and repeats dropped
     assert pr.set_profile(language, level="") == {"explain_in": "English", "interests": interests}
     assert pr.set_profile(language, interests=[]) == {"explain_in": "English"}
+    cleared = json.loads(open(os.path.join(pr.folder(language), pr.PROFILE), encoding="utf-8").read())
+    assert "level" not in cleared and "interests" not in cleared                   # cleared: gone from the file too
     assert pr.set_profile(language) == {"explain_in": "English"}                     # nothing given: only a read
     path = os.path.join(pr.folder(language), pr.PROFILE)
     data = json.loads(open(path, encoding="utf-8").read())
@@ -647,3 +649,52 @@ def test_a_profile_that_cant_be_read_is_left_as_it_is_and_said():
     with pytest.raises(ValueError, match="left as it is"):
         pr.set_profile("zh", level="HSK 5")
     assert open(path, "rb").read() == before
+
+
+
+def test_progress_passes_over_what_a_hand_edit_made_odd_and_reads_a_time_with_a_zone():
+    """A hand-edited round: a kind or an error type that is a list, a word that is a number, a time with a zone —
+    progress reads what it can, never raises; a save with such a kind is refused in words."""
+    path = _kept("zh", "cloze", [("冒险", False, {"kind": ["cloze"], "error_type": ["x"]}),
+                                 (7, False, {"category": "aspect"})], days_ago=1)
+    data = json.loads(open(path, encoding="utf-8").read())
+    data["results"].append({"word": "挑战", "ok": True, "at": "2026-12-11T10:00:00+09:00"})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    stamp = (NOW - timedelta(days=1)).timestamp()
+    os.utime(path, (stamp, stamp))
+    got = pr.progress("zh", now=NOW)
+    assert got["answers"] == 3 and got["patterns"] == [{"category": "aspect", "mistakes": 1,
+                                                        "example": {"word": "", "kind": "cloze"}}]
+    round_id = pr.new_id()
+    pr.save("zh", round_id, start=ZH_START)
+    with pytest.raises(ValueError, match="kind .*is one of"):
+        pr.save("zh", round_id, results=[{"word": "夜市", "ok": True, "kind": ["quiz"]}])
+
+
+def test_a_streak_that_reaches_the_first_day_read_says_it_may_be_longer_and_one_with_a_gap_there_doesnt():
+    for days_ago in range(pr.PROGRESS_DAYS + 1):                    # today and every day back to the first day read
+        _kept("ja", "chat", [], days_ago=days_ago, lines=["【friend】冒険の準備はできていますか？"])
+    got = pr.progress("ja", now=NOW)
+    assert got["days_in_a_row"] == pr.PROGRESS_DAYS + 1 and got["or_more"] is True
+    for path in [p for _m, p in pr._newest("ja")][-1:]:            # the first day read, practised no more
+        os.replace(path, path + ".moved")
+    got = pr.progress("ja", now=NOW)
+    assert got["days_in_a_row"] == pr.PROGRESS_DAYS and "or_more" not in got
+
+
+def test_a_profile_value_a_hand_edit_made_odd_is_left_out_of_what_a_brief_carries():
+    os.makedirs(pr.folder("ja"), exist_ok=True)
+    with open(os.path.join(pr.folder("ja"), pr.PROFILE), "w", encoding="utf-8") as f:
+        json.dump({"explain_in": "English", "level": "とても" * 30, "interests": ["アニメ", 3, "料理" * 30, " 料理 "]},
+                  f, ensure_ascii=False)
+    assert pr.profile("ja") == {"explain_in": "English", "interests": ["アニメ", "料理"]}
+
+
+
+def test_mistake_patterns_with_as_many_mistakes_go_newest_first():
+    """A tie in the count: the category with the newest mistake comes first, whichever file was read first."""
+    _kept("ja", "write", [("task 1", False, {"category": "word_order"})], days_ago=3)
+    _kept("ja", "cloze", [("冒険", False, {"category": "spelling"})], days_ago=1)
+    _kept("ja", "cloze", [("危険", False, {"category": "particles"})], days_ago=2)
+    assert [p["category"] for p in pr.progress("ja", now=NOW)["patterns"]] == ["spelling", "particles", "word_order"]

@@ -65,6 +65,7 @@ PROGRESS_DAYS = 90              # the rounds saved in this many days are read; a
 WEEKS = 4                       # accuracy per kind, the newest 4 weeks
 PATTERNS_MOST = 5               # the top mistake patterns given (a round's brief takes the first AIM_AT)
 AIM_AT = 3
+AIM_SCAN = 60                   # a round's brief reads only the newest 60 round files for them (90 days of 20 a day: ~0.3 s)
 EXAMPLE_CHARS = 120             # a pattern's example note, at most
 # Each kind's skill (a result may say its own kind: a mix round's steps); a level 0-5 per skill from its newest
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
@@ -202,7 +203,7 @@ def _results(values, language="ja", kind=None):
         if not isinstance(ok, bool):
             raise ValueError("A result's ok is true when the attempt passed, else false. Nothing was saved.")
         category, severity, score, step = (value.get(k) for k in ("category", "severity", "score", "kind"))
-        if step is not None and step not in SKILLS:
+        if step is not None and (not isinstance(step, str) or step not in SKILLS):
             raise ValueError(f"A result's kind (a mix round's step) is one of {', '.join(SKILLS)}, not {step!r}. "
                              f"Nothing was saved.")
         if category is not None and category not in categories:
@@ -309,10 +310,12 @@ def recent_results(language, days=None, now=None):
 
 
 def _when(value):
+    """A saved time -> a naive local datetime (a hand edit's time with a zone, in local time), None when it isn't one."""
     try:
-        return datetime.fromisoformat(str(value or ""))
+        when = datetime.fromisoformat(str(value or ""))
     except ValueError:
         return None
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 def level_of(right):
@@ -325,21 +328,22 @@ def level_of(right):
     return min(level, LEVEL_FEW_MOST) if len(right) < LEVEL_MIN else level
 
 
-def progress(language, now=None):
-    """How the learner's practice is going, read from the round files saved in the last PROGRESS_DAYS (a file that
-    can't be read is passed over; nothing is written) -> {rounds, answers, last_practised, days_in_a_row[, or_more],
+def progress(language, now=None, files=None):
+    """How the learner's practice is going, read from the round files saved in the last PROGRESS_DAYS whole days
+    (`files`: the newest that many at most; a file that can't be read is passed over; nothing is written) -> {rounds,
+    answers, lately: {right, of} (the newest LEVEL_RESULTS answers), last_practised, days_in_a_row[, or_more],
     patterns: [{category, mistakes, example: {word, kind[, note]}}] (the most mistakes first, PATTERNS_MOST),
     accuracy: {kind: [{week, right, of[, score]}]} (the newest WEEKS weeks, oldest first), levels: {skill: 0-5}}.
     A mistake is a result not ok; its category is its own, or a produce error type's (`category_of`). A result's kind is
     its own (a mix round's step), else its round's (a round with none: an older produce one). A practice day is one
     with a round started or anything saved in it."""
-    from datetime import timedelta
+    from datetime import time, timedelta
     now = now or datetime.now()
-    cutoff = now - timedelta(days=PROGRESS_DAYS)
-    weeks = [(now - timedelta(weeks=n)).isocalendar()[:2] for n in range(WEEKS)]
+    cutoff = datetime.combine(now.date() - timedelta(days=PROGRESS_DAYS), time.min)     # whole days: a day read is read whole
+    weeks = {(now - timedelta(weeks=n)).isocalendar()[:2] for n in range(WEEKS)}
     days, mistakes, examples, tally, oks, every = set(), {}, {}, {}, {}, []
     rounds = answers = 0
-    for mtime, path in _newest(language):
+    for mtime, path in _newest(language)[:files]:
         if datetime.fromtimestamp(mtime) < cutoff:
             break                           # newest first: every file after it is older still
         try:
@@ -359,7 +363,7 @@ def progress(language, now=None):
                 continue
             answers += 1
             every.append((when, item["ok"]))
-            kind = item["kind"] if item.get("kind") in SKILLS else round_kind
+            kind = item["kind"] if isinstance(item.get("kind"), str) and item["kind"] in SKILLS else round_kind
             if not isinstance(kind, str):
                 continue
             week = when.isocalendar()[:2]
@@ -371,12 +375,15 @@ def progress(language, now=None):
                     row[2].append(item["score"])
             if kind in SKILLS:
                 oks.setdefault(SKILLS[kind], []).append((when, item["ok"]))
-            category = item.get("category") or category_of(item.get("error_type"), language)
+            category, error = item.get("category"), item.get("error_type")
+            if not isinstance(category, str):           # (a hand edit's list or number is no category)
+                category = category_of(error, language) if isinstance(error, str) else None
             if item["ok"] or category not in CATEGORIES.get(language, CATEGORIES["ja"]):
                 continue
             mistakes[category] = mistakes.get(category, 0) + 1
             if category not in examples or when > examples[category][0]:
-                example = {"word": str(item.get("word"))[:WORD_CHARS], "kind": kind}
+                word = item.get("word")
+                example = {"word": word[:WORD_CHARS] if isinstance(word, str) else "", "kind": kind}
                 note = str(item.get("note") or "").strip()
                 if note:
                     example["note"] = note[:EXAMPLE_CHARS] + ("…" if len(note) > EXAMPLE_CHARS else "")
@@ -401,8 +408,8 @@ def progress(language, now=None):
            "levels": {skill: level_of([ok for _w, ok in sorted(oks.get(skill, ()), key=lambda x: x[0],
                                                                  reverse=True)[:LEVEL_RESULTS]])
                       for skill in dict.fromkeys(SKILLS.values())}}
-    if streak and streak >= PROGRESS_DAYS:
-        out["or_more"] = True               # the run goes back past what was read
+    if streak and day < cutoff.date():
+        out["or_more"] = True               # the run reaches the first day read: it may go back further
     return out
 
 
@@ -426,10 +433,15 @@ def _profile_file(language):
     return data
 
 
+def _fits(value):
+    return isinstance(value, str) and 0 < len(value.strip()) <= PROFILE_CHARS
+
+
 def _profile_view(data):
-    out = {k: data[k].strip() for k in ("explain_in", "level") if isinstance(data.get(k), str) and data[k].strip()}
+    """The profile as a brief carries it: a value a hand edit made odd (not text, too long) left out."""
+    out = {k: data[k].strip() for k in ("explain_in", "level") if _fits(data.get(k))}
     interests = data.get("interests")
-    interests = [i.strip() for i in interests if isinstance(i, str) and i.strip()] if isinstance(interests, list) else []
+    interests = [i.strip() for i in interests if _fits(i)] if isinstance(interests, list) else []
     if interests:
         out["interests"] = interests[:INTERESTS_MOST]
     return out

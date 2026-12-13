@@ -895,7 +895,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         if kind == MIX:
             rules.append(mix_start(seen))
     elif kind == MIX:
-        rules.append(mix_start(None))
+        rules.append(mix_start({}))                     # rounds not kept: no answers to start from
     try:
         learner = practice_rounds.profile(lang)
     except ValueError:                      # a profile.json that can't be read: left as it is, the round goes on
@@ -921,7 +921,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         out["quiz_lines"] = lines
     elif kind in ("cloze", MIX):
         out["cloze_lines"], none = cloze_lines(state, lang, [{"orth": w["word"]} for w in out["round_words"]])
-        if none and kind == "cloze":
+        if none:
             out["no_line"] = none
             rules.append(f"These round words have no line from the learner's content that hides them well: "
                          f"{'、'.join(none)}. For each, write a short line in words they know with the word left out "
@@ -1134,12 +1134,19 @@ def mix_rules(role, recent, ahead=False):
 
 
 def mix_start(seen):
-    """Where a mix round starts (MIX_AIM), from the newest answers kept (`seen`: practice_rounds.progress, None when
-    rounds aren't kept): a step easier under MIX_EASIER_BELOW % right, a step harder over MIX_AIM's top."""
-    lately = (seen or {}).get("lately") or {}
+    """Where a mix round starts (MIX_AIM), from the newest answers kept (`seen`: practice_rounds.progress; {} when
+    rounds aren't kept, None when they couldn't be read): a step easier under MIX_EASIER_BELOW % right, a step harder
+    over MIX_AIM's top; in the middle with fewer than practice_rounds.LEVEL_MIN answers."""
+    from app import practice_rounds
+    if seen is None:
+        return "Their kept answers couldn't be read just now: start in the middle and step as the round goes."
+    lately = seen.get("lately") or {}
     right, of = lately.get("right", 0), lately.get("of", 0)
     if not of:
         return "No answers are kept yet to start from: start in the middle and step as the round goes."
+    if of < practice_rounds.LEVEL_MIN:
+        return (f"Only {of} answers are kept so far, too few to go by: start in the middle and step as the round "
+                "goes.")
     share = round(100 * right / of)
     where = ("start a step easier" if share < MIX_EASIER_BELOW else
              "start a step harder" if share > MIX_AIM[1] else "start in the middle")
@@ -1147,10 +1154,11 @@ def mix_start(seen):
 
 
 def _progress(language):
-    """practice_rounds.progress, or None when it can't be read just now (a round still starts)."""
+    """practice_rounds.progress for a round's brief (the newest AIM_SCAN round files), or None when it can't be read
+    just now (a round still starts)."""
     from app import practice_rounds
     try:
-        return practice_rounds.progress(language)
+        return practice_rounds.progress(language, files=practice_rounds.AIM_SCAN)
     except Exception:
         contract.log.exception("mcp: the practice progress wasn't read")
         return None

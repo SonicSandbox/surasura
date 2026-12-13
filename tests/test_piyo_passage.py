@@ -48,6 +48,19 @@ def test_windows_hold_8_to_15_sentences_within_the_characters():
     assert pp.windows([("あ", 1, 1)] * 7) == []                   # too few sentences
 
 
+def test_a_passage_stays_in_one_chapter():
+    for text in ("30　フィナ、仕事をする", "第3章 旅立ち", "第十話", "プロローグ", "Chapter 2", "第五章　出发"):
+        assert pp.heading(text), text
+    for text in ("30分後、ユナは家に帰った。", "「ユナさん、一緒に夕飯を食べましょうよ」", "ノアがクマさんパペットを摑む。",
+                 "3人で" + "あ" * 40):
+        assert not pp.heading(text), text
+    line = ("あ" * 10, 1, 1)
+    book = [line] * 10 + [("30　フィナ、仕事をする", 1, 1)] + [line] * 9
+    spans = pp.windows(book)
+    assert spans and all(not any(pp.heading(t) for t, _k, _w in book[s + 1:e]) for s, e in spans)
+    assert (10, 19) not in spans and (10, 20) in spans               # a chapter's heading may open its passage
+
+
 def test_the_passage_is_the_easiest_seen_file_and_none_when_too_hard():
     files = {"new.srt": [HARD] * 12, "old.srt": [EASY] * 12, "short.srt": [EASY] * 5}
     got = pp.best(list(files), files.get, "ja", KNOWN, _lang, random.Random(1))

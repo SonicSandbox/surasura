@@ -8,13 +8,25 @@ the known words are the analyzer's (`sentence_corpus.known_sets`). `tests/test_p
 """
 import os
 import random
+import re
 
 LINES_FEWEST = 8           # a passage: 8-15 sentences, and at most this many characters
 LINES_MOST = 15
 CHARS_MOST = 400
 KNOWN_SHARE = 0.9          # at least this share of its words known
 FILES_MOST = 30            # the newest seen files looked through
-PICK_AMONG = 3             # the best few windows: one picked at random, so a passage isn't the same each time
+PICK_AMONG = 3
+# A chapter or part heading ("30　フィナ、仕事をする", 第3章, 第十話, プロローグ, Chapter 2): a passage starts at one and
+# never runs past one into the next chapter. Short lines only: a sentence that merely starts with a number isn't one.
+HEADING_MOST = 40
+_HEADING = re.compile(r"^\s*(?:[0-9０-９]+[\s　.．:：、]|第[0-9０-９一二三四五六七八九十百千]+[章話回节節部巻卷幕]|"
+                      r"(?:プロローグ|エピローグ|閑話|幕間|序章|終章|番外編|序幕|尾声|楔子)|chapter\b|prologue\b|"
+                      r"epilogue\b)", re.I)
+
+
+def heading(text):
+    """Whether a sentence is a chapter or part heading (_HEADING, at most HEADING_MOST characters)."""
+    return len(text) <= HEADING_MOST and _HEADING.match(text) is not None             # the best few windows: one picked at random, so a passage isn't the same each time
 
 
 def seen_files(language):
@@ -59,12 +71,12 @@ def counts(tokens, language, known, has_language):
 
 
 def windows(sentences):
-    """The passages of one file: each start, the sentences from it while they fit (LINES_MOST, CHARS_MOST), kept when
-    there are at least LINES_FEWEST -> [(start, end)]. `sentences`: [(text, known, words)]."""
+    """The passages of one file: each start, the sentences from it while they fit (LINES_MOST, CHARS_MOST) and stay in
+    one chapter (a heading only as the first line), kept when there are at least LINES_FEWEST -> [(start, end)]. `sentences`: [(text, known, words)]."""
     out = []
     for start in range(len(sentences)):
         end, chars = start, 0
-        while end < len(sentences) and end - start < LINES_MOST:
+        while end < len(sentences) and end - start < LINES_MOST and (end == start or not heading(sentences[end][0])):
             chars += len(sentences[end][0])
             if chars > CHARS_MOST:
                 break

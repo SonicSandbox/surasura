@@ -240,6 +240,11 @@ def _old_rule(store, data_dir, monkeypatch, language, series, show, episodes, an
     with store._writing():
         store.conn.execute("DELETE FROM meta WHERE key = ?", (ls.HATO_FOLDERS_JOINED,))
     old = {_work(store, i) for i in items}
+    with store._command("test_old_titles", "sync") as cmd:       # 3.0.16 titled a folder work by its path as written
+        for wid in old:                                          # (today's `folder_title` names it by its last folder)
+            store.conn.execute("UPDATE works SET title = ? WHERE id = ? AND title = ?", (f"Hato/{series}", wid, series))
+            store._rekey_work(wid)
+        cmd.touch()
     assert len(old) == 1 and _titles(store)[old.pop()][0] == f"Hato/{series}", "the report's state"
     return items
 

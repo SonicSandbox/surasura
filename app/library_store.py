@@ -3680,8 +3680,9 @@ class Store:
         new file today, for the titles older rules left:
         (1) a title nobody named that is its folder's path (`Overlord/S01/Overlord S1 (01-13)`) gets its folder's title
             (`folder_title`: `Overlord Season 1`), the path kept among its titles;
-        (2) a book's title with a download site's tag, whole or cut (`… (z-library.sk, 1lib`), is its EPUB's own name
-            without it (`book_name`; every live origin one name; no other book so called);
+        (2) a book's title with a download site's tag, whole or cut (`… (z-library.sk, 1lib`), or that is its file
+            name's cut (`extract.clean_name`, the old look's), is its EPUB's own name, uncut and without the tag
+            (`book_name`, the look's today; every live origin one name; no other book so called);
         (3) a title whose name is a longer name's cut (`extract.NAME_LIMIT`: `…Musou sur`) joins the ONE title of
             that longer name (`…Musou suru`);
         (4) a title holding an AniList id joins the ONE title holding none whose AniList cover — the fetch's own sure
@@ -3731,20 +3732,23 @@ class Store:
                 titles = [t for t in json.loads(self._work_row(wid)["titles"] or "[]") if t != new]
                 self._set_work_fields(cmd, change, wid, {"title": new,
                                                          "titles": _dumps(list(dict.fromkeys(titles + [title])))})
-            # (2) a book's shop tag
-            for wid, title in self.conn.execute("SELECT id, title FROM works WHERE title_by_user = 0 ORDER BY id"
-                                                ).fetchall():
-                if not _SHOP_TAG.search(title or ""):
-                    continue
+            # (2) a book titled by its file name's cut or with a shop's tag (only the titles holding an EPUB's part)
+            for wid, title in self.conn.execute(
+                    f"SELECT DISTINCT w.id, w.title FROM works w JOIN items i ON i.work_id = w.id JOIN pairings p ON "
+                    f"p.item_id = i.id WHERE w.title_by_user = 0 AND {_LIVE_ORIGIN} AND lower(p.content_key) LIKE "
+                    f"'%.epub#%' ORDER BY w.id").fetchall():
                 origins = {str((_json_dict(raw) or {}).get("origin") or "").rpartition("#")[0] for (raw,) in self.conn.execute(
                     f"SELECT p.pairing FROM pairings p JOIN items i ON i.id = p.item_id WHERE i.work_id = ? AND "
                     f"{_LIVE_ORIGIN}", (wid,))}
                 if not origins or not all(o.lower().endswith(".epub") for o in origins):
                     continue                             # (another kind of item in it: as it stands)
-                names = {book_name(os.path.splitext(os.path.basename(o.replace("\\", "/")))[0]) for o in origins}
+                stems = {os.path.splitext(os.path.basename(o.replace("\\", "/")))[0] for o in origins}
+                names = {book_name(s) for s in stems}
                 if len(names) != 1:
                     continue                             # (two books in it)
                 name = names.pop()
+                if not (_SHOP_TAG.search(title or "") or title in {clean_name(s) for s in stems}):
+                    continue                             # (a title of another making: as it stands)
                 if name == title or self.conn.execute(
                         f"SELECT 1 FROM works w JOIN items i ON i.work_id = w.id JOIN pairings p ON p.item_id = i.id "
                         f"WHERE w.title = ? AND w.id != ? AND {_LIVE_ORIGIN} AND lower(p.content_key) LIKE '%.epub#%' "

@@ -127,3 +127,30 @@ def test_the_writers_undo_of_a_finished_folder_trashes_its_copies(language):
     again = ls.open_store(language, data_dir, user_files_dir)
     with again:
         assert [t for t in ls.TIERS if again.ordered(t)] == [] and again.sources(all=True, counts=False) == []
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_stop_adding_left_from_a_refused_read_never_stops_the_folders_next_read(language):
+    """*Stop adding* pressed while a finished folder's read waited, then that read refused (E4): the halt goes with
+    it — the folder's next read takes everything in, never stopped at its first file and taken back unasked."""
+    import threading
+    from app.services import source_looks
+    store, data_dir = _empty(language)
+    src = _source_root()
+    show = names(language)[84]
+    _video(src, show, "ep1.mkv", "fh-1")
+    with store:
+        plain = store.add_source(src)                    # (read already, plain: the finished read is refused)
+        user_files = store.user_files_dir
+    looks = source_looks.SourceLooks(ls.StoreOpener(language, data_dir, user_files), language,
+                                     kind=lambda _p: "network")
+    answers, done = [], threading.Event()
+    try:
+        looks.stop_adding(src)
+        assert looks.add(src, lambda a: answers.append(a) or done.set(), placement=ls.FINISHED_PLACEMENT)
+        assert done.wait(30) and looks.idle(30)
+        assert answers[0]["refused"] and not answers[0]["stopped"]
+        assert looks._halt_adds == set()
+    finally:
+        looks.close()
+    assert plain

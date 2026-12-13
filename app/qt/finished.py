@@ -760,6 +760,8 @@ class FinishedActions(QObject):
         switch mid-look, E9) says nothing here: its folder is read in its own library."""
         relay.deleteLater()
         looks = self.reading.pop(os.path.normpath(answer.get("path") or ""), None)
+        if looks is not None:
+            looks.stop_adding(answer.get("path") or "", on=False)    # (a press after its look ended stops nothing)
         refused = answer.get("refused")
         if p is not None and p.live():
             qpress.end(p, self.win, failed=bool(refused))

@@ -295,12 +295,13 @@ class SourceLooks:
         return self._worker.put(self._add, path, then or _nothing, first, book, placement) \
             if not self._closing.is_set() else False
 
-    def stop_adding(self, path):
+    def stop_adding(self, path, on=True):
         """FINISHED-VIDEOS: Finished's *Stop adding* while a folder's first look (`add(placement=...)`) runs: the look
         stops between files, and its answer says `stopped` (the window takes the read back whole, its change's Undo).
-        Asked before the look began: it takes nothing in. Any thread."""
+        Asked before the look began: it takes nothing in. `on=False` (the window, once the answer landed): let go, so a
+        press after the look ended never stops the folder's next read. Any thread."""
         with self._lock:
-            self._halt_adds.add(os.path.normpath(path))
+            (self._halt_adds.add if on else self._halt_adds.discard)(os.path.normpath(path))
 
     def hold_finds(self):
         """FINISHED-VIDEOS E8 (an Undo of a finished folder's read): hato's run under way stops (its next run, asked by
@@ -731,6 +732,10 @@ class SourceLooks:
                         answer["audiobooks"] = _audiobooks_read(store, path, book)
         except Exception as e:
             answer["refused"] = str(e) or repr(e)
+        finally:
+            if placement:                                 # (a refusal or a failure: never left for the next read)
+                with self._lock:
+                    self._halt_adds.discard(os.path.normpath(path))
         then(answer)
         if store is not None:
             self._publish(store, {})

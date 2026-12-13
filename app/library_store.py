@@ -7547,9 +7547,11 @@ class Store:
         return out
 
     def made_dates(self):
-        """The Stats page's *Cards made* (feature 1, 2026-12-13): every `made_words` row's `made_at`, one a word Connect
-        made a card for from an item — a card deleted in Anki since still counted (it was made). [] on a store without
-        the table. One read transaction; writes nothing."""
+        """The Stats page's *Cards made* (feature 1, 2026-12-13): every `made_words` row's `made_at` — one a word Connect
+        made a card for from an item, a card deleted in Anki since still counted (it was made). A word made again on
+        request after its card was deleted (`record_made`'s IK-6) stays one row, dated again: its note list mixes the
+        gone and the new, so it tells no count of its own. [] on a store without the table. One read transaction;
+        writes nothing."""
         with self._reading():
             if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'made_words'").fetchone():
                 return []

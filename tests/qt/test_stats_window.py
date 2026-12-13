@@ -108,3 +108,39 @@ def test_the_window_reads_the_real_figures_on_a_worker_with_nothing_there(main):
     assert w.figures["store"] is False and w.figures["coverage"] == []
     assert w.known.total.text() == strings.STATS_NONE_YET
     w.close()
+
+
+def test_a_failed_read_says_why_and_a_language_switch_never_leaves_the_old_figures(main, monkeypatch):
+    monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
+    w = _open(main)
+    assert w.known.total.text() == "1,234"
+
+    def broken(language, *a):
+        raise RuntimeError("busy")
+    monkeypatch.setattr(stats, "read", broken)
+    w.language_changed("zh" if w.language != "zh" else "ja")
+    assert w.known.total.text() == strings.STATS_NONE_YET and not w.coverage.isVisibleTo(w)
+    assert wait_until(lambda: w.status.text() == strings.STATS_READ_FAILED.format(why="busy"))
+    w.close()
+
+
+def test_the_hours_note_shows_from_three_minutes_and_one_month_shows_alone(main, monkeypatch):
+    few = dict(FIGURES, hours={"total": 1.0, "undated": 0.04, "months": [["2026-12", 0.96]]})
+    monkeypatch.setattr(stats, "read", lambda language, *a: few)
+    w = _open(main)
+    assert not w.hours.note.isVisibleTo(w) and w.hours.span.text() == "2026-12"
+    w._show(w.language, w.reads, dict(few, hours=dict(few["hours"], undated=0.05)))
+    assert w.hours.note.isVisibleTo(w)
+    w.close()
+
+
+def test_the_window_brought_forward_reads_again(main, monkeypatch):
+    from app.qt import stats_window
+    monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
+    monkeypatch.setattr(stats_window, "REREAD_S", 0.0)
+    w = _open(main)
+    before = w.reads
+    from PyQt6.QtCore import QEvent
+    w.event(QEvent(QEvent.Type.WindowActivate))
+    assert w.reads == before + 1
+    w.close()

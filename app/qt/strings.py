@@ -1084,7 +1084,8 @@ STATS_READ_FAILED = "Your stats couldn't be read: {why}"
 STATS_KNOWN = "Words known"
 STATS_KNOWN_TIP = "Your known words, by the month each became known\n• From your known words file (KnownWord.json)"
 STATS_MADE = "Cards made"
-STATS_MADE_TIP = "The cards Surasura made, by month\n• A card you deleted in Anki since still counts: it was made"
+STATS_MADE_TIP = ("The words Surasura made a card for, by month: a word counts once for each episode it came from\n"
+                  "• A card you deleted in Anki since still counts: it was made")
 STATS_HOURS = "Hours watched"
 STATS_HOURS_TIP = ("The episodes you marked watched, by month, each its own length\n"
                    "• A file with no times counts as your Episode length setting")
@@ -1094,6 +1095,7 @@ STATS_UNDATED_HOURS = "{h:.1f} h from before Surasura kept dates"
 STATS_NONE_YET = "Nothing yet"
 STATS_MONTH_TIP = "{month}: {value}"
 STATS_SPAN = "{first} – {last}"
+STATS_BARS_NAME = "{name} by month"
 STATS_COVERAGE = "Coverage by show"
 STATS_COVERAGE_TIP = "How much of each show's words you know, from your last Generate\n• The same % as the main window's rows"
 STATS_COVERAGE_COLUMNS = ("Show", "% known", "Words known")

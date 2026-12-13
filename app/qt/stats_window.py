@@ -3,7 +3,9 @@ time, cards made, hours watched (each a total and a bar a month) and coverage by
 worker (`app.services.stats.read`); the rules are that module's, this only draws them. Opened from Settings › App's
 *Your stats* (`windows.OPENERS`), one of its kind; re-read when the language changes or the window is shown again.
 """
-from PyQt6.QtCore import QRectF, QSize, Qt
+import time
+
+from PyQt6.QtCore import QEvent, QRectF, QSize, Qt
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (QAbstractItemView, QGridLayout, QHeaderView, QLabel, QSizePolicy, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -12,6 +14,7 @@ from app.qt import bridge, rows, strings, windows
 from app.qt.windows import SecondaryWindow
 
 WINDOW = "stats"
+REREAD_S = 2.0                  # a window brought forward reads again, once this long after its last read
 
 
 def open_window(shell):
@@ -55,6 +58,10 @@ class MonthBars(QWidget):
             return None
         k = int(x * len(self.months) / self.width())
         return self.months[max(0, min(len(self.months) - 1, k))]
+
+    def leaveEvent(self, event):
+        self.setToolTip("")
+        super().leaveEvent(event)
 
     def mouseMoveEvent(self, event):
         m = self._at(event.position().x())
@@ -100,6 +107,7 @@ class _Figure(QWidget):
         self.note = QLabel("", self)
         self.note.setObjectName("barline")
         self.bars = MonthBars(fmt, self)
+        self.bars.setAccessibleName(strings.STATS_BARS_NAME.format(name=name))
         self.span = QLabel("", self)
         self.span.setObjectName("barline")
         for w in (self.name, self.total, self.note, self.bars, self.span):
@@ -112,6 +120,8 @@ class _Figure(QWidget):
         self.note.setText(note)
         self.note.setVisible(bool(note))
         self.bars.set_months(months)
+        self.bars.setAccessibleDescription("; ".join(strings.STATS_MONTH_TIP.format(month=m, value=self.fmt(v))
+                                                     for m, v in months))
         self.bars.setVisible(bool(months))
         self.span.setText(strings.STATS_SPAN.format(first=months[0][0], last=months[-1][0]) if len(months) > 1 else
                           (months[0][0] if months else ""))
@@ -156,7 +166,26 @@ class StatsWindow(SecondaryWindow):
         self.coverage_empty.setObjectName("pagewaiting")
         self.coverage_empty.setWordWrap(True)
         self.body.addWidget(self.coverage_empty)
+        self.read_at = 0.0                                # when the last read was asked (monotonic)
+        self._blank()
         self.read()
+
+    def _blank(self):
+        """Nothing read for this language yet: each figure empty, no table (a header over nothing) and no word."""
+        for fig in (self.known, self.made, self.hours):
+            fig.show_figure({"total": 0, "undated": 0, "months": []})
+        self.coverage.clear()
+        self.coverage.setVisible(False)
+        self.coverage_empty.setText("")
+        self.coverage_empty.setVisible(False)
+
+    def event(self, e):
+        # brought forward again (a second open raises it, or a click on it): read again, so a Generate or a card
+        # made since shows; never more often than REREAD_S
+        if e.type() == QEvent.Type.WindowActivate and self.figures is not None \
+                and time.monotonic() - self.read_at >= REREAD_S:
+            self.read()
+        return super().event(e)
 
     # --- reading ---------------------------------------------------------------------------------------------- #
     def read(self):
@@ -164,6 +193,7 @@ class StatsWindow(SecondaryWindow):
         language = self.language
         self.reads += 1
         asked = self.reads
+        self.read_at = time.monotonic()
         self.say(strings.STATS_READING)
         bridge.run_in_worker(stats.read, language, None, None, _settings(self.shell),
                              then=self.alive(lambda figures: self._show(language, asked, figures)),
@@ -199,5 +229,5 @@ class StatsWindow(SecondaryWindow):
 
     def language_changed(self, language):
         self.figures = None
-        self.coverage.clear()
+        self._blank()                                     # never the other language's figures under its read
         self.read()

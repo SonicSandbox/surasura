@@ -12,9 +12,15 @@ second half) gathers those rows for a language, read only. The window only draws
 
 A month is "YYYY-MM"; a figure's months run from its first to its last with none skipped, so a chart's steps are even.
 """
+import math
 from datetime import datetime, timezone
 
-EMPTY = {"total": 0, "undated": 0, "months": []}
+EMPTY = {"total": 0, "undated": 0, "months": []}      # (read only: `empty()` for a figure of one's own)
+FIRST_YEAR = 2000                                     # a date before it (0, a placeholder) or past next year: undated
+
+
+def empty():
+    return {"total": 0, "undated": 0, "months": []}
 
 
 # --- the rules ---------------------------------------------------------------------------------------------------- #
@@ -24,20 +30,22 @@ def month_of(when):
     entry's)."""
     if isinstance(when, bool) or when is None:
         return None
+    head = None
     if isinstance(when, (int, float)):
         try:
             seconds = when / 1000.0 if abs(when) > 1e11 else float(when)
-            return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m")
+            head = datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m")
         except (OverflowError, OSError, ValueError):
             return None
-    if isinstance(when, str) and len(when) >= 7:
+    elif isinstance(when, str) and len(when) >= 7:
         head = when[:7]
         try:
             datetime.strptime(head, "%Y-%m")
         except ValueError:
             return None
-        return head
-    return None
+    if head is None or not FIRST_YEAR <= int(head[:4]) <= datetime.now().year + 1:
+        return None                                   # a placeholder (0, 1970) or a far year: never a chart's span
+    return head
 
 
 def _months_between(first, last):
@@ -73,13 +81,15 @@ def _by_month(dated, running=False, start=0):
 
 def known_over_time(entries):
     """KnownWord.json's entries -> {"total", "undated", "months": [[month, words known by its end], …]}: the entries
-    known (`knownStatus` KNOWN), a word once at its earliest readable date; one with no readable date counted from the
-    start (in every month's total, and `undated`)."""
+    the app counts known, each word as it counts one (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC,
+    spaces trimmed — so `total` is `anki_sync.count_known`'s), a word once at its earliest readable date; one with no
+    readable date counted from the start (in every month's total, and `undated`)."""
+    from app.anki_sync import _is_known, _norm
     first = {}
     for entry in entries or ():
-        if not isinstance(entry, dict) or entry.get("knownStatus") != "KNOWN":
+        if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
             continue
-        word = entry.get("dictForm")
+        word = _norm(entry.get("dictForm"))
         if not word:
             continue
         m = month_of(entry.get("created"))
@@ -88,7 +98,7 @@ def known_over_time(entries):
         elif m is not None and (first[word] is None or m < first[word]):
             first[word] = m
     if not first:
-        return dict(EMPTY)
+        return empty()
     undated = sum(1 for m in first.values() if m is None)
     dated = {}
     for m in first.values():
@@ -98,7 +108,8 @@ def known_over_time(entries):
 
 
 def made_over_time(made_at):
-    """The `made_words` rows' `made_at` -> {"total", "undated", "months": [[month, cards made in it], …]}."""
+    """The cards' dates (`Store.made_dates`: one a card) -> {"total", "undated", "months": [[month, cards made in it],
+    …]}."""
     dated, total, undated = {}, 0, 0
     for when in made_at or ():
         total += 1
@@ -117,7 +128,12 @@ def hours_watched(items, hours_of):
     for item in items or ():
         if not item.get("watched"):
             continue
-        hours = hours_of(item.get("rel_path")) or 0.0
+        try:
+            hours = float(hours_of(item.get("rel_path")) or 0.0)
+        except (TypeError, ValueError):
+            hours = 0.0
+        if not math.isfinite(hours) or hours < 0:
+            hours = 0.0                                   # one file's odd length: none, never the figure's
         total += hours
         m = month_of(item.get("watched_at"))
         if m is None:
@@ -129,26 +145,33 @@ def hours_watched(items, hours_of):
 
 def coverage_by_show(items, works, last):
     """The library's items, its works {id: {"title", …}} and each item's newest-Generate snapshot {item id: {"known",
-    "counted"}} -> [[work id, title, % known (to a tenth), known, counted], …] in library order (a show's first item's
-    `ord`): known over counted summed per show, as the window's row. A show with nothing counted (never Generated) or
-    a work it can't name is left out."""
-    from app.services.view_rows import pct_of
+    "counted"}} -> [[show key, its name, % known (to a tenth), known, counted], …] in library order (a show's first
+    item's `ord`): known over counted summed per show, as the window's row. A show is the window's own
+    (`view_rows._show_key`: its work, else its folder, else the file) and named as the window names it
+    (`_show_name`: the work's title, else its channel, else the folder, else the file). A show with nothing counted
+    (never Generated) is left out. The key is "w<work id>", "f<folder>" or "f<item id>"."""
+    from app.services.view_rows import _show_key, _show_name, pct_of
     shows = {}
     for item in sorted(items or (), key=lambda it: (it.get("ord") is None, it.get("ord") or 0, it.get("id") or 0)):
-        work = item.get("work_id")
-        if work not in (works or {}):
-            continue
+        kind, value = _show_key(item)
+        key = f"{kind}{value}"
+        row = shows.get(key)
+        if row is None:
+            row = shows[key] = [_show_name((works or {}).get(item.get("work_id")) or {}, item), 0, 0]
         snap = (last or {}).get(item.get("id"))
-        row = shows.setdefault(work, [0, 0])
         if snap:
-            row[0] += int(snap.get("known") or 0)
-            row[1] += int(snap.get("counted") or 0)
+            try:
+                known, counted = int(snap.get("known") or 0), int(snap.get("counted") or 0)
+            except (TypeError, ValueError):
+                continue                                  # one odd snapshot: that file not counted, never the table
+            row[1] += known
+            row[2] += counted
     out = []
-    for work, (known, counted) in shows.items():
+    for key, (name, known, counted) in shows.items():
         pct = pct_of(known, counted)
         if pct is None:
             continue
-        out.append([work, works[work].get("title") or "", round(pct, 1), known, counted])
+        out.append([key, name, round(pct, 1), known, counted])
     return out
 
 
@@ -156,15 +179,16 @@ def coverage_by_show(items, works, last):
 def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None):
     """The four figures for `language`, read from what Surasura keeps -> {"known", "made", "hours", "coverage",
     "store"}: `store` False when there is no ready library store (the figures that need it then empty). Read only:
-    KnownWord.json parsed (never written), the library store opened as a reader, the token store's lengths through
-    its read-only opener. Each source alone: one that can't be read is that figure's empty state, never the others'.
-    `settings`: the settings dict (*Episode length when a file has no times*, *Reading speed*: the hours' rule);
-    `open_tokens`: () -> a token store reader (default `token_index.open_reader`)."""
+    KnownWord.json parsed (never written), the library store opened as a reader (its open's own look may mark a
+    damaged file, as every open does), the token store's lengths through its read-only opener. Each source alone:
+    one that can't be read is that figure's empty state, never the others'. `settings`: the settings dict (*Episode
+    length when a file has no times*, *Reading speed*: the hours' rule); `open_tokens`: () -> a token store reader
+    (default `token_index.open_reader`)."""
     from app.path_utils import get_data_path, get_user_files_path
     data_dir = data_dir or get_data_path(language)
     user_files_dir = user_files_dir or get_user_files_path(language)
-    out = {"known": dict(EMPTY), "made": dict(EMPTY), "hours": dict(EMPTY), "coverage": [], "store": False}
-    out["known"] = known_over_time(_known_entries(user_files_dir, language))
+    out = {"known": empty(), "made": empty(), "hours": empty(), "coverage": [], "store": False}
+    out["known"] = _alone("known words", lambda: known_over_time(_known_entries(user_files_dir, language)), empty())
     try:
         from app import library_store
         store = library_store.open_store(language, data_dir, user_files_dir, role="reader", busy_wait=0.5)
@@ -174,32 +198,48 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
         return out
     try:
         with store._reading():                  # one read: the figures describe the same store
-            feed = store.read_feed()
-            works = {w["id"]: w for w in feed["works"]}
-            order = {i: n for n, (i, _tier) in enumerate(store.scheduled_ids())}
-            items = []
-            for row in feed["items"]:
-                items.append({"id": row["id"], "rel_path": row.get("rel_path"), "work_id": row.get("work_id"),
-                              "watched": row.get("watched"),
-                              "ord": order.get(row["id"], len(order) + (row.get("ord") or 0))})
-            del feed
-            dates = store.watched_dates()
-            for item in items:
-                item["watched_at"] = dates.get(item["id"])
-            made = store.made_dates()
-            last = store.growth_of(kinds=("last",)) or {}
-        out["store"] = True
-        out["made"] = made_over_time(made)
-        out["coverage"] = coverage_by_show(items, works, {i: k.get("last") for i, k in last.items() if k.get("last")})
-        out["hours"] = hours_watched(items, _hours_reader(language, data_dir, items, settings, open_tokens))
+            items, works = _alone("the library", lambda: _items(store), (None, {}))
+            if items is not None:
+                out["store"] = True
+                dates = _alone("the watched dates", store.watched_dates, {})
+                for item in items:
+                    item["watched_at"] = dates.get(item["id"])
+            out["made"] = _alone("the cards made", lambda: made_over_time(store.made_dates()), empty())
+            last = _alone("the coverage", lambda: store.growth_of(kinds=("last",)) or {}, {})
     except Exception as e:
         print(f"Warning: the Stats page couldn't read the library store: {e}")
+        items, works, last = None, {}, {}
     finally:
         try:
             store.close()
         except Exception:
             pass
+    if items is not None:
+        out["coverage"] = _alone("the coverage", lambda: coverage_by_show(
+            items, works, {i: k.get("last") for i, k in last.items() if k.get("last")}), [])
+        out["hours"] = _alone("the hours watched", lambda: hours_watched(
+            items, _hours_reader(language, data_dir, items, settings, open_tokens)), empty())
     return out
+
+
+def _alone(what, fn, fallback):
+    """One source's figure, or `fallback` when it can't be read (said once in the log): never another's."""
+    try:
+        return fn()
+    except Exception as e:
+        print(f"Warning: the Stats page couldn't read {what}: {e}")
+        return fallback
+
+
+def _items(store):
+    """(The library's items as the rules read them — `ord`: the window's order, the scheduled first —, its works
+    {id: row}), from one feed read."""
+    feed = store.read_feed()
+    works = {w["id"]: w for w in feed["works"]}
+    order = {i: n for n, (i, _tier) in enumerate(store.scheduled_ids())}
+    return [{"id": row["id"], "rel_path": row.get("rel_path"), "work_id": row.get("work_id"),
+             "watched": row.get("watched"), "parent_folder": row.get("parent_folder"), "title": row.get("title"),
+             "ord": order.get(row["id"], len(order) + (row.get("ord") or 0))} for row in feed["items"]], works
 
 
 def _known_entries(user_files_dir, language):

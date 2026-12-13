@@ -84,16 +84,27 @@ def test_coverage_per_show_sums_known_over_counted_of_its_items_in_library_order
     works = {1: {"id": 1, "title": "星屑ステーション"}, 2: {"id": 2, "title": "夜市の味"}, 3: {"id": 3, "title": "空"}}
     last = {1: {"known": 900, "counted": 1000}, 2: {"known": 950, "counted": 1000}, 3: {"known": 45, "counted": 50}}
     # show 2: 1850 / 2000 = 92.5 %; show 1: 45 / 50 = 90 %; show 3: no snapshot (never Generated) — left out
-    assert stats.coverage_by_show(items, works, last) == [[2, "夜市の味", 92.5, 1850, 2000],
-                                                          [1, "星屑ステーション", 90.0, 45, 50]]
+    assert stats.coverage_by_show(items, works, last) == [["w2", "夜市の味", 92.5, 1850, 2000],
+                                                          ["w1", "星屑ステーション", 90.0, 45, 50]]
 
 
-def test_coverage_leaves_out_a_show_with_nothing_counted_and_a_work_it_cannot_name():
-    items = [_item(1, work=1), _item(2, work=9)]
-    works = {1: {"id": 1, "title": "空"}}
-    last = {1: {"known": 0, "counted": 0}, 2: {"known": 5, "counted": 10}}
-    assert stats.coverage_by_show(items, works, last) == []
+def test_coverage_leaves_out_a_show_with_nothing_counted():
+    items = [_item(1, work=1)]
+    last = {1: {"known": 0, "counted": 0}}
+    assert stats.coverage_by_show(items, {1: {"id": 1, "title": "空"}}, last) == []
     assert stats.coverage_by_show([], {}, {}) == []
+
+
+def test_coverage_names_and_groups_shows_as_the_window_does():
+    # a work with no title, only its channel; a folder of loose files with no work (one show); a lone file
+    items = [dict(_item(1, work=1), parent_folder="夜市"), dict(_item(2, work=None), parent_folder="冒険"),
+             dict(_item(3, work=None), parent_folder="冒険"),
+             dict(_item(4, work=None), parent_folder=None, rel_path="授業.srt", title=None)]
+    works = {1: {"id": 1, "title": None, "youtube_channel": "台北チャンネル"}}
+    last = {1: {"known": 8, "counted": 10}, 2: {"known": 3, "counted": 4}, 3: {"known": 3, "counted": 4},
+            4: {"known": 1, "counted": 2}}
+    assert stats.coverage_by_show(items, works, last) == [["w1", "台北チャンネル", 80.0, 8, 10],
+                                                          ["f冒険", "冒険", 75.0, 6, 8], ["f4", "授業", 50.0, 1, 2]]
 
 
 # --- the reader, on a real store ------------------------------------------------------------------------------------ #
@@ -159,10 +170,9 @@ def test_the_reader_reads_the_four_figures_from_the_store_and_the_known_file_and
     assert tokens.closed, "the token reader is closed after its one read"
     # a's and b's show(s): known over counted summed, as the window's row
     shows = {row[0]: row for row in out["coverage"]}
-    works = {feed[a]["work_id"], feed[b]["work_id"]}
-    assert set(shows) == works
-    assert len(works) == 1, "the library's first two episodes are one show's"
-    assert shows[feed[a]["work_id"]][2:] == [90.0, 135, 150]
+    assert feed[a]["work_id"] is not None and feed[a]["work_id"] == feed[b]["work_id"], "one show's two episodes"
+    assert set(shows) == {f"w{feed[a]['work_id']}"}
+    assert shows[f"w{feed[a]['work_id']}"][2:] == [90.0, 135, 150]
     assert _hashes(ls.library_db_path(language, data_dir), known) == before, "the reader writes nothing"
 
 
@@ -181,3 +191,89 @@ def test_an_unreadable_known_file_is_an_empty_figure(tmp_path):
     (tmp_path / "KnownWord.json").write_bytes(b"\xff\xfe{not json")
     out = stats.read("ja", str(tmp_path / "data"), str(tmp_path), settings={}, open_tokens=lambda: None)
     assert out["known"] == stats.EMPTY and out["store"] is False
+
+
+# --- review (six lenses): what had no test ---------------------------------------------------------------------------- #
+def test_a_month_is_read_from_text_seconds_or_milliseconds_and_a_placeholder_or_far_year_is_undated():
+    assert stats.month_of("2026-10-03T09:00:00") == "2026-10" and stats.month_of(1762300800) == "2025-11"
+    assert stats.month_of(1762300800000) == "2025-11"
+    for odd in (0, 1.0, -5, True, None, "", "someday", "2026-13-01", "1970-01-01T00:00:00", "9999-12-01", 1e18):
+        assert stats.month_of(odd) is None, odd
+
+
+def test_the_months_cross_a_year_and_an_undated_entry_before_a_dated_one_takes_the_date():
+    entries = [_known("冒険", None), _known("冒険", "2025-12-30T10:00:00"), _known("準備", "2026-01-02T10:00:00")]
+    assert stats.known_over_time(entries) == {"total": 2, "undated": 0, "months": [["2025-12", 1], ["2026-01", 2]]}
+
+
+def test_known_words_count_as_the_app_counts_them():
+    # `anki_sync.count_known`'s rule: KNOWN or on a card, a word once after NFKC and its spaces trimmed; an entry
+    # whose word isn't text never counts (a damaged file)
+    entries = [_known("食べる", "2026-10-01T10:00:00"), _known(" 食べる ", "2026-11-01T10:00:00"),
+               dict(_known("ｶﾀｶﾅ", "2026-10-02T10:00:00", status="TRACKED"), hasCard=1),
+               _known("   ", "2026-10-02T10:00:00"), _known(["壊れ"], "2026-10-02T10:00:00")]
+    out = stats.known_over_time(entries)
+    assert out == {"total": 2, "undated": 0, "months": [["2026-10", 2]]}
+
+
+def test_an_odd_length_or_snapshot_costs_only_its_own_file():
+    items = [_item(1, at="2026-10-04T20:00:00"), _item(2, at="2026-10-05T20:00:00"), _item(3, at=None)]
+    hours = {"Show/ep01.srt": float("nan"), "Show/ep02.srt": 0.5, "Show/ep03.srt": 0.25}
+    out = stats.hours_watched(items, hours.get)
+    assert out["total"] == pytest.approx(0.75) and out["undated"] == pytest.approx(0.25)
+    last = {1: {"known": "n/a", "counted": 10}, 2: {"known": 9, "counted": 10}}
+    assert stats.coverage_by_show(items[:2], {1: {"id": 1, "title": "空"}}, last) == [["w1", "空", 90.0, 9, 10]]
+
+
+def test_coverage_follows_library_order_not_the_order_items_come_in():
+    items = [_item(1, work=1, ord_=5), _item(2, work=2, ord_=1)]
+    works = {1: {"id": 1, "title": "空"}, 2: {"id": 2, "title": "海"}}
+    last = {1: {"known": 1, "counted": 2}, 2: {"known": 1, "counted": 4}}
+    assert [r[1] for r in stats.coverage_by_show(items, works, last)] == ["海", "空"]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_cards_made_counts_a_word_once_for_each_episode_it_came_from(language):
+    store = migrated(language)
+    a, b = [i for i, _tier in store.scheduled_ids()][:2]
+    store.record_made(a, [("冒険", [501])])
+    store.record_made(a, [("冒険", [502])])                 # the same word again for the same episode: still one
+    store.record_made(b, [("冒険", [503])])                 # from another episode: its own
+    assert len(store.made_dates()) == 2
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_one_source_failing_costs_only_its_own_figure(language, monkeypatch):
+    store = migrated(language)
+    data_dir, user_files_dir = roots(language)
+    ids = [i for i, _tier in store.scheduled_ids()]
+    feed = {row["id"]: row for row in store.read_feed()["items"]}
+    store.set_watched([ids[0]])
+    store.record_made(ids[0], [("冒険", [501])])
+    store.record_growth({feed[ids[0]]["rel_path"]: (9, 10, 1)})
+    store.close()
+
+    def broken(*_a, **_k):
+        raise RuntimeError("a table from a newer version")
+    with monkeypatch.context() as patched:
+        patched.setattr(ls.Store, "growth_of", broken)
+        out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: None)
+    assert out["store"] is True and out["coverage"] == [] and out["made"]["total"] == 1
+    assert out["hours"]["total"] > 0, "a file with no length counts as the Episode length setting"
+
+    def no_tokens():
+        raise RuntimeError("the token store is busy")
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=no_tokens)
+    assert out["coverage"] and out["made"]["total"] == 1 and out["hours"]["total"] > 0
+    # the Episode length setting is the hours of a file with no length
+    ten = stats.read(language, data_dir, user_files_dir, open_tokens=lambda: None,
+                     settings={"logic": {"selection": {"minutes_per_file": 10}}})
+    assert ten["hours"]["total"] == pytest.approx(10 / 60)
+
+    def store_broken(*_a, **_k):
+        raise RuntimeError("no store")
+    with monkeypatch.context() as patched:
+        patched.setattr(ls, "open_store", store_broken)
+        out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: None)
+    assert out["store"] is False and out["coverage"] == [] and out["made"] == stats.empty()

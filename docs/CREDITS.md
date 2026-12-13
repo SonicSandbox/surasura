@@ -15,6 +15,10 @@ Also in the app: **Settings › App › Data credits**.
 - [jieba](https://github.com/fxsjy/jieba) · MIT
 - [OpenCC](https://github.com/BYVoid/OpenCC) · Apache 2.0
 
+## Piyo's reviews
+- [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs) FSRS-7 (from [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs)) · Open Spaced Repetition · MIT
+- [Fluent](https://github.com/m98/fluent) · the ideas of its practice loop, setup and hooks · MIT
+
 ## パターン data
 - [RealPersonaChat](https://github.com/nu-dialogue/real-persona-chat) · Yamashita et al. 2023 · CC BY-SA 4.0
 - [Aozora Bunko](https://www.aozora.gr.jp/) · via [aozorabunko-clean](https://huggingface.co/datasets/globis-university/aozorabunko-clean) · CC BY 4.0

@@ -3317,7 +3317,7 @@ class Store:
                 meta = self._meta()
                 if meta.get(SHOWS_JOINED):
                     return gone
-                apart = {tuple(p) for p in json.loads(meta.get("kept_apart") or "[]")}
+                apart = {tuple(sorted(p)) for p in json.loads(meta.get("kept_apart") or "[]")}
                 change = self._change(cmd, "join_same_shows")
                 for key, ids in todo[start:start + JOIN_BATCH]:
                     members = [(w, t) for w, t, fk in self.conn.execute(    # as they are now (renamed, merged, gone)
@@ -3915,7 +3915,10 @@ class Store:
                 continue
             old, new = json.loads(before), json.loads(after)
             pairs = [p for p in json.loads(text) if p in old or p not in new]
-            text = _dumps(pairs + [p for p in old if p not in new and p not in pairs])
+            for p in old:
+                if p not in new and p not in pairs:
+                    pairs.append(p)             # (each once: a pair written twice by hand comes back once)
+            text = _dumps(pairs)
         if text != now:
             self._set_meta({"kept_apart": text})
 

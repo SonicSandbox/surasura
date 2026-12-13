@@ -375,6 +375,56 @@ def test_the_rejoin_reads_his_keep_apart_again_after_each_join(language, monkeyp
     store.close()
 
 
+def _two_rejoins(store, data_dir, monkeypatch, language):
+    """Two shows, each with the old rule's title; his answers: each old title kept apart from a third show, and two
+    other titles kept apart from each other (listed between them). -> (the old titles, the third show, the other two)."""
+    w = names(language)
+    shows = [_show(store, data_dir, w[n]) for n in (90, 91)]
+    third, other, another = (_show(store, data_dir, w[n]) for n in (93, 94, 95))
+    old = [_work(store, _old_rule(store, data_dir, monkeypatch, language, w[90], w[90], (5,))[0]),
+           _work(store, _old_rule(store, data_dir, monkeypatch, language, w[91], w[91], (5,),
+                                  anilist=ANILIST + 5)[0])]
+    assert store.keep_apart([old[0], third]) and store.keep_apart([other, another])
+    assert store.keep_apart([old[1], third])
+    return old, third, (other, another)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_one_undo_of_two_carries_in_the_rejoin_gives_his_answers_back_in_their_order(language, monkeypatch):
+    """KEEP-APART: the rejoin joins both old titles, each carrying his answer to its show — two carries in one Change.
+    Its one Undo walks them back last first: meta.kept_apart byte for byte as it was, his answers in their order."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    old, _third, _pair = _two_rejoins(store, data_dir, monkeypatch, language)
+    before = store.meta()["kept_apart"]
+    change = store.join_hato_folders()
+    assert change is not None and not set(old) & set(_titles(store)), "both joined their shows"
+    assert len(change.works["apart"]) == 2, "two carries"
+    store.undo(change)
+    assert set(old) <= set(_titles(store))
+    assert store.meta()["kept_apart"] == before
+    store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_an_answer_given_after_the_rejoin_stays_through_its_undo(language, monkeypatch):
+    """KEEP-APART: after the rejoin he keeps the third show apart from another title. The rejoin's Undo can't give the
+    list back byte for byte (it no longer reads what the rejoin wrote): each carried answer goes back to its old title
+    pair by pair, and his newer answer stays."""
+    store = _arrivals_on(migrated(language))
+    data_dir, _u = roots(language)
+    old, third, (other, another) = _two_rejoins(store, data_dir, monkeypatch, language)
+    before = json.loads(store.meta()["kept_apart"])
+    change = store.join_hato_folders()
+    assert change is not None
+    assert store.keep_apart([third, other])
+    store.undo(change)
+    after = json.loads(store.meta()["kept_apart"])
+    assert sorted(after) == sorted(before + [sorted([third, other])]), "his answers back on the old titles + the new one"
+    assert len(after) == len(before) + 1, "no pair twice"
+    store.close()
+
+
 # --------------------------------------------------------------------------- #
 # HATO-VIDEO-SHOW (a Send report of 2026-11-27): hato hands over an episode with no show — it joins the title whose
 # videos sit beside its video

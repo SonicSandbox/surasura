@@ -462,3 +462,14 @@ def test_each_produce_error_type_falls_into_one_category_of_each_language():
             assert (got is None) if error_type == "ok" else (got in categories), (language, error_type)
     assert pr.category_of("reading_error", "ja") == "reading" and pr.category_of("reading_error", "zh") == "spelling"
     assert pr.category_of("tone_drift", "zh") == "politeness"
+
+
+def test_a_round_with_no_kind_is_read_as_an_older_produce_round_by_the_save_and_by_freshness_alike():
+    """Both readers take a kind-less round as produce: a bare {word, ok} is refused there, so it can never pass a
+    word in produce's freshness without its error type and try."""
+    round_id = pr.new_id()
+    pr.save("ja", round_id, start={"round": {"words": 1, "role": "friend"}, "words": []})
+    with pytest.raises(ValueError, match="error_type is one of"):
+        pr.save("ja", round_id, results=[{"word": "跳躍", "ok": True}])
+    pr.save("ja", round_id, results=[{"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True}])
+    assert pr.recent_results("ja") == ({"跳躍"}, set())

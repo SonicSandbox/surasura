@@ -349,11 +349,13 @@ class Checker:
         with _reading(self.japanese):
             looked = self._look(text, {}, own, (), resolve)["targets"] if own else []
         found = {t["word"]: t for t in looked}
-        kana = fold_kana(text) if readings else ""
-        for answer in readings:
-            at = kana.find(fold_kana(answer))
-            found[answer] = ({"word": answer, "found": True, "how": "reading", "form": text[at:at + len(answer)]}
-                             if at != -1 else {"word": answer, "found": False})
+        if readings:
+            with _reading(self.japanese):
+                nodes = self._kana_nodes(unicodedata.normalize("NFKC", text))
+            for answer in readings:
+                form = _kana_run([s for _k, s, _p in nodes], fold_kana(answer), [p in GRAMMAR for _k, _s, p in nodes])
+                found[answer] = ({"word": answer, "found": True, "how": "reading", "form": form} if form else
+                                 {"word": answer, "found": False})
         folded = unicodedata.normalize("NFKC", text).casefold()
         for answer in answers:
             if answer not in found:
@@ -576,6 +578,26 @@ def common_kanji():
 def gives_away(word, kanji):
     """Does `kanji`, one of `word`'s, give the word away when a draft shows it? Its only kanji, or a rarer one."""
     return len(set(_HAN_ONE.findall(word))) == 1 or kanji not in common_kanji()
+
+
+def _kana_run(surfaces, want, grammar):
+    """The tagger nodes' text (`surfaces`, in order) that writes the kana `want` (hiragana) as whole nodes in kana
+    alone, from a node's start to a node's end, never starting on a particle or an auxiliary (`grammar`, per node:
+    GRAMMAR, as `_find`'s reading scan) -> that text, or None: ぼうけん in 冒険（ぼうけん）, never か of ですか nor a
+    reading under a kanji word. Two loops over a prompt's ~50 nodes, a run stopping at `want`'s length."""
+    from app.anki_match import fold_kana
+    folded = [fold_kana(s) if _KANA_ONLY.fullmatch(s or "") else None for s in surfaces]
+    for i, first in enumerate(folded):
+        joined = ""
+        for j in range(i, len(folded)) if first and not grammar[i] else ():
+            if folded[j] is None:
+                break
+            joined += folded[j]
+            if len(joined) >= len(want):
+                if joined == want:
+                    return "".join(surfaces[i:j + 1])
+                break
+    return None
 
 
 def _layout(kana):

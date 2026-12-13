@@ -220,7 +220,8 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None):
             data = {"round_id": round_id, "language": language, "started": now,
                     "round": dict(start.get("round") or {}), "words": list(start.get("words") or []),
                     "lines": [], "notes": []}
-        results = _results(results, language, data["round"].get("kind"))    # the round's kind: produce's shape
+        # the round's kind: produce's shape (a round with no kind is an older produce one, as `recent_results` reads it)
+        results = _results(results, language, data["round"].get("kind", PRODUCE))
         data["saved"] = now
         for key, new in (("lines", lines), ("notes", notes)):
             data[key] = data.get(key, []) + [{"text": text, "at": now} for text in new]

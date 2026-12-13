@@ -705,7 +705,7 @@ def cloze_lines(state, language, targets):
             if not surface or surface not in line["line"]:
                 continue
             blanked = line["line"].replace(surface, BLANK)
-            if check(state, blanked, practice.PROMPT, language, answers=[w["orth"]])["pass"]:
+            if len(blanked) <= practice.LOOK_CHARS and check(state, blanked, practice.PROMPT, language, answers=[w["orth"]])["pass"]:
                 out.append({"word": w["orth"], "line": blanked, "from": line["from"]})
                 break
         else:
@@ -841,7 +841,7 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         out["from_files"] = about
         out["batches"] = batches
     rules.append(feedback_rule(lang))
-    if kind in (PRODUCE,) + DRILLS:
+    if kind in (PRODUCE, "write") + DRILLS:
         # the target check reads each word with its round reading (臭い is におい here, never くさい)
         state.readings[lang] = {w["word"]: w["reading"] for w in out["round_words"] if w["reading"]}
     if kind == PRODUCE:

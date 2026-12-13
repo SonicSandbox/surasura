@@ -707,8 +707,13 @@ def test_a_reading_asked_for_is_given_away_only_by_its_kana_never_by_the_word_a_
     leak = _prompt("冒険（ぼうけん）は危険だが、価値がある。", ["ぼうけん"])
     assert leak["pass"] is False and leak["answers"][0] == {"word": "ぼうけん", "found": True, "how": "reading",
                                                             "form": "ぼうけん"}
-    # in katakana it is the same reading
+    # in katakana it is the same reading, and in half-width katakana too
     assert _prompt("冒険（ボウケン）の読み方は？", ["ぼうけん"])["answers"][0]["form"] == "ボウケン"
+    assert _prompt("冒険（ﾎﾞｳｹﾝ）の読み方は？", ["ぼうけん"])["pass"] is False
+    # a short reading is no part of another word nor a particle: か of 蚊 isn't ですか's, はし of 橋 isn't in はしる
+    assert _prompt("これは何ですか？", ["か"])["pass"] is True
+    assert _prompt("毎日はしるのが好きです。", ["はし"])["pass"] is True
+    assert _prompt("「橋」の読み方は？ はし？", ["はし"])["pass"] is False
 
 
 def test_a_prompt_showing_a_kanji_that_gives_its_answer_away_fails_and_a_common_one_passes():

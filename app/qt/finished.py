@@ -407,6 +407,7 @@ class FinishedActions(QObject):
         win.register_overlay(self.card)
         self._asking = None                         # (token, row, answers) of the card's estimates
         self.import_job = None
+        self.reading = {}                           # FINISHED-VIDEOS: folders read into Finished, until their look answers
         self._landing = None                        # (the import handed to the writer, idle looks) until it lands
         self._land_until = 0.0                      # ... and the monotonic time `_land` stops looking (T2)
         self._land_timer = QTimer(self)
@@ -647,6 +648,12 @@ class FinishedActions(QObject):
             if qpress.begin(self.page.importer, self._stop_key(self.import_job),                # job ends
                             busy=strings.FIN_IMPORT_STOPPING, win=self.win) is not None:
                 self.import_job.cancel()
+                self._stop_reading()
+            return None
+        if self.reading:                             # FINISHED-VIDEOS: a folder's look runs — *Stop adding* stops it
+            if qpress.begin(self.page.importer, ("finished-stop-read",), busy=strings.FIN_IMPORT_STOPPING,
+                            win=self.win) is not None:
+                self._stop_reading()
             return None
         m = QMenu(self.page.importer)
         m.aboutToHide.connect(m.deleteLater)            # (L1 N7)
@@ -677,7 +684,7 @@ class FinishedActions(QObject):
         folder already in the library (its data folder) is left out with a line: finishing it is its row's (the drag,
         ⋯) with the choice for its cards, never an import dated *Earlier* (L1 N5)."""
         paths = [os.path.normpath(p) for p in paths if p]
-        if not paths or self.import_job is not None or self._refused():
+        if not paths or self.import_job is not None or self.reading or self._refused():
             return None
         from app.library_store import library_rel
         data = path_utils.get_data_path(self.language)
@@ -735,16 +742,57 @@ class FinishedActions(QObject):
             raise
         if not asked:
             qpress.end(p, self.win, failed=True)
-        elif looks.busy() if hasattr(looks, "busy") else False:
+            return asked
+        self.reading[os.path.normpath(folder)] = looks
+        self._show_importing(True)                       # *Stop adding* while its look runs
+        if looks.busy() if hasattr(looks, "busy") else False:
             self._say(strings.FIN_IMPORT_READING.format(name=name))
         return asked
 
+    def _stop_reading(self):
+        for folder, looks in self.reading.items():
+            looks.stop_adding(folder)
+
     def _finished_read(self, name, answer, relay, p=None):
+        """A finished folder's look answered: its line, in a toast with *Undo* when it added something (the read's
+        `read_finished` change: everything it took in out again, the folder no longer read — E8). *Stop adding* pressed
+        meanwhile: the read taken back whole at once, as the import's Stop does. Another library's answer (a language
+        switch mid-look, E9) says nothing here: its folder is read in its own library."""
         relay.deleteLater()
+        looks = self.reading.pop(os.path.normpath(answer.get("path") or ""), None)
         refused = answer.get("refused")
         if p is not None and p.live():
             qpress.end(p, self.win, failed=bool(refused))
-        self._say(finished_read_line(name, answer))
+        if not self.reading:
+            stopping = qpress.presses_of(self.win).find(("finished-stop-read",))
+            if stopping is not None and stopping.live():
+                qpress.end(stopping, self.win)
+            if self.import_job is None:
+                self._show_importing(False)
+        if answer.get("language") not in (None, self.language):
+            return
+        change, moves = answer.get("change"), self.moves
+        if answer.get("stopped") and change is not None and moves is not None and not refused:
+            self._take_back(change, looks)
+            self._say(strings.FIN_IMPORT_STOPPED)
+            return
+        line = finished_read_line(name, answer)
+        if change is None or moves is None or refused or answer.get("later") or \
+                not (answer.get("result") or {}).get("added"):
+            self._say(line)
+            return
+        ticket = drag.Ticket(line)
+        ticket.change = change
+        ticket.told = lambda event: looks.hold_finds() if event == "undone" and looks is not None else None
+        moves._toast(ticket)
+
+    def _take_back(self, change, looks=None):
+        """FINISHED-VIDEOS E8: a finished folder's read out again (hato's run under way stopped first)."""
+        if looks is not None:
+            looks.hold_finds()
+        ticket = drag.Ticket(None)
+        ticket.change = change
+        self.moves.undo(ticket)
 
     def _show_importing(self, on):
         b = self.page.importer
@@ -841,7 +889,7 @@ class FinishedActions(QObject):
         return [os.path.normpath(u.toLocalFile()) for u in mime.urls() if u.isLocalFile() and u.toLocalFile()]
 
     def files_wanted(self, event):
-        return bool(self._files(event)) and self.import_job is None
+        return bool(self._files(event)) and self.import_job is None and not self.reading
 
     def files_dropped(self, event):
         return self.import_paths(self._files(event)) is not None

@@ -1694,6 +1694,26 @@ class Writer:
             _move_back(moved)
             raise
 
+    def _undo_read_finished(self, store, change):
+        """FINISHED-VIDEOS E8: a finished folder's read taken back (its toast's Undo, *Stop adding*): what it took in
+        (`Store.finished_items`) — each copy in the data folder to the trash first (a waiting video's row has none; the
+        videos in the folder are never touched), then the store's one command; the files put back if it refuses."""
+        lib = _ls()
+        trashed, moved = {}, []
+        try:
+            for item_id, rel in store.finished_items(change).items():
+                to = _trash(lib, store, rel)
+                if to:
+                    trashed[item_id] = to
+                    moved.append((_full(store, to), _full(store, rel)))
+            out = store.undo(change, trashed_paths=trashed)
+            if _refused(change, out):
+                raise lib.UndoRefused("nothing was undone")
+            return out
+        except BaseException:
+            _move_back(moved)
+            raise
+
     def _apply_undo(self, store, cmd, lib):
         change = cmd.get("change")
         if change is None:
@@ -1713,6 +1733,9 @@ class Writer:
         try:
             if change.kind == "remove":             # its rows are in the trash: what it checks is theirs
                 self._undo_removed(store, change, cmd)
+                ok, changed = None, ()
+            elif change.kind == "read_finished":    # FINISHED-VIDEOS E8: the read taken back whole, never by version
+                self._undo_read_finished(store, change)
                 ok, changed = None, ()
             elif getattr(change, "ignored", None):  # SO-1: a Start over that brought Ignores back
                 self._undo_start_over(store, change, cmd)
@@ -2202,6 +2225,8 @@ def _refused(change, out):
         return not getattr(out, "made_rows", None)  # Kantan-B2: every word made again meanwhile
     if change.kind == "import_finished":
         return _skips(out) >= len(change.items) + len(change.added)
+    if change.kind == "read_finished":              # FINISHED-VIDEOS E8: nothing of it left (taken out meanwhile)
+        return not out.items and not getattr(out, "roots", None)
     if change.kind in ("split", "join", "ungroup"):
         return _skips(out) >= len(change.pieces["items"])
     if change.kind == "rename_piece":               # LM11: renamed again since

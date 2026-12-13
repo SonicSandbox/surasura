@@ -8629,6 +8629,8 @@ class Store:
                 out, skipped = self._undo_finish(cmd, change)
             elif kind == "import_finished":
                 out, skipped = self._undo_import(cmd, change, trashed_paths)
+            elif kind == "read_finished":                            # FINISHED-VIDEOS E8: a finished folder's read
+                out, skipped = self._undo_read_finished(cmd, change, trashed_paths)
             elif getattr(change, "options", None):
                 out, skipped = self._undo_options(cmd, change)
             elif kind == "stop_source":
@@ -12404,6 +12406,61 @@ SOURCE_READ_ALREADY = "Surasura reads that folder already: finish its shows from
 SOURCE_HOLDS_ONE = "That folder holds one Surasura reads already: choose the finished folder inside it"
 
 
+def _store_finished_change(self, root_id, was, since):
+    """FINISHED-VIDEOS E8: the change a finished folder's read hands its toast (kind `read_finished`; its Undo and
+    *Stop adding* take the read back whole, `_undo_read_finished`): the root, its row's kind before the add (None: the
+    add made it; 'source-off': a stopped one turned back on; 'source': read already) and when the add began (`_now()`
+    taken before `add_source`). Nothing written."""
+    meta = self.meta()
+    change = Change("read_finished", meta["epoch"], meta["state_version"])
+    change.roots = [(root_id, was, "source")]
+    change.since = since
+    return change
+
+
+def _store_finished_items(self, change):
+    """FINISHED-VIDEOS E8: {item id: rel_path} of what a finished folder's read took in (`finished_change`) — read
+    before the writer moves their copies to the trash."""
+    with self._reading():
+        return _finished_ids(self.conn, change.roots[0][0], change.since)
+
+
+def _finished_ids(conn, root_id, since):
+    """Every live item with a live origin under the root's folder, added at or after `since` (one filled since, by a
+    track or hato, is the same item: in place) — one key-range read of `pairings`. A row taken in from that folder
+    before the read (+ Add's copy, an earlier read) is never one of them."""
+    row = conn.execute("SELECT path FROM roots WHERE id = ?", (root_id,)).fetchone()
+    if row is None or not row[0]:
+        return {}
+    lo, hi = _folder_prefix(row[0])
+    return dict(conn.execute(f"SELECT DISTINCT i.id, i.rel_path FROM pairings p JOIN items i ON i.id = p.item_id "
+                             f"WHERE p.content_key >= ? AND p.content_key < ? AND {_LIVE_ORIGIN} AND i.added_at >= ? "
+                             f"ORDER BY i.id", (lo, hi, since)))
+
+
+def _store_undo_read_finished(self, cmd, change, trashed_paths):
+    """FINISHED-VIDEOS E8, inside `undo`'s write: the read's items out as an Add's undo WITHOUT a keep-out
+    (`_remove_as(exclude=False)`: the folder added again takes them in again; `trashed_paths`: the copies the window's
+    writer moved to the trash), then its root — dropped when the add made it (stopped instead while an exclusion,
+    a skipped folder inside it, still names it), stopped again when it was stopped before, left read when it was read
+    already. -> (the undo's change, [])."""
+    root_id, was, _kind = change.roots[0]
+    ids = list(_finished_ids(self.conn, root_id, change.since))
+    out = (self._remove_as(ids, trashed_paths, 1, exclude=False) if ids else None) or self._change(cmd, "undo")
+    gone = 0
+    if was is None and not self.conn.execute("SELECT 1 FROM exclusions WHERE root_id = ? LIMIT 1",
+                                             (root_id,)).fetchone():
+        gone = self.conn.execute("DELETE FROM roots WHERE id = ? AND kind IN ('source', 'source-off')",
+                                 (root_id,)).rowcount
+    elif was != "source":
+        gone = self.conn.execute("UPDATE roots SET kind = 'source-off' WHERE id = ? AND kind = 'source'",
+                                 (root_id,)).rowcount
+    if gone:
+        self._copy_dirty()
+        out.roots = [(root_id, "source", was)]
+    return out, []
+
+
 def _store_sources(self, all=False, counts=True):
     """[{id, path, on, items, placement}] of the sources being read (`all`: the stopped ones too), in the order added; `items` =
     the live items with an origin under its folder, whichever source recorded it (the offline line's count: *its 412
@@ -15645,6 +15702,9 @@ Store._not_a_source = _store_not_a_source
 Store.add_source = _store_add_source
 Store.sources = _store_sources
 Store.stop_source = _store_stop_source
+Store.finished_change = _store_finished_change
+Store.finished_items = _store_finished_items
+Store._undo_read_finished = _store_undo_read_finished
 Store.join_moved = _store_join_moved
 Store.source_detail = _store_source_detail
 Store.origins = _store_origins

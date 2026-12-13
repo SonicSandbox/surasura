@@ -234,6 +234,8 @@ class SourceLooks:
         self._dirty = set()                           # roots a watch reported while the window was behind
         self._again_at = {}                           # root -> when its reports' look is due (B1 / S7: quiet, settled)
         self._stopping = set()                        # roots *Stop reading* was pressed on (a running look lets go: S6)
+        self._halt_adds = set()                       # FINISHED-VIDEOS: folders whose first look *Stop adding* stops
+        self._finds_held = threading.Event()          # FINISHED-VIDEOS E8: hato's run under way stops (an Undo)
         self._meant = {}                              # Kura-AB4: root -> (the book its folder's audiobook is, since):
                                                       # kept until a look finds an audiobook there (`MEANT_S` at most)
         self._watches = {}                            # root id -> TreeWatch (local folders being read)
@@ -292,6 +294,18 @@ class SourceLooks:
         the root (`Store.add_source`), so every item its looks take in lands in Finished. -> False once closed."""
         return self._worker.put(self._add, path, then or _nothing, first, book, placement) \
             if not self._closing.is_set() else False
+
+    def stop_adding(self, path):
+        """FINISHED-VIDEOS: Finished's *Stop adding* while a folder's first look (`add(placement=...)`) runs: the look
+        stops between files, and its answer says `stopped` (the window takes the read back whole, its change's Undo).
+        Asked before the look began: it takes nothing in. Any thread."""
+        with self._lock:
+            self._halt_adds.add(os.path.normpath(path))
+
+    def hold_finds(self):
+        """FINISHED-VIDEOS E8 (an Undo of a finished folder's read): hato's run under way stops (its next run, asked by
+        the next fill, lists what still waits — never the items the Undo took out). Any thread."""
+        self._finds_held.set()
 
     def find_new_folder(self, root_id, path, then=None, language=None):
         """T6, a gone folder's *Find its new folder...*: `then({"old", "path", "root", "refused", "result", "state",
@@ -612,7 +626,9 @@ class SourceLooks:
             if store is not None and not self._fill_first():  # looked at again after the open (it may wait)
                 away = {root for root, reached in dict(self._reachable).items() if reached is False}
                 settings = settings_manager.load_settings()
-                found = no_subs.find(store, self.language, settings, stop=self._closing.is_set, away=away)
+                self._finds_held.clear()          # (FINISHED-VIDEOS E8: a hold stops the run under way, not this one)
+                found = no_subs.find(store, self.language, settings, away=away,
+                                     stop=lambda: self._closing.is_set() or self._finds_held.is_set())
                 if found.get("asked") or found.get("failed"):
                     print(f"Sources: hato looked for subtitles: { {k: v for k, v in found.items() if k != 'roots'} }")
                 for root in (found.get("roots") or {}) if not self._closing.is_set() else ():
@@ -671,7 +687,7 @@ class SourceLooks:
     def _add(self, path, then, first, book=None, placement=None):
         answer = {"path": path, "root": None, "refused": None, "result": None, "arrivals": 0,
                   "language": self.language, "audiobooks": None, "placement": placement,
-                  "waiting": 0}
+                  "waiting": 0, "change": None, "stopped": False}
         store = None
         try:
             store = self._store()
@@ -679,19 +695,29 @@ class SourceLooks:
                 answer["refused"] = self._why_closed()   # P-1: "no-library" (copied in) only with no 3.0 store
             else:
                 from app import library_store as ls
+                since = ls._now()                         # FINISHED-VIDEOS E8: what the read takes in is its Undo's
+                held = {r["id"]: r["on"] for r in store.sources(all=True, counts=False)} if placement else {}
+                halt = os.path.normpath(path)
                 try:
                     root = store.add_source(path, **({"placement": placement} if placement else {}))
                 except ls.NotASource as e:
                     answer["refused"] = e.reason
                 else:
                     answer["root"] = root
+                    if placement:                         # its toast's Undo (and *Stop adding*): the read whole
+                        was = None if root not in held else ("source" if held[root] else "source-off")
+                        answer["change"] = store.finished_change(root, was, since)
                     row = next((r for r in store.sources(counts=False) if r["id"] == root), {"id": root, "path": path})
                     meant = dict(book, folder=path) if book and book.get("epub") else None
                     if meant is not None:                 # a look deferred, a file still arriving: the next look's too
                         with self._lock:
                             self._meant[root] = (meant, self._clock())
                     answer["result"] = self._scan(store, row, full=True, first=first, progress=lambda found, shows:
-                                                  self.on_progress(row["path"], found, shows), book=meant)
+                                                  self.on_progress(row["path"], found, shows), book=meant,
+                                                  stop=(lambda: halt in self._halt_adds) if placement else None)
+                    with self._lock:
+                        answer["stopped"] = halt in self._halt_adds
+                        self._halt_adds.discard(halt)
                     if answer["result"] is None or answer["result"].get("busy"):
                         answer["later"] = True        # read from now on; its first look comes with the next one
                     for item_id in (answer["result"] or {}).get("ids") or ():
@@ -708,7 +734,7 @@ class SourceLooks:
         then(answer)
         if store is not None:
             self._publish(store, {})
-        if answer["waiting"]:
+        if answer["waiting"] and not answer["stopped"]:
             self._ask_tracks()                           # FINISHED-VIDEOS: its waiting videos' fill, then hato, now —
             #                                              the one asker a look ends with, never a second
 

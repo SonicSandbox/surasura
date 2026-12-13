@@ -58,6 +58,7 @@ PRODUCE = "produce"                             # its results keep their own sha
 # A word passed (ok) in a produce round is left out of the next produce rounds for this long (live testing,
 # 2026-11-21: known gave 俳優, 跳躍, トロール three rounds running, all ok the first time): `recent_results`
 FRESH_DAYS = 7
+LABEL_CHARS = 60                # a result's pattern or rule (practice_reviews.LABEL_CHARS)
 # Progress (PIYO-FLUENT s2, 2026-12-12; after Fluent's progress view, github.com/m98/fluent, MIT — the idea, none of
 # its text; every name, count and level PROVISIONAL): read from the kept round files alone, no store of its own, and
 # nothing schedules from it (Anki does). `progress`.
@@ -70,7 +71,7 @@ EXAMPLE_CHARS = 120             # a pattern's example note, at most
 # Each kind's skill (a result may say its own kind: a mix round's steps); a level 0-5 per skill from its newest
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
 SKILLS = {"chat": "conversation", "reading": "reading", "quiz": "recognition", "recognize": "recognition",
-          "cloze": "recognition", "produce": "output", "write": "writing"}
+          "cloze": "recognition", "produce": "output", "write": "writing", "review": "review"}
 LEVEL_RESULTS = 20
 LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10
@@ -186,10 +187,12 @@ def _results(values, language="ja", kind=None):
     for value in values:
         if not isinstance(value, dict):
             raise ValueError(f"Each result is {shape}. Nothing was saved.")
-        extra = set(value) - {"word", "error_type", "attempt", "ok", "note", "category", "severity", "score", "kind"}
+        extra = set(value) - {"word", "error_type", "attempt", "ok", "note", "category", "severity", "score", "kind",
+                              "pattern", "rule", "review"}
         if extra:
             raise ValueError(f"A result holds word, ok, error_type, attempt and an optional category, severity, score, "
-                             f"kind and note, not {', '.join(sorted(map(str, extra)))}. Nothing was saved.")
+                             f"kind, pattern, rule, review and note, not {', '.join(sorted(map(str, extra)))}. Nothing "
+                             f"was saved.")
         word, error, attempt, ok = (value.get(k) for k in ("word", "error_type", "attempt", "ok"))
         if not isinstance(word, str) or not word.strip() or len(word.strip()) > WORD_CHARS:
             raise ValueError(f"A result's word is the round word (a question's or a task's: its number, Q1, task 1), "
@@ -214,10 +217,29 @@ def _results(values, language="ja", kind=None):
                              f"saved.")
         if score is not None and not _int_in(score, 0, SCORE_MOST):
             raise ValueError(f"A result's score is a whole number from 0 to {SCORE_MOST}. Nothing was saved.")
+        labels = {}
+        for key in ("pattern", "rule"):     # a mistake to bring back (PIYO-FLUENT s3: practice_reviews)
+            label = value.get(key)
+            if label is None:
+                continue
+            label = " ".join(str(label).split()) if isinstance(label, str) else None
+            if not label or len(label) > LABEL_CHARS:
+                raise ValueError(f"A result's {key} is a short label for the mistake to bring back (e.g. \"は vs が for "
+                                 f"a new topic\", \"〜てしまう\"), {LABEL_CHARS} characters at most. Nothing was saved.")
+            labels[key] = label
+        if len(labels) > 1:
+            raise ValueError("A result names a pattern or a rule, not both. Nothing was saved.")
+        review = value.get("review")
+        if review is not None:
+            from app.practice_reviews import is_id
+            if not is_id(review) or labels:
+                raise ValueError("A result's review is the id of the review item it answers (from the round's "
+                                 "review_items), and then no pattern or rule. Nothing was saved.")
+            labels["review"] = review
         item = {"word": word.strip(), **({"error_type": error} if error is not None else {}),
                 **({"attempt": attempt} if attempt is not None else {}), "ok": ok,
                 **{k: v for k, v in (("category", category), ("severity", severity), ("score", score),
-                                     ("kind", step)) if v is not None}}
+                                     ("kind", step)) if v is not None}, **labels}
         note = value.get("note")
         if note is not None:
             note = str(note).strip()
@@ -250,13 +272,38 @@ def save(language, round_id, start=None, lines=None, notes=None, results=None):
                     "lines": [], "notes": []}
         # the round's kind: produce's shape (a round with no kind is an older produce one, as `recent_results` reads it)
         results = _results(results, language, data["round"].get("kind", PRODUCE))
+        _no_word_labels(results, data)
         data["saved"] = now
         for key, new in (("lines", lines), ("notes", notes)):
             data[key] = data.get(key, []) + [{"text": text, "at": now} for text in new]
         if results:
             data["results"] = data.get("results", []) + [dict(item, at=now) for item in results]
         _atomic_write_json(path, data)
+    if results:                             # the round is kept: then its mistakes to bring back (practice_reviews)
+        from app import practice_reviews
+        try:
+            reviewed = practice_reviews.apply(language, round_id, results)
+        except ValueError as e:             # reviews.json can't be read: the round is kept, the reviews left alone
+            data = dict(data, reviews_note=str(e))
+        else:
+            if reviewed:
+                data = dict(data, reviewed=reviewed)
     return data
+
+
+def _no_word_labels(results, data):
+    """A pattern or a rule is never one of the round's words: words are Anki's (ValueError, nothing saved)."""
+    import unicodedata
+    def norm(text):
+        return unicodedata.normalize("NFKC", str(text)).strip()
+    words = {norm(w.get(key)) for w in data.get("words") or [] if isinstance(w, dict) for key in ("word", "orth")
+             if w.get(key)}
+    for item in results:
+        label = item.get("pattern") or item.get("rule")
+        if label and norm(label) in words:
+            raise ValueError(f"\"{label}\" is a round word: words come back in Anki, not here. Name the pattern "
+                             "behind the mistake instead (e.g. \"を vs が with 好き\"), or leave pattern out. Nothing "
+                             "was saved.")
 
 
 def load(language, round_id):

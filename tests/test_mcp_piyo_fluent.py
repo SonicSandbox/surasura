@@ -20,7 +20,7 @@ from tests.test_mcp_server import ZH_LIST, _data, _run, _set_up, _state, _write_
 
 pytest.importorskip("mcp")
 
-KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix")
+KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "mix", "review")
 
 
 def _start(state, args):
@@ -233,7 +233,7 @@ def test_a_kept_drill_round_asks_for_scored_results_and_keeps_them():
             {"word": "散歩", "ok": True, "score": 12}]})
         return brief, saved, bad
     brief, saved, bad = _run(state, calls)
-    assert mcp_server.RESULTS in brief["rules"]
+    assert any(r.startswith(mcp_server.RESULTS) for r in brief["rules"])
     assert "results=[{word, ok, category, severity, score}]" in mcp_server.RESULTS
     assert saved["results_kept"] == 2
     assert "score is a whole number from 0 to 10" in _said(bad)

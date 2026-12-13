@@ -278,10 +278,10 @@ def _ass_events(path):
 
 
 def _on_named_line(episode, request, events):
-    """CONNECT-28 s2 (plan "ties"): Anki Miner's own rule for an .ass file's line — `line_text` names the first event
+    """CONNECT-28 s2 (plan "ties"): Anki Miner's own rule for an .ass / .ssa file's line — `line_text` names the first event
     holding it, `line_start` the nearest event, a tie going to the EARLIER one (3.14 `cli/api/lines.py:109`
     `nearest_line`); the word is made there only if that event holds it (its `surface`, else the word)."""
-    if not str(episode.get("subtitle_file", "")).lower().endswith(".ass") or not events:
+    if not str(episode.get("subtitle_file", "")).lower().endswith((".ass", ".ssa")) or not events:
         return True
     if request.get("line_text"):
         needle = "".join(re.sub(r"\{[^}]*\}|\\[Nnh]", "", request["line_text"]).split())
@@ -377,8 +377,10 @@ def _mine(argv, plan):
                     break
             status = plan.get("statuses", {}).get(request["word"], "created")
             if plan.get("ties") and status == "created" and episode["run_id"] not in readings:
-                events = ties.setdefault(episode["run_id"], _ass_events(episode["subtitle_file"])
-                                         if str(episode.get("subtitle_file", "")).lower().endswith(".ass") else [])
+                if episode["run_id"] not in ties:
+                    ties[episode["run_id"]] = _ass_events(episode["subtitle_file"]) \
+                        if str(episode.get("subtitle_file", "")).lower().endswith((".ass", ".ssa")) else []
+                events = ties[episode["run_id"]]
                 if not _on_named_line(episode, request, events):
                     status = "not_found"            # named the tie's earlier event, where the word isn't
             if cancelled:

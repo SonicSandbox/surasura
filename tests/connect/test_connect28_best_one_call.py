@@ -111,5 +111,7 @@ def test_the_stand_in_names_a_ties_earlier_event_by_its_start_as_anki_miner_does
     (sent,) = fake_miner.run_files()
     assert all("line_start" in e and "line_text" not in e for e in sent["episodes"][1]["words"])
     borrowed = done["outcomes"][len(words):]
+    assert [o["outcome"] for o in done["outcomes"][:len(words)]] == ["made"] * len(words), \
+        "the episode's own words, on lines no other event shares, are made: not_found is the tie's alone"
     assert [o["outcome"] for o in borrowed] == ["not_found"] * len(theirs)
     assert {o["outcome"] for o in borrowed} <= set(runner.BACK_HOME)

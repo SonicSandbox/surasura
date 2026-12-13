@@ -43,6 +43,11 @@ MODES = ("chat", "reading")
 # The learner's own text (a produce round's answer, Piyo's output drills): no verdict on new words — only what it holds,
 # its target words found or not and its banned words present or not (`Checker.check`'s `targets` / `avoid`).
 ANSWER = "answer"
+# A drill's or a quiz's prompt (PIYO-FLUENT; after Fluent's answer-leak guard, github.com/m98/fluent, MIT — the idea,
+# none of its text): checked against its own answers (`Checker.check`'s `answers`), never for new words — a quiz line
+# is the learner's own content as it is. An answer in the target language is looked for as a target is (`_find`,
+# `gives_away`); one in the learner's own language (a meaning) as its words, any case.
+PROMPT = "prompt"
 NEAR_KANA = 4                   # a reading this long or longer may be matched near (one kana off; two from five up)
 LEMMAS_SHOWN = 100              # the tokens an answer's `lemmas` lists, at most
 READING_SHARE = 0.03            # a reading's new words: under 3 % of its words (Sonic, P-1)
@@ -270,7 +275,7 @@ class Checker:
         return _zh_tag(word) == "n" and _zh_rank(word) <= EASY_ZH_RANK
 
     # --- the check -------------------------------------------------------------------------------------------- #
-    def check(self, text, mode="chat", targets=(), avoid=(), resolve=None):
+    def check(self, text, mode="chat", targets=(), avoid=(), resolve=None, answers=()):
         """The verdict on `text` in `mode` (MODES) -> {"pass", "reasons", "sentences", "new_words", "new_share",
         "words", "known_used", "recent_used"}. `reasons` are instructions in plain words, empty on a pass.
 
@@ -279,14 +284,16 @@ class Checker:
         and "avoid". In a draft (chat, reading) a target found is a reason: the AI never shows the word before the
         learner has produced it. Mode ANSWER is the learner's own text: no verdict, no pass or reasons — what it holds.
         `resolve(tokenizer, language, word)` -> (key, phrase, look, reading) reads a target as a card's word is read
-        (the MCP server passes its `_card_reading`); without it, the word's own tokens."""
-        if mode not in MODES + (ANSWER,):
-            raise ValueError(f"mode must be one of {', '.join(MODES + (ANSWER,))}")
+        (the MCP server passes its `_card_reading`); without it, the word's own tokens. Mode PROMPT: `_prompt`."""
+        if mode not in MODES + (ANSWER, PROMPT):
+            raise ValueError(f"mode must be one of {', '.join(MODES + (ANSWER, PROMPT))}")
         targets, avoid = _words_of(targets), _words_of(avoid)
         text = str(text or "")
-        if (targets or avoid or mode == ANSWER) and len(text) > LOOK_CHARS:
+        if (targets or avoid or mode in (ANSWER, PROMPT)) and len(text) > LOOK_CHARS:
             raise ValueError(f"Check at most {LOOK_CHARS:,} characters at a time with targets, banned words or mode "
-                             f"answer: a drill's line and brief, or the learner's answer.")
+                             f"answer or prompt: a drill's line and brief, or the learner's answer.")
+        if mode == PROMPT:
+            return self._prompt(text, _words_of(answers), resolve or _own_tokens)
         with _reading(self.japanese):
             out = self._check(text, "chat" if mode == ANSWER else mode)
             if not (targets or avoid or mode == ANSWER):
@@ -296,21 +303,66 @@ class Checker:
             return {"mode": ANSWER, "text": text, "words": out["words"],
                     "new_words": [{k: w[k] for k in ("word", "lemma", "reading")} for w in out["new_words"]],
                     "lemmas": out["lemmas"], "targets": out["targets"], "avoid": out["avoid"]}
-        for t in out["targets"]:
+        out["reasons"] += self._leaks(out["targets"], text)
+        out["pass"] = not out["reasons"]
+        return out
+
+    def _leaks(self, found, text, prompt=False):
+        """The reasons a draft (or a drill's prompt, `prompt`) shows a word it must hide: each of `found` (`_find`'s
+        answers) there by itself, its spelling or its reading — a near reading is no leak —, or, in Japanese, by a
+        kanji of it that gives it away (`gives_away`)."""
+        reasons = []
+        for t in found:
             if t["found"] and t["how"] != "near_reading":
-                out["reasons"].append(f"The draft gives away the target word {t['word']} (as {t['form']}): never "
-                                      f"show it, its spelling or its reading before the learner has produced it. "
-                                      f"Rewrite without it, with hints about meaning only.")
+                reasons.append(f"The prompt shows its own answer {t['word']} (as {t['form']}): a drill's prompt ends "
+                               f"at the question. Rewrite it without the answer." if prompt else
+                               f"The draft gives away the target word {t['word']} (as {t['form']}): never "
+                               f"show it, its spelling or its reading before the learner has produced it. "
+                               f"Rewrite without it, with hints about meaning only.")
             elif self.japanese:
                 # a crutch word or a hint written with a kanji that gives the target away shows part of its spelling
                 # (跳ぶ banned while the word is 跳躍, live testing 2026-11-20); a common one doesn't (その時 for 時間)
                 for kanji in dict.fromkeys(c for c in t["word"] if _HAN_ONE.fullmatch(c) and c in text):
                     if gives_away(t["word"], kanji):
-                        out["reasons"].append(f"The draft shows {kanji}, a kanji of the target word {t['word']} that "
-                                              f"gives it away: write that word in kana (or say it otherwise), so the "
-                                              f"target's spelling stays hidden.")
-        out["pass"] = not out["reasons"]
-        return out
+                        reasons.append(f"The prompt shows {kanji}, a kanji of its answer {t['word']} that gives it "
+                                       f"away: write that word in kana, or ask otherwise." if prompt else
+                                       f"The draft shows {kanji}, a kanji of the target word {t['word']} that "
+                                       f"gives it away: write that word in kana (or say it otherwise), so the "
+                                       f"target's spelling stays hidden.")
+        return reasons
+
+    def _prompt(self, text, answers, resolve):
+        """Mode PROMPT: does a drill's or a quiz's prompt show its own `answers`? -> {"mode", "pass", "reasons",
+        "text", "answers": [{"word", "found"[, "how", "form"]}]}, the answers in the order given. A Japanese reading
+        (kana alone) is looked for as its kana, either script; another answer in the target language as a produce
+        round's target (`_look`); one in another script (a meaning in the learner's language) as its words in the
+        text, any case. No verdict on new words."""
+        from app import analyzer
+        if not answers:
+            raise ValueError("Mode prompt checks a drill's or a quiz's prompt against its answers: pass answers (the "
+                             "word it asks for, and the meaning you will accept).")
+        from app.anki_match import fold_kana
+        # a reading asked for (ぼうけん, in kana alone) is shown only by its kana, in either script: the word in kanji
+        # (冒険, which a reading question shows on purpose) gives no reading away
+        readings = [a for a in answers if self.japanese and _KANA_ONLY.fullmatch(a)]
+        own = [a for a in answers if a not in readings and analyzer.has_target_language(a, self.language)]
+        with _reading(self.japanese):
+            looked = self._look(text, {}, own, (), resolve)["targets"] if own else []
+        found = {t["word"]: t for t in looked}
+        kana = fold_kana(text) if readings else ""
+        for answer in readings:
+            at = kana.find(fold_kana(answer))
+            found[answer] = ({"word": answer, "found": True, "how": "reading", "form": text[at:at + len(answer)]}
+                             if at != -1 else {"word": answer, "found": False})
+        folded = unicodedata.normalize("NFKC", text).casefold()
+        for answer in answers:
+            if answer not in found:
+                at = re.search(r"(?<!\w)" + re.escape(answer.casefold()) + r"(?!\w)", folded)
+                found[answer] = ({"word": answer, "found": True, "how": "written", "form": answer} if at else
+                                 {"word": answer, "found": False})
+        out = [{k: v for k, v in found[a].items() if k in ("word", "found", "how", "form")} for a in answers]
+        reasons = self._leaks([found[a] for a in answers], text, prompt=True)
+        return {"mode": PROMPT, "pass": not reasons, "reasons": reasons, "text": text, "answers": out}
 
     def _look(self, text, out, targets, avoid, resolve):
         """`out` with the targets and banned words looked for in `text`, as the tokenizer reads it."""

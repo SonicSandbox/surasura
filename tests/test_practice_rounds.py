@@ -328,7 +328,16 @@ def test_a_produce_rounds_results_are_kept_in_order_and_listed_by_count():
     ({"word": "跳躍", "error_type": "ok", "attempt": True, "ok": True}, "attempt"),
     ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": "yes"}, "ok is true"),
     ({"word": "", "error_type": "ok", "attempt": 1, "ok": True}, "word"),
-    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "score": 9}, "not score"),
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "level": 9}, "not level"),
+    # every kind's optional feedback keys (PIYO-FLUENT): a score out of 10, a severity, the language's category
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "score": 11}, "score is a whole number"),
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "score": 7.5}, "score is a whole number"),
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "score": True}, "score is a whole number"),
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": False, "severity": "🔴"}, "severity is one of"),
+    ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": False, "category": "measure_words"}, "category is one"),
+    # a produce round's own shape stays: error_type and attempt are still asked for
+    ({"word": "跳躍", "ok": True}, "error_type is one of"),
+    ({"word": "跳躍", "error_type": "ok", "ok": True}, "attempt"),
     ({"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True, "note": "x" * (pr.TEXT_CHARS + 1)}, "note"),
     ("ok", "Each result"),
 ])
@@ -377,3 +386,79 @@ def test_recent_results_name_the_words_passed_and_those_only_missed_in_the_last_
         json.dump(data, f, ensure_ascii=False)
     assert pr.recent_results("ja") == ({"跳躍"}, {"受容"})
     assert pr.recent_results("ja", now=datetime.now() + timedelta(days=pr.FRESH_DAYS + 2)) == (set(), set())
+
+
+# --- every kind's results (PIYO-FLUENT, 2026-12-12): the feedback's category, severity and score, produce unchanged -- #
+RECOGNIZE_START = {"round": {"words": 2, "role": "friend", "kind": "recognize", "source": "soon"},
+                   "words": [{"word": "冒険", "orth": "冒険", "reading": "ボウケン", "lines": []}]}
+CLOZE_ZH_START = {"round": {"words": 1, "role": "friend", "kind": "cloze", "source": "known"},
+                  "words": [{"word": "冒险", "orth": "冒险", "reading": "mao4 xian3", "lines": []}]}
+WRITE_START = {"round": {"words": 3, "role": "coworker", "kind": "write", "source": "known"}, "words": []}
+
+
+def test_any_kinds_results_keep_their_category_severity_and_score_and_need_only_the_word_and_ok():
+    """A recognition answer, a reading's question and a writing task are judged in the one feedback format: what was
+    wrong (its category), how much (red / yellow / green) and a score out of 10 are kept with each result; error_type
+    and attempt are produce's own and stay optional elsewhere."""
+    round_id = pr.new_id()
+    pr.save("ja", round_id, start=RECOGNIZE_START)
+    data = pr.save("ja", round_id, results=[
+        {"word": "冒険", "ok": False, "category": "word_choice", "severity": "yellow", "score": 6,
+         "note": "danger for 冒険: that is 危険"},
+        {"word": "冒険", "ok": True, "score": 10, "severity": "green"}])
+    assert [(r["word"], r["ok"], r.get("category"), r.get("severity"), r.get("score")) for r in data["results"]] == [
+        ("冒険", False, "word_choice", "yellow", 6), ("冒険", True, None, "green", 10)]
+    assert all("error_type" not in r and "attempt" not in r for r in data["results"])
+    task = pr.new_id()
+    pr.save("ja", task, start=WRITE_START)
+    kept = pr.save("ja", task, results=[{"word": "task 1", "ok": False, "category": "particles", "severity": "red",
+                                         "score": 0}])
+    assert kept["results"][0]["category"] == "particles" and kept["results"][0]["score"] == 0     # 0 is a score
+
+
+def test_chinese_results_take_chinese_categories_and_refuse_japanese_ones():
+    round_id = pr.new_id()
+    pr.save("zh", round_id, start=CLOZE_ZH_START)
+    data = pr.save("zh", round_id, results=[{"word": "冒险", "ok": False, "category": "measure_words",
+                                              "severity": "yellow", "score": 5},
+                                             {"word": "冒险", "ok": False, "category": "aspect", "score": 4}])
+    assert [r["category"] for r in data["results"]] == ["measure_words", "aspect"]
+    with pytest.raises(ValueError, match="category is one of word_choice, word_order, grammar, politeness, spelling, "
+                                         "measure_words, aspect"):
+        pr.save("zh", round_id, results=[{"word": "冒险", "ok": False, "category": "particles"}])
+    assert len(pr.load("zh", round_id)["results"]) == 2                 # nothing saved from the refused call
+
+
+def test_a_produce_result_keeps_its_shape_and_may_carry_the_feedback_too():
+    round_id = pr.new_id()
+    pr.save("ja", round_id, start=PRODUCE_START)
+    data = pr.save("ja", round_id, results=[{"word": "跳躍", "error_type": "collocation_mismatch", "attempt": 1,
+                                              "ok": False, "category": "particles", "severity": "yellow",
+                                              "score": 6}])
+    (got,) = data["results"]
+    assert {k: got[k] for k in ("word", "error_type", "attempt", "ok")} == {
+        "word": "跳躍", "error_type": "collocation_mismatch", "attempt": 1, "ok": False}
+    assert (got["category"], got["severity"], got["score"]) == ("particles", "yellow", 6)
+
+
+def test_a_word_recognized_or_filled_in_is_no_word_said_so_produce_still_offers_it():
+    """Produce's freshness reads only produce rounds: 冒険 recognized in a recognition round this week is still a word
+    the learner hasn't said, and a cloze miss isn't a produce miss."""
+    produce = pr.new_id()
+    pr.save("ja", produce, start=PRODUCE_START)
+    pr.save("ja", produce, results=[{"word": "跳躍", "error_type": "ok", "attempt": 1, "ok": True}])
+    other = pr.new_id()
+    pr.save("ja", other, start=RECOGNIZE_START)
+    pr.save("ja", other, results=[{"word": "冒険", "ok": True, "score": 10},
+                                  {"word": "受容", "ok": False, "score": 2}])
+    assert pr.recent_results("ja") == ({"跳躍"}, set())
+
+
+def test_each_produce_error_type_falls_into_one_category_of_each_language():
+    for language, categories in pr.CATEGORIES.items():
+        assert categories[:5] == ("word_choice", "word_order", "grammar", "politeness", "spelling")
+        for error_type in pr.ERROR_TYPES:
+            got = pr.category_of(error_type, language)
+            assert (got is None) if error_type == "ok" else (got in categories), (language, error_type)
+    assert pr.category_of("reading_error", "ja") == "reading" and pr.category_of("reading_error", "zh") == "spelling"
+    assert pr.category_of("tone_drift", "zh") == "politeness"

@@ -67,7 +67,7 @@ PATTERNS_MOST = 5               # the top mistake patterns given (a round's brie
 AIM_AT = 3
 AIM_SCAN = 60                   # a round's brief reads only the newest 60 round files for them (90 days of 20 a day: ~0.3 s)
 EXAMPLE_CHARS = 120             # a pattern's example note, at most
-# Each kind's skill (a result may say its own kind: a mix round's steps); a level 0-5 per skill from its newest
+# Each kind's skill (a result may say its own kind: a workout's steps); a level 0-5 per skill from its newest
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
 SKILLS = {"chat": "conversation", "reading": "reading", "quiz": "recognition", "recognize": "recognition",
           "cloze": "recognition", "produce": "output", "write": "writing"}
@@ -170,7 +170,7 @@ def _results(values, language="ja", kind=None):
     """The results a save adds, each checked: {word, ok[, error_type, attempt, category, severity, score, kind,
     note]} — a produce round's (`kind` PRODUCE) need error_type and attempt, as they always did; every kind may add
     the mistake's category (`language`'s CATEGORIES), its severity (SEVERITIES), a score (0 to SCORE_MOST) and the
-    kind the answer was (a mix round's step: one of SKILLS' kinds). Anything else -> ValueError saying what to send.
+    kind the answer was (a workout's step: one of SKILLS' kinds). Anything else -> ValueError saying what to send.
     Nothing is saved when one is wrong."""
     if values is None:
         return []
@@ -204,7 +204,7 @@ def _results(values, language="ja", kind=None):
             raise ValueError("A result's ok is true when the attempt passed, else false. Nothing was saved.")
         category, severity, score, step = (value.get(k) for k in ("category", "severity", "score", "kind"))
         if step is not None and (not isinstance(step, str) or step not in SKILLS):
-            raise ValueError(f"A result's kind (a mix round's step) is one of {', '.join(SKILLS)}, not {step!r}. "
+            raise ValueError(f"A result's kind (a workout's step) is one of {', '.join(SKILLS)}, not {step!r}. "
                              f"Nothing was saved.")
         if category is not None and category not in categories:
             raise ValueError(f"A result's category is one of {', '.join(categories)}, not {category!r}. Nothing was "
@@ -335,7 +335,7 @@ def progress(language, now=None, files=None):
     patterns: [{category, mistakes, example: {word, kind[, note]}}] (the most mistakes first, PATTERNS_MOST),
     accuracy: {kind: [{week, right, of[, score]}]} (the newest WEEKS weeks, oldest first), levels: {skill: 0-5}}.
     A mistake is a result not ok; its category is its own, or a produce error type's (`category_of`). A result's kind is
-    its own (a mix round's step), else its round's (a round with none: an older produce one). A practice day is one
+    its own (a workout's step), else its round's (a round with none: an older produce one). A practice day is one
     with a round started or anything saved in it."""
     from datetime import time, timedelta
     now = now or datetime.now()

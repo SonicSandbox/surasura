@@ -24,7 +24,7 @@ import json
 import os
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 
 FOLDER = "practice"
 SETTING = "practice_keep_rounds"
@@ -337,6 +337,12 @@ def minutes_of(data):
     start, end = _when(data.get("started")), _when(data.get("ended") or data.get("saved"))
     if not start or not end or end < start:
         return 0
+    if not data.get("ended"):           # not closed: up to its last work within a round's time, not a save days later
+        cap = start + timedelta(minutes=ROUND_MINUTES_MOST)
+        stamps = [data.get("saved")] + [item.get("at") for key in ("lines", "notes", "results")
+                                        for item in data.get(key) or [] if isinstance(item, dict)]
+        within = [when for when in map(_when, stamps) if when and start <= when <= cap]
+        end = max(within, default=start)
     return max(1, min(ROUND_MINUTES_MOST, round((end - start).total_seconds() / 60)))
 
 
@@ -895,7 +901,7 @@ def _given(fields):
             if value != "" and _date(value) is None:
                 raise ValueError("target_date is the day they want to reach target_level by, as YYYY-MM-DD. Nothing "
                                  "was saved.")
-            given[key] = value
+            given[key] = _date(value).isoformat() if value != "" else value
         elif key == "daily_minutes":
             if value != "" and value != 0 and not _int_in(value, *DAILY_MINUTES):
                 raise ValueError(f"daily_minutes is how long they want to practise a day: {DAILY_MINUTES[0]} to "

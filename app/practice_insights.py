@@ -122,8 +122,8 @@ def pace(language, now=None):
         out["levels_to_go"] = aim - now_rung
     if view.get("target_date"):
         try:
-            left = (date.fromisoformat(view["target_date"]) - now.date()).days / 7
-        except ValueError:
+            left = (pr._date(view["target_date"]) - now.date()).days / 7
+        except (TypeError, ValueError):
             left = None
         if left is not None:
             out["weeks_left"] = max(0.0, round(left, 1))

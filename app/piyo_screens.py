@@ -26,7 +26,7 @@ MENU = (
     ("writing", "📝 Writing (emails, letters, forms)", "surasura_practice_start(kind=\"write\")"),
     ("speaking", "🗣️ Speaking (typed conversation)", "surasura_practice_start(kind=\"chat\")"),
     ("vocabulary", "📖 Vocabulary (flashcard drills)",
-     "surasura_practice_start(kind=\"recognize\" | \"cloze\" | \"produce\") — rotate the three as Fluent does"),
+     "surasura_practice_start(kind=\"{vocab}\")"),
     ("reading", "👀 Reading (comprehension)", "surasura_practice_start(kind=\"reading\")"),
     ("review", "🔄 Spaced Review (today's {due} due items)", "surasura_practice_start(kind=\"review\")"),
     ("surprise", "🎲 Surprise me! (adaptive mix)", "surasura_practice_start(kind=\"mix\")"),
@@ -36,6 +36,7 @@ MENU = (
 MENU_SKILLS = {"writing": ("writing",), "speaking": ("conversation",), "vocabulary": ("recognition", "output"),
                "reading": ("reading",), "listening": ("listening",)}
 SINCE_DAYS = 3
+VOCAB_KINDS = ("recognize", "cloze", "produce")   # Vocabulary's drill, one a day in turn (Fluent rotates them)
 
 
 def since(key, skills_last, now):
@@ -88,7 +89,8 @@ def menu(status, skills_last, now=None):
     now = now or datetime.now()
     out = []
     for n, (key, line, call) in enumerate(MENU, 1):
-        row = {"n": n, "key": key, "line": line.replace("{due}", str(status.get("reviews_due", 0))), "call": call}
+        row = {"n": n, "key": key, "line": line.replace("{due}", str(status.get("reviews_due", 0))),
+               "call": call.replace("{vocab}", VOCAB_KINDS[now.toordinal() % len(VOCAB_KINDS)])}
         when = since(key, skills_last, now)
         if when:
             row["since"] = when
@@ -407,7 +409,7 @@ Why review? Spaced repetition prevents forgetting, moves items into long-term me
 
 **Ready? Let's start!** 💪""",
     "item": """## Review {N}/{total} — {🔴 critical / 🟡 high / 🟢 medium}
-**Type:** {error_pattern or grammar_rule}
+**Type:** {category: grammar, particles, word choice… — never the item's label before they answer}
 **Last reviewed:** {X} days ago
 **Current mastery:** {★ stars, 0-5}
 
@@ -444,7 +446,7 @@ Keep going! 💪""",
 {target-language well done}! 🌟""",
 }
 
-MIX = {"item": """## Exercise {N}: {pattern or step: Warm-up, Drill 1, Drill 2, Task}
+MIX = {"item": """## Exercise {N}: {step: Warm-up, Drill 1, Drill 2, Task}
 
 {exercise}
 

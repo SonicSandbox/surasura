@@ -98,7 +98,7 @@ def _inside(path, folders):
 # --- the transcript ----------------------------------------------------------------------------------------- #
 def _entries(transcript_path):
     try:
-        with open(transcript_path, encoding="utf-8") as f:
+        with open(transcript_path, encoding="utf-8", errors="replace") as f:   # a bad byte spoils one line only
             for line in f:
                 try:
                     entry = json.loads(line)
@@ -329,6 +329,8 @@ def pre_compact(_payload):
         if practice_rounds.backup_to(language, "precompact-" + datetime.now().strftime("%Y%m%d-%H%M%S")):
             saved.append(language)
         backups = os.path.join(folder, practice_rounds.BACKUPS)
+        if not os.path.isdir(backups):
+            continue                                    # nothing kept there yet: the next language still gets its copy
         older = sorted(n for n in os.listdir(backups) if n.startswith("precompact-") and not n.endswith(".part"))
         for name in older[:-PRECOMPACT_KEPT]:           # the newest few kept: one bad state never replaces them all
             shutil.rmtree(os.path.join(backups, name), ignore_errors=True)
@@ -348,10 +350,10 @@ HANDLERS = {"session-start": session_start, "prompt": prompt_reminder, "stop": s
 
 def handle(event, payload):
     """One hook event -> (what to print, exit code). Never raises: a failure is logged and answered with nothing."""
+    if event not in HANDLERS:
+        return "", 2
     try:
         return HANDLERS[event](payload if isinstance(payload, dict) else {}), 0
-    except KeyError:
-        return "", 0 if event in HANDLERS else 2
     except Exception:
         log.exception("piyo-hook %s failed", event)
         return "", 0

@@ -198,6 +198,7 @@ class ServerState:
         self._checkers = {}
         self._loading = {}
         self._language = None
+        self.setup_offered = set()      # the languages whose setup a brief has offered: once a conversation (s3)
         self.started = {}               # round_id -> the round as its brief gave it (its first save writes it)
         self.refused = {}               # note id -> how many of its translations were refused this session
         self.readings = {}              # language -> {a produce round's word: its reading} (the target check's)
@@ -942,7 +943,9 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         rules.append(PROFILE_RULE)
     elif keep:
         out["set_up"] = False
-        rules.append(NOT_SET_UP)
+        if lang not in state.setup_offered:     # offered once a conversation: rounds go on as before without it
+            state.setup_offered.add(lang)
+            rules.append(NOT_SET_UP)
     if kind == PRODUCE and source in WEAK_SOURCES:
         out["note"] = ("These are words the learner is still weak on, so each starts with an easier step (a cloze or a "
                        "choice) before free production. For free production of words they know well, source known "
@@ -1431,8 +1434,9 @@ SETUP_PROMPT = (
     "Talk to them in the language they pick for explaining from step 3 on. Save only what they tell you.")
 PROFILE_FIELDS = ("name", "explain_in", "level", "target_level", "target_date", "daily_minutes", "goal", "style",
                   "interests", "focus", "plan")
-NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it in one line (the prompt Set up Piyo, or just ask the "
-              "learner the setup's questions and save them with surasura_profile).")
+NOT_SET_UP = ("Piyo isn't set up yet for this language: offer it once, in one line (the prompt Set up Piyo, or just ask "
+              "the learner the setup's questions and save them with surasura_profile). Every kind of round works "
+              "without it; if they'd rather not, don't bring it up again.")
 
 
 # PIYO-FLUENT s3 (after Fluent's learn session; PROVISIONAL): the day's start

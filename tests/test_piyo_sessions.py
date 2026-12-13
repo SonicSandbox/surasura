@@ -109,6 +109,7 @@ def test_the_next_brief_carries_the_last_sessions_focus_and_the_end_rule():
     first, ended, second = _run(state, calls)
     assert mcp_server.END_RULE in first["rules"] and "last_session" not in first
     assert first["set_up"] is False and mcp_server.NOT_SET_UP in first["rules"]
+    assert second["set_up"] is False and mcp_server.NOT_SET_UP not in second["rules"]   # once a conversation
     assert ended["ended"] is True and ended["minutes"] >= 1 and os.path.isfile(ended["session_file"])
     assert second["last_session"]["focus_next"] == ["に vs で for places"]
     assert mcp_server.LAST_SESSION_RULE in second["rules"]

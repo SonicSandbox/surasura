@@ -41,8 +41,8 @@ def test_every_kinds_brief_carries_the_one_feedback_format_with_japanese_categor
     brief = _data(_start(_state(), {"words": 2, "kind": kind, "source": "soon"}))
     (rule,) = [r for r in brief["rules"] if r.startswith("Whenever you judge the learner's own words")]
     assert rule == mcp_server.feedback_rule("ja")
-    for words in ("✅ what was right", "what they wrote → the fix", "the whole sentence (or text) corrected",
-                  "a score out of 10", "🔴", "🟡", "🟢", "particles (は, が, を", "reading (the right word, read wrong)",
+    for words in ("**Corrections:**", '→ **"the fix"**', "the whole sentence (or text) corrected",
+                  "**Score: X/10**", "🔴", "🟡", "🟢", "particles (は, が, を", "reading (the right word, read wrong)",
                   "word_choice", "word_order", "grammar", "politeness", "spelling"):
         assert words in rule, words
     assert "measure_words" not in rule and "aspect" not in rule

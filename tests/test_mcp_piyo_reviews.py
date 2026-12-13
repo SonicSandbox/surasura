@@ -85,7 +85,7 @@ def test_a_review_round_with_nothing_due_says_when_the_next_is():
     _miss_now(state)
     _due_now(datetime.now() + timedelta(days=2))
     said = _said(_run(state, none_yet))
-    assert "No reviews are due today; the next comes 20" in said and "Offer another round" in said
+    assert "No reviews are due today; the next comes 20" in said and "No reviews due today! Your spaced repetition is up to date." in said
 
 
 def test_a_review_round_with_rounds_not_kept_is_refused_and_stores_nothing():

@@ -205,7 +205,7 @@ def test_today_and_progress_carry_pace_anki_check_and_the_weekly_report(monkeypa
         json.dump(data, f, ensure_ascii=False)
     got = _data(_today(state, monkeypatch))
     assert got["pace"]["status"] == "behind" and got["anki_check"][0]["word"] == "冒険"
-    assert got["weekly_report"].startswith("week-") and "pace" in got["how_to_use"]
+    assert got["weekly_report"].startswith("week-") and "- 📈 Pace: behind" in got["screen"]
     progress = _data(_run(state, lambda client: client.call_tool("surasura_progress", {})))
     assert progress["pace"]["status"] == "behind" and progress["anki_check"][0]["misses"] == 2
 

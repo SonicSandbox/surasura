@@ -14,11 +14,12 @@ SKILLS = {
         "to practise today, then the round they pick. Started only when the learner types /piyo:learn.",
         True,
         "1. Call surasura_today.\n"
-        "2. Show it exactly as its `how_to_use` says: the greeting, the status lines, their plan for today and the "
-        "numbered menu. Start nothing until they pick.\n"
-        "3. Make the picked entry's call and follow the rules that call returns, one exercise at a time.\n"
-        "4. At the round's end save it as those rules say (surasura_save_round, done=true) and close as its "
-        "`how_to_close` says. For more, offer the next entry of `suggest`."),
+        "2. Show its `screen` exactly as it is, character for character, as its `how_to_use` says. Start nothing "
+        "until they pick.\n"
+        "3. Make the picked number's `call` from `menu` and follow the rules that call returns, on its `screens`, one "
+        "exercise at a time.\n"
+        "4. At the round's end save it as those rules say (surasura_save_round, done=true) and close on its "
+        "`close_screen`."),
     "writing": (
         "A writing round with Piyo: a short task (a message, an email, a diary entry) matched to the learner, then "
         "corrected mistake by mistake. Started only when the learner types /piyo:writing.",
@@ -50,8 +51,8 @@ SKILLS = {
         "Piyo's spaced review: the learner's own past mistakes that are due again, each as a fresh exercise, "
         "rescheduled by how it went. Started only when the learner types /piyo:review.",
         True,
-        "Call surasura_practice_start(kind=\"review\") and follow the rules it returns. If nothing is due, say when "
-        "the next ones are (surasura_reviews) and offer the day's menu (/piyo:learn)."),
+        "Call surasura_practice_start(kind=\"review\") and follow the rules it returns, on its `screens`. If nothing "
+        "is due, show the screen its answer gives."),
     "listening": (
         "Listening with Piyo: lines with the learner's words voiced on their PC by Surasura, to type what they hear. "
         "Started only when the learner types /piyo:listening.",
@@ -63,8 +64,8 @@ SKILLS = {
         "focus areas, reviews, achievements and pace. Use when they ask \"how am I doing\", \"my progress\", "
         "\"stats\", \"my streak\", or type /piyo:progress.",
         False,
-        "Call surasura_progress and show it as its `how_to_read` says (the dashboard when they asked for progress or "
-        "stats). It only reads: nothing is changed."),
+        "Call surasura_progress and show it on its `dashboard`, as its `how_to_read` says. It only reads: nothing is "
+        "changed."),
     "setup": (
         "Set up or update the learner's Piyo profile: name, level, target level and date, minutes a day, goal and a "
         "weekly plan. Started only when the learner types /piyo:setup.",

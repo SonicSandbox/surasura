@@ -22,24 +22,28 @@ MISS = {"word": "Q1", "ok": False, "category": "particles", "severity": "yellow"
 HIT = {"word": "Q2", "ok": True, "score": 9}
 
 
-def test_the_menu_is_fixed_and_says_what_wasnt_practised_lately(monkeypatch):
+def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_lately(monkeypatch):
     state = _kept()
     pr.set_profile("ja", name="Mattias", level="N3", target_level="N1", daily_minutes=30)
     _round("write", datetime.now() - timedelta(days=5), results=[HIT])
     _round("chat", datetime.now() - timedelta(minutes=40), results=[HIT, MISS])
     got = _data(_today(state, monkeypatch))
     menu = {row["key"]: row for row in got["menu"]}
-    assert [row["n"] for row in got["menu"]] == list(range(1, 8))
-    assert list(menu) == ["writing", "conversation", "words", "reading", "listening", "review", "surprise"]
-    assert menu["writing"]["since"] == (datetime.now() - timedelta(days=5)).date().isoformat()
-    assert "since" not in menu["conversation"]                      # practised today
-    assert menu["reading"]["since"] == "never" and "since" not in menu["surprise"]
-    assert menu["review"]["due"] == got["reviews_due"]
-    status = got["status"]
-    assert status["streak"] == 1 and status["level"] == "N3" and status["target_level"] == "N1"
-    assert status["accuracy"] == 67 and status["daily_minutes"] == 30
-    assert status["focus"]["what"] == "particles"
-    assert "type a number or a name" in got["how_to_use"]
+    assert list(menu) == ["writing", "speaking", "vocabulary", "reading", "review", "surprise", "listening"]
+    assert menu["surprise"]["call"] == 'surasura_practice_start(kind="mix")'
+    screen = got["screen"]
+    assert "Mattiasさん！ 👋" in screen.splitlines()[0]
+    for line in ("**Today's Status:**", "- 🔥 Streak: 1 day", f"- 📚 Review items due: {got['reviews_due']}",
+                 "- 🎯 Focus area: particles", "- ⭐ Level: N3 → N1 (67% right lately)",
+                 "**What would you like to practice today?**", "2. 🗣️ Speaking (typed conversation)",
+                 "3. 📖 Vocabulary (flashcard drills) — not practised yet",
+                 f"5. 🔄 Spaced Review (today's {got['reviews_due']} due items)", "6. 🎲 Surprise me! (adaptive mix)",
+                 "**Type a number or skill name:**"):
+        assert line in screen.splitlines(), line
+    five_days = (datetime.now() - timedelta(days=5)).strftime("%m/%d")
+    assert f"1. 📝 Writing (emails, letters, forms) — you haven't practised it since {five_days}" in screen
+    assert _data(_today(state, monkeypatch))["screen"] == screen            # the same every time
+    assert "exactly as it is" in got["how_to_use"]
 
 
 def test_an_eased_pattern_is_named_for_praise():
@@ -62,7 +66,22 @@ def test_a_round_done_says_how_to_close_with_its_answers():
         "round_id": round_id, "results": [HIT, MISS], "done": True, "summary": "cloze on particles",
         "strengths": ["readings"], "focus_next": ["は vs が"]})))
     assert got["ended"] is True and got["answers"] == {"right": 1, "of": 2}
-    assert "session complete" in got["how_to_close"] and got["streak"] >= 1
+    assert got["close_screen"].startswith("## 📚 Vocabulary Session Complete!") and got["streak"] >= 1
+    assert "close_screen" in got["how_to_close"]
+
+
+def test_each_kind_lays_its_round_out_on_fluents_screens(monkeypatch):
+    state = _kept()
+
+    def brief(kind):
+        return _data(_run(state, lambda client: client.call_tool("surasura_practice_start", {
+            "kind": kind, "words": 2, "source": "soon"})))
+    assert brief("chat")["screens"]["opening"].startswith("# 🗣️ Japanese Speaking Practice")
+    assert brief("reading")["screens"]["summary"].startswith("## 📊 Reading Session Complete!")
+    assert brief("write")["screens"]["item"].startswith("## ✍️ Writing Exercise")
+    cloze = brief("cloze")["screens"]
+    assert "**Complete the sentence:**" in cloze["cloze"] and "recognize" not in cloze
+    assert "Lay the round out on these `screens`" in " ".join(brief("cloze")["rules"])
 
 
 def test_feedback_asks_for_a_retype_and_steps_the_difficulty():
@@ -109,3 +128,11 @@ def test_a_chat_a_reading_and_a_writing_task_are_run_as_fluents_are(monkeypatch)
     assert "getting the message across first" in chat and "role-play" in chat
     assert "true-or-false" in reading and "quote the line" in reading
     assert "Scenario, Task and Requirements" in write and "offer a rewrite" in write
+
+
+def test_the_greeting_is_in_chinese_for_chinese():
+    from app import piyo_screens
+    morning = datetime(2026, 1, 5, 8, 0)
+    assert piyo_screens.greeting("zh", "Mattias", morning) == "早上好，Mattias！"
+    assert piyo_screens.greeting("ja", "Mattias", morning) == "おはよう、Mattiasさん！"
+    assert "Chinese Speaking Practice" in piyo_screens.screens("chat", "zh")["opening"]

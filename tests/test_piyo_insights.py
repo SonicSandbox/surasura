@@ -226,3 +226,28 @@ def test_a_dictations_later_lines_stay_hidden_after_the_first_lines_result_is_sa
     path = tmp_path / "t.jsonl"
     path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries), encoding="utf-8")
     assert hooks.open_answers(str(path)) == ["議事録", lines[1]]
+
+
+def test_todays_plan_lines_are_read_by_their_days():
+    plan = ["Mon-Fri: review + mix, 20 min", "Sat: a story with today's words", "Tue, Thu: dictation",
+            "Daily: Anki first", "Milestone 1 (2027-03): N3 grammar", "Fri-Mon: a listening round"]
+    tuesday, saturday = datetime(2026, 12, 8), datetime(2026, 12, 12)
+    assert mcp_server.plan_for(plan, tuesday) == [plan[0], plan[2], plan[3]]
+    assert mcp_server.plan_for(plan, saturday) == [plan[1], plan[3], plan[5]]
+
+
+def test_a_missing_plan_asks_for_the_plan_alone_and_the_profile_offers_claude_codes_hooks():
+    _set_up("ja")
+    pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
+                   goal="anime")
+    from app import piyo_hooks
+    piyo_hooks.write_plugin((r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {}))
+    got = _data(_run(_state(), lambda client: client.call_tool("surasura_profile", {})))
+    assert got["missing"] == ["plan"] and got["how_to_set_up"] == mcp_server.PLAN_ONLY
+    assert got["claude_code_hooks"]["commands"][1] == "claude plugin install piyo@surasura"
+    assert "Milestone N (YYYY-MM)" in mcp_server.SETUP_PROMPT and "Mon-Fri" in mcp_server.SETUP_PROMPT
+
+
+def test_drills_on_past_mistakes_never_announce_the_mistake():
+    assert mcp_server.NO_RECALL in mcp_server.review_rules("friend", [])
+    assert mcp_server.NO_RECALL in mcp_server.mix_rules("friend", [])

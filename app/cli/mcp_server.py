@@ -1008,6 +1008,13 @@ def _reviews_due(language):
         return []
 
 
+# A drill on a past mistake gives itself away when it is announced with that mistake (Mattias, 2026-12-13: "Sist gick
+# 従属になる snett, och det ska vara 従属する", then a gap after 拡大 — and 従属する came back as the answer)
+NO_RECALL = ("Before an item, never name the mistake it comes from, its label, its right form or an example of it "
+             "(\"last time X went wrong\", \"now the grammar\"): that hands over the answer or primes a wrong one. "
+             "Name the step and the item's number only; say which past mistake it was after they answer.")
+
+
 def review_rules(role, recent):
     """A review round's rules (PIYO-FLUENT s3, after Fluent's review session; PROVISIONAL words): one exercise per due
     item, made from the learner's known words to fit its category, each checked against its answer first, judged in
@@ -1027,6 +1034,7 @@ def review_rules(role, recent):
         "Before you show an item, check it with surasura_check_text(item, mode=\"prompt\", answers=[its answer]): it "
         "fails when it shows its own answer; rewrite until it passes. Check every line you write yourself with mode "
         "chat too. End the item at its question: nothing after it.",
+        NO_RECALL,
         "After their answer, the feedback format below; after a miss, explain the pattern in one or two lines with "
         "one more example, and move on.",
         "Every 5 items, one line on how it's going (right so far of how many). At the end: how many right, which "
@@ -1283,6 +1291,7 @@ def mix_rules(role, recent, ahead=False):
         KINDS[MIX][1],
         f"You are {who}; each item is a moment with you, in the register of the role: {register}. Start the role's "
         f"lines with who is speaking, e.g. 【{role}】. Name each step as it starts: Warm-up, Drill 1, Drill 2, Task.",
+        NO_RECALL,
         "Warm-up: 2-3 quick items on the round's words, easy on purpose — what a word means in its line (round_words' "
         "lines) or a choice of 3." + (" These words are still ahead of the learner (the next on their journey, or "
                                        "their list's top words): give a choice with each." if ahead else ""),
@@ -1424,9 +1433,10 @@ SETUP_PROMPT = (
     "4. Level not sure: a placement check of 5 short items, easy to hard, in words they know (call "
     "surasura_words(which=\"known\") for them, and check each item with surasura_check_text(item, "
     "mode=\"prompt\", answers=[its answer])). Say the level you'd put them at and let them change it.\n"
-    "5. Write a plan with them: a week's schedule in a few short lines (which days, which kinds of round: reviews "
-    "first when due, a mix on their top mistakes, rounds on today's Anki words, listening rounds) and 2-4 milestones "
-    "toward the target level and date.\n"
+    "5. Write a plan with them (the profile's plan, up to 12 lines): a week's schedule, one line a day or a few days, "
+    "each starting with the days in English (\"Mon-Fri: review first when due, then a mix, 20 min\", \"Sat: a story "
+    "with today's Anki words + a listening round\", \"Daily: …\") — Piyo's rounds and anything else they do (Anki, "
+    "their own listening or videos); then 2-4 milestones toward the target, each as \"Milestone N (YYYY-MM): …\".\n"
     "6. Save it all in one call: surasura_profile(name, explain_in, level, target_level, target_date (YYYY-MM-DD), "
     "daily_minutes, goal, style, focus, interests, plan). If it says keeping rounds is off, tell them how to turn it "
     "on: without it Piyo keeps no rounds, reviews or progress.\n"
@@ -1445,8 +1455,35 @@ TODAY_READ = ("Greet them by name in the target language, in a line, with their 
               "with its why), plus: 'something else' (any kind of round). Start nothing until they pick; then call "
               "the step's call and follow its rules. Mention focus_next or aim_at in a line where it fits. pace: when "
               "behind, say so kindly in one line with add_per_day; on track, a word of praise. anki_check: words they "
-              "keep missing here, to look at in Anki (one line, never pressing). weekly_report: last week's report "
+              "keep missing here, to look at in Anki (one line, never pressing). plan_today: their own plan's lines for today — "
+              "where they differ from suggest, follow their plan. weekly_report: last week's report "
               "was just written: offer to sum it up.")
+
+
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def plan_for(plan, now):
+    """The plan's lines for `now`'s weekday: a line starting with its day ("Mon", "Monday"), a range holding it
+    ("Mon-Fri"), a list ("Tue, Thu") or "Daily"/"Every day"."""
+    today = now.weekday()
+    out = []
+    for line in plan:
+        head = re.split(r"[:：]", str(line), 1)[0].strip().lower()
+        if len(head) > 40:
+            continue
+        if head.startswith(("daily", "every day", "each day")):
+            out.append(line)
+            continue
+        days = set()
+        for a, b in re.findall(r"([a-z]{3})[a-z]*\s*(?:[-–]\s*([a-z]{3})[a-z]*)?", head):
+            if a in _DAYS:
+                i = _DAYS.index(a)
+                j = _DAYS.index(b) if b in _DAYS else i
+                days.update(range(i, j + 1) if j >= i else list(range(i, 7)) + list(range(0, j + 1)))
+        if today in days:
+            out.append(line)
+    return out
 
 
 def today_tool(state, language=None):
@@ -1477,6 +1514,9 @@ def today_tool(state, language=None):
             out["focus_next"] = last["focus_next"]
         if seen.get("patterns"):
             out["aim_at"] = seen["patterns"][:practice_rounds.AIM_AT]
+        today_plan = plan_for(learner.get("plan") or [], datetime.now())
+        if today_plan:
+            out["plan_today"] = today_plan
         out.update(_insights(lang))
         from app import practice_insights
         report = practice_insights.weekly_report(lang)
@@ -1518,6 +1558,29 @@ def today_tool(state, language=None):
     return out
 
 
+PLAN_ONLY = ("Only the plan is missing: write it with the learner as step 5 of the setup says (a week's schedule, "
+             "each line starting with its days in English, then 2-4 milestones as \"Milestone N (YYYY-MM): …\"), "
+             "and save it with surasura_profile(plan=[…]).")
+
+
+def _claude_code_hooks():
+    """The two commands that add Piyo's hooks to Claude Code (the plugin folder Surasura writes as the server starts),
+    or None when it isn't there. For the AI to offer when it is Claude Code and the hooks aren't installed."""
+    try:
+        from app import piyo_hooks
+        folder = piyo_hooks.plugin_folder()
+        if not os.path.isfile(os.path.join(folder, piyo_hooks.MARKER)):
+            return None
+        import subprocess
+        return {"commands": [f"claude plugin marketplace add {subprocess.list2cmdline([folder])}",
+                             "claude plugin install piyo@surasura"],
+                "why": "In Claude Code: Piyo's hooks (the day at a session's start, the guard that stops an exercise "
+                       "showing its own answer, Piyo's files kept to its tools). If they aren't installed, offer to "
+                       "run these two commands; they take effect in a new session."}
+    except Exception:
+        return None
+
+
 def profile_tool(state, fields=None, start_over=False, language=None):
     """surasura_profile: read the learner's practice profile, or set what is given (practice_rounds.set_profile)."""
     from mcp.server.mcpserver.exceptions import ToolError
@@ -1530,6 +1593,10 @@ def profile_tool(state, fields=None, start_over=False, language=None):
         out = {"language": lang, "profile": view, "set_up": not practice_rounds.missing(view)}
         if practice_rounds.missing(view):
             out["missing"] = practice_rounds.missing(view)
+            out["how_to_set_up"] = (PLAN_ONLY if practice_rounds.missing(view) == ["plan"] else SETUP_PROMPT)
+        hooks = _claude_code_hooks()
+        if hooks:
+            out["claude_code_hooks"] = hooks
         return out
     verbs.require_set_up(lang)
     try:
@@ -1541,6 +1608,8 @@ def profile_tool(state, fields=None, start_over=False, language=None):
            "folder": practice_rounds.folder(lang)}
     if practice_rounds.missing(view):
         out["missing"] = practice_rounds.missing(view)
+        if practice_rounds.missing(view) == ["plan"]:
+            out["how_to_set_up"] = PLAN_ONLY
     if not state.keep_rounds():
         out["note"] = ("Keeping practice rounds is off, so Piyo keeps no rounds, reviews or sessions: the learner can "
                        "turn it on in Surasura (Settings → Connections → Keep practice rounds).")
@@ -2577,6 +2646,16 @@ def step_aside(why=why_step_aside, calls=CALLS, every=LOOK_EVERY_S, sleep=time.s
     return reason
 
 
+def _write_plugin():
+    """Piyo's Claude Code plugin (app/piyo_hooks.write_plugin) written or kept current as the server starts: the folder
+    the setup's two commands add is always there and names this install. A failure is only logged."""
+    try:
+        from app import piyo_hooks
+        piyo_hooks.write_plugin()
+    except Exception:
+        contract.log.exception("mcp: Piyo's hooks plugin wasn't written")
+
+
 def main(argv):
     """Serve until the AI app closes stdin, or until an update needs this program gone (`step_aside`). -> exit code."""
     contract.open_log()
@@ -2592,6 +2671,7 @@ def main(argv):
             sys.stderr.write("surasura-cli mcp: this build has no MCP support (the mcp package is missing).\n")
             return 1
         contract.log.info("mcp: serving on stdio (%s)", " ".join(argv))
+        threading.Thread(target=_write_plugin, name="mcp-piyo-plugin", daemon=True).start()
         threading.Thread(target=step_aside, name="mcp-step-aside", daemon=True).start()
         server.run()
         return 0

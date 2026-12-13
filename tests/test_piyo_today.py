@@ -55,7 +55,7 @@ def _kept():
 def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(monkeypatch):
     state = _kept()
     pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
-                   goal="anime")
+                   goal="anime", plan=["Daily: a review round when due, 30 min"])
     miss = {"word": "Q1", "ok": False, "category": "particles", "severity": "yellow", "score": 5,
             "pattern": "は vs が for a new topic"}
     _round("cloze", datetime.now() - timedelta(minutes=30), results=[miss])
@@ -123,7 +123,7 @@ def test_trend_reads_the_newest_three_rounds_of_a_skill():
 def test_achievements_are_earned_once_with_their_date_and_the_rest_locked():
     _set_up("ja")
     pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=10,
-                   goal="anime")
+                   goal="anime", plan=["Daily: a review round when due, 30 min"])
     start = datetime(2026, 11, 2, 20, 0)                                 # a Monday
     for n in range(7):
         _round("review" if n == 5 else "chat", start + timedelta(days=n), ended_after=15,

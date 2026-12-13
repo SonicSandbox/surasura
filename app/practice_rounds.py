@@ -93,7 +93,7 @@ PROFILE_ABOUT = {"name": "what to call them", "explain_in": "the language to exp
                                                                          "balanced"}
 PROFILE_LISTS = {"interests": (INTERESTS_MOST, PROFILE_CHARS), "focus": (5, PROFILE_CHARS), "plan": (12, 120)}
 DAILY_MINUTES = (5, 240)
-SETUP_KEYS = ("name", "explain_in", "level", "target_level", "daily_minutes", "goal")
+SETUP_KEYS = ("name", "explain_in", "level", "target_level", "daily_minutes", "goal", "plan")
 SESSIONS = "sessions"
 BACKUPS = "backups"
 SESSION_CHARS = 120             # a strength or a focus, at most

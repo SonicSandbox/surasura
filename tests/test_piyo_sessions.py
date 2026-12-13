@@ -28,7 +28,7 @@ def test_profile_keeps_every_setup_field_and_refuses_a_bad_date_or_minutes():
     _set_up("ja")
     got = pr.set_profile("ja", **SETUP)
     assert got == SETUP and pr.missing(got) == []
-    assert pr.missing({"name": "Mattias"}) == ["explain_in", "level", "target_level", "daily_minutes", "goal"]
+    assert pr.missing({"name": "Mattias"}) == ["explain_in", "level", "target_level", "daily_minutes", "goal", "plan"]
     for bad, says in (({"target_date": "next spring"}, "YYYY-MM-DD"), ({"daily_minutes": 600}, "5 to 240"),
                       ({"plan": ["x" * 121]}, "120 characters"), ({"focus": list("abcdef")}, "At most 5 focus")):
         with pytest.raises(ValueError, match=says):

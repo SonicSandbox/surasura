@@ -108,14 +108,15 @@ def test_due_sorts_lowest_retrievability_first_and_queue_buckets_by_day():
     rv.apply("ja", "20261213-200000-cccccccc", [late], now=NOW)
     items = _items()
     key = rv.item_id("particles", late["pattern"])
-    items[key]["due"] = (datetime(2026, 12, 14, 0, 5)).isoformat()                          # 00:05 tomorrow
+    tomorrow = NOW.replace(hour=0, minute=5, second=0, microsecond=0) + timedelta(days=1)      # 00:05 tomorrow
+    items[key]["due"] = tomorrow.isoformat()
     with open(rv.path("ja"), "w", encoding="utf-8") as f:
         json.dump({"items": items}, f, ensure_ascii=False)
     due = rv.due("ja", now=NOW)
     assert [d["label"] for d in due] == [WA_GA["pattern"], KEIGO["rule"]]
     q = rv.queue("ja", now=NOW)
     assert (q["today"], q["tomorrow"], q["this_week"], q["later"], q["items"]) == (2, 1, 0, 0, 3)
-    assert q["soonest"] == "2026-12-14T00:05"
+    assert q["soonest"] == tomorrow.isoformat(timespec="minutes")
 
 
 def test_chinese_measure_word_patterns_keep_their_own_folder():

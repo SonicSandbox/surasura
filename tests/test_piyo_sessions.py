@@ -7,7 +7,7 @@ to the level they want; and a learner's old profile is theirs, never thrown away
 """
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ from app import practice_rounds as pr
 from app.cli import mcp_server
 from tests.test_mcp_server import _data, _run, _set_up, _state, _write_list
 
-SETUP = {"name": "Mattias", "explain_in": "Swedish", "level": "N4", "target_level": "N2", "target_date": "2027-12-01",
+SETUP = {"name": "Mattias", "explain_in": "Swedish", "level": "N4", "target_level": "N2", "target_date": (date.today() + timedelta(days=365)).isoformat(),
          "daily_minutes": 30, "goal": "anime without subtitles", "style": "immersive",
          "focus": ["listening", "particles"], "interests": ["Dungeon Meshi", "cooking"],
          "plan": ["Mon-Fri: reviews, then a round on today's Anki words", "Sat: a listening round",

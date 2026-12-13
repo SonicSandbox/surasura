@@ -473,6 +473,8 @@ NAKI_ROWS = [
     ["無い|者|に|為る", "ナイ|モノ|ニ|スル", "lcgl", "亡き者にする", "ナキモノニスル"],
     ["無い|後", "ナイ|アト", "lc", "亡き後", "ナキアト"],
     ["完膚|無い|まで", "カンプ|ナイ|マデ", "blg", "完膚なきまで", "カンプナキマデ"],
+    ["事|無い|を|得る", "コト|ナイ|ヲ|エル", "clgc", "事なきを得る", "コトナキヲエル"],
+    ["無い|物|強請り", "ナイ|モノ|ネダリ", "lcb", "ないものねだり", "ナイモノネダリ"],
     ["父|の|昔", "トウ|ノ|ムカシ", "cgc", "とうの昔", "トウノムカシ"],
 ]
 
@@ -495,6 +497,10 @@ def test_a_phrase_whose_inner_word_the_dictionary_writes_naki_is_never_found_in_
         ("完膚無いまで", "完膚なきまで")]
     assert _found(found_in, tokenizer, "ドン・マロニを亡き者にしたい。") == [
         ("無い者に為る", "亡き者にし"), ("無い者", "亡き者")]
+    # the word judged is the phrase's 無い, wherever it stands (事 written こと before it is no 〜き to judge), and a
+    # phrase the dictionary itself writes with the modern ない is found as before
+    assert _found(found_in, tokenizer, "幸い、ことなきを得た。") == [("事無いを得る", "ことなきを得")]
+    assert _found(found_in, tokenizer, "それはないものねだりだよ。") == [("無い物強請り", "ないものねだり")]
 
 
 def test_a_phrase_the_dictionary_writes_with_naki_in_kanji_needs_that_kanji(tokenizer):
@@ -506,7 +512,7 @@ def test_a_phrase_the_dictionary_writes_with_naki_in_kanji_needs_that_kanji(toke
     assert _found(found_in, tokenizer, "剣なき者はただ殺されるだけ。") == []
     assert _found(found_in, tokenizer, "我々なき後誰を頼る気だ？") == []
     assert [phrases.classical_naki(entry) for entry in found_in.entries] == [
-        (0, True), (0, True), (0, True), (0, True), (1, False), None]
+        (0, True), (0, True), (0, True), (0, True), (1, False), (1, False), None, None]
 
 
 def test_a_phrase_the_wrong_naki_match_hid_is_found_again(tokenizer):

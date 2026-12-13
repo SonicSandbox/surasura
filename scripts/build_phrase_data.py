@@ -796,7 +796,7 @@ _PHRASES_B64 = (
 
 
 def phrases():
-    """[[lemmas, readings, roles, spelling, reading, pre-noun, grammar], ...] — every phrase, decoded on each call
+    """[[lemmas, readings, roles, spelling, reading, pre-noun, grammar, forms], ...] — every phrase, decoded on each call
     (app/phrases.py keeps one decoded set per process); [] when unreadable."""
     try:
         return json.loads(zlib.decompress(base64.b64decode(_PHRASES_B64)).decode("utf-8"))

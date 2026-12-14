@@ -130,7 +130,7 @@ def test_achievements_are_earned_once_with_their_date_and_the_rest_locked():
     for n in range(7):
         _round("review" if n == 5 else "chat", start + timedelta(days=n), ended_after=15,
                results=[{"word": "R1", "ok": True, "review": "particles-x"}] if n == 5 else ())
-    got = pr.achievements("ja", now=datetime(2026, 12, 13, 12, 0))
+    got = pr.achievements("ja", now=datetime.now())              # set_up is earned the day it was made: today
     earned = {a["id"]: a["earned"] for a in got["earned"]}
     assert earned["first_round"] == "2026-11-02" and earned["streak_3"] == "2026-11-04"
     assert earned["streak_7"] == "2026-11-08" and earned["first_review"] == "2026-11-07"

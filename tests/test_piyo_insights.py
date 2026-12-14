@@ -200,7 +200,9 @@ def test_today_and_progress_carry_pace_anki_check_and_the_weekly_report(monkeypa
     pr.save("ja", rid, results=[{"word": "冒険", "ok": False}])
     pr.save("ja", rid, results=[{"word": "冒険", "ok": False}])
     data = json.load(open(os.path.join(pr.folder("ja"), rid + ".json"), encoding="utf-8"))
-    data["started"] = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    # a moment in last week as the report counts it (done on Monday at REPORT_AFTER_HOURS): any day, any hour
+    from app.practice_insights import REPORT_AFTER_HOURS
+    data["started"] = (datetime.now() - timedelta(days=7, hours=REPORT_AFTER_HOURS)).isoformat(timespec="seconds")
     with open(os.path.join(pr.folder("ja"), rid + ".json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     got = _data(_today(state, monkeypatch))

@@ -524,6 +524,12 @@ def hook_command(command=None):
     return prefix + head + " piyo-hook"
 
 
+def plugin_version(files):
+    """Claude Code and Codex keep an installed plugin by its version: a new one only when its files changed (their
+    `update`), the CLI command its hooks run among them."""
+    return "1.0.0-" + hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()[:8]
+
+
 def plugin_files(line):
     """{relative path: text} of the plugin for `line` (hook_command's)."""
     from app.practice import NAME
@@ -541,8 +547,7 @@ def plugin_files(line):
     about = (f"{NAME}: /piyo:learn and the other practice commands, and the hooks: the day at a session's start, the "
              "answer-leak guard, Piyo's files kept to its tools, backups.")
     files = {"piyo/hooks/hooks.json": json.dumps(hooks, indent=2, ensure_ascii=False), **piyo_skills.skill_files()}
-    # Claude Code keeps an installed plugin by its version: a new one only when the content changed (`update`)
-    version = "1.0.0-" + hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()[:8]
+    version = plugin_version(files)
     return {
         ".claude-plugin/marketplace.json": json.dumps({"name": "surasura", "owner": {"name": "Surasura"},
                                                        "plugins": [{"name": "piyo", "source": "./piyo",

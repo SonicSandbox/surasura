@@ -502,7 +502,7 @@ DASHBOARD = """# 📊 {name}'s {target_language} Learning Dashboard
 
 **Current Level:** {level}
 **Target Level:** {target_level}
-**Days Studying:** {days with practice}
+**Days Studying:** {days_practised} (since {first_practised})
 **Current Streak:** 🔥 {streak} {day/days} {streak message}
 **Total Sessions:** {rounds}
 **Total Study Time:** {minutes this week} minutes this week

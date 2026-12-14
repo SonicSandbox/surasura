@@ -72,7 +72,8 @@ EXAMPLE_CHARS = 120             # a pattern's example note, at most
 # LEVEL_RESULTS answers: none yet 0; then by the share right (LEVELS), at most LEVEL_FEW_MOST under LEVEL_MIN answers
 SKILLS = {"chat": "conversation", "reading": "reading", "quiz": "recognition", "recognize": "recognition",
           "cloze": "recognition", "produce": "output", "write": "writing", "review": "review",
-          "dictation": "listening", "passage": "reading"}
+          "dictation": "listening", "passage": "reading",
+          "listen": "listening"}        # a result only: a question on a reading the learner heard (READING_QUESTIONS)
 LEVEL_RESULTS = 20
 LEVELS = ((90, 5), (80, 4), (65, 3), (50, 2), (0, 1))
 LEVEL_MIN = 10
@@ -101,6 +102,7 @@ SESSION_CHARS = 120             # a strength or a focus, at most
 STRENGTHS_MOST = 5
 FOCUS_MOST = 3
 ROUND_MINUTES_MOST = 120        # a round counts this many minutes at most (left open overnight)
+PAUSE_MINUTES_MOST = 20         # a gap between a round's saves counts this many minutes at most: a pause is no practice
 # A round file's shape: `round` is there and every key that is there holds this type, else the file "isn't a round" and is left alone (a save
 # never writes over it, a listing and a read-back pass it over).
 _SHAPE = (("round", dict), ("words", list), ("lines", list), ("notes", list), ("results", list))
@@ -325,9 +327,10 @@ def audio_seconds(language, round_id):
 
 
 def minutes_of(data):
-    """How long a round took, in whole minutes: from its start to its end (or its last save), 1 at least and
-    ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times. A listening
-    round (made on the PC, never "ended") counts its audio, each line heard once."""
+    """How long a round took, in whole minutes: from its start to its end (or its last save), each gap between its
+    saves PAUSE_MINUTES_MOST at most when it has saves in between (a round paused for an hour, Piyo learning 2026-12-13: 72 minutes for ~25), 1 at
+    least and ROUND_MINUTES_MOST at most (a chat left open overnight is no 12-hour session); 0 without both times. A
+    listening round (made on the PC, never "ended") counts its audio, each line heard once."""
     choices = data.get("round") or {}
     if choices.get("kind") == "listening" and data.get("language") and data.get("round_id"):
         if str(choices.get("title") or "").lower().startswith("dictation"):
@@ -337,13 +340,18 @@ def minutes_of(data):
     start, end = _when(data.get("started")), _when(data.get("ended") or data.get("saved"))
     if not start or not end or end < start:
         return 0
+    stamps = [data.get("saved")] + [item.get("at") for key in ("lines", "notes", "results")
+                                    for item in data.get(key) or [] if isinstance(item, dict)]
     if not data.get("ended"):           # not closed: up to its last work within a round's time, not a save days later
         cap = start + timedelta(minutes=ROUND_MINUTES_MOST)
-        stamps = [data.get("saved")] + [item.get("at") for key in ("lines", "notes", "results")
-                                        for item in data.get(key) or [] if isinstance(item, dict)]
-        within = [when for when in map(_when, stamps) if when and start <= when <= cap]
-        end = max(within, default=start)
-    return max(1, min(ROUND_MINUTES_MOST, round((end - start).total_seconds() / 60)))
+        end = max((when for when in map(_when, stamps) if when and start <= when <= cap), default=start)
+    marks = sorted({start, end} | {when for when in map(_when, stamps) if when and start <= when <= end})
+    if len(marks) > 2:                  # saves between: a long gap among them is a pause; with none, nothing says so
+        pause = timedelta(minutes=PAUSE_MINUTES_MOST)
+        spent = sum((min(b - a, pause) for a, b in zip(marks, marks[1:])), timedelta())
+    else:
+        spent = end - start
+    return max(1, min(ROUND_MINUTES_MOST, round(spent.total_seconds() / 60)))
 
 
 def save(language, round_id, start=None, lines=None, notes=None, results=None, done=False, summary=None,
@@ -664,6 +672,7 @@ def progress(language, now=None, files=None):
     lately = [ok for _w, ok in sorted(every, key=lambda x: x[0], reverse=True)[:LEVEL_RESULTS]]
     out = {"rounds": rounds, "answers": answers, "lately": {"right": sum(lately), "of": len(lately)},
            "last_practised": max(days).isoformat() if days else None, "days_in_a_row": streak,
+           "days_practised": len(days), "first_practised": min(days).isoformat() if days else None,
            "patterns": [dict({"category": c, "mistakes": mistakes[c], "example": examples[c][1]},
                              **({"fewer_lately": True} if _fewer(halves.get(c)) else {})) for c in ranked],
            "skills_last": {skill: when.date().isoformat() for skill, when in skill_last.items()},

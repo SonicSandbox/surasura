@@ -807,7 +807,8 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
         from app.cli import verbs
         why = listening.why_not(lang, verbs.settings())
         if why:
-            raise ToolError(f"A dictation needs Surasura's voices: {why} Pick another kind meanwhile.")
+            raise ToolError(f"A dictation needs Surasura's voices: {why} Pick another kind meanwhile. With a voice "
+                            f"tool of your own, a reading round read aloud counts as listening (its rules say how).")
         if source != PRODUCE_SOURCE and saved is None:
             raise ToolError(f"A dictation reads only words the learner knows (Surasura voices only such lines): leave "
                             f"source out, or use source {PRODUCE_SOURCE}.")
@@ -1221,7 +1222,8 @@ READING_QUESTIONS = (
     "first with surasura_check_text(question, mode=\"chat\"). They may answer in either language: judge each answer "
     "in the feedback format below (after a miss, quote the line of the reading that answers it), then ask the next. "
     "After the last, say how many they got right, and list the round's words as they came up: word, meaning, its "
-    "line.")
+    "line. Read aloud: when the learner asks to hear it instead and you have a voice tool of your own, voice it, keep "
+    "the text hidden until the questions are done, and save each result with kind listen: it counts as listening.")
 # A chat judged as Fluent's speaking practice is (after Fluent's: the idea, none of its text; PROVISIONAL)
 CHAT_JUDGING = ("Judge each reply of theirs for getting the message across first: was it clear, did it answer (5 of "
                 "the score's 10), then grammar (3), then word choice (2). Note grammar only where it blurs the "

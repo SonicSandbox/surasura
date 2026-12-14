@@ -58,7 +58,8 @@ SKILLS = {
         "Started only when the learner types /piyo:listening.",
         True,
         "Call surasura_practice_start(kind=\"dictation\") and follow the rules it returns. If Surasura can't voice "
-        "lines just now, say why and offer a reading round instead."),
+        "lines just now, say why and offer a reading round instead: read aloud with a voice tool of your own if you "
+        "have one, its text hidden, it counts as listening (its rules say how)."),
     "progress": (
         "Show how the learner's Japanese or Chinese practice with Piyo is going: streak, levels per skill, accuracy, "
         "focus areas, reviews, achievements and pace. Use when they ask \"how am I doing\", \"my progress\", "

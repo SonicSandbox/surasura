@@ -1537,6 +1537,67 @@ def test_a_removed_episodes_video_never_waits_beside_the_others(language):
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_a_subtitle_that_reads_no_episode_and_goes_with_no_video_holds_the_folders_videos_back(language):
+    """FINISHED-VIDEOS (Q5's never-a-guess, A10; PROVISIONAL): a subtitle named for the show alone, no number, that
+    the pairing rule gives no video could be any episode's — so none of the folder's videos waits beside it, as before
+    Q5 (a guess would make a second row for an episode the learner has)."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][0]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    for n in (1, 2):
+        _video(os.path.join(folder, f"{a} - {n:02d}.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska %d " % n)
+    _write(os.path.join(folder, f"{a}.{_OURS[language]}.srt"), _text(language, 1))
+    with store:
+        root = store.add_source(src)
+        result = _look(store, language, root, full=True)
+        assert result["added"] == 1
+        assert [av for t in ls.TIERS for _i, _e, av in store.ordered(t)] == ["available"]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_removed_films_video_paired_by_name_never_waits_beside_a_new_episode(language):
+    """Q5: a kept-out text claims the video the pairing rule gives it even when neither reads an episode (a film, or
+    a special named for the show): that video never waits, while a new episode's video beside it does."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][1]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    _video(os.path.join(folder, f"{a}.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska film ")
+    _write(os.path.join(folder, f"{a}.{_OURS[language]}.srt"), _text(language, 1))
+    with store:
+        root = store.add_source(src)
+        _look(store, language, root)
+        (film,) = [i for t in ls.TIERS for i, _e, _a in store.ordered(t)]
+        assert store.remove([film]) is not None
+        _video(os.path.join(folder, f"{a} - 02.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 2 ")
+        result = _look(store, language, root, full=True)
+        assert result["added"] == 1
+        assert [(e["physical_path"], av) for t in ls.TIERS for _i, e, av in store.ordered(t)] == \
+            [(f"Library/{a}/{a} - 02.mkv", "waiting")]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_film_paired_by_name_is_taken_in_with_its_subtitle_once_while_an_episode_beside_it_waits(language):
+    """Q5: a subtitle the pairing rule gives its video by name, neither reading an episode (a film named for the show):
+    the two are one item (the text with its video), never also a waiting row for the same video; a numbered episode's
+    video beside it, with no text, waits."""
+    store, data_dir = _empty(language)
+    a = _SHOWS[language][0]
+    src = _drive("driveA")
+    folder = os.path.join(src, a)
+    _video(os.path.join(folder, f"{a}.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska film ")
+    _video(os.path.join(folder, f"{a} - 02.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 2 ")
+    _write(os.path.join(folder, f"{a}.{_OURS[language]}.srt"), _text(language, 1))
+    with store:
+        root = store.add_source(src)
+        result = _look(store, language, root, full=True)
+        assert result["added"] == 2 and result["found"] == 2           # (the film's video never counted twice)
+        assert sorted((e["physical_path"], av) for t in ls.TIERS for _i, e, av in store.ordered(t)) == \
+            [(f"Library/{a}/{a} - 02.mkv", "waiting"), (f"Library/{a}/{a}.{_OURS[language]}.srt", "available")]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_finished_folders_look_lands_every_episode_in_finished(language):
     """FINISHED-VIDEOS end to end at the look: a folder added with Finished's placement — its subtitled episode and
     its videos alone all land in Finished, *Earlier*; nothing in New arrivals or Current."""

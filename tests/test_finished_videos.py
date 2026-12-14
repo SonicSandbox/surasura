@@ -183,6 +183,19 @@ def test_the_picks_are_sorted_into_video_folders_videos_alone_and_the_rest(tmp_p
     assert _videos_apart([]) == ([], [], [])
 
 
+def test_the_sorts_look_for_a_video_stops_a_few_folders_down(tmp_path):
+    """F8: the walk runs on the window thread, so it is bounded as + Add's look is: a video four folders below the pick
+    (Show/Season/Disc/episode and one more) is found; one deeper isn't looked for — that folder goes by today's copy."""
+    from app.qt.finished import VIDEO_DEPTH, _videos_apart
+    near, deep = tmp_path / "近い", tmp_path / "深い"
+    (near / "1" / "2" / "3" / "4").mkdir(parents=True)
+    (near / "1" / "2" / "3" / "4" / "第01話.mkv").write_bytes(b"\x1aE\xdf\xa3")
+    (deep / "1" / "2" / "3" / "4" / "5").mkdir(parents=True)
+    (deep / "1" / "2" / "3" / "4" / "5" / "第01話.mkv").write_bytes(b"\x1aE\xdf\xa3")
+    assert VIDEO_DEPTH == 4
+    assert _videos_apart([str(near), str(deep)]) == ([str(near)], [], [str(deep)])
+
+
 @pytest.mark.parametrize("answer,line", [
     ({"result": {"reachable": True, "found": 5, "added": 5}, "waiting": 3}, "Added 5 to Finished · 3 wait for subtitles"),
     ({"result": {"reachable": True, "found": 2, "added": 2}, "waiting": 0}, "Added 2 to Finished"),

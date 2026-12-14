@@ -338,6 +338,22 @@ def test_a_door_that_isnt_there_leaves_its_entry_out(world, monkeypatch):
     assert "youtube" not in _names(win.adder)                         # its module isn't in this Surasura
 
 
+def test_a_fresh_start_lists_youtube_without_settings_or_anki_opened(world, monkeypatch):
+    # YT-DOOR: the doors' modules are looked for once per process, and only the Settings page, the Anki window and
+    # setup asked for that look; + Add read the answer without asking. So after a restart the YouTube entry stayed
+    # out of the menu until the learner happened to open Settings or Anki: + Add asks for the look itself.
+    if not windows.module_present("youtube_downloader"):
+        pytest.skip("the YouTube module isn't in this copy")
+    monkeypatch.setattr(windows, "_FOUND", {})                       # a new process: nothing looked for yet
+    monkeypatch.setattr(windows, "_LOOKING", set())
+    seed, win, writer = world()
+    assert win.settings_page is None                                  # Settings never opened in this session
+    assert win.services.settings.get().get("enable_youtube_transcripts")    # the module's default: on
+    assert wait_until(lambda: "youtube" in _names(win.adder)), "+ Add never looked for the YouTube module"
+    win.add_stone._fill()                                             # the menu as it opens: the entry is there
+    assert "add-youtube" in [a.objectName() for a in win.add_stone.menu_.actions()]
+
+
 def test_a_door_opens_its_window(world, monkeypatch):
     seed, win, writer = world()
     opened = []

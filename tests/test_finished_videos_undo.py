@@ -230,3 +230,32 @@ def test_a_stopped_or_failed_finished_read_is_taken_back_by_its_own_look(languag
     library = os.path.join(data_dir, "Library")
     assert not [f for _d, _s, files in os.walk(library) for f in files]      # (its copy in the trash)
     assert any(files for _d, _s, files in os.walk(os.path.join(data_dir, ".trash")))
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_writers_undo_of_a_read_that_took_nothing_in_still_lets_the_folder_go(language):
+    """A finished folder whose read took nothing in (every episode removed meanwhile, or nothing there yet): its Undo
+    still stops reading it — an undo that only drops the root is done, never "nothing was undone", so the folder is
+    not left read with the toast saying it failed."""
+    from app.qt.strings import MOVE_WORDS
+    from app.services import moves
+    from tests import services_helpers as h
+    from tests.test_services_moves import Heard
+    store, data_dir = _empty(language)
+    src = _source_root()
+    with store:
+        _root, took, undo = _read(store, src, [])
+        assert took is None or took.added == []           # (a take-in of nothing writes nothing)
+        user_files_dir = store.user_files_dir
+    heard = Heard()
+    w = moves.Writer(ls.StoreOpener(language, data_dir, user_files_dir, role="window"), language,
+                     journal_file=moves.journal_path(language), words=MOVE_WORDS, retry=0.05, **heard.kw()).start()
+    try:
+        w.undo(undo)
+        assert h.until(lambda: heard.undone or heard.notes)
+        assert heard.undone and not heard.notes
+    finally:
+        assert w.finish(time.monotonic() + 10)
+    again = ls.open_store(language, data_dir, user_files_dir)
+    with again:
+        assert again.sources(all=True, counts=False) == []

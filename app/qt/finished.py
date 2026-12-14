@@ -134,10 +134,18 @@ def _videos_apart(paths):
     return folders, alone, rest
 
 
+VIDEO_DEPTH = 4                                  # how deep a picked folder is looked into for a video (F8)
+
+
 def _holds_video(folder, exts):
-    for _where, _dirs, files in os.walk(folder):
+    """A video at most `VIDEO_DEPTH` folders below `folder` (Show/Season/Disc/ep: + Add's look is bounded the same way,
+    `add_menu.AUDIO_DEPTH`) — the walk on the window thread stops at the first one."""
+    top = folder.rstrip("\\/").count(os.sep)
+    for where, dirs, files in os.walk(folder):
         if any(os.path.splitext(f)[1].lower() in exts for f in files):
             return True
+        if where.rstrip("\\/").count(os.sep) - top >= VIDEO_DEPTH:
+            dirs[:] = []
     return False
 
 
@@ -733,15 +741,19 @@ class FinishedActions(QObject):
         p = qpress.begin(None, ("finished-folder", os.path.normpath(folder)), win=self.win)
         if p is None:
             return True                                  # its look asked already, still running: asked once
-        relay = bridge.Relay(self.page)
-        relay.said.connect(lambda answer: self._finished_read(name, answer, relay, p))
+        relay = None
         try:
+            relay = bridge.Relay(self.page)
+            relay.said.connect(lambda answer: self._finished_read(name, answer, relay, p))
             asked = bool(looks.add(os.path.normpath(folder), relay.call, placement=FINISHED_PLACEMENT))
         except Exception:
             qpress.end(p, self.win, failed=True)
+            if relay is not None:
+                relay.deleteLater()
             raise
-        if not asked:
+        if not asked:                                    # (the looks closing: the window is going)
             qpress.end(p, self.win, failed=True)
+            relay.deleteLater()
             return asked
         self.reading[os.path.normpath(folder)] = looks
         self._show_importing(True)                       # *Stop adding* while its look runs
@@ -774,9 +786,8 @@ class FinishedActions(QObject):
         if answer.get("language") not in (None, self.language):
             return
         change, moves = answer.get("change"), self.moves
-        if answer.get("stopped") and change is not None and moves is not None and not refused:
-            self._take_back(change, looks)
-            self._say(strings.FIN_IMPORT_STOPPED)
+        if answer.get("stopped") and answer.get("taken_back"):
+            self._say(strings.FIN_IMPORT_STOPPED)        # (taken back by its look: `SourceLooks._take_back`)
             return
         line = finished_read_line(name, answer)
         if change is None or moves is None or refused or answer.get("later") or \
@@ -787,14 +798,6 @@ class FinishedActions(QObject):
         ticket.change = change
         ticket.told = lambda event: looks.hold_finds() if event == "undone" and looks is not None else None
         moves._toast(ticket)
-
-    def _take_back(self, change, looks=None):
-        """FINISHED-VIDEOS E8: a finished folder's read out again (hato's run under way stopped first)."""
-        if looks is not None:
-            looks.hold_finds()
-        ticket = drag.Ticket(None)
-        ticket.change = change
-        self.moves.undo(ticket)
 
     def _show_importing(self, on):
         b = self.page.importer
@@ -894,7 +897,8 @@ class FinishedActions(QObject):
         return bool(self._files(event)) and self.import_job is None and not self.reading
 
     def files_dropped(self, event):
-        return self.import_paths(self._files(event)) is not None
+        reading = len(self.reading)
+        return self.import_paths(self._files(event)) is not None or len(self.reading) > reading   # (F6: read, taken)
 
     def eventFilter(self, obj, event):
         if obj is self.tab:

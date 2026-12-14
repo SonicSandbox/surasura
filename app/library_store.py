@@ -12370,8 +12370,7 @@ def _store_add_source(self, path, placement=None):
     with self._writing():
         rows = self.conn.execute(sql).fetchall()
         same = [r for r in rows if r[1] and path_key(folder_path(r[1])) == key] or [r for r in rows if r[0] in alike]
-        if placement is not None:                    # FINISHED-VIDEOS E4 / E5: never two roots deciding one new file
-            _finished_overlap(self.conn, key, same, placement)
+        _finished_overlap(self.conn, key, same, placement)  # FINISHED-VIDEOS E4 / E5 + F1: never two roots, one file
         for root_id, _held, kind in same[:1]:       # its row, its path as first written: its origins' keys stay
             if kind != "source":
                 self.conn.execute("UPDATE roots SET kind = 'source' WHERE id = ?", (root_id,))
@@ -12386,24 +12385,33 @@ def _store_add_source(self, path, placement=None):
 def _finished_overlap(conn, key, same, placement):
     """FINISHED-VIDEOS E4 / E5 (PROVISIONAL words): a folder added with a placement that is a folder read already
     without it, inside one, or holding one, is refused with `NotASource` — two roots taking the same new file must never
-    decide between New arrivals and Finished, and a source read before never starts sending its episodes to Finished."""
+    decide between New arrivals and Finished, and a source read before never starts sending its episodes to Finished.
+    F1, the other way round: a plain add of a finished folder, of one inside it or of one holding it, is refused too
+    (its Undo takes what was added under it since its read: never a plain source's episodes). Two plain folders, one
+    inside the other, still nest (item 8b)."""
     placed = dict(conn.execute("SELECT id, placement FROM roots"))
+    if placement is None and FINISHED_PLACEMENT not in placed.values():
+        return                                       # (no finished folder: a plain add as before, one small read)
+    inside, holds = ((SOURCE_READ_ALREADY, SOURCE_HOLDS_ONE) if placement is not None else
+                     (SOURCE_IN_FINISHED, SOURCE_HOLDS_FINISHED))
     if any(placed.get(r[0]) != placement for r in same):
-        raise NotASource(SOURCE_READ_ALREADY)
+        raise NotASource(inside)
     if same:
         return
     for _id, path, _kind in conn.execute("SELECT id, path, kind FROM roots WHERE kind IN ('source', 'source-off')"):
         other = path_key(folder_path(path)).rstrip("/") + "/" if path else None
-        if other is None:
+        if other is None or (placement is None and placed.get(_id) is None):
             continue
         if key.rstrip("/").startswith(other) or key.rstrip("/") + "/" == other:
-            raise NotASource(SOURCE_READ_ALREADY)
+            raise NotASource(inside)
         if other.startswith(key.rstrip("/") + "/"):
-            raise NotASource(SOURCE_HOLDS_ONE)
+            raise NotASource(holds)
 
 
 SOURCE_READ_ALREADY = "Surasura reads that folder already: finish its shows from their rows"
 SOURCE_HOLDS_ONE = "That folder holds one Surasura reads already: choose the finished folder inside it"
+SOURCE_IN_FINISHED = "Surasura reads that folder into Finished already"           # F1 (PROVISIONAL words)
+SOURCE_HOLDS_FINISHED = "That folder holds one Surasura reads into Finished: choose a folder beside it"
 
 
 def _store_finished_change(self, root_id, was, since):
@@ -12426,16 +12434,18 @@ def _store_finished_items(self, change):
 
 
 def _finished_ids(conn, root_id, since):
-    """Every live item with a live origin under the root's folder, added at or after `since` (one filled since, by a
-    track or hato, is the same item: in place) — one key-range read of `pairings`. A row taken in from that folder
-    before the read (+ Add's copy, an earlier read) is never one of them."""
+    """Every live item with a live origin under the root's folder that this root recorded (`root`, F1: never another
+    root's), added at or after `since` (one filled since, by a track or hato, is the same item: in place) — one
+    key-range read of `pairings`. A row taken in from that folder before the read (+ Add's copy, an earlier read) is
+    never one of them."""
     row = conn.execute("SELECT path FROM roots WHERE id = ?", (root_id,)).fetchone()
     if row is None or not row[0]:
         return {}
     lo, hi = _folder_prefix(row[0])
     return dict(conn.execute(f"SELECT DISTINCT i.id, i.rel_path FROM pairings p JOIN items i ON i.id = p.item_id "
                              f"WHERE p.content_key >= ? AND p.content_key < ? AND {_LIVE_ORIGIN} AND i.added_at >= ? "
-                             f"ORDER BY i.id", (lo, hi, since)))
+                             f"AND (CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.root') END) = ? "
+                             f"ORDER BY i.id", (lo, hi, since, root_id)))
 
 
 def _store_undo_read_finished(self, cmd, change, trashed_paths):
@@ -12443,13 +12453,16 @@ def _store_undo_read_finished(self, cmd, change, trashed_paths):
     (`_remove_as(exclude=False)`: the folder added again takes them in again; `trashed_paths`: the copies the window's
     writer moved to the trash), then its root — dropped when the add made it (stopped instead while an exclusion,
     a skipped folder inside it, still names it), stopped again when it was stopped before, left read when it was read
-    already. -> (the undo's change, [])."""
+    already. `change.ids` (F3, the writer's: the items whose copies it trashed): exactly those, still the read's — one
+    a look took in meanwhile stays, and the root is then stopped rather than dropped. -> (the undo's change, [])."""
     root_id, was, _kind = change.roots[0]
-    ids = list(_finished_ids(self.conn, root_id, change.since))
+    live = _finished_ids(self.conn, root_id, change.since)
+    asked = getattr(change, "ids", None)
+    ids = [i for i in (live if asked is None else asked) if i in live]
     out = (self._remove_as(ids, trashed_paths, 1, exclude=False) if ids else None) or self._change(cmd, "undo")
     gone = 0
-    if was is None and not self.conn.execute("SELECT 1 FROM exclusions WHERE root_id = ? LIMIT 1",
-                                             (root_id,)).fetchone():
+    if was is None and set(live) <= set(ids) and not self.conn.execute(
+            "SELECT 1 FROM exclusions WHERE root_id = ? LIMIT 1", (root_id,)).fetchone():
         gone = self.conn.execute("DELETE FROM roots WHERE id = ? AND kind IN ('source', 'source-off')",
                                  (root_id,)).rowcount
     elif was != "source":

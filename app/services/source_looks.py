@@ -688,7 +688,7 @@ class SourceLooks:
     def _add(self, path, then, first, book=None, placement=None):
         answer = {"path": path, "root": None, "refused": None, "result": None, "arrivals": 0,
                   "language": self.language, "audiobooks": None, "placement": placement,
-                  "waiting": 0, "change": None, "stopped": False}
+                  "waiting": 0, "change": None, "stopped": False, "taken_back": False}
         store = None
         try:
             store = self._store()
@@ -719,6 +719,8 @@ class SourceLooks:
                     with self._lock:
                         answer["stopped"] = halt in self._halt_adds
                         self._halt_adds.discard(halt)
+                    if answer["stopped"] and answer["change"] is not None:
+                        answer["taken_back"] = self._take_back(store, answer["change"])
                     if answer["result"] is None or answer["result"].get("busy"):
                         answer["later"] = True        # read from now on; its first look comes with the next one
                     for item_id in (answer["result"] or {}).get("ids") or ():
@@ -732,6 +734,8 @@ class SourceLooks:
                         answer["audiobooks"] = _audiobooks_read(store, path, book)
         except Exception as e:
             answer["refused"] = str(e) or repr(e)
+            if answer["change"] is not None and store is not None and not answer.get("taken_back"):
+                answer["taken_back"] = self._take_back(store, answer["change"])   # F9: never left read unsaid
         finally:
             if placement:                                 # (a refusal or a failure: never left for the next read)
                 with self._lock:
@@ -740,8 +744,24 @@ class SourceLooks:
         if store is not None:
             self._publish(store, {})
         if answer["waiting"] and not answer["stopped"]:
-            self._ask_tracks()                           # FINISHED-VIDEOS: its waiting videos' fill, then hato, now —
-            #                                              the one asker a look ends with, never a second
+            self._ask_tracks()                           # FINISHED-VIDEOS: its waiting videos' fill, then hato, now
+            #                                              (any add's: the same single-flight asker a look ends with)
+
+    def _take_back(self, store, change):
+        """FINISHED-VIDEOS E8 / F9 / F11: a finished folder's read taken back by its own look, before it answers (its
+        library's store, whatever library the window shows by then): hato's run under way stopped first, then the
+        writer's same take-back (`moves.take_back_read`). -> True when nothing of it is left."""
+        from app import library_store as ls
+        from app.services import moves
+        self.hold_finds()
+        try:
+            moves.take_back_read(store, change)
+        except ls.UndoRefused:
+            pass                                         # (nothing it took in: nothing to take back)
+        except Exception as e:
+            print(f"Source looks: a finished folder's read wasn't taken back: {e!r}")
+            return False
+        return True
 
     def _stop(self, root_id, then):
         answer = {"root": root_id, "stopped": False, "language": self.language}

@@ -26,8 +26,8 @@ def _graduated_at(store, item_id):
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_a_finished_source_is_written_with_its_placement_and_survives_a_reopen(language):
     """One INSERT writes the root and its placement together (a crash never leaves a plain source that would send
-    these videos to New arrivals); `sources()` says it; a plain source says None; the same folder again is its row,
-    its placement never changed by a second add."""
+    these videos to New arrivals); `sources()` says it; a plain source says None; the same folder added again through
+    Finished is its row, and its placement is never changed by a second add (+ Add's is refused, F1)."""
     store, data_dir = _empty(language)
     fin, plain = _source_root("finished"), _source_root("plain")
     with store:
@@ -35,7 +35,9 @@ def test_a_finished_source_is_written_with_its_placement_and_survives_a_reopen(l
         other = store.add_source(plain)
         by_id = {r["id"]: r for r in store.sources(counts=False)}
         assert by_id[root]["placement"] == ls.FINISHED_PLACEMENT and by_id[other]["placement"] is None
-        assert store.add_source(fin) == root
+        assert store.add_source(fin, placement=ls.FINISHED_PLACEMENT) == root
+        with pytest.raises(ls.NotASource):                # (F1: never a plain source over a finished one)
+            store.add_source(fin)
         with pytest.raises(ls.NotASource):                # (E4: a plain source never becomes a finished one)
             store.add_source(plain, placement=ls.FINISHED_PLACEMENT)
         by_id = {r["id"]: r for r in store.sources(all=True)}
@@ -128,6 +130,36 @@ def test_a_finished_folder_that_is_inside_or_holds_a_read_folder_is_refused(lang
         assert store.stop_source(fin) is not None
         assert store.add_source(_source_root("done"), placement=ls.FINISHED_PLACEMENT) == fin
         assert {r["id"]: r["placement"] for r in store.sources()} == {root: None, fin: ls.FINISHED_PLACEMENT}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_plain_folder_that_is_the_same_as_inside_or_around_a_finished_folder_is_refused(language):
+    """F1 (E4 / E5 the other way round): + Add's *A folder…* of the finished folder itself, of one inside it, or of one
+    holding it is refused too, stopped or not — no two roots ever read one file, and the finished folder's Undo (what
+    was added under it since its read) can never take a plain source's episodes. Nothing is written by a refusal; two
+    plain folders, one inside the other, still nest as before (item 8b)."""
+    store, data_dir = _empty(language)
+    fin = _source_root("done")
+    inside = os.path.join(fin, names(language)[75])
+    os.makedirs(inside, exist_ok=True)
+    with store:
+        root = store.add_source(fin, placement=ls.FINISHED_PLACEMENT)
+        before = store.conn.execute("SELECT id, kind, path, placement FROM roots ORDER BY id").fetchall()
+        for path, why in ((fin, ls.SOURCE_IN_FINISHED), (inside, ls.SOURCE_IN_FINISHED),
+                          (os.path.dirname(fin), ls.SOURCE_HOLDS_FINISHED)):
+            with pytest.raises(ls.NotASource) as refused:
+                store.add_source(path)
+            assert refused.value.reason == why
+        assert store.conn.execute("SELECT id, kind, path, placement FROM roots ORDER BY id").fetchall() == before
+        assert store.stop_source(root) is not None       # (stopped, the folder is still the finished one's)
+        for path in (fin, inside):
+            with pytest.raises(ls.NotASource):
+                store.add_source(path)
+        shows = _source_root("shows")
+        season = os.path.join(shows, names(language)[76])
+        os.makedirs(season, exist_ok=True)
+        outer = store.add_source(shows)
+        assert store.add_source(season) not in (outer, root)
 
 
 # --- the window's side: the picks apart, the bar's line, the folder's mark, the one card ---------------------------- #

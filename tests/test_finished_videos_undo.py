@@ -154,3 +154,79 @@ def test_a_stop_adding_left_from_a_refused_read_never_stops_the_folders_next_rea
     finally:
         looks.close()
     assert plain
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_undo_removes_exactly_the_items_whose_copies_the_writer_trashed(language):
+    """F3: the writer reads the read's items and trashes their copies, then the store's command runs. A look's take-in
+    landing between the two (a new subtitle in the folder) is never removed with its copy left behind in Library/: the
+    store removes exactly what the writer trashed; the late one stays in Finished with its copy, and the folder is
+    stopped rather than dropped (something it took in is still there)."""
+    from app.services import moves
+    store, data_dir = _empty(language)
+    src = _source_root()
+    show = names(language)[85]
+    with store:
+        sub = _found(language, data_dir, src, show, "ep1.ja.srt", 1)
+        root, took, undo = _read(store, src, [sub, _video(src, show, "ep2.mkv", "fr-2")])
+        late = _found(language, data_dir, src, show, "ep3.ja.srt", 3)
+        landed = []
+        real = store.undo
+
+        def undo_after_a_take_in(change, **kw):
+            landed.extend(store.take_in(root, [late]).added)
+            return real(change, **kw)
+
+        store.undo = undo_after_a_take_in
+        moves.take_back_read(store, undo)
+        assert len(landed) == 1
+        assert [i for i, _e, _a in store.ordered("graduated")] == landed
+        assert os.path.isfile(os.path.join(data_dir, *late["rel"].split("/")))
+        assert not os.path.exists(os.path.join(data_dir, *sub["rel"].split("/")))
+        assert [(r["id"], r["on"]) for r in store.sources(all=True, counts=False)] == [(root, False)]
+        assert set(took.added).isdisjoint(i for i, _e, _a in store.ordered("graduated"))
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("how", ["stopped", "failed"])
+def test_a_stopped_or_failed_finished_read_is_taken_back_by_its_own_look(language, how, monkeypatch):
+    """F9 / F11: *Stop adding* honoured, or the look failing after the folder was added: the look takes the read back
+    itself, in its own library (the root gone, nothing in Finished, the copies in the trash) before it answers — so
+    neither a refusal line nor a language switch meanwhile (the window paints another library's answer nowhere)
+    leaves the folder read, its episodes in Finished with no Undo."""
+    import threading
+    from app.services import source_looks
+    from tests.test_sources_scan import _drive, _video as _settled_video, _write, _text
+    store, data_dir = _empty(language)
+    src = _drive("finished")
+    show = names(language)[86]
+    with store:
+        user_files = store.user_files_dir
+    _write(os.path.join(src, show, f"{show} - 01.{language}.srt"), _text(language, 1))
+    _settled_video(os.path.join(src, show, f"{show} - 02.mkv"), body=b"\x1a\x45\xdf\xa3 fake matroska 2")
+    looks = source_looks.SourceLooks(ls.StoreOpener(language, data_dir, user_files), language,
+                                     kind=lambda _p: "network")
+    real = looks._scan
+
+    def scan(store, row, **kw):
+        out = real(store, row, **kw)
+        if how == "stopped":
+            looks.stop_adding(src)                       # (pressed as its last file went in)
+            return out
+        raise OSError("the share went away")
+
+    monkeypatch.setattr(looks, "_scan", scan)
+    answers, done = [], threading.Event()
+    try:
+        assert looks.add(src, lambda a: answers.append(a) or done.set(), placement=ls.FINISHED_PLACEMENT)
+        assert done.wait(30) and looks.idle(30)
+    finally:
+        looks.close()
+    (answer,) = answers
+    assert answer["taken_back"] and answer["stopped"] == (how == "stopped") and bool(answer["refused"]) == (how == "failed")
+    again = ls.open_store(language, data_dir, user_files)
+    with again:
+        assert [t for t in ls.TIERS if again.ordered(t)] == [] and again.sources(all=True, counts=False) == []
+    library = os.path.join(data_dir, "Library")
+    assert not [f for _d, _s, files in os.walk(library) for f in files]      # (its copy in the trash)
+    assert any(files for _d, _s, files in os.walk(os.path.join(data_dir, ".trash")))

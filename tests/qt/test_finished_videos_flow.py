@@ -165,3 +165,18 @@ def test_E13_a_store_that_cannot_be_written_reads_no_folder_into_finished(fin, t
     (folder / "ep01.mkv").write_bytes(b"\x1a\x45\xdf\xa3 fake")
     assert win.finished.import_paths([str(folder)]) is None
     assert asked == [] and writer.calls == []
+
+
+def test_a_drop_of_a_folder_of_videos_alone_is_accepted(tmp_path):
+    """F6: a drop whose folders are all read where they are (none copied) is a drop taken: `files_dropped` says so,
+    so the drag shows it accepted."""
+    from app.qt import finished
+    asked = []
+    from types import SimpleNamespace
+    actions = SimpleNamespace(_files=lambda event: [str(tmp_path)], reading={}, import_job=None,
+                              import_paths=lambda paths: asked.append(paths) or None)
+    drop = finished.FinishedActions.files_dropped
+    assert drop(actions, None) is False                  # (nothing read, nothing copied: not taken)
+    actions.import_paths = lambda paths: asked.append(paths) or actions.reading.update({paths[0]: object()})
+    assert drop(actions, None) is True
+    assert len(asked) == 2

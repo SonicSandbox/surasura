@@ -206,7 +206,8 @@ def test_today_is_anki_s_own_day_never_a_clock_or_the_files_dates():
     assert [w for w, *_ in _practise(fake, "today")] == ["今夜", "求める"]
     asked = [a["action"] for r in fake.multis() for a in r["params"]["actions"]]
     assert set(asked) == {"findNotes"}, "no review log, no card info: Anki's search alone"
-    assert {r["action"] for r in fake.requests if r["action"] != "multi"} == {"notesInfo"}
+    # (the day's cards still waiting: the deck's names and New cards a day, no new card here to read)
+    assert {r["action"] for r in fake.requests if r["action"] != "multi"} <= {"notesInfo", "deckNames", "getDeckConfig"}
     queries = [a["params"]["query"] for r in fake.multis() for a in r["params"]["actions"]]
     assert any(q.endswith(" introduced:1") for q in queries)
 
@@ -248,7 +249,7 @@ def test_a_word_mined_again_today_is_no_word_learned_today_when_its_older_note_w
     quiet.card_note("価値", [{"ivl": 40}])
     quiet.card_note("出かける", [{"ivl": 90}])
     assert _practise(quiet, "today") == []
-    assert [r["action"] for r in quiet.requests] == ["multi"], "nothing learned today: no word of the old notes read"
+    assert "notesInfo" not in [r["action"] for r in quiet.requests], "nothing new today: no word of the old notes read"
 
 
 def test_a_card_learned_today_and_put_away_since_still_counts_as_learned_today():
@@ -429,3 +430,104 @@ def test_word_states_give_each_word_its_standing_merged_over_its_notes():
     assert states["危険"].leech and not states["危険"].young        # a suspended leech: no studied card in play
     assert states["価値"].mature and not states["価値"].young
     assert states["求める"].today and states["求める"].young
+
+
+# --------------------------------------------------------------------------- #
+# Today: Anki's new cards of the day, studied or still waiting (Piyo, 2026-12-15)
+# --------------------------------------------------------------------------- #
+class QueueCollection(CardCollection):
+    """CardCollection with a new-card queue: each new card's `pos` (Anki's position), the deck's New cards a day
+    (`getDeckConfig`), and the card searches today's waiting cards ask (`findCards`: introduced:1, is:new,
+    prop:pos<=n) with `cardsInfo` (due = position). `getDeckStats` is refused: AnkiConnect makes a deck it lacks."""
+
+    def __init__(self, per_day=12, pos_search=True, **kw):
+        super().__init__(**kw)
+        self.per_day, self.pos_search = per_day, pos_search
+
+    def _cards(self):
+        for n in self.notes:
+            for ordinal, c in enumerate(n.get("cards") or ()):
+                yield n["noteId"] * 10 + ordinal, n, ordinal, c
+
+    def _answer(self, payload):
+        action, params = payload["action"], payload.get("params") or {}
+        if action == "multi":
+            return _ok([self._answer(sub) for sub in params["actions"]])
+        if action == "getDeckStats":
+            raise AssertionError("getDeckStats makes a deck it doesn't find: never sent")
+        if action == "deckNames":
+            return _ok(sorted({c["deck"] for _i, _n, _o, c in self._cards()}))
+        if action == "getDeckConfig":
+            return _ok({"new": {"perDay": self.per_day}})
+        if action == "findCards":
+            query = params["query"]
+            if "prop:pos" in query and not self.pos_search:
+                return {"result": None, "error": "Invalid search: prop:pos"}
+            deck = self._unescape(re.search(r'deck:"((?:[^"\\]|\\.)*)"', query).group(1))
+            most = re.search(r"prop:pos<=(\d+)", query)
+            out = []
+            for card_id, _n, _o, c in self._cards():
+                if not (c["deck"] == deck or c["deck"].startswith(deck + "::")):
+                    continue
+                if "introduced:1" in query and c["today"]:
+                    out.append(card_id)
+                elif "is:new" in query and c["new"] and not c["suspended"] and (not most or c["pos"] <= int(most.group(1))):
+                    out.append(card_id)
+            return _ok(out)
+        if action == "cardsInfo":
+            by_id = {i: (n, o, c) for i, n, o, c in self._cards()}
+            return _ok([{"cardId": i, "note": by_id[i][0]["noteId"], "ord": by_id[i][1], "due": by_id[i][2].get("pos", 0),
+                         "deckName": by_id[i][2]["deck"]} for i in params["cards"] if i in by_id])
+        return super()._answer(payload)
+
+
+def _day(done, per_day=12, extra=6, **kw):
+    """A deck with `done` of today's `per_day` new cards studied, the rest and `extra` more waiting in the queue,
+    an older card learned last week, and tomorrow's in the queue after today's."""
+    fake = QueueCollection(per_day=per_day, **kw)
+    fake.card_note("出かける", [{"ivl": 30}])                                   # learned long ago
+    words = [f"語{n:02d}" for n in range(per_day + extra)]
+    for n, word in enumerate(words):
+        if n < done:
+            fake.card_note(word, [{"ivl": 0, "today": True}])
+        else:
+            fake.card_note(word, [{"new": True, "pos": 1000 + n * 7}, {"new": True, "pos": 1000 + n * 7}])
+    return fake, words
+
+
+def _today_rows(fake, limit=20):
+    with mock.patch("urllib.request.urlopen", fake):
+        return anki_words.practise("ja", "today", limit, _settings())
+
+
+@pytest.mark.parametrize("done", [0, 5, 12])
+def test_today_is_the_days_new_cards_whether_studied_yet_or_not(done):
+    """0, 5 or 12 of the day's 12 new cards done in Anki: "today" is the same 12 words, never tomorrow's — the ones
+    studied first (`studied_today`), then the ones Anki still shows today in its queue order."""
+    fake, words = _day(done)
+    rows = _today_rows(fake)
+    assert sorted(r["word"] for r in rows) == sorted(words[:12])
+    assert [r["word"] for r in rows if not r["studied_today"]] == words[done:12]          # queue order
+    assert sum(r["studied_today"] for r in rows) == done
+    assert not any(r["word"] in words[12:] for r in rows)                                  # tomorrow's stay out
+
+
+def test_todays_waiting_cards_are_found_by_position_in_a_deck_of_many_new_cards():
+    fake, words = _day(3, extra=anki_words.FEW_NEW + 50)
+    rows = _today_rows(fake)
+    assert [r["word"] for r in rows if not r["studied_today"]] == words[3:12]
+    infos = [r for r in fake.requests if r["action"] == "cardsInfo"]
+    assert sum(len(r["params"]["cards"]) for r in infos) <= 2 * anki_words.FEW_NEW         # never every new card
+
+
+def test_an_anki_without_position_search_still_gives_the_studied_ones():
+    fake, words = _day(5, extra=anki_words.FEW_NEW + 50, pos_search=False)
+    rows = _today_rows(fake)
+    assert [r["word"] for r in rows] == sorted(words[:5], reverse=True) or {r["word"] for r in rows} == set(words[:5])
+    assert all(r["studied_today"] for r in rows)
+
+
+def test_a_round_takes_the_first_of_the_days_words_studied_first():
+    fake, words = _day(2)
+    rows = _today_rows(fake, limit=5)
+    assert len(rows) == 5 and [r["studied_today"] for r in rows] == [True, True, False, False, False]

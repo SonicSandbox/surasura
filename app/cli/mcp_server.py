@@ -180,7 +180,7 @@ SOURCE_CHOICES = ("soon (the next words on their journey: what they watch or rea
 INSTEAD = "practise with source soon (the next words on their journey) or top (their list's top words) instead"
 # "The words I learned today" is `today` (Piyo-T, 2026-11-15: a tester's AI took `recent`, which mixes in older words):
 # said where the AI picks the words — the words tool, its wrong choice, the instructions (the round's tool and every
-# source list name it through ANKI_SOURCES' `short`: "the words they learned today").
+# source list name it through ANKI_SOURCES' `short`: "the words learned today").
 TODAY = ("For \"the words I learned today\" (my new words today, 今日覚えた単語, 今天学的词) use today, never recent "
          "(recent is the words still being learned and the newest known, older ones too).")
 LANGUAGES = ("ja", "zh")
@@ -646,7 +646,8 @@ def _library_lines(state, language, found, limit, files=None, surfaces=False):
         lines = [dict({"line": text.strip(), "from": name}, **({"surface": surface} if surfaces else {}))
                  for text, name, surface in (best.get(key if key else row["word"]) or [])[:LINES_PER_WORD]]
         out.append({"word": key[0] if key else row["word"], "orth": row["word"],
-                    "reading": key[1] if key else reading, "kana": reading, "lines": lines})
+                    "reading": key[1] if key else reading, "kana": reading, "lines": lines,
+                    **({"studied_today": row["studied_today"]} if "studied_today" in row else {})})
     return out
 
 
@@ -887,7 +888,9 @@ def practice_start(state, words=5, role="friend", kind="chat", source="soon", la
     out = {"language": lang, "round": {"words": words, "role": role, "kind": kind, "source": source},
            "mode": mode, "rules": rules, "known_recent": recent,
            "round_words": [{"word": w["orth"], "reading": w.get("kana") or w["reading"],   # the shown spelling's
-                            "lines": w["lines"][:LINES_PER_WORD]} for w in targets]}
+                            "lines": w["lines"][:LINES_PER_WORD],
+                            **({"studied_today": w["studied_today"]} if "studied_today" in w else {})}
+                           for w in targets]}
     if filtered:
         out["round"].update({"upcoming": upcoming} if upcoming else {})
         out["round"].update({"title": title} if title else {})
@@ -1701,7 +1704,8 @@ def today_tool(state, language=None):
             p["category"] for p in out["aim_at"]), "call": "surasura_practice_start(kind=\"workout\")"})
     voice_off = listening_off(lang)
     if todays:
-        suggest.append({"step": "today's words", "why": f"the {todays} words they learned in Anki today, in a story",
+        suggest.append({"step": "today's words", "why": f"their {todays} new words of the day in Anki (studied or "
+                                                        "still waiting there), in a story",
                         "call": "surasura_practice_start(kind=\"reading\", source=\"today\")"})
     if todays and not voice_off:
         suggest.append({"step": "listening", "why": "today's words heard in Surasura's voices",
@@ -1937,7 +1941,8 @@ def words_tool(state, which="recent", limit=20, language=None, upcoming=0, title
                 return {"language": lang, "which": which, "anki": "closed", "words": [], "note": CLOSED_TODAY}
             raise
         out = {"language": lang, "which": which, "words": [
-            {"word": w["orth"], "reading": w["kana"], "lines": w["lines"]} for w in got]}
+            {"word": w["orth"], "reading": w["kana"], "lines": w["lines"],
+             **({"studied_today": w["studied_today"]} if "studied_today" in w else {})} for w in got]}
         if which == "today":
             out["anki"] = "open"
         if not got:

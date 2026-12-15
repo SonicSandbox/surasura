@@ -1,0 +1,361 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""鵜 Ukai's automatic YouTube add (UKAI-YT-AUTO; Sonic's Y1–Y6, 2026-12-15; Ukai's CONTRACT.md v5): the video a tab
+opens comes in through `POST /v1/youtube` with `"auto": true`, marked as Ukai's own add in its pairing record; Ukai's
+one report when he leaves it, `POST /v1/youtube/watched`, takes it out again (to Removed, undoable) when he watched it
+less than the short-watch minutes — and `hello` carries Surasura's say on Ukai's two options.
+
+On a real migrated library of each language (Japanese and Chinese show names from tests/Test Resources), the
+window's real writer (`moves.Writer`: its register, its Remove to the trash, its Put back), the YouTube downloader's
+real pairing record (`windows.youtube_record`), through the real door's Ukai class.
+
+What a wrong answer would cost a learner: a video they added themselves, moved, pinned or mined thrown out because
+they watched a minute of it today; a video watched to the end thrown out; a removal they can't undo; a whole playlist
+added by itself because a tab was open; videos added past the downloader's risk tick; an option set in Surasura that
+Ukai never hears, or one Surasura decides without being asked.
+"""
+import http.client
+import json
+import os
+import socket
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from app import door, library_store as ls
+from app.qt.strings import MOVE_WORDS as WORDS
+from app.services import moves as M
+from modules import ukai
+from modules.ukai import qt_youtube, youtube
+from tests import services_helpers as h
+from tests.test_library_store_support import LANGUAGES, migrated, names, roots
+
+ORIGIN = "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"
+TOKEN = "U" * 32
+VIDEO = "k3GuCkTa3V4"                   # mixed case, 11: a YouTube id as the downloader's file name carries it
+WATCH = f"https://www.youtube.com/watch?v={VIDEO}"
+ON = {"enable_youtube_transcripts": True, "youtube_risk_acknowledged": True, "placing_rules": {}}
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind((door.HOST, 0))
+        return s.getsockname()[1]
+
+
+def _download(language, video=VIDEO, n=20):
+    """A transcript as the YouTube downloader writes it into data/<lang>/Processed (its header, its cue sidecar, then
+    real text from the language's show names) -> its path."""
+    data_dir, _uf = roots(language)
+    words = names(language)
+    path = os.path.join(data_dir, "Processed", f"{words[n]} [{video}].txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:      # (CRLF, as a Windows tool may write it)
+        f.write(f"{words[n]}\n{words[n + 1]} | 2026-12-15 | 3:21\nCaptions: {language} (auto)\n\n"
+                + "。".join(words[:12]) + "\n")
+    with open(os.path.splitext(path)[0] + ".surasura.json", "w", encoding="utf-8") as f:
+        json.dump({"video_id": video, "url": f"https://www.youtube.com/watch?v={video}", "title": words[n]}, f,
+                  ensure_ascii=False)
+    return path
+
+
+@pytest.fixture(params=LANGUAGES)
+def lib(request, tmp_path, monkeypatch):
+    """A real library and the window's real writer behind the door's Ukai class; `start` records what would go to the
+    window's thread; the automatic adds seen landing are this test's own (`youtube.LANDED`)."""
+    language = request.param
+    store = migrated(language)
+    data_dir, uf = roots(language)
+    writer = M.Writer(ls.StoreOpener(language, data_dir, uf, role="window"), language, words=WORDS, retry=0.05,
+                      journal_file=M.journal_path(language))
+    writer.start()
+    landed = youtube.Landed()
+    monkeypatch.setattr(youtube, "LANDED", landed)
+    settings = dict(ON)
+    started = []
+
+    def start(urls, release, *auto):
+        started.append((urls, release, auto))
+    monkeypatch.setattr(door, "EXTENSION_ON", True)
+    monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    ext = door.Extension(ukai.routes(writer=lambda: writer, settings=lambda: settings, youtube=start),
+                         lambda: (ORIGIN, TOKEN))
+    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    yield SimpleNamespace(door=d, store=store, writer=writer, language=language, settings=settings, started=started,
+                          landed=landed, data_dir=data_dir)
+    d.stop()
+    writer.finish(time.monotonic() + 5)
+    store.close()
+
+
+def _ask(lib, method, path, body=None, token=TOKEN, origin=ORIGIN):
+    conn = http.client.HTTPConnection(door.HOST, lib.door.ext_port, timeout=30)
+    headers = {"Host": f"{door.HOST}:{lib.door.ext_port}", "Content-Type": "application/json"}
+    if origin:
+        headers["Origin"] = origin
+    if token is not None:
+        headers[door.EXT_TOKEN_HEADER] = token
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    conn.request(method, path, body=data, headers=headers)
+    r = conn.getresponse()
+    got = json.loads(r.read().decode("utf-8"))
+    conn.close()
+    return r.status, got
+
+
+def _watched(lib, seconds, ended=False, video=VIDEO, **kw):
+    return _ask(lib, "POST", "/v1/youtube/watched", {"schema": 1, "video": video, "seconds": seconds, "ended": ended},
+                **kw)
+
+
+def _land(lib, auto=True, video=VIDEO, n=20):
+    """The downloader's transcript registered as `windows.youtube_arrivals` hands it over: its real record, Ukai's
+    mark on an automatic add, the writer telling each new item to `LANDED` -> its item id."""
+    from app.qt import windows
+    path = _download(lib.language, video, n)
+    told = []
+    mark = youtube.AUTO_ADDED if auto else {}
+    assert lib.writer.register([path], lambda p: dict(windows.youtube_record(p, lib.language), **mark), rules={},
+                               done=lambda *c: told.append(c),
+                               **({"landed": lib.landed.told(lib.language)} if auto else {})) is not None
+    assert h.until(lambda: told)
+    item = lib.store.paired_item(f"youtube:{video}")
+    assert item is not None
+    return item
+
+
+def _trash(lib):
+    with lib.store._reading():
+        return lib.store.conn.execute("SELECT id, item_id, trashed_path FROM trash WHERE restored_at IS NULL "
+                                      "ORDER BY id").fetchall()
+
+
+# --- hello: Surasura's say on Ukai's options ---------------------------------------------------------------------- #
+@pytest.mark.parametrize("value, say", [("ukai", None), ("on", True), ("off", False), (None, None), (True, None),
+                                        ("yes", None)])
+def test_hello_carries_surasuras_say_on_both_of_ukais_options_and_null_leaves_them_to_ukai(lib, value, say):
+    """In Ukai (the default) → null: Ukai's own box decides; On / Off → true / false. A value settings.json doesn't
+    know (hand-edited, a boolean) is never read as a say: null."""
+    status, got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)
+    assert status == 200 and got["auto_record"] is None and got["youtube_add"] is None, "both In Ukai by default"
+    assert got["contract"] == ukai.CONTRACT == 5
+    lib.settings.update(ukai_auto_record=value, ukai_youtube_add=value)
+    got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)[1]
+    assert got["auto_record"] is say and got["youtube_add"] is say
+    lib.settings.update(ukai_auto_record="on", ukai_youtube_add="off")      # each its own
+    got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)[1]
+    assert (got["auto_record"], got["youtube_add"]) == (True, False)
+
+
+def test_both_options_are_in_ukai_by_default_and_the_short_watch_two_minutes():
+    """Y6: *Add YouTube videos I open* is off unless chosen (In Ukai, whose own box is off by default); Y4: on, two
+    minutes. Neither is a run's (placed `neither`)."""
+    from app import settings_manager, settings_placement
+    d = settings_manager.DEFAULT_SETTINGS
+    assert (d["ukai_auto_record"], d["ukai_youtube_add"], d["ukai_short_watch_minutes"]) == ("ukai", "ukai", 2)
+    for key in ("ukai_auto_record", "ukai_youtube_add", "ukai_short_watch_minutes"):
+        assert settings_placement.PLACED[key] == "neither"
+
+
+# --- the automatic add -------------------------------------------------------------------------------------------- #
+def test_an_automatic_add_is_one_watch_link_handed_to_the_window_as_automatic(lib):
+    """The window gets it flagged (its records marked, its landing kept); a press of Send stays as it was."""
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (200, {"ok": True,
+                                                                                                 "queued": 1})
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH.replace(VIDEO, "dQw4w9WgXcQ")]})[0] == 200
+    assert [(u, a) for u, _r, a in lib.started] == [([WATCH], (True,)), ([WATCH.replace(VIDEO, "dQw4w9WgXcQ")], ())]
+
+
+@pytest.mark.parametrize("urls", [
+    [WATCH, "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],                 # two videos
+    ["https://www.youtube.com/playlist?list=PLjfPBTv1Zr1J8"],                 # a playlist
+    [WATCH + "&list=PLjfPBTv1Zr1J8"],                                         # a video inside a list
+    [f"https://youtu.be/{VIDEO}"],                                            # not Ukai's own spelling
+    [f"https://www.youtube.com/shorts/{VIDEO}"],
+    ["https://www.youtube.com/watch?v=short"],
+])
+def test_an_automatic_add_of_anything_but_one_videos_watch_link_is_a_400_and_nothing_runs(lib, urls):
+    """An open tab never adds a whole list by itself."""
+    status, got = _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": urls, "auto": True})
+    assert status == 400 and "one video" in got["why"] and lib.started == []
+
+
+@pytest.mark.parametrize("off, why", [({"enable_youtube_transcripts": False}, youtube.OFF),
+                                      ({"youtube_risk_acknowledged": None}, youtube.TICK)])
+def test_an_automatic_add_never_goes_past_the_downloaders_switch_or_its_risk_tick(lib, off, why):
+    lib.settings.update(off)
+    status, got = _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})
+    assert (status, got["why"]) == (409, why) and lib.started == []
+
+
+def test_an_automatic_adds_record_says_ukai_added_it_and_his_own_has_no_such_mark(lib):
+    """The provenance is the pairing record's (`added_by`), beside the downloader's producer: the placing rules still
+    read `youtube`. His own add (Send pressed) carries none."""
+    from app.connect import library
+    mine, auto = _land(lib, auto=False, video="dQw4w9WgXcQ", n=24), _land(lib)
+    records = {r["video_id"]: r for rs in library.pairings(lib.store).values() for r in rs if r.get("video_id")}
+    assert records[VIDEO]["added_by"] == "ukai" and records[VIDEO]["producer"] == "youtube"
+    assert "added_by" not in records["dQw4w9WgXcQ"]
+    assert lib.landed.get(lib.language, VIDEO)[0] == auto and lib.landed.get(lib.language, "dQw4w9WgXcQ") is None
+    assert mine != auto
+
+
+# --- the short watch (Y4) ----------------------------------------------------------------------------------------- #
+def test_a_short_watch_of_a_video_ukai_added_by_itself_goes_to_removed_and_puts_back_whole(lib):
+    """45 seconds of 2 minutes: the writer's own Remove — its file to the data folder's trash, its row in the trash
+    table — and Put back brings the same video back with its record."""
+    item = _land(lib)
+    path = os.path.join(lib.data_dir, *lib.store.item(item)["rel_path"].split("/"))
+    assert _watched(lib, 45) == (200, {"ok": True, "removed": True, "why": None})
+    assert h.until(lambda: lib.store.item(item) is None)
+    [(trash_id, trashed_item, trashed_path)] = _trash(lib)
+    assert trashed_item == item and trashed_path and not os.path.exists(path)
+    assert lib.landed.get(lib.language, VIDEO) is None, "once removed, forgotten: a second report keeps nothing"
+    assert lib.writer.restore([trash_id]) is not None
+    assert h.until(lambda: lib.store.paired_item(f"youtube:{VIDEO}") is not None)
+    assert os.path.exists(path)
+
+
+@pytest.mark.parametrize("seconds, ended, minutes, why", [
+    (120, False, 2, youtube.KEPT_LONG),          # two minutes is enough
+    (30, True, 2, youtube.KEPT_ENDED),           # a short video watched to the end (Y5's, never this rule's)
+    (30, False, 0, youtube.KEPT_OFF),            # the rule off
+    (299, False, 5, None),                       # his own threshold: under 5 minutes goes
+    (30, False, "2", None),                      # a hand-edited value it can't read: the default, 2
+])
+def test_the_short_watch_keeps_a_long_watch_an_ended_one_and_everything_while_off(lib, seconds, ended, minutes, why):
+    lib.settings["ukai_short_watch_minutes"] = minutes
+    item = _land(lib)
+    status, got = _watched(lib, seconds, ended)
+    assert status == 200 and got["removed"] is (why is None) and got["why"] == why
+    if why is not None:
+        assert lib.store.item(item) is not None and _trash(lib) == []
+
+
+def test_a_video_he_added_himself_is_never_removed_however_short(lib):
+    item = _land(lib, auto=False)
+    assert _watched(lib, 5) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_YOURS})
+    assert lib.store.item(item) is not None
+
+
+@pytest.mark.parametrize("act", ["move", "pin", "watch", "mined", "card", "made"])
+def test_a_video_he_acted_on_since_it_came_in_is_kept(lib, act):
+    """Moved or ordered (its `changed_in` moved on from the one it landed with: Undo's own rule), pinned, marked
+    watched, mined, a card linked to it, or Connect's record of the cards it made from it (`cards_of`; a status
+    write, no `changed_in`): his, kept."""
+    item = _land(lib)
+    if act == "move":
+        seq = lib.writer.move([item], "now", end=True)
+    elif act == "pin":
+        seq = lib.writer.pin([item])
+    elif act == "made":
+        seq = lib.store.record_made(item, [(names(lib.language)[3], [1765790000002])])
+    else:
+        seq = 1
+        with lib.store._writing():
+            if act == "watch":
+                lib.store.conn.execute("UPDATE items SET watched = 1 WHERE id = ?", (item,))
+            elif act == "mined":
+                lib.store.conn.execute("UPDATE items SET mined_at = '2026-12-15T09:00:00' WHERE id = ?", (item,))
+            else:
+                lib.store.conn.execute("INSERT INTO anki_links (item_id, note_id, source, linked_at) "
+                                       "VALUES (?, 1765790000001, 'connect', '2026-12-15T09:00:00')", (item,))
+    assert seq is not None and lib.writer.idle(10)
+    assert _watched(lib, 20) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_ACTED})
+    assert lib.store.item(item) is not None and _trash(lib) == []
+
+
+def test_a_video_whose_record_no_longer_names_ukai_is_kept(lib):
+    """The durable provenance decides too: a record written again without Ukai's mark (his own Send of it) is his."""
+    item = _land(lib)
+    with lib.store._writing():
+        (text,) = lib.store.conn.execute("SELECT pairing FROM pairings WHERE item_id = ?", (item,)).fetchone()
+        record = json.loads(text)
+        del record["added_by"]
+        lib.store.conn.execute("UPDATE pairings SET pairing = ? WHERE item_id = ?", (json.dumps(record), item))
+    assert _watched(lib, 20)[1]["why"] == youtube.KEPT_YOURS and lib.store.item(item) is not None
+
+
+def test_an_automatic_add_not_seen_landing_in_this_process_is_kept(lib):
+    """After a restart the landing state is gone: kept, never removed on a guess."""
+    item = _land(lib)
+    lib.landed.forget(lib.language, VIDEO)
+    assert _watched(lib, 20)[1]["why"] == youtube.KEPT_YOURS and lib.store.item(item) is not None
+
+
+def test_a_report_for_a_video_not_in_the_library_keeps_nothing(lib):
+    assert _watched(lib, 20) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_ABSENT})
+
+
+def test_a_report_while_its_transcript_still_comes_waits_and_is_answered_after(lib):
+    """Added a moment ago, left before the downloader finished: busy (Ukai sends it again), never "not in" (which
+    Ukai would take as final)."""
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 200
+    status, got = _watched(lib, 20)
+    assert (status, got["why"]) == (503, youtube.STILL_ADDING)
+    item = _land(lib)
+    lib.started[0][1]()                                     # the run ended: its link let go
+    assert _watched(lib, 20)[1]["removed"] is True and h.until(lambda: lib.store.item(item) is None)
+
+
+@pytest.mark.parametrize("body", [
+    {"schema": 2, "video": VIDEO, "seconds": 3},
+    {"schema": 1, "video": "../../etc/x", "seconds": 3},
+    {"schema": 1, "video": VIDEO, "seconds": -1},
+    {"schema": 1, "video": VIDEO, "seconds": True},
+    {"schema": 1, "video": VIDEO, "seconds": 1e300},
+    {"schema": 1, "video": VIDEO, "seconds": 3, "ended": "yes"},
+    {"schema": 1, "video": "ｋ３ＧｕＣｋＴａ３Ｖ４", "seconds": 3},          # full-width letters: not an id
+])
+def test_a_report_the_contract_doesnt_take_is_a_400_and_removes_nothing(lib, body):
+    item = _land(lib)
+    assert _ask(lib, "POST", "/v1/youtube/watched", body)[0] == 400
+    assert lib.store.item(item) is not None
+
+
+def test_the_report_needs_the_pairing_and_a_library_open(lib, monkeypatch):
+    item = _land(lib)
+    assert _watched(lib, 5, token="W" * 32)[0] == 401
+    assert _watched(lib, 5, origin="https://www.youtube.com")[0] == 403
+    assert lib.store.item(item) is not None
+
+
+def test_the_landing_record_keeps_only_automatic_adds_and_forgets_the_oldest_past_its_cap():
+    kept = youtube.Landed(kept=2)
+    told = kept.told("ja")
+    told({"video_id": "aaaaaaaaaaa"}, 1, 5)                          # his own add: no mark
+    told({"video_id": "bbbbbbbbbbb", "added_by": "ukai"}, 2, 6)
+    told({"video_id": "ccccccccccc", "added_by": "ukai"}, 3, 7)
+    told({"video_id": "ddddddddddd", "added_by": "ukai"}, 4, 8)
+    assert kept.get("ja", "aaaaaaaaaaa") is None and kept.get("ja", "bbbbbbbbbbb") is None
+    assert kept.get("ja", "ddddddddddd") == (4, 8) and kept.get("zh", "ddddddddddd") is None
+
+
+# --- the window's half -------------------------------------------------------------------------------------------- #
+@pytest.fixture
+def window_run(monkeypatch):
+    import modules.youtube_downloader as downloader
+    from app.qt import windows
+    bar, handed, fetched = [], [], []
+    shell = SimpleNamespace(services=SimpleNamespace(writer=SimpleNamespace(language="ja")))
+    monkeypatch.setattr(windows, "say_in_bar", lambda _shell, line: bar.append(line))
+
+    def arrivals(_shell, **kw):
+        handed.append(kw)
+        return lambda created: None
+    monkeypatch.setattr(windows, "youtube_arrivals", arrivals)
+    monkeypatch.setattr(downloader, "fetch_links",
+                        lambda _shell, urls, language, said, ended: fetched.append((urls, ended)))
+    return SimpleNamespace(shell=shell, bar=bar, handed=handed, fetched=fetched)
+
+
+def test_the_windows_automatic_run_marks_its_records_says_its_own_line_and_nothing_for_a_video_in_already(window_run):
+    w = window_run
+    qt_youtube.run(w.shell, [WATCH], lambda: None, True)
+    [kw] = w.handed
+    assert kw["mark"] == youtube.AUTO_ADDED and callable(kw["landed"])
+    assert w.bar == [youtube.STARTED_AUTO]
+    w.fetched[0][1]([], [])                                 # nothing new: he opened a video in already
+    assert w.bar == [youtube.STARTED_AUTO]
+    qt_youtube.run(w.shell, [WATCH], lambda: None)          # his own Send: as before
+    assert w.handed[1] == {} and w.bar[-1] == youtube.STARTED.format(n=1)

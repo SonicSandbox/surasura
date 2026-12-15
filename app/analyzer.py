@@ -6872,6 +6872,8 @@ def settings_signature(settings, language):
         "open_video", "open_video_program", "open_book", "open_book_program",   # what ▶ opens a file with: never a run
         "finish_cards",                 # When you finish something: its cards' choice (D14), never a run
         "practice_keep_rounds",         # A6: the practice server keeps its rounds, never a run
+        "ukai_auto_record", "ukai_youtube_add",     # 鵜 Ukai's options, Surasura's say (UKAI-YT-AUTO): never a run
+        "ukai_short_watch_minutes",     # Y4: an auto-added YouTube video's short watch (UKAI-YT-AUTO), never a run
         "setup_seen",                   # the setup pages seen (the setup wizard, WZ-8): never a run
         "setup_passed",                 # the setup pages saved before setup finished (IK2-2): never a run
         "hints_seen",                   # W-1: the window's one-time hints shown, each per library: never a run

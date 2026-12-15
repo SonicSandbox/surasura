@@ -7,9 +7,11 @@ becomes a library item the way a YouTube transcript does (`subtitles.py`). These
 class (`app/door.py` `Extension`, built by `app/services/ukai_pairing.Pairing.extension(paired=routes(...))`): the door
 has checked the address, the extension's Origin and the paired token before a route runs.
 
-- `GET /v1/hello` (open: any extension) -> {"app", "version", "contract", "door", "languages", "covers"}: the
-  languages the learner has a library for (Ukai sends only those, U3) and whether *Download covers* is on (Ukai fetches
-  the show's artwork only then, U7). Its CONTRACT.md's v1 shape, plus `door` and `covers`.
+- `GET /v1/hello` (open: any extension) -> {"app", "version", "contract", "door", "languages", "covers",
+  "auto_record", "youtube_add"}: the languages the learner has a library for (Ukai sends only those, U3) and whether
+  *Download covers* is on (Ukai fetches the show's artwork only then, U7). Its CONTRACT.md's v1 shape, plus `door`,
+  `covers` and **Surasura's say** on Ukai's options (UKAI-YT-AUTO; CONTRACT.md § *Surasura's say*): true / false from
+  Settings › Connections › Ukai, null when it is left to Ukai's own box (`SAYS`).
 - `POST /v1/online-subtitle` (paired) -> {"added", "item"}: `added` false when that video is in already (never a
   second item). A language with no library here: 409 *refused* (Ukai drops it, U3); one whose library isn't the open
   one, or a library busy or read-only: 503 *busy* (Ukai keeps it and sends it again); a body the contract doesn't take:
@@ -23,20 +25,27 @@ has checked the address, the extension's Origin and the paired token before a ro
   folder (`door.Call.save`, ≤ 40 MB, never held in memory) -> {}; `POST /v1/jobs/<job>/done` ({"failed", "rev"?})
   -> {}. A job or line that no longer waits: 404 *gone* (Ukai skips it; its body read first); bad times or body: 400;
   the disk refusing: 503 *busy* (Ukai sends it again).
+- UKAI-YT-AUTO (contract 5), paired: `POST /v1/youtube` with `"auto": true` (Ukai's automatic add of the video a
+  tab opened, Y1–Y6) and `POST /v1/youtube/watched` (his watch of it, once he leaves: the short-watch rule, Y4) —
+  `youtube.py`.
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
   `youtube`) -> {"in_library", "language", and when in: "pct", "band", "score", "new", "new_words", "new_more",
   "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
   the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing).
 
 Lazy-imported by the window (`ShellWindow.ukai_extension`, only while `door.EXTENSION_ON`): Surasura runs normally
-without this folder — Ukai's class is then never built and nothing listens for it. No settings of its own.
+without this folder — Ukai's class is then never built and nothing listens for it. Its settings are Ukai's options
+Surasura can decide (`SAYS`) and the short watch's minutes (`ukai_short_watch_minutes`), all in settings.json.
 """
 import os
 import sqlite3
 import threading
 
-CONTRACT = 4                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
-                                # links (U-S3); v4, v3 plus the episode line (UKAI-STATS)
+CONTRACT = 5                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+                                # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
+                                # YouTube add and its watch report (UKAI-YT-AUTO)
+SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
+SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
 NO_LIBRARY = "Surasura has no {name} library: nothing is kept"
 NAMES = {"ja": "Japanese", "zh": "Chinese"}
@@ -87,8 +96,13 @@ def routes(writer, settings, youtube=None, clips=None):
             return {}
 
     def hello(_call):
-        return {"app": "surasura", "version": __version__, "contract": CONTRACT, "door": door.VERSION,
-                "languages": libraries(), "covers": values().get("covers_download") is True}
+        held = values()
+        answer = {"app": "surasura", "version": __version__, "contract": CONTRACT, "door": door.VERSION,
+                  "languages": libraries(), "covers": held.get("covers_download") is True}
+        for field, key in SAYS.items():         # Surasura's say: on / off, or None (Ukai's own box decides)
+            got = held.get(key)
+            answer[field] = SAY.get(got) if isinstance(got, str) else None
+        return answer
 
     def online_subtitle(call):
         try:
@@ -153,7 +167,9 @@ def routes(writer, settings, youtube=None, clips=None):
             raise door.RouteError("No library is open in Surasura", "busy", 503)
         return answer
 
+    runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
     return {"GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
-            "POST /v1/youtube": links.route(writer, values, youtube), "GET /v1/jobs": jobs,
+            "POST /v1/youtube": links.route(writer, values, youtube, runs),
+            "POST /v1/youtube/watched": links.watched_route(writer, values, runs), "GET /v1/jobs": jobs,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats}

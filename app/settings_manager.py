@@ -220,6 +220,15 @@ DEFAULT_SETTINGS = {
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
+    # 鵜 Ukai's options Surasura can decide (UKAI-YT-AUTO; Settings → Connections, Ukai's rows; PROVISIONAL): "ukai" =
+    # Ukai's own box decides (hello says null), "on" / "off" = Surasura's say (hello's true / false). *Record by
+    # itself* (`auto_record`) and *Add YouTube videos I open* (`youtube_add`, Y6: off by default, Ukai's own box off
+    # too). Never in a signature.
+    "ukai_auto_record": "ukai",
+    "ukai_youtube_add": "ukai",
+    # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
+    # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
+    "ukai_short_watch_minutes": 2,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",

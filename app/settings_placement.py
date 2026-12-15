@@ -64,6 +64,8 @@ PLACED = {
     "open_book": "neither", "open_book_program": "neither",     # what ▶ opens an EPUB with (Content): never a run
     "finish_cards": "neither",               # When you finish something (Content): its cards' choice, never a run
     "practice_keep_rounds": "neither",       # A6: the practice server keeps its rounds, never a run
+    "ukai_auto_record": "neither", "ukai_youtube_add": "neither",   # 鵜 Ukai's options, Surasura's say: never a run
+    "ukai_short_watch_minutes": "neither",   # Y4: an auto-added YouTube video's short watch, never a run
     "setup_seen": "neither",                 # the setup pages seen (the setup wizard, WZ-8): never a run
     "hints_seen": "neither",                 # W-1: the one-time hints shown, each per library: never a run
     "setup_passed": "neither",               # the setup pages saved before setup finished (IK2-2): never a run

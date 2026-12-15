@@ -15,10 +15,25 @@ given (`youtube_risk_acknowledged`): never past the tick (409 with which).
   {"queued": n}. Nothing here touches a widget.
 - `qt_youtube.run(shell, urls, release)` (the window's thread) -> the downloader's run, its lines in the bar (`BarLines`);
   `release()` once it ends, so the links can be sent again.
+
+**Ukai's automatic add (UKAI-YT-AUTO; Sonic's Y1–Y6, 2026-12-15).** With *Add YouTube videos I open* on (Ukai's own
+box, or Surasura's say through `hello`), Ukai sends the video a tab opens — only one whose audio YouTube's own page
+data says is Japanese (Y1) — as this same route with `"auto": true`: one watch link, the same switch and risk tick
+(never past them), the same downloader run (no video downloaded, Y3). Its records carry `AUTO_ADDED`
+(`added_by: "ukai"`: who added it, the store's provenance — never a tier, never a new producer); each new item's
+`changed_in` as it landed is kept here (`LANDED`, this process only).
+- `watched_route(writer, settings, runs)` -> `POST /v1/youtube/watched` (`{"schema": 1, "video", "seconds",
+  "ended"}`): Ukai's one report when he leaves a video it added by itself. The short-watch rule (Y4, `short_watch`):
+  watched less than `ukai_short_watch_minutes` (2; 0 = never) → the store's own Remove (to Removed: Put back, Undo).
+  Never a video he added himself, nor one he acted on since (moved or ordered: its `changed_in` is no longer the one
+  it landed with, Undo's own rule; pinned, watched, mined, linked to cards, placed by him), nor one watched to the end.
+  `ended` is Y5's hook (watched to the end → Finished, FINISHED-VIDEOS): `FINISHED` is None until that lane builds it.
 """
+import json
+import sqlite3
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 SCHEMA = 1
 HOSTS = ("www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be")
@@ -36,6 +51,23 @@ NO_LIBRARY = "No library is open in Surasura: send them again once one is."
 STARTED = "YouTube links from Ukai: downloading their transcripts ({n} links)…"
 PROGRESS = "YouTube from Ukai: {line}"
 NONE_NEW = "YouTube links from Ukai: no new transcripts (they're in your library already)."
+STARTED_AUTO = "鵜 Adding the YouTube video you opened…"            # UKAI-YT-AUTO (PROVISIONAL)
+
+AUTO_ADDED = {"added_by": "ukai"}       # an automatic add's pairing records: who added it (the store's provenance)
+SHORT_MINUTES = 2                       # Y4's default (settings.json `ukai_short_watch_minutes`; 0 = never)
+MAX_REPORT = 4 * 1024
+MAX_SECONDS = 7 * 24 * 3600             # a report's watched seconds: finite, 0 to a week
+LANDED_KEPT = 500                       # the automatic adds remembered (this process): the oldest forgotten first
+FINISHED = None                         # Y5's hook: `FINISHED(writer, item_id)` once FINISHED-VIDEOS builds it
+# The short watch's answers (Ukai logs `why`; PROVISIONAL)
+REMOVED_LABEL = "鵜 Watched less than {minutes} min: {title}"
+KEPT_OFF = "the short-watch rule is off"
+KEPT_LONG = "watched long enough"
+KEPT_ENDED = "watched to the end"
+KEPT_ABSENT = "not in the library"
+KEPT_YOURS = "not added by Ukai by itself"
+KEPT_ACTED = "you did something with it since"
+STILL_ADDING = "its transcript is still coming: send it again later"
 
 
 class Bad(ValueError):
@@ -62,6 +94,117 @@ def links(body):
             raise Bad("each link must be a YouTube https link")
         out[url] = None
     return list(out)
+
+
+def watch_id(url):
+    """The video id of a single video's link (`https://www.youtube.com/watch?v=<11>`, Ukai's own spelling), or None:
+    an automatic add takes exactly one video, never a list or a playlist."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.hostname not in HOSTS[:3] or parts.path != "/watch":
+        return None
+    query = parse_qs(parts.query)
+    ids = query.get("v") or []
+    if len(ids) != 1 or "list" in query or len(ids[0]) != 11 or \
+            not all(c.isascii() and (c.isalnum() or c in "-_") for c in ids[0]):
+        return None
+    return ids[0]
+
+
+def report(body):
+    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended). Raises Bad."""
+    video, seconds, ended = body.get("video"), body.get("seconds"), body.get("ended", False)
+    if body.get("schema") != SCHEMA or not isinstance(video, str) or len(video) != 11 or \
+            not all(c.isascii() and (c.isalnum() or c in "-_") for c in video):
+        raise Bad("video must be a YouTube video's id")
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
+        raise Bad("seconds must be the seconds watched")
+    if not isinstance(ended, bool):
+        raise Bad("ended must be true or false")
+    return video, float(seconds), ended
+
+
+def minutes_of(values):
+    """Y4's threshold from the settings: a number 0–60 (0 = never), else the default."""
+    got = values.get("ukai_short_watch_minutes", SHORT_MINUTES)
+    if isinstance(got, bool) or not isinstance(got, (int, float)) or not 0 <= got <= 60:
+        return SHORT_MINUTES
+    return got
+
+
+class Landed:
+    """The items Ukai's automatic adds made in this process: (language, video) -> (item id, `changed_in` as it
+    landed). Filled on the writer's thread (`Writer.register(landed=)`), read on the door's. A restart forgets them:
+    such a video is then kept (never removed on a guess)."""
+
+    def __init__(self, kept=LANDED_KEPT):
+        self._lock = threading.Lock()
+        self._items = {}
+        self.kept = kept
+
+    def told(self, language):
+        """-> the writer's `landed(record, item_id, changed_in)` for `language`'s library: only an automatic add's
+        record (`AUTO_ADDED`) with its video's id is kept."""
+        def landed(record, item_id, changed_in):
+            video = record.get("video_id") if isinstance(record, dict) else None
+            if record.get("added_by") != AUTO_ADDED["added_by"] or not isinstance(video, str):
+                return
+            with self._lock:
+                self._items.pop((language, video), None)
+                self._items[(language, video)] = (item_id, changed_in)
+                while len(self._items) > self.kept:
+                    del self._items[next(iter(self._items))]
+        return landed
+
+    def get(self, language, video):
+        with self._lock:
+            return self._items.get((language, video))
+
+    def forget(self, language, video):
+        with self._lock:
+            self._items.pop((language, video), None)
+
+
+LANDED = Landed()
+
+
+def short_watch(store, language, video, seconds, ended, minutes, landed):
+    """Y4: (item id, title) when `language`'s video `video`, watched `seconds`, goes to Removed — else (None, why).
+    Removed only when: the rule is on (`minutes` > 0), not watched to the end, watched less than `minutes`, its item
+    one Ukai's automatic add made (its record's `added_by`, and seen landing in this process) and untouched since —
+    its `changed_in` still the one it landed with (Undo's own rule: a move, a reorder, a tier changes it), and nothing
+    of his on it (hato's sync-drop rule: a pin, a watch mark, mining, an Anki link, a placement he made; the cards made
+    from it, `cards_of`)."""
+    if ended:
+        return None, KEPT_ENDED
+    if minutes <= 0:
+        return None, KEPT_OFF
+    if seconds >= minutes * 60:
+        return None, KEPT_LONG
+    key = f"youtube:{video}"
+    with store._reading():
+        found = store.conn.execute("SELECT item_id, pairing FROM pairings WHERE content_key = ?", (key,)).fetchone()
+        row = store.item(found[0]) if found is not None and found[0] is not None else None
+        if row is None:
+            return None, KEPT_ABSENT
+        try:
+            record = json.loads(found[1])
+        except ValueError:
+            record = {}
+        seen = landed.get(language, video)
+        if not isinstance(record, dict) or record.get("added_by") != AUTO_ADDED["added_by"] or seen is None or \
+                seen[0] != row["id"]:
+            return None, KEPT_YOURS
+        if row["changed_in"] != seen[1] or row["pinned"] is not None or row["watched"] or \
+                row["mined_at"] is not None or any(store.conn.execute(sql, (row["id"],)).fetchone() for sql in (
+                    "SELECT 1 FROM anki_links WHERE item_id = ?",
+                    "SELECT 1 FROM placement_log WHERE item_id = ? AND (explicit = 1 OR by = 'user')")):
+            return None, KEPT_ACTED
+    if store.cards_of([row["id"]]).get(row["id"]):
+        return None, KEPT_ACTED
+    return (row["id"], row["title"] or video), None
 
 
 def refused(values):
@@ -102,6 +245,11 @@ class LinkRuns:
         with self._lock:
             self._running -= set(urls)
 
+    def running(self, video):
+        """Whether a link of that video is being downloaded now (an automatic add whose transcript is still coming)."""
+        with self._lock:
+            return any(watch_id(url) == video for url in self._running)
+
 
 class BarLines:
     """A run's progress lines in the window's bar, one at most every `every` seconds (yt-dlp says one a video and
@@ -119,17 +267,23 @@ class BarLines:
         return True
 
 
-def route(writer, settings, start):
+def route(writer, settings, start, runs=None):
     """`POST /v1/youtube`'s function for the door's Ukai class (paired: the door has checked the Origin and the
     token). `writer()` -> the open library's writer or None; `settings()` -> the settings as the window holds them
     (a dict; `routes`' `values`: {} when they can't be read);
-    `start(urls, release)` (any thread) hands the links to the window's thread, or None: no window to run them."""
+    `start(urls, release)` (any thread) hands the links to the window's thread, or None: no window to run them —
+    `start(urls, release, True)` for Ukai's automatic add (`"auto": true`: one video's watch link, else 400).
+    `runs`: the links running (`LinkRuns`, shared with `watched_route`)."""
     from app import door
-    runs = LinkRuns()
+    runs = LinkRuns() if runs is None else runs
 
     def youtube(call):
         try:
-            urls = links(call.json(limit=MAX_BODY))
+            body = call.json(limit=MAX_BODY)
+            urls = links(body)
+            auto = body.get("auto") is True
+            if auto and (len(urls) != 1 or watch_id(urls[0]) is None):
+                raise Bad("an automatic add is one video's watch link")
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
         why = ABSENT if start is None else refused(settings())
@@ -140,10 +294,58 @@ def route(writer, settings, start):
         if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
             raise door.RouteError(RUNNING, "refused", 409)
         try:
-            start(urls, lambda: runs.release(urls))
+            if auto:
+                start(urls, lambda: runs.release(urls), True)
+            else:
+                start(urls, lambda: runs.release(urls))
         except BaseException:
             runs.release(urls)
             raise
         return {"queued": len(urls)}
     return youtube
+
+
+def watched_route(writer, settings, runs, landed=None):
+    """`POST /v1/youtube/watched`'s function (paired): Ukai's one report for a video it added by itself, when he left
+    it -> {"removed": bool, "why": None | the reason it stays}. The short-watch rule (`short_watch`) on the open
+    library's store, read on this thread (a handle of its own, closed after); the removal is the writer's own Remove
+    (queued: to Removed, undoable). 400 a body the contract doesn't take; 503 *busy* (Ukai sends it again later) with
+    no library open, the store busy, or that video's transcript still coming. `landed`: the automatic adds seen
+    landing (None: `LANDED`, the window's)."""
+    from app import door
+    landed = LANDED if landed is None else landed
+
+    def watched(call):
+        try:
+            video, seconds, ended = report(call.json(limit=MAX_REPORT))
+        except Bad as e:
+            raise door.RouteError(str(e), "body", 400) from None
+        held = writer()
+        if held is None or getattr(held.opener, "data_dir", None) is None:
+            raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if runs.running(video):                     # (added a moment ago: its item not in yet)
+            raise door.RouteError(STILL_ADDING, "busy", 503)
+        minutes = minutes_of(settings())
+        store = held.opener.handle()
+        try:
+            if store is None:
+                raise door.RouteError(NO_LIBRARY, "busy", 503)
+            gone, why = short_watch(store, held.language, video, seconds, ended, minutes, landed)
+            item = gone[0] if gone else None
+            if ended and FINISHED is not None and why == KEPT_ENDED:    # Y5's hook (FINISHED-VIDEOS)
+                found = store.paired_item(f"youtube:{video}")
+                if found is not None:
+                    FINISHED(held, found)
+        except sqlite3.Error:
+            raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
+        finally:
+            held.opener.close()                 # (this thread's handle: never kept between requests)
+        if item is None:
+            return {"removed": False, "why": why}
+        minutes_words = f"{minutes:g}"
+        if held.remove([item], label=REMOVED_LABEL.format(minutes=minutes_words, title=gone[1])) is None:
+            raise door.RouteError("Surasura's library is read-only now: try again later", "busy", 503)
+        landed.forget(held.language, video)
+        return {"removed": True, "why": None}
+    return watched
 

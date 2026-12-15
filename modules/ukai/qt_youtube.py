@@ -4,12 +4,15 @@
 module that reaches the window."""
 
 
-def run(shell, urls, release):
+def run(shell, urls, release, auto=False):
     """(The window's thread.) The links run as the downloader's window runs pasted ones (`fetch_links`), the
     transcripts into New arrivals as its own do (`youtube_arrivals`, which says how many arrived). Its progress in the
-    bar as it goes (`BarLines`), and said when it ends with none new; `release()` once it ends (or fails to start)."""
+    bar as it goes (`BarLines`), and said when it ends with none new; `release()` once it ends (or fails to start).
+    `auto` (UKAI-YT-AUTO): Ukai's automatic add of the video a tab opened — its record says so (`AUTO_ADDED`), each new
+    item is kept as it landed (`LANDED`, the short-watch rule's), its first line is its own and a video in already
+    says nothing."""
     from app.qt import applog, windows
-    from modules.ukai.youtube import NO_LIBRARY, NONE_NEW, STARTED, BarLines
+    from modules.ukai.youtube import AUTO_ADDED, LANDED, NO_LIBRARY, NONE_NEW, STARTED, STARTED_AUTO, BarLines
 
     def say(line):
         windows.say_in_bar(shell, line)
@@ -20,8 +23,12 @@ def run(shell, urls, release):
             release()
             say(NO_LIBRARY)
             return
-        arrived = windows.youtube_arrivals(shell)
-        say(STARTED.format(n=len(urls)))
+        if auto:
+            arrived = windows.youtube_arrivals(shell, mark=AUTO_ADDED, landed=LANDED.told(writer.language))
+            say(STARTED_AUTO)
+        else:
+            arrived = windows.youtube_arrivals(shell)
+            say(STARTED.format(n=len(urls)))
 
         def ended(created, problems):
             release()
@@ -34,7 +41,7 @@ def run(shell, urls, release):
                     say(str(e))
                 except Exception as e:              # (never out of the window's slot: logged, they wait there)
                     applog.log("ukai", f"YouTube links' transcripts: {e!r}")
-            elif not problems:
+            elif not problems and not auto:         # (a video he opened again: in already, nothing to say)
                 say(NONE_NEW)
         fetch_links(shell, list(urls), writer.language, BarLines(say), ended)
     except Exception as e:                          # the downloader gone or broken: logged, the app goes on

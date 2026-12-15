@@ -354,7 +354,7 @@ def test_the_paired_extension_reads_the_line_and_nobody_else(opened, run):
     assert _get(d, f"/v1/stats/hulu/{NF}")[0] == 404
     assert _get(d, "/v1/stats/netflix/" + "9" * 65)[0] == 404
     status, got = _get(d, "/v1/hello", token=None)
-    assert got["contract"] == ukai.CONTRACT == 4
+    assert got["contract"] == ukai.CONTRACT >= 4     # (UKAI-YT-AUTO: 5)
 
 
 def test_no_library_open_is_busy_and_the_line_shows_nothing(opened):

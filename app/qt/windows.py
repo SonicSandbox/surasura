@@ -662,7 +662,7 @@ def arrived_line(waiting, placed, missed=0):
     return line
 
 
-def youtube_arrivals(shell, then=None, quiet=False):
+def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
     """The downloader's `on_complete(paths)` (the window's thread): its created files (and the files in the folders it
     made) registered through the window's writer — never the store on this thread — each waiting in New arrivals
     unless the user's `placing_rules` (`youtube`, `youtube:<channel>`) place it; once they land, the downloader's
@@ -671,7 +671,9 @@ def youtube_arrivals(shell, then=None, quiet=False):
     files aren't in the open library's folder (the language switched mid-download; L1 S3) or the store can't be
     written — the downloader says why; the files wait in the library folder. `then(waiting, placed, missed)` (alpha
     8, setup's *YouTube*): told once they landed, on the window's thread; `quiet` (a playlist's rest, which says its own
-    line): the bar and the downloader's line say nothing."""
+    line): the bar and the downloader's line say nothing. `mark` (鵜 Ukai's automatic add, UKAI-YT-AUTO): fields added
+    to each file's pairing record (`{"added_by": "ukai"}`: who added it, the store's provenance); `landed` the
+    writer's `register(landed=)`, told each new item."""
 
     def complete(paths):
         writer = getattr(shell.services, "writer", None)  # the library open now (a switch makes another)
@@ -689,9 +691,10 @@ def youtube_arrivals(shell, then=None, quiet=False):
         language = writer.language
         relay = bridge.Relay(parent=shell)
         relay.said.connect(lambda counts: _arrived(shell, relay, counts, then, quiet))
-        seq = writer.register(paths, lambda path: youtube_record(path, language), rules=rules,
+        seq = writer.register(paths, lambda path: dict(youtube_record(path, language), **(mark or {})), rules=rules,
                               label=strings.YT_ARRIVED_LABEL,
-                              done=lambda waiting, placed, missed: relay.call((waiting, placed, missed)))
+                              done=lambda waiting, placed, missed: relay.call((waiting, placed, missed)),
+                              **({"landed": landed} if landed is not None else {}))
         if seq is None:
             relay.deleteLater()
             raise RuntimeError(strings.YT_READ_ONLY.format(reason=writer.reason()))

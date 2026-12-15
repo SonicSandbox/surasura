@@ -662,6 +662,22 @@ ROWS = {
              "Sends the Netflix and Disney+ subtitles you watch to your library",
              "Whether Ukai, Surasura's browser extension, is paired: pair it from Ukai's menu",
              "ukai browser extension netflix disney houseki suite subtitles pair forget"),
+    # UKAI-YT-AUTO (PROVISIONAL): Ukai's options Surasura can decide, and the short-watch rule (Y4)
+    "ukai_auto_record": ("🎬 Record by itself",
+                         "When Surasura waits for clips, Ukai opens its own window, never while you watch. "
+                         "In Ukai: its own box decides.",
+                         "Ukai's Record by itself: its own box, or on or off from here",
+                         "ukai record by itself clips automatic window netflix disney"),
+    "ukai_youtube_add": ("▶ Add YouTube videos I open",
+                         "A video whose audio YouTube says is Japanese comes in as you open it, its transcript "
+                         "with it. Needs YouTube transcripts on. In Ukai: its own box decides.",
+                         "Ukai adds the YouTube videos you open: its own box, or on or off from here",
+                         "ukai youtube add videos i open automatic transcript japanese audio"),
+    "ukai_short_watch_minutes": ("⏱ Watched less than, minutes",
+                                 "A video Ukai added by itself that you watched less than this goes to Removed. "
+                                 "Never one you added, moved or mined. 0: never.",
+                                 "Minutes: a shorter watch takes the video out again",
+                                 "ukai youtube short watch minutes remove trash two 2 minute rule"),
     "practice_ai": ("Practise with your AI",
                     "Your AI quizzes you. What it's told goes to that AI's company.",
                     "Copy the setup, paste it to your AI. Try a short story.",
@@ -839,6 +855,8 @@ OPTIONS = {
     "spoilers": {"allowed": "Allowed", "next": "Next episode only", "none": "None"},     # SPOILER-SAFE (Sonic's words)
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
     "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
+    "ukai_auto_record": {"ukai": "In Ukai", "on": "On", "off": "Off"},           # UKAI-YT-AUTO (PROVISIONAL)
+    "ukai_youtube_add": {"ukai": "In Ukai", "on": "On", "off": "Off"},
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
     "open_book": {"default": "Your EPUB reader", "program": PROGRAM_PICK},
     "finish_cards": {"ask": "Ask each time", "keep": "Keep its cards", "out": "Leave them out"},

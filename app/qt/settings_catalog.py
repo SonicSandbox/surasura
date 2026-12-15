@@ -501,6 +501,14 @@ ROWS = (
     _row("practice_keep_rounds", "connect", "toggle", ("practice_keep_rounds",), sub=True),   # A6: saved rounds
     _row("hato", "connect", "status", group="houseki"),
     _row("ukai", "connect", "status", when=_module("ukai_on")),     # UKAI-S2: off until Ukai 1.0; under hato's name
+    # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options Surasura can decide — In Ukai (its own box), On, Off; hello
+    # carries the say (`modules/ukai` `hello`) — and Y4's short watch, Surasura's own (0: never)
+    _row("ukai_auto_record", "connect", "choice", ("ukai_auto_record",), options=("ukai", "on", "off"), sub=True,
+         when=_module("ukai_on")),
+    _row("ukai_youtube_add", "connect", "choice", ("ukai_youtube_add",), options=("ukai", "on", "off"), sub=True,
+         when=_module("ukai_on")),
+    _row("ukai_short_watch_minutes", "connect", "number", ("ukai_short_watch_minutes",), sub=True, bounds=(0, 60),
+         when=_module("ukai_on")),
     _row("jimaku", "connect", "status", when=_never),          # row 13: hidden until hato hands its key over
     _row("anilist", "connect", "status", when=_never),         # row 13: hidden until AniList's import is built
     # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*

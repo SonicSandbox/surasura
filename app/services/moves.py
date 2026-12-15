@@ -664,7 +664,7 @@ class Writer:
         return self._put(cmd)
 
     # --- W3.2 B: a producer's files into New arrivals (RUNBOOK §1 *Routing*; Sonic's W3.2-2) ------------------- #
-    def register(self, paths, pairing, rules=None, label=None, done=None):
+    def register(self, paths, pairing, rules=None, label=None, done=None, landed=None):
         """`Store.register` for each content file of `paths` (files in the data folder; a folder: the content files
         under it, sorted), each with its pairing record — `pairing(path)` -> the record, read on the copier's thread
         (never the caller's: it may read the file), or one dict for every file. Each waits in New arrivals unless
@@ -673,11 +673,14 @@ class Writer:
         item it made, and the same record writes nothing). Never on the Undo stack: a download is no move of the
         user's (the tray's placing is). `done(waiting, placed, missed)` (the writer's thread, once it lands; not after a
         replay): how many wait in New arrivals, how many a rule placed and how many weren't added (gone since, outside
-        the data folder, a record refused; L1 S3). -> the command's number, or None when refused (read-only, E4)."""
+        the data folder, a record refused; L1 S3). `landed(record, item_id, changed_in)` (the writer's thread; never
+        after a replay; UKAI-YT-AUTO): told for each file that became a new item (never one whose record went on an
+        item already in: a twin), with its `changed_in` then — what Undo reads to know an added item untouched since
+        (`Store.undo_check`). -> the command's number, or None when refused (read-only, E4)."""
         if not self._writable():
             return None                             # E4: refused before anything is read
         cmd = {"op": "register", "ids": [], "paths": [os.fspath(p) for p in paths], "rules": dict(rules or {}),
-               "label": label, "done": done}
+               "label": label, "done": done, "landed": landed}
         with self._cond:
             if self._stop:
                 return None
@@ -759,6 +762,9 @@ class Writer:
                 self._call(self.after_commit, change, "register")
             item_id = store.item_id(lib.library_rel(store.data_dir, path))
             row = store.item(item_id) if item_id is not None else None
+            if row is not None and cmd.get("landed") is not None and not cmd.get("replay") and \
+                    item_id in (getattr(change, "added", None) or ()):
+                self._call(cmd["landed"], record, item_id, row["changed_in"])
             if row is not None:
                 if row["tier"] == "arrivals":
                     waiting += 1

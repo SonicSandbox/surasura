@@ -33,8 +33,10 @@ is added again as any new one.
 - `watched_route(writer, settings, runs)` -> `POST /v1/youtube/watched` (`{"schema": 1, "video", "seconds",
   "ended"}`): Ukai's one report when he leaves a video it added by itself. The short-watch rule (Y4, `short_watch`):
   watched less than `ukai_short_watch_minutes` (2; 0 = never) → the store's own Remove (to Removed: Put back, Undo).
-  Never a video he added himself, nor one he acted on since (moved or ordered: its `changed_in` is no longer the one
-  it landed with, Undo's own rule; pinned, watched, mined, linked to cards, placed by him), nor one watched to the end.
+  Never a video he added himself, nor one he acted on since (`Store.acted_on`, asked again when the Remove runs:
+  moved, ordered or grouped — its `changed_in` is no longer the one it landed with, Undo's own rule; pinned, watched,
+  mined or *Mine them too*, pre-studied, linked to cards or a video, placed by him), nor one watched to the
+  end. Its "removed": true is the Remove queued (the writer's own check may still keep it).
   `ended` is Y5's hook (watched to the end → Finished, FINISHED-VIDEOS): `FINISHED` is None until that lane builds it.
   A video in Removed watched past the minutes (or to its end) → Put back: {"removed": false, "put_back": true}.
 """
@@ -210,12 +212,13 @@ LANDED = Landed()
 
 
 def short_watch(store, language, video, seconds, ended, minutes, landed):
-    """Y4: (item id, title) when `language`'s video `video`, watched `seconds`, goes to Removed — else (None, why).
+    """Y4: (item id, title, `changed_in` it landed with) when `language`'s video `video`, watched `seconds`, goes to
+    Removed — else (None, why).
     Removed only when: the rule is on (`minutes` > 0), not watched to the end, watched less than `minutes`, its item
-    one Ukai's automatic add made (its record's `added_by`, and seen landing in this process) and untouched since —
-    its `changed_in` still the one it landed with (Undo's own rule: a move, a reorder, a tier changes it), and nothing
-    of his on it (hato's sync-drop rule: a pin, a watch mark, mining, an Anki link, a placement he made; the cards made
-    from it, `cards_of`)."""
+    one Ukai's automatic add made (its record's `added_by`, and seen landing in this process) and untouched since
+    (`Store.acted_on`: its `changed_in` still the one it landed with, nothing of his on it — a pin, a watch mark,
+    mining, *Mine them too*, pre-study, an Anki link or cards, a *Link…*, a placement he made). The Remove asks it
+    again on the writer's thread (`untouched`), a replay's too: a change he queued just before still wins."""
     if ended:
         return None, KEPT_ENDED
     if minutes <= 0:
@@ -236,17 +239,9 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
         if not isinstance(record, dict) or record.get("added_by") != AUTO_ADDED["added_by"] or seen is None or \
                 seen[0] != row["id"]:
             return None, KEPT_YOURS
-        # (a placing rule's own placement in the add itself is logged explicit at the version it landed with: only a
-        # placement after it is his)
-        if row["changed_in"] != seen[1] or row["pinned"] is not None or row["watched"] or \
-                row["mined_at"] is not None or any(store.conn.execute(sql, args).fetchone() for sql, args in (
-                    ("SELECT 1 FROM anki_links WHERE item_id = ?", (row["id"],)),
-                    ("SELECT 1 FROM placement_log WHERE item_id = ? AND state_version > ? "
-                     "AND (explicit = 1 OR by = 'user')", (row["id"], seen[1])))):
+        if store.acted_on(row["id"], seen[1], key):
             return None, KEPT_ACTED
-    if store.cards_of([row["id"]]).get(row["id"]):
-        return None, KEPT_ACTED
-    return (row["id"], row["title"] or video), None
+    return (row["id"], row["title"] or video, seen[1]), None
 
 
 def removed(held, video):
@@ -442,7 +437,10 @@ def watched_route(writer, settings, runs, landed=None):
         if item is None:
             return {"removed": False, "why": why}
         minutes_words = f"{minutes:g}"
-        if held.remove([item], label=REMOVED_LABEL.format(minutes=minutes_words, title=gone[1])) is None:
+        # (queued: the writer asks `acted_on` again when its turn comes, so "removed" is the Remove queued — a change
+        # he queued first still keeps it)
+        if held.remove([item], label=REMOVED_LABEL.format(minutes=minutes_words, title=gone[1]),
+                       untouched=[(item, gone[2], f"youtube:{video}")]) is None:
             raise door.RouteError("Surasura's library is read-only now: try again later", "busy", 503)
         landed.forget(held.language, video)
         return {"removed": True, "why": None}

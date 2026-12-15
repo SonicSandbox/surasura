@@ -420,11 +420,22 @@ def test_a_video_he_added_himself_is_never_removed_however_short(lib):
     assert lib.store.item(item) is not None
 
 
-@pytest.mark.parametrize("act", ["move", "pin", "watch", "mined", "card", "made"])
-def test_a_video_he_acted_on_since_it_came_in_is_kept(lib, act):
-    """Moved or ordered (its `changed_in` moved on from the one it landed with: Undo's own rule), pinned, marked
-    watched, mined, a card linked to it, or Connect's record of the cards it made from it (`cards_of`; a status
-    write, no `changed_in`): his, kept."""
+def _video_file(lib, tmp_path):
+    """A video file on disk for Connect's *Link…* (its real record reads the file)."""
+    video = tmp_path / "Videos" / f"[Group] {names(lib.language)[3]} - 01 (1080p).mkv"
+    video.parent.mkdir(exist_ok=True)
+    video.write_bytes(os.urandom(4096))
+    return str(video)
+
+
+@pytest.mark.parametrize("act", ["move", "pin", "watch", "mined", "card", "made", "prestudy", "unprestudy",
+                                 "link", "mine"])
+def test_a_video_he_acted_on_since_it_came_in_is_kept(lib, act, tmp_path):
+    """Moved or ordered (its `changed_in` moved on from the one it landed with: Undo's own rule), pinned,
+    marked watched, mined or asked to be (*Mine them too*), a card linked to it, Connect's record of the cards it made
+    from it (`cards_of`), marked pre-studied or un-marked again, or its video linked by Connect's *Link…* (status
+    writes and a pairing: no `changed_in`): his, kept. (A group needs a move out of New arrivals first: that move
+    keeps it.)"""
     item = _land(lib)
     if act == "move":
         seq = lib.writer.move([item], "now", end=True)
@@ -432,6 +443,15 @@ def test_a_video_he_acted_on_since_it_came_in_is_kept(lib, act):
         seq = lib.writer.pin([item])
     elif act == "made":
         seq = lib.store.record_made(item, [(names(lib.language)[3], [1765790000002])])
+    elif act in ("prestudy", "unprestudy"):
+        seq = lib.store.set_prestudied([item], True, "press")
+        if act == "unprestudy":                  # (on, then off again: still his press — the date gone, 'off' kept)
+            seq = lib.store.set_prestudied([item], False, "press")
+            assert lib.store.item(item)["prestudied_at"] is None
+    elif act == "link":
+        seq = lib.writer.link_video(item, _video_file(lib, tmp_path))
+    elif act == "mine":                         # New arrivals' *Mine them too* (a status write: no `changed_in`)
+        seq = lib.writer.ask_mining([item])
     else:
         seq = 1
         with lib.store._writing():
@@ -444,6 +464,43 @@ def test_a_video_he_acted_on_since_it_came_in_is_kept(lib, act):
                                        "VALUES (?, 1765790000001, 'connect', '2026-12-15T09:00:00')", (item,))
     assert seq is not None and lib.writer.idle(10)
     assert _watched(lib, 20) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_ACTED})
+    assert lib.store.item(item) is not None and _trash(lib) == []
+
+
+@pytest.mark.parametrize("act", ["move", "pin", "link"])
+def test_a_change_he_queued_just_before_the_short_watchs_remove_still_wins(lib, act, tmp_path):
+    """His move (or pin, or *Link…*) is queued while the store is busy, so the report's look still finds the item as
+    it landed and queues the Remove behind it. The writer asks again when the Remove's turn comes (`Store.acted_on`,
+    under its write lock): his change is there by then, and the Remove takes nothing — no file to the trash, no row in
+    Removed."""
+    item = _land(lib)
+    landed_in = lib.store.item(item)["changed_in"]
+    video = _video_file(lib, tmp_path) if act == "link" else None
+    with lib.store._writing():                  # the store busy: the writer's queue waits behind this lock
+        seq = (lib.writer.move([item], "now", end=True) if act == "move" else lib.writer.pin([item]) if act == "pin"
+               else lib.writer.link_video(item, video))
+        assert seq is not None
+        assert _watched(lib, 20) == (200, {"ok": True, "removed": True, "why": None})     # (looked before his change)
+    assert lib.writer.idle(10)
+    row = lib.store.item(item)
+    assert row is not None and _trash(lib) == [], "his change, queued first, wins over the automatic removal"
+    assert (row["changed_in"] != landed_in if act == "move" else row["pinned"] is not None if act == "pin"
+            else lib.store.conn.execute("SELECT COUNT(*) FROM pairings WHERE item_id = ?", (item,)).fetchone()[0] == 2)
+    newest = lib.writer.newest()
+    assert newest is None or newest.kind != "remove", "no Remove on the Undo stack"
+
+
+def test_a_short_watchs_remove_replayed_from_the_journal_still_loses_to_his_change(lib):
+    """A Remove stuck behind a busy store is journalled (JSON) and replayed at the next start, after his own change
+    replayed ahead of it: the journal keeps its `untouched`, so the replay asks `acted_on` again and takes nothing."""
+    item = _land(lib)
+    landed_in = lib.store.item(item)["changed_in"]
+    cmd = {"op": "remove", "ids": [item], "label": None, "at": M._queued_at(),
+           "untouched": [[item, landed_in, f"youtube:{VIDEO}"]]}
+    replayed = M._from_entry(json.loads(json.dumps(M._entry(cmd), ensure_ascii=False)))
+    assert replayed["untouched"] == cmd["untouched"], "the journal keeps the landing state"
+    assert lib.writer.pin([item]) is not None and lib.writer.idle(10)          # (his change, replayed first)
+    assert lib.writer._remove(lib.store, replayed) is None
     assert lib.store.item(item) is not None and _trash(lib) == []
 
 

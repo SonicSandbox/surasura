@@ -3922,6 +3922,33 @@ class Store:
             row = self.conn.execute("SELECT item_id FROM pairings WHERE content_key = ?", (content_key,)).fetchone()
         return row[0] if row else None
 
+    def acted_on(self, item_id, changed_in, content_key):
+        """Has a person done anything with this item since it landed at `changed_in` (by the record `content_key`,
+        鵜 Ukai's automatic add)? The ONE "acted on since" — the short watch asks it, and the writer asks it again
+        under its write lock before the automatic Remove (`Writer.remove(untouched=)`): a change he queued first
+        wins. True when it is gone, its `changed_in` moved (Undo's own rule: a move, a reorder, a tier, a group), or
+        anything of his is on it (hato's sync-drop rule): a pin, a watch mark, mining or *Mine them too*, pre-study
+        (marked or un-marked), an Anki link or the cards made from it (`cards_of`), a pairing but its own
+        (Connect's *Link…*), a placement he made after it landed."""
+        with self._reading():
+            cur = self.conn.execute("SELECT * FROM items WHERE id = ?", (item_id,))
+            row = cur.fetchone()
+            if row is None:
+                return True
+            row = dict(zip([d[0] for d in cur.description], row))
+            if row["changed_in"] != changed_in or row["pinned"] is not None or row["watched"] or \
+                    row["mined_at"] is not None or row.get("mine_asked") is not None or \
+                    row.get("prestudied_at") is not None or row.get("prestudied_by") is not None:
+                return True                     # (a pre-study un-marked keeps its 'off')
+            # (a placing rule's own placement in the add itself is logged explicit at the version it landed with:
+            # only a placement after it is his)
+            if any(self.conn.execute(sql, args).fetchone() for sql, args in (
+                    ("SELECT 1 FROM pairings WHERE item_id = ? AND content_key != ?", (item_id, content_key)),
+                    ("SELECT 1 FROM placement_log WHERE item_id = ? AND state_version > ? "
+                     "AND (explicit = 1 OR by = 'user')", (item_id, changed_in)))):
+                return True
+            return bool(self.cards_of([item_id]).get(item_id))
+
     def item_ids(self, rel_paths):
         """`[item_id(p) for p in rel_paths]` in one read a 500 (the re-plan's every file of its plan: one query a file
         was the job's longest stretch under the interpreter lock, R6). The lowest id where two rows share a key, as

@@ -23,12 +23,20 @@ data says is Japanese (Y1) — as this same route with `"auto": true`: one watch
 (`added_by: "ukai"`: who added it, the store's provenance — never a tier, never a new producer); each new item's
 `changed_in` as it landed is kept here (`LANDED`, this process only). A video in Removed is never added again by
 itself (`removed`): {"queued": 0, "removed": true}; his own Send still runs it.
+
+**Removed comes back when he watches it** (UKAI-YT-AUTO-3; Sonic, 2026-12-15: he may not have had time, or wanted to
+recheck its figures). Opening a video in Removed never removes it again and never hides it: Ukai still follows it
+(its line says *Removed*) and reports his watch when he leaves; watched past the short-watch minutes (or to its end),
+the store's own Put back brings it back (`watched_route`, `back_minutes`). The same for a video he removed himself
+(the lead's PROVISIONAL lean): only a real watch, never an open. A video whose file was purged is in no Removed: it
+is added again as any new one.
 - `watched_route(writer, settings, runs)` -> `POST /v1/youtube/watched` (`{"schema": 1, "video", "seconds",
   "ended"}`): Ukai's one report when he leaves a video it added by itself. The short-watch rule (Y4, `short_watch`):
   watched less than `ukai_short_watch_minutes` (2; 0 = never) → the store's own Remove (to Removed: Put back, Undo).
   Never a video he added himself, nor one he acted on since (moved or ordered: its `changed_in` is no longer the one
   it landed with, Undo's own rule; pinned, watched, mined, linked to cards, placed by him), nor one watched to the end.
   `ended` is Y5's hook (watched to the end → Finished, FINISHED-VIDEOS): `FINISHED` is None until that lane builds it.
+  A video in Removed watched past the minutes (or to its end) → Put back: {"removed": false, "put_back": true}.
 """
 import json
 import sqlite3
@@ -69,6 +77,8 @@ KEPT_ABSENT = "not in the library"
 KEPT_YOURS = "not added by Ukai by itself"
 KEPT_ACTED = "you did something with it since"
 STILL_ADDING = "its transcript is still coming: send it again later"
+KEPT_BRIEF = "in Removed: watched too briefly to bring back"
+PUT_BACK_LABEL = "鵜 Watched {minutes} min or more: {title} put back"      # (PROVISIONAL)
 AUTO_OFF = "Add YouTube videos I open is off in Surasura's Settings."             # (PROVISIONAL)
 NOT_JAPANESE = "Surasura's open library isn't Japanese: Ukai adds only Japanese videos."
 LANDING_GRACE = 30.0                    # seconds after a run ends while its items may still be landing (`running`)
@@ -136,6 +146,12 @@ def minutes_of(values):
     if isinstance(got, bool) or not isinstance(got, (int, float)) or not 0 <= got <= 60:
         return SHORT_MINUTES
     return got
+
+
+def back_minutes(minutes):
+    """The watch that brings a video in Removed back: the same minutes as the short watch's; with that rule off (0) the
+    default's, so an open alone never does (PROVISIONAL)."""
+    return minutes if minutes > 0 else SHORT_MINUTES
 
 
 class Landed:
@@ -217,34 +233,23 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
 
 
 def removed(held, video):
-    """Whether `video` is in `held`'s library's Removed: a trash row not put back whose pairings name
-    `youtube:<video>` (`Store.remove` keeps an item's records in its state) — an automatic add never brings back a
-    video taken out, by his Remove or by the short watch; Put back is his way back. Read on this thread (a handle of
-    its own, closed after). Raises door.RouteError 503 *busy* when the store can't be read now."""
+    """`video`'s entry in `held`'s library's Removed (`stats.removed_of`: taken out by his Remove or the short watch,
+    not put back, its file still able to come back), or None — an automatic add never runs the downloader for it: Ukai
+    follows it instead, and a real watch puts it back (`watched_route`). Read on this thread (a handle of its own,
+    closed after). Raises door.RouteError 503 *busy* when the store can't be read now."""
     from app import door
+    from modules.ukai import stats
     if getattr(held.opener, "data_dir", None) is None:
         raise door.RouteError(NO_LIBRARY, "busy", 503)
-    key = f"youtube:{video}"
     store = held.opener.handle()
     try:
         if store is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
-        with store._reading():
-            states = store.conn.execute("SELECT item_state FROM trash WHERE restored_at IS NULL "
-                                        "AND instr(item_state, ?) > 0", (json.dumps(key),)).fetchall()
+        return stats.removed_of(store, "youtube", video)
     except sqlite3.Error:
         raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
     finally:
         held.opener.close()
-    for (raw,) in states:
-        try:
-            state = json.loads(raw)
-        except ValueError:
-            continue
-        pairs = state.get("pairings") if isinstance(state, dict) else None
-        if any(isinstance(p, list) and p and p[0] == key for p in pairs or ()):
-            return True
-    return False
 
 
 def refused(values):
@@ -347,7 +352,7 @@ def route(writer, settings, start, runs=None):
             raise door.RouteError(NO_LIBRARY, "busy", 503)
         if auto and held.language != "ja":         # Y1: Japanese audio, into a Japanese library only
             raise door.RouteError(NOT_JAPANESE, "refused", 409)
-        if auto and removed(held, watch_id(urls[0])):     # he took it out: never brought back by itself
+        if auto and removed(held, watch_id(urls[0])):     # taken out: back only by a real watch (`watched_route`)
             return {"queued": 0, "removed": True}
         if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
             raise door.RouteError(RUNNING, "refused", 409)
@@ -364,13 +369,16 @@ def route(writer, settings, start, runs=None):
 
 
 def watched_route(writer, settings, runs, landed=None):
-    """`POST /v1/youtube/watched`'s function (paired): Ukai's one report for a video it added by itself, when he left
-    it -> {"removed": bool, "why": None | the reason it stays}. The short-watch rule (`short_watch`) on the open
+    """`POST /v1/youtube/watched`'s function (paired): Ukai's one report for a video it added by itself (or one in
+    Removed it followed), when he left it -> {"removed": bool, "why": None | the reason it stays}, and "put_back": true
+    when a video in Removed came back (watched `back_minutes` or to its end: the writer's own Put back, queued, its
+    Undo sends it back). The short-watch rule (`short_watch`) on the open
     library's store, read on this thread (a handle of its own, closed after); the removal is the writer's own Remove
     (queued: to Removed, undoable). 400 a body the contract doesn't take; 503 *busy* (Ukai sends it again later) with
     no library open, the store busy, or that video's transcript still coming. `landed`: the automatic adds seen
     landing (None: `LANDED`, the window's)."""
     from app import door
+    from modules.ukai import stats
     landed = LANDED if landed is None else landed
 
     def watched(call):
@@ -384,12 +392,18 @@ def watched_route(writer, settings, runs, landed=None):
         if runs.running(video):                     # (added a moment ago: its item not in yet)
             raise door.RouteError(STILL_ADDING, "busy", 503)
         minutes = minutes_of(settings())
+        back = None
         store = held.opener.handle()
         try:
             if store is None:
                 raise door.RouteError(NO_LIBRARY, "busy", 503)
             gone, why = short_watch(store, held.language, video, seconds, ended, minutes, landed)
             item = gone[0] if gone else None
+            if item is None and store.paired_item(f"youtube:{video}") is None and \
+                    stats.item_of(store, "youtube", video) is None:     # in Removed? a real watch brings it back
+                back = stats.removed_of(store, "youtube", video)
+                if back is not None and not ended and seconds < back_minutes(minutes) * 60:
+                    back, why = None, KEPT_BRIEF
             if ended and FINISHED is not None and why == KEPT_ENDED:    # Y5's hook (FINISHED-VIDEOS)
                 found = store.paired_item(f"youtube:{video}")
                 if found is not None:
@@ -398,6 +412,12 @@ def watched_route(writer, settings, runs, landed=None):
             raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
         finally:
             held.opener.close()                 # (this thread's handle: never kept between requests)
+        if back is not None:
+            words = f"{back_minutes(minutes):g}"
+            if held.restore([back["trash_id"]], label=PUT_BACK_LABEL.format(minutes=words, title=back["title"])) is None:
+                raise door.RouteError("Surasura's library is read-only now: try again later", "busy", 503)
+            landed.forget(held.language, video)         # (back by his watch: never the short watch's again)
+            return {"removed": False, "put_back": True, "why": None}
         if item is None:
             return {"removed": False, "why": why}
         minutes_words = f"{minutes:g}"

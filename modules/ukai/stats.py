@@ -23,7 +23,13 @@ read from the same object.
 `netflix:<id>`: one primary-key read); YouTube's by the file name's `[<id>]` the downloader writes
 (`path_utils._YOUTUBE_ID_RE`: one SQL match on the items' paths, no file read). Only the library open in the window
 is asked. Nothing is tokenized or generated on the request; nothing here contacts anything.
+
+**A video in Removed** (UKAI-YT-AUTO-3; Sonic, 2026-12-15: he may want to recheck its figures): its line still comes,
+`in_library` false with `removed` true, read the same way from the item it was (`removed_of`: the trash row of a Remove
+not put back, whose file can still come back). Its figures are the numbers' while they still hold that item (until the
+next Generate drops it), else a dash.
 """
+import json
 import os
 from types import SimpleNamespace
 
@@ -53,6 +59,42 @@ def item_of(store, site, video):
         found = path_utils._YOUTUBE_ID_RE.search(stem)
         if found and found.group(1) == video:
             return item
+    return None
+
+
+def removed_of(store, site, video):
+    """The open library's Removed entry for `site`'s video `video`, or None: the newest trash row not put back whose item
+    was that video — its pairing record `<site>:<video>` in the row's kept state (`Store.remove` keeps an item's records
+    there), a YouTube one also by its file's `[<id>]` (as `item_of`) — taken out by a Remove (his own, or the short
+    watch's: the state's `why` none), with nothing at its place again and its file still in the data folder's trash (the
+    30-day purge not passed): `Store.removed`'s own rules, so Put back can bring it. A video whose file was purged is in
+    no Removed: it comes in again as any new one. -> {"trash_id", "item", "tier", "rel", "title"}."""
+    from app import library_store, path_utils
+    key = f"{site}:{video}"
+    glob = f"*[[]{video}]*" if site == "youtube" and len(video) == 11 else None
+    with store._reading():
+        rows = store.conn.execute("SELECT id, item_id, tier, rel_path, trashed_path, item_state FROM trash "
+                                  "WHERE restored_at IS NULL AND (instr(item_state, ?) > 0 OR rel_path GLOB ?) "
+                                  "ORDER BY id DESC", (json.dumps(key), glob or "")).fetchall()
+        for trash_id, item, tier, rel, trashed, raw in rows:
+            try:
+                state = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(state, dict) or state.get("why") not in (None, "remove"):
+                continue                            # (a folder skipped, a book's part given up, an add undone)
+            ours = any(isinstance(p, list) and p and p[0] == key for p in state.get("pairings") or ())
+            if not ours and glob:
+                found = path_utils._YOUTUBE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0])
+                ours = bool(found) and found.group(1) == video
+            if not ours or not trashed or store.conn.execute("SELECT 1 FROM items WHERE rel_key = ?",
+                                                             (library_store.path_key(rel),)).fetchone():
+                continue
+            if not os.path.isfile(os.path.join(store.data_dir, *trashed.split("/"))):
+                continue
+            cols = state.get("columns") if isinstance(state.get("columns"), dict) else {}
+            return {"trash_id": trash_id, "item": item, "tier": tier, "rel": rel,
+                    "title": cols.get("title") or rel.rsplit("/", 1)[-1]}
     return None
 
 
@@ -98,7 +140,7 @@ def stats(writer, site, video, settings=None):
     {"in_library": False, "language"}; in it: `pct` (rounded; None with no figure) and its `band` (`view_rows`'
     tone: ok · warn · plain), `score` (words or sentences), `new` (None while not fresh, or out of the order) with
     `new_words` / `new_more`, `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh and in the
-    order)."""
+    order). In Removed (`removed_of`): the same figures of the item it was, `in_library` False and `removed` True."""
     from app.services import view_rows
     language = writer.language
     store = writer.opener.handle()
@@ -106,10 +148,14 @@ def stats(writer, site, video, settings=None):
         if store is None:
             return None
         item = item_of(store, site, video)
-        if item is None:
+        gone = removed_of(store, site, video) if item is None else None
+        if item is None and gone is None:
             return {"in_library": False, "language": language}
-        with store._reading():
-            row = store.item(item)
+        if gone is None:
+            with store._reading():
+                row = store.item(item)
+        else:
+            item, row = gone["item"], {"tier": gone["tier"], "rel_path": gone["rel"]}
         cards = len(store.cards_of([item]).get(item) or ()) if (row or {}).get("tier") in CARD_TIERS else 0
     finally:
         writer.opener.close()               # (this thread's handle: never kept between requests)
@@ -141,7 +187,10 @@ def stats(writer, site, video, settings=None):
         n_new = len(new)                    # (the same read as the words: `len(new)` is the row's *N new*)
     new_words, new_more = _capped(new)
     young_words, young_more = _capped(_young(language, counts, answer))
-    return {"in_library": True, "language": language, "pct": None if pct is None else round(pct), "band": band,
-            "score": score, "new": n_new, "new_words": new_words, "new_more": new_more,
-            "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
-            "why": why if stale else (None if placed else OUT_OF_ORDER)}
+    out = {"in_library": gone is None, "language": language, "pct": None if pct is None else round(pct),
+           "band": band, "score": score, "new": n_new, "new_words": new_words, "new_more": new_more,
+           "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
+           "why": why if stale else (None if placed else OUT_OF_ORDER)}
+    if gone is not None:
+        out["removed"] = True
+    return out

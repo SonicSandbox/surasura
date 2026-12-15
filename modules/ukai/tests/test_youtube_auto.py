@@ -234,17 +234,71 @@ def test_a_video_in_removed_is_never_added_again_by_itself_until_he_puts_it_back
     assert [u for u, _r, _a in lib.started] == [[WATCH]], "put back: no longer Removed (the downloader skips it as in)"
 
 
-def test_a_video_the_short_watch_took_out_is_not_added_again_by_itself(lib):
-    """Reopened after a short watch removed it: it stays in Removed (Put back is his)."""
-    if lib.language != "ja":
-        return
-    _land(lib)
+def _reopen(lib):
+    return _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})
+
+
+def test_a_video_the_short_watch_took_out_comes_back_only_when_he_really_watches_it(lib):
+    """UKAI-YT-AUTO-3 (Sonic: he may not have had time, or wanted to recheck its figures). Reopened after a short watch
+    removed it: nothing runs and it is never removed again; its line still comes (`removed`); another short look keeps
+    it in Removed; a watch past the same two minutes puts the same item back, with Ukai's record — and a short watch
+    after that never takes it out again (back by his watch, no longer the short watch's)."""
+    item = _land(lib)
     assert _watched(lib, 30) == (200, {"ok": True, "removed": True, "why": None})
     assert h.until(lambda: len(_trash(lib)) == 1)
     lib.started.clear()
-    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (
-        200, {"ok": True, "queued": 0, "removed": True})
-    assert lib.started == []
+    if lib.language == "ja":
+        assert _reopen(lib) == (200, {"ok": True, "queued": 0, "removed": True})
+        assert lib.started == [], "nothing handed to the downloader"
+    status, line = _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")
+    assert status == 200 and line["removed"] is True and line["in_library"] is False
+    assert _watched(lib, 90) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_BRIEF})
+    assert len(_trash(lib)) == 1 and lib.store.item(item) is None, "a look is no watch: still in Removed"
+    assert _watched(lib, 150) == (200, {"ok": True, "removed": False, "put_back": True, "why": None})
+    assert h.until(lambda: lib.store.item(item) is not None) and _trash(lib) == []
+    record = json.loads(lib.store.conn.execute("SELECT pairing FROM pairings WHERE content_key = ?",
+                                               (f"youtube:{VIDEO}",)).fetchone()[0])
+    assert record["added_by"] == "ukai", "put back whole: its record as it was"
+    status, line = _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")
+    assert line["in_library"] is True and "removed" not in line
+    assert _watched(lib, 10) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_YOURS})
+    assert lib.store.item(item) is not None
+
+
+def test_a_video_he_removed_himself_comes_back_on_a_real_watch_or_one_to_its_end(lib):
+    """The lead's PROVISIONAL lean: his own Remove follows the same rule — a short video watched to its end counts as
+    consuming it; an open alone never does."""
+    item = _land(lib, auto=False)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    assert _watched(lib, 5)[1]["why"] == youtube.KEPT_BRIEF
+    assert _watched(lib, 40, ended=True)[1].get("put_back") is True
+    assert h.until(lambda: lib.store.item(item) is not None)
+
+
+def test_with_the_short_watch_off_a_video_in_removed_still_needs_two_minutes_to_come_back(lib):
+    """0 = the short watch never removes: an open must still not bring a video back, so the default's two minutes."""
+    item = _land(lib)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    lib.settings["ukai_short_watch_minutes"] = 0
+    assert _watched(lib, 60)[1]["why"] == youtube.KEPT_BRIEF
+    assert _watched(lib, 120)[1].get("put_back") is True
+
+
+def test_a_video_whose_file_was_purged_is_in_no_removed_and_is_added_again_as_any_new_one(lib):
+    """Gone from the data folder's trash (the 30-day purge): Put back could bring nothing, so it is no longer Removed —
+    an automatic add runs it again, and a watch report finds nothing to put back."""
+    item = _land(lib)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: len(_trash(lib)) == 1)
+    [(_t, _i, trashed)] = _trash(lib)
+    os.remove(os.path.join(lib.data_dir, *trashed.split("/")))
+    assert _watched(lib, 300) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_LONG}), "nothing put back"
+    if lib.language == "ja":
+        lib.started.clear()
+        assert _reopen(lib) == (200, {"ok": True, "queued": 1})
+        assert [u for u, _r, _a in lib.started] == [[WATCH]]
 
 
 def test_his_off_in_surasuras_settings_holds_whatever_ukai_heard(lib):

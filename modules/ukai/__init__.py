@@ -26,12 +26,15 @@ has checked the address, the extension's Origin and the paired token before a ro
   -> {}. A job or line that no longer waits: 404 *gone* (Ukai skips it; its body read first); bad times or body: 400;
   the disk refusing: 503 *busy* (Ukai sends it again).
 - UKAI-YT-AUTO (contract 5), paired: `POST /v1/youtube` with `"auto": true` (Ukai's automatic add of the video a
-  tab opened, Y1–Y6) and `POST /v1/youtube/watched` (his watch of it, once he leaves: the short-watch rule, Y4) —
-  `youtube.py`.
+  tab opened, Y1–Y6) and `POST /v1/youtube/watched` (his watch of it, once he leaves: the short-watch rule, Y4; a video
+  in Removed watched past it comes back, UKAI-YT-AUTO-3) — `youtube.py`.
+- `POST /v1/watch-log` (paired; UKAI-YT-AUTO-3) -> {"kept"}: his watch sessions of videos in a library's language, kept
+  locally beside the store for a later immersion time (`watch_log.py`): never shown yet, never sent anywhere.
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
   `youtube`) -> {"in_library", "language", and when in: "pct", "band", "score", "new", "new_words", "new_more",
   "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
-  the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing).
+  the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing). A video in Removed:
+  the same figures with `in_library` false and `removed` true.
 
 Lazy-imported by the window (`ShellWindow.ukai_extension`, only while `door.EXTENSION_ON`): Surasura runs normally
 without this folder — Ukai's class is then never built and nothing listens for it. Its settings are Ukai's options
@@ -43,7 +46,8 @@ import threading
 
 CONTRACT = 5                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
-                                # YouTube add and its watch report (UKAI-YT-AUTO)
+                                # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
+                                # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -86,7 +90,7 @@ def routes(writer, settings, youtube=None, clips=None):
     `connect.browser.folder()`)."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import stats as figures, subtitles, youtube as links
+    from modules.ukai import stats as figures, subtitles, watch_log, youtube as links
 
     def values():
         try:
@@ -170,6 +174,7 @@ def routes(writer, settings, youtube=None, clips=None):
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
     return {"GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
             "POST /v1/youtube": links.route(writer, values, youtube, runs),
-            "POST /v1/youtube/watched": links.watched_route(writer, values, runs), "GET /v1/jobs": jobs,
+            "POST /v1/youtube/watched": links.watched_route(writer, values, runs),
+            "POST /v1/watch-log": watch_log.route(libraries), "GET /v1/jobs": jobs,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats}

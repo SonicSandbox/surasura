@@ -90,10 +90,10 @@ def test_sessions_are_kept_beside_the_store_keyed_as_the_stores_pairings_and_a_r
         pytest.skip("no library of this language")
     body = {"schema": 1, "sessions": [_session(language=lang), _session("netflix", NETFLIX, lang, NOW_MS - 300000, 1500),
                                       _session("disneyplus", DISNEY, lang, NOW_MS - 100000, 45)]}
-    assert _post(door_, body) == (200, {"ok": True, "kept": 3})
-    assert _post(door_, body) == (200, {"ok": True, "kept": 3})
+    assert _post(door_, body) == (200, {"ok": True, "kept": 3, "skipped": 0})
+    assert _post(door_, body) == (200, {"ok": True, "kept": 3, "skipped": 0})
     later = dict(body["sessions"][0], seconds=900)
-    assert _post(door_, {"schema": 1, "sessions": [later]}) == (200, {"ok": True, "kept": 1})
+    assert _post(door_, {"schema": 1, "sessions": [later]}) == (200, {"ok": True, "kept": 1, "skipped": 0})
     assert _rows(lang) == [(f"youtube:{YUKKURI}", NOW_MS - 600000, 900.0), (f"netflix:{NETFLIX}", NOW_MS - 300000, 1500.0),
                            (f"disneyplus:{DISNEY}", NOW_MS - 100000, 45.0)]
     assert watch_log.total(lang) == (2445.0, 3)
@@ -127,10 +127,15 @@ def test_a_session_of_a_language_with_no_library_is_let_go(door_):
     _session(seconds="312"),
     "a session",
 ])
-def test_a_body_the_contract_doesnt_take_is_a_400_and_writes_nothing(door_, session):
-    """One bad session refuses the whole report: never half of one written."""
-    status, _got = _post(door_, {"schema": 1, "sessions": [_session(language=door_.language), session]})
-    assert status == 400 and _rows(door_.language) == []
+def test_a_session_the_contract_doesnt_take_is_skipped_and_the_reports_others_kept(door_, session):
+    """One bad session (a clock gone wrong, a bad id) never costs the report's good ones: Ukai lets a 400's whole batch
+    go, so it is skipped and counted, and the good one is kept."""
+    lang = door_.language
+    if lang not in ukai.libraries():
+        pytest.skip("no library of this language")
+    status, got = _post(door_, {"schema": 1, "sessions": [_session(language=lang), session]})
+    assert (status, got) == (200, {"ok": True, "kept": 1, "skipped": 1})
+    assert _rows(lang) == [(f"youtube:{YUKKURI}", NOW_MS - 600000, 312.4)]
 
 
 @pytest.mark.parametrize("body", [{"schema": 2, "sessions": [_session()]}, {"schema": 1, "sessions": []},
@@ -163,3 +168,19 @@ def test_send_reports_zip_never_takes_the_log_and_it_lives_outside_user_files_an
 
 def test_no_log_yet_reads_as_nothing(door_):
     assert watch_log.total(door_.language) == (0.0, 0)
+
+
+def test_the_log_goes_where_its_store_goes_on_a_move_and_a_start_over(door_):
+    """Keyed by the data folder's path as the store is: *Move my library* carries it (`library_move._keyed`), and
+    *Start over* counts it this install's own (moved aside with the store, never left for a fresh library)."""
+    from app import library_move, library_store, path_utils
+    lang = door_.language
+    assert _post(door_, {"schema": 1, "sessions": [_session(language=lang)]})[0] == 200
+    log = watch_log.path(lang)
+    assert log == library_store.watch_log_path(lang, path_utils.get_data_path(lang))
+    library = path_utils.get_user_data_path()
+    assert ("watch_log", library_store.watch_log_path(lang, os.path.join(library, "data", lang))) in \
+        library_move._keyed(library, lang)
+    if os.path.isfile(log):
+        part = [p for p in path_utils.profile_parts() if os.path.normcase(p["path"]) == os.path.normcase(log)]
+        assert [(p["role"], p["start_over"]) for p in part] == [("library_store", path_utils.MOVES)]

@@ -148,6 +148,23 @@ def minutes_of(values):
     return got
 
 
+PUTTING = {}                            # (data folder, trash id) whose Put back this process queued (`watched_route`), 500 kept
+_PUTTING_LOCK = threading.Lock()
+
+
+def claim_put_back(key):
+    """Whether this report may queue the Put back of `key` (data folder, trash id): False when one is already queued
+    (a report sent again before the writer took the first: never a second Put back of the same row, which the store
+    refuses as a change)."""
+    with _PUTTING_LOCK:
+        if key in PUTTING:
+            return False
+        PUTTING[key] = True
+        while len(PUTTING) > 500:
+            PUTTING.pop(next(iter(PUTTING)))
+        return True
+
+
 def back_minutes(minutes):
     """The watch that brings a video in Removed back: the same minutes as the short watch's; with that rule off (0) the
     default's, so an open alone never does (PROVISIONAL)."""
@@ -412,9 +429,13 @@ def watched_route(writer, settings, runs, landed=None):
             raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
         finally:
             held.opener.close()                 # (this thread's handle: never kept between requests)
+        if back is not None and not claim_put_back((held.opener.data_dir, back["trash_id"])):
+            return {"removed": False, "put_back": True, "why": None}        # (its Put back already queued)
         if back is not None:
             words = f"{back_minutes(minutes):g}"
             if held.restore([back["trash_id"]], label=PUT_BACK_LABEL.format(minutes=words, title=back["title"])) is None:
+                with _PUTTING_LOCK:
+                    PUTTING.pop((held.opener.data_dir, back["trash_id"]), None)
                 raise door.RouteError("Surasura's library is read-only now: try again later", "busy", 503)
             landed.forget(held.language, video)         # (back by his watch: never the short watch's again)
             return {"removed": False, "put_back": True, "why": None}

@@ -29,11 +29,12 @@ is asked. Nothing is tokenized or generated on the request; nothing here contact
 not put back, whose file can still come back). Its figures are the numbers' while they still hold that item (until the
 next Generate drops it), else a dash.
 """
-import json
 import os
+import re
 from types import SimpleNamespace
 
 SITES = ("netflix", "disneyplus", "youtube")
+_YOUTUBE = re.compile(r"[A-Za-z0-9_-]{11}")       # a YouTube video id (`removed_of`)
 SHOWN = 10                      # words a list in the ? shows; the rest is "+N more" (Ukai's)
 NOT_COUNTED = "not counted: Generate first"
 OUT_OF_ORDER = "not in the learning order"      # (New arrivals, Finished: no Generate gives it an *N new*)
@@ -63,38 +64,26 @@ def item_of(store, site, video):
 
 
 def removed_of(store, site, video):
-    """The open library's Removed entry for `site`'s video `video`, or None: the newest trash row not put back whose item
-    was that video — its pairing record `<site>:<video>` in the row's kept state (`Store.remove` keeps an item's records
-    there), a YouTube one also by its file's `[<id>]` (as `item_of`) — taken out by a Remove (his own, or the short
-    watch's: the state's `why` none), with nothing at its place again and its file still in the data folder's trash (the
-    30-day purge not passed): `Store.removed`'s own rules, so Put back can bring it. A video whose file was purged is in
-    no Removed: it comes in again as any new one. -> {"trash_id", "item", "tier", "rel", "title"}."""
-    from app import library_store, path_utils
-    key = f"{site}:{video}"
-    glob = f"*[[]{video}]*" if site == "youtube" and len(video) == 11 else None
-    with store._reading():
-        rows = store.conn.execute("SELECT id, item_id, tier, rel_path, trashed_path, item_state FROM trash "
-                                  "WHERE restored_at IS NULL AND (instr(item_state, ?) > 0 OR rel_path GLOB ?) "
-                                  "ORDER BY id DESC", (json.dumps(key), glob or "")).fetchall()
-        for trash_id, item, tier, rel, trashed, raw in rows:
-            try:
-                state = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(state, dict) or state.get("why") not in (None, "remove"):
-                continue                            # (a folder skipped, a book's part given up, an add undone)
-            ours = any(isinstance(p, list) and p and p[0] == key for p in state.get("pairings") or ())
-            if not ours and glob:
-                found = path_utils._YOUTUBE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0])
-                ours = bool(found) and found.group(1) == video
-            if not ours or not trashed or store.conn.execute("SELECT 1 FROM items WHERE rel_key = ?",
-                                                             (library_store.path_key(rel),)).fetchone():
-                continue
-            if not os.path.isfile(os.path.join(store.data_dir, *trashed.split("/"))):
-                continue
-            cols = state.get("columns") if isinstance(state.get("columns"), dict) else {}
-            return {"trash_id": trash_id, "item": item, "tier": tier, "rel": rel,
-                    "title": cols.get("title") or rel.rsplit("/", 1)[-1]}
+    """The open library's Removed entry for YouTube's video `video`, or None: the newest of his Removes not put back
+    (`Store._removed_rows`, the Removed list's own rules: his Remove or the short watch's, its place not an item again)
+    whose file was that video's — the `[<id>]` the downloader writes in its name (as `item_of`; the read is narrowed to
+    those rows by SQLite's GLOB on the trash rows' paths, never every removed item's state) — and whose file is still
+    in the data folder's trash (the 30-day purge not passed), so Put back can bring it. A video whose file was purged is
+    in no Removed: it comes in again as any new one. Netflix / Disney+ episodes: None (nothing takes them out by
+    itself). -> {"trash_id", "item", "tier", "rel", "title"}."""
+    from app import path_utils
+    if site != "youtube" or not _YOUTUBE.fullmatch(video):
+        return None
+    for trash_id, rel, trashed, _at, title, _work, _roots, _keys in store._removed_rows(glob=f"*[[]{video}]*"):
+        found = path_utils._YOUTUBE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0])
+        if not found or found.group(1) != video or not trashed:
+            continue
+        if not os.path.isfile(os.path.join(store.data_dir, *trashed.split("/"))):
+            continue
+        with store._reading():
+            got = store.conn.execute("SELECT item_id, tier FROM trash WHERE id = ?", (trash_id,)).fetchone()
+        if got is not None:
+            return {"trash_id": trash_id, "item": got[0], "tier": got[1], "rel": rel, "title": title}
     return None
 
 

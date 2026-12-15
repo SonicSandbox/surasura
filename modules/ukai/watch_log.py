@@ -16,11 +16,13 @@ named files and the logs folder: `report.plan`), never read at the start or at a
 report sent again — its answer lost — rewrites the same rows: never a second count); nothing else is read or written.
 
 - `route(languages)` -> `POST /v1/watch-log`'s function: {"schema": 1, "sessions": [{"site", "video", "language",
-  "start", "seconds"}]} -> {"kept": n}. A session of a language with no library here is let go (not counted in
-  `kept`); a body the contract doesn't take: 400 (Ukai lets it go); the file busy: 503 (Ukai sends it again later).
+  "start", "seconds"}]} -> {"kept": n, "skipped": n}. A session of a language with no library here is let go (not
+  counted in `kept`); a session the contract doesn't take is skipped (never the report's others); a body that isn't a
+  report: 400 (Ukai lets it go); the file busy: 503 (Ukai sends it again later).
 - `total(language, since_ms=None)` -> (seconds, sessions): the one read, for a later immersion-time page.
 """
 import os
+import pathlib
 import re
 import sqlite3
 import threading
@@ -44,38 +46,45 @@ class Bad(ValueError):
 
 
 def path(language):
-    """The log's file for `language`: beside its library store (`library_store.library_db_path`'s folder, the local data
-    folder; a test's own root under SURASURA_TEST_ROOT)."""
+    """The log's file for `language`: beside its library store, keyed as it is (`library_store.watch_log_path`: the
+    local data folder; a test's own root under SURASURA_TEST_ROOT) — *Move my library* carries it, *Start over* sets it
+    aside with the store."""
     from app import library_store
     from app.path_utils import get_data_path
-    data_dir = get_data_path(language)
-    return os.path.join(os.path.dirname(library_store.library_db_path(language, data_dir)),
-                        f"watch_time_{language}_{library_store.library_key(data_dir)}.db")
+    return library_store.watch_log_path(language, get_data_path(language))
 
 
 def sessions(body, now_ms=None):
-    """The report's body -> [(language, content_key, started_ms, seconds)]. Raises Bad."""
+    """The report's body -> ([(language, content_key, started_ms, seconds)], skipped): a session the contract doesn't
+    take (a clock gone wrong, a bad id) is skipped, never the report's others. Raises Bad for a body that isn't a
+    report (another schema, no list, too many)."""
     got = body.get("sessions") if body.get("schema") == SCHEMA else None
     if not isinstance(got, list) or not 1 <= len(got) <= MAX_SESSIONS:
         raise Bad(f"sessions must be 1 to {MAX_SESSIONS} sessions")
     now_ms = time.time() * 1000 if now_ms is None else now_ms
     out = []
     for s in got:
-        if not isinstance(s, dict):
-            raise Bad("each session must be an object")
-        site, video, language = s.get("site"), s.get("video"), s.get("language")
-        start, seconds = s.get("start"), s.get("seconds")
-        if site not in SITES or not isinstance(video, str) or not SITES[site].fullmatch(video) or \
-                not video.isascii():
-            raise Bad("each session's video must be a site's video id")
-        if language not in LANGUAGES:
-            raise Bad("each session's language must be ja or zh")
-        if isinstance(start, bool) or not isinstance(start, int) or not EARLIEST_MS <= start <= now_ms + 86400000:
-            raise Bad("each session's start must be its time in milliseconds")
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= MAX_SECONDS:
-            raise Bad("each session's seconds must be the seconds watched")
-        out.append((language, f"{site}:{video}", start, round(float(seconds), 1)))
-    return out
+        row = _session(s, now_ms)
+        if row is not None:
+            out.append(row)
+    return out, len(got) - len(out)
+
+
+def _session(s, now_ms):
+    """One session -> (language, content_key, started_ms, seconds), or None when the contract doesn't take it."""
+    if not isinstance(s, dict):
+        return None
+    site, video, language = s.get("site"), s.get("video"), s.get("language")
+    start, seconds = s.get("start"), s.get("seconds")
+    if site not in SITES or not isinstance(video, str) or not video.isascii() or not SITES[site].fullmatch(video):
+        return None
+    if language not in LANGUAGES:
+        return None
+    if isinstance(start, bool) or not isinstance(start, int) or not EARLIEST_MS <= start <= now_ms + 86400000:
+        return None
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= MAX_SECONDS:
+        return None
+    return language, f"{site}:{video}", start, round(float(seconds), 1)
 
 
 def keep(rows, languages):
@@ -106,7 +115,7 @@ def total(language, since_ms=None):
     file = path(language)
     if not os.path.isfile(file):
         return 0.0, 0
-    conn = sqlite3.connect(f"file:{file}?mode=ro", uri=True, timeout=5)
+    conn = sqlite3.connect(pathlib.Path(file).as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         got = conn.execute("SELECT COALESCE(SUM(seconds), 0), COUNT(*) FROM sessions WHERE started_ms >= ?",
                            (since_ms or 0,)).fetchone()
@@ -122,11 +131,11 @@ def route(languages):
 
     def watch_log(call):
         try:
-            rows = sessions(call.json(limit=MAX_BODY))
+            rows, skipped = sessions(call.json(limit=MAX_BODY))
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
         try:
-            return {"kept": keep(rows, set(languages()))}
+            return {"kept": keep(rows, set(languages())), "skipped": skipped}
         except (sqlite3.Error, OSError, library_store.StoreRefused):
             raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
     return watch_log

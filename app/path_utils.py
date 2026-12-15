@@ -982,6 +982,7 @@ PARTS = (
     ("local", "libraries", "libraries", STAYS, STAYS),           # every install's stores: only this one's move (below)
     ("index", "token_store_*", "token_store", MOVES, STAYS),
     ("index", "library_*", "libraries", STAYS, STAYS),           # the stores' test folder: only this install's move
+    ("index", "watch_time_*", "libraries", STAYS, STAYS),        # 鵜 Ukai's watch-time log beside them: as its store
     ("index", BACKUPS, "backups", STAYS, STAYS),
     ("library", "User Files", "user_files", MOVES, PART),        # known words, lists, the manifest, its own backups
     ("library", "data", "data", MOVES, PART),
@@ -1006,9 +1007,11 @@ def profile_places():
 
 
 def _store_files():
-    """This install's library stores' file names (`library_store.library_db_path`, one per language)."""
+    """This install's library stores' file names (`library_store.library_db_path`, one per language), and 鵜 Ukai's
+    watch-time log beside each (`library_store.watch_log_path`): it goes where its store goes."""
     from app import library_store
-    return [os.path.basename(library_store.library_db_path(lang, get_data_path(lang))) for lang in ("ja", "zh")]
+    return [os.path.basename(where(lang, get_data_path(lang))) for lang in ("ja", "zh")
+            for where in (library_store.library_db_path, library_store.watch_log_path)]
 
 
 def _rule(place, name):

@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import socket
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -274,6 +275,60 @@ def test_a_video_he_removed_himself_comes_back_on_a_real_watch_or_one_to_its_end
     assert _watched(lib, 5)[1]["why"] == youtube.KEPT_BRIEF
     assert _watched(lib, 40, ended=True)[1].get("put_back") is True
     assert h.until(lambda: lib.store.item(item) is not None)
+
+
+def test_a_watch_report_sent_again_before_its_put_back_lands_queues_no_second_one(lib):
+    """Ukai resends a report whose answer it lost: while the first Put back still waits for the writer, the second
+    answers put back too and queues nothing (a second Put back of the same row would show him an error)."""
+    item = _land(lib)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    queued = []
+    real = lib.writer.restore
+    lib.writer.restore = lambda ids, label=None: queued.append(list(ids)) or True    # (held: not landed yet)
+    try:
+        assert _watched(lib, 200)[1].get("put_back") is True
+        assert _watched(lib, 200)[1].get("put_back") is True
+    finally:
+        lib.writer.restore = real
+    assert len(queued) == 1
+
+
+def test_of_two_removes_of_one_video_the_newest_comes_back_and_a_skipped_folders_row_never_does(lib):
+    """Removed, put back, removed again: the open Remove is the newest row. A trash row that isn't his Remove (`why`
+    another: an add undone, a folder skipped) is no Removed entry (the Removed list's own rules)."""
+    from modules.ukai import stats
+    item = _land(lib)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: len(_trash(lib)) == 1)
+    [(first, _i, _p)] = _trash(lib)
+    assert lib.writer.restore([first]) is not None
+    assert h.until(lambda: lib.store.item(item) is not None)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: len(_trash(lib)) == 1)
+    [(second, _i, _p)] = _trash(lib)
+    assert second != first and stats.removed_of(lib.store, "youtube", VIDEO)["trash_id"] == second
+    state = json.loads(lib.store.conn.execute("SELECT item_state FROM trash WHERE id = ?", (second,)).fetchone()[0])
+    raw = sqlite3.connect(lib.store.db_path)        # (the store's own handle refuses a hand-made write: a second one)
+    try:
+        with raw:
+            raw.execute("UPDATE trash SET item_state = ? WHERE id = ?", (json.dumps(dict(state, why="undo_add")), second))
+    finally:
+        raw.close()
+    assert stats.removed_of(lib.store, "youtube", VIDEO) is None
+    assert _watched(lib, 300)[1].get("put_back") is None
+
+
+def test_a_removed_videos_line_carries_the_figures_of_the_item_it_was(lib):
+    """Rechecking its figures is why he opens it again: the removed line is the same line, not a blank."""
+    item = _land(lib)
+    status, before = _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    status, after = _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")
+    assert status == 200 and after.pop("removed") is True and after.pop("in_library") is False
+    before.pop("in_library")
+    assert after == before
 
 
 def test_with_the_short_watch_off_a_video_in_removed_still_needs_two_minutes_to_come_back(lib):

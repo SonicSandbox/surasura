@@ -751,6 +751,13 @@ def library_key(data_dir):
     return hashlib.sha256(path_key(os.path.realpath(data_dir)).encode("utf-8")).hexdigest()[:16]
 
 
+def watch_log_path(language, data_dir):
+    """`watch_time_<lang>_<key>.db`: 鵜 Ukai's watch-time log (`modules/ukai/watch_log.py`), beside the library store
+    and keyed as it is, so *Move my library* carries it and *Start over* sets it aside with it. Only the path."""
+    db = library_db_path(language, data_dir)
+    return os.path.join(os.path.dirname(db), "watch_time_" + os.path.basename(db)[len("library_"):])
+
+
 def library_db_path(language, data_dir):
     """`library_<lang>_<key>.db`, one per install and language: the key comes from the data folder's
     real path, so a checkout and an installed copy never share a library, and a moved folder gets a
@@ -12810,10 +12817,10 @@ def _store_let_audiobook_back(self, key, was, out):
 REMOVED_DAYS = TRASH_DAYS        # a removed file's days in the trash (`path_utils`' purge: one number)
 
 
-def _store_removed_rows(self):
+def _store_removed_rows(self, glob=None):
     """(One read transaction.) The trash rows of his own Removes not put back -> [(trash_id, rel, trashed_path,
     removed_at, title, work_id, roots, keys)], newest first (`keys`: its originals' keys, as its exclusions hold
-    them). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
+    them); `glob`: only rows whose `rel_path` matches it (SQLite's GLOB: one video's file, read by 鵜 Ukai). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
     `removed` exclusion for an original (only his Remove does: a book's part given up and an undone add leave none),
     else — a file from no folder read — by its removal's log entry while one is kept (`placement_log`, written while a
     reader is registered: removed by "user"), and never a row whose original lies under a folder he skipped (*Read
@@ -12822,7 +12829,8 @@ def _store_removed_rows(self):
     out = []
     with self._reading():
         rows = self.conn.execute("SELECT id, item_id, rel_path, trashed_path, removed_at, item_state FROM trash "
-                                 "WHERE restored_at IS NULL ORDER BY id DESC").fetchall()
+                                 "WHERE restored_at IS NULL AND (? IS NULL OR rel_path GLOB ?) ORDER BY id DESC",
+                                 (glob, glob)).fetchall()
         if not rows:
             return out
         works = dict(self.conn.execute("SELECT id, title FROM works"))

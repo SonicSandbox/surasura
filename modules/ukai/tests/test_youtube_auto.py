@@ -200,6 +200,42 @@ def test_an_automatic_adds_record_says_ukai_added_it_and_his_own_has_no_such_mar
     assert mine != auto
 
 
+def test_a_video_in_removed_is_never_added_again_by_itself_until_he_puts_it_back(lib):
+    """He took it out (his own Remove): reopening it adds nothing — the downloader never runs — and his own Send
+    still does. Put back clears the way; another video's removal never blocks this one."""
+    item = _land(lib)
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    lib.started.clear()
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (
+        200, {"ok": True, "queued": 0, "removed": True})
+    assert lib.started == [], "nothing handed to the downloader"
+    other = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [other], "auto": True}) == (200, {"ok": True,
+                                                                                                 "queued": 1})
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH]}) == (200, {"ok": True, "queued": 1})
+    for _u, release, _a in lib.started:
+        release()
+    lib.started.clear()
+    [(trash_id, _i, _p)] = _trash(lib)
+    assert lib.writer.restore([trash_id]) is not None
+    assert h.until(lambda: lib.store.paired_item(f"youtube:{VIDEO}") is not None)
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (200, {"ok": True,
+                                                                                                 "queued": 1})
+    assert [u for u, _r, _a in lib.started] == [[WATCH]], "put back: no longer Removed (the downloader skips it as in)"
+
+
+def test_a_video_the_short_watch_took_out_is_not_added_again_by_itself(lib):
+    """Reopened after a short watch removed it: it stays in Removed (Put back is his)."""
+    _land(lib)
+    assert _watched(lib, 30) == (200, {"ok": True, "removed": True, "why": None})
+    assert h.until(lambda: len(_trash(lib)) == 1)
+    lib.started.clear()
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (
+        200, {"ok": True, "queued": 0, "removed": True})
+    assert lib.started == []
+
+
 # --- the short watch (Y4) ----------------------------------------------------------------------------------------- #
 def test_a_short_watch_of_a_video_ukai_added_by_itself_goes_to_removed_and_puts_back_whole(lib):
     """45 seconds of 2 minutes: the writer's own Remove — its file to the data folder's trash, its row in the trash

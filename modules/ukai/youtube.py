@@ -21,7 +21,8 @@ box, or Surasura's say through `hello`), Ukai sends the video a tab opens — on
 data says is Japanese (Y1) — as this same route with `"auto": true`: one watch link, the same switch and risk tick
 (never past them), the same downloader run (no video downloaded, Y3). Its records carry `AUTO_ADDED`
 (`added_by: "ukai"`: who added it, the store's provenance — never a tier, never a new producer); each new item's
-`changed_in` as it landed is kept here (`LANDED`, this process only).
+`changed_in` as it landed is kept here (`LANDED`, this process only). A video in Removed is never added again by
+itself (`removed`): {"queued": 0, "removed": true}; his own Send still runs it.
 - `watched_route(writer, settings, runs)` -> `POST /v1/youtube/watched` (`{"schema": 1, "video", "seconds",
   "ended"}`): Ukai's one report when he leaves a video it added by itself. The short-watch rule (Y4, `short_watch`):
   watched less than `ukai_short_watch_minutes` (2; 0 = never) → the store's own Remove (to Removed: Put back, Undo).
@@ -207,6 +208,37 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
     return (row["id"], row["title"] or video), None
 
 
+def removed(held, video):
+    """Whether `video` is in `held`'s library's Removed: a trash row not put back whose pairings name
+    `youtube:<video>` (`Store.remove` keeps an item's records in its state) — an automatic add never brings back a
+    video taken out, by his Remove or by the short watch; Put back is his way back. Read on this thread (a handle of
+    its own, closed after). Raises door.RouteError 503 *busy* when the store can't be read now."""
+    from app import door
+    if getattr(held.opener, "data_dir", None) is None:
+        raise door.RouteError(NO_LIBRARY, "busy", 503)
+    key = f"youtube:{video}"
+    store = held.opener.handle()
+    try:
+        if store is None:
+            raise door.RouteError(NO_LIBRARY, "busy", 503)
+        with store._reading():
+            states = store.conn.execute("SELECT item_state FROM trash WHERE restored_at IS NULL "
+                                        "AND instr(item_state, ?) > 0", (json.dumps(key),)).fetchall()
+    except sqlite3.Error:
+        raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
+    finally:
+        held.opener.close()
+    for (raw,) in states:
+        try:
+            state = json.loads(raw)
+        except ValueError:
+            continue
+        pairs = state.get("pairings") if isinstance(state, dict) else None
+        if any(isinstance(p, list) and p and p[0] == key for p in pairs or ()):
+            return True
+    return False
+
+
 def refused(values):
     """Why the links aren't taken (the 409's words), or None: the downloader is here, on and its risk tick given —
     never past the tick."""
@@ -273,7 +305,8 @@ def route(writer, settings, start, runs=None):
     (a dict; `routes`' `values`: {} when they can't be read);
     `start(urls, release)` (any thread) hands the links to the window's thread, or None: no window to run them —
     `start(urls, release, True)` for Ukai's automatic add (`"auto": true`: one video's watch link, else 400).
-    `runs`: the links running (`LinkRuns`, shared with `watched_route`)."""
+    `runs`: the links running (`LinkRuns`, shared with `watched_route`). An automatic add of a video in Removed
+    (`removed`) runs nothing: {"queued": 0, "removed": true}."""
     from app import door
     runs = LinkRuns() if runs is None else runs
 
@@ -289,8 +322,11 @@ def route(writer, settings, start, runs=None):
         why = ABSENT if start is None else refused(settings())
         if why:
             raise door.RouteError(why, "refused", 409)
-        if writer() is None:
+        held = writer()
+        if held is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if auto and removed(held, watch_id(urls[0])):     # he took it out: never brought back by itself
+            return {"queued": 0, "removed": True}
         if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run
             raise door.RouteError(RUNNING, "refused", 409)
         try:

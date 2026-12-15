@@ -69,6 +69,9 @@ KEPT_ABSENT = "not in the library"
 KEPT_YOURS = "not added by Ukai by itself"
 KEPT_ACTED = "you did something with it since"
 STILL_ADDING = "its transcript is still coming: send it again later"
+AUTO_OFF = "Add YouTube videos I open is off in Surasura's Settings."             # (PROVISIONAL)
+NOT_JAPANESE = "Surasura's open library isn't Japanese: Ukai adds only Japanese videos."
+LANDING_GRACE = 30.0                    # seconds after a run ends while its items may still be landing (`running`)
 
 
 class Bad(ValueError):
@@ -149,7 +152,9 @@ class Landed:
         """-> the writer's `landed(record, item_id, changed_in)` for `language`'s library: only an automatic add's
         record (`AUTO_ADDED`) with its video's id is kept."""
         def landed(record, item_id, changed_in):
-            video = record.get("video_id") if isinstance(record, dict) else None
+            if not isinstance(record, dict):
+                return
+            video = record.get("video_id")
             if record.get("added_by") != AUTO_ADDED["added_by"] or not isinstance(video, str):
                 return
             with self._lock:
@@ -198,10 +203,13 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
         if not isinstance(record, dict) or record.get("added_by") != AUTO_ADDED["added_by"] or seen is None or \
                 seen[0] != row["id"]:
             return None, KEPT_YOURS
+        # (a placing rule's own placement in the add itself is logged explicit at the version it landed with: only a
+        # placement after it is his)
         if row["changed_in"] != seen[1] or row["pinned"] is not None or row["watched"] or \
-                row["mined_at"] is not None or any(store.conn.execute(sql, (row["id"],)).fetchone() for sql in (
-                    "SELECT 1 FROM anki_links WHERE item_id = ?",
-                    "SELECT 1 FROM placement_log WHERE item_id = ? AND (explicit = 1 OR by = 'user')")):
+                row["mined_at"] is not None or any(store.conn.execute(sql, args).fetchone() for sql, args in (
+                    ("SELECT 1 FROM anki_links WHERE item_id = ?", (row["id"],)),
+                    ("SELECT 1 FROM placement_log WHERE item_id = ? AND state_version > ? "
+                     "AND (explicit = 1 OR by = 'user')", (row["id"], seen[1])))):
             return None, KEPT_ACTED
     if store.cards_of([row["id"]]).get(row["id"]):
         return None, KEPT_ACTED
@@ -263,6 +271,7 @@ class LinkRuns:
     def __init__(self):
         self._lock = threading.Lock()
         self._running = set()
+        self._ended = {}                        # url -> when its run ended (monotonic)
 
     def claim(self, urls):
         """True, and the links held till `release`, when none of them is running; else False (nothing held)."""
@@ -276,11 +285,19 @@ class LinkRuns:
     def release(self, urls):
         with self._lock:
             self._running -= set(urls)
+            now = time.monotonic()
+            for url in urls:
+                self._ended[url] = now
+            for url in [u for u, at in self._ended.items() if now - at > LANDING_GRACE]:
+                del self._ended[url]
 
     def running(self, video):
-        """Whether a link of that video is being downloaded now (an automatic add whose transcript is still coming)."""
+        """Whether a link of that video is being downloaded now, or its run ended under LANDING_GRACE ago (its item may
+        still be on its way to the writer): an automatic add whose transcript is still coming."""
+        now = time.monotonic()
         with self._lock:
-            return any(watch_id(url) == video for url in self._running)
+            return any(watch_id(url) == video for url in self._running) or \
+                any(watch_id(url) == video and now - at < LANDING_GRACE for url, at in self._ended.items())
 
 
 class BarLines:
@@ -319,12 +336,17 @@ def route(writer, settings, start, runs=None):
                 raise Bad("an automatic add is one video's watch link")
         except Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
-        why = ABSENT if start is None else refused(settings())
+        values = {} if start is None else settings()
+        why = ABSENT if start is None else refused(values)
+        if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
+            why = AUTO_OFF
         if why:
             raise door.RouteError(why, "refused", 409)
         held = writer()
         if held is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if auto and held.language != "ja":         # Y1: Japanese audio, into a Japanese library only
+            raise door.RouteError(NOT_JAPANESE, "refused", 409)
         if auto and removed(held, watch_id(urls[0])):     # he took it out: never brought back by itself
             return {"queued": 0, "removed": True}
         if not runs.claim(urls):                    # sent again while it runs: no second yt-dlp run

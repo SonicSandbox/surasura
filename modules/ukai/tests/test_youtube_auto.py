@@ -108,14 +108,14 @@ def _watched(lib, seconds, ended=False, video=VIDEO, **kw):
                 **kw)
 
 
-def _land(lib, auto=True, video=VIDEO, n=20):
+def _land(lib, auto=True, video=VIDEO, n=20, rules=None):
     """The downloader's transcript registered as `windows.youtube_arrivals` hands it over: its real record, Ukai's
     mark on an automatic add, the writer telling each new item to `LANDED` -> its item id."""
     from app.qt import windows
     path = _download(lib.language, video, n)
     told = []
     mark = youtube.AUTO_ADDED if auto else {}
-    assert lib.writer.register([path], lambda p: dict(windows.youtube_record(p, lib.language), **mark), rules={},
+    assert lib.writer.register([path], lambda p: dict(windows.youtube_record(p, lib.language), **mark), rules=rules or {},
                                done=lambda *c: told.append(c),
                                **({"landed": lib.landed.told(lib.language)} if auto else {})) is not None
     assert h.until(lambda: told)
@@ -159,7 +159,13 @@ def test_both_options_are_in_ukai_by_default_and_the_short_watch_two_minutes():
 
 # --- the automatic add -------------------------------------------------------------------------------------------- #
 def test_an_automatic_add_is_one_watch_link_handed_to_the_window_as_automatic(lib):
-    """The window gets it flagged (its records marked, its landing kept); a press of Send stays as it was."""
+    """The window gets it flagged (its records marked, its landing kept); a press of Send stays as it was. A Chinese
+    library takes no automatic add (Y1: Japanese audio, never into another language's library); his Send still runs."""
+    if lib.language != "ja":
+        status, got = _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})
+        assert (status, got["why"]) == (409, youtube.NOT_JAPANESE) and lib.started == []
+        assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH]})[0] == 200
+        return
     assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (200, {"ok": True,
                                                                                                  "queued": 1})
     assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH.replace(VIDEO, "dQw4w9WgXcQ")]})[0] == 200
@@ -202,7 +208,10 @@ def test_an_automatic_adds_record_says_ukai_added_it_and_his_own_has_no_such_mar
 
 def test_a_video_in_removed_is_never_added_again_by_itself_until_he_puts_it_back(lib):
     """He took it out (his own Remove): reopening it adds nothing — the downloader never runs — and his own Send
-    still does. Put back clears the way; another video's removal never blocks this one."""
+    still does. Put back clears the way; another video's removal never blocks this one. (Japanese: a Chinese library
+    takes no automatic add at all.)"""
+    if lib.language != "ja":
+        return
     item = _land(lib)
     assert lib.writer.remove([item], label="Remove") is not None
     assert h.until(lambda: lib.store.item(item) is None)
@@ -227,6 +236,8 @@ def test_a_video_in_removed_is_never_added_again_by_itself_until_he_puts_it_back
 
 def test_a_video_the_short_watch_took_out_is_not_added_again_by_itself(lib):
     """Reopened after a short watch removed it: it stays in Removed (Put back is his)."""
+    if lib.language != "ja":
+        return
     _land(lib)
     assert _watched(lib, 30) == (200, {"ok": True, "removed": True, "why": None})
     assert h.until(lambda: len(_trash(lib)) == 1)
@@ -234,6 +245,32 @@ def test_a_video_the_short_watch_took_out_is_not_added_again_by_itself(lib):
     assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True}) == (
         200, {"ok": True, "queued": 0, "removed": True})
     assert lib.started == []
+
+
+def test_his_off_in_surasuras_settings_holds_whatever_ukai_heard(lib):
+    """Ukai hears hello's say only at its next look (or not at all, an older Ukai): Surasura refuses by itself."""
+    lib.settings["ukai_youtube_add"] = "off"
+    status, got = _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})
+    assert (status, got["why"]) == (409, youtube.AUTO_OFF) and lib.started == []
+    assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH]})[0] == 200, "his own Send: as it was"
+
+
+def test_a_report_just_after_its_run_ended_waits_for_the_item_to_land(lib):
+    """The run's end releases its link before its item reaches the writer: a report in that moment is busy (Ukai sends
+    it again), never "not in the library" (it would keep a 10-second watch for good)."""
+    runs = youtube.LinkRuns()
+    assert runs.claim([WATCH])
+    runs.release([WATCH])
+    assert runs.running(VIDEO) and not runs.running("dQw4w9WgXcQ")
+    runs._ended[WATCH] -= youtube.LANDING_GRACE + 1
+    assert not runs.running(VIDEO)
+
+
+def test_a_placing_rule_for_youtube_is_not_his_act(lib):
+    """A YouTube placing rule places the arrival in the add itself (logged explicit): the short watch still applies;
+    his own placement after it still keeps it."""
+    _land(lib, rules={"youtube": "after-show"})
+    assert _watched(lib, 30) == (200, {"ok": True, "removed": True, "why": None})
 
 
 # --- the short watch (Y4) ----------------------------------------------------------------------------------------- #
@@ -323,13 +360,16 @@ def test_a_report_for_a_video_not_in_the_library_keeps_nothing(lib):
     assert _watched(lib, 20) == (200, {"ok": True, "removed": False, "why": youtube.KEPT_ABSENT})
 
 
-def test_a_report_while_its_transcript_still_comes_waits_and_is_answered_after(lib):
+def test_a_report_while_its_transcript_still_comes_waits_and_is_answered_after(lib, monkeypatch):
     """Added a moment ago, left before the downloader finished: busy (Ukai sends it again), never "not in" (which
-    Ukai would take as final)."""
+    Ukai would take as final). (Japanese: a Chinese library takes no automatic add.)"""
+    if lib.language != "ja":
+        return
     assert _ask(lib, "POST", "/v1/youtube", {"schema": 1, "urls": [WATCH], "auto": True})[0] == 200
     status, got = _watched(lib, 20)
     assert (status, got["why"]) == (503, youtube.STILL_ADDING)
     item = _land(lib)
+    monkeypatch.setattr(youtube, "LANDING_GRACE", 0.0)       # (its item is in: no landing moment to wait out)
     lib.started[0][1]()                                     # the run ended: its link let go
     assert _watched(lib, 20)[1]["removed"] is True and h.until(lambda: lib.store.item(item) is None)
 

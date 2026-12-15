@@ -145,9 +145,10 @@ def test_an_episode_answers_the_figures_its_row_shows(run, at):
         labels = [x.label for x in answer.new]
         assert set(got["new_words"]) <= set(labels)
         counts = stats._counts(run.language, _path(run, item))
+        assert counts, "the token store holds the episode's counts after its Generate"
         by_label = {x.label: counts.get(x.word, 0) for x in answer.new}
         uses = [by_label[label] for label in got["new_words"]]
-        assert uses == sorted(uses, reverse=True), (site, got["new_words"], uses)
+        assert uses == sorted(uses, reverse=True) and any(uses), (site, got["new_words"], uses)
         assert got["cards"] == _cards(run, item) and got["young_words"] == [] and got["young_more"] == 0
 
 
@@ -209,6 +210,24 @@ def test_the_young_words_are_the_episodes_own_most_used_first(run, at):
     assert set(shown) <= set(mine)
 
 
+def test_a_young_card_written_as_the_lists_spelling_is_the_episodes_word_too(run, at):
+    """The word card's second match: a card whose word is the list's spelling of an episode's word (とうとう for the
+    lemma 到頭), not the token's lemma, is shown as the window's card shows it. (Chinese words are their own lemma.)"""
+    w = at()
+    for site, video, item in (("youtube", YT, run.yt), ("netflix", NF, run.nf)):
+        counts = stats._counts(run.language, _path(run, item))
+        spelled = [x for x in w.numbers.words([item]).new if x.label != x.word and x.label not in counts
+                   and x.word in counts]
+        if spelled:
+            break
+    else:
+        assert run.language == "zh", "RP-2's Japanese YouTube episode holds とうとう (到頭)"
+        pytest.skip("Chinese: every word is spelled as its lemma")
+    with open(os.path.join(run.uf, anki_sync.YOUNG_FILE), "w", encoding="utf-8") as f:
+        json.dump({"notes": {"1700000000500": {"word": spelled[0].label, "interval": 2}}}, f, ensure_ascii=False)
+    assert stats.stats(w, site, video)["young_words"] == [spelled[0].label]
+
+
 def test_no_young_record_shows_no_young_words(run, at):
     """Never synced (no record), or an unreadable one: none, and the rest answers as ever."""
     w = at()
@@ -247,9 +266,10 @@ def test_a_stale_plan_keeps_the_rows_percent_but_never_a_new_count(run, at, tmp_
     assert got["pct"] == round(view_rows.pct_of(known, counted)) and got["new"] is None and got["new_words"] == []
 
 
-def test_an_episode_no_generate_counts_has_no_percent(run, at):
+def test_an_episode_out_of_the_order_keeps_its_percent_but_has_no_new_count(run, at):
     """An episode moved out of the order a Generate counts (here into New arrivals): its row's % stays the plan's
-    (the numbers' table keeps it, as the window), its *N new* isn't counted — a dash, and why."""
+    (the numbers' table keeps it, as the window), its *N new* isn't counted (no Generate would) — a dash, and why;
+    its cards as its row: none shown there."""
     w = at()
     store = ls.open_store(run.language, run.data_dir, run.uf)
     try:
@@ -264,7 +284,8 @@ def test_an_episode_no_generate_counts_has_no_percent(run, at):
         assert table[run.yt][2] is None                     # (the numbers' own: no place in the order, no *N new*)
         got = stats.stats(w, "youtube", YT)
         assert got["in_library"] and got["pct"] == round(view_rows.pct_of(*table[run.yt][:2]))
-        assert got["new"] is None and got["new_words"] == [] and not got["fresh"] and got["why"] == stats.NOT_COUNTED
+        assert got["new"] is None and got["new_words"] == [] and got["fresh"] and got["why"] == stats.OUT_OF_ORDER
+        assert got["cards"] == 0                            # (New arrivals' rows show no cards: none said here)
     finally:
         store = ls.open_store(run.language, run.data_dir, run.uf)
         try:

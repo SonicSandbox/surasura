@@ -15,8 +15,9 @@ read from the same object.
 - Cards made: `Store.cards_of`, the count the row's ✓ *N cards in Anki* shows.
 - **Fresh or not:** while the numbers can't follow the plan (none yet, stale, standing aside: `Numbers.why`) the
   window keeps the last *N new*, faded; here it is None, and no new words — Ukai shows a dash, never a stale count.
-  An item the plan never counted has no %; one moved out of the order since (New arrivals, Finished) keeps the plan's
-  % (the table's, as the window) and has no *N new*.
+  An item out of the learning order (New arrivals, Finished) is fresh with no *N new* (`why` says so): no Generate
+  gives it one; one the plan counted before it moved out keeps the plan's % (the table's, as the window).
+- Cards only for the tiers whose rows show them (Current, Finished: `library_reader`'s count).
 
 **The item by its video, one lookup:** Netflix's and Disney+'s by their pairing record (`Store.paired_item`,
 `netflix:<id>`: one primary-key read); YouTube's by the file name's `[<id>]` the downloader writes
@@ -29,18 +30,23 @@ from types import SimpleNamespace
 SITES = ("netflix", "disneyplus", "youtube")
 SHOWN = 10                      # words a list in the ? shows; the rest is "+N more" (Ukai's)
 NOT_COUNTED = "not counted: Generate first"
+OUT_OF_ORDER = "not in the learning order"      # (New arrivals, Finished: no Generate gives it an *N new*)
+CARD_TIERS = ("now", "soon", "graduated")       # the rows that show cards (`library_reader`'s card count: Current,
+                                                # Finished)
 
 
 def item_of(store, site, video):
     """The open library's item for `site`'s video `video`, or None. Netflix / Disney+: its pairing record (one
-    primary-key read); YouTube: the file whose name ends `[<id>]` (case kept: a YouTube id is case-sensitive)."""
+    primary-key read); YouTube: the file whose name ends `[<id>]` (case kept: a YouTube id is case-sensitive; one on
+    disk before one missing)."""
     if site != "youtube":
         return store.paired_item(f"{site}:{video}")
     from app import path_utils
     if len(video) != 11:
         return None
     with store._reading():
-        rows = store.conn.execute("SELECT id, rel_path FROM items WHERE rel_path GLOB ? ORDER BY id",
+        rows = store.conn.execute("SELECT id, rel_path FROM items WHERE rel_path GLOB ? "
+                                  "ORDER BY availability != 'available', id",
                                   (f"*[[]{video}]*",)).fetchall()
     for item, rel in rows:
         stem = os.path.splitext(rel.rsplit("/", 1)[-1])[0]
@@ -69,16 +75,17 @@ def _counts(language, path):
             pass
 
 
-def _young(language, counts):
+def _young(language, counts, answer=None):
     """The episode's young words (cards still being learned), its most used first: the saved record's words matched
-    by the word card's rule. [] with no record, or no word of it in the episode."""
+    by the word card's rule (a lemma, or the list's spelling of one of `answer`'s words, exactly). [] with no record,
+    or no word of it in the episode."""
     from app import anki_sync
     from app.services import title_words
     words = anki_sync.young_words(language)
     if not words or not counts:
         return []
     standing = {w: SimpleNamespace(leech=False, lapses=0, young=True, mature=False) for w, _interval in words}
-    return [a.word for a in title_words.anki_part(standing, counts) or ()]
+    return [a.word for a in title_words.anki_part(standing, counts, answer) or ()]
 
 
 def _capped(words):
@@ -89,8 +96,9 @@ def stats(writer, site, video, settings=None):
     """The route's answer for `site`'s video `video` in the library open now. `writer`: the window's writer (its
     `opener`, `language`, `numbers`); `settings`: the window's settings (`known_score`). Not in the library:
     {"in_library": False, "language"}; in it: `pct` (rounded; None with no figure) and its `band` (`view_rows`'
-    tone: ok · warn · plain), `score` (words or sentences), `new` (None while not fresh) with `new_words` /
-    `new_more`, `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh)."""
+    tone: ok · warn · plain), `score` (words or sentences), `new` (None while not fresh, or out of the order) with
+    `new_words` / `new_more`, `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh and in the
+    order)."""
     from app.services import view_rows
     language = writer.language
     store = writer.opener.handle()
@@ -102,7 +110,7 @@ def stats(writer, site, video, settings=None):
             return {"in_library": False, "language": language}
         with store._reading():
             row = store.item(item)
-        cards = len(store.cards_of([item]).get(item) or ())
+        cards = len(store.cards_of([item]).get(item) or ()) if (row or {}).get("tier") in CARD_TIERS else 0
     finally:
         writer.opener.close()               # (this thread's handle: never kept between requests)
     numbers = getattr(writer, "numbers", None)
@@ -113,26 +121,27 @@ def stats(writer, site, video, settings=None):
         table, why = {}, "not read yet"
     got = table.get(item)
     stale = why is not None or getattr(table, "kept", False)
-    if got is None or (not stale and got[2] is None):     # (no figure, or no place in the order: no *N new*)
-        stale, why = True, why or NOT_COUNTED
-    known, counted, n_new = (got or (0, 0, None))[:3]
+    placed = got is not None and got[2] is not None
+    known, counted = (got or (0, 0))[:2]
     ks = got[3] if got is not None and len(got) > 3 else None
     score = "sentences" if (settings or {}).get("known_score") == "sentences" else "words"
     pct, band = view_rows.shown(SimpleNamespace(pct=view_rows.pct_of(known, counted), ks=ks), score)
     rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
     data_dir = getattr(writer.opener, "data_dir", None)
     counts = _counts(language, os.path.join(data_dir, *rel.split("/"))) if data_dir and rel else {}
-    new = []
+    answer = None
     if not stale:
         answer = numbers.words([item])
-        if answer is not None and not answer.kept:
-            uses = {w: -counts.get(w.word, 0) for w in answer.new}      # (sorted is stable: the list's order next)
-            new = [w.label for w in sorted(answer.new, key=uses.__getitem__)]
-        else:
-            stale, why = True, why or "not read yet"
+        if answer is None or answer.kept:   # (a plan read in between that can't be followed)
+            stale, why, answer = True, numbers.why() or "not read yet", None
+    new, n_new = [], None
+    if answer is not None and placed:
+        uses = {w: -counts.get(w.word, 0) for w in answer.new}          # (sorted is stable: the list's order next)
+        new = [w.label for w in sorted(answer.new, key=uses.__getitem__)]
+        n_new = len(new)                    # (the same read as the words: `len(new)` is the row's *N new*)
     new_words, new_more = _capped(new)
-    young_words, young_more = _capped(_young(language, counts))
+    young_words, young_more = _capped(_young(language, counts, answer))
     return {"in_library": True, "language": language, "pct": None if pct is None else round(pct), "band": band,
-            "score": score, "new": None if stale else n_new, "new_words": new_words, "new_more": new_more,
+            "score": score, "new": n_new, "new_words": new_words, "new_more": new_more,
             "young_words": young_words, "young_more": young_more, "cards": cards, "fresh": not stale,
-            "why": why if stale else None}
+            "why": why if stale else (None if placed else OUT_OF_ORDER)}

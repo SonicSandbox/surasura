@@ -23,15 +23,20 @@ has checked the address, the extension's Origin and the paired token before a ro
   folder (`door.Call.save`, ≤ 40 MB, never held in memory) -> {}; `POST /v1/jobs/<job>/done` ({"failed", "rev"?})
   -> {}. A job or line that no longer waits: 404 *gone* (Ukai skips it; its body read first); bad times or body: 400;
   the disk refusing: 503 *busy* (Ukai sends it again).
+- v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
+  `youtube`) -> {"in_library", "language", and when in: "pct", "band", "score", "new", "new_words", "new_more",
+  "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
+  the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing).
 
 Lazy-imported by the window (`ShellWindow.ukai_extension`, only while `door.EXTENSION_ON`): Surasura runs normally
 without this folder — Ukai's class is then never built and nothing listens for it. No settings of its own.
 """
 import os
+import sqlite3
 import threading
 
-CONTRACT = 3                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
-                                # links (U-S3)
+CONTRACT = 4                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+                                # links (U-S3); v4, v3 plus the episode line (UKAI-STATS)
 GONE = "that job or line doesn't wait for a clip"
 NO_LIBRARY = "Surasura has no {name} library: nothing is kept"
 NAMES = {"ja": "Japanese", "zh": "Chinese"}
@@ -72,7 +77,7 @@ def routes(writer, settings, youtube=None, clips=None):
     `connect.browser.folder()`)."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import subtitles, youtube as links
+    from modules.ukai import stats as figures, subtitles, youtube as links
 
     def values():
         try:
@@ -135,6 +140,20 @@ def routes(writer, settings, youtube=None, clips=None):
             raise door.RouteError(GONE, "gone", 404)
         return {}
 
+    def stats(call):
+        site, video = call.groups
+        held = writer()
+        answer = None
+        if held is not None and getattr(held.opener, "data_dir", None) is not None:
+            try:
+                answer = figures.stats(held, site, video, values())
+            except sqlite3.Error:       # (the store busy; any other fault is the door's 503 *crashed*, logged)
+                answer = None
+        if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)
+            raise door.RouteError("No library is open in Surasura", "busy", 503)
+        return answer
+
     return {"GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
             "POST /v1/youtube": links.route(writer, values, youtube), "GET /v1/jobs": jobs,
-            r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done}
+            r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
+            r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats}

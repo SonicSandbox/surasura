@@ -142,8 +142,11 @@ def test_r4_r1_a_sections_switch_repaints_nothing_above_itself_and_lays_the_page
     (found.md, its first finding: the page's paused layouts resumed deepest first laid every slab out twice, and the
     body, its column and the slabs repainted whole as they resized.)"""
     open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
+    size = page.size()
+    page.resize(size.width(), 1500)       # (S13: the panel ends the page; tall, so no scroll clamps as it shortens)
     wc.settle()
     view = _in_view(page, page.rows["enable_junban"])
+    tile = wc.rect_in_window(page.slabs["tools"].tiles["card_order"])     # its On / Off: the one paint above
     toggle = view.controls[0]
     unit = wc.one_pass(page.body, page)
     top = wc.rect_in_window(view).top()
@@ -153,13 +156,15 @@ def test_r4_r1_a_sections_switch_repaints_nothing_above_itself_and_lays_the_page
         for _ in range(2):                                                 # off, then on again: both measured
             with wc.measure(page) as w:
                 change(toggle, not toggle.value())
-            assert w.paints_outside_rect(below, bar) == [], w.report()
+            assert w.paints_outside_rect(below, bar, tile) == [], w.report()
             assert w.most_moved()[0] <= wc.MOVES_PER_PASS, w.report()
             assert w.hints <= unit * wc.PASS_SLACK, (unit, w.report())
             assert w.created == 0 and w.deleted == 0, w.report()
     finally:
         if not toggle.value():
             change(toggle, True)
+        page.resize(size)
+        page.slabs["tools"].open(None)
         wc.settle()
 
 

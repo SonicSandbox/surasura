@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication
 
+from app.qt import settings_tools_strings as T
 from app.qt.settings_tools import TOOL_OF, open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
@@ -104,7 +105,8 @@ def test_card_look_shows_its_plain_name_and_why_line_no_tag_and_no_other_slab_do
     for section in catalog.SECTIONS:
         slab = page.slabs[section.id]
         # S3: a chapter's head is its question (App and Tools, with none, their name); no module tag on a chapter (S2)
-        assert slab.name.text() == S.QUESTIONS.get(section.id, section.name)
+        head = T.HEAD if section.id == "tools" else S.QUESTIONS.get(section.id, section.name)   # (S13: the shelf's)
+        assert slab.name.text() == head
         if section.id in WHY_SECTIONS:
             # Kantan-S2 (Sonic 2026-11-13: "I don't like subtitles"): what you get is behind the head's ?, never a
             # line in sight; nothing missing yet, so no line under the head at all

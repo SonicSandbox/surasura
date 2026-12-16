@@ -24,7 +24,7 @@ tsubasa's version is read here, once, on a worker after the page's first build t
 """
 import bisect
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -382,6 +382,7 @@ class NeedsMark(QAbstractButton):
         super().__init__(parent)
         self.words = ""
         self.setToolTip(T.NEEDS_TIP_NONE)
+        self.setAccessibleName(T.NEEDS_TIP_NONE)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -392,7 +393,7 @@ class NeedsMark(QAbstractButton):
         names = " · ".join(T.TOOLS[tool][0] for tool in tools)
         if words != self.words:
             self.words = words
-            self.setAccessibleName(words)
+            self.setAccessibleName(words or T.NEEDS_TIP_NONE)
             self.updateGeometry()
             self.update()
         tip = T.NEEDS_TIP.format(names=names) if n else T.NEEDS_TIP_NONE
@@ -430,6 +431,7 @@ class Panel(QWidget):
         super().__init__(parent)
         self.tool = tool
         self.setObjectName(f"toolpanel-{tool}")
+        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)            # (as the slab's `main`)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
@@ -535,10 +537,12 @@ class ToolsSlab(Slab):
 
     # --- the shelf -------------------------------------------------------------------------------------------- #
     def _build_shelf(self):
-        self.board = QWidget(self.main)
+        self.board = QWidget(self.main)               # static, as the slab's `main`: a panel shut repaints what moved
+        self.board.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         board = QVBoxLayout(self.board)
         board.setContentsMargins(0, 0, 0, 0)
         self.tiles, self.panels, self.lines = {}, {}, {}
+        self.inner_boxes = [board]            # the page pauses these with its own (`_paused`): one pass, nothing twice
         for small, tools in ((False, APPS), (True, SMALL)):
             line = QWidget(self.board)
             row = QHBoxLayout(line)
@@ -555,6 +559,7 @@ class ToolsSlab(Slab):
             self.lines[small] = line
             board.addWidget(line)
             holder = QWidget(self.board)
+            holder.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
             hold = QVBoxLayout(holder)
             hold.setContentsMargins(0, 0, 0, 0)
             hold.setSpacing(0)
@@ -571,6 +576,7 @@ class ToolsSlab(Slab):
                     button.clicked.connect(lambda _c=False, n=door: self.page.open_door(n))
                     panel.add_door(button)
             board.addWidget(holder)
+            self.inner_boxes += [hold] + [p.layout() for t, p in self.panels.items() if t in tools]
         self.main_box.insertWidget(0, self.board)
 
     def restyle(self):
@@ -746,6 +752,14 @@ class ToolsSlab(Slab):
         needed = tools_shelf.needs(self.shelf)
         if needed:
             self.open(needed[0])
+
+    def top_in_view(self, viewport):
+        """(The page's anchor when none of the chapter's rows is in view.) The first row of tiles in view — what a
+        panel growing above the reader keeps in place — else the slab."""
+        for line in self.lines.values():
+            if line.isVisible() and line.mapTo(viewport, QPoint(0, 0)).y() + line.height() > 0:
+                return line
+        return self
 
     # --- Tab -------------------------------------------------------------------------------------------------- #
     def tab_chain(self, rows):

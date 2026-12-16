@@ -98,6 +98,7 @@ def test_a_door_row_with_no_door_there_never_shows_and_comes_when_its_door_does(
             view = page.rows[row.id]
             if row.kind == "door" and view.isVisibleTo(page):
                 assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
+    open_tool(page, "card_order")                             # (S13: 順's row in its tool's panel)
     assert not page.rows["put_back"].isVisibleTo(page)        # (Tools' screen: 順's row)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])

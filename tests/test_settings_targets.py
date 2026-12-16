@@ -148,8 +148,14 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 
 # S11: two rows made one — a query that found either finds the one
 MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
-# rows new since the freeze, found by their own words (S11: *A new episode*)
+# rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
 ADDED = {"new_episode"}
+
+
+def _own_words(row_id, settings, language):
+    row = catalog.ROW[row_id]
+    labels = [label for _v, label, _l in catalog.options(row, settings, language)]
+    return catalog._fold(" ".join([row.label, row.help, row.words] + labels))
 
 
 @pytest.mark.parametrize("variant", ["modules/default", "modules/full", "core/default", "core/full"])
@@ -177,7 +183,8 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         assert want <= found, query
         # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
         named = catalog._chapters_named(catalog._fold(query))
-        assert found - want - ADDED - set(catalog.PICTURES) <= \
+        added = {r for r in ADDED if catalog._fold(query).strip() in _own_words(r, settings, language)}
+        assert found - want - added - set(catalog.PICTURES) <= \
             {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
         # a chapter found brings its picture (Q4), and only then
         hit = {catalog.ROW[r].section for r in found if r not in catalog.PICTURES}

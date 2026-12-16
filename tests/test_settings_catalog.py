@@ -669,8 +669,8 @@ def _shown(settings, language, ctx=EVERYTHING):
 
 
 def test_updates_is_one_app_choice_over_the_check_and_update_automatically_both_ways():
-    """S11 (BUILD-PLAN § 5.2 call 13): *Updates* — Off · Tell me · By itself — is one choice over *Check for updates*
-    and *Update automatically* (on by default: By itself). Each choice reads back from the two keys and writes only the
+    """S11 (BUILD-PLAN § 5.2 call 13): *Updates* — Off · Tell me · One click — is one choice over *Check for updates*
+    and *Update automatically* (on by default: One click). Each choice reads back from the two keys and writes only the
     key that moves; Off writes the check alone (no request at all: `update_check_on`), so *Update automatically* is
     kept for the day it is back on. Reset never touches either (each sends a request or installs by itself)."""
     row = catalog.ROW["updates"]
@@ -691,7 +691,7 @@ def test_updates_is_one_app_choice_over_the_check_and_update_automatically_both_
         ({"update_check_enabled": True, "auto_update_enabled": False}, None)
     with pytest.raises(ValueError):
         catalog.change(row, {}, "ja", "sometimes")
-    assert [label for _v, label, _l in catalog.options(row, {}, "ja")] == ["Off", "Tell me", "By itself"]
+    assert [label for _v, label, _l in catalog.options(row, {}, "ja")] == ["Off", "Tell me", "One click"]
     assert not catalog.resets(row) and catalog.is_default(row, {}, "ja")
     assert catalog.reset_changes([row], {"update_check_enabled": False}, "ja") == {}
     for old in ("update_check_enabled", "auto_update_enabled"):     # an old target lands on the one choice

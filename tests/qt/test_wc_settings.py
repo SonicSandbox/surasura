@@ -519,6 +519,7 @@ def test_r4_a_placing_rule_picked_repaints_only_inside_its_own_row(qapp, tmp_pat
         own, store = make_page(dict(ALL_ON, placing_rules=rules), "ja")
         try:
             rows = sr.attach(own)
+            own.fold("library")                                          # (S11: the editor is Library's fold's)
             wc.settle()
             view = _in_view(own, own.rows[sr.ROW_ID])
             others = {s: line.select.value() for s, line in rows.lines.items() if s != channel}

@@ -107,6 +107,24 @@ def test_the_choice_and_the_editor_in_the_fold_show_and_write_one_setting(qapp, 
     assert rules.lines["source"].select.value() == "after-show"
 
 
+def test_a_new_episode_pick_says_saved_and_its_undo_puts_the_rules_back(qapp):
+    """Review row 5: the pick is saved as every row's — *✓ Saved* with an Undo that writes the placing rules back as
+    they were (a channel's own rule too), and the choice follows the Undo."""
+    page, store, chapters = _shelf({"placing_rules": {"youtube:UCx": "top"}})
+    control = chapters.episode.control
+    page.last_toast = None
+    control.changed.emit(shelf.WAIT)
+    store.land()
+    QApplication.processEvents()
+    assert page.last_toast is not None and page.last_toast[0] == catalog.S.SAVED
+    page.last_toast[1]()                                            # Undo
+    store.land()
+    QApplication.processEvents()
+    held = store.calls[-1][0]["placing_rules"]
+    assert held.get("youtube:UCx") == "top" and held.get("hato", "after-show") == "after-show"
+    assert control.value() == shelf.JOIN
+
+
 def test_search_finds_the_new_rows_by_a_learners_words():
     for query, row_id in (("new episode", "new_episode"), ("arrivals", "new_episode"), ("update", "updates"),
                           ("github", "updates")):
@@ -115,6 +133,20 @@ def test_search_finds_the_new_rows_by_a_learners_words():
 
 
 # --- Library: the folders --------------------------------------------------------------------------------------- #
+def test_a_picture_whose_only_hit_is_a_hidden_door_row_stays_hidden(qapp, monkeypatch):
+    """Review row 15: a chapter's picture comes with a row the page shows — a door row with no door there (its opener
+    unavailable) is hidden, so a query whose only hit it is brings no picture. (Know's picture lands with S5: the
+    catalog's answer is set here; the page's filter is what is tested.)"""
+    page, _store, _chapters = _shelf()
+    monkeypatch.setattr(catalog, "find", lambda *_a, **_k: ["know_picture", "known_import"])
+    page._query = "Import from"
+    settings, ctx = page._settings(), page._ctx()
+    monkeypatch.setattr(page, "_visible", lambda row, *_a: row.id != "known_import")   # its doors: none there
+    assert page._matches(settings, ctx) == {"known_import"}
+    monkeypatch.setattr(page, "_visible", lambda row, *_a: True)                   # a door there: the picture comes
+    assert page._matches(settings, ctx) == {"know_picture", "known_import"}
+
+
 def test_the_library_picture_lists_each_folder_with_its_count_then_more(qapp, monkeypatch):
     monkeypatch.setattr(shelf, "MAX_LINES", 2)
     page, _store, chapters = _shelf(sources=FOLDERS)
@@ -177,6 +209,11 @@ def test_the_words_height_never_moves_as_a_size_is_picked_so_the_page_holds_stil
         word.set_look(dict(word.look, journey_word_size=size, journey_sentence_size=size))
         heights.add(word.sizeHint().height())
     assert len(heights) == 1
+    # review row 10: the largest look, its source named, fits inside that height (with room under its last line)
+    word.set_look(dict(word.look, journey_word_size="l", journey_sentence_size="l", source_display="icon_name"))
+    word.resize(word.sizeHint())
+    word.grab()
+    assert 0 < word.bottom <= word.sizeHint().height() - 10
 
 
 @pytest.mark.parametrize("language, words", [("ja", "支度"), ("zh", "牛肉面")])

@@ -26,7 +26,7 @@ GUI_Design_Guidelines_Qt: the page's controls and label styles, theme colours on
 from collections.abc import Mapping
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -189,6 +189,12 @@ class FolderList(QWidget):
             self.more.setAccessibleName(W.FOLDERS_MORE.format(n=rest))
         self.more.setVisible(rest > 0)
 
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.StyleChange:                  # a text size applied live: padded again
+            self.restyle()
+            self.updateGeometry()
+        super().changeEvent(event)
+
     def restyle(self):
         f = _f()
         pad_y, pad_x = round(14 * f), round(22 * f)
@@ -209,7 +215,8 @@ class FolderList(QWidget):
 # --- Library: *A new episode* ------------------------------------------------------------------------------------- #
 class NewEpisode(QObject):
     """*A new episode*'s choice in its row's slot (`control`): Joins its show · Waits in New arrivals, and *Your own*
-    while rules of your own hold (then only). A pick writes `episode_changes` through the service, in the page's hold."""
+    while rules of your own hold (then only). A pick writes `episode_changes` through the service; its row flashes and
+    *✓ Saved* offers its Undo, as every row's."""
 
     def __init__(self, page):
         super().__init__(page)
@@ -238,15 +245,20 @@ class NewEpisode(QObject):
     def pick(self, choice):
         if choice == OWN or not _alive(self.page):
             return
-        self.page._last = self.control
+        page = self.page
+        page._last = self.control
+        page._let_go()
+        before = page._settings()
         try:
-            changes = episode_changes(self.page._settings(), self.page.language, choice)
+            changes = episode_changes(before, page.language, choice)
         except (ValueError, TypeError) as e:
             applog.log("settings", f"new_episode: {e}")
             self.sync()
             return
         if changes:
-            self.page.store.set(changes)
+            page.store.set(changes)
+            # *✓ Saved* + Undo as every row's: this row flashes, its Undo puts the placing rules back as they were
+            page._saved(self.row._replace(keys=("placing_rules",)), before, changes)
         self.sync()
 
 
@@ -264,7 +276,14 @@ class JourneyWord(QWidget):
         self.setToolTip(W.WORD_TIP)
         self.look = dict(look)
         self.paints = 0
+        self.bottom = 0.0                                    # the last paint's lowest drawn y (a test reads it)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.StyleChange:                  # a text size applied live: sized again
+            self.updateGeometry()
+            self.update()
+        super().changeEvent(event)
 
     def set_look(self, look):
         """-> True when it moved (repainted only then)."""
@@ -290,7 +309,7 @@ class JourneyWord(QWidget):
         word, sentence, small = self._fonts("l", "l")          # the largest: the height never changes
         f = _f()
         h = (QFontMetricsF(word).height() + 3 * QFontMetricsF(small).height() + QFontMetricsF(sentence).height()
-             + 62 * f)
+             + 82 * f)                                          # the paint's 60f of gaps + 22f under the last line
         return QSize(round(380 * f), round(h))
 
     def minimumSizeHint(self):
@@ -314,7 +333,7 @@ class JourneyWord(QWidget):
         pitch = self.look["journey_pitch"] == "shown"
         # the word, and over it its pitch line (heiban: a rise into a flat line, as the journey draws 支度)
         wm = QFontMetricsF(word_font)
-        word_w = wm.horizontalAdvance(sample["word"])
+        word_w = wm.horizontalAdvance(scrub.shown(sample["word"]))     # measured as drawn: scrubbed
         x0 = (box.width() - word_w) / 2
         if japanese and pitch:
             pen = QPen(style.qcolor(theme.PITCH["heiban"]), max(1.5, 2 * f))
@@ -342,14 +361,14 @@ class JourneyWord(QWidget):
         p.setFont(sentence_font)
         tm = QFontMetricsF(sentence_font)
         before, _word, after = sample["sentence"].partition(sample["word"])
-        parts = ((before, c["ink"]), (sample["word"], c["accent"]), (after, c["ink"]))
-        total = sum(tm.horizontalAdvance(text) for text, _ink in parts)
+        parts = ((before, c["ink"], False), (sample["word"], c["accent"], True), (after, c["ink"], False))
+        total = sum(tm.horizontalAdvance(scrub.shown(text)) for text, _ink, _under in parts)
         x = (box.width() - total) / 2
-        for text, ink in parts:
-            w = tm.horizontalAdvance(text)
+        for text, ink, under in parts:
+            w = tm.horizontalAdvance(scrub.shown(text))
             p.setPen(style.qcolor(ink))
             p.drawText(QRectF(x, y, w + 1, tm.height()), Qt.AlignmentFlag.AlignLeft, scrub.shown(text))
-            if text == sample["word"]:
+            if under:
                 p.setPen(QPen(style.qcolor(ink), max(1.0, f)))
                 p.drawLine(QPointF(x, y + tm.ascent() + 3 * f), QPointF(x + w, y + tm.ascent() + 3 * f))
             x += w
@@ -360,7 +379,7 @@ class JourneyWord(QWidget):
             name = sample["source"] if where == "icon_name" else ""
             p.setFont(small)
             mark = 9 * f
-            text_w = sm.horizontalAdvance(name) + (6 * f if name else 0)
+            text_w = sm.horizontalAdvance(scrub.shown(name)) + (6 * f if name else 0)
             mx = (box.width() - mark - text_w) / 2
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(style.qcolor(c["ink-faint"]))
@@ -369,6 +388,7 @@ class JourneyWord(QWidget):
                 p.setPen(style.qcolor(c["ink-dim"]))
                 p.drawText(QRectF(mx + mark + 6 * f, y, text_w + 2, sm.height()), Qt.AlignmentFlag.AlignLeft,
                            scrub.shown(name))
+        self.bottom = y + sm.height()
         p.end()
 
 

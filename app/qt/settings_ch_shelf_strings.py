@@ -17,7 +17,7 @@ ROWS = {
 }
 OPTIONS = {
     "new_episode": {"after-show": "Joins its show", "wait": "Waits in New arrivals", "own": "Your own"},
-    "updates": {"off": "Off", "tell": "Tell me", "auto": "By itself"},
+    "updates": {"off": "Off", "tell": "Tell me", "auto": "One click"},     # (lead, provisional: Sonic may reword)
 }
 OPTION_TIPS = {
     "new_episode": {"after-show": "It goes straight after its show in your library",
@@ -25,7 +25,7 @@ OPTION_TIPS = {
                     "own": "Each source has its own place: see Where new arrivals go"},
     "updates": {"off": "Never asks GitHub; you update by hand",
                 "tell": "Asks at start and tells you when one is out",
-                "auto": "Asks at start; a small release installs in one click"},
+                "auto": "Small updates install with one click · big ones from the site"},
 }
 
 # --- Library's picture: your folders --------------------------------------------------------------------------------- #

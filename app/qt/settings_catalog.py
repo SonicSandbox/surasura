@@ -589,7 +589,7 @@ ROWS = (
     # ── app (no theme picker: one theme in 3.0, RS-1) ─────────────────────────────────────────────────────────────── #
     _picture("app"),
     _row("text_size", "app", "choice", ("text_size",), options=("S", "M", "L")),
-    # S11: *Updates* — Off · Tell me · By itself, one choice over the check and *Update automatically* (`UPDATES`)
+    # S11: *Updates* — Off · Tell me · One click, one choice over the check and *Update automatically* (`UPDATES`)
     _row("updates", "app", "choice", ("update_check_enabled", "auto_update_enabled"), options=("off", "tell", "auto")),
     _row("app_motion", "app", "choice", ("app_motion",), options=("follow", "full", "reduced")),
     _row("telemetry_enabled", "app", "toggle", ("telemetry_enabled",)),
@@ -1180,7 +1180,7 @@ def _wanted(row, settings, language, new):
         if not isinstance(new, Mapping):            # voice and days): {key: value}, as `value` gives it
             raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
         return {key: v for key, v in new.items() if key in keys}
-    if row.id == "updates":                         # S11: Off · Tell me · By itself -> the two keys (`UPDATES`)
+    if row.id == "updates":                         # S11: Off · Tell me · One click -> the two keys (`UPDATES`)
         if isinstance(new, Mapping):                # the two keys as `value` gives them
             return {key: bool(v) for key, v in new.items() if key in keys}
         if not isinstance(new, str) or new not in UPDATES:

@@ -2089,7 +2089,14 @@ class SettingsPage(QWidget):
     def _matches(self, settings, ctx):
         if not self._query.strip():
             return None
-        return set(catalog.find(self._query, settings, self.language, ctx))
+        found = set(catalog.find(self._query, settings, self.language, ctx))
+        pictures = found & set(catalog.PICTURES)
+        if pictures:                 # S11: a picture comes with a row the page shows (a door row with no door: hidden)
+            openers = {op.name: op for op in windows.OPENERS}
+            shown = {catalog.ROW[r].section for r in found - pictures
+                     if self._visible(catalog.ROW[r], settings, ctx, openers)}
+            found -= {r for r in pictures if catalog.ROW[r].section not in shown}
+        return found
 
     def _visible(self, row, settings, ctx, openers=None):
         """The catalog's `when`, and for a door row at least one of its doors there (registered in `windows.OPENERS`

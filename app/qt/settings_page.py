@@ -363,6 +363,16 @@ class Slab(QWidget):
         self.main_box.addStretch(1)                    # (rows go in before it: `place`) — and below: the slack a box laid
         #                                                out inside its old height goes to a stretch, never to a row
         #                                                (Mado-LT 5: one row's height changed moved every row above it)
+        self.main_layout = catalog.MAIN_LAYOUT.get(section.id)     # S11a: "beside" / "grid" (`flow_main`), or None
+        self.main_grid = None
+        self.main_items = []                           # [(catalog index, widget)] of a laid-out chapter, in order
+        self.main_flowed, self.main_split, self.main_flowed_width = (), None, None
+        if self.main_layout:
+            self.main_grid = QGridLayout()
+            self.main_grid.setContentsMargins(0, 0, 0, 0)
+            self.main_grid.setVerticalSpacing(0)
+            self.main_box.insertLayout(0, self.main_grid)
+            self.main.installEventFilter(self)         # its width moved (`eventFilter`): laid again
         box.addWidget(self.main)
         self.more_row = QWidget(self)
         more = QHBoxLayout(self.more_row)
@@ -419,14 +429,24 @@ class Slab(QWidget):
                 if self.flowed:
                     self.flow()                        # a row that no longer fits half the fold goes across (and back)
 
+    def eventFilter(self, obj, event):
+        # S11a: `main`'s own width, not the slab's — a paused page (`SettingsPage._paused`) resizes the slab with its
+        # layouts off, and `main` takes its width only as they resume
+        if obj is self.main and event.type() == QEvent.Type.Resize and self.main_items \
+                and event.oldSize().width() != event.size().width():
+            self.flow_main()
+        return False
+
     def place(self, widget, index, adv):
         """`widget` into its container at the place of its catalog `index` (a slice may build out of order); a fold
-        row waits for `flow` to give it its column."""
+        row waits for `flow` to give it its column, a laid-out chapter's row for `flow_main`."""
         placed = self.placed["adv" if adv else "main"]
         at = bisect.bisect(placed, index)
         placed.insert(at, index)
         if adv:
             self.adv_items.insert(at, (index, widget))
+        elif self.main_grid is not None:
+            self.main_items.insert(at, (index, widget))
         else:
             self.main_box.insertWidget(at, widget)
 
@@ -457,6 +477,69 @@ class Slab(QWidget):
                 line, col = (line + 1, 0) if col else (line, 1)
         self.flowed, self.flowed_wide = shown, wide
         return True
+
+    def flow_main(self):
+        """S11a: a `catalog.MAIN_LAYOUT` chapter's shown rows laid again, in order — "beside": its picture left, its
+        rows right, centred on it (stacked, picture above, when the width can't hold the picture's least width and the
+        widest row's); "grid": two to a line (one column when a row's least width is more than half), a group's name,
+        a stacked row and a block of links across both, as the fold's. Only once `main` has a width of its own, and
+        only when what shows or the split moved (asked again as what shows, `main`'s width or the text size moves).
+        -> True when laid again."""
+        if self.main_grid is None or not self.main.testAttribute(Qt.WidgetAttribute.WA_Resized):
+            return False                               # (not laid out yet: its first width asks, `eventFilter`)
+        shown = tuple(w for _i, w in self.main_items if not w.isHidden())
+        if (shown, self.main.width()) == (self.main_flowed, self.main_flowed_width):
+            return False                               # (no row asked its size: a refresh that moved nothing)
+        self.main_flowed_width = self.main.width()
+        pictures = [w for w in shown if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        rows = [w for w in shown if w not in pictures]
+        m, gap = self.main_box.contentsMargins(), self.main_grid.horizontalSpacing()
+        room = self.main.width() - m.left() - m.right()
+        least = max((w.minimumSizeHint().width() for w in rows), default=0)
+        one = m.left() + m.right() + max([least] + [w.minimumSizeHint().width() for w in pictures])
+        if self.main_layout == "beside":
+            split = bool(pictures and rows) and pictures[0].minimumSizeHint().width() + gap + least <= room
+        else:
+            split = len(rows) > 1 and least <= (room - gap) / 2
+        laid = (shown, split) != (self.main_flowed, self.main_split)
+        if laid:
+            self._lay_main(shown, pictures, rows, split)
+        # its least width the one column's, whatever it shows now: split, it never holds the page wider than a
+        # stacked chapter would (the window narrowed, `main` narrows and stacks it). Set last: growing `main` here
+        # resizes it at once, and that resize lays it again (`eventFilter`) — after this pass, never inside it
+        if self.main.minimumWidth() != one:
+            self.main.setMinimumWidth(one)
+        return laid
+
+    def _lay_main(self, shown, pictures, rows, split):
+        g = self.main_grid
+        for w in self.main_flowed:
+            if _alive(w):
+                g.removeWidget(w)
+        for line in range(g.rowCount()):
+            g.setRowStretch(line, 0)
+        beside = split and self.main_layout == "beside"
+        g.setColumnStretch(0, 0 if beside else 1)
+        g.setColumnStretch(1, 1 if split else 0)
+        self.main_flowed, self.main_split = shown, split
+        if beside:                                     # a stretch line above and below: the rows centred (r7)
+            g.addWidget(pictures[0], 0, 0, len(rows) + 2, 1, Qt.AlignmentFlag.AlignVCenter)
+            g.setRowStretch(0, 1)
+            g.setRowStretch(len(rows) + 1, 1)
+            for line, w in enumerate(rows, 1):
+                g.addWidget(w, line, 1)
+            return
+        line = col = 0                                 # (a picture is `_STACKED`: across, above its rows)
+        for w in shown:
+            row = getattr(w, "row", None)
+            if not split or row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED:
+                if col:
+                    line, col = line + 1, 0
+                g.addWidget(w, line, 0, 1, 2)
+                line += 1
+            else:
+                g.addWidget(w, line, col)
+                line, col = (line + 1, 0) if col else (line, 1)
 
     def _wide(self, shown):
         """The fold's rows whose least width is more than half the slab's rows' width: laid across both columns, so an
@@ -502,6 +585,9 @@ class Slab(QWidget):
         self.more.updateGeometry()
         self.setMaximumWidth(round(theme.size("settings-column-max", style.current()[1])))
         self.flowed_width = None                       # a text size: the rows' least widths asked again at the next flow
+        if self.main_grid is not None:
+            self.main_grid.setHorizontalSpacing(self.adv_box.horizontalSpacing())   # (the fold's two columns apart)
+            self.main_flowed_width = None              # (as the fold's: the rows' least widths asked again)
 
 
 # a9.1 (Sonic: "the subtitles unless it's absolutely needed, to be hidden with a ? hover icon instead. To keep settings
@@ -1376,6 +1462,8 @@ class SettingsPage(QWidget):
                 slab.restyle()
             for view in self.rows.values():
                 view.restyle()
+            for slab in self.slabs.values():
+                slab.flow_main()                    # S11a: split or stacked at the new size's least widths
 
     # --- the settings as the page shows them ---------------------------------------------------------------------- #
     def _settings(self):
@@ -2197,6 +2285,7 @@ class SettingsPage(QWidget):
             layouts += [slab.main_box, slab.adv.layout(), slab.layout()]
         layouts += [self.column_box, self.body.layout()]
         watched = layouts + [slab.adv_box for slab in self.slabs.values()]     # (the options' rows: nested in adv)
+        watched += [slab.main_grid for slab in self.slabs.values() if slab.main_grid is not None]   # (S11a: in main)
         before = _shown_in(watched)
         self._pausing = True
         for layout in layouts:
@@ -2263,6 +2352,7 @@ class SettingsPage(QWidget):
             shows = shows and matches is None                # group names hidden while searching
             _show(group, shows)
         slab.flow()                                          # the fold's shown rows into its two columns
+        slab.flow_main()                                     # S11a: beside its picture / two to a line
         # the fold: its rows, and *↺ Reset this chapter* as its last line (a chapter with no fold rows still has it)
         folds = adv_count > 0 or (not slab.reset_line.isHidden() and (matches is None or section_id in self._open))
         folds = folds and self.walk.chapter is None          # S4: walking shows the chapter's own rows, its fold shut

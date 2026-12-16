@@ -17,6 +17,7 @@ from PyQt6.QtGui import QMouseEvent, QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from app.qt.settings_tools import open_tool
 from app import settings_manager
 from app.qt import bridge, motion, windows
 from app.qt import settings_controls as sc
@@ -140,7 +141,7 @@ def test_r4_r1_a_sections_switch_repaints_nothing_above_itself_and_lays_the_page
     S3: Tools on its own screen, so Card look's rows it hides are on the other one and nothing above the switch moves).
     (found.md, its first finding: the page's paused layouts resumed deepest first laid every slab out twice, and the
     body, its column and the slabs repainted whole as they resized.)"""
-    page.set_side("tools")
+    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
     wc.settle()
     view = _in_view(page, page.rows["enable_junban"])
     toggle = view.controls[0]

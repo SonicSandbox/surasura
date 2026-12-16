@@ -18,6 +18,7 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from app.qt.settings_tools import open_tool
 from app import anki_deck_options as ado
 from app.qt import bridge
 from app.qt import settings_connect as scn
@@ -310,7 +311,7 @@ def y_in_view(page, widget):
 
 def test_the_anki_miner_answer_landing_above_the_reader_never_moves_the_page(world):
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                    # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     anchor = scrolled_below(page, "anki_miner")
     y0, h0 = y_in_view(page, anchor), page.rows["anki_miner"].height()
     world.miner = miner_result("setup")                       # the card grows: missing pieces, the guided steps
@@ -393,7 +394,7 @@ def test_the_anki_miner_cards_wrapped_steps_keep_their_height_when_the_row_narro
     # text size L in the window's minimum width: the steps wrap to more lines; the card asks for their height, so no
     # line runs into the path field (the shots' 100 % L, 1000 wide)
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     world.miner = miner_result("setup")
     rows.miner.check()
     assert wait_until(lambda: not rows.miner.checking, 5)

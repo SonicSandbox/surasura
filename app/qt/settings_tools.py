@@ -381,6 +381,7 @@ class NeedsMark(QAbstractButton):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.words = ""
+        self.setToolTip(T.NEEDS_TIP_NONE)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -394,7 +395,7 @@ class NeedsMark(QAbstractButton):
             self.setAccessibleName(words)
             self.updateGeometry()
             self.update()
-        tip = T.NEEDS_TIP.format(names=names) if n else ""
+        tip = T.NEEDS_TIP.format(names=names) if n else T.NEEDS_TIP_NONE
         if self.toolTip() != tip:
             self.setToolTip(tip)
 

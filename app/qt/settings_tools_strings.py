@@ -10,6 +10,7 @@ HEAD = "Your tools"
 NEEDS_ONE = "1 needs you"
 NEEDS_MANY = "{n} need you"
 NEEDS_TIP = "{names}\n• Opens it"
+NEEDS_TIP_NONE = "Nothing needs you"        # its tip while hidden (every button carries one)
 
 # The quiet list on Tools: its heads, then the tools' names (r2: APPS · IN SURASURA · ON THIS PC)
 LIST_HEADS = {"apps": "Apps", "in_surasura": "In Surasura"}

@@ -22,6 +22,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from app.qt.settings_tools import open_tool
 from app import anki_connect, anki_deck_options as ado, settings_manager
 from app.connect import anki_miner, settings_values, setup, status
 from app.connect import switch as real_switch
@@ -453,7 +454,7 @@ def test_opening_settings_imports_nothing_of_connect_or_anki_at_the_top_of_the_m
 # --- the Anki Miner card ------------------------------------------------------------------------------------------- #
 def test_not_installed_offers_install_with_the_star_line_right_beside_it(world):
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     card = rows.miner
     assert world.checked and not world.checked[0][0], "setup.checks ran on the GUI thread"
     assert card.words.text() == "Not installed"
@@ -486,7 +487,7 @@ def test_install_opens_anki_miners_releases_page_and_the_star_line_its_github_pa
 def test_needs_setup_names_the_missing_piece_and_the_two_steps_with_copy_path(world):
     world.miner = miner_result("setup")
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     card = rows.miner
     assert card.words.text() == "Installed 3.7.0 — needs setup"
     assert [card.missing.itemAt(i).widget().text() for i in range(card.missing.count())] == [
@@ -514,7 +515,7 @@ def test_what_only_an_update_brings_offers_the_update_never_the_steps_by_hand(wo
                            "say": connect_setup.PROFILE_SAY.format(name="字幕"), "do": connect_setup.PROFILE_DO}
     world.miner = result
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     card = rows.miner
     assert card.words.text() == "Installed 3.7.0 — needs setup"
     assert not card.steps.isVisibleTo(page), "never the steps in Anki Miner's window"
@@ -527,7 +528,7 @@ def test_ready_offers_the_star_until_not_now_which_is_kept_in_local_data_never_s
     local data folder) and never settings.json; the small link stays, and a check again doesn't bring it back."""
     world.miner = miner_result("ready")
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     card = rows.miner
     assert card.words.text() == "Ready — Anki Miner 3.7.0"
     assert card.star_box.isVisibleTo(page) and not card.star_link.isVisibleTo(page)
@@ -673,7 +674,7 @@ def test_the_anki_miner_is_out_notice_shows_while_the_status_names_one(world):
     world.miner = miner_result("ready")
     world.update = {"version": "3.8.0", "url": "https://github.com/0xzerolight/anki_miner/releases/tag/v3.8.0"}
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     note = rows.miner.update_note
     assert note.isVisibleTo(page) and note.text() == "Anki Miner 3.8.0 is out"
     # round 8 row 45: a link's arc turns at its right end, after its words and inside it (`room(end=True)`)
@@ -695,7 +696,7 @@ def test_a_check_that_fails_says_so_and_still_offers_install(world, monkeypatch)
         raise OSError("Anki Miner's --api didn't answer")
     monkeypatch.setattr(setup, "checks", broken)
     page, store, rows, _fake = make(world)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     assert rows.miner.words.text() == S.MINER_NOT_CHECKED.format("Anki Miner's --api didn't answer")
     assert rows.miner.install.isVisibleTo(page) and rows.miner.check_again.isEnabled()
 
@@ -957,7 +958,7 @@ def test_the_wizards_finish_its_setup_ending_repaints_the_card_at_once(world, mo
     from app.services import anki_miner_setup as ams
     world.miner = miner_result("setup")
     page, rows, registry = _make_heard(world, language)
-    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
+    open_tool(page, "anki_miner")                         # (S13: its rows in its tool's panel, opened)
     card = rows.miner
     assert card.words.text() == "Installed 3.7.0 — needs setup" and card.steps.isVisibleTo(page)
 

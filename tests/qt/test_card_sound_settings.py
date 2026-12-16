@@ -20,6 +20,7 @@ pytest.importorskip("PyQt6")
 
 from app.connect import card_sound as cs, sentence_audio as sa, sound_source
 from app.connect.ledger import Ledger
+from app.qt.settings_tools import open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_strings as S
 from app.qt import strings
@@ -114,7 +115,7 @@ def test_card_look_draws_no_header_and_its_fold_shows_add_sound_while_tools_hold
     page.fold("card")
     assert wait_until(lambda: page.rows["card_sound_add"].isVisibleTo(page), 5)
     assert not page.rows["ai_audio"].isVisibleTo(page), "Tools' row stands on Tools' own screen only (S3)"
-    page.set_side("tools")
+    open_tool(page, "ai_voice")                           # (S13: its rows in its tool's panel, opened)
     assert page.rows["ai_audio"].isVisibleTo(page) is (lang == "ja" and found == "all")
 
 

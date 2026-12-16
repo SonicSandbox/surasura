@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication
 
+from app.qt.settings_tools import TOOL_OF, open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_live as live
@@ -223,14 +224,16 @@ def _lines_in_sight(widget):
 
 def test_the_rows_show_their_tag_and_their_what_you_get_line_behind_the_question_mark(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, dict(ALL_ON, connect_enabled=False))
-    page.set_side("tools")                                # (S3: every tagged row is a tool's, on Tools' own screen)
     for row_id, tag in S.ROW_TAGS.items():
+        open_tool(page, TOOL_OF[row_id])                  # (S13: every tagged row is a tool's, in its panel)
         view = page.rows[row_id]
         hidden = row_id == "ukai"           # (hidden while door.EXTENSION_ON is off: test_ukai_row shows its tag on)
         assert view.tag.text() == tag and (hidden or view.tag.isVisibleTo(page)), row_id
         assert view.label.text() == S.ROWS[row_id][0]
+    open_tool(page, "hato")
     hato = page.rows["hato"]                                                     # Kantan-S2: what you get behind its ?
     assert not hato.help.isVisibleTo(page) and hato.mark.isVisibleTo(page) and hato.mark.toolTip() == S.ROWS["hato"][1]
+    open_tool(page, "piyo")
     assert page.rows["practice_ai"].help.isVisibleTo(page)       # what goes to that AI's company: read before pressing
     assert page.live.parts["hato"]["mark"].accessibleName().startswith("hato:")   # (r1 #5) "not found" is hato's
     others = [v for r, v in page.rows.items() if r not in S.ROW_TAGS]

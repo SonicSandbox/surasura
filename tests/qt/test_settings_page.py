@@ -27,6 +27,7 @@ from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QWidget
 
+from app.qt.settings_tools import open_tool
 from app import plan_rules, settings_manager, theme
 from app.qt import bridge, freeze, motion, style, windows
 from app.qt import settings_catalog as catalog
@@ -578,7 +579,7 @@ def test_a_switch_that_shows_its_own_door_stays_under_the_hand_in_the_switch_col
 
     def right(w):
         return w.mapTo(page.body, QPoint(w.width(), 0)).x()
-    page.go_to("tools")
+    open_tool(page, "youtube")                            # (S13: its rows in its tool's panel, opened)
     QApplication.processEvents()
     assert not door.isVisibleTo(page)
     before = (switch.mapTo(page.body, QPoint(0, 0)).x(), view.height())
@@ -642,9 +643,8 @@ def test_a_click_never_scrolls_a_field_into_view_but_tab_may(qapp):
 # --- search ------------------------------------------------------------------------------------------------------------ #
 def test_search_filters_rows_by_label_help_and_key_words_and_hides_group_names(qapp):
     page, store = make_page(ALL_ON, "ja")
-    page.set_side("tools")                                # (S3: Tools' rows on its own screen)
-    houseki = page.rows["hato"].group                     # (S2: a group name is Tools' alone; chapters have none)
-    assert houseki.isVisibleTo(page)
+    open_tool(page, "hato")                               # (S13: Tools' group names retired; hato's row in its panel)
+    assert page.rows["hato"].isVisibleTo(page)
     page.search.edit.setText("telemetry")                 # a search word, not in the label
     assert page.rows["telemetry_enabled"].isVisibleTo(page)
     assert not page.rows["names_katakana"].isVisibleTo(page)
@@ -652,7 +652,7 @@ def test_search_filters_rows_by_label_help_and_key_words_and_hides_group_names(q
     page.search.edit.setText("katakana")
     assert page.rows["names_katakana"].isVisibleTo(page)
     page.search.edit.setText("hato")
-    assert page.rows["hato"].isVisibleTo(page) and not houseki.isVisibleTo(page)
+    assert page.rows["hato"].isVisibleTo(page)
     page.search.edit.setText("Particles and endings")     # the help line
     assert page.rows["connect_send_grammar"].isVisibleTo(page)
     assert store.calls == []
@@ -832,7 +832,7 @@ def test_a_write_that_turns_a_switch_shows_and_hides_its_rows(qapp, monkeypatch)
     assert not page.rows["connect_prestudied_only"].isVisibleTo(page)
     store.outside({"enable_junban": False})                # (S2: Card look holds Backfill's rows and Connect's)
     assert not page.slabs["card"].isVisibleTo(page) and not page.nav["card"].isVisibleTo(page)
-    page.set_side("tools")                                # (S3: on Tools' own screen)
+    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
     assert page.rows["put_back"].isVisibleTo(page)        # Put Anki back stays (N3)
 
 
@@ -876,7 +876,7 @@ def test_a_door_shows_only_while_its_opener_is_registered_and_available(qapp, mo
     anki = page.rows["anki_decks"].doors["anki"]
     junban = page.rows["junban_scope"].doors["junban"]
     assert anki.isVisibleTo(page)
-    page.set_side("tools")                                # (S3: 順's rows on Tools' own screen)
+    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
     assert not junban.isVisibleTo(page)                   # its module not found (yet)
     windows._found({"junban": True})                      # the look answered: every door row told
     assert junban.isVisibleTo(page)

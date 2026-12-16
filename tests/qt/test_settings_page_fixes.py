@@ -667,7 +667,7 @@ def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_n
     assert 3 in _flags(ignore) and 1 in _flags(swap)                     # S10: each other's a swap
     edited, _store = make_page(dict(ALL_ON, connect_enabled=True, loop_swap_flag=1), "ja")
     held = edited.rows["loop_swap_flag"].controls[0]
-    assert held.value() == 1                                              # shown as saved, never changed by the page
+    assert held.value() == 3            # S10: shown as the reader reads it (Swap's green), never changed by the page
     from app.connect import review_loop
     assert review_loop.move_flags(_store.get()) == \
         {review_loop.IGNORE: 1, review_loop.SWAP: 3}                     # ... read as Swap's default

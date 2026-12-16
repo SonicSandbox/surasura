@@ -60,6 +60,27 @@ def test_every_pick_from_every_pair_of_flags_leaves_the_two_moves_on_different_f
         assert after.get("loop_ignore_flag") != after.get("loop_swap_flag")
 
 
+@pytest.mark.parametrize("held", [{"loop_swap_flag": 5, "loop_ignore_flag": 5}, {"loop_swap_flag": True}])
+def test_a_hand_edited_clash_shows_and_keeps_the_flags_the_reader_acts_on(held):
+    # why (review S10 #1): a picker lit by the file's clash showed a flag the reader doesn't use, and a pick on the
+    # other move silently moved Swap onto it
+    flags = review_loop.move_flags(held)
+    assert catalog.value(SWAP, held, "ja") == flags[review_loop.SWAP]
+    assert catalog.value(IGNORE, held, "ja") == flags[review_loop.IGNORE]
+    free = next(n for n in range(1, 8) if n not in flags.values())
+    after = _apply(held, catalog.change(IGNORE, held, "ja", free)[0])
+    assert review_loop.move_flags(after) == {review_loop.IGNORE: free, review_loop.SWAP: flags[review_loop.SWAP]}
+
+
+def test_reset_this_chapter_puts_swap_back_even_when_i_know_it_held_its_green():
+    # why (review S10 #2): Swap's default refused while *I know it* still held green: one Reset left Swap as it was
+    settings = {"known_from_anki": ["flag:3"], "loop_swap_flag": 5, "loop_ignore_flag": 6}
+    out = catalog.reset_changes(catalog.rows("flags"), settings, "ja")
+    after = _apply(settings, out)
+    assert review_loop.move_flags(after) == {review_loop.IGNORE: 1, review_loop.SWAP: 3}
+    assert after["known_from_anki"] == ["suspended", "marked"]
+
+
 def test_i_know_it_with_a_flag_is_read_back_as_all_three_at_once():
     # why: the "and" rule (`known_signal.terms`): a card counts only with every state pressed in on it
     changes, _update = catalog.change(KNOWN, {}, "ja", ["marked", "flag:4", "suspended"])

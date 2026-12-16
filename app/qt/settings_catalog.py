@@ -340,7 +340,9 @@ def flag_swap(row, settings, new):
     out = {}
     if value_of(settings, keys[mine]) != new:
         out[keys[mine]] = new
-    if flags[other] == new or value_of(settings, keys[other]) == new:
+    # the other's written too when it takes this one's flag — or when the file says other than the reader reads (a
+    # hand-edited clash or non-flag): the move the learner didn't touch keeps the flag it acted on
+    if flags[other] == new or value_of(settings, keys[other]) != flags[other]:
         out[keys[other]] = flags[other] if flags[other] != new else flags[mine]    # (the reader's two differ)
     return out
 
@@ -917,6 +919,8 @@ def value(row, settings, language):
         return row.options[0] in _held(settings, row.keys[0], language)
     if row.id == CARD_ADDS:
         return _card_picks(settings, language)
+    if row.id in FLAG_KEYS_OF:                  # S10: the flag the reader acts on (`move_flags`), never a clash
+        return review_loop.move_flags(settings)[FLAG_KEYS_OF[row.id][0]]
     switch = row.kind == "toggle" or row.kind in ("tablets", "slider") and len(row.keys) > 1
     shown = {key: _one(settings, key, language) for key in row.keys}
     if switch:                  # a switch not in the defaults (the dashboard's `logic.hide_audio_button`) reads as off
@@ -1339,7 +1343,8 @@ def reset_changes(rows_, settings, language):
     (None), even one that reads as the unchosen value does today."""
     from app.services.settings import put, thaw
     work, out = thaw(settings), {}
-    for row in rows_:
+    # S10: *I know it* before Swap and Ignore — its default frees a flag theirs may need (`flag_swap` refuses one it holds)
+    for row in sorted(rows_, key=lambda r: r.id in FLAG_KEYS_OF):
         cleared = unchoose(row, work) if resets(row) else None
         if cleared is not None:
             for key in cleared:

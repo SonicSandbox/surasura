@@ -36,6 +36,9 @@ class Writer:
         self.asked.append(mine_line)
         return len(self.asked)
 
+    def pending(self):                      # a line asked stays queued until the test lands it (`line = …`)
+        return int(bool(self.asked) and self.asked[-1] != self.line)
+
     def options(self):
         return {"mine_line": self.line}
 
@@ -195,6 +198,36 @@ def test_a_hand_set_cap_lights_no_tile_and_a_library_that_cant_be_written_says_w
     assert writer.asked == [] and page.last_toast[0] != page.last_toast[0].replace("Saved", "")
     _land(store)
     assert tiles.value() == "full"
+
+
+def test_a_language_switch_drops_the_line_asked_of_the_last_library(chapter_page):
+    # why (review S10 #3, #4): ja's pending line lit zh's tiles until zh's store happened to hold it
+    writer = Writer(line=20)
+    page, _store = chapter_page(dict(ON, connect_backlog_cap=300), "ja", writer=writer)
+    chapter = page.flags_chapter
+    chapter.tiles._choose(chapter.tiles.values().index("small"))
+    assert chapter.line() == 3                                           # held: queued, not landed
+    chapter._switched("zh")
+    assert chapter._asked_line is None and chapter.line() == 20
+
+
+def test_a_press_that_writes_nothing_leaves_the_tiles_saying_what_holds(chapter_page):
+    # why (review S10 #6): the library read-only and the values already the start's: nothing lands, the press
+    # must not leave a tile lit that the settings don't hold
+    writer = Writer(line=7, reason="read-only")
+    page, store = chapter_page(dict(ON, connect_backlog_cap=300), "ja", writer=writer)
+    tiles = page.flags_chapter.tiles
+    assert tiles.value() is None                                         # 300 but the line at 7
+    calls = len(store.calls)
+    tiles._choose(tiles.values().index("full"))
+    assert len(store.calls) == calls and tiles.value() is None and "read-only" in page.last_toast[0]
+
+
+def test_two_flags_hand_edited_are_both_shown(chapter_page):
+    # why (review S10 #7): a hidden second flag still counts under "and" — it must show, to press out
+    page, _store = chapter_page(dict(ON, known_from_anki=["flag:2", "flag:4"]))
+    known = _controls(page)[2]
+    assert [p[1] for p in known._parts()] == ["suspended", "marked", "flag:2", "flag:4"]
 
 
 def test_every_painted_word_goes_through_scrub(chapter_page, monkeypatch):

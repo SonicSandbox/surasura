@@ -84,7 +84,8 @@ class FlagPicker(sc.Choice):
 
     def _held(self, value):
         """A hand-edited value that isn't a flag reads as the move's default (`review_loop.move_flags`)."""
-        return value if value in catalog.MOVE_FLAGS else review_loop.FLAG_DEFAULTS[self.move]
+        ok = not isinstance(value, bool) and value in catalog.MOVE_FLAGS
+        return value if ok else review_loop.FLAG_DEFAULTS[self.move]
 
     def set_value(self, value):
         super().set_value(self._held(value))
@@ -220,12 +221,11 @@ class KnownFlags(sc.Tablets):
 
     def _entries(self):
         out = [("option", term, f"{glyph}  {word}") for term, (glyph, word) in FS.KNOWN_STATES.items()]
-        n = self.flag()
-        if n is not None:
-            out.append(("option", f"flag:{n}", FS.FLAG_NAMES[n - 1]))
-        elif self.picking:
+        flags = [int(v[5:]) for v, _l, _t in self._options if v in self._picked and v.startswith("flag:")]
+        out += [("option", f"flag:{n}", FS.FLAG_NAMES[n - 1]) for n in flags]     # (two: hand-edited, both shown)
+        if not flags and self.picking:
             out += [("flag", m, FS.FLAG_NAMES[m - 1]) for m in catalog.MOVE_FLAGS]
-        else:
+        elif not flags:
             out.append(("bed", None, FS.ADD_FLAG))
         return out
 
@@ -418,10 +418,18 @@ class FlagsChapter:
             self.tiles.changed.connect(self._start)
             slot.layout().addWidget(self.tiles)
         page.bridge.settings_written.connect(self._written)
-        page.language_set.connect(lambda _language: self._light())
+        page.language_set.connect(self._switched)
+        switched = getattr(page.shell, "library_switched", None)
+        if switched is not None:                # a language switch's new library bridge (after Settings followed)
+            switched.connect(self._switched)
         self._hear()
 
     # --- Ahead ----------------------------------------------------------------------------------------------- #
+    def _switched(self, *_args):
+        """Another language's library: its bridge heard, a line asked of the last one dropped, the tiles lit again."""
+        self._asked_line = None
+        self._light()
+
     def _hear(self):
         heard = getattr(self.page.shell, "library_bridge", None)
         if heard is self._heard:
@@ -444,7 +452,12 @@ class FlagsChapter:
             options = {}
         held = options.get("mine_line", LINE_DEFAULT) if options else None
         if self._asked_line is not None:
-            if held == self._asked_line:
+            writer = getattr(self.page.services, "writer", None)
+            try:
+                waiting = bool(writer.pending()) if writer is not None else False
+            except Exception:
+                waiting = False
+            if held == self._asked_line or not waiting:     # landed, or no longer on the writer's queue
                 self._asked_line = None
             else:
                 return self._asked_line
@@ -467,9 +480,11 @@ class FlagsChapter:
         settings = page._settings()
         before = (catalog.value_of(settings, "connect_backlog_cap"), settings.get(setup_wizard.PRESTUDIED_KEY),
                   self.line())
-        self._write(settings, setup_wizard._start_writes({"start": start}, settings, language),
-                    setup_wizard.START_SIZES[start][1])
+        changes = setup_wizard._start_writes({"start": start}, settings, language)
+        self._write(settings, changes, setup_wizard.START_SIZES[start][1])
         why = self._set_line(setup_wizard.START_SIZES[start][0])
+        if not changes and (why or self._asked_line is None):       # nothing written: the tiles say what holds
+            self._light()
         said = FS.LINE_NOT_WRITTEN.format(why=why) if why else S.SAVED     # (the cap and the switch are written)
         page._toast(said, lambda: page._undo(lambda: self._put_back(language, before)))
 
@@ -493,7 +508,8 @@ class FlagsChapter:
             return why
         self._asked_line = n
         try:
-            writer.set_options(mine_line=n)
+            if writer.set_options(mine_line=n) is None:     # refused after all (`Writer.reason` raced)
+                self._asked_line = None
         except Exception as e:                          # the store refused: said in the log, the tiles follow it
             self._asked_line = None
             applog.log("settings", f"Ahead: the line not written: {e!r}")

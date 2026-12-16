@@ -440,7 +440,7 @@ class Slab(QWidget):
         line = col = 0
         for w in shown:
             row = getattr(w, "row", None)
-            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in catalog.STACKED or w in wide
+            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED or w in wide
             if across:
                 if col:
                     line, col = line + 1, 0
@@ -721,7 +721,8 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
+        words = 0 if self.row.id in catalog.PICTURES else self._words_min() // 2    # (a picture shows no words)
+        return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
         """Side by side when `width` (the row's own) holds both, else the words above the control; a `links` block's

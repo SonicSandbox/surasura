@@ -43,6 +43,7 @@ from app import plan_rules, settings_manager
 from app.connect import settings_values
 from app.connect import known_signal, review_loop
 from app.qt import settings_ch_cards_strings as CARD_S
+from app.qt import settings_ch_flags_strings as FLAG_S
 from app.qt import settings_strings as S
 from app.qt import settings_ch_shelf_strings as SHELF
 from app.qt import settings_words_strings as WORDS_S
@@ -51,9 +52,10 @@ from app.services import tools_found
 
 # S5: the *Your words* chapters' own strings laid over the shared table (BUILD-PLAN § 5.2 #19)
 S.ROWS.update(WORDS_S.ROWS)
-# S8: a chapter's own strings table laid over the shared one (BUILD-PLAN § 5.2 #19): Card look's rows' words
+# S8: a chapter's own strings table laid over the shared one (BUILD-PLAN § 5.2 #19): Card look's rows' words; S10:
+# Ahead's and Flags'
 for _table, _own in ((S.ROWS, CARD_S.ROWS), (S.OPTIONS, CARD_S.OPTIONS), (S.OPTION_LINES, CARD_S.OPTION_LINES),
-                     (S.OPTION_TIPS, CARD_S.OPTION_TIPS)):
+                     (S.OPTION_TIPS, CARD_S.OPTION_TIPS), (S.ROWS, FLAG_S.ROWS)):
     _table.update(_own)
 
 Section = namedtuple("Section", "id icon name")
@@ -151,8 +153,8 @@ FILLED_BY = {
     # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
     "know_picture": _WORDS, "level_picture": _WORDS, "words_picture": _WORDS,      # S5 (level's: hidden, its control)
     "focus_picture": _SENTENCES, "line_picture": _SENTENCES, "length_picture": _SENTENCES,
-    "spoil_picture": _SENTENCES, "card_picture": "app.qt.settings_ch_cards", "ahead_picture": "pending: S10 (L3)",
-    "flags_picture": "pending: S10 (L3)",
+    "spoil_picture": _SENTENCES, "card_picture": "app.qt.settings_ch_cards", "ahead_picture": "app.qt.settings_ch_flags",
+    "flags_picture": "pending: none — r7 draws no picture here, so it stays hidden (S10, L3)",
     "library_picture": _SHELF, "journey_picture": _SHELF, "app_picture": _SHELF,      # S11 (L4): Your shelf
     "new_episode": _SHELF,                      # S11: *A new episode*, over the placing rules' two defaults
 }
@@ -332,7 +334,7 @@ def _needs_miner(settings, language, ctx):
 
 # --- the review loop's moves (Mado-LT) ------------------------------------------------------------------------------ #
 MOVE_FLAGS = tuple(range(1, 8))             # Anki's flags 1 … 7 (red, orange, green, blue, pink, turquoise, purple)
-MOVE_ROWS = ("known_from_anki", "loop_swap_flag", "loop_ignore_flag")     # the three move cards, in order
+MOVE_ROWS = ("loop_swap_flag", "loop_ignore_flag", "known_from_anki")     # the three move cards, in order (S10: r7's)
 
 
 def taken_flags(row, settings):
@@ -342,8 +344,33 @@ def taken_flags(row, settings):
     known = set(known_signal.terms(settings))
     if row.id == "known_from_anki":
         return {f"flag:{n}" for n in flags.values()}
-    other = flags[review_loop.IGNORE if row.id == "loop_swap_flag" else review_loop.SWAP]
-    return {other} | {int(t[5:]) for t in known if t.startswith("flag:")}
+    return {int(t[5:]) for t in known if t.startswith("flag:")}
+
+
+def flag_swap(row, settings, new):
+    """S10: Swap's or Ignore's pick of `new` -> the changes to write: the move's flag, and — `new` being the other
+    move's (as the reader reads it, or as the file holds it) — the other move takes this one's flag (one job per flag,
+    `review_loop.move_flags`; never shared). Only what moves is written ({} for this move's own flag). ValueError for
+    a flag *I know it* holds, or not one of Anki's seven."""
+    if row.id not in FLAG_KEYS_OF:
+        raise ValueError(f"not a move's flag: {row.id}")
+    if isinstance(new, bool) or new not in MOVE_FLAGS or new in taken_flags(row, settings):
+        raise ValueError(f"not a choice of {row.id}: {new!r}")
+    flags = review_loop.move_flags(settings)
+    mine, other = FLAG_KEYS_OF[row.id]
+    keys = review_loop.FLAG_KEYS
+    out = {}
+    if value_of(settings, keys[mine]) != new:
+        out[keys[mine]] = new
+    # the other's written too when it takes this one's flag — or when the file says other than the reader reads (a
+    # hand-edited clash or non-flag): the move the learner didn't touch keeps the flag it acted on
+    if flags[other] == new or value_of(settings, keys[other]) != flags[other]:
+        out[keys[other]] = flags[other] if flags[other] != new else flags[mine]    # (the reader's two differ)
+    return out
+
+
+FLAG_KEYS_OF = {"loop_swap_flag": (review_loop.SWAP, review_loop.IGNORE),
+                "loop_ignore_flag": (review_loop.IGNORE, review_loop.SWAP)}
 
 
 # --- the rows ------------------------------------------------------------------------------------------------------ #
@@ -531,15 +558,19 @@ ROWS = (
     _row("junban_tag", "card", "text", ("junban_tag",), adv=True, when=_JUNBAN_ON),
 
     # ── ahead: *How far ahead should cards be ready?* ─────────────────────────────────────────────────────────────── #
-    _picture("ahead"),
+    # S10 (r7): Ahead's three starts, drawn by `settings_ch_flags` through setup's own writes (`START_SIZES`); the
+    # three values they write sit in the fold, for a hand-set start
+    _picture("ahead")._replace(when=_CONNECT),
     _row("connect_enabled", "ahead", "custom", ("connect_enabled",), when=_connect_switch),  # P5: Connect's switch
     _row("connect_needs_miner", "ahead", "status", when=_needs_miner),                       # row 13: until it's found
-    _row("mine_line", "ahead", "custom", when=_CONNECT),                                     # P6: the store's line
-    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
-    _row("connect_prestudied_only", "ahead", "toggle", ("connect_prestudied_only",), when=_CONNECT),
-    _row("connect_backlog_cap", "ahead", "number", ("connect_backlog_cap",), when=_CONNECT, bounds=(0, 5000)),
     _row("new_cards_a_day", "ahead", "custom", ("words_per_day",), bounds=(0, None)),       # P9: Anki's own value
     _row("connect_open_anki", "ahead", "choice", ("connect_open_anki",), options=(False, True), when=_CONNECT),
+    # S10: the three values the starts write, in the fold — a hand-set start lights no tile
+    _row("mine_line", "ahead", "custom", adv=True, when=_CONNECT),       # P6: the store's line
+    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
+    _row("connect_prestudied_only", "ahead", "toggle", ("connect_prestudied_only",), adv=True, when=_CONNECT),
+    _row("connect_backlog_cap", "ahead", "number", ("connect_backlog_cap",), adv=True, when=_CONNECT,
+         bounds=(0, 5000)),
     # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
     # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
     _row("connect_card_pace", "ahead", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
@@ -574,13 +605,15 @@ ROWS = (
     # card's flag, read only while Connect is on (`anki_sync.read_known_signal`); a flag one move holds is never
     # another's pick (`options`), and the reader decides what a clash means (`review_loop.move_flags`)
     _picture("flags"),
-    _row("known_from_anki", "flags", "tablets", ("known_from_anki",),
-         options=tuple(term for term, _label in settings_values.KNOWN)),
     # Mado-LT 4: a list, not three side by side — its longest words, and a held fourth (順's *5 minutes after*), set
     # side by side at Large text were wider than a small window's page: opening the fold widened the page past its
     # view (its right edge cut off) and laid and painted it all again
     _row("loop_swap_flag", "flags", "select", ("loop_swap_flag",), options=MOVE_FLAGS, when=_CONNECT),
     _row("loop_ignore_flag", "flags", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
+    # S10 (r7): Swap, Ignore, then *I know it* — each drawn by `settings_ch_flags` (a seven-flag picker; Suspended ·
+    # Marked + ＋ flag), the rows keeping their kinds
+    _row("known_from_anki", "flags", "tablets", ("known_from_anki",),
+         options=tuple(term for term, _label in settings_values.KNOWN)),
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md):
     # *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "flags", "choice", ("swap_in_place",), options=(True, False), adv=True, when=_CONNECT),
@@ -939,6 +972,8 @@ def value(row, settings, language):
         return row.options[0] in _held(settings, row.keys[0], language)
     if row.id == CARD_ADDS:
         return _card_picks(settings, language)
+    if row.id in FLAG_KEYS_OF:                  # S10: the flag the reader acts on (`move_flags`), never a clash
+        return review_loop.move_flags(settings)[FLAG_KEYS_OF[row.id][0]]
     switch = row.kind == "toggle" or row.kind in ("tablets", "slider") and len(row.keys) > 1
     shown = {key: _one(settings, key, language) for key in row.keys}
     if switch:                  # a switch not in the defaults (the dashboard's `logic.hide_audio_button`) reads as off
@@ -957,8 +992,8 @@ def options(row, settings, language):
     labels, lines = S.OPTIONS.get(row.id, {}), S.OPTION_LINES.get(row.id, {})
     if row.id == CARD_ADDS:                     # S8: the chips this language shows
         return tuple((key, labels.get(key, key), "") for key in card_chips(language))
-    if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick
-        taken = taken_flags(row, settings)
+    if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick (S10:
+        taken = taken_flags(row, settings)      # the other move's is, Swap's and Ignore's swapped: `flag_swap`)
         return tuple((v, labels.get(v, str(v)), lines.get(v, "")) for v in (row.options or ()) if v not in taken)
     if row.id in PROGRAM_ROWS:
         labels = dict(labels, program=program_label(row, settings)[0])
@@ -1106,6 +1141,8 @@ def find(query, settings, language, ctx=frozenset()):
         if row.section in chapters and not row.adv:
             found.append(row.id)
             continue
+        if q and row.id in PICTURES:          # (its words are its chapter's question: found by naming the chapter)
+            continue
         labels = [label for _v, label, _l in options(row, settings, language)]
         # a9.1: a door's own words find its row too (one opener per window: *Preview a video…* is on its switch)
         labels += [(S.ROW_DOORS.get(row.id, {}).get(name) or S.DOORS.get(name, ("",)))[0] for name in row.door]
@@ -1178,9 +1215,12 @@ def change(row, settings, language, new):
     write time. `new` by kind: a bool, a value, a number; `range` a (low, high) pair; `tablets` the picks (a list
     value's values, or several bool keys' keys on — a {key: bool} dict too); `list` the items; the level a band name (a hand
     pick: Automatic goes off with it, S2) or {"logic.selection.auto": bool}; the placing rules (source, target) — Wait
-    removes a source that has no default — or the whole {source: target} dict."""
+    removes a source that has no default — or the whole {source: target} dict; Swap's or Ignore's the other's flag:
+    both moves' flags, swapped (S10, `flag_swap`)."""
     if not row.keys:
         return {}, None
+    if row.id in FLAG_KEYS_OF:
+        return flag_swap(row, settings, new), None
     if row.keys[0] in PER_LANGUAGE:
         return _per_language(row, settings, language, new)
     if _member(row):
@@ -1371,7 +1411,8 @@ def reset_changes(rows_, settings, language):
     (None), even one that reads as the unchosen value does today."""
     from app.services.settings import put, thaw
     work, out = thaw(settings), {}
-    for row in rows_:
+    # S10: *I know it* before Swap and Ignore — its default frees a flag theirs may need (`flag_swap` refuses one it holds)
+    for row in sorted(rows_, key=lambda r: r.id in FLAG_KEYS_OF):
         cleared = unchoose(row, work) if resets(row) else None
         if cleared is not None:
             for key in cleared:
@@ -1471,21 +1512,32 @@ def route_answers(settings, language, figures=None):
     return [(chapter, found[chapter]) for chapter in ROUTE]
 
 
+def ahead_start(settings, language, line):
+    """S10: the start (setup's `START_SIZES`) the three values are — this language's cap, the store's line (`line`;
+    None while unread: any), Pre-studied's switch — or None (a hand-set one: no tile lit)."""
+    from app.services import setup_wizard
+    try:
+        cap = _one(settings, "connect_backlog_cap", language)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    prestudied = value_of(settings, setup_wizard.PRESTUDIED_KEY) is True
+    for start in setup_wizard.starts():
+        size_line, size_cap = setup_wizard.START_SIZES[start]
+        if cap == size_cap and line in (None, size_line) and prestudied == (start == "prestudied"):
+            return start
+    return None
+
+
 def _ahead(settings, language, line):
-    """Ahead's answer: the start its values are (setup's `START_SIZES`: the cap, the line when read, Pre-studied's
-    switch), else *N waiting*."""
-    from app.services.setup_wizard import START_SIZES
+    """Ahead's answer: the start its values are (`ahead_start`), else Pre-studied's switch, else *N waiting*."""
     try:
         cap = _one(settings, "connect_backlog_cap", language)
     except (ValueError, TypeError, AttributeError):
         return ""
-    if value_of(settings, "connect_prestudied_only"):
-        return S.ANSWERS["ahead"]["prestudied"]
-    for start in ("small", "full"):
-        size_line, size_cap = START_SIZES[start]
-        if cap == size_cap and line in (None, size_line):
-            return S.ANSWERS["ahead"][start]
-    return S.ANSWERS["ahead_cap"].format(n=cap)
+    start = ahead_start(settings, language, line)
+    if start is None and value_of(settings, "connect_prestudied_only"):
+        start = "prestudied"
+    return S.ANSWERS["ahead"][start] if start else S.ANSWERS["ahead_cap"].format(n=cap)
 
 
 # --- *Sentences from* (SOURCE-PREF): its lines, the presets, the lit one ------------------------------------------ #

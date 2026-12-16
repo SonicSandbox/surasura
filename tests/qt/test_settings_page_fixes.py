@@ -634,23 +634,26 @@ def _flags(control):
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_move_cards_flag_picked_leaves_the_other_moves_lists_at_once_and_writes_its_one_key(qapp, language):
-    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag one move holds is never another's pick.
-    Ignore moved to Purple: the write is that one key, and once it lands Swap's list and Known's tablets give Purple up
-    and take Red back — the moves' rows only are shown again (a redraw touches what changed), the controls kept."""
+    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag Known holds is never a move's pick, and
+    (S10) the other move's is a swap: both keys written, never one flag for both. Ignore moved to Purple: the write is
+    that one key, and once it lands Known's tablets give Purple up and take Red back — only the rows that changed are
+    shown again, the controls kept."""
     page, store = make_page(dict(ALL_ON, connect_enabled=True), language)
     known, swap, ignore = (page.rows[r].controls[0] for r in ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"))
     assert isinstance(swap, sc.Select) and isinstance(ignore, sc.Select) and isinstance(known, sc.Tablets)
     assert swap.value() == 3 and ignore.value() == 1                     # green and red by default
-    assert _flags(swap) == [2, 3, 4, 5, 6, 7] and _flags(ignore) == [1, 2, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
+    assert _flags(swap) == _flags(ignore) == [1, 2, 3, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
     paints = dict(page.paints)
     assert _written(store, ignore, 7) == [{"loop_ignore_flag": 7}]
     store.land()
     assert page.rows["loop_ignore_flag"].controls[0] is ignore and ignore.value() == 7
-    assert _flags(swap) == [1, 2, 3, 4, 5, 6] and swap.value() == 3      # Purple gone, Red free again
-    assert _flags(known) == [1, 2, 4, 5, 6]
+    assert _flags(swap) == [1, 2, 3, 4, 5, 6, 7] and swap.value() == 3   # Purple is a swap, as Red was
+    assert _flags(known) == [1, 2, 4, 5, 6]                              # Purple gone, Red free again
     changed = {r for r in page.paints if page.paints[r] != paints.get(r, 0)}
     assert changed <= {"known_from_anki", "loop_swap_flag"}, changed       # Ignore itself already showed its pick
-    assert "loop_swap_flag" in changed and "known_from_anki" in changed
+    assert "known_from_anki" in changed
+    # S10: Swap on Ignore's Purple swaps them — both keys in one write (one Undo)
+    assert _written(store, swap, 7) == [{"loop_swap_flag": 7, "loop_ignore_flag": 3}]
 
 
 def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_never_offered(qapp):
@@ -663,10 +666,10 @@ def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_n
         [{"known_from_anki": ["suspended", "flag:2"], "known_from_anki_chosen": True}]
     store.land()
     assert 2 not in _flags(swap) and 2 not in _flags(ignore)
-    assert 3 not in _flags(ignore) and 1 not in _flags(swap)             # each other's still out
+    assert 3 in _flags(ignore) and 1 in _flags(swap)                     # S10: each other's a swap
     edited, _store = make_page(dict(ALL_ON, connect_enabled=True, loop_swap_flag=1), "ja")
     held = edited.rows["loop_swap_flag"].controls[0]
-    assert held.value() == 1                                              # shown as saved, never changed by the page
+    assert held.value() == 3            # S10: shown as the reader reads it (Swap's green), never changed by the page
     from app.connect import review_loop
     assert review_loop.move_flags(_store.get()) == \
         {review_loop.IGNORE: 1, review_loop.SWAP: 3}                     # ... read as Swap's default

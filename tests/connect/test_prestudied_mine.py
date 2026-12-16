@@ -233,7 +233,7 @@ def test_the_row_sits_beside_keep_up_to_in_settings_ahead_shown_with_connect():
     ids = [r.id for r in catalog.ROWS if r.section == "ahead"]     # S2: the Ahead chapter
     assert KEY in ids and abs(ids.index(KEY) - ids.index("connect_backlog_cap")) == 1, "beside Keep up to"
     row = next(r for r in catalog.ROWS if r.id == KEY)
-    assert row.kind == "toggle" and row.keys == (KEY,) and not row.adv
+    assert row.kind == "toggle" and row.keys == (KEY,) and row.adv      # S10: in Ahead's fold (*Pre-studied only* is a tile)
     label, help_ = S.ROWS[KEY][:2]
     assert label == "Mine only episodes I’ve pre-studied" and help_, "its line behind the ?"
 

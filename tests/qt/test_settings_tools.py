@@ -383,7 +383,11 @@ def test_tools_opens_with_no_call_off_the_machine(qapp, monkeypatch):
 
 def test_the_listening_voices_are_read_when_the_pages_look_answers_after_the_first_build(qapp, monkeypatch):
     """The window makes the page with no look handed in: AI voice's tile stands only once the look answers, and the
-    voices are read then (once), never before the first build turn."""
+    voices are read then (once), never before the first build turn. The look finds the AI voice's module even where
+    it isn't (GitHub's public checkout has no `modules/irodori`): the read after the look is what is proved here."""
+    from app.qt import settings_catalog as catalog
+    found = catalog.installed_modules
+    monkeypatch.setattr(catalog, "installed_modules", lambda: found() | {"modules.irodori"})
     monkeypatch.setattr(st, "listening_voices", lambda: ["Woman, 20s"])
     page, _store = make_page(ALL_ON, "ja", found=None)
     slab = _tools(page)

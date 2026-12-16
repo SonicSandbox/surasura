@@ -250,9 +250,10 @@ class Walk(QObject):
                              failed=lambda info: applog.log("settings", f"the route's progress not kept: {info[1]}"))
 
     def steps(self):
-        """The route's chapters the page shows now (Card look with 順 off shows nothing: never walked to)."""
-        settings, ctx = self.page._settings(), self.page._ctx()
-        return [c for c in catalog.ROUTE if self.page._section_shows(c, settings, ctx)]
+        """The route's chapters the page shows now (Card look with 順 off shows nothing: never walked to) — read from
+        their list lines, which each visibility pass shows or hides by the same rule (`_show_section`): a pass asks each
+        row's rule once, never again here."""
+        return [c for c in catalog.ROUTE if c in self.page.nav and not self.page.nav[c].isHidden()]
 
     def resumes(self):
         """The chapter *Carry on* goes to, or None (*Walk it again*). Before the read lands: None, as S3 drew it."""

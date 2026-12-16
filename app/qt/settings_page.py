@@ -1142,6 +1142,10 @@ class SettingsPage(QWidget):
         listed.setObjectName("settingslistbody")
         self.list_scroll.setWidget(listed)
         nav.addWidget(self.list_scroll, 1)
+        from app.qt import settings_tools       # S13: the Tools side's own list (its tools), in the list's place there
+        self.tools_list = settings_tools.ToolsList(self, self.nav_panel)
+        self.tools_list.setVisible(False)
+        nav.addWidget(self.tools_list, 1)
         nav = QVBoxLayout(listed)
         nav.setContentsMargins(0, 0, 0, 0)
         self.nav_heads = {}                   # act id -> its head above its chapters
@@ -1257,6 +1261,8 @@ class SettingsPage(QWidget):
             return
         self.side = side
         self._let_go()
+        self.list_scroll.setVisible(side == "settings")
+        self.tools_list.setVisible(side == "tools")
         if side == "tools":
             self._finish_build_of("tools")
         self._refresh_visibility(anchor=None, fallback=False)
@@ -1506,6 +1512,9 @@ class SettingsPage(QWidget):
             slab = self.slabs.get(section.id)
             if slab is None:
                 continue
+            if hasattr(slab, "tab_chain"):                        # S13: Tools' tiles, then each row's panels
+                chain += slab.tab_chain(self.rows)
+                continue
             handle = [slab.more]                                  # S3: the fold's handle above its rows, as drawn
             for row in catalog.rows(section.id):
                 if row.adv and handle:
@@ -1596,7 +1605,11 @@ class SettingsPage(QWidget):
         if slab is None:
             order = [s.id for s in catalog.SECTIONS]
             index = order.index(section_id)
-            slab = Slab(catalog.SECTIONS[index], tint=False, parent=self.column)
+            if section_id == "tools":                  # S13: the shelf, each tool's rows in its panel
+                from app.qt import settings_tools
+                slab = settings_tools.ToolsSlab(catalog.SECTIONS[index], False, self.column, self)
+            else:
+                slab = Slab(catalog.SECTIONS[index], tint=False, parent=self.column)
             slab.more.clicked.connect(lambda _c=False, s=section_id: self.fold(s))
             slab.show_me.clicked.connect(lambda _c=False, s=slab: s.needs_now and self.reveal(s.needs_now[1]))
             slab.reset.clicked.connect(lambda _c=False, s=section_id: self.reset_section(s))
@@ -2224,7 +2237,9 @@ class SettingsPage(QWidget):
             _unsized(slab.more_row, folds)
             slab.more_row.setVisible(folds)
         slab.set_open(opened, adv_count)
-        slab_shows = bool(any_main or adv_count) and (matches is not None or self.on_side(section_id))
+        named = getattr(slab, "named", None)                # S13: a tool found by its name alone (tsubasa)
+        found = bool(any_main or adv_count) or (matches is not None and named is not None and named(self._query))
+        slab_shows = found and (matches is not None or self.on_side(section_id))
         if slab.isHidden() == slab_shows:
             slab.setVisible(slab_shows)
         if tint:
@@ -2403,8 +2418,10 @@ class SettingsPage(QWidget):
         if row is not None and row.adv and section_id not in self._open:
             self._open.add(section_id)
             self._refresh_visibility(anchor=self.slabs[section_id].more)
-        self._settle()
         slab = self.slabs.get(section_id)
+        if row_id and hasattr(slab, "show_row"):
+            slab.show_row(row_id)                     # S13: a tool's row: its panel opened first
+        self._settle()
         view = self.rows.get(row_id) if row_id else self._first_shown_row(section_id)
         widget = view if view is not None else slab
         if widget is None or widget.isHidden():

@@ -2,8 +2,9 @@
 bridge's `ukai_asked`; Ukai SPEC §0 U4: one Allow, nothing typed).
 
 What a wrong answer would cost a learner: Ukai's ask never reaching the window (pairing impossible), or reaching it on
-the door's thread (a crash); a card that pairs on Esc, a click beside it or *Not now*; a code or warning left on the
-card though only Ukai's pinned ids reach it (UKAI-PAIR-1: nothing to match); and, while the class is off, any card.
+the door's thread (a crash); a card that pairs on Esc, a click beside it or *Not now*; a code left on the card
+(UKAI-PAIR-1: only Ukai's pinned ids reach it, nothing to match); the unpacked id's caution missing (its key is
+public); and, while the class is off, any card.
 """
 import http.client
 import json
@@ -102,7 +103,7 @@ def test_ukais_ask_opens_the_allow_card_with_no_code_and_allow_pairs(main, paire
     words = _texts(card)
     assert set(asked) == {"ok", "pair", "wait_s"}, "no code in the answer"
     assert "Allow 鵜 Ukai to send to Surasura?" in words and "鵜飼" not in words, "U1: the one character"
-    assert strings.UKAI_ALLOW_SOURCE in words and "⚠" not in words, "only Ukai's ids reach a card: no warning line"
+    assert strings.UKAI_ALLOW_UNPACKED in words, "the unpacked id's key is public: the caution line"
     assert not any(ch.isdigit() for ch in words), "no code to match"
     assert _call(paired_door, "GET", "/v1/pair/" + asked["pair"])[1]["state"] == "waiting"
     _press(card, strings.UKAI_ALLOW_YES)
@@ -149,8 +150,8 @@ def test_a_newer_ask_drops_the_card_whose_pairing_was_let_go(main):
 
     pairing = Pairing()
     old = ukai_pairing.Request("a" * 22, ORIGIN, ORIGIN.split("//")[1], None, "1.0.0", False)
-    # (told apart by its store line)
-    new = ukai_pairing.Request("b" * 22, ORIGIN, ORIGIN.split("//")[1], "Edge Add-ons", "1.0.0", False)
+    other = "aapbdbdomjkkjkaonfhkkikfgjllcleb"          # a store's Ukai: told apart by its store line
+    new = ukai_pairing.Request("b" * 22, "chrome-extension://" + other, other, "Edge Add-ons", "1.0.0", False)
     ukai_allow.ask(main, pairing, old)
     assert wait_until(lambda: _card(main) is not None, 5)
     ukai_allow.ask(main, pairing, new)

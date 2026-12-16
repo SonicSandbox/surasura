@@ -2,10 +2,11 @@
 token's file adapted from #474's `online_receiver.token_path` / `kept_token`, by mattias).
 
 **One Allow, nothing typed or matched** (Sonic, U4: "zero resistance"; no code since contract 7, UKAI-PAIR-1):
-Ukai asks, Surasura's window shows *Allow 鵜 Ukai to send to Surasura?*, and the learner's Allow is the switch. Only
-Ukai can ask: its extension ids are pinned (`UKAI_IDS`: the id the manifest's `"key"` gives every unpacked Ukai, and
-each store's id once Ukai is listed); any other extension is refused before a card. Two routes on the door's
-extension class (`app/door.py` `Extension`, both `open`: they need no token):
+Ukai asks, Surasura's window shows *Allow 鵜 Ukai to send to Surasura?*, and the learner's Allow is the switch (it
+stays the only gate). Only an extension with one of Ukai's pinned ids can ask (`ukai_ids()`: `DEV_ID`, the id the
+manifest's `"key"` gives every unpacked Ukai — a public key, so any extension loaded unpacked can claim it: the card
+says so — and each store's id once Ukai is listed); any other extension is refused before a card. Two routes on the
+door's extension class (`app/door.py` `Extension`, both `open`: they need no token):
 
 - `POST /v1/pair` (a pinned Origin, `chrome-extension://<32 letters a-p>`, Chrome's id; body `{"version"}`) ->
   `{"pair": <id>, "wait_s"}` and the window's card opens (`ask(Request)`, on the door's thread); any other Origin:
@@ -46,19 +47,21 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{32}\Z")    # `secrets.token_urlsafe(24)`: 192
 MAX_BODY = 4096
 DEV_ID = "anmealdhabopknliojdjdmpnlndimgac"   # every unpacked Ukai's id: fixed by its manifest's "key" (Ukai's
                                               # test/pack.test.js checks the key gives this id)
-STORE_IDS = {}                  # Ukai's store ids -> the store's name, for the card (filled when Ukai is listed)
+STORE_IDS = {}                  # Ukai's store ids -> the store's name, for the card (filled when Ukai is listed:
+                                # a Surasura carrying a store's id must be out before that store's Ukai)
+NOT_UKAI = "Surasura doesn't know this extension: if it is Ukai, update it, then press Connect again."
 WAITING, ALLOWED, DENIED = "waiting", "allowed", "denied"
 _UNREAD = object()
 
 
 def ukai_ids():
-    """Ukai's pinned ids -> where that Ukai came from (a store's name; None: built from its source)."""
+    """Ukai's pinned ids -> where that Ukai came from (a store's name; None: loaded unpacked, the card cautions)."""
     return {DEV_ID: None, **STORE_IDS}
 
 
 @dataclass(frozen=True)
 class Request:
-    """What the window's card shows: `ext_id` Chrome's id, `store` the store's name (None: Ukai built from its source),
+    """What the window's card shows: `ext_id` Chrome's id, `store` the store's name (None: Ukai loaded unpacked),
     `replaces` another pairing is kept now."""
     id: str
     origin: str
@@ -124,7 +127,7 @@ class Pairing:
             raise _error("Only Ukai, from Chrome or Edge, can pair with Surasura.", "refused", 403)
         ids = ukai_ids()
         if found.group(1) not in ids:
-            raise _error("This extension isn't Ukai: only Ukai can pair with Surasura.", "refused", 403)
+            raise _error(NOT_UKAI, "refused", 403)
         body = call.json(MAX_BODY)
         version = body.get("version", "")
         if not isinstance(version, str) or (version and not VERSION.match(version)):

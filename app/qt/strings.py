@@ -2683,7 +2683,8 @@ ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title m
 #     PROVISIONAL)
 UKAI_ALLOW_TITLE = "Allow 鵜 Ukai to send to Surasura?"
 UKAI_ALLOW_STORE = "Ukai from the {store}."
-UKAI_ALLOW_SOURCE = "Ukai built from its source."
+UKAI_ALLOW_UNPACKED = ("⚠ Ukai loaded unpacked (Developer mode): allow it only if you loaded it yourself and just "
+                       "pressed Connect.")
 UKAI_ALLOW_REPLACES = "It takes the place of the Ukai paired now."
 UKAI_ALLOW_YES = "Allow"
 UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on this computer only\n"

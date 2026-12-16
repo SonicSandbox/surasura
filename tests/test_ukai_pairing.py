@@ -1,10 +1,11 @@
 """鵜 Ukai's pairing (app/services/ukai_pairing.py; Ukai SPEC §0 U4, §6 U-S1; the token's file adapted from #474):
-`POST /v1/pair` from one of Ukai's pinned ids -> the window's Allow card (no code since contract 7, UKAI-PAIR-1) ->
-`GET /v1/pair/<id>` hands the token over once; any other extension is refused before a card.
+`POST /v1/pair` from one of Ukai's pinned ids -> the window's Allow card (no code since contract 7, UKAI-PAIR-1)
+-> `GET /v1/pair/<id>` hands the token over once; any other extension is refused before a card.
 
 What a wrong answer would cost a learner: a web page, another extension or a replayed request getting the token (and
 with it posting into their library or reading what waits to be recorded); a pairing nobody allowed; a *Not now* that
-pairs anyway; another extension (not Ukai) getting as far as a card the learner might allow; *Forget Ukai* that still lets the old token in until a restart; the token in settings.json (it ships in
+pairs anyway; another extension (not Ukai) getting as far as a card the learner might allow; *Forget Ukai* that
+still lets the old token in until a restart; the token in settings.json (it ships in
 the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and,
 until Ukai 1.0 ships with it, any of this switched on.
 
@@ -28,10 +29,13 @@ OTHER_ID = "aapbdbdomjkkjkaonfhkkikfgjllcleb"        # a second Ukai: pinned as 
 OTHER = "chrome-extension://" + OTHER_ID
 FOREIGN = "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"   # an extension that isn't Ukai (or an older Ukai,
                                                                   # its id from its folder)
-NOT_UKAI = "This extension isn't Ukai: only Ukai can pair with Surasura."
+NOT_UKAI = up.NOT_UKAI
 # Ukai's manifest.json "key" (the public half; the private one is in the keystore, never a repo): Chrome's id is the
 # first 32 hex of sha256(its DER bytes), 0-f written a-p. Ukai's test/pack.test.js checks its manifest gives DEV_ID too.
-UKAI_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuso/7A6a2cRTdzRIxFpreoHSxx1SDevNahvjQ3g6o0C13H3pbTd4Bm21o4H0v4AlaZXvh3nvoA2v/ARJHSFzUX82FHcOnDA8TaZEsVKXIZc7GwclaB1bT5G8gMJnQhAR6qTXSctI/cikqXnWj8R7LophYvhgP5Q/LiZKFn3RUlSVhYENT7vOdmXZvQxP+NqlycWK55sWFVB+FJ8QerxCyWkUesL9XU2XHYjS+lFIPffKa1WJuoPsZvIMkzy/31Qx7lEyE7sjeYHk5QiBSiS/4BV5TJzXEwySGoZUXnfqcgbV0tJy3RUG1onbkxSoofYdGqbG1HoLfR/5qZZCvVbNVwIDAQAB"
+UKAI_KEY = ("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuso/7A6a2cRTdzRIxFpreoHSxx1SDevNahvjQ3g6o0C13H3pbTd4Bm21"
+            "o4H0v4AlaZXvh3nvoA2v/ARJHSFzUX82FHcOnDA8TaZEsVKXIZc7GwclaB1bT5G8gMJnQhAR6qTXSctI/cikqXnWj8R7LophYvhg"
+            "P5Q/LiZKFn3RUlSVhYENT7vOdmXZvQxP+NqlycWK55sWFVB+FJ8QerxCyWkUesL9XU2XHYjS+lFIPffKa1WJuoPsZvIMkzy/31Qx"
+            "7lEyE7sjeYHk5QiBSiS/4BV5TJzXEwySGoZUXnfqcgbV0tJy3RUG1onbkxSoofYdGqbG1HoLfR/5qZZCvVbNVwIDAQAB")
 
 
 class Clock:
@@ -185,10 +189,10 @@ def test_a_guessed_or_malformed_id_gets_nothing(ukai):
 
 
 @pytest.mark.parametrize("origin", [None, "https://www.netflix.com", "null", "chrome-extension://",
-                                    "chrome-extension://KBMFPNGJJGDLLNEEIGPGJIFPGOCMFGMB",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgm",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb/",
-                                    "moz-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"])
+                                    "chrome-extension://" + up.DEV_ID.upper(),
+                                    "chrome-extension://" + up.DEV_ID[:-1],
+                                    "chrome-extension://" + up.DEV_ID + "/",
+                                    "moz-extension://" + up.DEV_ID])
 def test_only_an_extensions_own_origin_may_ask_to_pair(ukai, origin):
     status, got = _ask(ukai, "POST", "/v1/pair", {"version": "1.0.0"}, origin=origin)
     assert status == 403 and ukai.asked == [], origin
@@ -453,23 +457,25 @@ def test_the_card_names_where_ukai_came_from_and_shows_no_code(ukai):
     from app.qt import strings, ukai_allow
     _pair_asked(ukai)
     built = ukai_allow.words(ukai.asked[-1])
-    assert built == strings.UKAI_ALLOW_SOURCE, "one line: built from its source; nothing to match"
+    assert built == strings.UKAI_ALLOW_UNPACKED, "one line: loaded unpacked, its key is public: the caution"
     ukai.pairing.answer(ukai.asked[-1].id, False)
     _claim(ukai, ukai.asked[-1].id)
     _pair_asked(ukai, origin=OTHER)
     listed = ukai_allow.words(ukai.asked[-1])
     assert "Edge Add-ons" in listed and strings.UKAI_ALLOW_REPLACES not in listed and "⚠" not in listed
     assert not any(ch.isdigit() for ch in built + listed), "no code anywhere on the card"
+    assert "⚠" in built, "anyone can load an extension unpacked with Ukai's public key: the card says so"
 
 
 # --- UKAI-PAIR-1: only Ukai's pinned ids ----------------------------------------------------------------------- #
 def test_ukais_manifest_key_gives_the_pinned_dev_id():
-    """The key and the id can't drift apart: Chrome's rule over the key Ukai's manifest carries."""
+    """Chrome's rule over this test's copy of Ukai's manifest key gives DEV_ID (Ukai's test/pack.test.js checks its
+    manifest's key gives the same id: a new key means both change)."""
     import base64
     import hashlib
     digest = hashlib.sha256(base64.b64decode(UKAI_KEY)).hexdigest()[:32]
     assert "".join(chr(ord("a") + int(h, 16)) for h in digest) == up.DEV_ID
-    assert up.ukai_ids()[up.DEV_ID] is None, "the card says: built from its source"
+    assert up.ukai_ids()[up.DEV_ID] is None, "the card says: loaded unpacked, with its caution"
 
 
 def test_a_foreign_id_is_refused_before_any_card_and_blocks_nobody(ukai):

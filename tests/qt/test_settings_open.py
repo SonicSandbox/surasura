@@ -142,8 +142,8 @@ def test_each_package_fills_only_the_slots_it_declares(qapp):
 
 @pytest.mark.parametrize("target", ["ahead", None])
 def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built(qapp, monkeypatch, target):
-    # every band's numbers over the token store (0.7 s of a worker's Python): asked for Your setup's level line or the
-    # Level row, never at the page's making while the section a link named is built
+    # every band's numbers over the token store (0.7 s of a worker's Python): asked for the Level row (S3: Your
+    # setup's level line retired), never at the page's making while the section a link named is built
     # the tables cold, whatever ran before in this process (FLAKES-1202: test_first_run_flow's warm-up leaves Japanese
     # decoded, and a warm read is asked at once, by design: the [anki-True] row of the waits test below)
     from app import token_index
@@ -159,8 +159,8 @@ def test_the_level_read_is_asked_once_and_only_once_a_row_that_shows_it_is_built
     assert asked == [], "not at the page's making"
     if target:
         page.reveal(target)
-        assert wait_until(lambda: page._section_built(target) and "setup_level" in page.rows, 20)
-        assert not page.built                                   # Your setup's level row is there, the build goes on
+        assert wait_until(lambda: page._section_built(target) and "level" in page.rows, 20)
+        assert not page.built                                   # the Level row is there, the build goes on
         assert asked == [], "not while the section the link named is built"
     assert wait_until(lambda: page.built, 20)
     assert len(asked) == 1 and asked[0], asked                  # once, with a row there to show it
@@ -264,14 +264,14 @@ def test_a_held_read_that_fails_never_keeps_the_others_from_going(qapp):
 
 
 def test_the_icons_the_page_draws_first_are_drawn_by_the_warm_up_and_none_again_by_the_page(qapp, monkeypatch):
-    # warmed at the window's idle after its start (`ShellWindow._warm_settings`): the page's frame, the slab's head and
-    # *More options* then draw no icon of their own at the click
+    # warmed at the window's idle after its start (`ShellWindow._warm_settings`): QIcon's enums and the search's icon
+    # (S3: the quiet list and the fold draw no icon) — then the page draws no icon of its own at the click
     monkeypatch.setattr(sp, "_PIXMAPS", {})
     steps = sp.warm_icons()
-    assert len(steps) >= 2 * len(catalog.SECTIONS) + 1
+    assert len(steps) >= 2                                      # the enums, then the search's icon
     for step in steps:
         step()
-    assert len(sp._PIXMAPS) >= 2 * len(catalog.SECTIONS)
+    assert sp._PIXMAPS
     drawn = []
     real = sp.QSvgRenderer
     monkeypatch.setattr(sp, "QSvgRenderer", lambda *args: drawn.append(args) or real(*args))
@@ -295,7 +295,7 @@ def test_the_window_warms_settings_icons_a_few_a_turn_and_stops_once_the_page_is
     win._warm_icons = again
     monkeypatch.setattr(shell, "SETTINGS_WARM_MS", 0.0001)      # (a step a turn, however fast the machine draws)
     shell.ShellWindow._warm_icons(win, None)
-    assert wait_until(lambda: len(sp._PIXMAPS) >= 2 * len(catalog.SECTIONS), 20)
+    assert wait_until(lambda: len(sp._PIXMAPS) >= 1, 20)      # (S3: the search's icon is the one left to draw)
     assert turns, "spread over the window's turns, never one stretch"
     monkeypatch.setattr(sp, "_PIXMAPS", {})
     monkeypatch.setattr(shell, "SETTINGS_WARM_MS", 10 ** 6)     # (were it to draw, all of it in this call)

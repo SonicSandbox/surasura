@@ -113,6 +113,8 @@ def test_card_look_draws_no_header_and_its_fold_shows_add_sound_while_tools_hold
     assert not page.rows["card_sound_add"].isVisibleTo(page), "in the fold until it opens"
     page.fold("card")
     assert wait_until(lambda: page.rows["card_sound_add"].isVisibleTo(page), 5)
+    assert not page.rows["ai_audio"].isVisibleTo(page), "Tools' row stands on Tools' own screen only (S3)"
+    page.set_side("tools")
     assert page.rows["ai_audio"].isVisibleTo(page) is (lang == "ja" and found == "all")
 
 

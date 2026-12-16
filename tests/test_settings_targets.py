@@ -106,10 +106,11 @@ def test_every_section_id_from_before_the_chapters_lands_on_the_chapter_holding_
             assert catalog.ROW[first[old]].section == section_id, f"{old} -> {section_id}"
 
 
-def test_chapters_are_r7s_thirteen_in_four_acts_with_setup_first_and_tools_last():
+def test_chapters_are_r7s_thirteen_in_four_acts_then_tools():
+    """S3: the route on top took ★ Your setup's place (no section); Tools last, its own screen."""
     assert catalog.CHAPTERS == ("know", "level", "words", "focus", "line", "length", "spoil", "card", "ahead",
                                 "flags", "library", "journey", "app")
-    assert [s.id for s in catalog.SECTIONS] == ["setup", *catalog.CHAPTERS, "tools"]
+    assert [s.id for s in catalog.SECTIONS] == [*catalog.CHAPTERS, "tools"]
     assert [act for act, _chapters in catalog.ACTS] == ["words", "sentences", "cards", "shelf"]
     assert set(catalog.ROUTE) <= set(catalog.CHAPTERS) and len(catalog.ROUTE) == 8
     for chapter in catalog.CHAPTERS:
@@ -143,8 +144,9 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
     """`find` over the real queries (a learner's words: anki, 順, furigana, per day, card order…) returns the same rows
-    as at c4b758ce — the rows' order on the page moved, so compared as sets. The three rows S2 took off the page
-    (settings.json only now) are left out of the old answer."""
+    as at c4b758ce, and more (S3: a chapter's question or name finds its rows too) — the rows' order on the page moved,
+    so compared as sets. The three rows S2 took off the page (settings.json only now) and ★ Your setup's five (S3: the
+    route says them) are left out of the old answer."""
     ctx_name, settings_name = variant.split("/")
     if ctx_name == "modules" and not _found("modules.junban"):
         pytest.skip("the modules' own rows read the modules (the local --all holds them)")
@@ -155,11 +157,31 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         settings = dict(settings, connect_enabled=True, enable_junban=True,
                         anki_sync_decks={"ja": ["Mining"], "zh": ["Mining"]})
     ctx = TOOLS | (frozenset(catalog.MODULES) if ctx_name == "modules" else frozenset())
-    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size"}
+    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED}
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:
         want = set(before[query]) - gone
-        assert set(catalog.find(query, settings, language, ctx)) == want, query
+        found = set(catalog.find(query, settings, language, ctx))
+        assert want <= found, query
+        # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
+        named = catalog._chapters_named(catalog._fold(query))
+        assert found - want <= {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_search_finds_a_chapter_by_its_question_or_name_its_rows_in_sight_not_its_fold(language):
+    """S3: *rare* (Level's question, *How rare is too rare?*) finds Level's rows in sight; its fold's rows only where
+    their own words match. *spoilers* finds the chapter by its name."""
+    settings = catalog.defaults()
+    found = catalog.find("too rare", settings, language, TOOLS)
+    level = [row.id for row in catalog.ROWS if row.section == "level"
+             and catalog.visible(row, settings, language, TOOLS)]
+    assert {r for r in level if not catalog.ROW[r].adv} <= set(found)
+    assert not any(catalog.ROW[r].adv for r in found if catalog.ROW[r].section == "level")
+    assert "spoilers" in catalog.find("Spoilers", settings, language, TOOLS)
+    # a word every question has names no chapter: *you* finds what it found before S3, not 9 chapters' rows
+    for common in ("you", "how", "your", "what"):
+        assert catalog._chapters_named(common) == set(), common
 
 
 def test_the_answers_of_a_japanese_and_a_chinese_settings_file():

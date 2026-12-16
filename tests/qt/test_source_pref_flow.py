@@ -2,7 +2,7 @@
 PROVISIONAL): the real window and its settings service writing settings.json, the presses a person makes, then the
 Generate that reads what was written.
 
-The learner opens Settings › Sentences › More options, presses *Real speech* (five lines lit, each with its dot),
+The learner opens Settings › Sentences › More options, presses *Real speech* (five lines lit, each at ▲ or ▼),
 takes it back with the toast's *Undo*, presses it again, and puts Drama back to Normal: *Custom* lights. Then a level-2
 Generate of a real library, one of whose titles is a movie (*What is it?*, through the store), shows a word's first
 line from that movie where the same Generate with every line Normal showed it from another title. What a wrong answer
@@ -52,7 +52,7 @@ def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_cust
 
     _press(levels.presets, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10), "one press writes every line"
-    assert {k for k, dot in levels.dots.items() if not dot.isHidden()} == set(REAL)
+    assert wait_until(lambda: {k for k, line in levels.lines.items() if line.value() != "normal"} == set(REAL), 5)
     assert levels.tick.isEnabled(), "a line set: the tick can count"
 
     undo = win.toasts.card.buttons[0]
@@ -60,7 +60,7 @@ def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_cust
     QTest.mouseClick(undo, Qt.MouseButton.LeftButton)
     assert wait_until(lambda: _lines_saved() == {}, 10), "Undo takes every line back in one go"
     assert wait_until(lambda: levels.presets.value() == "all_normal", 5)
-    assert not any(not dot.isHidden() for dot in levels.dots.values())
+    assert all(line.value() == "normal" for line in levels.lines.values())     # (S3: no per-line dot)
 
     _press(levels.presets, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10)

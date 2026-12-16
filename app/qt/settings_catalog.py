@@ -34,6 +34,7 @@ says and hands every change on through `change()`; it decides nothing.
 import copy
 import importlib.util
 import os
+import re
 import unicodedata
 from collections import namedtuple
 from collections.abc import Mapping
@@ -60,9 +61,9 @@ CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
 
 # S2 (the Settings revamp, BUILD-PLAN § 2; DESIGN-LANGUAGE): four acts over 13 chapters, in r7's order — each chapter a
-# question, its picture, a few rows and the fold. App sits in the shelf's act, as r7's list. `HEADS` / `SECTIONS` stay
-# the page's names until the frame (S3): ★ Your setup first (the route takes its place in S3) and Tools last, no act (its
-# own screen behind the Settings · Tools switch from S3)
+# question, its picture, a few rows and the fold. App sits in the shelf's act, as r7's list. S3 (the frame): the setup
+# route on top takes ★ Your setup's place (its five summaries retired), and Tools is last, in no act: its own screen
+# behind the *Settings · Tools* switch
 ACTS = (
     ("words", ("know", "level", "words")),
     ("sentences", ("focus", "line", "length", "spoil")),
@@ -73,15 +74,18 @@ CHAPTERS = tuple(chapter for _act, chapters in ACTS for chapter in chapters)
 ROUTE = ("know", "level", "focus", "length", "spoil", "card", "ahead", "library")    # the setup route's eight, in order
 HEADS = ACTS
 HEAD_OF = {section: head for head, sections in HEADS for section in sections}
-_ICONS = {"setup": "star", "know": "words", "level": "level", "words": "text", "focus": "sentence", "line": "sentence",
+_ICONS = {"know": "words", "level": "level", "words": "text", "focus": "sentence", "line": "sentence",
           "length": "sentence", "spoil": "reading", "card": "fill", "ahead": "anki", "flags": "order",
           "library": "content", "journey": "reading", "app": "app", "tools": "link"}
-SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_]) for id_ in ("setup",) + CHAPTERS + ("tools",))
+SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_]) for id_ in CHAPTERS + ("tools",))
 # Every section id before S2 -> the chapter that holds its rows now (`locate`: an old `open_setting` / `settings:`
 # target still lands; the targets test walks every caller). A section split over chapters goes where most of its rows went
 SECTION_MOVED = {"known": "know", "anki": "ahead", "junban": "tools", "backfill": "card", "parsing": "words",
                  "content": "library", "arrivals": "library", "connect": "tools", "reading": "journey",
-                 "sentences": "focus", "export": "app"}
+                 "sentences": "focus", "export": "app", "setup": "know"}
+# S3: ★ Your setup's five summaries (retired: the route says it) -> the setting each one's *Change ›* went to
+ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahead", "setup_level": "level",
+             "setup_cards": "enable_junban"}
 # The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
 WAS_IN = {**{id_: "junban" for id_ in (
               "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
@@ -106,7 +110,6 @@ PENDING_OPENERS = {
 _LIVE, _CONNECT_ROWS, _RULES = "app.qt.settings_live", "app.qt.settings_connect", "app.qt.settings_rules"
 _STORE = "app.qt.settings_store"
 FILLED_BY = {
-    "setup_known": _LIVE, "setup_anki": _LIVE, "setup_mining": _LIVE, "setup_level": _LIVE, "setup_cards": _LIVE,
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
     "connect_needs_miner": _LIVE,               # row 13
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
@@ -328,13 +331,6 @@ PICTURES = tuple(f"{chapter}_picture" for chapter in CHAPTERS)
 ROWS = (
     # S2 (the Settings revamp, BUILD-PLAN § 2): one block per chapter, in the r7 order — a chapter's slice edits only its
     # own block. In each: its picture (empty until its chapter file lands), the rows in sight, then the fold (`adv`).
-    # Your setup: five live summaries (P4), each *Change ›* to its chapter — until the route takes their place (S3)
-    _row("setup_known", "setup", "summary", target="know"),
-    _row("setup_anki", "setup", "summary", target="ahead"),
-    _row("setup_mining", "setup", "summary", target="ahead"),
-    _row("setup_level", "setup", "summary", target="level"),
-    _row("setup_cards", "setup", "summary", target="card", when=_JUNBAN),    # (順 off: the page falls back to its switch)
-
     # ── know: *Where are the words you already know?* ────────────────────────────────────────────────────────────── #
     _picture("know"),
     _row("anki_connection", "know", "status"),
@@ -962,6 +958,7 @@ def locate(target):
     """(section id, row id or None) for a reveal target: a chapter id, a section id from before S2 (`SECTION_MOVED`),
     a row id or a key; None when it is none."""
     target = SECTION_MOVED.get(target, target)
+    target = ROW_MOVED.get(target, target)
     if any(section.id == target for section in SECTIONS):
         return target, None
     if target in ROW:
@@ -974,13 +971,30 @@ def _fold(text):
     return unicodedata.normalize("NFKC", str(text or "")).casefold()
 
 
+def _chapters_named(q):
+    """The chapters `q` names (S3): a word of the chapter's name it begins (*spoil*, *card*), or whole words of its
+    question that no other question holds (*too rare*: Level) — never *you*, *how* or *your*, which every question has."""
+    if not q:
+        return set()
+    named = {id_ for id_ in CHAPTERS if any(word.startswith(q) for word in [_fold(S.SECTIONS[id_])]
+                                             + _fold(S.SECTIONS[id_]).split())}
+    words = re.compile(r"(?<!\w)" + re.escape(q) + r"(?!\w)")
+    asked = {id_ for id_ in CHAPTERS if words.search(_fold(S.QUESTIONS.get(id_, "")))}
+    return named | (asked if len(asked) == 1 else set())
+
+
 def find(query, settings, language, ctx=frozenset()):
     """The ids of the visible rows whose label, help, search words, choice labels or door labels hold `query` (NFKC,
-    case-folded); an empty query: every visible row."""
+    case-folded); an empty query: every visible row. S3: a chapter's name or question typed finds its rows in sight
+    (its fold's only where their own words match; `_chapters_named`)."""
     q = _fold(query).strip()
     found = []
+    chapters = _chapters_named(q)
     for row in ROWS:
         if not visible(row, settings, language, ctx):
+            continue
+        if row.section in chapters and not row.adv:
+            found.append(row.id)
             continue
         labels = [label for _v, label, _l in options(row, settings, language)]
         # a9.1: a door's own words find its row too (one opener per window: *Preview a video…* is on its switch)

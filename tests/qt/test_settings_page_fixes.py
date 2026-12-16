@@ -91,11 +91,13 @@ def test_numberfield_shows_a_number_held_as_text_and_refuses_what_isnt_one(qapp)
 def test_a_door_row_with_no_door_there_never_shows_and_comes_when_its_door_does(qapp, monkeypatch):
     monkeypatch.setattr(windows, "OPENERS", [op for op in windows.OPENERS if op.name != "put-back"])
     page, store = make_page(ALL_ON, "ja")
-    for row in catalog.ROWS:
-        view = page.rows[row.id]
-        if row.kind == "door" and view.isVisibleTo(page):
-            assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
-    assert not page.rows["put_back"].isVisibleTo(page)
+    for side in ("settings", "tools"):                        # (S3: Tools' rows on their own screen)
+        page.set_side(side)
+        for row in catalog.ROWS:
+            view = page.rows[row.id]
+            if row.kind == "door" and view.isVisibleTo(page):
+                assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
+    assert not page.rows["put_back"].isVisibleTo(page)        # (Tools' screen: 順's row)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])
     page.refresh()                                            # as `windows._found` tells every page
@@ -113,8 +115,10 @@ def test_a_section_whose_rows_are_all_doorless_door_rows_leaves_the_page_and_the
 
 # --- S2: "&" is shown, never a mnemonic ------------------------------------------------------------------------------- #
 def test_an_ampersand_in_a_nav_name_or_a_door_is_shown_and_makes_no_alt_shortcut(qapp, monkeypatch):
-    # (S2: no chapter's name holds an "&" now — Anki & mining's was one — so a name that does is stood in)
+    # (S2: no chapter's name holds an "&" now — Anki & mining's was one — so a name that does is stood in; S3: the
+    # quiet list names each chapter from `S.SECTIONS`)
     named = "Anki & mining"
+    monkeypatch.setitem(S.SECTIONS, "ahead", named)
     monkeypatch.setattr(catalog, "SECTIONS", tuple(s._replace(name=named) if s.id == "ahead" else s
                                                    for s in catalog.SECTIONS))
     page, store = make_page(ALL_ON, "ja")
@@ -154,6 +158,10 @@ def _cut(page):
     return out
 
 
+# S3: a fold row wider than half the fold goes across both columns (`Slab._wide`), so an open fold never widens the
+# page past its view
+
+
 @pytest.mark.parametrize("extra", [0, 40])
 def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(qapp, extra):
     # Offscreen has no real fonts (guidelines §5): the page is made just wide enough for its widest control, whatever
@@ -170,7 +178,9 @@ def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(
     # (+ the scroll bar's width, Mado-LT 5: the view is the page less the nav and the bar — the old widest row, the
     # sync choices side by side, asked ~50 px more than the body needed, which hid the bar's 10)
     bar = page.scroll.verticalScrollBar().sizeHint().width()
-    width = page.nav_panel.width() + 1 + m.left() + m.right() + widest + bar + extra + 4
+    # (S3: a chapter's slab pads its rows on both sides — `Slab.restyle`'s inner margin — inside the body's margins)
+    inner = max(s.main_box.contentsMargins().left() + s.main_box.contentsMargins().right() for s in page.slabs.values())
+    width = page.nav_panel.width() + 1 + m.left() + m.right() + inner + widest + bar + extra + 4
     page.resize(width, 620)
     QApplication.processEvents()
     page._settle()
@@ -448,6 +458,7 @@ def test_phrases_is_a_switch_hidden_for_chinese_and_i_plus_one_first_is_gone(qap
     (always on), and *At the back* — your own cards only now — keeps the phrases."""
     pytest.importorskip("modules.junban.reposition")     # Junban's rows show only with Junban installed (private)
     page, store = make_page(dict(ALL_ON, junban_phrases=True), "ja")
+    page.set_side("tools")                                # (S3: 順's rows on Tools' own screen)
     phrases = page.rows["junban_phrases"]
     assert "junban_ready_first" not in page.rows
     assert isinstance(phrases.controls[0], sc.Toggle) and phrases.controls[0].value() is True
@@ -506,10 +517,10 @@ def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
 
 
 def test_a_change_settles_through_the_deepest_widget_in_the_same_turn(qapp):
-    """AD-1's stricter check found it: a size change climbs one level a layout pass, and Your setup's line sits 5 levels
+    """AD-1's stricter check found it: a size change climbs one level a layout pass, and Your setup's line sat 5 levels
     under the body — four passes left the body a turn late, the page squeezed a row above to fit, then slid 8 px under
     the hand. One pass per level, from the deepest widget the page builds, and one for the body the scroll area
-    resizes."""
+    resizes. (S3: Your setup retired; a fold row's line, in the fold's two-column grid, is the example now.)"""
     from PyQt6.QtWidgets import QWidget
     page, _store = make_page(ALL_ON, "ja")
 
@@ -519,7 +530,7 @@ def test_a_change_settles_through_the_deepest_widget_in_the_same_turn(qapp):
             widget, levels = widget.parentWidget(), levels + 1
         return levels
     deepest = max(depth(w) for w in page.body.findChildren(QWidget))
-    assert depth(page.rows["setup_cards"].help) <= deepest < sp.SETTLE_PASSES
+    assert depth(page.rows["anki_sync_delay_min"].help) <= deepest < sp.SETTLE_PASSES
 
 
 # --- a7 (DIAGNOSIS 3): *Count as known in Anki*'s line says the "and" as it is picked ------------------------------ #

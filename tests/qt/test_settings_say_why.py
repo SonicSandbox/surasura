@@ -102,8 +102,8 @@ def test_card_look_shows_its_plain_name_and_why_line_no_tag_and_no_other_slab_do
     page, store, shell = make(fakes, ALL_ON)
     for section in catalog.SECTIONS:
         slab = page.slabs[section.id]
-        assert slab.name.text() == section.name.upper()
-        assert not slab.tag.isVisibleTo(page)                     # S2: no module tag on a chapter
+        # S3: a chapter's head is its question (App and Tools, with none, their name); no module tag on a chapter (S2)
+        assert slab.name.text() == S.QUESTIONS.get(section.id, section.name)
         if section.id in WHY_SECTIONS:
             # Kantan-S2 (Sonic 2026-11-13: "I don't like subtitles"): what you get is behind the head's ?, never a
             # line in sight; nothing missing yet, so no line under the head at all
@@ -223,6 +223,7 @@ def _lines_in_sight(widget):
 
 def test_the_rows_show_their_tag_and_their_what_you_get_line_behind_the_question_mark(qapp, fakes):  # noqa: F811
     page, store, shell = make(fakes, dict(ALL_ON, connect_enabled=False))
+    page.set_side("tools")                                # (S3: every tagged row is a tool's, on Tools' own screen)
     for row_id, tag in S.ROW_TAGS.items():
         view = page.rows[row_id]
         hidden = row_id == "ukai"           # (hidden while door.EXTENSION_ON is off: test_ukai_row shows its tag on)
@@ -233,7 +234,7 @@ def test_the_rows_show_their_tag_and_their_what_you_get_line_behind_the_question
     assert page.rows["practice_ai"].help.isVisibleTo(page)       # what goes to that AI's company: read before pressing
     assert page.live.parts["hato"]["mark"].accessibleName().startswith("hato:")   # (r1 #5) "not found" is hato's
     others = [v for r, v in page.rows.items() if r not in S.ROW_TAGS]
-    assert others and not any(v.tag.isVisibleTo(page) for v in others)
+    assert others and all(v.tag.isHidden() for v in others)       # (either side: hidden, not merely off-screen)
 
 
 def test_a_rows_tag_fits_in_its_words_width_so_the_label_wraps_and_never_runs_under_it(qapp, fakes):  # noqa: F811

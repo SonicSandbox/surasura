@@ -32,6 +32,9 @@ KNOWN_LIST = "a head start from a list"
 KNOWN_LIGHT = {True: "Anki answered at the last sync", False: "Anki didn't answer at the last sync",
                None: "No sync yet"}
 KNOWN_READING = "…"
+KNOWN_COUNT = "{n:,}"
+KNOWN_ANKI_LINE = "<b>{n:,}</b> {words}"          # rich text: {words} comes escaped
+KNOWN_LIST_LINE = "{words} <b>{n:,}</b>"
 
 # --- Level's control ------------------------------------------------------------------------------------------------- #
 LEVEL_COVERAGE = "of your content"
@@ -41,7 +44,9 @@ LEVEL_EVERY_LINE = "or sooner, each word comes up"
 LEVEL_WORDS = "words to learn"
 LEVEL_EMPTY = "Add something to your library: the numbers come from it"
 LEVEL_WORD_TIP = "{word}: a word this level adds"
+LEVEL_PERCENT = "{percent:.1f} %"
 
 # --- One word's picture ---------------------------------------------------------------------------------------------- #
 PASSAGE_COUNT = "words to learn here"
+PASSAGE_COUNT_LINE = "<b>{n}</b>&nbsp;&nbsp;{words}"   # rich text: {words} comes escaped
 PASSAGE_TIP = "A sample: the marks follow the switches below"

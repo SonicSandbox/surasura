@@ -255,10 +255,10 @@ class KnownPicture(QObject):
             return
         total, listed = self.numbers
         anki = total - listed
-        self.count.setText(f"{total:,}")
+        self.count.setText(W.KNOWN_COUNT.format(n=total))
         self.bar.set_parts(anki, listed)
-        self.anki_line.setText(f"<b>{anki:,}</b> {html.escape(W.KNOWN_ANKI)}" if anki else "")
-        self.list_line.setText(f"{html.escape(W.KNOWN_LIST)} <b>{listed:,}</b>" if listed else "")
+        self.anki_line.setText(W.KNOWN_ANKI_LINE.format(n=anki, words=html.escape(W.KNOWN_ANKI)) if anki else "")
+        self.list_line.setText(W.KNOWN_LIST_LINE.format(n=listed, words=html.escape(W.KNOWN_LIST)) if listed else "")
 
 
 # --- Level's control ------------------------------------------------------------------------------------------------ #
@@ -385,7 +385,7 @@ class LevelControl(sc._Control):
             label.setToolTip(W.LEVEL_WORD_TIP.format(word=word) if word else "")
             label.setStyleSheet(f"color: {sc._c('ink' if i <= chosen else 'ink-faint').name()};")
             pct = self.percents.labels[i]
-            pct.setText(f"{percent:.1f} %" if isinstance(percent, (int, float)) else "")
+            pct.setText(W.LEVEL_PERCENT.format(percent=percent) if isinstance(percent, (int, float)) else "")
             weight = "font-weight: 700;" if i == chosen else ""
             pct.setStyleSheet(f"color: {sc._c('ink' if i == chosen else 'ink-faint').name()}; {weight}")
         preview = previews.get(self.value())
@@ -397,9 +397,9 @@ class LevelControl(sc._Control):
             if hours and hours > 0:
                 every = (W.LEVEL_EVERY_MIN.format(minutes=max(1, round(hours * 60))) if hours < 1 else
                          W.LEVEL_EVERY_H.format(hours=settings_live._hours(hours)))
-            texts = ((f"{preview.get('coverage_percent', 0):.1f} %", W.LEVEL_COVERAGE),
+            texts = ((W.LEVEL_PERCENT.format(percent=preview.get('coverage_percent', 0)), W.LEVEL_COVERAGE),
                      (every, W.LEVEL_EVERY_LINE if every else ""),
-                     (f"{preview.get('word_count', 0):,}", W.LEVEL_WORDS))
+                     (W.KNOWN_COUNT.format(n=preview.get('word_count', 0)), W.LEVEL_WORDS))
             for (figure, caption), (big, small) in zip(self.figures, texts):
                 figure.setText(big)
                 caption.setText(small)
@@ -471,7 +471,7 @@ class WordsPicture(QObject):
         colours = tuple(sc._c(name).name() for name in ("ink-faint", "ink", "accent"))
         text, count = passage_html(data, key[1], colours)
         self.text.setText(text)
-        self.count.setText(f"<b>{count}</b>&nbsp;&nbsp;{html.escape(W.PASSAGE_COUNT)}")
+        self.count.setText(W.PASSAGE_COUNT_LINE.format(n=count, words=html.escape(W.PASSAGE_COUNT)))
 
 
 def attach(page):

@@ -1530,14 +1530,15 @@ def settings_attaches():
     rows, the placing rules, the store's lines and *Set up again*, *Library folders* (SRC W1b), *Your settings* (a6),
     the AI voice's beta row (Iro-AA, when its module is here). A test runs each on a page and holds it to its rows."""
     from app.qt import settings_connect, settings_io, settings_rules, settings_sources, settings_store
-    from app.qt import settings_ch_words, settings_word_list
+    from app.qt import settings_ch_sentences, settings_ch_words, settings_word_list
     attaches = [(settings_connect.attach, ("connect_enabled", "anki_miner", "new_cards_a_day")),
                 (settings_rules.attach, (settings_rules.ROW_ID,)),
                 (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from", "set_up_again")),
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
                 (settings_io.attach, (settings_io.ROW_ID,)),
                 (settings_word_list.attach, (settings_word_list.ROW_ID,)),      # WL-4: *Your word list*
-                (settings_ch_words.attach, settings_ch_words.ROWS)]             # S5: *Your words*' chapters
+                (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
+                (settings_ch_sentences.attach, settings_ch_sentences.ROWS)]     # S7: *Your sentences*' chapters
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))

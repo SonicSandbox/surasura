@@ -114,6 +114,7 @@ PENDING_OPENERS = {
 _LIVE, _CONNECT_ROWS, _RULES = "app.qt.settings_live", "app.qt.settings_connect", "app.qt.settings_rules"
 _STORE = "app.qt.settings_store"
 _WORDS = "app.qt.settings_ch_words"
+_SENTENCES = "app.qt.settings_ch_sentences"     # (S7's pictures are their rows' own controls: the rows stay hidden)
 FILLED_BY = {
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
     "connect_needs_miner": _LIVE,               # row 13
@@ -137,8 +138,8 @@ FILLED_BY = {
     "word_list": "app.qt.settings_word_list",   # --- WL-4: *Your word list* (its name, Change / Remove, its numbers)
     # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
     "know_picture": _WORDS, "level_picture": _WORDS, "words_picture": _WORDS,      # S5 (level's: hidden, its control)
-    "focus_picture": "pending: S7 (L2)", "line_picture": "pending: S7 (L2)", "length_picture": "pending: S7 (L2)",
-    "spoil_picture": "pending: S7 (L2)", "card_picture": "pending: S8 (L3)", "ahead_picture": "pending: S10 (L3)",
+    "focus_picture": _SENTENCES, "line_picture": _SENTENCES, "length_picture": _SENTENCES,
+    "spoil_picture": _SENTENCES, "card_picture": "pending: S8 (L3)", "ahead_picture": "pending: S10 (L3)",
     "flags_picture": "pending: S10 (L3)", "library_picture": "pending: S11 (L4)",
     "journey_picture": "pending: S11 (L4)", "app_picture": "pending: S11 (L4)",
 }
@@ -624,7 +625,9 @@ ROWS = (
 )
 ROW = {row.id: row for row in ROWS}
 # A row that stands stacked always (Sonic 2026-11-05: "One for the term and then a row or 2 for the buttons")
-STACKED = ("open_video", "open_book", "finish_cards", "word_list")
+STACKED = ("open_video", "open_book", "finish_cards", "word_list",
+           # S7: *Your sentences*' tiles are their chapters' pictures (`settings_ch_sentences`): across the row
+           "sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers")
 # A choice row whose "program" choice opens a program kept in another key: row id -> that key (its path; the page's
 # picker writes it, *Change…* picks again)
 PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_program"}
@@ -1371,10 +1374,11 @@ def _ahead(settings, language, line):
 SOURCE_LINES_KEY, SOURCE_SPOKEN_KEY = "logic.sentence_sources", "logic.sentence_sources_spoken"
 SOURCE_LEVELS = ("more", "normal", "less")          # ▲ — ▼, in the line's order
 _REAL_SPEECH = {"drama": "more", "movie": "more", "youtube": "more", "podcast": "more", "anime": "less"}
+_READING = {"book": "more", "lightnovel": "more", "text": "more"}
 # Each preset: its lines (only those not Normal) and its tick. Sonic's (2026-12-05): All normal · Real speech · Anime,
-# and Spoken words = Real speech + the tick (Japanese only)
-SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "anime": ({"anime": "more"}, False),
-                  "spoken": (_REAL_SPEECH, True)}
+# and Spoken words = Real speech + the tick (Japanese only); r7 (S7): *Reading* (books, light novels, texts ▲)
+SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "reading": (_READING, False),
+                  "anime": ({"anime": "more"}, False), "spoken": (_REAL_SPEECH, True)}
 
 
 def source_kinds():

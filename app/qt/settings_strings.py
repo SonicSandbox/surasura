@@ -195,13 +195,14 @@ SOURCE_LEVELS = {"more": "More: its lines win a close call for a card's sentence
                  "less": "Less: its lines lose a close call. Never removed"}
 SOURCE_NORMAL = "Normal"
 SOURCE_PRESETS_NAME = "Presets"
-SOURCE_PRESETS = {"all_normal": "All normal", "real_speech": "Real speech", "anime": "Anime",
-                  "spoken": "Spoken words", "custom": "Custom"}
+SOURCE_PRESETS = {"all_normal": "Balanced", "real_speech": "Speaking", "reading": "Reading", "anime": "Anime",
+                  "spoken": "Spoken words", "custom": "Custom"}       # S7: r7's tile names
 SOURCE_PRESET_TIPS = {
-    "all_normal": "All normal: every kind of content as the others",
-    "real_speech": "Real speech: movies, drama, YouTube and podcasts more · anime less",
+    "all_normal": "Balanced: every kind of content as the others",
+    "real_speech": "Speaking: movies, drama, YouTube and podcasts more · anime less",
+    "reading": "Reading: books, light novels and texts more · the rest normal",
     "anime": "Anime: anime more · the rest normal",
-    "spoken": "Spoken words: Real speech, and spoken words count double",
+    "spoken": "Spoken words: Speaking, and spoken words count double",
     "custom": "Custom: the lines as you set them",
 }
 SOURCE_SPOKEN = "Spoken words count double"
@@ -856,7 +857,7 @@ OPTIONS = {
     "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
-    "spoilers": {"allowed": "Allowed", "next": "Next episode only", "none": "None"},     # SPOILER-SAFE (Sonic's words)
+    "spoilers": {"allowed": "Any", "next": "Next episode", "none": "None"},       # S7: r7's tiles     # SPOILER-SAFE (Sonic's words)
     "split_books_by": {"chapters": "Chapters", "even": "Even parts"},
     "known_score": {"words": "Known words", "sentences": "Known sentences"},       # COMPREHENSION-1 (Sonic 12-04 Q2)
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen

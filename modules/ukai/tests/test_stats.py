@@ -346,6 +346,7 @@ def test_the_paired_extension_reads_the_line_and_nobody_else(opened, run):
     d, held = opened
     status, got = _get(d, f"/v1/stats/netflix/{NF}")
     assert status == 200 and got["ok"] and got["in_library"] and got["fresh"]
+    assert got.pop("settings")["badge"] == {"value": None, "at": 0}, "Ukai's options ride along (UKAI-SYNC-2WAY)"
     assert got == dict({"ok": True}, **stats.stats(held["writer"], "netflix", NF))
     assert _get(d, f"/v1/stats/youtube/{YT}")[1]["in_library"]
     assert _get(d, f"/v1/stats/netflix/{NF}", token=None)[0] == 401
@@ -476,7 +477,9 @@ def test_an_automatic_adds_line_is_new_arrivals_own_estimate_counted_once(run, a
         mp.setattr(door, "EXT_PORT", _free_port())
         d = door.Door({}, os.path.join(run.root, "door-results"), extension=ext).start()
         try:
-            assert _get(d, f"/v1/stats/youtube/{AUTO}") == (200, dict({"ok": True}, **got))
+            status, line = _get(d, f"/v1/stats/youtube/{AUTO}")
+            line.pop("settings")                        # (Ukai's options ride along: UKAI-SYNC-2WAY)
+            assert (status, line) == (200, dict({"ok": True}, **got))
         finally:
             d.stop()
     store = ls.open_store(run.language, run.data_dir, run.uf)

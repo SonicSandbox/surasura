@@ -54,7 +54,7 @@ from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from app import scrub, theme
+from app import scrub, settings_manager, theme
 from app.qt import applog, bridge, logos, motion, style, windows
 from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
@@ -1876,6 +1876,7 @@ class SettingsPage(QWidget):
 
     def _write(self, settings, changes):
         """`changes` to the service, and what such a write sets going."""
+        changes = settings_manager.ukai_stamped(settings, changes)      # UKAI-SYNC-2WAY: an Undo's time is now
         self.store.set(changes)
         if "known_score" in changes:                # COMPREHENSION-1: the rows and the journey repaint at once
             painted = getattr(self.shell, "score_changed", None)

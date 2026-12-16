@@ -139,7 +139,7 @@ def test_hello_carries_surasuras_say_on_both_of_ukais_options_and_null_leaves_th
     know (hand-edited, a boolean) is never read as a say: null."""
     status, got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)
     assert status == 200 and got["auto_record"] is None and got["youtube_add"] is None, "both In Ukai by default"
-    assert got["contract"] == ukai.CONTRACT == 5
+    assert got["contract"] == ukai.CONTRACT >= 5
     lib.settings.update(ukai_auto_record=value, ukai_youtube_add=value)
     got = _ask(lib, "GET", "/v1/hello", token=None, origin=None)[1]
     assert got["auto_record"] is say and got["youtube_add"] is say
@@ -364,8 +364,9 @@ def test_a_removed_netflix_or_disney_episode_says_removed_not_send(lib, site, vi
     assert gone["item"] == item and gone["title"]
     assert stats.removed_of(lib.store, other, video) is None
     assert stats.removed_of(lib.store, site, video[:-1] + ("0" if video[-1] != "0" else "1")) is None
-    assert _ask(lib, "GET", f"/v1/stats/{other}/{video}")[1] == {"ok": True, "in_library": False,
-                                                                "language": lib.language}
+    line = _ask(lib, "GET", f"/v1/stats/{other}/{video}")[1]
+    line.pop("settings")                                # (Ukai's options ride along: UKAI-SYNC-2WAY)
+    assert line == {"ok": True, "in_library": False, "language": lib.language}
     [(_t, _i, trashed)] = _trash(lib)
     os.remove(os.path.join(lib.data_dir, *trashed.split("/")))
     assert stats.removed_of(lib.store, site, video) is None             # purged: Put back could bring nothing

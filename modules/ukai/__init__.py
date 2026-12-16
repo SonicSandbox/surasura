@@ -11,7 +11,11 @@ has checked the address, the extension's Origin and the paired token before a ro
   "auto_record", "youtube_add"}: the languages the learner has a library for (Ukai sends only those, U3) and whether
   *Download covers* is on (Ukai fetches the show's artwork only then, U7). Its CONTRACT.md's v1 shape, plus `door`,
   `covers` and **Surasura's say** on Ukai's options (UKAI-YT-AUTO; CONTRACT.md § *Surasura's say*): true / false from
-  Settings › Connections › Ukai, null when it is left to Ukai's own box (`SAYS`).
+  Settings › Connections › Ukai, null when it is left to Ukai's own box (`SAYS`) — what a Ukai before v6 reads; since
+  v6 also `settings`, the three options with each one's last change time (`say.py`).
+- `POST /v1/settings` (paired; UKAI-SYNC-2WAY, contract 6) -> {"settings"}: Ukai's own change of an option, kept
+  when it is newer than Surasura's (`say.py`): the options are the same on both sides, the last change winning.
+  `GET /v1/jobs` and `GET /v1/stats/…` carry `settings` too: requests Ukai already makes bring Surasura's change.
 - `POST /v1/online-subtitle` (paired) -> {"added", "item"}: `added` false when that video is in already (never a
   second item). A language with no library here: 409 *refused* (Ukai drops it, U3); one whose library isn't the open
   one, or a library busy or read-only: 503 *busy* (Ukai keeps it and sends it again); a body the contract doesn't take:
@@ -46,10 +50,11 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 5                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 6                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
-                                # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet)
+                                # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
+                                # the options both ways (UKAI-SYNC-2WAY: hello's `settings`, POST /v1/settings)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -83,17 +88,18 @@ def _seconds(value):
     return got if 0 <= got < float("inf") else None
 
 
-def routes(writer, settings, youtube=None, clips=None, arrivals=None):
+def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=None):
     """The paired routes (and `hello`) for the door's Ukai class. `writer()` -> the open library's writer
     (`moves.Writer`) or None, asked at each call (a language switch gives another); `settings()` -> the settings as
     the window holds them (`placing_rules`, `covers_download`, the YouTube downloader's switch and tick);
     `youtube(urls, release)` hands Ukai's YouTube links to the window's thread (`youtube.run`), or None: no window to
     run them (the route says the downloader isn't here); `clips` Connect's folder for Ukai's jobs (None:
     `connect.browser.folder()`); `arrivals()` -> New arrivals' numbers (`app/qt/arrivals.ArrivalNumbers`, its
-    `figures`) or None: no estimates here, an arrival's line keeps no figure."""
+    `figures`) or None: no estimates here, an arrival's line keeps no figure; `change(decide)` compares and writes
+    settings.json keys in one step (`SettingsService.set_if`), for Ukai's own changes of its options (None: busy)."""
     from app import __version__, door
     from app.connect import browser
-    from modules.ukai import stats as figures, subtitles, watch_log, youtube as links
+    from modules.ukai import say, stats as figures, subtitles, watch_log, youtube as links
 
     def values():
         try:
@@ -109,6 +115,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None):
         for field, key in SAYS.items():         # Surasura's say: on / off, or None (Ukai's own box decides)
             got = held.get(key)
             answer[field] = SAY.get(got) if isinstance(got, str) else None
+        answer["settings"] = say.view(held)     # v6: both ways, the last change winning (`say.py`)
         return answer
 
     def online_subtitle(call):
@@ -131,7 +138,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None):
         return {"added": bool(added), "item": item}
 
     def jobs(_call):
-        return {"jobs": browser.waiting(clips)}
+        return {"jobs": browser.waiting(clips), "settings": say.view(values())}    # (v6: Ukai's options ride along)
 
     def clip(call):
         job, n = (int(g) for g in call.groups)
@@ -174,12 +181,13 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None):
                 answer = None
         if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)
             raise door.RouteError("No library is open in Surasura", "busy", 503)
-        return answer
+        return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
     return {"GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
             "POST /v1/youtube": links.route(writer, values, youtube, runs),
             "POST /v1/youtube/watched": links.watched_route(writer, values, runs),
-            "POST /v1/watch-log": watch_log.route(libraries), "GET /v1/jobs": jobs,
+            "POST /v1/watch-log": watch_log.route(libraries), "POST /v1/settings": say.route(change),
+            "GET /v1/jobs": jobs,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,
             r"GET /v1/stats/(netflix|disneyplus|youtube)/([A-Za-z0-9_-]{1,64})": stats}

@@ -617,8 +617,11 @@ class Panel(QWidget):
         self.more = frame.FoldGlyph(self.foot)
         self.more.setVisible(False)
         # the handle at its own height, and the foot never under its rows' minimum: shown, it is placed once in a pass
-        # (its foot laid out at the foot's old height first squeezed it, then the panel grew the foot: moved twice)
-        self.more.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        # (its foot laid out at the foot's old height first squeezed it, then the panel grew the foot: moved twice);
+        # its place kept while it hides: a switch that empties the fold moves nothing under the panel (S15's Space)
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        policy.setRetainSizeWhenHidden(True)
+        self.more.setSizePolicy(policy)
         foot.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         foot.addWidget(self.more)
         foot.addStretch(1)

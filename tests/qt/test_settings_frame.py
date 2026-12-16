@@ -204,3 +204,25 @@ def test_tab_meets_the_folds_handle_before_its_rows_and_reset_last(qapp):
     folded = [r.id for r in catalog.rows("level") if r.adv and r.id in page.rows]
     inside = {r for r in folded if any(page.rows[r].isAncestorOf(x) for x in seen)}
     assert inside, "the fold's rows come between the handle and Reset"
+
+
+def test_the_quiet_list_never_sets_the_pages_least_height_and_its_switch_keeps_its_words_at_large(qapp):
+    """At Large text the list is taller than the page in a short window (1024 × 720 less the header and footer): it
+    scrolls under the switch, never making the window taller than the screen allows (670 / 770 px of least height
+    before), and the switch is never squeezed under its words (a live text size left it 14 px tall)."""
+    from app.qt import style
+    page, _store = make_page(ALL_ON, "ja", size=(1024, 560))
+    try:
+        style.apply(qapp, "night", "L", "ja")
+        page.restyle()
+        QApplication.processEvents()
+        assert page.minimumSizeHint().height() < 400
+        for tab in page.side_tabs.values():
+            assert tab.height() >= tab.sizeHint().height()
+        page.go_to("app")
+        assert wait_until(lambda: page.nav["app"].isChecked(), 5)
+        line, view = page.nav["app"], page.list_scroll.viewport()
+        top = line.mapTo(view, line.rect().topLeft()).y()
+        assert 0 <= top and top + line.height() <= view.height()       # the lit line in sight in its list
+    finally:
+        style.apply(qapp, "night", "M", "ja")

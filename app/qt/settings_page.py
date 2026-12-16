@@ -1120,6 +1120,7 @@ class SettingsPage(QWidget):
         # S3 (Tools r2): *Settings* · *Tools* above the list — Tools on its own screen (`set_side`)
         self.switch = QWidget(self.nav_panel)
         self.switch.setAccessibleName(S.SWITCH_NAME)
+        self.switch.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)    # never squeezed (L, short)
         switch = QHBoxLayout(self.switch)
         switch.setContentsMargins(0, 0, 0, 0)
         self.side_tabs = {"settings": frame.SwitchTab(S.SWITCH_SETTINGS, S.SWITCH_SETTINGS_TIP, self.switch),
@@ -1130,7 +1131,19 @@ class SettingsPage(QWidget):
             switch.addWidget(tab)
         switch.addStretch(1)
         nav.addWidget(self.switch)
-        # the quiet list (r7): the acts' heads and the chapters' names, nothing else; the answer on hover
+        # the quiet list (r7): the acts' heads and the chapters' names, nothing else; the answer on hover. It scrolls
+        # under the switch when the page is shorter than it (Large text, a short window): never the window's least height
+        self.list_scroll = QScrollArea(self.nav_panel)
+        self.list_scroll.setObjectName("settingslistscroll")
+        self.list_scroll.setWidgetResizable(True)
+        self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        listed = QWidget()
+        listed.setObjectName("settingslistbody")
+        self.list_scroll.setWidget(listed)
+        nav.addWidget(self.list_scroll, 1)
+        nav = QVBoxLayout(listed)
+        nav.setContentsMargins(0, 0, 0, 0)
         self.nav_heads = {}                   # act id -> its head above its chapters
         for act, chapters in catalog.ACTS:
             label = QLabel(S.HEADS[act].upper(), self.nav_panel)
@@ -1296,6 +1309,7 @@ class SettingsPage(QWidget):
         top, right, bottom, left = theme.SPACING["settings-nav"]
         self.nav_panel.layout().setContentsMargins(round(left * f), round(top * f), round(right * f), round(bottom * f))
         self.nav_panel.layout().setSpacing(round(2 * f))
+        self.list_scroll.widget().layout().setSpacing(round(2 * f))
         self.switch.layout().setSpacing(round(19 * f))
         self.switch.layout().setContentsMargins(round(9 * f), 0, 0, round(10.5 * f))     # r7: the list's text edge
         self.nav_panel.setFixedWidth(round(theme.size("settings-list-w", size)))
@@ -1308,8 +1322,8 @@ class SettingsPage(QWidget):
         self.column_box.setSpacing(gap)
         self.search.restyle()
         self.route.restyle()
-        for lead in getattr(self, "leads", {}).values():      # its caps' height: a live text size sends no FontChange
-            lead.updateGeometry()
+        for part in [*getattr(self, "leads", {}).values(), *self.side_tabs.values()]:   # their height: a live text
+            part.updateGeometry()                                                       # size sends no FontChange
 
     def restyle(self):
         """A text size applied live (the shell's `set_look`; Qt sends no event the painted parts could catch): every
@@ -2294,6 +2308,8 @@ class SettingsPage(QWidget):
         for section_id, b in self.nav.items():       # one lit, by hand: a QButtonGroup takes Tab from all but one
             if b.isChecked() != (section_id == lit):
                 b.setChecked(section_id == lit)
+                if section_id == lit:
+                    self.list_scroll.ensureWidgetVisible(b, 0, 0)     # a list taller than the page: the lit line in it
 
     def go_to(self, section_id):
         """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump)."""

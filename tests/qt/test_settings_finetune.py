@@ -47,7 +47,7 @@ def test_the_chapters_stand_under_four_acts_each_once_in_page_order_then_tools()
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_the_nav_shows_each_head_above_its_sections_and_hides_a_head_with_none(qapp, language):
     page, store = make_page(ALL_ON, language)
-    box = page.nav_panel.layout()
+    box = page.list_scroll.widget().layout()                     # (S3: the quiet list in its own scroll)
     items = [box.itemAt(i).widget() for i in range(box.count()) if box.itemAt(i).widget() is not None]
     for head, sections in catalog.HEADS:
         label = page.nav_heads[head]

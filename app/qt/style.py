@@ -375,6 +375,7 @@ QLabel#settingsaffix:disabled {{ color: {c['settings-ink-greyed']}; }}
 QWidget#settingspage {{ background: {c['content']}; }}
 QWidget#settingsnav {{ background: {c['settings-nav']}; }}
 QScrollArea#settingsscroll {{ background: {c['content']}; border: 0; }}
+QScrollArea#settingslistscroll, QWidget#settingslistbody {{ background: transparent; border: 0; }}
 QWidget#settingsbody {{ background: {c['content']}; }}
 QPushButton#settingsnavitem {{ background: transparent; color: {t['nav-unlit']}; border: 0; border-radius: 7px;
   text-align: left; min-height: 0; padding: {px(6)} {px(9)}; {font('settings-nav')} }}

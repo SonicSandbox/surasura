@@ -379,7 +379,7 @@ class Stones(QWidget):
                 p.setBrush(QColor(light if self.start == "prestudied" else base))
                 p.drawPath(gem)
                 if self.start == "prestudied":
-                    p.setBrush(QColor("#ffffff"))
+                    p.setBrush(QColor(theme.STONE["pre-spark"]))     # J-STONES: pre-studied's sparkle
                     p.drawEllipse(QPointF(cx + size * 0.45, cy - size * 0.55), size * 0.12, size * 0.12)
             else:
                 p.setBrush(QColor(theme.CARD["dim"]))

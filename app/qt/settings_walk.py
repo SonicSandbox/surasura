@@ -206,23 +206,47 @@ class Walk(QObject):
         self.progress = None
         self.loaded = False
         self.head = self.foot = None
+        self._path = None                     # the progress file's path, named once on this thread
 
     # --- the progress ------------------------------------------------------------------------------------------- #
     def load(self):
         """The progress read on a worker (the page's first reads: after its first build turn)."""
-        bridge.run_in_worker(read, state_path(), then=self._loaded,       # (its path named here, never on the worker)
+        path = self._where()
+        if path is None:
+            self.loaded = True                # (no place to read: every stone answered, as S3 drew them)
+            return
+        bridge.run_in_worker(read, path, then=self._loaded,
                              failed=lambda info: applog.log("settings", f"the route's progress not read: {info[1]}"))
+
+    def _where(self):
+        """The progress file's path, named here (never on a worker: a test's root may have moved by then); None when the
+        local data folder can't be made — the walk still walks, nothing kept."""
+        if self._path is None:
+            try:
+                self._path = state_path()
+            except Exception as e:                                # noqa: BLE001 — the walk never stops on its file
+                applog.log("settings", f"the route's progress has no place: {e!r}")
+        return self._path
 
     def _loaded(self, progress):
         if sip.isdeleted(self) or sip.isdeleted(self.page):
             return
-        if self.chapter is None:              # (a walk begun before the read keeps its own: it is newer)
+        if self.progress is None:
             self.progress = progress
+        elif progress is not None:            # a walk begun before the read landed: what both hold is answered,
+            self.progress["done"] = [c for c in catalog.ROUTE  # and the walk's own place is the newer
+                                     if c in progress["done"] or c in self.progress["done"]]
+            if self.chapter is None and self.progress.get("at") is None:
+                self.progress["at"] = progress.get("at")
+            self._keep()
         self.loaded = True
         self.page._show_route()
 
     def _keep(self):
-        bridge.run_in_worker(write, dict(self.progress), next(_SEQ), state_path(),
+        path = self._where()
+        if path is None:
+            return
+        bridge.run_in_worker(write, dict(self.progress), next(_SEQ), path,
                              failed=lambda info: applog.log("settings", f"the route's progress not kept: {info[1]}"))
 
     def steps(self):
@@ -236,11 +260,21 @@ class Walk(QObject):
             return None
         return resume_at(self.progress, self.page._settings(), self.steps())
 
-    def states(self):
+    def states(self, steps=None):
         """The route's stones: {} (every one answered) until the read lands; walking, the chapter walked is the ring."""
         if not self.loaded and self.chapter is None:
             return {}
-        return states(self.progress, self.page._settings(), self.chapter or self.resumes())
+        settings = self.page._settings()
+        ring = self.chapter or (resume_at(self.progress, settings, steps if steps is not None else self.steps())
+                                if self.loaded or self.progress is not None else None)
+        return states(self.progress, settings, ring)
+
+    def route_view(self):
+        """(*Carry on* or not, the stones' states) for the page's route — the chapters shown asked once."""
+        if not self.loaded and self.progress is None:
+            return False, {}
+        steps = self.steps()
+        return resume_at(self.progress, self.page._settings(), steps) is not None, self.states(steps)
 
     # --- walking ------------------------------------------------------------------------------------------------ #
     def start(self):
@@ -257,11 +291,13 @@ class Walk(QObject):
         """Walk to `chapter` (a step, a press on the pinned route): it alone shown, the foot under it, the page at its
         top. A chapter the page doesn't show now: nothing."""
         steps = self.steps()
-        if chapter not in steps:
+        if chapter not in steps or chapter == self.chapter:
             return
         page = self.page
         entering = self.chapter is None
-        focused = self.foot is not None and self.foot.isAncestorOf(QApplication.focusWidget())
+        had = QApplication.focusWidget()      # the keyboard's place: kept on the button pressed, or Next on entering
+        keys = (had if self.foot is not None and had in (self.foot.back, self.foot.next)
+                else None if not entering or had is not page.route.walk_button else "next")
         self.chapter = chapter
         if self.progress is None:
             self.progress = begun(None, page._settings())
@@ -275,14 +311,23 @@ class Walk(QObject):
             box = slab.layout()
             box.insertWidget(box.count() - 1, self.foot)
             self.foot.show()
-        i = steps.index(chapter)
-        self.foot.show_step(i + 1, len(steps), steps[i + 1] if i + 1 < len(steps) else None)
         page._let_go()
-        page._refresh_visibility(anchor=None, fallback=False)
+        page._refresh_visibility(anchor=None, fallback=False)       # (its `_show_route` shows the foot's step)
         page.scroll.verticalScrollBar().setValue(0)
-        self.order_tabs()
-        if focused:                           # (moved into another slab: the keyboard keeps its place on Next / Back)
-            self.foot.next.setFocus(Qt.FocusReason.TabFocusReason)
+        if page.built:
+            self.order_tabs()
+        else:
+            page._tab_order()                 # (built late rows in the page's order first; it orders the foot after)
+        if keys is not None:                  # (moved into another slab: the keyboard keeps its place)
+            button = self.foot.next if keys == "next" or not self.foot.back.isVisible() else keys
+            button.setFocus(Qt.FocusReason.TabFocusReason)
+
+    def _show_foot(self, steps):
+        """*n of N* and Next's stop, from the chapters shown now (a write — Connect's switch, a language — moves them)."""
+        if self.chapter not in steps:
+            return
+        i = steps.index(self.chapter)
+        self.foot.show_step(i + 1, len(steps), steps[i + 1] if i + 1 < len(steps) else None)
 
     def step(self, by):
         """Next (`by` 1: this chapter answered; past the last, the walk is done) or Back (-1)."""
@@ -309,6 +354,8 @@ class Walk(QObject):
             return
         page = self.page
         self.chapter = None
+        had = QApplication.focusWidget()
+        held = had is not None and any(p is not None and p.isAncestorOf(had) for p in (self.head, self.foot))
         if self.head is not None and not self.head.isHidden():
             self.head.hide()
         if self.foot is not None:
@@ -317,6 +364,8 @@ class Walk(QObject):
         page.nav_panel.setEnabled(True)
         page._refresh_visibility(anchor=None, fallback=False)
         page.scroll.verticalScrollBar().setValue(0)
+        if held:                              # the keyboard back on the route's button (*Carry on* / *Walk it again*)
+            page.route.walk_button.setFocus(Qt.FocusReason.TabFocusReason)
 
     def _enter(self):
         page = self.page
@@ -334,8 +383,13 @@ class Walk(QObject):
     def show_route(self):
         """The pinned route's stones as the progress says (the page's `_show_route`, while walking)."""
         if self.head is not None and self.chapter is not None:
-            self.head.route.show_answers([(c, "") for c in catalog.ROUTE], self.states())
-            if self.chapter not in self.steps():           # a write hid the chapter walked (順 turned off on Card)
+            steps = self.steps()
+            self.head.route.show_answers([(c, "") for c in catalog.ROUTE], self.states(steps))
+            for chapter, stone in self.head.route.stones.items():
+                if stone.isHidden() == (chapter in steps):  # a stop the walk can't go to isn't drawn (Card, 順 off)
+                    stone.setVisible(chapter in steps)
+            self._show_foot(steps)
+            if self.chapter not in steps:                    # a write hid the chapter walked (順 turned off on Card)
                 QTimer.singleShot(0, self._lost)
 
     def _lost(self):

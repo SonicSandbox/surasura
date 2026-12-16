@@ -188,6 +188,11 @@ class RouteStone(QAbstractButton):
 
     def _describe(self):
         """Its tooltip (its name first: an icon-only control's) and what a screen reader hears after the name."""
+        if self.compact:                               # walking: names only — its state is what it says
+            said = S.ROUTE_STATES[self.state]
+            self.setToolTip(S.ROUTE_STONE_TIP.format(name=self.name, answer=said, section=S.SECTIONS[self.chapter]))
+            self.setAccessibleDescription(said)
+            return
         self.setToolTip(S.ROUTE_STONE_TIP.format(name=self.name, answer=self.answer or S.ROUTE_UNSAID,
                                                  section=S.SECTIONS[self.chapter]))
         self.setAccessibleDescription(S.ROUTE_STONE_SAID.format(answer=self.answer, state=S.ROUTE_STATES[self.state])

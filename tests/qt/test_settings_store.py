@@ -1,4 +1,4 @@
-"""Settings' store rows and *Set up again* (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
+"""Settings' store rows (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
 turns Connect on asks for (Michi's W-A7, the intent keeper's B2: `resume_connect`).
 
 What a wrong answer would cost: *Soon starts after* or *Mine automatically* written into settings.json (they are the

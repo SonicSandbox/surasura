@@ -39,12 +39,6 @@ def _shown_slabs(page):
     return [c for c in catalog.CHAPTERS if (s := page.slabs.get(c)) is not None and s.isVisibleTo(page)]
 
 
-def _kept(timeout=10):
-    """The progress as the worker wrote it (the newest write landed)."""
-    assert wait_until(lambda: walk.read() is not None, timeout)
-    return walk.read()
-
-
 # --- the progress (Qt-free) ----------------------------------------------------------------------------------------- #
 def test_no_progress_kept_yet_reads_none_and_a_written_one_reads_back_cleaned(tmp_path):
     path = str(tmp_path / walk.STATE_FILE)
@@ -158,9 +152,9 @@ def test_cross_esc_and_back_leave_the_walk_never_the_window(qapp, how):
     assert page.nav_panel.isEnabled() and not page.walk.head.isVisibleTo(page)
     assert len(_shown_slabs(page)) > 3                   # all settings again
     assert page.route.walk_button.text() == S.WALK_ON    # *Carry on* ...
+    assert wait_until(lambda: (walk.read() or {}).get("at") == at, 10)     # kept (the newest write landed)
     page.route.walk_button.click()
     assert page.walk.chapter == at                       # ... where it was left
-    assert _kept()["at"] == at
 
 
 def test_the_stones_fill_as_the_learner_goes(qapp):
@@ -180,7 +174,8 @@ def test_the_stones_fill_as_the_learner_goes(qapp):
     QApplication.processEvents()
     assert [_states(page)[c] for c in route] == ["cut"] * 3 + ["ring"] + ["rock"] * 4
     stone = page.route.stones["level"]
-    assert stone.said() == stone.answer and page.route.stones["spoil"].said() == ""   # a rock says nothing yet
+    assert stone.answer and stone.said() == stone.answer                         # an answered stone says it
+    assert page.route.stones["spoil"].answer and page.route.stones["spoil"].said() == ""   # a rock says nothing yet
 
 
 def test_an_upgrader_sees_all_eight_answered_and_walks_them_again(qapp):
@@ -243,7 +238,65 @@ def test_a_write_that_hides_the_chapter_walked_moves_on_to_the_next(qapp):
     assert page.walk.chapter == "card"
     store.outside({"enable_junban": False})              # 順 turned off from Tools' screen, or another window
     assert wait_until(lambda: page.walk.chapter != "card", 5)
-    assert page.walk.chapter == "ahead" or page.walk.chapter is None
+    assert page.walk.chapter == "ahead"
+    assert not page.walk.head.route.stones["card"].isVisibleTo(page)          # a stop it can't go to isn't drawn
+
+
+def test_a_write_that_moves_the_stops_tells_the_foot_at_once(qapp):
+    # why: Connect's switch is on *Ahead* and, with 順 off, Card look shows only while it is on — walking Ahead and
+    # turning it off leaves one stop fewer: *n of N* and Next's name must follow, not keep the stop it can't go to
+    page, store = _page(dict(DONE, enable_junban=False, connect_enabled=True))
+    page.route.walk_button.click()
+    page.walk.go("spoil")
+    before = len(page.walk.steps())
+    assert "card" in page.walk.steps() and page.walk.foot.next.text() == S.WALK_NEXT.format(name=S.ROUTE_NAMES["card"])
+    store.outside({"connect_enabled": False})
+    QApplication.processEvents()
+    steps = page.walk.steps()
+    assert "card" not in steps and len(steps) == before - 1
+    assert page.walk.foot.step.text() == S.WALK_STEP.format(n=steps.index("spoil") + 1, total=len(steps))
+    assert page.walk.foot.next.text() != S.WALK_NEXT.format(name=S.ROUTE_NAMES["card"])
+
+
+def test_a_walk_begun_before_the_progress_landed_keeps_what_was_answered_before(qapp, monkeypatch):
+    # why: before the read lands the button walks from a fresh start; its first write must not wipe the kept answers
+    walk.write({"done": ["know", "level", "focus"], "at": None}, path=walk.state_path())
+    page, _store = make_page(ALL_ON, "ja")
+    kept = walk.read()                                   # (what the read brings, landing after the walk began)
+    page.walk.loaded, page.walk.progress = False, None
+    page.walk.start()
+    page.walk._loaded(kept)
+    assert page.walk.progress["done"][:3] == ["know", "level", "focus"]
+    assert page.walk.chapter == "know"                   # (the walk's own place stands)
+    page.walk.head.cross.click()
+    assert wait_until(lambda: (walk.read() or {}).get("done", [])[:3] == ["know", "level", "focus"], 10)
+
+
+def test_the_progress_is_read_on_a_worker_never_the_windows_thread(qapp, monkeypatch):
+    import threading
+    seen = []
+    real = walk.read
+    monkeypatch.setattr(walk, "read", lambda *a: seen.append(threading.current_thread() is threading.main_thread())
+                        or real(*a))
+    page, _store = make_page(ALL_ON, "ja")
+    assert wait_until(lambda: page.walk.loaded, 10)
+    assert seen == [False]
+
+
+def test_leaving_by_keyboard_puts_focus_back_on_the_routes_button(qapp):
+    page, _store = _page(DONE)
+    page.activateWindow()
+    page.route.walk_button.setFocus(Qt.FocusReason.TabFocusReason)
+    page.route.walk_button.click()
+    assert QApplication.focusWidget() is page.walk.foot.next          # entering by keyboard: on Next
+    page.walk.foot.next.click()
+    page.walk.foot.back.setFocus(Qt.FocusReason.TabFocusReason)
+    page.walk.foot.next.click()
+    page.walk.foot.back.click()
+    assert QApplication.focusWidget() in (page.walk.foot.back, page.walk.foot.next)
+    page.walk.head.cross.setFocus(Qt.FocusReason.TabFocusReason)
+    page.walk.head.cross.click()
+    assert QApplication.focusWidget() is page.route.walk_button
 
 
 def test_a_setting_shown_from_elsewhere_leaves_the_walk_where_it_is(qapp):
@@ -293,6 +346,17 @@ def test_a_search_for_setup_shows_the_route_and_its_button(qapp, query):
     QApplication.processEvents()
     assert page.route.isVisibleTo(page) and page.route.walk_button.isVisibleTo(page)
     assert not page.nothing.isVisibleTo(page)
+    page.route.stones["spoil"].click()                   # a stone there: the search cleared, its chapter shown
+    QApplication.processEvents()
+    assert page._query == "" and page.slabs["spoil"].isVisibleTo(page)
+
+
+@pytest.mark.parametrize("query", ["out", "ard", "zzzz"])
+def test_a_search_that_only_brushes_the_setup_words_never_shows_the_route(qapp, query):
+    page, _store = _page(DONE)
+    page.search.edit.setText(query)
+    QApplication.processEvents()
+    assert not page.route.isVisibleTo(page)
 
 
 def test_set_up_again_is_retired_and_its_old_target_lands_by_the_route(qapp):
@@ -314,9 +378,13 @@ def test_every_walk_control_is_tipped_and_named(qapp):
 
 # --- Level's answer with Automatic on (waiting on a ruling: one string) -------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_levels_answer_with_automatic_on_is_the_one_string_around_the_band(language):
+def test_levels_answer_with_automatic_on_is_the_one_string_around_the_band(language, monkeypatch):
     settings = dict(catalog.defaults(), strategy_by_language={language: "freq"},
                     logic={"selection": {"band": "rare", "auto": True}})
     off = dict(settings, logic={"selection": {"band": "rare", "auto": False}})
     band = catalog.answers(off, language)["level"]
     assert band and catalog.answers(settings, language)["level"] == S.ANSWERS["level_auto"].format(band=band)
+    # the one string is what decides it: worded the other way, Automatic's answer follows (and Off's never does)
+    monkeypatch.setitem(S.ANSWERS, "level_auto", "Auto · {band}")
+    assert catalog.answers(settings, language)["level"] == f"Auto · {band}"
+    assert catalog.answers(off, language)["level"] == band

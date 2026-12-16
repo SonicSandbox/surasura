@@ -1196,7 +1196,7 @@ class SettingsPage(QWidget):
         self.column_box.addStretch(1)
         # the setup route first (r7: *Your setup*, eight stones; S4 walks it), then each act's lead over its chapters
         self.route = frame.Route(catalog.ROUTE, self.column)
-        self.route.pressed.connect(self.go_to)
+        self.route.pressed.connect(self._route_pressed)
         self._column_insert(self.route, (-1, 0))
         self.walk = settings_walk.Walk(self)  # S4: *▶ Walk it again* walks the route here, a chapter at a time
         self.route.walk.connect(self.walk.start)
@@ -1278,23 +1278,31 @@ class SettingsPage(QWidget):
         if self.route.isHidden() == shows:
             _unsized(self.route, shows)
             self.route.setVisible(shows)
-        if not shows:
-            self.walk.show_route()
-            return []
         try:
+            if not shows:
+                self.walk.show_route()
+                return []
             answers = catalog.route_answers(self._settings(), self.language, self._figures())
-            self.route.set_walk(self.walk.resumes() is not None)
-            states = self.walk.states()
+            carry_on, states = self.walk.route_view()
+            self.route.set_walk(carry_on)
         except Exception as e:                                    # noqa: BLE001 — an answer never stops the page
             applog.log("settings", f"the route's answers: {type(e).__name__}: {e}")
             return []
         return self.route.show_answers(answers, states)
 
+    def _route_pressed(self, chapter):
+        """A route stone: its chapter — a search standing (one for setup shows the route) cleared first, so the chapter
+        it hid shows."""
+        if self._query:
+            self.search.edit.clear()
+        self.go_to(chapter)
+
     def _walk_found(self):
         """S4: a search for setup (*set up again*, *wizard*, *walk*: `S.WALK_FINDS`) shows the route and its button —
         where *Set up again* was found before."""
         q = self._query.strip().casefold()
-        return len(q) >= 3 and q in S.WALK_FINDS
+        words = S.WALK_FINDS.split()
+        return len(q) >= 3 and (any(w.startswith(q) for w in words) or (" " in q and q in S.WALK_FINDS))
 
     def _figures(self):
         """What the answers read beyond the settings (`catalog.answers`): the known-words count the live rows read,

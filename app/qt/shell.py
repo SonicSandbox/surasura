@@ -2072,7 +2072,7 @@ class ShellWindow(QMainWindow):
 
     def mount_settings(self):
         """The Settings page in its tab (once): the page, then the rows other packages fill — Connect's three, the
-        placing rules, the store's two lines and *Set up again* (`settings_store`), … (`settings_attaches`) — each
+        placing rules, the store's two lines (`settings_store`), … (`settings_attaches`) — each
         attached just before the first row of its sections is built (`attach_later`). -> the page."""
         if self.settings_page is not None:
             return self.settings_page

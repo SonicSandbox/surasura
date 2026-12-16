@@ -125,7 +125,8 @@ def test_each_chapter_is_one_block_its_picture_first_then_in_sight_then_the_fold
     for chapter in catalog.CHAPTERS:
         rows = catalog.rows(chapter)
         assert rows[0].id == f"{chapter}_picture" and rows[0].id in catalog.PICTURES
-        assert catalog.FILLED_BY[rows[0].id].startswith("pending: ")
+        filler = catalog.FILLED_BY[rows[0].id]                 # pending, or its chapter file once it landed (S5 on)
+        assert filler.startswith("pending: ") or filler.startswith("app.qt.settings_ch_")
         folded = [row.adv for row in rows[1:]]
         assert folded == sorted(folded), f"{chapter}: a row in sight below its fold"
         for i, row in enumerate(rows[1:], 1):
@@ -137,7 +138,8 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
     for row_id in catalog.PICTURES:
         row = catalog.ROW[row_id]
         assert not row.keys and not row.reaches and not catalog.holds_value(row)
-        assert not catalog.visible(row, catalog.defaults(), "ja", frozenset(catalog.MODULES) | TOOLS)
+        if catalog.FILLED_BY[row_id].startswith("pending: "):     # (a landed chapter's picture gives its own `when`)
+            assert not catalog.visible(row, catalog.defaults(), "ja", frozenset(catalog.MODULES) | TOOLS)
 
 
 @pytest.mark.parametrize("variant", ["modules/default", "modules/full", "core/default", "core/full"])
@@ -165,7 +167,8 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         assert want <= found, query
         # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
         named = catalog._chapters_named(catalog._fold(query))
-        assert found - want <= {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
+        # (S5: *Start from a list* shows on either road now, so a query finds it on Anki's too)
+        assert found - want - {"known_import"} <= {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

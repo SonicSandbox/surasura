@@ -10,11 +10,11 @@ ROWS = {
                      "A head start: words you know from Migaku, Jiten or a file",
                      "start from a list import migaku jiten apkg file head start"),
     # One word: r7's three switches, each two words
-    "ignore_names": ("Names", "", "Skip: names (田中, 克莱恩) never count as new. Next Generate.",
+    "ignore_names": ("Names", "Skip: names leave your list and never count as new.", "Skip: names (田中, 克莱恩) never count as new. Next Generate.",
                      "ignore names learn skip 田中 克莱恩"),
-    "phrase_rows": ("Idioms", "", "One word: 腑に落ちる is one row. Their parts: 腑 + 落ちる.",
+    "phrase_rows": ("Idioms", "Set phrases you meet often get their own rows: 気がする, 腑に落ちる.", "One word: 腑に落ちる is one row. Their parts: 腑 + 落ちる.",
                     "idioms as rows set phrases one word parts 気がする 腑に落ちる"),
-    "count_song_lyrics": ("Songs", "", "Learn: a show's OP / ED lyrics count. Next Generate.",
+    "count_song_lyrics": ("Songs", "Opening and ending songs repeat every episode. Skip: their lyrics don't count.", "Learn: a show's OP / ED lyrics count. Next Generate.",
                           "songs lyrics op ed opening ending karaoke count learn skip"),
 }
 # The switches as two tablets: row id -> ((value, label), (value, label)), r7's order

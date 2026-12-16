@@ -61,7 +61,7 @@ def _known(root_files, language, entries):
 
 # --- the reads ------------------------------------------------------------------------------------------------------ #
 @pytest.mark.parametrize("language, anki, lists", [
-    ("ja", ["出来る", "家族", "懐かしい"], [("宿題", "List"), ("猶予", "Jiten API"), ("家族", "List")]),
+    ("ja", ["出来る", "家族", "懐かしい"], [("宿題", "List"), ("猶予", "Jiten API"), ("家族", "List"), ("盲点", "Surasura")]),
     ("zh", ["夜市", "朋友"], [("小吃", "List"), ("朋友", "Jiten API")]),
 ])
 def test_the_known_split_counts_each_word_once_and_a_word_anki_holds_on_ankis_side(language, anki, lists):
@@ -138,6 +138,8 @@ def test_level_draws_its_whole_picture_through_the_registry_and_says_every_n_hou
 def test_level_with_no_library_says_so_and_with_coverage_picking_its_box_hides(qapp, monkeypatch):
     page, _store = _page(monkeypatch, {"logic": {"selection": {"band": "rare", "auto": False}}})
     level = page.row("level").controls[0]
+    level.set_previews(None, answered=False)          # no read answered yet: never "add something" before it
+    assert level.box.isHidden() and level.empty.isHidden()
     level.set_previews(None)
     assert level.box.isHidden() and not level.empty.isHidden()
     level.set_previews({"rare": {"word_count": 5, "coverage_percent": 90.0}}, freq=False)

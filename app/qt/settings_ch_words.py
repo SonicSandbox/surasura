@@ -35,26 +35,24 @@ HIDDEN = ("level_picture",)          # Level's picture is its row's control (`Le
 # the slots this file fills (`shell.settings_attaches`): Level's hidden picture is one, so `attach` runs (and registers
 # the controls) before Level's section is built, even when the page opens there
 ROWS = (KNOWN_ID, HIDDEN[0], WORDS_ID)
-JITEN_SOURCE = "Jiten API"           # `jiten_converter`'s entries' source
 PASSAGES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "settings_passages")
 SWITCH_KEYS = ("logic.ignore_names", "logic.phrase_rows", "logic.count_song_lyrics")
 
 
 # --- the reads (a worker's; Qt-free) -------------------------------------------------------------------------------- #
 def read_known_split(language):
-    """(known words, of them the head start a list gave beyond the rest) from KnownWord.json: distinct dictForms
-    (`anki_sync.count_known`'s count), a word both Anki and a list hold counted on Anki's side. (0, 0): no file."""
+    """(known words, of them the head start beyond Anki's) from KnownWord.json: distinct dictForms (`anki_sync.count_known`'s
+    count); Anki's side the words its sync wrote (`anki_sync.SOURCE`), a word Anki and a list both hold counted there;
+    the rest — a list, a deck file, your own marks — the head start. (0, 0): no file."""
     from app import anki_sync
-    from app.migaku_converter import LIST_SOURCE
     try:
         _data, words = anki_sync._read_known_file(language)
     except anki_sync._KnownFileError:
         return 0, 0
     words = [w for w in words or () if isinstance(w, dict)]
-    lists = (LIST_SOURCE, JITEN_SOURCE)
     total = len(anki_sync._known_keys(words))
-    rest = len(anki_sync._known_keys([w for w in words if w.get("source") not in lists]))
-    return total, max(0, total - rest)
+    anki = len(anki_sync._known_keys([w for w in words if w.get("source") == anki_sync.SOURCE]))
+    return total, max(0, total - anki)
 
 
 _passages = {}
@@ -155,9 +153,24 @@ class KnownPicture(QObject):
         self._build(page.custom_row(KNOWN_ID))
         b = page.bridge
         b.words_marked.connect(lambda language: self.read() if language == page.language else None)
+        self._heard = None
+        b.automation_changed.connect(self._automation)       # a sync or an import moved the known words
         b.settings_written.connect(lambda *_a: self.paint())
-        page.language_set.connect(lambda _language: self.read())
+        page.language_set.connect(self._language)
         page.after_first_build(self.read)
+
+    def _automation(self, state):
+        """Read again only when the sync's state or the known count moved (it also speaks for every Generate step);
+        the light repaints with it."""
+        heard = (getattr(state, "sync", None), getattr(state, "known", None))
+        if heard != self._heard:
+            self._heard = heard
+            self.read()
+
+    def _language(self, _language):
+        self.numbers = None                          # another language's count never stands under this one's
+        self.paint()
+        self.read()
 
     def _build(self, slot):
         f = sc._f()
@@ -204,6 +217,8 @@ class KnownPicture(QObject):
         self.paint()
 
     def read(self):
+        if not settings_page._alive(self.page):
+            return
         self.asked += 1
         asked, language = self.asked, self.page.language
         bridge.run_in_worker(read_known_split, language,
@@ -211,20 +226,24 @@ class KnownPicture(QObject):
                              failed=lambda _info: self._read(asked, language, None))
 
     def _read(self, asked, language, answer):
-        if asked != self.asked or language != self.page.language:
-            return                                   # a newer read is on its way
+        if not settings_page._alive(self.page) or asked != self.asked or language != self.page.language:
+            return                                   # a newer read is on its way, or the page is gone
         self.numbers = answer
         self.paint()
 
     def paint(self):
         """Its words and colours from the last read and the road, Anki's light from the live rows' last answer."""
+        if not settings_page._alive(self.page):
+            return
         settings = self.page._settings()
-        road = catalog.known_road(settings, self.page.language)
+        road = catalog.known_road(settings, self.page.language, self.page._ctx())
         self.source.setText(W.KNOWN_FROM.get(road, W.KNOWN_FROM["anki"]))
         live = getattr(self.page, "live", None)
         facts = getattr(live, "facts", {}) or {}
         report, sync = facts.get("report"), facts.get("sync")
-        lit = settings_live.connection(report, sync)[0] if (report or sync) else None
+        lit, state = settings_live.connection(report, sync) if (report or sync) else (None, "unknown")
+        if state in ("syncing", "unknown", "checking"):
+            lit = None                               # no answer yet: grey, never "didn't answer"
         self.light.setVisible(road == "anki")
         self.light.setStyleSheet(f"color: {sc._c('emerald' if lit else 'ink-faint' if lit is None else 'bad').name()};")
         self.light.setToolTip(W.KNOWN_LIGHT[lit])
@@ -275,7 +294,7 @@ class LevelControl(sc._Control):
         super().__init__(None, None, parent, focus=Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.bands = list(bands)
-        self.previews, self.freq = None, True
+        self.previews, self.freq, self.answered = None, True, False
         f = sc._f()
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -329,10 +348,10 @@ class LevelControl(sc._Control):
     def busy(self):
         return self.slider.busy()
 
-    def set_previews(self, previews, freq=True):
+    def set_previews(self, previews, freq=True, answered=True):
         """The level read's numbers ({band: preview} or None: no store yet) and whether the level picks the words
         (`freq`; Coverage % or a word list: the box hides, the row's line names what picks)."""
-        self.previews, self.freq = previews, bool(freq)
+        self.previews, self.freq, self.answered = previews, bool(freq), bool(answered)
         self._paint()
 
     def _moved(self, value):
@@ -371,7 +390,7 @@ class LevelControl(sc._Control):
             pct.setStyleSheet(f"color: {sc._c('ink' if i == chosen else 'ink-faint').name()}; {weight}")
         preview = previews.get(self.value())
         self.box.setVisible(bool(preview) and self.freq)
-        self.empty.setVisible(self.previews is None and self.freq)
+        self.empty.setVisible(self.previews is None and self.freq and self.answered)    # (never before a read)
         if preview:
             hours = preview.get("hours_between")
             every = ""
@@ -393,8 +412,10 @@ def _level(row, value, settings, page):
 
 # --- One word: the passage and the switches as pairs ---------------------------------------------------------------- #
 def _pair(row, value, settings, page):
-    options = [(v, label, row.tip) for v, label in W.PAIRS[row.id]]
-    return sc.Tablets(options, multi=False, value=bool(value), tooltip=row.tip, name=row.label)
+    if not isinstance(value, bool):
+        raise ValueError(f"{row.id}: not a switch's value: {value!r}")        # the page shows the default (B2)
+    options = [(v, label) for v, label in W.PAIRS[row.id]]
+    return sc.Tablets(options, multi=False, value=value, tooltip=row.tip, name=row.label)
 
 
 class WordsPicture(QObject):
@@ -436,6 +457,8 @@ class WordsPicture(QObject):
         self.paint()
 
     def paint(self):
+        if not settings_page._alive(self.page):
+            return
         language = self.page.language
         data = passage(language)
         self.box.setVisible(data is not None)

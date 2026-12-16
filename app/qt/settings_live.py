@@ -1128,7 +1128,7 @@ class Live(QObject):
         line = readout((self.facts["previews"] or {}).get(slider.value()), choice)
         show = getattr(slider, "set_previews", None)    # S5: Level's own control draws the numbers and the box
         if show is not None:
-            show(self.facts["previews"], choice[0] == "freq")
+            show(self.facts["previews"], choice[0] == "freq", self._level["asked"] > 0 and not self._level["busy"])
             if choice[0] == "freq":
                 line = ""                                # (said once, in its box)
         if choice[0] != "freq":               # WL-4 (§ 3.2): *Change ›* goes to the choice's own sub-row

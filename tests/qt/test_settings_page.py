@@ -719,7 +719,7 @@ def _at_third(page, widget):
 def test_reveal_known_brings_the_known_words_section_to_the_top_third_and_washes_its_row(qapp):
     page, store = make_page(ALL_ON, "ja")
     assert page.reveal("known") is True                   # (an old id: it leads to Known words, S2)
-    first = page.rows["anki_connection"]
+    first = page.rows["know_picture"]                     # S5: the chapter's picture leads it
     assert _at_third(page, first)
     assert first.wash == 0.0                              # frozen motion: the wash ran to its end at once
 
@@ -859,7 +859,7 @@ def test_the_known_words_road_starts_on_the_side_the_decks_say_and_shows_only_it
     assert road.value() == "import"
     assert page.rows["known_import"].isVisibleTo(page) and not page.rows["anki_sync_auto"].isVisibleTo(page)
     change(road, "anki")
-    assert page.rows["anki_sync_auto"].isVisibleTo(page) and not page.rows["known_import"].isVisibleTo(page)
+    assert page.rows["anki_sync_auto"].isVisibleTo(page) and page.rows["known_import"].isVisibleTo(page)   # S5: either road
     assert store.calls == []
 
 

@@ -162,6 +162,8 @@ def cut(language):
             cuts, rows = {}, {}
             for key in combos(language):
                 settings = _settings(key)
+                for name in ("names_recurring", "names_kanji", "names_work_terms"):   # as `read_previews` sets them,
+                    analyzer.LOGIC[name] = bool(settings["logic"].get(name, True))           # never a settings.json's
                 store.songs_out = None              # the counts read the cut's Songs switch, as the readout does
                 freqs = ti.preview_frequencies(store, language, user_files, settings=settings, lengths=False)
                 unknown = {name for name, n in (freqs or {}).get("unknown", ()) if n > 0}

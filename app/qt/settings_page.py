@@ -2422,7 +2422,10 @@ class SettingsPage(QWidget):
         if row_id and hasattr(slab, "show_row"):
             slab.show_row(row_id)                     # S13: a tool's row: its panel opened first
         self._settle()
-        view = self.rows.get(row_id) if row_id else self._first_shown_row(section_id)
+        if row_id:
+            view = self.rows.get(row_id)
+        else:                                         # S13: Tools' rows sit in shut panels: the shelf is the landing
+            view = None if hasattr(slab, "show_row") else self._first_shown_row(section_id)
         widget = view if view is not None else slab
         if widget is None or widget.isHidden():
             return False

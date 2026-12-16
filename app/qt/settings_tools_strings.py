@@ -43,4 +43,5 @@ TILE_TIP = "{name}: {state}\n• Opens its settings"
 TILE_TIP_OPEN = "{name}: {state}\n• Shuts it"
 TILE_TIP_PLAIN = "{name}: {state}"
 TSUBASA_TIP = "tsubasa: {state}\nShips inside Surasura. Nothing to set."
+NOTHING_TO_SET = "Ships inside Surasura. Nothing to set."   # tsubasa's line when a search finds it
 STATE_UNKNOWN = "…"

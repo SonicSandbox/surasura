@@ -1204,7 +1204,6 @@ class Live(QObject):
         self.facts["hato"] = version
         if changed:
             self.moved.emit("hato")
-        if changed:
             self.facts.pop("hato_update", None)     # Hato-UP: a word read for another version is never shown
             self._read_hato_update()
         mark = self.parts.get("hato", {}).get("mark")

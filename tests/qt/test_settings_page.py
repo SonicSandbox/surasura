@@ -27,9 +27,9 @@ from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QWidget
 
-from app.qt.settings_tools import open_tool
 from app import plan_rules, settings_manager, theme
 from app.qt import bridge, freeze, motion, style, windows
+from app.qt.settings_tools import open_tool
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_page as sp

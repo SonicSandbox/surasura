@@ -68,14 +68,12 @@ def test_ai_voice_goes_in_a_chinese_library_the_voice_reads_japanese():
 
 def test_before_the_look_answers_a_modules_tool_waits_unshown_and_the_apps_say_nothing_yet():
     """The page's first build: no ctx, no facts. A module's tile never shows then goes; the apps stand without a
-    stone or a word (level None) until their read lands; Piyo and tsubasa (inside Surasura) are bright at once,
-    tsubasa without a word until its version is read."""
+    stone or a word (level None) until their read lands; Piyo (inside Surasura) is bright at once."""
     shelf = ts.tiles({}, "ja", frozenset(), {})
     assert {t for t in ts.TOOLS if not shelf[t].shows} == {"card_order", "backfill", "ai_voice", "youtube", "ukai"}
-    for tool in ("anki_miner", "hato"):
+    for tool in ("anki_miner", "hato", "tsubasa"):
         assert shelf[tool].shows and shelf[tool].level is None and shelf[tool].say == "", tool
     assert shelf["piyo"].level == ts.HERE
-    assert (shelf["tsubasa"].level, shelf["tsubasa"].say) == (ts.HERE, "")
 
 
 def test_switches_read_off_when_the_settings_never_name_them_and_backfill_says_on_a_press():

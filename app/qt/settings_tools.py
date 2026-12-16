@@ -22,9 +22,9 @@ The tiles' states are `app/services/tools_shelf.py`'s (pure). What they read is 
 settings, its look (`ctx`: the modules, `miner_found`, `ukai_on`) and its live reads (`Live.facts`: hato, Ukai); only
 tsubasa's version is read here, once, on a worker after the page's first build turn. Nothing is read at the making.
 """
-import math
+import bisect
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -446,10 +446,15 @@ class Panel(QWidget):
         box.addLayout(self.rows)
         self.placed = []                          # the catalog index of each row placed, in order
         self.door = None
+        self.said = None
+        if tool in NO_PANEL:                      # nothing to set: a search finds it by name, and this says why
+            self.said = QLabel(T.NOTHING_TO_SET, self)
+            self.said.setObjectName("settingshint")
+            self.said.setWordWrap(True)
+            self.rows.addWidget(self.said)
         self.restyle()
 
     def place(self, widget, index):
-        import bisect
         at = bisect.bisect(self.placed, index)
         self.placed.insert(at, index)
         self.rows.insertWidget(at, widget)
@@ -464,12 +469,14 @@ class Panel(QWidget):
 
     def shown_rows(self):
         return [w for i in range(self.rows.count()) if (w := self.rows.itemAt(i).widget()) is not None
-                and not w.isHidden()]
+                and w is not self.said and not w.isHidden()]
 
     def restyle(self):
         row_x = theme.SPACING["settings-row"][1]
         self.layout().setContentsMargins(0, _px(6), 0, _px(10))
         self.name.setContentsMargins(round(row_x * _f()), _px(10), 0, _px(2))
+        if self.said is not None:
+            self.said.setContentsMargins(round(row_x * _f()), _px(4), 0, _px(6))
         if self.door is not None:
             self.rows.itemAt(self.rows.count() - 1).layout().setContentsMargins(round(row_x * _f()), _px(12), 0,
                                                                                  _px(8))
@@ -539,7 +546,7 @@ class ToolsSlab(Slab):
             for tool in tools:
                 tile = Tile(tool, small, line)
                 tile.clicked.connect(lambda _c=False, t=tool: self.press(t))
-                tile.setVisible(tool in APPS + ("tsubasa",))     # a module's tool waits for the look
+                tile.setVisible(self.shelf[tool].shows)          # a module's tool waits for the look
                 row.addWidget(tile, 1)
                 self.tiles[tool] = tile
             if not small:
@@ -552,8 +559,6 @@ class ToolsSlab(Slab):
             hold.setContentsMargins(0, 0, 0, 0)
             hold.setSpacing(0)
             for tool in tools:
-                if tool in NO_PANEL:
-                    continue
                 panel = Panel(tool, holder)
                 panel.setVisible(False)
                 hold.addWidget(panel)
@@ -660,7 +665,7 @@ class ToolsSlab(Slab):
             if searching:
                 shows = self.shelf[tool].shows and (bool(panel.shown_rows()) or self._is_named(tool, query))
             else:
-                shows = tool == self.opened
+                shows = tool == self.opened and self.shelf[tool].shows
             if panel.name.isHidden() == searching:
                 panel.name.setVisible(searching)
             if panel.isHidden() == shows:
@@ -674,7 +679,8 @@ class ToolsSlab(Slab):
 
     def _facts_moved(self, _what=None):
         if _alive(self):
-            self.refresh()
+            with self.page._paused():
+                self.refresh()
 
     def _read_tsubasa(self):
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
@@ -682,8 +688,9 @@ class ToolsSlab(Slab):
 
     def _tsubasa(self, version):
         if _alive(self):
-            self.facts["tsubasa"] = version or ""
-            self.refresh()
+            self.facts["tsubasa"] = version
+            with self.page._paused():
+                self.refresh()
 
     # --- opening -------------------------------------------------------------------------------------------- #
     def press(self, tool):
@@ -694,7 +701,8 @@ class ToolsSlab(Slab):
 
     def open(self, tool):
         """`tool`'s panel open (None: every panel shut), as one pass of the page's layout."""
-        if tool == self.opened or (tool is not None and tool not in self.panels):
+        if tool == self.opened or (tool is not None and (tool not in self.panels or tool in NO_PANEL
+                                                          or not self.shelf[tool].shows)):
             return
         self.opened = tool
         with self.page._paused():
@@ -727,7 +735,7 @@ class ToolsSlab(Slab):
     def show_row(self, row_id):
         """(The page's reveal.) The panel holding `row_id` opened, so the row can be brought into view."""
         tool = TOOL_OF.get(row_id)
-        if tool is not None and tool != self.opened and not self.searching:
+        if tool is not None and tool != self.opened and not self.searching and self.shelf[tool].shows:
             self.opened = tool
             self._lay()
             tools_list = getattr(self.page, "tools_list", None)
@@ -762,7 +770,7 @@ class ToolsSlab(Slab):
 
 def tsubasa_version():
     """(A worker.) tsubasa's version as its package says it; "" when it is here but names none (its program, run by
-    Connect: `fit_check.find_tsubasa`); False when it is not found."""
+    Connect: `fit_check.find_tsubasa`); False when it is not found; None when the look failed (not known)."""
     try:
         from importlib import metadata
         return metadata.version("tsubasa-sync")
@@ -772,7 +780,7 @@ def tsubasa_version():
         from app.connect import fit_check
         return "" if fit_check.find_tsubasa() else False
     except Exception:                                     # noqa: BLE001 — a look that fails: not known
-        return ""
+        return None
 
 
 # --- the quiet list on Tools ---------------------------------------------------------------------------------------- #
@@ -863,8 +871,8 @@ def open_tool(page, tool):
     if tool in NO_PANEL:
         tile = slab.tiles[tool]
         page._glide(tile, lambda: page._y_in_body(tile) - _px(14))
-        return
-    slab.open(tool)
+    else:
+        slab.open(tool)
     tools_list = getattr(page, "tools_list", None)
     if tools_list is not None:
         tools_list.show_states(slab.shelf, slab.opened)

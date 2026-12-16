@@ -27,11 +27,10 @@ def _tools(page):
     return slab
 
 
-def _ukai(page, slab, fact):
-    """Ukai's live read landed as `fact` (Live's own read wins over the slab's, as in the window)."""
-    slab.facts["ukai"] = fact
+def _ukai(page, fact):
+    """Ukai's live read landed as `fact`: Live keeps it and says so (`moved`) — the shelf follows that signal alone."""
     page.live.facts["ukai"] = fact
-    slab.refresh()
+    page.live.moved.emit("ukai")
     QApplication.processEvents()
 
 
@@ -78,7 +77,7 @@ def test_a_tool_that_needs_you_goes_amber_and_the_head_counts_it_while_the_tab_s
     page, _store = make_page(ALL_ON, "ja")
     slab = _tools(page)
     page.set_found("ukai_on", True)
-    _ukai(page, slab, (None, 2))
+    _ukai(page, (None, 2))
     QApplication.processEvents()
     assert slab.tiles["ukai"].state.level == tools_shelf.NEEDS
     mark = slab.needs_mark
@@ -87,7 +86,7 @@ def test_a_tool_that_needs_you_goes_amber_and_the_head_counts_it_while_the_tab_s
     assert all("need" not in tab.text().lower() for tab in page.side_tabs.values())
     mark.click()
     assert slab.opened == "ukai"
-    _ukai(page, slab, ({"version": "0.4.2"}, 0))                       # paired: the mark goes, still with its tip
+    _ukai(page, ({"version": "0.4.2"}, 0))                       # paired: the mark goes, still with its tip
     assert not mark.isVisibleTo(page) and mark.toolTip() == T.NEEDS_TIP_NONE
     page.close()
 
@@ -156,7 +155,9 @@ def test_a_search_finds_tsubasa_and_backfill_by_their_names(qapp, language):
     slab = _tools(page)
     page.search.edit.setText("tsubasa")
     QApplication.processEvents()
-    assert slab.named("tsubasa") and slab.isVisibleTo(page)
+    assert slab.named("tsubasa") and slab.panels["tsubasa"].isVisibleTo(page)
+    assert slab.panels["tsubasa"].said.isVisibleTo(page) and slab.panels["tsubasa"].said.text() == T.NOTHING_TO_SET
+    assert not slab.panels["hato"].isVisibleTo(page)                   # only what the search found
     page.search.edit.setText("Backfill")
     QApplication.processEvents()
     assert slab.named("Backfill") and slab.panels["backfill"].isVisibleTo(page)
@@ -180,4 +181,60 @@ def test_tools_reads_nothing_on_this_thread_as_it_opens(qapp, monkeypatch):
     assert wait_until(lambda: page.slabs["tools"].facts.get("tsubasa") == "0.9.1", 5)
     assert len(reads) == 1 and reads[0] is not threading.main_thread()
     assert page.slabs["tools"].tiles["tsubasa"].state.value == "0.9.1"
+    page.close()
+
+
+def test_a_search_over_an_open_panel_shows_its_matches_then_gives_the_open_panel_back(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    slab.tiles["hato"].click()
+    page.search.edit.setText("Backfill")                               # another tool, by its name
+    QApplication.processEvents()
+    assert slab.panels["backfill"].isVisibleTo(page) and not slab.panels["hato"].isVisibleTo(page)
+    assert router_free_shut(slab) is None                               # Esc's hook stands down while searching
+    page.search.edit.setText("")
+    QApplication.processEvents()
+    assert slab.opened == "hato" and slab.panels["hato"].isVisibleTo(page)
+    assert [t for t, p in slab.panels.items() if p.isVisibleTo(page)] == ["hato"]
+    page.close()
+
+
+def router_free_shut(slab):
+    """Shut as Esc would while a search stands: nothing happens (the search field keeps its Esc)."""
+    slab.shut()
+    return None if slab.opened == "hato" else slab.opened
+
+
+def test_a_reveal_of_a_tools_row_opens_its_panel_and_of_tools_itself_lands_on_the_shelf(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    assert page.reveal("junban_phrases")
+    QApplication.processEvents()
+    slab = page.slabs["tools"]
+    assert page.side == "tools" and slab.opened == "card_order"
+    assert page.rows["junban_phrases"].isVisibleTo(page)
+    slab.open(None)
+    assert page.reveal("tools") and slab.opened is None                # the chapter: its shelf, no panel forced open
+    page.close()
+
+
+def test_a_panel_never_opens_under_a_tile_off_the_shelf(qapp):
+    """AI voice in a Chinese library: its tile is gone, so neither a press nor a reveal opens its panel."""
+    page, _store = make_page(ALL_ON, "zh")
+    slab = _tools(page)
+    st.open_tool(page, "ai_voice")
+    slab.show_row("ai_audio")
+    assert slab.opened is None and not slab.panels["ai_voice"].isVisibleTo(page)
+    page.close()
+
+
+@pytest.mark.parametrize("found, state", [(False, "not_found"), (None, "")])
+def test_tsubasa_not_found_goes_dim_and_a_failed_look_says_nothing(qapp, monkeypatch, found, state):
+    monkeypatch.setattr(st, "tsubasa_version", lambda: found)
+    page, _store = make_page(ALL_ON, "zh")
+    slab = _tools(page)
+    assert wait_until(lambda: "tsubasa" in slab.facts, 5)
+    QApplication.processEvents()
+    tile = slab.tiles["tsubasa"]
+    assert tile.state.say == state
+    assert tile.state.level == (tools_shelf.AWAY if found is False else None)
     page.close()

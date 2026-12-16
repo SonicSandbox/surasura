@@ -85,8 +85,8 @@ def tile(tool, settings, language, ctx, facts):
         return Tile(True, HERE, "ready", "")
     # tsubasa: ships inside Surasura (a package), its version once read
     version = facts.get("tsubasa")
-    if version is None:
-        return Tile(True, HERE, "", "")
+    if version is None:                                  # not read yet, or its look failed: no stone, no word
+        return _UNKNOWN
     if version is False:                                 # not found (a source run without its program)
         return Tile(True, AWAY, "not_found", "")
     return Tile(True, HERE, "version", version) if version else Tile(True, HERE, "installed", "")

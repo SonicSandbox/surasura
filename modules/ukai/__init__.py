@@ -33,8 +33,10 @@ has checked the address, the extension's Origin and the paired token before a ro
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
   `youtube`) -> {"in_library", "language", and when in: "pct", "band", "score", "new", "new_words", "new_more",
   "young_words", "young_more", "cards", "fresh", "why"}: the figures Surasura's own rows show for that video, read from
-  the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing). A video in Removed:
-  the same figures with `in_library` false and `removed` true.
+  the window's numbers (never counted again); no library open: 503 *busy* (Ukai shows nothing). A video in Removed
+  (any site): the same figures with `in_library` false and `removed` true. In New arrivals (UKAI-YT-AUTO-5): the %
+  and *N new* New arrivals' own estimate worked out, with `arrival` true; `pending` "counting" while that estimate
+  hasn't come, "transcript" while an automatic add's transcript is still downloading (never a 0 %).
 
 Lazy-imported by the window (`ShellWindow.ukai_extension`, only while `door.EXTENSION_ON`): Surasura runs normally
 without this folder — Ukai's class is then never built and nothing listens for it. Its settings are Ukai's options
@@ -81,13 +83,14 @@ def _seconds(value):
     return got if 0 <= got < float("inf") else None
 
 
-def routes(writer, settings, youtube=None, clips=None):
+def routes(writer, settings, youtube=None, clips=None, arrivals=None):
     """The paired routes (and `hello`) for the door's Ukai class. `writer()` -> the open library's writer
     (`moves.Writer`) or None, asked at each call (a language switch gives another); `settings()` -> the settings as
     the window holds them (`placing_rules`, `covers_download`, the YouTube downloader's switch and tick);
     `youtube(urls, release)` hands Ukai's YouTube links to the window's thread (`youtube.run`), or None: no window to
     run them (the route says the downloader isn't here); `clips` Connect's folder for Ukai's jobs (None:
-    `connect.browser.folder()`)."""
+    `connect.browser.folder()`); `arrivals()` -> New arrivals' numbers (`app/qt/arrivals.ArrivalNumbers`, its
+    `figures`) or None: no estimates here, an arrival's line keeps no figure."""
     from app import __version__, door
     from app.connect import browser
     from modules.ukai import stats as figures, subtitles, watch_log, youtube as links
@@ -164,7 +167,9 @@ def routes(writer, settings, youtube=None, clips=None):
         answer = None
         if held is not None and getattr(held.opener, "data_dir", None) is not None:
             try:
-                answer = figures.stats(held, site, video, values())
+                numbers = arrivals() if arrivals is not None else None
+                answer = figures.stats(held, site, video, values(), arrivals=getattr(numbers, "figures", None),
+                                       running=runs.running if site == "youtube" else None)
             except sqlite3.Error:       # (the store busy; any other fault is the door's 503 *crashed*, logged)
                 answer = None
         if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)

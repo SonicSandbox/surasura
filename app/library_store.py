@@ -12844,10 +12844,12 @@ def _store_let_audiobook_back(self, key, was, out):
 REMOVED_DAYS = TRASH_DAYS        # a removed file's days in the trash (`path_utils`' purge: one number)
 
 
-def _store_removed_rows(self, glob=None):
+def _store_removed_rows(self, glob=None, key=None):
     """(One read transaction.) The trash rows of his own Removes not put back -> [(trash_id, rel, trashed_path,
     removed_at, title, work_id, roots, keys)], newest first (`keys`: its originals' keys, as its exclusions hold
-    them); `glob`: only rows whose `rel_path` matches it (SQLite's GLOB: one video's file, read by 鵜 Ukai). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
+    them); `glob`: only rows whose `rel_path` matches it (SQLite's GLOB: one video's file, read by 鵜 Ukai); `key`:
+    only rows whose item carried the pairing record `key` (鵜 Ukai's `netflix:<id>`: narrowed by SQLite's `instr` on
+    the row's saved state, then the record itself checked). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
     `removed` exclusion for an original (only his Remove does: a book's part given up and an undone add leave none),
     else — a file from no folder read — by its removal's log entry while one is kept (`placement_log`, written while a
     reader is registered: removed by "user"), and never a row whose original lies under a folder he skipped (*Read
@@ -12855,9 +12857,11 @@ def _store_removed_rows(self, glob=None):
     refuse it."""
     out = []
     with self._reading():
+        quoted = None if key is None else _dumps(key)
         rows = self.conn.execute("SELECT id, item_id, rel_path, trashed_path, removed_at, item_state FROM trash "
-                                 "WHERE restored_at IS NULL AND (? IS NULL OR rel_path GLOB ?) ORDER BY id DESC",
-                                 (glob, glob)).fetchall()
+                                 "WHERE restored_at IS NULL AND (? IS NULL OR rel_path GLOB ?) "
+                                 "AND (? IS NULL OR instr(item_state, ?) > 0) ORDER BY id DESC",
+                                 (glob, glob, quoted, quoted)).fetchall()
         if not rows:
             return out
         works = dict(self.conn.execute("SELECT id, title FROM works"))
@@ -12866,6 +12870,9 @@ def _store_removed_rows(self, glob=None):
         excluded = {r[0] for r in self.conn.execute("SELECT pattern FROM exclusions WHERE kind = 'removed'")}
         for trash_id, item_id, rel, trashed, removed_at, raw in rows:
             state = _json_dict(raw) or {}
+            if key is not None and not any(isinstance(p, (list, tuple)) and p and p[0] == key
+                                           for p in state.get("pairings") or ()):
+                continue
             keys = [k[len(SOURCE_KEY):] for k, _t, _a in state.get("pairings") or ()
                     if isinstance(k, str) and k.startswith(SOURCE_KEY)]
             if "why" in state:

@@ -164,8 +164,8 @@ def test_ukais_youtube_links_run_on_the_windows_thread_once_paired(main, paired_
     from modules.ukai import qt_youtube, youtube
     ran = []
     monkeypatch.setattr(youtube, "refused", lambda values: None)          # (the downloader on, its tick given)
-    monkeypatch.setattr(qt_youtube, "run", lambda win, urls, release: ran.append(
-        (win, urls, threading.current_thread() is threading.main_thread())))
+    monkeypatch.setattr(qt_youtube, "run", lambda win, urls, release, auto=False: ran.append(   # (auto: his own Send's)
+        (win, urls, threading.current_thread() is threading.main_thread(), auto)))
     monkeypatch.setattr(main.services, "writer", SimpleNamespace(language="ja"))
     links = {"schema": 1, "urls": ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"]}
     assert _call(paired_door, "POST", "/v1/youtube", links, token="U" * 32)[0] == 401
@@ -175,4 +175,4 @@ def test_ukais_youtube_links_run_on_the_windows_thread_once_paired(main, paired_
     token = _call(paired_door, "GET", "/v1/pair/" + asked["pair"])[1]["token"]
     assert _call(paired_door, "POST", "/v1/youtube", links, token=token) == (200, {"ok": True, "queued": 1})
     assert wait_until(lambda: ran, 10)
-    assert ran == [(main, links["urls"], True)]
+    assert ran == [(main, links["urls"], True, False)]

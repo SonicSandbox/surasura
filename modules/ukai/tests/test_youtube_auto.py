@@ -331,6 +331,46 @@ def test_a_removed_videos_line_carries_the_figures_of_the_item_it_was(lib):
     assert after == before
 
 
+@pytest.mark.parametrize("site, video", [("netflix", "81947281"),
+                                         ("disneyplus", "3f2a9c1e-7b4d-4e8a-9c0f-1d2e3f4a5b6c")])
+def test_a_removed_netflix_or_disney_episode_says_removed_not_send(lib, site, video):
+    """UKAI-YT-AUTO-5: an episode Ukai sent from Netflix or Disney+ that he removed reads *Removed* as a YouTube video
+    does — found by the pairing record its trash row kept (`netflix:<id>`), never by its name — not "Not in Surasura ·
+    Send" (a Send would make a second item of what Put back can bring). Another id, or the same id on the other site, is
+    in no Removed; its file purged from the trash, in no Removed either. Real text: Test Resources' sentences."""
+    from modules.ukai import stats, subtitles
+    import shutil
+    other = "disneyplus" if site == "netflix" else "netflix"
+    path = os.path.join(lib.data_dir, "Processed", f"鵜飼 S01E02 [{site}-{video}].txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))), "tests", "Test Resources", lib.language, "sentence_words.txt"), path)
+    sub = {"site": site, "video_id": video, "url": f"https://www.{site}.com/watch/{video}", "title": "鵜飼",
+           "show": {"title": "鵜飼", "season": 1, "episode": 2}}
+    told = []
+    assert lib.writer.register([path], lambda p: subtitles.record(sub, lib.language), rules={},
+                               done=lambda *c: told.append(c)) is not None
+    assert h.until(lambda: told)
+    item = lib.store.paired_item(f"{site}:{video}")
+    assert item is not None
+    status, before = _ask(lib, "GET", f"/v1/stats/{site}/{video}")
+    assert status == 200 and before["in_library"] and "removed" not in before
+    assert lib.writer.remove([item], label="Remove") is not None
+    assert h.until(lambda: lib.store.item(item) is None)
+    assert lib.store.paired_item(f"{site}:{video}") is None             # (its record went with it: the trash keeps it)
+    status, after = _ask(lib, "GET", f"/v1/stats/{site}/{video}")
+    assert status == 200 and after["removed"] is True and after["in_library"] is False
+    gone = stats.removed_of(lib.store, site, video)
+    assert gone["item"] == item and gone["title"]
+    assert stats.removed_of(lib.store, other, video) is None
+    assert stats.removed_of(lib.store, site, video[:-1] + ("0" if video[-1] != "0" else "1")) is None
+    assert _ask(lib, "GET", f"/v1/stats/{other}/{video}")[1] == {"ok": True, "in_library": False,
+                                                                "language": lib.language}
+    [(_t, _i, trashed)] = _trash(lib)
+    os.remove(os.path.join(lib.data_dir, *trashed.split("/")))
+    assert stats.removed_of(lib.store, site, video) is None             # purged: Put back could bring nothing
+
+
 def test_with_the_short_watch_off_a_video_in_removed_still_needs_two_minutes_to_come_back(lib):
     """0 = the short watch never removes: an open must still not bring a video back, so the default's two minutes."""
     item = _land(lib)

@@ -3876,7 +3876,8 @@ class ShellWindow(QMainWindow):
         from app.services import ukai_pairing
         services = self.services
         routes = ukai.routes(writer=lambda: getattr(services, "writer", None), settings=services.settings.get,
-                             youtube=self.bridge.run_ukai_youtube)
+                             youtube=self.bridge.run_ukai_youtube,
+                             arrivals=lambda: getattr(self, "arrival_numbers", None))    # (UKAI-YT-AUTO-5)
         self.bridge.ukai_asked.connect(self._ukai_allow, Qt.ConnectionType.QueuedConnection)
         self.bridge.ukai_youtube.connect(self._ukai_youtube, Qt.ConnectionType.QueuedConnection)
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)

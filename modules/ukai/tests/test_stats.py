@@ -365,3 +365,239 @@ def test_no_library_open_is_busy_and_the_line_shows_nothing(opened):
     assert status == 503 and got["kind"] == "busy"
     held["writer"] = types.SimpleNamespace(language="ja", opener=types.SimpleNamespace(data_dir=None))
     assert _get(d, f"/v1/stats/netflix/{NF}")[0] == 503
+
+
+# --- New arrivals: a video Ukai added by itself (UKAI-YT-AUTO-5) -------------------------------------------------- #
+# What a wrong answer would cost: the video he just opened says "In Surasura" and nothing else (his ask: the % and the
+# new words of what he visits), or a 0 % while its transcript is still coming, or a second count that disagrees with
+# the tray's own; or counting it moves it out of New arrivals, or into the next Generate.
+AUTO = "Qm7xT2bLp9A"                    # the video Ukai adds by itself (its transcript lands in New arrivals)
+
+
+def _auto_add(run):
+    """The YouTube downloader's transcript of a video Ukai added by itself — its header, its cue sidecar, real text
+    (Test Resources/<lang>/sentence_words.txt), CRLF as a Windows tool may write it — registered as the window's run
+    hands it over (`windows.youtube_record` with Ukai's mark): into New arrivals -> (item id, its data-relative path)."""
+    from app.qt import windows
+    from modules.ukai import youtube
+    with open(os.path.join(cases.REPO, "tests", "Test Resources", run.language, "sentence_words.txt"),
+              encoding="utf-8") as f:
+        body = f.read()
+    title = "鵜飼の夜" if run.language == "ja" else "鸬鹚捕鱼"
+    path = os.path.join(run.data_dir, "Processed", f"{title} [{AUTO}].txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+        f.write(f"{title}\n{title}チャンネル | 2026-12-15 | 3:21\nCaptions: {run.language} (auto)\n\n{body}")
+    with open(os.path.splitext(path)[0] + ".surasura.json", "w", encoding="utf-8") as f:
+        json.dump({"video_id": AUTO, "url": f"https://www.youtube.com/watch?v={AUTO}", "title": title}, f,
+                  ensure_ascii=False)
+    store = ls.open_store(run.language, run.data_dir, run.uf)
+    try:
+        item = store.paired_item(f"youtube:{AUTO}")
+        if item is None:                    # (the module's library is shared: added once a language)
+            store.register(path, dict(windows.youtube_record(path, run.language), **youtube.AUTO_ADDED))
+            item = store.paired_item(f"youtube:{AUTO}")
+        row = store.item(item)
+    finally:
+        store.close()
+    assert row["tier"] == stats.ARRIVALS
+    return item, row["rel_path"]
+
+
+@pytest.fixture
+def tray(run, at, monkeypatch):
+    """New arrivals' numbers as the window makes them (`app/qt/arrivals.ArrivalNumbers`) over the real warm worker
+    (`ArrivalsWorker`: `app_entry.py arrivals-worker`, a child process reading the run's plan), its asks run at once."""
+    from app.qt.arrivals import ArrivalNumbers
+    from app.services import jobs
+    from app.services.arrivals import ArrivalsWorker
+    for k, v in cases.child_env(run.root).items():
+        monkeypatch.setenv(k, v)
+    registry = jobs.JobRegistry()
+    client = ArrivalsWorker(registry, run.language, args=cases.ALL_CASES[f"rp2-{run.language}"][3] or ["--static"])
+    numbers = ArrivalNumbers(client, run.language, data_path=run.data_dir,
+                             known_file=os.path.join(run.uf, "KnownWord.json"), run=lambda fn: fn(), every=0)
+    yield numbers, client
+    client.stop()
+    registry.quit(timeout=30)
+
+
+def _worker_stats(client):
+    import queue
+    got = queue.Queue()
+    client.stats(callback=got.put)
+    return got.get(timeout=120)
+
+
+def test_an_automatic_adds_line_is_new_arrivals_own_estimate_counted_once(run, at, tray):
+    """Ukai's add lands in New arrivals: until the tray's estimate comes the line says *counting* (no figure, never
+    0 %); then its % and *N new* are that estimate — the worker's answer for the file, the tray's very number — with
+    `arrival` true (the badge's figure). Asked again, nothing is asked of the worker again (the answer kept beside the
+    tray's number). Counting it leaves it in New arrivals, the plan file as it was, and the numbers' table without it."""
+    import hashlib
+    numbers, client = tray
+    item, rel = _auto_add(run)
+    with open(_plan(run), "rb") as f:
+        plan_before = hashlib.sha256(f.read()).hexdigest()
+    w = at()
+    w.numbers.resync()
+    assert w.numbers.idle(60)
+    got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
+    assert got["in_library"] and got["fresh"] and got["pending"] == stats.COUNTING
+    assert got["pct"] is None and got["new"] is None and "arrival" not in got
+    numbers.want([types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))])
+    import time
+    deadline = time.monotonic() + 300
+    while numbers.figures(item) is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert numbers.figures(item) is not None, "the warm worker answered the arrival's estimate"
+    _known, _counted, n_new, _ks = numbers.figures(item)
+    assert n_new == numbers.estimates()[item]                           # (the tray's number)
+    asked = numbers.requests
+    for _ in range(3):
+        got = stats.stats(w, "youtube", AUTO, arrivals=numbers.figures)
+        assert got["in_library"] and got["fresh"] and got["arrival"] is True and "pending" not in got
+        assert got["new_words"] == [] and got["cards"] == 0 and got["why"] == stats.OUT_OF_ORDER
+    assert numbers.requests == asked                                    # nothing asked again
+    assert _worker_stats(client)["estimates"] == 1                      # the file counted once, by the window's ask
+    import queue
+    answers = queue.Queue()                                             # the worker's own answer (its cache: no count)
+    client.estimate(os.path.join(run.data_dir, *rel.split("/")), callback=answers.put)
+    own = answers.get(timeout=120)
+    assert own["cached"] and _worker_stats(client)["estimates"] == 1
+    assert own["counted"] > 0 and got["new"] == own["n_new_top"] and got["pct"] == round(own["known_pct"])
+    assert got["band"] == view_rows.shown(types.SimpleNamespace(pct=view_rows.pct_of(own["known"], own["counted"]),
+                                                                ks=own["ks"]))[1]
+    held = {"writer": w}
+    ext = door.Extension(ukai.routes(writer=lambda: held["writer"], settings=lambda: {}, arrivals=lambda: numbers),
+                         lambda: (ORIGIN, TOKEN))
+    with pytest.MonkeyPatch.context() as mp:                            # the route wired as the window wires it
+        mp.setattr(door, "EXTENSION_ON", True)
+        mp.setattr(door, "EXT_PORT", _free_port())
+        d = door.Door({}, os.path.join(run.root, "door-results"), extension=ext).start()
+        try:
+            assert _get(d, f"/v1/stats/youtube/{AUTO}") == (200, dict({"ok": True}, **got))
+        finally:
+            d.stop()
+    store = ls.open_store(run.language, run.data_dir, run.uf)
+    try:
+        assert store.item(item)["tier"] == stats.ARRIVALS               # still waiting in New arrivals
+    finally:
+        store.close()
+    with open(_plan(run), "rb") as f:
+        assert hashlib.sha256(f.read()).hexdigest() == plan_before      # no Generate's plan touched
+    assert item not in w.numbers()[1]                                   # the learning order's numbers: not in it
+
+
+def test_an_arrivals_line_with_no_estimate_here_or_a_stale_plan_shows_no_figure(run, at):
+    """No New arrivals' numbers in this window (`arrivals` None): as before, in Surasura with no figure and no
+    *counting*. A plan the numbers can't follow: a dash (`fresh` false), never the estimate as current."""
+    _auto_add(run)
+    w = at()
+    got = stats.stats(w, "youtube", AUTO)
+    assert got["in_library"] and got["pct"] is None and got["new"] is None and "pending" not in got
+    stale = at(plan=os.path.join(run.root, "no-plan-here.json.gz"))
+    got = stats.stats(stale, "youtube", AUTO, arrivals=lambda _i: (10, 20, 5, None))
+    assert not got["fresh"] and got["pct"] is None and got["new"] is None and "arrival" not in got
+
+
+def test_while_an_automatic_adds_transcript_downloads_the_line_says_so(run, at):
+    """Ukai's add is running (yt-dlp fetching its transcript, `LinkRuns`): the video is on its way in — `in_library`
+    with `pending` "transcript", no % (never 0 %), not "Not in Surasura · Send" (Send would only be refused: it runs).
+    Through the real door: the route's own links running. Once it isn't running, a video not in is not in."""
+    w = at()
+    coming = "Zr8kWq3nTt0"
+    got = stats.stats(w, "youtube", coming, running=lambda v: v == coming)
+    assert got["in_library"] and got["pending"] == stats.TRANSCRIPT and got["pct"] is None and got["new"] is None
+    assert stats.stats(w, "youtube", coming, running=lambda v: False) == {"in_library": False,
+                                                                           "language": run.language}
+    settings = {"enable_youtube_transcripts": True, "youtube_risk_acknowledged": True, "placing_rules": {}}
+    started = []
+    ext = door.Extension(ukai.routes(writer=lambda: w, settings=lambda: settings,
+                                     youtube=lambda urls, release, *auto: started.append(release)),
+                         lambda: (ORIGIN, TOKEN))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(door, "EXTENSION_ON", True)
+        mp.setattr(door, "EXT_PORT", _free_port())
+        d = door.Door({}, os.path.join(run.root, "door-results"), extension=ext).start()
+        try:
+            assert _post(d, "/v1/youtube", {"schema": 1, "urls": [f"https://www.youtube.com/watch?v={coming}"]}) == \
+                (200, {"ok": True, "queued": 1})
+            status, got = _get(d, f"/v1/stats/youtube/{coming}")
+            assert status == 200 and got["in_library"] and got["pending"] == stats.TRANSCRIPT and got["pct"] is None
+            assert _get(d, f"/v1/stats/youtube/{YT}")[1].get("pending") is None      # (another video: as ever)
+        finally:
+            d.stop()
+
+
+def _post(d, path, body, token=TOKEN):
+    conn = http.client.HTTPConnection(door.HOST, d.ext_port, timeout=30)
+    data = json.dumps(body).encode("utf-8")
+    conn.request("POST", path, body=data, headers={"Host": f"{door.HOST}:{d.ext_port}", "Origin": ORIGIN,
+                                                   "Content-Type": "application/json", door.EXT_TOKEN_HEADER: token})
+    r = conn.getresponse()
+    got = json.loads(r.read().decode("utf-8"))
+    conn.close()
+    return r.status, got
+
+
+class _Client:
+    """A stand-in for the warm worker (`ArrivalsWorker.estimate`): each ask recorded and answered at once with the
+    answer the test sets — what the real worker returns for a file with no countable token, or a failure."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def estimate(self, path, placed=(), callback=None, piece=None, pressed=False):
+        self.asked.append(path)
+        callback(dict(self.answer))
+
+
+def test_an_arrival_with_no_percent_a_failed_estimate_another_language_or_moved_known_words_never_counts_for_ever(
+        run, at, tmp_path):
+    """`ArrivalNumbers.figures` tells "not answered yet" (*counting*) from "answered": an estimate that counted no
+    token gives its *N new* and no % (never 0 %), a failed one no figure and no *counting* (the tray's dash). Another
+    language's answer is never this library's (item ids repeat across libraries). Once the known words move (an Anki
+    sync, a Generate's plan likewise) its old estimate is not shown as current: the shown files are asked again and
+    the line counts until the new answer comes."""
+    from app.qt.arrivals import ArrivalNumbers
+    item, rel = _auto_add(run)
+    arrival = types.SimpleNamespace(item_ids=(item,), rel_paths=(rel,))
+    known = tmp_path / "KnownWord.json"
+    known.write_text(json.dumps(["鵜"], ensure_ascii=False), encoding="utf-8")
+    os.utime(known, (cases.MTIME, cases.MTIME))
+    lang = [run.language]
+    w = at()
+
+    def numbers(answer):
+        client = _Client(answer)
+        return client, ArrivalNumbers(client, lambda: lang[0], data_path=run.data_dir, known_file=str(known),
+                                      run=lambda fn: fn(), every=0)
+    client, nothing = numbers({"n_new_top": 7, "known": 0, "counted": 0, "ks": None, "plan": "p1"})
+    nothing.want([arrival])
+    assert nothing.figures(item) == (0, 0, 7, None)
+    got = stats.stats(w, "youtube", AUTO, arrivals=nothing.figures)
+    assert got["pct"] is None and got["new"] == 7 and got["arrival"] and "pending" not in got
+    client, failed = numbers({"error": "the file couldn't be read"})
+    failed.want([arrival])
+    got = stats.stats(w, "youtube", AUTO, arrivals=failed.figures)
+    assert got["pct"] is None and got["new"] is None and "pending" not in got and "arrival" not in got
+    client, counted = numbers({"n_new_top": 12, "known": 30, "counted": 40, "ks": [10, 6, 2], "plan": "p1"})
+    counted.want([arrival])
+    assert counted.figures(item) == (30, 40, 12, (10, 6, 2))
+    lang[0] = "zh" if run.language == "ja" else "ja"                    # the window switched: not this library's
+    asks = len(client.asked)
+    os.utime(known, (cases.MTIME + 5, cases.MTIME + 5))                  # (its known words another file: nothing asked
+    assert counted.figures(item) is None and len(client.asked) == asks   # for the old library's files on its token)
+    os.utime(known, (cases.MTIME, cases.MTIME))
+    lang[0] = run.language
+    counted.want([arrival])                                             # (back: the new library's view asks again)
+    assert counted.figures(item) == (30, 40, 12, (10, 6, 2))
+    asks = len(client.asked)
+    known.write_text(json.dumps(["鵜", "鵜飼"], ensure_ascii=False), encoding="utf-8")
+    os.utime(known, (cases.MTIME, cases.MTIME))
+    client.answer = {"n_new_top": 11, "known": 31, "counted": 40, "ks": None, "plan": "p1"}
+    assert counted.figures(item) is None                                # not the old one: asked again (counting)
+    assert len(client.asked) == asks + 1
+    assert counted.figures(item) == (31, 40, 11, None)                  # the new answer (the stand-in's came at once)
+    assert counted.figures(item) == (31, 40, 11, None) and len(client.asked) == asks + 1     # and only once

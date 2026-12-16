@@ -15,8 +15,14 @@ read from the same object.
 - Cards made: `Store.cards_of`, the count the row's ✓ *N cards in Anki* shows.
 - **Fresh or not:** while the numbers can't follow the plan (none yet, stale, standing aside: `Numbers.why`) the
   window keeps the last *N new*, faded; here it is None, and no new words — Ukai shows a dash, never a stale count.
-  An item out of the learning order (New arrivals, Finished) is fresh with no *N new* (`why` says so): no Generate
-  gives it one; one the plan counted before it moved out keeps the plan's % (the table's, as the window).
+  An item out of the learning order (Finished) is fresh with no *N new* (`why` says so): no Generate gives it one;
+  one the plan counted before it moved out keeps the plan's % (the table's, as the window).
+- **In New arrivals** (UKAI-YT-AUTO-5: the video Ukai just added waits there): the % and *N new* are New arrivals' own
+  estimate — the warm arrivals worker's answer for that file (`arrivals.estimate`: the file's plan line counted as a
+  Generate would, % = known tokens ÷ counted tokens, *N new* at the top of Current), asked once by the window as the
+  file shows in New arrivals and kept beside the tray's number (`ArrivalNumbers.figures`). Not asked again here, never
+  at Surasura's start: a request reads what was kept. Until it comes the line says *counting* (`pending`), and while an
+  automatic add's transcript still downloads, *transcript* — never a 0 %.
 - Cards only for the tiers whose rows show them (Current, Finished: `library_reader`'s count).
 
 **The item by its video, one lookup:** Netflix's and Disney+'s by their pairing record (`Store.paired_item`,
@@ -26,8 +32,9 @@ is asked. Nothing is tokenized or generated on the request; nothing here contact
 
 **A video in Removed** (UKAI-YT-AUTO-3; Sonic, 2026-12-15: he may want to recheck its figures): its line still comes,
 `in_library` false with `removed` true, read the same way from the item it was (`removed_of`: the trash row of a Remove
-not put back, whose file can still come back). Its figures are the numbers' while they still hold that item (until the
-next Generate drops it), else a dash.
+not put back, whose file can still come back — YouTube's by its file name, Netflix's and Disney+'s by their pairing
+record, UKAI-YT-AUTO-5). Its figures are the numbers' (or New arrivals' estimate) while they still hold that item
+(until the next Generate drops it), else a dash.
 """
 import os
 import re
@@ -38,6 +45,9 @@ _YOUTUBE = re.compile(r"[A-Za-z0-9_-]{11}")       # a YouTube video id (`removed
 SHOWN = 10                      # words a list in the ? shows; the rest is "+N more" (Ukai's)
 NOT_COUNTED = "not counted: Generate first"
 OUT_OF_ORDER = "not in the learning order"      # (New arrivals, Finished: no Generate gives it an *N new*)
+ARRIVALS = "arrivals"                           # New arrivals' tier: its *N new* is New arrivals' own estimate
+COUNTING = "counting"                           # `pending`: in New arrivals, its estimate not come yet
+TRANSCRIPT = "transcript"                       # `pending`: an automatic add's transcript still downloading
 CARD_TIERS = ("now", "soon", "graduated")       # the rows that show cards (`library_reader`'s card count: Current,
                                                 # Finished)
 
@@ -64,21 +74,29 @@ def item_of(store, site, video):
 
 
 def removed_of(store, site, video):
-    """The open library's Removed entry for YouTube's video `video`, or None: the newest of his Removes not put back
+    """The open library's Removed entry for `site`'s video `video`, or None: the newest of his Removes not put back
     (`Store._removed_rows`, the Removed list's own rules: his Remove or the short watch's, its place not an item again)
-    whose file was that video's — the `[<id>]` the downloader writes in its name (as `item_of`; the read is narrowed to
-    those rows by SQLite's GLOB on the trash rows' paths, never every removed item's state) — and whose file is still
-    in the data folder's trash (the 30-day purge not passed), so Put back can bring it. A video whose file was purged is
-    in no Removed: it comes in again as any new one. Netflix / Disney+ episodes: None (nothing takes them out by
-    itself). -> {"trash_id", "item", "tier", "rel", "title"}."""
+    whose file was that video's, and whose file is still in the data folder's trash (the 30-day purge not passed), so
+    Put back can bring it. YouTube's by the `[<id>]` the downloader writes in its name (as `item_of`; the read is
+    narrowed to those rows by SQLite's GLOB on the trash rows' paths, never every removed item's state); Netflix's and
+    Disney+'s by the pairing record the item carried when it went (`netflix:<id>`, as `item_of`'s `paired_item`: the
+    trash row keeps it; UKAI-YT-AUTO-5). A video whose file was purged is in no Removed: it comes in again as any new
+    one. -> {"trash_id", "item", "tier", "rel", "title"}."""
     from app import path_utils
-    if site != "youtube" or not _YOUTUBE.fullmatch(video):
+    if site == "youtube":
+        if not _YOUTUBE.fullmatch(video):
+            return None
+        rows = store._removed_rows(glob=f"*[[]{video}]*")
+    elif site in SITES:
+        rows = store._removed_rows(key=f"{site}:{video}")
+    else:
         return None
-    for trash_id, rel, trashed, _at, title, _work, _roots, _keys in store._removed_rows(glob=f"*[[]{video}]*"):
-        found = path_utils._YOUTUBE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0])
-        if not found or found.group(1) != video or not trashed:
-            continue
-        if not os.path.isfile(os.path.join(store.data_dir, *trashed.split("/"))):
+    for trash_id, rel, trashed, _at, title, _work, _roots, _keys in rows:
+        if site == "youtube":
+            found = path_utils._YOUTUBE_ID_RE.search(os.path.splitext(rel.rsplit("/", 1)[-1])[0])
+            if not found or found.group(1) != video:
+                continue
+        if not trashed or not os.path.isfile(os.path.join(store.data_dir, *trashed.split("/"))):
             continue
         with store._reading():
             got = store.conn.execute("SELECT item_id, tier FROM trash WHERE id = ?", (trash_id,)).fetchone()
@@ -123,13 +141,22 @@ def _capped(words):
     return list(words[:SHOWN]), max(0, len(words) - SHOWN)
 
 
-def stats(writer, site, video, settings=None):
+def stats(writer, site, video, settings=None, arrivals=None, running=None):
     """The route's answer for `site`'s video `video` in the library open now. `writer`: the window's writer (its
     `opener`, `language`, `numbers`); `settings`: the window's settings (`known_score`). Not in the library:
     {"in_library": False, "language"}; in it: `pct` (rounded; None with no figure) and its `band` (`view_rows`'
     tone: ok · warn · plain), `score` (words or sentences), `new` (None while not fresh, or out of the order) with
     `new_words` / `new_more`, `young_words` / `young_more`, `cards`, `fresh` and `why` (None when fresh and in the
-    order). In Removed (`removed_of`): the same figures of the item it was, `in_library` False and `removed` True."""
+    order). In Removed (`removed_of`): the same figures of the item it was, `in_library` False and `removed` True.
+
+    **In New arrivals** (UKAI-YT-AUTO-5: a video Ukai just added waits there): `arrivals(item_id)` -> New arrivals'
+    own estimate (`ArrivalNumbers.figures`: the warm worker's answer for the file, asked once as it landed, kept with
+    the *N new* the tray shows), or None while it hasn't come. Its % and *N new* are that estimate's (the *N new* at the
+    top of Current, `arrival` True; its words aren't listed: no order holds them yet); while it hasn't come, `pending`
+    "counting" and no figure but one the plan counted before it moved out; an estimate that failed: no figure and no
+    `pending` (the tray's dash). Nothing is counted here, and nothing moves it out of New arrivals. `running(video)`
+    (YouTube, the links running: `LinkRuns.running` — an automatic add's, or his own Send's): a video not in yet whose
+    transcript still downloads is `in_library` with `pending` "transcript" and no figure."""
     from app.services import view_rows
     language = writer.language
     store = writer.opener.handle()
@@ -139,6 +166,10 @@ def stats(writer, site, video, settings=None):
         item = item_of(store, site, video)
         gone = removed_of(store, site, video) if item is None else None
         if item is None and gone is None:
+            if running is not None and running(video):
+                return {"in_library": True, "language": language, "pct": None, "band": "plain", "score": _score(
+                    settings), "new": None, "new_words": [], "new_more": 0, "young_words": [], "young_more": 0,
+                    "cards": 0, "fresh": True, "why": None, "pending": TRANSCRIPT}
             return {"in_library": False, "language": language}
         if gone is None:
             with store._reading():
@@ -157,20 +188,29 @@ def stats(writer, site, video, settings=None):
     got = table.get(item)
     stale = why is not None or getattr(table, "kept", False)
     placed = got is not None and got[2] is not None
-    known, counted = (got or (0, 0))[:2]
-    ks = got[3] if got is not None and len(got) > 3 else None
-    score = "sentences" if (settings or {}).get("known_score") == "sentences" else "words"
-    pct, band = view_rows.shown(SimpleNamespace(pct=view_rows.pct_of(known, counted), ks=ks), score)
-    rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
-    data_dir = getattr(writer.opener, "data_dir", None)
-    counts = _counts(language, os.path.join(data_dir, *rel.split("/"))) if data_dir and rel else {}
     answer = None
     if not stale:
         answer = numbers.words([item])
         if answer is None or answer.kept:   # (a plan read in between that can't be followed)
             stale, why, answer = True, numbers.why() or "not read yet", None
+    arrival = pending = None
+    if (row or {}).get("tier") == ARRIVALS and arrivals is not None and not stale:
+        arrival = arrivals(item)            # (New arrivals' own estimate: its % and its *N new*, or None yet)
+        if arrival is not None:
+            got = arrival
+        elif gone is None:                  # (a removed one is asked no more: no figure coming)
+            pending = COUNTING
+    known, counted = (got or (0, 0))[:2]
+    ks = got[3] if got is not None and len(got) > 3 else None
+    score = _score(settings)
+    pct, band = view_rows.shown(SimpleNamespace(pct=view_rows.pct_of(known, counted), ks=ks), score)
+    rel = (row or {}).get("entry", {}).get("physical_path") or (row or {}).get("rel_path") or ""
+    data_dir = getattr(writer.opener, "data_dir", None)
+    counts = _counts(language, os.path.join(data_dir, *rel.split("/"))) if data_dir and rel else {}
     new, n_new = [], None
-    if answer is not None and placed:
+    if arrival is not None:
+        n_new = arrival[2]                  # (the tray's figure: its words wait for its place in the order)
+    elif answer is not None and placed:
         uses = {w: -counts.get(w.word, 0) for w in answer.new}          # (sorted is stable: the list's order next)
         new = [w.label for w in sorted(answer.new, key=uses.__getitem__)]
         n_new = len(new)                    # (the same read as the words: `len(new)` is the row's *N new*)
@@ -182,4 +222,12 @@ def stats(writer, site, video, settings=None):
            "why": why if stale else (None if placed else OUT_OF_ORDER)}
     if gone is not None:
         out["removed"] = True
+    if arrival is not None and arrival[2] is not None:
+        out["arrival"] = True               # (its estimate failed: no figure, as the tray's dash)
+    if pending is not None:
+        out["pending"] = pending
     return out
+
+
+def _score(settings):
+    return "sentences" if (settings or {}).get("known_score") == "sentences" else "words"

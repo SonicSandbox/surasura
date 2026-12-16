@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QToo
 from app import scrub, theme
 from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_controls as sc
+from app.qt import style
 
 # The card's own sizes (px at Medium, scaled with the text size; r7 `.card`)
 PAD = 14                    # the card's inner edge
@@ -176,7 +177,7 @@ class CardPicture(QWidget):
 
     def _panel(self, p, rect):
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 70))
+        p.setBrush(style.qcolor(theme.FIXED["card-panel"]))
         p.drawRoundedRect(rect, PANEL, PANEL)
 
     def _sentence(self, p, card, x, y, inner):
@@ -261,7 +262,7 @@ class CardPicture(QWidget):
             if p is not None:
                 rect = QRectF(x + inner - side, y, side, side)
                 p.setPen(QPen(sc._c("accent"), 1))
-                p.setBrush(QColor(0, 0, 0, 60))
+                p.setBrush(style.qcolor(theme.FIXED["card-slot"]))
                 p.drawRoundedRect(rect, 5, 5)
                 p.setFont(small)
                 p.drawText(rect, Qt.AlignmentFlag.AlignCenter, scrub.shown(CS.CHIPS["marks"][0]))

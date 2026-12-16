@@ -15,8 +15,6 @@ from app.plan_rules import SENTENCE_TABLE           # E-LENGTH: *Length*'s words
 SEARCH_PLACEHOLDER = "Search settings"
 SEARCH_KEY_TIP = "Press / to search"
 SEARCH_NONE = "No setting matches “{q}”."
-MORE_OPTIONS = "More options · {n}"
-FEWER_OPTIONS = "Fewer options"
 CHANGE = "Change ›"
 CHANGE_TIP = "Go to {section}"
 COMING_LATER = "coming later"
@@ -101,9 +99,25 @@ OFFER_AGAIN = "Offer {version} again"
 OFFER_AGAIN_TIP = "You chose Skip this version. Offer it again as a one-click update."
 SEARCH_KEY = "/"
 SEARCH_NAME = "Search settings"
-NAV_NAME = "Settings sections"
-MORE_TIP = "Shows this section's other settings, the ones most people never change"
-FEWER_TIP = "Hides this section's other settings again"
+NAV_NAME = "Settings chapters"
+# S3 (the frame; DESIGN-LANGUAGE § 2.2): the fold is a glyph, its count and a chevron — no word; its tooltip names it
+MORE_TIP = "More options"
+MORE_COUNT = "{n} settings"                            # (a screen reader's: the glyph's count in words)
+FEWER_TIP = "Fewer options"
+# the *Settings · Tools* switch above the list (Tools r2): Tools on its own screen (S13–S15 build its shelf)
+SWITCH_SETTINGS = "Settings"
+SWITCH_TOOLS = "Tools"
+SWITCH_SETTINGS_TIP = "Your settings, chapter by chapter"
+SWITCH_TOOLS_TIP = "Your tools: Anki Miner, hato, Piyo and the rest"
+SWITCH_NAME = "Settings or Tools"
+# the setup route on top (r7): eight stones, each a chapter's short name and its answer; a press goes there
+ROUTE_HEAD = "Your setup"
+ROUTE_NAMES = {"know": "Anki", "level": "Level", "focus": "Practising", "length": "Length", "spoil": "Spoilers",
+               "card": "Card", "ahead": "Ahead", "library": "Shelf"}
+ROUTE_STONE_TIP = "{name}: {answer}\n• Go to {section}"
+ROUTE_STONE_SAID = "{answer} · {state}"
+ROUTE_UNSAID = "not set"
+ROUTE_STATES = {"cut": "answered", "ring": "next", "rock": "to come"}
 LINK_OPEN = "Open ↗"
 HELP_MARK = "?"                                       # a9.1: a row's description, behind its ? (`RowView`)
 HELP_MARK_NAME = "About {label}"
@@ -141,7 +155,7 @@ TOGGLE_STATE = {True: "On", False: "Off"}        # a switch's state, for screen 
 
 # --- the chapters (S2, the Settings revamp: r7's names and questions, ratified 2026-12-15) ------------------------- #
 SECTIONS = {
-    "setup": "Your setup", "know": "Known words", "level": "Level", "words": "One word", "focus": "Practising",
+    "know": "Known words", "level": "Level", "words": "One word", "focus": "Practising",
     "line": "Card line", "length": "Length", "spoil": "Spoilers", "card": "Card look", "ahead": "Ahead",
     "flags": "Flags", "library": "Library", "journey": "Journey page", "app": "App", "tools": "Tools",
 }
@@ -160,20 +174,16 @@ ANSWERS = {
     "ahead": {"small": "3 episodes", "full": "20 episodes", "prestudied": "Pre-studied"}, "ahead_cap": "{n} waiting",
     "library": "{n} folders", "library_one": "1 folder", "journey": "{size} · pitch {pitch}", "app": "Text {size}",
 }
-# Fine-tune (Mado-EZA: EZ-4, EZ2-9; every word PROVISIONAL): the nav's three heads over the sections, a changed row's
-# dot and its *back to it*, *↺ Reset section* (never usage counts, updates, automation, the language or folders), the
-# toast a save shows with its Undo, and a closed *More options* fold's values on one line
+# The list's act heads (S2's acts), *↺ Reset this chapter* — the fold's last line (S3; the changed mark ruled B: no
+# per-row mark, Sonic 2026-12-15; never usage counts, updates, automation, the language or folders) — and the toast a
+# save shows with its Undo
 HEADS = {"words": "Your words", "sentences": "Your sentences", "cards": "Your cards", "shelf": "Your shelf"}
-CHANGED_NAME = "You changed this"
-CHANGED_TIP = "You changed this · default: {default}\n• Click: back to it"
-RESET_SECTION = "↺ Reset section"
-RESET_SECTION_TIP = ("This section's settings back to their defaults\n"
+RESET_SECTION = "↺ Reset this chapter"
+RESET_SECTION_TIP = ("This chapter's settings back to their defaults\n"
                      "• Never usage counts, updates, automation, language or folders")
 RESET_NOTHING = "Nothing here differs from its default"
 RESET_DONE = "↺ {section}: back to defaults"
 SAVED = "✓ Saved"
-FOLDED_VALUE = "{label}: {value}"
-FOLDED_SEP = " · "
 VALUE_NONE = "none"
 VALUE_COUNT = "{n} added"
 # *Sentences from* (SOURCE-PREF; Sentences' More options; the presets and the tick Sonic's, 2026-12-05 — every other word
@@ -260,11 +270,6 @@ ROW_DOORS = {}
 # --- the rows: row id -> (label, one-line help, tooltip, search words) --------------------------------------------- #
 ROWS = {
     # Your setup (five live summaries; each line is P4's)
-    "setup_known": ("Known words", "", "Go to Known words", "known words sync anki import"),
-    "setup_anki": ("Anki", "", "Go to Ahead", "anki connected deck waiting"),
-    "setup_mining": ("Cards made for you", "", "Go to Ahead", "cards made for you mining mine cards top"),
-    "setup_level": ("Level", "", "Go to Level", "level band automatic"),
-    "setup_cards": ("Cards in Anki", "", "Go to Card order 順 in Tools", "cards in anki ordered filled junban backfill"),
 
     # Known words
     "known_road": ("Your known words come from",
@@ -906,29 +911,8 @@ OPTION_TIPS = {
                      "out": "Its new cards leave your order: suspended and tagged, never deleted."},
 }
 
-# --- P4: the live rows (settings_live.py): Your setup, the level readout, the statuses, App's rows, the credits, Export
+# --- P4: the live rows (settings_live.py): the level readout, the statuses, App's rows, the credits, Export
 SEP = " · "
-# Your setup's lines (each says less when a fact can't be read: never a wrong number)
-SETUP_KNOWN = "{n:,} known"
-SETUP_FROM_ANKI = "from Anki ({decks})"
-SETUP_IMPORTED = "from an imported list"
-SETUP_CONNECT_OFF = "Off: you make your cards yourself"
-SETUP_MINE_WORDS = {False: "Your list", True: "Every new word",     # Kantan-MO: *Cards for every new word* off / on
-                    "list": "Your word list"}                       # WL-4 (PROVISIONAL): the list picks (§ 3.2)
-SETUP_AUTOMATIC = "Automatic"
-SETUP_WORDS = "≈{words:,} words"
-SETUP_COVERAGE = "{coverage}% of your content"                                  # S4: never "% known"
-# WL-4 (PROVISIONAL): Your setup › Level while Coverage % or your word list picks (in place of the band and ≈ words)
-SETUP_BY = {"coverage": "Coverage % · {n}% of sentences", "list": "Your word list · {n:,} to learn"}
-SETUP_BY_LIST = "Your word list"                                # its count not read yet (no Generate of this language)
-SETUP_ORDER = {"content": "ordered as you’ll meet them", "priority": "ordered by leverage"}
-SETUP_NOT_ORDERED = "not reordered"
-SETUP_ORDER_OFF = "kept in order by itself: off"                # Fresh-U row 2: 順 on, its automatic order off
-SETUP_FILLED = "{fills} filled {how}"
-SETUP_FILLED_AUTO = "automatically"
-SETUP_FILLED_HAND = "by hand"
-SETUP_NOTHING_FILLED = "nothing filled"
-SETUP_DECK = "“{deck}”"                 # Kantan-T (PROVISIONAL): *Cards in Anki* leads with Junban's deck
 # Kantan-T (PROVISIONAL): *Which cards* names Junban's deck in sight (the deck setup picked; *Junban…* beside it changes it)
 JUNBAN_DECK_LINE = "Deck: “{deck}”"
 JUNBAN_NO_DECK = "No deck chosen yet"

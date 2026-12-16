@@ -4,9 +4,8 @@ the page leaves to its slots (`SettingsPage.custom_row`) and the live parts of a
 `Live(page)` is made by the page. Every read runs on a worker (`bridge.run_in_worker`: the reads are the plain
 functions at the top, Qt-free); the GUI thread only paints the answer, and repaints only what changed (S19).
 
-- **Your setup:** five lines (`setup_lines`, Qt-free) from the settings and what the workers read — the known-words count,
-  Anki's state, Connect's line from the status snapshot, the level and its readout, Junban / Backfill — each with
-  *Change ›* (`page.reveal(section)`). A fact that can't be read leaves its part out: never a wrong number.
+- **The route** (S3: ★ Your setup's five lines retired): its answers read again (`page._show_route`) when what they
+  name moves — the known-words count a worker read, Anki's state, Connect's line, the language.
 - **Level:** while *Automatic* is on, the slider shows `automation.level()`'s band (read on a worker, never written:
   S2); under it the readout (`readout`: ≈N words · N % *of your content* · about every N hours: S4) from
   `word_selection.band_previews` over the token store, read again when a level key, the library or the known words
@@ -53,11 +52,10 @@ from app.qt import settings_strings as S
 from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
 
-SETUP = ("setup_known", "setup_anki", "setup_mining", "setup_level", "setup_cards")
 # The rows that show the level read's answer (`read_level`: every band's numbers over the token store, 0.7 s of a
 # worker's Python cold): it is first asked when one of them is built, never at the page's making — opened at Anki &
 # mining, a read made then held Python's lock against every slice of the build for 1.3–2 s (SETTINGS-OPEN)
-LEVEL_ROWS = ("setup_level", "level")
+LEVEL_ROWS = ("level",)
 EXPORTS = {"export_frequency_list": "frequency_list", "export_reading_words": "reading_words",
            "export_sentence_list": "sentence_list"}
 COMING = {"jimaku": S.COMING_WITH_HATO, "anilist": S.COMING_LATER, "more_from_houseki": S.COMING_LATER}
@@ -366,62 +364,6 @@ def readout(preview, choice=None):
             return S.READOUT_MINUTES.format(words=words, coverage=coverage, minutes=max(1, round(hours * 60)))
         return S.READOUT_HOURS.format(words=words, coverage=coverage, hours=_hours(hours))
     return S.READOUT_NO_TIME.format(words=words, coverage=coverage)
-
-
-def setup_lines(settings, language, facts):
-    """Your setup's five lines. `facts`: "known" (a count or None), "anki" (a key of ANKI_WORDS or None), "connect"
-    (Connect's line or None), "band" / "auto" (`automation.level`'s, None unread), "previews" (every band's numbers or
-    None), "choice" (`automation.choice`'s (mode, n), WL-4; None unread: the level's words). A part with nothing behind
-    it is left out."""
-    from app import word_selection
-    mode, n = facts.get("choice") or ("freq", None)
-    value = lambda key: catalog.value_of(settings, key)        # noqa: E731
-    lines = {}
-    decks = list(((settings.get("anki_sync_decks") or {}).get(language) or []))
-    known = facts.get("known")
-    parts = [S.SETUP_KNOWN.format(n=known)] if known is not None else []
-    if decks:
-        parts.append(S.SETUP_FROM_ANKI.format(decks=", ".join(decks)))
-    elif known:
-        parts.append(S.SETUP_IMPORTED)
-    lines["setup_known"] = S.SEP.join(parts)
-    anki = facts.get("anki")
-    lines["setup_anki"] = S.ANKI_WORDS[anki] if anki else ""
-    if not settings_manager.connect_on(settings):       # B2-8: "is Connect on" is one rule (the switch and D29)
-        lines["setup_mining"] = S.SETUP_CONNECT_OFF
-    else:
-        mine = S.SETUP_MINE_WORDS["list" if mode == "list" else      # WL-4: the list picks (`choice`, the worker's)
-                                  settings_manager.connect_every_word(settings)]    # Kantan-MO: your list or every word
-        lines["setup_mining"] = S.SEP.join(p for p in (mine, facts.get("connect") or "") if p)
-    auto = bool(value("logic.selection.auto"))
-    band = facts.get("band") if auto and facts.get("auto") else (None if auto else value("logic.selection.band"))
-    parts = [S.SETUP_AUTOMATIC] if auto else []
-    if mode == "coverage" and n is not None:            # WL-4: what picks, in place of the band and ≈ words
-        band, parts = None, [S.SETUP_BY["coverage"].format(n=n)]
-    elif mode == "list":
-        band, parts = None, [S.SETUP_BY["list"].format(n=n) if n is not None else S.SETUP_BY_LIST]
-    if band:
-        parts.append(word_selection.band_label(band))
-        preview = (facts.get("previews") or {}).get(band)
-        if preview:
-            parts.append(S.SETUP_WORDS.format(words=preview["word_count"]))
-            parts.append(S.SETUP_COVERAGE.format(coverage=f"{preview['coverage_percent']:.1f}"))
-    lines["setup_level"] = S.SEP.join(parts)
-    if not value("enable_junban"):
-        lines["setup_cards"] = S.SETUP_NOT_ORDERED
-    else:
-        fills = [S.FILLS.get(f, f) for f in (value("junban_backfill_fills") or [])]
-        filled = (S.SETUP_FILLED.format(fills=" + ".join(fills), how=S.SETUP_FILLED_AUTO if value(
-            "junban_auto_backfill") else S.SETUP_FILLED_HAND) if fills else S.SETUP_NOTHING_FILLED)
-        # Fresh-U row 2: the order's words only while 順 keeps the cards in order by itself — else it says off
-        from app.services import setup_wizard
-        order = (S.SETUP_ORDER.get(settings_manager.study_order(settings), "") if setup_wizard.kept_in_order(
-            settings, language)
-                 else S.SETUP_ORDER_OFF)
-        deck = setup_wizard.junban_deck(settings, language)      # Kantan-T (PROVISIONAL): the deck, first
-        lines["setup_cards"] = S.SEP.join(([S.SETUP_DECK.format(deck=deck)] if deck else []) + [order, filled]
-                                          ).strip(" ·")
-    return lines
 
 
 def flat(text):
@@ -766,13 +708,7 @@ class Live(QObject):
         row = catalog.ROW[row_id]
         if row_id in LEVEL_ROWS and not self._level["asked"] and not self._level["held"]:
             self._first_level_read()      # SETTINGS-OPEN: the level's first read waits for a row that shows it
-        if row_id in SETUP:
-            door = sc.Door(S.CHANGE, tooltip=row.tip, name=f"{row.label}: {S.CHANGE}")
-            door.clicked.connect(lambda _c=False, t=row.target: self.page.reveal(t))
-            self._slot(row_id).layout().addWidget(door)
-            self.parts[row_id] = {"change": door}
-            self._paint_setup(keep=False)
-        elif row_id == "anki_connection":
+        if row_id == "anki_connection":
             lit, key = self._anki_now()
             mark = sc.StatusMark(lit, S.ANKI_WORDS[key], tooltip=S.ANKI_TIP, name=row.label)
             check = sc.Door(S.CHECK, tooltip=S.CHECK_LIVE_TIP)
@@ -957,7 +893,7 @@ class Live(QObject):
             door.clicked.connect(lambda _c=False: self.remove_covers())
             self._slot(row_id).layout().addWidget(door)
             self.parts[row_id] = {"remove": door}                  # --- end W3.2 L3
-        if row_id in self.lines and row_id not in SETUP and row_id != "level":
+        if row_id in self.lines and row_id != "level":
             self._words(row_id, self.lines[row_id], keep=False)
         if row.section in S.SECTION_WHY:                # S1: its slab is there now: its needs line as Anki has it
             self._paint_needs()
@@ -1012,22 +948,11 @@ class Live(QObject):
             self._paint_anki()
             self._paint_setup()
 
-    # --- Your setup ------------------------------------------------------------------------------------------------ #
-    def _paint_setup(self, keep=True):
-        facts = dict(self.facts, anki=self._anki_now()[1] if self._anki_known() else None, choice=self._choice())
-        lines = setup_lines(self._settings(), self.page.language, facts)
-        changed = [r for r in SETUP if self.page.row(r) is not None and self.page.row(r).help.text() != lines[r]]
-        for r in SETUP:
-            self.lines[r] = lines[r]
-        if not changed:
-            return
-        if keep:
-            with self.page._keeping(self.page._last):
-                for r in changed:
-                    self._words(r, lines[r], keep=False)
-        else:
-            for r in changed:
-                self._words(r, lines[r], keep=False)
+    # --- the route (S3) ------------------------------------------------------------------------------------------- #
+    def _paint_setup(self):
+        """The route's answers read again (the known count, Anki, Connect moved): each stone repainted only when its
+        own answer moved (S19)."""
+        self.page._show_route()
 
     def _read_known(self):
         language = self.page.language

@@ -186,7 +186,7 @@ def test_without_the_optional_modules_every_core_setting_still_has_its_place_and
         module_keys = sorted(key for row in shown for key in row.keys + row.reaches if _owner(key))
         assert not module_keys, module_keys
         ids = [section.id for section in catalog.sections(settings, language, NOTHING)]
-        assert "junban" not in ids and "backfill" not in ids and "setup" in ids
+        assert "junban" not in ids and "backfill" not in ids and "know" in ids and "setup" not in ids   # (S3: the route)
 
 
 def test_the_catalogs_modules_are_the_ones_the_placement_rule_knows():
@@ -716,7 +716,7 @@ def test_module_rows_hide_without_their_module():
             assert row_id not in without, row_id
             assert row_id in _shown({"enable_koe": True}, "ja"), row_id
     check(("enable_junban", "junban_scope", "put_back", "backfill_patterns", "enable_youtube_transcripts",
-           "enable_youtube_preview", "setup_cards"))
+           "enable_youtube_preview"))
 
 
 def test_speech_shows_only_once_revealed_in_settings_json():

@@ -436,8 +436,13 @@ QLabel#settingstileline[chosen="true"] {{ color: {t['chosen-line']}; }}
 QLabel#settingsfigure {{ color: {t['value']}; {font('settings-figure')} }}
 QLabel#settingsfigurecaption {{ color: {t['help']}; {font('settings-figure-caption')} }}
 QLabel#settingscount {{ color: {c['settings-count']}; {font('settings-count')} }}
+QPushButton#settingsswitch {{ background: transparent; color: {t['nav-unlit']}; border: 0; min-height: 0;
+  padding: {px(4)} 0 {px(7)} 0; {font('settings-row-name')} }}
+QPushButton#settingsswitch:hover {{ color: {t['nav-lit']}; border: 0; }}
+QPushButton#settingsswitch:checked {{ color: {t['nav-lit']}; }}
+QPushButton#settingsswitch:focus {{ border: 2px solid {c['accent']}; padding: {round(4 * f) - 2}px 0 {round(7 * f) - 2}px 0; }}
 """
-    # --- end the Settings revamp, S1
+    # --- end the Settings revamp, S1 (S3: the *Settings · Tools* switch, above)
     # --- W3.2 Q1: New arrivals' tray (arrivals.py): its scroll and body on the tray's own face; its heading, ✕ and
     # *✓ All to Finished* in the overlay's ink
     rules += f"""

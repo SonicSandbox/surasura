@@ -135,7 +135,10 @@ def test_each_package_fills_only_the_slots_it_declares(qapp):
         before = {row_id for row_id, slot in page.slots.items() if slot.layout().count()}
         attach(page)
         filled = {row_id for row_id, slot in page.slots.items() if slot.layout().count()} - before
-        assert filled == set(rows), (attach.__module__, sorted(filled ^ set(rows)))
+        slots = {row_id for row_id in rows if row_id in page.slots}
+        assert filled == slots, (attach.__module__, sorted(filled ^ slots))
+        # (a declared row with no slot is one whose control the package draws, `CONTROLS`: S10's Flags rows)
+        assert all(row_id in page.slots or row_id in sp.CONTROLS for row_id in rows), attach.__module__
         page.deleteLater()
     QApplication.processEvents()
 

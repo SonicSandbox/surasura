@@ -536,7 +536,7 @@ def test_side_the_row_sits_first_in_aheads_fold_after_the_pace_and_shows_the_lib
     from app.qt import settings_catalog as catalog
     ahead = [row.id for row in catalog.ROWS if row.section == "ahead"]
     assert ahead.index("new_cards_from") == ahead.index("connect_card_pace") + 1
-    assert ahead.index("mine_line") < ahead.index("connect_open_anki") < ahead.index("new_cards_from")
+    assert ahead.index("connect_open_anki") < ahead.index("mine_line") < ahead.index("new_cards_from")   # S10: the fold
     assert catalog.ROW["new_cards_from"].adv and not catalog.ROW["connect_open_anki"].adv
     assert catalog.ROW["new_cards_from"].label == "Learn two shows at once"
     for options, value in ((dict(LINES, side_by_side=1), True), (dict(LINES), False),

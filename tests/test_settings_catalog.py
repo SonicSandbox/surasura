@@ -291,6 +291,8 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         riders = {catalog.CHOSEN} if row.id == "known_from_anki" else set()
         riders |= {"junban_off_list"} if row.id in catalog.ASIDE_TICKS else set()     # Kyou-MO: the switch's pin
         riders |= {catalog.SWAP_CHOSEN} if row.id == "swap_in_place" else set()      # FS-2: *Swap gives*' marker
+        # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
+        riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
         assert set(changes) <= set(row.keys) | riders, f"{row.id} wrote {sorted(changes)}"
@@ -1193,9 +1195,9 @@ IN_SIGHT = {
     "length": ("sentence_length", "max_chars"),
     "spoil": ("spoilers", "keep_watched"),
     "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),
-    "ahead": ("connect_enabled", "connect_needs_miner", "mine_line", "connect_prestudied_only", "connect_backlog_cap",
-              "new_cards_a_day", "connect_open_anki"),
-    "flags": ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"),
+    # S10: Ahead's three starts are its picture; the line, Pre-studied's switch and the cap they write sit in the fold
+    "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
+    "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),
     "library": ("library_folders", "placing_rules", "finish_cards", "covers_download", "remove_downloaded_covers"),
     "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
     "app": ("text_size", "update_check_enabled", "auto_update_enabled", "app_motion", "telemetry_enabled"),
@@ -1319,14 +1321,15 @@ def test_the_three_move_cards_sit_together_in_anki_and_mining_known_swap_ignore(
     # *Cards Surasura didn't make* under it)
     # S2: the three are the Flags chapter, in sight; *Swap gives* and *Cards Surasura didn't make* in its fold
     ids = [r.id for r in catalog.rows("flags") if not r.adv and r.id not in catalog.PICTURES]
-    assert ids == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
+    assert ids == list(catalog.MOVE_ROWS) == ["loop_swap_flag", "loop_ignore_flag", "known_from_anki"]    # S10: r7's
     assert [r.id for r in catalog.rows("flags") if r.adv][:2] == ["swap_in_place", "swap_not_ours"]
-    for rid in catalog.MOVE_ROWS[1:]:
+    for rid in catalog.MOVE_ROWS[:2]:
         row = catalog.ROW[rid]
         assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "select", (rid,))
         assert rid in _shown(CONNECT_ON, "ja") and rid not in _shown({}, "ja")
         assert len(row.tip.split()) <= 12 and row.help and rid in settings_placement.PLACED
-    assert [catalog.ROW[r].label for r in catalog.MOVE_ROWS] == ["✓ Known", "⇄ Swap", "✕ Ignore"]
+    assert [catalog.ROW[r].label for r in catalog.MOVE_ROWS] == \
+        ["⇄ Swap its sentence", "✕ Ignore the word", "✓ I know it"]        # S10: r7's words
     assert "delete freely" in catalog.ROW["loop_ignore_flag"].help
 
 
@@ -1334,8 +1337,9 @@ def test_a_moves_picks_never_offer_a_flag_another_move_holds():
     # why: one flag on a suspended card must mean one move (the reader's rule, `review_loop.move_flags`)
     settings = {"loop_ignore_flag": 7, "known_from_anki": ["suspended", "flag:2"]}
     picks = {r: [v for v, _l, _line in catalog.options(catalog.ROW[r], settings, "ja")] for r in catalog.MOVE_ROWS}
-    assert picks["loop_swap_flag"] == [1, 3, 4, 5, 6]                    # not Ignore's purple, not Known's orange
-    assert picks["loop_ignore_flag"] == [1, 4, 5, 6, 7]                  # not Swap's green, not Known's orange
+    # S10: the other move's flag is on offer — picking it swaps the two (`flag_swap`); Known's never is
+    assert picks["loop_swap_flag"] == [1, 3, 4, 5, 6, 7]                 # Ignore's purple a swap; not Known's orange
+    assert picks["loop_ignore_flag"] == [1, 3, 4, 5, 6, 7]               # Swap's green a swap; not Known's orange
     assert "flag:7" not in picks["known_from_anki"] and "flag:3" not in picks["known_from_anki"]
     assert "flag:1" in picks["known_from_anki"]                          # red is free once Ignore moved off it
     labels = S.OPTIONS["loop_swap_flag"]                                 # SWAP-GREEN: Swap's flag alone, suspend optional

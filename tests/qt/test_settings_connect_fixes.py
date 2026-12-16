@@ -212,7 +212,7 @@ def test_switching_on_when_the_file_already_says_on_moves_no_watermark(world, mo
     assert world.events[0][1] is False, "the reload ran on the GUI thread"
     assert rows.switch.toggle.value() is True and rows.switch.toggle.isEnabled()
     assert S.SWITCH_ALREADY_ON in world.bar.lines
-    assert page.rows["connect_prestudied_only"].isVisibleTo(page)
+    assert page.rows["connect_open_anki"].isVisibleTo(page)
     assert store.calls == []
 
 

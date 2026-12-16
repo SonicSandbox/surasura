@@ -422,7 +422,7 @@ QLabel#settingsstate {{ color: {t['help']}; {font('settings-state')} }}
 QLabel#settingsact {{ color: {t['group']}; {font('settings-act')} letter-spacing: 0.1em; }}
 QLabel#settingslisthead {{ color: {t['nav-head']}; {font('settings-list-head')} letter-spacing: 0.1em; }}
 QPushButton#settingslistline {{ background: transparent; color: {t['nav-unlit']}; border: 0;
-  border-radius: {px(rad['settings-list-line'])}; text-align: left; min-height: {px(theme.SIZES['settings-list-line-h'])};
+  border-radius: {rad['settings-list-line']}px; text-align: left; min-height: {px(theme.SIZES['settings-list-line-h'])};
   padding: 0 {px(9)}; {font('settings-list-line')} }}
 QPushButton#settingslistline:hover {{ color: {t['nav-lit']}; border: 0; }}
 QPushButton#settingslistline:checked {{ background: {c['settings-nav-lit']}; color: {t['nav-lit']}; font-weight: 600; }}
@@ -435,7 +435,7 @@ QLabel#settingstileline {{ color: {t['unchosen']}; {font('settings-tile-line')} 
 QLabel#settingstileline[chosen="true"] {{ color: {t['chosen-line']}; }}
 QLabel#settingsfigure {{ color: {t['value']}; {font('settings-figure')} }}
 QLabel#settingsfigurecaption {{ color: {t['help']}; {font('settings-figure-caption')} }}
-QLabel#settingscount {{ color: {t['value']}; {font('settings-count')} }}
+QLabel#settingscount {{ color: {c['settings-count']}; {font('settings-count')} }}
 """
     # --- end the Settings revamp, S1
     # --- W3.2 Q1: New arrivals' tray (arrivals.py): its scroll and body on the tray's own face; its heading, ✕ and

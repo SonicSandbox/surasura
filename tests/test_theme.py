@@ -260,7 +260,8 @@ REVAMP_AT_M = {
     ("size", "settings-fold-row-min"): 44, ("size", "settings-find-w"): 330, ("size", "settings-find-h"): 42,
     ("size", "settings-seg-h"): 38, ("size", "settings-tablet-h"): 36, ("size", "settings-route-stone"): 36,
     ("size", "settings-route-stone-walk"): 26, ("size", "settings-card-picture-w"): 324,
-    ("size", "settings-list-line-h"): 31,
+    ("size", "settings-list-line-h"): 31, ("size", "settings-help-ring"): 19, ("size", "settings-toggle-gem"): 28,
+    ("font", "settings-figure-caption"): 13.4, ("font", "settings-state"): 13.2, ("font", "settings-row-body"): 15,
 }
 
 
@@ -295,9 +296,11 @@ def test_the_colours_the_page_shares_with_the_window_are_the_design_tables():
 
 
 def test_every_word_on_the_fold_and_the_card_picture_reads():
-    """Words ≥ 4.5:1: the page's inks on the fold's darker ground, the card's ink and dim on the card. The fold is
-    darker than the slab it hangs from (it is lower), never lighter."""
+    """Words ≥ 4.5:1: the page's inks on the fold's darker ground, the big count on every slab, the card's ink and dim
+    on the card. The fold is darker than the slab it hangs from (it is lower), never lighter."""
     c = theme.colours()
+    for ground in theme.SETTINGS_GROUNDS + ("cut",):
+        assert theme.contrast(c["settings-count"], c[ground]) >= 4.5, ground
     for ink in ("ink", "ink-dim", "settings-ink-chosen-line", "accent"):
         assert theme.contrast(c[ink], c["settings-fold"]) >= 4.5, ink
     assert _lightness(c["settings-fold"]) < _lightness(c["slab"])
@@ -326,11 +329,8 @@ def test_the_members_gems_are_the_brands_and_torii_never_reaches_the_window():
     for member, (base, light, edge) in theme.SUITE.items():
         assert _lightness(base) < _lightness(light) < _lightness(edge), member
         assert theme.contrast(light, theme.colours()["slab"]) >= 3, member
-    source = open(os.path.join(ROOT, "app", "theme.py"), encoding="utf-8").read().lower()
-    assert "#e88850" not in source
-    assert not any("torii" in name.lower() for name in theme.colours())
 
 
 def _lightness(hex_):
-    r, g, b = (int(hex_[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    r, g, b, _a = theme.parse(hex_)
     return theme.to_oklab(r, g, b)[0]

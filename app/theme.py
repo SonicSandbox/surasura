@@ -743,8 +743,9 @@ TYPE.update({"needs-stone": (13, 700)})    # its number (13.2 px, 800 in the ref
 # --- end W3.2 Q5 -------------------------------------------------------------------------------------------------- #
 # --- The Settings revamp, S1 (TheForge 3.0/tracks/window/DESIGN-LANGUAGE.md § 2.3; work/settings-revamp/BUILD-PLAN.md)
 # The design language's new tokens, read by the revamp's frame (S3) and chapters (S5–S15); nothing reads them before.
-# Every px below is the reference page's (r7, 1280 × 800 at the text size M) ÷ 1.15, so `size()` / `font()` give the
-# page's own px at M and scale with S / L like every other size. The colours the page shares with the window today
+# Type, sizes and spacing below are the reference page's px (r7, 1280 × 800 at the text size M) ÷ 1.15, so `size()` /
+# `font()` give the page's own px at M and scale with S / L like every other size; radii and the vein are the page's px
+# as they are, never scaled (as `RADII` is everywhere). The colours the page shares with the window today
 # (`cut`, `settings-nav`, `settings-tablet`, `toggle-lit`, the vein's `IRIS` …) already equal § 2.3's table: not
 # repeated here.
 #
@@ -767,7 +768,9 @@ CARD = MappingProxyType({"ground": "#221c33", "ink": "#ece8f6", "dim": "#a59dbd"
 PITCH = MappingProxyType({"heiban": "#6f9fd8", "atamadaka": "#dc4a45", "nakadaka": "#d69a55", "odaka": "#5faa79"})
 MIXES.update({
     # the fold, open: a ground a little darker than the slab it hangs from (r7 `.fine`)
-    "settings-fold": ("DESIGN-LANGUAGE § 2.3; r7 .fine", ("mix", "bg", 55, "slab", None)),
+    "settings-fold": ("r7 .fine", ("mix", "bg", 55, "slab", None)),
+    # the big count (*9,874* known) in the bottom bar's own known ink (§ 2.3 *Type*: `known-ink`)
+    "settings-count": ("DESIGN-LANGUAGE § 2.3; FRAME_COLOURS known-ink", FRAME_COLOURS["known-ink"]),
 })
 _COLOURS = {theme_: _build(theme_) for theme_ in THEMES}
 # Type (§ 2.3 *Type*): name -> (px at S, weight). Numbers are tabular (the painters set it).
@@ -804,6 +807,7 @@ SIZES.update({
     "settings-tablet-h": 31.5, "settings-chip-h": 26,  # tablets 36, kind chips 30
     "settings-route-stone": 31.5,            # the route's stones: 36 (26 while walking)
     "settings-route-stone-walk": 22.5,
+    "settings-toggle-gem": 24.5,             # the toggle's gem: 28 (its tablet: `settings-toggle-w` / `-h`)
     "settings-card-picture-w": 282,          # the card picture: 324
     "settings-help-ring": 16.5,              # the ? beside a question: 19
 })
@@ -821,7 +825,7 @@ RADII.update({
     "settings-list-line": 7, "settings-find": 9, "settings-tile": 9, "settings-seg": 8, "settings-tablet": 7,
     "settings-chip": 7, "settings-toggle": 5, "settings-card-picture": 14,
 })
-# The vein under a chosen tile / segment (§ 2.2–2.3): IRIS at SETTINGS_LIGHT["vein"], these px at M, never scaled
+# The vein under a chosen tile / segment (§ 2.2–2.3): IRIS at SETTINGS_LIGHT["vein"] (0.75), these px, never scaled
 # (a 2.5 px line is a line at every text size).
 SETTINGS_VEIN = MappingProxyType({"height": 2.5, "radius": 2, "inset-tile": 20, "inset-seg": 9, "lift-tile": 7,
                                   "lift-seg": 4})

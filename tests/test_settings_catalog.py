@@ -85,15 +85,19 @@ def _switches_apart():
 
 def test_one_list_settings_switches_sit_together_or_the_one_place_rule_fails(monkeypatch):
     """AD-8: the rule above counts a list's switches as one place; split across sections, or with another row between
-    them, they are two places a person has to find — the check says so."""
+    them, they are two places a person has to find — the check says so. (S8 drew Backfill's four switches as one row
+    of chips, so no list has switches today: two are made here, from *Surasura adds*' own key.)"""
     assert _switches_apart() == {}
     rows = list(catalog.ROWS)
-    i = next(n for n, row in enumerate(rows) if row.id == "backfill_pitch")
-    moved = rows.pop(i)
-    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i + 1] + [moved] + rows[i + 1:]))      # a row between them
+    i = next(n for n, row in enumerate(rows) if row.id == catalog.CARD_ADDS)
+    one, two = (rows[i]._replace(id=f"backfill_{fill}", kind="toggle", keys=("junban_backfill_fills",),
+                                 options=(fill,)) for fill in ("patterns", "pitch"))
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one, two] + rows[i:]))
+    assert _switches_apart() == {}                                                       # side by side: one place
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one, rows[i], two] + rows[i + 1:]))   # a row between them
     assert "junban_backfill_fills" in _switches_apart()
-    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [moved._replace(section="junban")] + rows[i:]))
-    assert _switches_apart()["junban_backfill_fills"][-1] == ("backfill_pitch", "junban")
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one] + rows[i:] + [two._replace(section="tools")]))
+    assert _switches_apart()["junban_backfill_fills"][-1] == ("backfill_pitch", "tools")
 
 
 def _owner(key):
@@ -239,6 +243,8 @@ def _other(row, settings, language):
     if row.kind == "range":
         low, high = shown.values()
         return (low + 2, high + 3)
+    if row.id == catalog.CARD_ADDS:                     # S8: its value is the chips pressed
+        return [key for key in catalog.card_chips(language) if key not in shown]
     if row.kind == "tablets" and len(row.keys) > 1:
         return [key for key in row.keys if not shown[key]]
     if row.kind == "tablets":
@@ -326,7 +332,7 @@ def test_a_value_set_to_what_is_already_there_writes_nothing(language):
             shown = {"logic.selection.auto": shown["logic.selection.auto"]}
         elif row.kind == "range":
             shown = tuple(shown.values())
-        elif row.kind == "tablets" and len(row.keys) > 1:
+        elif row.kind == "tablets" and len(row.keys) > 1 and row.id != catalog.CARD_ADDS:
             shown = [key for key, on in shown.items() if on]
         elif row.id == "placing_rules":
             shown = dict(shown or {})
@@ -387,16 +393,24 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
         {"known_from_anki": ["suspended", "flag:3"], "known_from_anki_chosen": True}
     assert catalog.change(catalog.ROW["known_from_anki"], settings, "ja", [])[0] == \
         {"known_from_anki": [], "known_from_anki_chosen": True}
-    # Q31: a list's values as switches — one switch writes the whole list, its values in the switches' order
-    assert catalog.change(catalog.ROW["backfill_sentence"], settings, "ja", True)[0] == \
+    # S8: *Surasura adds* — the chips pressed write the fills in Backfill's order and the marks' switch, only what moved
+    adds = catalog.ROW[catalog.CARD_ADDS]
+    settings = dict(settings, junban_tag_markers=False)          # (the marks' default is on: set off here)
+    assert catalog.change(adds, settings, "ja", ["sentence", "patterns"])[0] == \
         {"junban_backfill_fills": ["patterns", "sentence"]}
-    assert catalog.change(catalog.ROW["backfill_patterns"], settings, "ja", False)[0] == {"junban_backfill_fills": []}
-    assert catalog.change(catalog.ROW["backfill_patterns"], settings, "ja", True) == ({}, None)      # already there
-    # a value the file holds that no switch names (hand-edited) is kept, never dropped
-    assert catalog.change(catalog.ROW["backfill_sentence"], {"junban_backfill_fills": ["patterns", "glossary"]}, "ja",
-                          True)[0] == {"junban_backfill_fills": ["patterns", "sentence", "glossary"]}
-    assert catalog.value(catalog.ROW["backfill_sentence"], {"junban_backfill_fills": ["sentence"]}, "ja") is True
-    assert catalog.value(catalog.ROW["backfill_patterns"], {"junban_backfill_fills": "patterns"}, "ja") is False
+    assert catalog.change(adds, settings, "ja", [])[0] == {"junban_backfill_fills": []}
+    assert catalog.change(adds, settings, "ja", ["patterns"]) == ({}, None)                        # already there
+    assert catalog.change(adds, settings, "ja", ["patterns", "marks"])[0] == {"junban_tag_markers": True}
+    # a value the file holds that no chip names (hand-edited) is kept, never dropped
+    assert catalog.change(adds, {"junban_backfill_fills": ["patterns", "glossary"], "junban_tag_markers": False}, "ja",
+                          ["patterns", "sentence"])[0] == {"junban_backfill_fills": ["patterns", "sentence", "glossary"]}
+    # a fill this language shows no chip for (Readings in a Chinese library) is kept as the file holds it
+    assert catalog.change(adds, {"junban_backfill_fills": ["furigana", "patterns"], "junban_tag_markers": False}, "zh",
+                          ["sentence"])[0] == \
+        {"junban_backfill_fills": ["sentence", "furigana"]}
+    assert catalog.value(adds, {"junban_backfill_fills": ["sentence"], "junban_tag_markers": True}, "ja") == \
+        ["sentence", "marks"]
+    assert catalog.value(adds, {"junban_backfill_fills": "patterns", "junban_tag_markers": False}, "ja") == []
     # IK-4: ✦ ⚖ 📖 are glyph tablets again, written in the marks' order
     assert catalog.change(catalog.ROW["junban_only_markers"], {}, "ja", ["reading", "star"])[0] == \
         {"junban_only_markers": ["star", "reading"]}
@@ -515,11 +529,13 @@ def test_no_multi_pick_reads_as_a_pick_one():
     and never veined (the control's rule, proven where the page draws them); several bool keys are a switch each; a
     list's switches each name one of its values."""
     tablets = [row for row in catalog.ROWS if row.kind == "tablets"]
-    assert all(len(row.keys) == 1 and row.options for row in tablets), [row.id for row in tablets]
-    assert {row.id for row in tablets} == {"known_from_anki", "junban_only_markers"}
-    member = [row for row in catalog.ROWS if catalog._member(row)]
-    assert {row.id for row in member} == {"backfill_patterns", "backfill_sentence", "backfill_furigana", "backfill_pitch"}
-    assert all(len(row.options) == 1 for row in member)
+    # S8: *Surasura adds* is the one tablets row over two keys (the fills' list and the marks' switch): its chips are
+    # the card's parts, the language's own (`card_chips`), so it has no fixed options
+    assert all(len(row.keys) == 1 and row.options for row in tablets if row.id != catalog.CARD_ADDS), \
+        [row.id for row in tablets]
+    assert {row.id for row in tablets} == {"known_from_anki", "junban_only_markers", catalog.CARD_ADDS}
+    assert catalog.ROW[catalog.CARD_ADDS].keys == ("junban_backfill_fills", "junban_tag_markers")
+    assert [row.id for row in catalog.ROWS if catalog._member(row)] == []     # (Backfill's four switches: chips now)
 
 
 def test_a_hand_picked_level_turns_automatic_off_in_the_same_change():
@@ -731,7 +747,7 @@ def test_module_rows_hide_without_their_module():
         for row_id in row_ids:
             assert row_id not in without, row_id
             assert row_id in _shown({"enable_koe": True}, "ja"), row_id
-    check(("enable_junban", "junban_scope", "put_back", "backfill_patterns", "enable_youtube_transcripts",
+    check(("enable_junban", "junban_scope", "put_back", "card_adds", "enable_youtube_transcripts",
            "enable_youtube_preview"))
 
 
@@ -750,8 +766,10 @@ def test_junban_rows_follow_its_switch_but_put_anki_back_stays_and_backfill_leav
     assert not {"junban_scope", "junban_order", "junban_door", "junban_chunk_size"} & off
     # S2: Backfill's rows are Card look's; with Junban off only the fold's Connect rows could show there
     on = {row.id for row in catalog.rows("card")} & _shown({"enable_junban": True}, "ja")
-    assert {"backfill_patterns", "junban_backfill_replace"} <= on
+    assert {"card_adds", "junban_backfill_replace"} <= on
+    # S8: the card leaves with them (the chapter's stone lands on 順's switch); without the module it shows alone
     assert not {row.id for row in catalog.rows("card")} & off
+    assert {row.id for row in catalog.rows("card")} & _shown({}, "ja", frozenset()) == {"card_picture"}
 
 
 def test_connects_rows_show_only_with_its_switch_on():
@@ -843,8 +861,8 @@ def test_zh_s_the_nadeshiko_lookup_rows_show_for_japanese_only():
 
 @WITH_MODULES
 def test_find_reads_japanese_and_full_width_letters():
-    assert "backfill_patterns" in catalog.find("パターン", {}, "ja", EVERYTHING)
-    assert "backfill_sentence" in catalog.find("例文", {}, "ja", EVERYTHING)
+    assert "card_adds" in catalog.find("パターン", {}, "ja", EVERYTHING)
+    assert "card_adds" in catalog.find("例文", {}, "ja", EVERYTHING)
     assert "phrase_rows" in catalog.find("腑に落ちる", {}, "ja", EVERYTHING)
     assert catalog.find("ＩＧＮＯＲＥ　ＮＡＭＥＳ", {}, "ja", EVERYTHING) == catalog.find("ignore names", {}, "ja",
                                                                                      EVERYTHING)
@@ -1191,8 +1209,7 @@ IN_SIGHT = {
     "line": ("connect_sentence_dial",),
     "length": ("sentence_length", "max_chars"),
     "spoil": ("spoilers", "keep_watched"),
-    "card": ("backfill_patterns", "backfill_sentence", "backfill_furigana", "backfill_pitch", "junban_tag_markers",
-             "junban_backfill_replace", "junban_auto_backfill"),
+    "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),
     "ahead": ("connect_enabled", "connect_needs_miner", "mine_line", "connect_prestudied_only", "connect_backlog_cap",
               "new_cards_a_day", "connect_open_anki"),
     "flags": ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"),

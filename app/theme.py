@@ -101,6 +101,7 @@ FIXED = MappingProxyType({
     "cover-badge": "#000000b0", "cover-badge-hi": "#000000b8", "cover-badge-border": "#ffffff40",
     "watched-track": "#00000070", "cover-ink": "#f4efe6", "mark-shadow": "#1e83b940", "page": "#070a0f",
     "cover-ground": "#04060a",
+    "card-panel": "#00000046", "card-slot": "#0000003c", "tile-sketch": "#00000032",   # S8: Card look's shades
 })
 
 # The mixes the painters read: name -> (where it comes from, expression). An expression is a colour (a token, room or

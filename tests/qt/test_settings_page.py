@@ -662,8 +662,8 @@ def test_search_reads_japanese_words_and_opens_a_fold_where_a_row_matches_then_r
     page, store = make_page(ALL_ON, "ja")
     page.fold("level")                                    # the user opened Level's More options
     assert page.folds() == {"level"}
-    page.search.edit.setText("例文")                       # a label in Japanese: Backfill's fills
-    assert page.rows["backfill_sentence"].isVisibleTo(page)
+    page.search.edit.setText("例文")                       # a fill's old Japanese name: *Surasura adds* (S8)
+    assert page.rows["card_adds"].isVisibleTo(page)
     # Mado-LT (3.0.18): *Count as known in Anki* moved out of Known words' More options to Anki & mining's *Your daily
     # loop* (the ✓ Known move card, in the open: one home, the old place retired), so the fold this search opens is
     # now Anki & mining's, by *More video folders*' old words — the rule pinned is the same: a match opens the fold

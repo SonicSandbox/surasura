@@ -96,7 +96,7 @@ def test_every_section_id_from_before_the_chapters_lands_on_the_chapter_holding_
     """An old section id (a What's new file shipped before S2, a learner's saved place) lands on a chapter — the one
     where most of that section's rows went (`SECTION_MOVED`), so the reveal shows what it held."""
     first = {"known": "known_road", "anki": "connect_enabled", "junban": "enable_junban",
-             "backfill": "backfill_patterns", "parsing": "ignore_names", "content": "library_folders",
+             "backfill": "card_adds", "parsing": "ignore_names", "content": "library_folders",
              "arrivals": "placing_rules", "connect": "anki_miner", "reading": "journey_word_size",
              "sentences": "sentence_sources", "export": "sentence_dictionary"}
     for old in OLD_SECTIONS:
@@ -125,8 +125,8 @@ def test_each_chapter_is_one_block_its_picture_first_then_in_sight_then_the_fold
     for chapter in catalog.CHAPTERS:
         rows = catalog.rows(chapter)
         assert rows[0].id == f"{chapter}_picture" and rows[0].id in catalog.PICTURES
-        filler = catalog.FILLED_BY[rows[0].id]          # still to come, or its chapter file (S5 on)
-        assert filler.startswith(("pending: ", "app.qt.settings_ch_")), filler
+        filled = catalog.FILLED_BY[rows[0].id]         # pending, or the chapter file that landed (S8: Card look)
+        assert filled.startswith("pending: ") or importlib.util.find_spec(filled) is not None, filled
         folded = [row.adv for row in rows[1:]]
         assert folded == sorted(folded), f"{chapter}: a row in sight below its fold"
         for i, row in enumerate(rows[1:], 1):
@@ -148,6 +148,11 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
                 assert not shown, row_id
             elif filler == "app.qt.settings_ch_shelf":      # S11's pictures always show; other chapters give their own `when`
                 assert shown, row_id
+    # S8: Card look's file has landed — its card shows without 順's module (his card as it is) and with 順 on
+    assert catalog.visible(catalog.ROW["card_picture"], {}, "ja", frozenset())
+    assert catalog.visible(catalog.ROW["card_picture"], {"enable_junban": True}, "ja", frozenset({"modules.junban"}))
+    assert not catalog.visible(catalog.ROW["card_picture"], {"enable_junban": False}, "ja",
+                               frozenset({"modules.junban"}))
 
 
 # S11: two rows made one — a query that found either finds the one
@@ -180,9 +185,10 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
                         anki_sync_decks={"ja": ["Mining"], "zh": ["Mining"]})
     ctx = TOOLS | (frozenset(catalog.MODULES) if ctx_name == "modules" else frozenset())
     gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED}
+    moved = {old: new for old, new in catalog.ROW_MOVED.items() if new == catalog.CARD_ADDS}   # S8: the fills -> chips
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:
-        want = {MERGED.get(row_id, row_id) for row_id in before[query]} - gone
+        want = {{**MERGED, **moved}.get(row_id, row_id) for row_id in before[query]} - gone
         found = set(catalog.find(query, settings, language, ctx))
         assert want <= found, query
         # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood

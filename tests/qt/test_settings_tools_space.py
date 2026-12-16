@@ -41,7 +41,7 @@ def measured(monkeypatch):
     """`tools_space.measure` answering `FOUND` (or what a test sets), each call's thread kept."""
     calls, answer = [], {"space": FOUND}
 
-    def measure(settings, clock=None):
+    def measure(settings, language=None, clock=None):
         calls.append(threading.current_thread())
         return answer["space"]
     monkeypatch.setattr(tools_space, "measure", measure)
@@ -84,16 +84,20 @@ def test_nothing_is_measured_at_the_making_nor_on_the_settings_side_then_once_on
     page.close()
 
 
-def test_a_second_page_in_the_session_shows_the_kept_measure_without_a_worker(qapp, measured):
+def test_a_second_page_of_the_library_shows_the_kept_measure_and_the_other_library_measures_its_own(qapp, measured):
     calls, _answer = measured
     page, _store = make_page(ALL_ON, "ja")
     assert wait_until(lambda: _tools(page).space.space is FOUND, 5)
     page.close()
-    again, _store = make_page(ALL_ON, "zh")
+    again, _store = make_page(ALL_ON, "ja")
     slab = _tools(again)
     assert wait_until(lambda: slab.space.space is FOUND, 5)
     assert len(calls) == 1
     again.close()
+    other, _store = make_page(ALL_ON, "zh")                  # (Covers are a library's: its own measure)
+    slab = _tools(other)
+    assert wait_until(lambda: len(calls) == 2 and slab.space.space is FOUND, 5)
+    other.close()
 
 
 # --- what it says ---------------------------------------------------------------------------------------------------- #
@@ -129,6 +133,58 @@ def test_a_thing_not_on_this_computer_has_no_line_and_nothing_at_all_says_so(qap
     slab.measure_again()
     assert wait_until(lambda: slab.space.space is answer["space"], 5)
     assert _shown(slab) == [] and slab.space.none.isVisibleTo(page) and slab.space.total.text() == "0 B"
+    page.close()
+
+
+# --- AI voice not here: its install's dim line (the lead's ruling, S15) ------------------------------------------- #
+NO_VOICE = tools_space.Space({k: v for k, v in FOUND.sizes.items() if k != "ai_voice"}, 212 * GB, 0.4,
+                             (5 * GB, int(8.5 * GB)))
+
+
+def _voice_module_found(monkeypatch):
+    """The look finds the AI voice's module even where it isn't (GitHub's public checkout has no `modules/irodori`):
+    its tile shows, as on a learner's computer."""
+    from app.qt import settings_catalog as catalog
+    found = catalog.installed_modules
+    monkeypatch.setattr(catalog, "installed_modules", lambda: found() | {"modules.irodori"})
+
+
+def test_ai_voice_not_installed_shows_its_install_dim_and_last_and_install_opens_its_panel(qapp, measured,
+                                                                                           monkeypatch):
+    """r2's *AI voice · + 5.0 GB · Install*: dim, a dashed bar, after the lines; a door to AI voice's own panel (its
+    install is the one the learner starts there: no install here, nothing fetched)."""
+    _voice_module_found(monkeypatch)
+    calls, answer = measured
+    answer["space"] = NO_VOICE
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    assert wait_until(lambda: slab.space.space is NO_VOICE, 5)
+    line = slab.space.install
+    assert line.isVisibleTo(page) and line.name.text() == "AI voice" and line.size.text() == "+ 5.0 GB"
+    assert line.action.text() == T.SPACE_INSTALL and line.bar.dashed and line.ruled
+    assert "5.0 GB" in line.action.toolTip() and "8.5 GB" in line.action.toolTip()
+    assert not line.name.isEnabled() and not line.size.isEnabled(), "greyed: not on this computer"
+    assert slab.space.total.text() == "769 MB", "not counted in what takes space"
+    lines = [slab.space.box.itemAt(i).widget() for i in range(slab.space.box.count())]
+    assert [w for w in lines if w is not None and not w.isHidden()][-1] is line, "last"
+    line.action.click()
+    QApplication.processEvents()
+    assert slab.opened == "ai_voice" and slab.panels["ai_voice"].isVisibleTo(page)
+    assert len(calls) == 1, "a door: nothing measured, nothing installed"
+    page.close()
+
+
+@pytest.mark.parametrize("language, space", [("ja", FOUND), ("zh", NO_VOICE),
+                                             ("ja", NO_VOICE._replace(install=None))])
+def test_no_install_line_when_the_voice_is_here_in_a_chinese_library_or_without_its_module(qapp, measured, language,
+                                                                                            space, monkeypatch):
+    _voice_module_found(monkeypatch)
+    _calls, answer = measured
+    answer["space"] = space
+    page, _store = make_page(ALL_ON, language)
+    slab = _tools(page)
+    assert wait_until(lambda: slab.space.space is space, 5)
+    assert not slab.space.install.isVisibleTo(page)
     page.close()
 
 
@@ -198,6 +254,7 @@ def test_covers_remove_asks_first_and_no_removes_nothing(qapp, measured, monkeyp
     (title, body, yes_words, how), = asked
     assert title == T.COVERS_ASK and how["default_no"] and how["danger"]
     assert "this library" in body and "stay" in body, "what goes, and what stays"
+    assert "512 MB" in body, "the size the line counted: what the remove frees (the lead's ruling)"
     assert removed == [], "No: nothing goes"
     page.close()
 
@@ -237,11 +294,10 @@ def test_a_remove_pressed_elsewhere_or_an_install_ending_measures_again(qapp, me
     press.failed("held")                                               # (a failed remove may still have freed some)
     assert wait_until(lambda: slab.space.space is answer["space"], 5)
     assert len(calls) == 2 and slab.panels["ai_voice"].foot_words.text() == ""
-    from modules.irodori import setup
-    answer["space"] = FOUND
-    slab._voice_setup({"phase": setup.INSTALLING}, setup.INSTALLING)
+    answer["space"] = FOUND                    # (the voice's setup phases as its job says them; no module needed here)
+    slab._voice_setup({"phase": "installing"}, "installing")
     assert len(calls) == 2
-    slab._voice_setup({"phase": setup.DONE}, setup.INSTALLING)        # the guide's install ended
+    slab._voice_setup({"phase": "done"}, "installing")                 # the guide's install ended
     assert wait_until(lambda: slab.space.space is FOUND, 5)
     assert len(calls) == 3
     page.close()
@@ -287,7 +343,7 @@ def test_a_kept_measure_paints_after_the_pass_that_shows_space_never_inside_it(q
     # why: painted inside the page's own pass (a nested pause and refresh), a panel laid out at a stale width — another
     # file's Anki Miner link went red in company, never alone
     calls, _answer = measured
-    tools_space.keep(FOUND)
+    tools_space.keep(FOUND, "ja")
     page, _store = make_page(ALL_ON, "ja")
     page.set_side("tools")
     page._finish_build_of("tools")

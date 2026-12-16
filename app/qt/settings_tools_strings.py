@@ -96,12 +96,19 @@ SPACE_NONE = "Nothing here takes space yet"
 SPACE_REMOVE = "Remove"
 SPACE_REMOVE_TIPS = {
     "ai_voice": "Deletes the AI voice and its programs\n• Asks first",
-    "covers": "Deletes the downloaded covers\n• Asks first",
+    "covers": "Deletes this library’s downloaded covers\n• Asks first",
 }
 SPACE_OPEN = "Open ›"                       # a tool with no remove here: its panel
 SPACE_OPEN_TIP = "{name} has no remove in Surasura\n• Opens its panel"
+# AI voice not on this computer (r2's dim line): what its install takes, and a door to its panel ({size}: `words`)
+SPACE_INSTALL = "Install"
+SPACE_INSTALL_SIZE = "+ {size}"
+SPACE_INSTALL_DOOR = "Opens AI voice to install it"
+SPACE_INSTALL_TIP = SPACE_INSTALL_DOOR + "\n• {cpu} on your processor, {gpu} with an NVIDIA graphics card"
 # Covers' confirm (their remove has none of its own; nothing to undo: they download again)
 COVERS_ASK = "Remove downloaded covers?"
 COVERS_ASK_BODY = ("Deletes the covers downloaded for this library.\nThe pictures you chose and those from your "
                    "files and books stay. While Download covers is on, they download again.")
+COVERS_ASK_BODY_SIZE = ("Frees {size}: the covers downloaded for this library.\nThe pictures you chose and those "
+                        "from your files and books stay. While Download covers is on, they download again.")
 COVERS_YES, COVERS_YES_TIP = "Remove", "Deletes the downloaded covers now"

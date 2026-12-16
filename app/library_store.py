@@ -11851,6 +11851,28 @@ def read_state(language, data_dir):
     return (got["store_id"], got["epoch"], got["state_version"]) if len(got) == 3 else None
 
 
+def read_downloaded_covers(language, data_dir):
+    """Tools' Space (S15): the cache's file names *Remove downloaded covers* would delete for this library — the
+    fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows) -> [name]; [] with no store (no
+    cover recorded); None when the store can't be read now (damaged, busy, an I/O error). A `mode=ro` look: never
+    built, never waits."""
+    db_path = library_db_path(language, data_dir)
+    if not os.path.exists(db_path):
+        return []
+    if os.path.exists(damaged_marker(db_path)):
+        return None
+    import pathlib
+    try:
+        conn = sqlite3.connect(pathlib.Path(db_path).as_uri() + "?mode=ro", uri=True, timeout=0.5)
+        try:
+            rows = conn.execute("SELECT cover_path FROM works WHERE cover_locked = 0 AND cover_path LIKE 'cache:%'")
+            return [r[0][len("cache:"):] for r in rows]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+
+
 UNREAD = "unread"       # `read_watched_marks`: a store there, its marks not readable at this moment
 
 

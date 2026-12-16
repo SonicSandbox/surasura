@@ -1,9 +1,10 @@
 """Tools' *What's taking space?* (the Settings revamp, S15; Tools r2, ratified 2026-12-15): what each tool keeps on
 this computer — pure, Qt-free, read by `app/qt/settings_tools.py` (the window paints the lines).
 
-**The things** (`THINGS`): AI voice (its runtime, `modules.irodori.runtime.home`), Covers (the downloaded covers,
-`<local data>/covers`), Anki Miner (its program's folder and its home), hato (its program's folder, from its tools
-entry) and YouTube's helper (the managed yt-dlp's folder). Each folder is found by its owner's own code; a folder that
+**The things** (`THINGS`): AI voice (its runtime, `modules.irodori.runtime.home`), Covers (what their remove deletes
+for this library: its store's fetched covers in `<local data>/covers` and the YouTube window's pictures there; the
+other library's stay, so are not counted: `_covers_size`), Anki Miner (its program's folder and its home), hato (its
+program's folder, from its tools entry) and YouTube's helper (the managed yt-dlp's folder). Each folder is found by its owner's own code; a folder that
 isn't there, or can't be read, counts 0 — never an error.
 
 **Measured** (`measure`) on a worker, never on the window's thread, and only after the page's first build turn (the
@@ -12,6 +13,9 @@ written: no file, no folder.
 
 **Remove** is never here: a line offers its owner's own remove (`REMOVES`: AI voice's row, the covers' fetcher; their
 presses' keys `REMOVE_KEYS`, heard wherever they are pressed) or none (Anki Miner, hato and YouTube's helper have no remove in Surasura: their lines say only the size).
+
+**Install** (`install_sizes`): AI voice not here, its line says what its install takes (`runtime.SIZE_GB`, the size the
+voice's own row tells before its press) and opens its panel — no install of its own, nothing fetched.
 """
 import os
 import shutil
@@ -26,21 +30,17 @@ REMOVE_KEYS = ("irodori:remove", "settings:remove_downloaded_covers")    # the o
 
 # A thing's size: bytes, and the files counted (Covers says its number)
 Size = namedtuple("Size", "bytes files")
-# A measure: {thing: Size} (only the things found), the drive's free bytes (None: not read), how long it took
-Space = namedtuple("Space", "sizes free seconds")
+# A measure: {thing: Size} (only the things found), the drive's free bytes (None: not read), how long it took, and AI
+# voice's install (`install_sizes`: None when its module isn't here)
+Space = namedtuple("Space", "sizes free seconds install", defaults=(None,))
 
-_SESSION = {}                               # "space": the session's last measure (`keep`), until `forget`
+_SESSION = {}                               # "space": the session's last measure (`keep`) and its library, until `forget`
 
 
 # --- where each thing is: its owner's own code ------------------------------------------------------------------- #
 def _ai_voice(_settings):
     from modules.irodori import runtime
     return [runtime.home()]
-
-
-def _covers(_settings):
-    from app import path_utils
-    return [os.path.join(path_utils.get_local_data_path(), "covers")]     # (`get_covers_cache_path` makes it)
 
 
 def _anki_miner(settings):
@@ -73,14 +73,41 @@ def _youtube(_settings):
     return [ytdlp_manager._bin_dir()]
 
 
-WHERE = {"ai_voice": _ai_voice, "covers": _covers, "anki_miner": _anki_miner, "hato": _hato, "youtube": _youtube}
+WHERE = {"ai_voice": _ai_voice, "anki_miner": _anki_miner, "hato": _hato, "youtube": _youtube}
+
+
+def _covers_size(language):
+    """What *Remove downloaded covers* frees for this library -> Size: the files its store's fetched, unlocked covers
+    name (`library_store.read_downloaded_covers`, the remove's own rows) and the YouTube window's pictures (`video-*`,
+    `covers_online.drop_window_pictures`), from one listing of the cache. No library, or a store not readable now: 0."""
+    from app import library_store, path_utils
+    if not language:
+        return Size(0, 0)
+    names = library_store.read_downloaded_covers(language, path_utils.get_data_path(language))
+    if names is None:
+        return Size(0, 0)
+    names = set(names)
+    total = files = 0
+    try:
+        with os.scandir(os.path.join(path_utils.get_local_data_path(), "covers")) as entries:   # (never made here)
+            for entry in entries:
+                if entry.name in names or entry.name.startswith("video-"):
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                            files += 1
+                    except OSError:
+                        pass
+    except OSError:                                      # no cache folder yet: nothing to free
+        pass
+    return Size(total, files)
 
 
 def folders(thing, settings):
-    """`thing`'s folders, by its owner's code -> a list ([] when it isn't here, its module missing, or the look
-    failed). Never raises."""
+    """`thing`'s folders, by its owner's code -> a list ([] when it isn't here, its module missing, the look failed,
+    or — Covers — it isn't measured by folder). Never raises."""
     try:
-        return [p for p in WHERE[thing](settings or {}) if p]
+        return [p for p in WHERE[thing](settings or {}) if p] if thing in WHERE else []
     except Exception:                                    # noqa: BLE001 — a module missing or a look failing: none
         return []
 
@@ -143,25 +170,47 @@ def free_bytes():
         return None
 
 
-def measure(settings, clock=time.perf_counter):
-    """(A worker.) Every thing found and its size, the free bytes, the seconds it took -> Space. A thing with no folder
-    or nothing in it is left out."""
+def measure(settings, language=None, clock=time.perf_counter):
+    """(A worker.) Every thing found and its size (Covers: this `language`'s library's), the free bytes, the seconds it
+    took -> Space. A thing with no folder or nothing in it is left out."""
     start = clock()
     sizes = {}
     for thing in THINGS:
-        got = size_of(folders(thing, settings))
+        got = _sized(thing, settings, language)
         if got.bytes > 0:
             sizes[thing] = got
-    return Space(sizes, free_bytes(), clock() - start)
+    return Space(sizes, free_bytes(), clock() - start, install_sizes())
 
 
-def cached():
-    """The session's measure, or None (never measured, or forgotten)."""
-    return _SESSION.get("space")
+def _sized(thing, settings, language):
+    if thing != "covers":
+        return size_of(folders(thing, settings))
+    try:
+        return _covers_size(language)
+    except Exception:                                    # noqa: BLE001 — a look failing: none
+        return Size(0, 0)
 
 
-def keep(space):
-    _SESSION["space"] = space
+def install_sizes():
+    """AI voice's install as its own row says it before the press (`runtime.SIZE_GB`) -> (bytes on the processor, on a
+    graphics card), or None: its module isn't here."""
+    try:
+        from modules.irodori import runtime
+        gpu = max(v for k, v in runtime.SIZE_GB.items() if k != "cpu")
+        return int(runtime.SIZE_GB["cpu"] * 1e9), int(gpu * 1e9)
+    except Exception:                                    # noqa: BLE001 — no AI voice here
+        return None
+
+
+def cached(language=None):
+    """The session's measure of this library (Covers are a library's), or None (never measured, forgotten, or another
+    library's)."""
+    kept = _SESSION.get("space")
+    return kept[1] if kept is not None and kept[0] == language else None
+
+
+def keep(space, language=None):
+    _SESSION["space"] = (language, space)
     return space
 
 

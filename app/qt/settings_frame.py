@@ -15,7 +15,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from app import theme
+from app import scrub, theme
 from app.qt import style
 from app.qt import settings_controls as sc
 from app.qt import settings_strings as S
@@ -79,7 +79,8 @@ class ListLine(QPushButton):
             p.setPen(sc._c(theme.SETTINGS_TEXT["help"]))
             name = QFontMetricsF(self.font()).horizontalAdvance(self.text()) + _px(9) + _px(12)
             room = QRectF(name, 0, self.width() - name - _px(9), self.height())
-            words = QFontMetricsF(p.font()).elidedText(self.answer, Qt.TextElideMode.ElideRight, int(room.width()))
+            words = QFontMetricsF(p.font()).elidedText(scrub.shown(self.answer), Qt.TextElideMode.ElideRight,
+                                                       int(room.width()))
             p.drawText(room, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), words)
         p.end()
 
@@ -232,7 +233,7 @@ class RouteStone(QAbstractButton):
             line = sc._font("settings-state")
             p.setFont(line)
             p.setPen(sc._c(theme.SETTINGS_TEXT["help"]))
-            words = QFontMetricsF(line).elidedText(self.answer, Qt.TextElideMode.ElideRight, self.width())
+            words = QFontMetricsF(line).elidedText(scrub.shown(self.answer), Qt.TextElideMode.ElideRight, self.width())
             p.drawText(QRectF(0, y + h, self.width(), QFontMetricsF(line).height() + 2),
                        int(Qt.AlignmentFlag.AlignHCenter), words)
         if self.hasFocus():

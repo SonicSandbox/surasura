@@ -260,6 +260,7 @@ def test_settings_anki_miner_card_never_squeezes_a_button_they_wrap_inside_the_c
     # the card: each was cut to a quarter of the card. They wrap now, each at its own width, inside the card.
     world.miner = miner_result(state)
     page, _store, rows, _fake = make_settings(world)
+    page.set_side("tools")                                    # (S3: Anki Miner's card on Tools' own screen)
     page.resize(1333, 860)
     for _ in range(4):
         QApplication.processEvents()

@@ -70,6 +70,7 @@ CALL_SITES = {
     "app/services/needs.py": 1,
     "app/services/settings_io.py": 1,
     "app/services/ukai_pairing.py": 1,  # UKAI-S1: 鵜 Ukai's pairing file (PARTS: roaming, stays)
+    "app/services/settings_examples.py": 1,   # S6: settings_examples_<lang>.json
     "app/telemetry.py": 3,
     "app/youtube_hold.py": 1,         # Yt-B: YouTube's hold, the persistent folder
     "app/token_index.py": 1,
@@ -119,13 +120,14 @@ def _writers():
     from app.cli import contract, events
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
-    from app.services import anki_miner_setup, guide, ukai_pairing
+    from app.services import anki_miner_setup, guide, settings_examples, ukai_pairing
     from app.qt import settings_walk
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
         ("Needs you's seen list", needs.seen_path("zh"), False),
         ("settings import's record", settings_io.record_path(), False),
+        ("Settings' example lines", settings_examples._kept_path("ja"), False),
         ("Connect's ledger", ledger.path(), False),
         ("Connect's wake file", kick.wake_path(), False),
         ("the known-words signal", known_signal.record_path("ja"), False),

@@ -758,8 +758,9 @@ def test_the_coverage_number_shows_only_on_the_coverage_road():
 
 def test_the_known_words_road_starts_on_anki_with_decks_and_the_page_can_turn_it():
     decks = {"anki_sync_decks": {"ja": ["日本語::Mining"], "zh": []}}
+    # S5: *Start from a list* (known_import) is a head start beside Anki (r7): on either road
     anki_rows, import_rows = {"anki_decks", "anki_sync_auto", "anki_auto_generate"}, {"known_import"}
-    assert anki_rows <= _shown(decks, "ja") and not import_rows & _shown(decks, "ja")
+    assert anki_rows <= _shown(decks, "ja") and import_rows <= _shown(decks, "ja")
     assert import_rows <= _shown(decks, "zh") and not anki_rows & _shown(decks, "zh")
     turned = _shown(decks, "ja", EVERYTHING | {"road:import"})
     assert import_rows <= turned and not anki_rows & turned

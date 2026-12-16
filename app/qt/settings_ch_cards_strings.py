@@ -27,6 +27,7 @@ CHIPS = {
 }
 LOCKED_TIP = "Never written over: your card keeps its own."
 OPTIONS = {
+    "card_adds": {key: f"{glyph}  {name}" for key, (glyph, name, _tip) in CHIPS.items()},
     "junban_backfill_replace": {False: "Empty fields", True: "Every field"},
     "junban_auto_backfill": {True: "By itself", False: "When I press"},
 }
@@ -35,6 +36,7 @@ OPTION_LINES = {
     "junban_auto_backfill": {True: "each new card", False: ""},
 }
 OPTION_TIPS = {
+    "card_adds": {key: tip for key, (_glyph, _name, tip) in CHIPS.items()},
     "junban_backfill_replace": {False: "Only empty fields are filled.",
                                 True: "Shown to you first. Restore puts every card back."},
     "junban_auto_backfill": {True: "By itself, Surasura only ever fills empty fields.",

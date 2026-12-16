@@ -1,0 +1,288 @@
+"""*How should your card look?* — Card look's chapter (the Settings revamp, S8; r7, DESIGN-LANGUAGE § 2.2).
+
+`attach(page)` fills the chapter's picture (`card_picture.CardLook`: his newest card Surasura made, else the sample)
+and draws its three rows (`settings_page.CONTROLS`; each row keeps its kind, so Reset this chapter, Undo, export and
+search go on as for any row):
+- *Surasura adds* (`card_adds`): the chips (`FillChips`: a glyph and a name, a short vein under each one in). While
+  *Every field* is chosen, Readings and Pitch wear the lock: they never write over what a card holds (`backfill.MAKING`).
+- *into* (`junban_backfill_replace`) and *when* (`junban_auto_backfill`): two tiles each, with a small drawing.
+  *Every field* is press-only (Backfill forces it too, `backfill.py`): choosing it writes *When I press* with it, and
+  *By itself* while it is on writes *Empty fields* with it — one write, one Undo.
+Without 順 Junban (or with it off) the card shows as it is and the rows don't.
+"""
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QWidget
+
+from app import scrub, theme
+from app.qt import applog, bridge, press
+from app.qt import card_picture
+from app.qt import settings_catalog as catalog
+from app.qt import settings_ch_cards_strings as CS
+from app.qt import settings_controls as sc
+from app.qt import settings_page
+from app.qt import settings_strings as S
+from app.services import card_look
+
+PICTURE = "card_picture"
+REPLACE, AUTO = "junban_backfill_replace", "junban_auto_backfill"
+WATCHED = {catalog.FILLS_KEY, catalog.MARKS_KEY, REPLACE, AUTO, "enable_junban"}
+MAKING = ("furigana", "pitch")           # `backfill.MAKING`, when the module is absent
+
+
+def _making():
+    try:
+        from modules.junban import backfill
+        return tuple(backfill.MAKING)
+    except ImportError:
+        return MAKING
+
+
+# --- the chips ------------------------------------------------------------------------------------------------------ #
+class FillChips(sc.Tablets):
+    """*Surasura adds*: one chip a part, glyph and name, any number in; a short vein under each chip that's in (not a
+    tick: the chips are the card's parts). `set_locked(keys)`: those wear 🔒 and its tip."""
+
+    def __init__(self, keys, value=None, tooltip=None, name=None, parent=None):
+        self.locked = frozenset()
+        options = [(key, f"{CS.CHIPS[key][0]}  {CS.CHIPS[key][1]}", CS.CHIPS[key][2]) for key in keys]
+        super().__init__(options, multi=True, value=value, tooltip=tooltip, name=name, parent=parent)
+        self.setMouseTracking(True)
+
+    def set_locked(self, keys):
+        keys = frozenset(keys or ())
+        if keys != self.locked:
+            self.locked = keys
+            self.updateGeometry()
+            self.update()
+
+    def _tick_w(self, fm, pad):
+        return 0.0
+
+    def _entries(self):
+        return [("option", v, f"{l}  🔒" if v in self.locked else l) for v, l, _t in self._options]
+
+    def _part_tip(self, pos):
+        _i, part, _cross = self._at(pos)
+        if part is not None and part[0] == "option" and part[1] in self.locked:
+            return CS.LOCKED_TIP
+        return super()._part_tip(pos)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setFont(sc._font("chip", 400))
+        radius = theme.RADII["button-sm"]
+        pad = sc._px("settings-pill-pad-x")
+        enabled = self.isEnabled()
+        for i, (_kind, key, label, r, _cross) in enumerate(self._parts()):
+            lit = key in self._picked
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(sc._c("settings-tablet-on" if lit and enabled else "settings-tablet"))
+            p.drawRoundedRect(r, radius, radius)
+            p.setPen(self._ink(lit))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown(label))
+            if lit and enabled:
+                vh = max(2.0, round(2 * sc._f()))
+                sc.paint_vein(p, QRectF(r.left() + pad * 0.6, r.bottom() - vh - 1, r.width() - pad * 1.2, vh))
+            if self.hasFocus() and i == self._cursor:
+                sc.paint_ring(p, r, radius)
+        p.end()
+
+
+# --- the tiles' drawings -------------------------------------------------------------------------------------------- #
+class Drawing(QWidget):
+    """A tile's small drawing: `empty` (your line stays, Surasura's fill the rest), `every` (Surasura's on every
+    line), `auto` (a card going round), `press` (a button under the pointer). Grey is yours, blue Surasura's."""
+
+    def __init__(self, kind, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def sizeHint(self):
+        f = sc._f()
+        return QSize(round(46 * f), round(34 * f))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = sc._f()
+        yours, ours = QColor(theme.CARD["dim"]), sc._c("accent")
+        box = QRectF(0, 0, 40 * f, 30 * f)
+        if self.kind in ("empty", "every"):
+            p.setPen(QPen(yours, 1))
+            p.setBrush(QColor(0, 0, 0, 50))
+            p.drawRoundedRect(box, 5, 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            for i, w in enumerate((0.45, 0.7, 0.6, 0.5)):
+                p.setBrush(yours if self.kind == "empty" and i == 0 else ours)
+                p.drawRoundedRect(QRectF(7 * f, (5 + 5.5 * i) * f, (40 - 14) * f * w / 0.7, 2.5 * f), 1, 1)
+        elif self.kind == "auto":
+            card = QRectF(12 * f, 3 * f, 16 * f, 24 * f)
+            p.setPen(QPen(yours, 1))
+            p.setBrush(QColor(0, 0, 0, 50))
+            p.drawRoundedRect(card, 3, 3)
+            p.setPen(QPen(ours, 1.6 * f))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for i in range(3):
+                p.drawLine(QPointF(15 * f, (9 + 5 * i) * f), QPointF(25 * f, (9 + 5 * i) * f))
+            p.drawArc(QRectF(2 * f, 4 * f, 12 * f, 18 * f), 100 * 16, 80 * 16)
+            p.drawArc(QRectF(26 * f, 8 * f, 12 * f, 18 * f), 280 * 16, 80 * 16)
+        else:                                               # press: a button, the pointer on it
+            p.setPen(QPen(yours, 1))
+            p.setBrush(QColor(0, 0, 0, 50))
+            p.drawRoundedRect(QRectF(2 * f, 8 * f, 34 * f, 13 * f), 4, 4)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(ours)
+            p.drawRoundedRect(QRectF(9 * f, 13.5 * f, 20 * f, 2.5 * f), 1, 1)
+            tip = QPainterPath(QPointF(30 * f, 17 * f))
+            for x, y in ((30, 28), (33, 25), (36, 29), (37.5, 28), (34.5, 24), (38, 24)):
+                tip.lineTo(QPointF(x * f, y * f))
+            tip.closeSubpath()
+            p.setBrush(yours)
+            p.drawPath(tip)
+        p.end()
+
+
+DRAWINGS = {REPLACE: {False: "empty", True: "every"}, AUTO: {True: "auto", False: "press"}}
+
+
+# --- the chapter ---------------------------------------------------------------------------------------------------- #
+class CardChapter:
+    """One page's Card look: the picture, the chips, the two pairs of tiles, kept in step with the settings."""
+
+    def __init__(self, page):
+        self.page = page
+        self.chips = self.tiles = None
+        self.tile_rows = {}
+        self.look = card_picture.CardLook()
+        slot = page.custom_row(PICTURE)
+        slot.layout().addWidget(self.look)
+        self.look.browse.connect(self._browse)
+        self.cards = [card_look.sample(page.language)]
+        self._show()
+        page.bridge.settings_written.connect(self._written)
+        page.after_first_build(self.read)
+
+    # --- the card ------------------------------------------------------------------------------------------- #
+    def read(self):
+        settings, language = self.page._settings(), self.page.language
+        kept = card_look.kept(settings, language)
+        if kept:
+            self._got(kept)
+            return
+        bridge.run_in_worker(card_look.read, settings, language, then=self._got,
+                             failed=lambda info: applog.log("settings", f"the card not read: {info[0]!r}"))
+
+    def _got(self, cards):
+        if cards and settings_page._alive(self.look):
+            self.cards = list(cards)
+            self._show()
+
+    def _show(self):
+        settings, language = self.page._settings(), self.page.language
+        fills = bool(catalog.card_chips(language)) and catalog.value_of(settings, "enable_junban") is True
+        if fills:
+            chips = catalog.value(catalog.ROW[catalog.CARD_ADDS], settings, language)
+        else:                                  # no 順: the card as it is, every part it holds
+            chips = list(CS.CHIPS)
+        self.look.picture.fills = fills
+        self.look.show_cards(self.cards, chips, language)
+
+    def _browse(self, card):
+        if not card or card.get("note_id") is None:
+            return
+        press.run(self.look.anki, f"card_look:browse:{card['note_id']}", card_look.browse, self.page._settings(),
+                  card, failed=lambda info: self.page._toast(CS.IN_ANKI_FAILED.format(why=info[0]), None))
+
+    # --- the rows' controls (`settings_page.CONTROLS`) ------------------------------------------------------ #
+    def chips_control(self, row, value, settings):
+        keys = catalog.card_chips(self.page.language)
+        if not keys:
+            return None
+        self.chips = FillChips(keys, value, name=CS.ROWS[catalog.CARD_ADDS][0])
+        self.chips.changed.connect(lambda v: self.look.set_chips(v))
+        self._lock(settings)
+        return self.chips
+
+    def tiles_control(self, row, value, settings):
+        options = [(v, CS.OPTIONS[row.id][v], CS.OPTION_LINES[row.id][v], CS.OPTION_TIPS[row.id][v])
+                   for v in row.options]
+        tiles = sc.ChoiceTiles(options, value, name=CS.ROWS[row.id][0])
+        for v in row.options:
+            tiles.slot(v).layout().addWidget(Drawing(DRAWINGS[row.id][v]), 0, Qt.AlignmentFlag.AlignLeft)
+        self.tile_rows[row.id] = tiles
+        self.page.takes[row.id] = lambda v, r=row: self._take(r, v)
+        self._lines(settings)
+        return tiles
+
+    def _take(self, row, value):
+        """*Every field* is press-only: a choice that would leave both on writes the other key with it (one write,
+        one Undo). Anything else: the row's own write (False)."""
+        if value is not True:
+            return False
+        other = AUTO if row.id == REPLACE else REPLACE
+        settings = self.page._settings()
+        if catalog.value_of(settings, other) is not True:
+            return False
+        changes = {row.id: True, other: False}
+        self.page._write(settings, changes)
+        self.page._saved(row, settings, changes)
+        return True
+
+    # --- kept in step ---------------------------------------------------------------------------------------- #
+    def _lock(self, settings):
+        if self.chips is not None:
+            self.chips.set_locked(_making() if catalog.value_of(settings, REPLACE) is True else ())
+
+    def _lines(self, settings):
+        """While *Every field* is chosen, *when*'s tiles say so: *By itself* fills empty fields only, *When I press*
+        shows the cards first."""
+        tiles = self.tile_rows.get(AUTO)
+        if tiles is None:
+            return
+        every = catalog.value_of(settings, REPLACE) is True
+        for v, tile in zip((True, False), tiles.tiles):
+            line = (CS.AUTO_EMPTY_ONLY if v else CS.PRESS_FIRST) if every else CS.OPTION_LINES[AUTO][v]
+            tile.line.setText(line)
+            tile.line.setVisible(bool(line))
+
+    def _written(self, keys):
+        if not WATCHED & set(keys or ()) or not settings_page._alive(self.look):
+            return
+        settings = self.page._settings()
+        self._lock(settings)
+        self._lines(settings)
+        self._why(settings)
+        self._show()
+
+    def _why(self, settings):
+        slab = self.page.slabs.get("card")
+        if slab is not None and S.SECTION_WHY.get("card"):
+            slab.why.setVisible(catalog.value_of(settings, "enable_junban") is True)
+
+
+def _chapter(page):
+    return getattr(page, "card_chapter", None)
+
+
+def _chips(row, value, settings, page):
+    chapter = _chapter(page)
+    return chapter.chips_control(row, value, settings) if chapter is not None else None
+
+
+def _tiles(row, value, settings, page):
+    chapter = _chapter(page)
+    return chapter.tiles_control(row, value, settings) if chapter is not None else None
+
+
+def attach(page):
+    """Card look filled into `page` -> its `CardChapter`."""
+    page.card_chapter = chapter = CardChapter(page)
+    settings_page.CONTROLS.update({catalog.CARD_ADDS: _chips, REPLACE: _tiles, AUTO: _tiles})
+    chapter._why(page._settings())
+    return chapter

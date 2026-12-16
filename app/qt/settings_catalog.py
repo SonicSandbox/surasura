@@ -247,6 +247,12 @@ _JUNBAN = _module("modules.junban")
 _JUNBAN_ON = _all(_JUNBAN, _on("enable_junban"))
 
 
+def _card_shows(settings, language, ctx):
+    """S8: Card look's card — with 順 Junban on, or without its module (his card as it is, nothing to press). With the
+    module here and switched off it hides, so the chapter's stone still lands on 順's switch (716d6ffc)."""
+    return "modules.junban" not in ctx or _JUNBAN_ON(settings, language, ctx)
+
+
 def _first_applies(settings, language, ctx):
     """Q31: whether *Idioms and set phrases* takes part in Junban's reorder — Junban's own rule
     (`reposition.first_applies`, the one its run asks: Japanese, no *Only words marked*
@@ -453,9 +459,9 @@ ROWS = (
     _row("keep_watched", "spoil", "custom"),                       # W-1: the library's option, a toggle the store draws
 
     # ── card: *How should your card look?* (Backfill, with modules/junban; hides with Junban's switch, as in 2.4: N3) ─ #
-    # S8 (r7; DESIGN-LANGUAGE § 2.2): one card — his newest, or the sample — drawn by `settings_ch_cards`, shown with
-    # or without 順 (the chips and modes go with it); *Surasura adds* as chips; *into* and *when* as two tiles each
-    _picture("card")._replace(when=None),
+    # S8 (r7; DESIGN-LANGUAGE § 2.2): one card — his newest, or the sample — drawn by `settings_ch_cards`, shown with 順
+    # on or without its module (`_card_shows`); *Surasura adds* as chips; *into* and *when* as two tiles each
+    _picture("card")._replace(when=_card_shows),
     _row(CARD_ADDS, "card", "tablets", (FILLS_KEY, MARKS_KEY), when=_JUNBAN_ON),
     _row("junban_backfill_replace", "card", "choice", ("junban_backfill_replace",), options=(False, True),
          when=_JUNBAN_ON),
@@ -895,6 +901,8 @@ def options(row, settings, language):
     if row.id == "anki_sync_delay_min":
         return tuple((v, label, "") for label, v in settings_values.sync_choices(value_of(settings, row.keys[0])))
     labels, lines = S.OPTIONS.get(row.id, {}), S.OPTION_LINES.get(row.id, {})
+    if row.id == CARD_ADDS:                     # S8: the chips this language shows
+        return tuple((key, labels.get(key, key), "") for key in card_chips(language))
     if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick
         taken = taken_flags(row, settings)
         return tuple((v, labels.get(v, str(v)), lines.get(v, "")) for v in (row.options or ()) if v not in taken)

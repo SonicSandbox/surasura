@@ -246,3 +246,88 @@ def test_a_long_sentence_with_no_readings_wraps_inside_the_card_and_a_long_word_
     assert len(sentence) == len(line) and all(0 <= l and r <= width for l, r in sentence)
     word_font = card_picture._font("zh", card_picture.WORD_PX, bold=True)
     assert picture._height > 0 and word_font.pixelSize() > 0
+
+
+# --- the fill in place (S9: the module's `FillPlace`) ------------------------------------------------------------- #
+def _preview():
+    """One card Backfill would fill (探検's empty パターン), as `backfill.preview` returns it."""
+    note = {"id": 1789712000000, "model": "Lapis", "word": "探検", "reading": "たんけん", "new": True,
+            "fields": {"Expression": "探検", "ExpressionReading": "たんけん", "Sentence": "<b>探検</b>の話をした。",
+                       "Patterns": "", "Glossary": "<div>exploration</div>"}}
+    after = '<div class="pat-particle">〜に 34% · 〜を 24%</div>'
+    return {"scope": {"notes": [note]}, "edits": {note["id"]: {"Patterns": {"before": "", "after": after}}},
+            "rows": [(note["id"], "探検", "Patterns", "fill", after, "patterns")], "counts": {"fill": 1}}
+
+
+def _opened(page):
+    from modules.junban import qt_fill_place as F
+    place, result = page.card_chapter.place, _preview()
+    place._previewed((result, F.listing(result)), page.language)
+    QApplication.processEvents()
+    return place
+
+
+def test_fill_cards_shows_under_when_i_press_only(chapter_page):
+    page, store = chapter_page()
+    place = page.card_chapter.place
+    assert place is not None and place.isVisibleTo(page) and place.ask.isVisibleTo(page)
+    page.row(ch.AUTO).controls[0]._choose(0)               # By itself: nothing to press
+    _land(store)
+    assert not place.isVisibleTo(page)
+    page.row(ch.AUTO).controls[0]._choose(1)               # When I press
+    _land(store)
+    assert place.isVisibleTo(page)
+
+
+def test_the_list_stands_in_the_options_place_and_back_brings_them_again(chapter_page):
+    page, _store = chapter_page()
+    place = _opened(page)
+    assert place.is_open and place.isVisibleTo(page)
+    for row_id in ch.OPTION_ROWS:
+        assert not page.row(row_id).isVisibleTo(page), row_id
+    assert page.row(ch.PICTURE).isVisibleTo(page)            # the card stays in view
+    place.back.click()
+    QApplication.processEvents()
+    for row_id in ch.OPTION_ROWS:
+        assert page.row(row_id).isVisibleTo(page), row_id
+    assert page.held_rows == frozenset()
+
+
+def test_the_card_shows_the_lit_rows_card_with_what_the_fill_writes(chapter_page):
+    page, _store = chapter_page()
+    picture = page.card_chapter.look.picture
+    assert picture.card["sample"] is True
+    _opened(page)
+    assert picture.card["word"] == "探検" and picture.card["patterns"] == ["〜に 34% · 〜を 24%"]
+    page.card_chapter.place.back.click()
+    assert picture.card["sample"] is True                    # his card (here the sample) again
+
+
+def test_a_change_to_the_fill_options_closes_a_list_it_no_longer_describes(chapter_page):
+    page, store = chapter_page()
+    place = _opened(page)
+    page.bridge.settings_written.emit(["junban_backfill_deck"])
+    QApplication.processEvents()
+    assert not place.is_open and page.row(ch.REPLACE).isVisibleTo(page)
+
+
+def test_a_when_row_hidden_while_its_chapter_was_hides_the_bar_when_the_chapter_shows_again(chapter_page):
+    """A search hides the whole chapter, then (unseen) the *when* row; a later search shows the chapter without it:
+    Fill cards… never stands there alone."""
+    page, _store = chapter_page()
+    slab, place = page.slabs["card"], page.card_chapter.place
+    slab.setVisible(False)
+    page.row(ch.AUTO).setVisible(False)
+    slab.setVisible(True)
+    assert not place.isVisibleTo(slab)
+    page.row(ch.AUTO).setVisible(True)
+    assert place.isVisibleTo(slab)
+
+
+def test_without_the_module_there_is_no_fill_button(chapter_page, monkeypatch):
+    import sys
+    import modules.junban
+    monkeypatch.setitem(sys.modules, "modules.junban.qt_fill_place", None)     # (an import of it raises)
+    monkeypatch.delattr(modules.junban, "qt_fill_place", raising=False)
+    page, _store = chapter_page()
+    assert page.card_chapter.place is None and page.row(ch.AUTO).isVisibleTo(page)

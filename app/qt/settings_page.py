@@ -1185,6 +1185,7 @@ class SettingsPage(QWidget):
         self._revealed = None                 # a reveal made while the build goes on: aimed at again after each slice
         self.rows = {}                        # row id -> RowView, once built
         self.slabs = {}                       # section id -> Slab, once built
+        self.held_rows = frozenset()          # row ids their chapter holds hidden for now (`hold_rows`)
         self.nav = {}                         # section id -> its nav button
         self.slots = {row.id: self._slot(row) for row in catalog.ROWS if row.kind in PLACEHOLDER_KINDS}
         self.paints = Counter()               # row id -> times a refresh repainted it (S19)
@@ -1534,6 +1535,14 @@ class SettingsPage(QWidget):
         """The empty slot a status, summary, custom or action row lays out on its right (P4 / P5 / P8 / P9 / P11 fill
         it: add widgets to its layout). Made with the page, placed when the row is built. KeyError for another row."""
         return self.slots[row_id]
+
+    def hold_rows(self, row_ids, on, anchor=None):
+        """`row_ids` hidden by their chapter for now — something of its own stands in their place (Card look's fill
+        list, S9) — or (`on` False) shown again as their rules say. `anchor` keeps its place in the viewport."""
+        held = self.held_rows | frozenset(row_ids) if on else self.held_rows - frozenset(row_ids)
+        if held != self.held_rows:
+            self.held_rows = held
+            self._refresh_visibility(anchor=anchor)
 
     def row(self, row_id):
         """The row's widget (`RowView`: its `label`, `help`, `slot`, `controls`, `doors`), or None until built."""
@@ -2252,8 +2261,8 @@ class SettingsPage(QWidget):
     def _visible(self, row, settings, ctx, openers=None):
         """The catalog's `when`, and for a door row at least one of its doors there (registered in `windows.OPENERS`
         and available): a door row with no door never shows as a bare label (RUNBOOK 🧭 2). `openers`: the
-        registry by name, made once per pass by the caller (else here)."""
-        if not catalog.visible(row, settings, self.language, ctx):
+        registry by name, made once per pass by the caller (else here). A row its chapter holds (`hold_rows`) never shows."""
+        if row.id in self.held_rows or not catalog.visible(row, settings, self.language, ctx):
             return False
         if row.kind != "door":
             return True

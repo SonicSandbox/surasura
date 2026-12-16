@@ -1165,7 +1165,7 @@ def _progress(language):
         return None
 
 
-NO_PROGRESS = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so there "
+NO_PROGRESS = ("Keeping practice rounds is off in Surasura (Settings → Tools → Keep practice rounds), so there "
                "is no progress to show.")
 PROGRESS_READ = ("Read from the practice rounds kept in the last {days} days. patterns: the most frequent mistakes, "
                  "each with its newest example. accuracy: per kind and week, how many answers were right of how many "
@@ -1205,7 +1205,7 @@ def profile_tool(state, explain_in=None, level=None, interests=None, language=No
                         "Try again in a moment.")
 
 
-OFF = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so nothing is saved "
+OFF = ("Keeping practice rounds is off in Surasura (Settings → Tools → Keep practice rounds), so nothing is saved "
        "and no saved round is read. The learner can turn it on there.")
 
 

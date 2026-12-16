@@ -35,8 +35,8 @@ def shown(page):
 
 
 def open_more(page):
-    if "anki" not in page.folds():
-        page.slabs["anki"].more.click()
+    if "ahead" not in page.folds():                   # S2: *While cards are made* is Ahead's fold's
+        page.slabs["ahead"].more.click()
 
 
 def saved():

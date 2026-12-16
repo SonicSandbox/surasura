@@ -261,9 +261,9 @@ def test_in_the_window_junbans_show_while_it_reorders_opens_its_window(world, mo
     replan.finish()
     win.phase.set_jobs(world.registry.snapshot())
     win._circle_asked(P.JUNBAN, "settings")                             # its settings, a right-click away
-    assert opened == [None] and settings == ["junban"]
+    assert opened == [None] and settings == ["enable_junban"]
     win._circle_pressed(P.JUNBAN)                                       # Mado-PZ: the click pauses it
-    assert opened == [None] and settings == ["junban"] and world.services.paused == {P.JUNBAN}
+    assert opened == [None] and settings == ["enable_junban"] and world.services.paused == {P.JUNBAN}
 
 
 def test_on_the_seed_anki_miners_show_goes_to_its_row_washed_and_its_stop_marks_that_rows_pill(act, monkeypatch):

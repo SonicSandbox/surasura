@@ -22,7 +22,7 @@ CHANGE_TIP = "Go to {section}"
 COMING_LATER = "coming later"
 COMING_WITH_HATO = "coming with hato"
 SET_UP_MINER = "Set up Anki Miner ›"                                  # row 13: the needs-Anki-Miner line's door
-SET_UP_MINER_TIP = "Goes to Anki Miner in Connections: install it or point to it."
+SET_UP_MINER_TIP = "Goes to Anki Miner in Tools: install it or point to it."
 CONNECTED = "connected"
 NOT_CONNECTED = "not connected"
 CHECK = "Check"
@@ -139,17 +139,31 @@ PICKED_NONE = "None picked"                       # a set of tablets with none p
 STATUS_NAME = "{name}: {words}"                  # the status mark, for screen readers
 TOGGLE_STATE = {True: "On", False: "Off"}        # a switch's state, for screen readers (Fresh-U row 12)
 
-# --- the sections (the mock's order, with Language & Parsing after Level: 05 §5.7) --------------------------------- #
+# --- the chapters (S2, the Settings revamp: r7's names and questions, ratified 2026-12-15) ------------------------- #
 SECTIONS = {
-    "setup": "Your setup", "known": "Known words", "anki": "Anki & mining", "junban": "Card order",
-    "backfill": "Fill your cards", "level": "Level", "parsing": "Language & Parsing",
-    "content": "Content", "arrivals": "New arrivals", "connect": "Connections", "reading": "Journey",
-    "sentences": "Sentences", "export": "Export", "app": "App",
+    "setup": "Your setup", "know": "Known words", "level": "Level", "words": "One word", "focus": "Practising",
+    "line": "Card line", "length": "Length", "spoil": "Spoilers", "card": "Card look", "ahead": "Ahead",
+    "flags": "Flags", "library": "Library", "journey": "Journey page", "app": "App", "tools": "Tools",
+}
+QUESTIONS = {
+    "know": "Where are the words you already know?", "level": "How rare is too rare?",
+    "words": "What counts as one word?", "focus": "What are you practising?",
+    "line": "Which line goes on your card?", "length": "Which length do you like most?",
+    "spoil": "Spoilers on your cards?", "card": "How should your card look?",
+    "ahead": "How far ahead should cards be ready?", "flags": "In Anki, how do you tell Surasura?",
+    "library": "Where are your shows and books?", "journey": "How should a word look on your page?",
+}
+# Each chapter's answer in a word or two (`settings_catalog.answers`): under the route's stones, in the list on hover
+ANSWERS = {
+    "know": "{n:,}", "words_skip": "Names skipped", "words_learn": "Names learned", "focus_custom": "Your own mix",
+    "card": "{n} added · {when}", "card_short": "{n} added", "card_auto": "by itself", "card_press": "on a press",
+    "ahead": {"small": "3 episodes", "full": "20 episodes", "prestudied": "Pre-studied"}, "ahead_cap": "{n} waiting",
+    "library": "{n} folders", "library_one": "1 folder", "journey": "{size} · pitch {pitch}", "app": "Text {size}",
 }
 # Fine-tune (Mado-EZA: EZ-4, EZ2-9; every word PROVISIONAL): the nav's three heads over the sections, a changed row's
 # dot and its *back to it*, *↺ Reset section* (never usage counts, updates, automation, the language or folders), the
 # toast a save shows with its Undo, and a closed *More options* fold's values on one line
-HEADS = {"cards": "Cards", "library": "Library", "app": "App"}
+HEADS = {"words": "Your words", "sentences": "Your sentences", "cards": "Your cards", "shelf": "Your shelf"}
 CHANGED_NAME = "You changed this"
 CHANGED_TIP = "You changed this · default: {default}\n• Click: back to it"
 RESET_SECTION = "↺ Reset section"
@@ -187,12 +201,12 @@ SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 # S1 · Settings say why (Kantan-S1; Kantan-X's EXPERIENCE.md §5, mock 03; every word PROVISIONAL): the sections that
 # hide value say their plain name first, the module's name small beside it, and one line on what you get under it; a
 # needs line only while something is missing, with *Show me* where that is (the page's `reveal`)
-SECTION_TAGS = {"junban": "順 Junban", "backfill": "Backfill"}
-NAV_TAGS = {"junban": "順"}                                     # the nav's (mock 03): 順's glyph, as the bar's circle
+SECTION_TAGS = {"junban": "順 Junban", "backfill": "Backfill"}   # the old sections' (S2: search finds their rows by it)
+TAGGED_NAMES = {"junban": "Card order", "backfill": "Fill your cards"}       # and by their old names (`catalog.find`)
+NAV_TAGS = {}                                                  # a chapter's tag in the nav (順's went with Card order)
 SECTION_NAMED = "{name} · {tag}"                               # a tagged section, for the nav's tip and screen readers
 SECTION_WHY = {
-    "junban": "New Anki cards come in the order you'll meet their words.",
-    "backfill": "Adds to your Anki cards how each word is usually used (パターン), two more sentences from your own "
+    "card": "Adds to your Anki cards how each word is usually used (パターン), two more sentences from your own "
                 "content (例文), and the furigana and pitch a card is missing. Restore puts every card back",
 }
 ROW_TAGS = {"practice_ai": PRACTICE_NAME, "hato": "hato", "ai_audio": "Beta", "ukai": "鵜 Ukai"}   # a row's tool, small beside its name
@@ -212,7 +226,8 @@ GROUPS = {
     "your_cards": "Your cards", "loop": "While you review", "from_library": "How mining runs",
     "in_anki": "Cards already in Anki", "anki": "Anki", "names": "Names", "words_phrases": "Words and phrases",
     "houseki": "Houseki tools", "not_on_list": "Cards not on your list", "beta": "Beta",
-    "card_sound": "Card sound",
+    "card_sound": "Card sound", "card_order": "Card order 順",
+    "apps": "Apps", "in_surasura": "In Surasura",           # S2: Tools' holding place, in r2's words
 }
 
 # --- the doors (a window, or an action, a row opens) ---------------------------------------------------------------- #
@@ -246,10 +261,10 @@ ROW_DOORS = {}
 ROWS = {
     # Your setup (five live summaries; each line is P4's)
     "setup_known": ("Known words", "", "Go to Known words", "known words sync anki import"),
-    "setup_anki": ("Anki", "", "Go to Anki & mining", "anki connected deck waiting"),
-    "setup_mining": ("Cards made for you", "", "Go to Anki & mining", "cards made for you mining mine cards top"),
+    "setup_anki": ("Anki", "", "Go to Ahead", "anki connected deck waiting"),
+    "setup_mining": ("Cards made for you", "", "Go to Ahead", "cards made for you mining mine cards top"),
     "setup_level": ("Level", "", "Go to Level", "level band automatic"),
-    "setup_cards": ("Cards in Anki", "", "Go to Card order", "cards in anki ordered filled junban backfill"),
+    "setup_cards": ("Cards in Anki", "", "Go to Card order 順 in Tools", "cards in anki ordered filled junban backfill"),
 
     # Known words
     "known_road": ("Your known words come from",
@@ -1377,7 +1392,7 @@ FRESH_GONE_YOUTUBE = "{n} YouTube transcript{s}"
 FRESH_GONE_OTHER = "{n} other text{s} with no folder to read again (pasted, hato's, from before 3.0)"
 FRESH_SUSPENDED_OVER = "{n} card{s} Surasura took out of your learning order stay suspended in Anki."
 FRESH_NOT_ALL_BACK = "Not all of your library could be put back: the rest is in {folder}"
-FRESH_UNFINISHED = ("Sorting your library again stopped part way: put it back from Settings › Content › Sort again "
+FRESH_UNFINISHED = ("Sorting your library again stopped part way: put it back from Settings › Library › Sort again "
                     "or start over ({folder})")
 FRESH_DONE = "Your order is in the backup: reading your folders again…"
 FRESH_REFUSED = "Nothing was changed. {reason}"

@@ -238,12 +238,12 @@ def test_your_setup_says_what_the_settings_and_the_reads_say(qapp, fakes):
     # COVERAGE-SENT its target counts sentences (the fixture sets none: the default 80)
     assert help_of(page, "setup_level") == "Coverage % · 80% of sentences"
     assert help_of(page, "setup_cards") == "ordered as you’ll meet them · パターン + 例文 filled automatically"
-    # each Change › goes to its section
+    # each Change › goes to its chapter (S2: Known words, Ahead twice, Level, Card look)
     revealed = []
     page.reveal = revealed.append
     for row_id in live.SETUP:
         page.live.parts[row_id]["change"].click()
-    assert revealed == ["known", "anki", "anki", "level", "junban"]
+    assert revealed == ["know", "ahead", "ahead", "level", "card"]
     # Level chosen (another window's write): the band, its words and its share again, at once
     store.outside({"strategy": "freq"})
     assert wait_until(lambda: help_of(page, "setup_level") == "Common · ≈1,234 words · 91.3% of your content")
@@ -794,6 +794,7 @@ def test_logs_and_the_data_folder_open_their_folders(qapp, fakes, monkeypatch):
 # --- Data credits (N6) --------------------------------------------------------------------------------------------- #
 def test_the_credits_card_holds_the_credits_and_the_licence_and_closes_on_esc_back_and_outside(qapp, fakes):
     page, store, shell = make(fakes)
+    page.fold("app")                                       # (S2: the credits are App's fold's)
     licence = page.live.parts["data_credits"]["licence"]
     assert wait_until(lambda: licence.text() == fakes.licence) and licence.isVisibleTo(page)
 
@@ -1121,6 +1122,7 @@ def test_export_paints_its_arc_before_its_readiness_is_read_and_greys_no_row(qap
     # row's arc turns, painted before the read is handed over.
     from tests.qt.press_handover import HandOver, arc_turning
     page, store, shell = make(fakes)
+    page.fold("app")                                       # (S2: Export is App's fold's)
     door = page.live.parts["export_frequency_list"]["export"]
     page.scroll.ensureWidgetVisible(door)                  # (a press is on a button in view)
     assert wait_until(lambda: not door.visibleRegion().isEmpty())

@@ -25,7 +25,7 @@ from app.qt import report as report_ui
 from app.qt import settings_catalog as catalog
 from app.qt import settings_page as sp
 from app.qt import style
-from tests.qt.test_settings_page import ALL_ON, make_page, shown_views
+from tests.qt.test_settings_page import ALL_ON, make_page, open_all_folds, shown_views
 
 JA_LABEL = "JPDBやJitenに載っていない片仮名の名前（ブシン、ゼーリエ）を一語として数える"
 ZH_HELP = "按你自己的文本给生词排序：最常见、你最快能读懂的句子里的词排在前面"
@@ -78,6 +78,8 @@ def test_clearing_a_search_lays_the_page_out_once_not_once_per_row(qapp, query, 
     rows: 1,526 moves), each slab shown moved every slab under it; paused, a few moves a row and a slab. Counted with
     the layout settled before and after (the adversary's SHOULD-1: one turn left the search's own work in the count)."""
     page, store = make_page(ALL_ON, "ja")
+    open_all_folds(page)                              # (S2: most rows sit in the chapters' folds — open, they come back)
+    _settled()
     page.search.edit.setText(query)
     _settled()
     hidden = [v for v in page.rows.values() if not v.isVisibleTo(page)]
@@ -128,7 +130,7 @@ def test_a_pass_that_fails_midway_leaves_no_layout_paused(qapp, monkeypatch):
     real = page._show_section
 
     def broken(section_id, *a, **k):
-        if section_id == "anki":
+        if section_id == "ahead":
             raise RuntimeError("a rule that broke")
         return real(section_id, *a, **k)
     monkeypatch.setattr(page, "_show_section", broken)
@@ -173,6 +175,8 @@ def test_a_rows_words_answer_as_qt_does_and_forget_with_their_text_font_and_styl
 
 def test_a_rows_label_and_help_are_words_that_remember(qapp):
     page, _store = make_page(ALL_ON, "ja")
+    page.fold("library")                       # (S2: the row is Library's fold's: laid out once it opens)
+    _settled()
     view = page.rows["split_length"]
     assert isinstance(view.label, sp.Words) and isinstance(view.help, sp.Words)
     words = view.label                         # (a9.1, Mado-S: the help line waits behind the ?: the label is laid out)

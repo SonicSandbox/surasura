@@ -112,13 +112,16 @@ def test_a_section_whose_rows_are_all_doorless_door_rows_leaves_the_page_and_the
 
 
 # --- S2: "&" is shown, never a mnemonic ------------------------------------------------------------------------------- #
-def test_an_ampersand_in_a_nav_name_or_a_door_is_shown_and_makes_no_alt_shortcut(qapp):
+def test_an_ampersand_in_a_nav_name_or_a_door_is_shown_and_makes_no_alt_shortcut(qapp, monkeypatch):
+    # (S2: no chapter's name holds an "&" now — Anki & mining's was one — so a name that does is stood in)
+    named = "Anki & mining"
+    monkeypatch.setattr(catalog, "SECTIONS", tuple(s._replace(name=named) if s.id == "ahead" else s
+                                                   for s in catalog.SECTIONS))
     page, store = make_page(ALL_ON, "ja")
-    nav = page.nav["anki"]
-    assert "&" in S.SECTIONS["anki"]
-    assert nav.text() == S.SECTIONS["anki"].replace("&", "&&")
+    nav = page.nav["ahead"]
+    assert nav.text() == named.replace("&", "&&")
     assert QKeySequence.mnemonic(nav.text()).isEmpty()
-    assert nav.accessibleName() == S.SECTIONS["anki"]
+    assert nav.accessibleName() == named
     for b in page.nav.values():
         assert QKeySequence.mnemonic(b.text()).isEmpty(), b.text()
     door = sc.Door("Q&A…", tooltip="tip")
@@ -339,9 +342,9 @@ def test_a_search_keystroke_with_the_search_in_view_never_settles_the_layout_its
     monkeypatch.setattr(page, "_settle", lambda: settled.append(True))
     page.search.edit.setText("kanji")
     assert settled == []
-    assert page.rows["names_kanji"].isVisibleTo(page) and not page.rows["split_length"].isVisibleTo(page)
+    assert page.rows["names_kanji"].isVisibleTo(page) and not page.rows["sentence_length"].isVisibleTo(page)
     page.search.edit.setText("")
-    assert page.rows["split_length"].isVisibleTo(page)
+    assert page.rows["sentence_length"].isVisibleTo(page)          # (S2: a row in sight, its chapter's fold closed)
     assert store.calls == []
 
 
@@ -379,8 +382,8 @@ def test_the_page_looks_for_hato_and_anki_miner_on_a_worker_and_shows_their_rows
     QApplication.processEvents()
     assert asked and not [a for a in asked if a[2]], "a tool was looked for on the window's thread"
     assert ("hato_found" in page._ctx()) is here and ("miner_found" in page._ctx()) is here
-    page.reveal("anki")
-    assert wait_until(lambda: "anki_connection" in page.rows, 20)
+    page.reveal("ahead")                                      # (S2: Ahead holds *Make cards for me*)
+    assert wait_until(lambda: "connect_needs_miner" in page.rows, 20)
     QApplication.processEvents()
     shown = _shown_ids(page)
     assert not {"jimaku", "anilist", "more_from_houseki"} & shown
@@ -401,7 +404,7 @@ def test_anki_miner_seen_after_the_look_shows_the_switch_in_place_of_the_line(qa
     """Row 13: Anki Miner installed (or browsed to) after the look — its card's check opens the gate
     (`set_found`): the needs line goes and *Make cards for me* shows; `looked` tells the rows that follow it."""
     page, store = make_page({}, "ja", found=(EVERYTHING - {"miner_found"}))
-    page.reveal("anki")
+    page.reveal("ahead")
     assert wait_until(lambda: "connect_needs_miner" in page.rows, 20)
     QApplication.processEvents()
     assert "connect_needs_miner" in _shown_ids(page)
@@ -429,6 +432,7 @@ def test_your_own_cards_choice_writes_order_all_and_their_tag_stays_open_under_i
     """Q29: *First, in the order you made them* writes False, *In your list's order* True — through the service only;
     *Their tag* is indented under it and never greyed, under either choice, and writes its own key."""
     page, store = make_page(dict(ALL_ON, junban_order_all=not chosen, junban_own_tag="immersion"), "ja")
+    page.fold("ahead")                                    # (S2: the pair is Ahead's fold's)
     view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
     choice = view.controls[0]
     assert isinstance(choice, sc.Choice) and choice.values() == [False, True]
@@ -540,21 +544,21 @@ def test_picking_a_second_state_names_both_under_count_as_known_and_taking_it_of
 
 
 def test_the_moved_rows_open_where_they_now_live_and_search_finds_them(qapp):
-    """DIAGNOSIS 3 + 5: *More video folders* in Anki & mining's *More options* — reached by a reveal and by a search for
-    its old words. *Count as known in Anki* moved again (Mado-LT, 3.0.18): it is the ✓ Known move card of Anki &
-    mining's *Your daily loop*, in the open — one home for one setting, so Known words keeps no second row of it."""
+    """DIAGNOSIS 3 + 5: *More video folders* in Ahead's *More options* (S2) — reached by a reveal and by a search for
+    its old words. *Count as known in Anki* moved again (Mado-LT, 3.0.18): the ✓ Known move card, in the open — Flags'
+    since S2 — one home for one setting, so Known words keeps no second row of it."""
     page, _store = make_page(dict(ALL_ON, connect_enabled=True), "ja")
     page.reveal("known_from_anki")
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
-    assert page.rows["known_from_anki"].parent() is page.slabs["anki"].main
+    assert page.rows["known_from_anki"].parent() is page.slabs["flags"].main
     assert [r.id for r in catalog.ROWS if "known_from_anki" in r.keys] == ["known_from_anki"]    # no second row
-    assert not [v for v in page.rows.values() if v.parent() is page.slabs["known"].adv]     # the old place: retired
+    assert not [v for v in page.rows.values() if v.parent() is page.slabs["know"].adv and "known_from_anki" in v.row.keys]
     page.search.edit.setText("count as known")            # its old name still finds it
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
     page.search.edit.setText("")
-    assert page.rows["connect_video_folders"].parent() is page.slabs["anki"].adv
+    assert page.rows["connect_video_folders"].parent() is page.slabs["ahead"].adv
     page.search.edit.setText("where videos")
     page._settle()
     assert page.rows["connect_video_folders"].isVisibleTo(page)
@@ -591,13 +595,15 @@ def test_the_sync_delay_is_a_list_that_keeps_a_held_value_and_never_widens_the_p
     cards change* set its three choices side by side — with 順's held *5 minutes after* a fourth — wider than a small
     window's page at Large text, so opening the fold widened the page. A list now: the held value shown and kept until
     another is picked, the fold opens with the page's width unchanged, a pick writes its one key."""
-    page, store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language)
+    # (S2: Ahead's fold holds *Your own cards* too — in sight before, already as wide as the page in the suite's
+    # stand-in font — so 順 is left out here: the width measured is the sync delay's alone)
+    page, store = make_page(dict(ALL_ON, anki_sync_delay_min=5), language, found=EVERYTHING - {"modules.junban"})
     select = page.rows["anki_sync_delay_min"].controls[0]
     assert isinstance(select, sc.Select)
     assert [v for v, _l, _t in select._options] == [1, 0, "off", 5]
     assert select.value() == 5 and select._options[3][1] == "5 minutes after"
     width = page.body.width()
-    page.fold("anki")
+    page.fold("ahead")
     page._settle()
     assert page.rows["anki_sync_delay_min"].isVisibleTo(page)
     assert page.body.width() == width                                   # the page never grew wider than it was

@@ -296,7 +296,7 @@ def move_back(settings, snapshot, wait=0.0, cancel=None, on_wait=None):
 
 
 # The words (PROVISIONAL, Michi-DK)
-NO_DECK = "Surasura shows no deck for new cards: choose one in Settings › Card order. Nothing was moved."
+NO_DECK = "Surasura shows no deck for new cards: choose one in Settings › Tools › Junban…. Nothing was moved."
 NOT_MOVED = "Nothing was moved:"
 NONE_LEFT = "Every card Surasura made is in “{deck}” already."
 MOVED = "Moved {n:,} cards to “{deck}”"

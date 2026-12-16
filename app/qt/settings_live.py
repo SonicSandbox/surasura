@@ -329,9 +329,9 @@ KEEP_NEEDS = ("checking", "syncing")    # an answer on its way: the line stays a
 
 def section_needs(section_id, anki, settings=None):
     """(the needs line, the row its *Show me* reveals) for `section_id` while something stands in its way, else None.
-    `anki`: the Connection row's key (`connection`'s), None while unread. Card order with 順's switch off needs nothing
-    from Anki (its own switch is the thing to turn on)."""
-    if section_id == "junban" and not catalog.value_of(settings or {}, "enable_junban"):
+    `anki`: the Connection row's key (`connection`'s), None while unread. Card look with 順's switch off needs nothing
+    from Anki (its fills hide with the switch, and the switch is the thing to turn on)."""
+    if section_id == "card" and not catalog.value_of(settings or {}, "enable_junban"):
         return None
     if section_id in S.SECTION_WHY and anki in NEEDS_ANKI:
         return S.NEEDS_ANKI, "anki_connection"

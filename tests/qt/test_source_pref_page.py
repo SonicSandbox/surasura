@@ -24,11 +24,11 @@ def _row(page):
     return view, view.controls[0]
 
 
-def test_the_row_sits_in_sentences_more_options_and_reads_all_normal_by_default():
+def test_the_row_is_the_practising_chapter_in_sight_and_reads_all_normal_by_default():
+    # S2: *Sentences from* is *What are you practising?* — the chapter's one row, in sight (was Sentences' fold)
     row = catalog.ROW["sentence_sources"]
-    assert (row.section, row.kind, row.adv, row.keys) == ("sentences", "levels", True, (LINES, TICK))
-    order = [r.id for r in catalog.rows("sentences")]
-    assert order.index("sentence_sources") == order.index("max_chars") + 1
+    assert (row.section, row.kind, row.adv, row.keys) == ("focus", "levels", False, (LINES, TICK))
+    assert [r.id for r in catalog.rows("focus") if r.id not in catalog.PICTURES] == ["sentence_sources"]
     for language in ("ja", "zh"):
         assert catalog.is_default(row, catalog.defaults(), language)
         assert catalog.words_of(row, catalog.defaults(), language) == "All normal"

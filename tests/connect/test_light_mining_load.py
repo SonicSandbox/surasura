@@ -375,7 +375,7 @@ def test_the_pace_row_is_one_choice_under_more_options_with_connect_on():
     from app.qt import settings_catalog as catalog
     from app.qt import settings_strings
     row = catalog.ROW["connect_card_pace"]
-    assert row.kind == "choice" and row.keys == ("connect_card_pace",) and row.section == "anki" and row.adv
+    assert row.kind == "choice" and row.keys == ("connect_card_pace",) and row.section == "ahead" and row.adv
     assert row.when({"connect_enabled": True}, "ja", set()) and row.when({"connect_enabled": True}, "zh", set())
     assert not row.when({"connect_enabled": False}, "ja", set())
     assert settings_manager.DEFAULT_SETTINGS["connect_card_pace"] == "auto"

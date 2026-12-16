@@ -601,14 +601,16 @@ def test_a_click_never_scrolls_a_field_into_view_but_tab_may(qapp):
 # --- search ------------------------------------------------------------------------------------------------------------ #
 def test_search_filters_rows_by_label_help_and_key_words_and_hides_group_names(qapp):
     page, store = make_page(ALL_ON, "ja")
-    names = page.rows["names_katakana"].group
-    assert names.isVisibleTo(page)
+    houseki = page.rows["hato"].group                     # (S2: a group name is Tools' alone; chapters have none)
+    assert houseki.isVisibleTo(page)
     page.search.edit.setText("telemetry")                 # a search word, not in the label
     assert page.rows["telemetry_enabled"].isVisibleTo(page)
     assert not page.rows["names_katakana"].isVisibleTo(page)
-    assert not page.slabs["parsing"].isVisibleTo(page) and page.slabs["app"].isVisibleTo(page)
+    assert not page.slabs["words"].isVisibleTo(page) and page.slabs["app"].isVisibleTo(page)
     page.search.edit.setText("katakana")
-    assert page.rows["names_katakana"].isVisibleTo(page) and not names.isVisibleTo(page)
+    assert page.rows["names_katakana"].isVisibleTo(page)
+    page.search.edit.setText("hato")
+    assert page.rows["hato"].isVisibleTo(page) and not houseki.isVisibleTo(page)
     page.search.edit.setText("Particles and endings")     # the help line
     assert page.rows["connect_send_grammar"].isVisibleTo(page)
     assert store.calls == []
@@ -625,15 +627,14 @@ def test_search_reads_japanese_words_and_opens_a_fold_where_a_row_matches_then_r
     # now Anki & mining's, by *More video folders*' old words — the rule pinned is the same: a match opens the fold
     page.search.edit.setText("suspended")                 # the ✓ Known move card still answers its old words
     assert page.rows["known_from_anki"].isVisibleTo(page)    # the one *Count as known* row (Kotoba-WS2, Mado-LT)
-    assert page.rows["known_from_anki"].parent() is page.slabs["anki"].main
+    assert page.rows["known_from_anki"].parent() is page.slabs["flags"].main          # (S2: the Flags chapter)
     assert "anki_sync_include_suspended" not in page.rows
-    page.search.edit.setText("where videos")              # Anki & mining's More options row, its fold closed
+    page.search.edit.setText("where videos")              # Ahead's fold row (S2), its fold closed
     assert page.rows["connect_video_folders"].isVisibleTo(page)
-    assert page.slabs["anki"].adv.isVisibleTo(page)
+    assert page.slabs["ahead"].adv.isVisibleTo(page)
     page.search.edit.setText("")
-    assert not page.slabs["anki"].adv.isVisibleTo(page)   # closed again: as the user left it
+    assert not page.slabs["ahead"].adv.isVisibleTo(page)  # closed again: as the user left it
     assert page.slabs["level"].adv.isVisibleTo(page) and page.folds() == {"level"}
-    assert page.rows["names_katakana"].group.isVisibleTo(page)
 
 
 def test_search_says_when_nothing_matches_and_hides_every_slab(qapp):
@@ -674,8 +675,8 @@ def _at_third(page, widget):
 
 def test_reveal_known_brings_the_known_words_section_to_the_top_third_and_washes_its_row(qapp):
     page, store = make_page(ALL_ON, "ja")
-    assert page.reveal("known") is True
-    first = page.rows["known_road"]
+    assert page.reveal("known") is True                   # (an old id: it leads to Known words, S2)
+    first = page.rows["anki_connection"]
     assert _at_third(page, first)
     assert first.wash == 0.0                              # frozen motion: the wash ran to its end at once
 
@@ -691,11 +692,11 @@ def test_reveal_of_a_row_under_more_options_opens_its_fold(qapp):
 
 def test_reveal_of_a_section_id_and_the_store_lines_until_p6(qapp):
     page, store = make_page(ALL_ON, "ja")
-    assert page.reveal("sentences") is True
-    assert _at_third(page, page.rows["sentence_length"])
-    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Content section
+    assert page.reveal("sentences") is True               # (an old id: Practising since S2)
+    assert _at_third(page, page.rows["sentence_sources"])
+    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Library chapter's first row
     assert page.reveal("mine_line") is True and _at_third(page, page.rows["connect_enabled"])
-    assert page.reveal("soon_line") is True and _at_third(page, page.rows["target_language"])
+    assert page.reveal("soon_line") is True and _at_third(page, page.rows["library_folders"])
     assert page.reveal("no such thing") is False
 
 
@@ -783,16 +784,17 @@ def test_a_write_that_turns_a_switch_shows_and_hides_its_rows(qapp, monkeypatch)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])
     page, store = make_page(ALL_ON, "ja")
-    assert page.rows["connect_send_grammar"].isVisibleTo(page)
+    assert page.rows["connect_prestudied_only"].isVisibleTo(page)
     store.outside({"connect_enabled": False})
-    assert not page.rows["connect_send_grammar"].isVisibleTo(page)
-    store.outside({"enable_junban": False})
-    assert not page.slabs["backfill"].isVisibleTo(page) and not page.nav["backfill"].isVisibleTo(page)
+    assert not page.rows["connect_prestudied_only"].isVisibleTo(page)
+    store.outside({"enable_junban": False})                # (S2: Card look holds Backfill's rows and Connect's)
+    assert not page.slabs["card"].isVisibleTo(page) and not page.nav["card"].isVisibleTo(page)
     assert page.rows["put_back"].isVisibleTo(page)        # Put Anki back stays (N3)
 
 
 def test_a_language_switch_asks_every_row_again_without_rebuilding(qapp):
     page, store = make_page(ALL_ON, "ja")
+    page.fold("words")                                    # (S2: the names rows are One word's fold's)
     built = {row_id: id(view) for row_id, view in page.rows.items()}
     assert page.rows["names_katakana"].isVisibleTo(page) and not page.rows["zh_script"].isVisibleTo(page)
     assert page.rows["connect_backlog_cap"].controls[0].value() == 40
@@ -808,6 +810,7 @@ def test_the_known_words_road_starts_on_the_side_the_decks_say_and_shows_only_it
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("migaku", "Migaku", "tip", windows.always, lambda shell: None)])
     page, store = make_page(dict(ALL_ON, anki_sync_decks={"ja": [], "zh": ["中文::HSK"]}), "ja")
+    page.fold("know")                                     # (S2: *Sync by itself* is Known words' fold's)
     road = page.rows["known_road"].controls[0]
     assert road.value() == "import"
     assert page.rows["known_import"].isVisibleTo(page) and not page.rows["anki_sync_auto"].isVisibleTo(page)
@@ -872,8 +875,8 @@ def test_every_door_a_row_names_has_its_words_and_pending_doors_are_named():
     assert set(catalog.pending(registered)) <= set(catalog.PENDING_OPENERS)
 
 
-@pytest.mark.parametrize("section, opener, row_id", [("junban", "junban", "junban_scope"),
-                                                     ("backfill", "backfill", "junban_backfill_cards")])
+@pytest.mark.parametrize("section, opener, row_id", [("tools", "junban", "junban_scope"),       # (S2: 順's rows)
+                                                     ("card", "backfill", "junban_backfill_cards")])
 def test_junbans_and_backfills_windows_each_have_one_door_on_their_which_cards_row(qapp, section, opener, row_id):
     """a6 #9 saw two *Preview order* buttons to one window; a9.1 (Sonic: "Anything redundant we don't want"): Junban's
     window had two doors (the deck, Preview order) and Backfill's three (the deck, Preview, Fields) — one each now,
@@ -914,7 +917,7 @@ def test_a_reveal_before_the_build_ends_has_its_slab_built_first(qapp):
     assert page.reveal("logic.context.max_contexts") is True
     assert wait_until(lambda: page.built, 20)
     QApplication.processEvents()
-    assert page.built_order[0] == "sentences"
+    assert page.built_order[0] == "line"                  # S2: *Sentences per word* is Card line's fold's
     assert _at_third(page, page.rows["sentences_per_word"])   # kept in place while the slabs above it were built
 
 
@@ -956,8 +959,8 @@ def test_the_page_paints_each_text_in_its_proven_role(qapp):
     t = {role: c[name][:7] for role, name in theme.SETTINGS_TEXT.items()}
     assert ink(page.rows["names_kanji"].label) == t["label"]
     assert ink(page.rows["names_kanji"].help) == t["help"]
-    assert ink(page.rows["anki_sync_auto"].label) == t["sub-label"]
-    assert ink(page.rows["names_katakana"].group) == t["group"]
+    assert ink(page.rows["anki_decks"].label) == t["sub-label"]           # (indented under the road)
+    assert ink(page.rows["hato"].group) == t["group"]                     # (S2: Tools' group names alone)
     assert ink(page.nothing) == t["hint"]
     assert ink(page.search.edit, QPalette.ColorRole.Text) == t["search"]
     assert ink(page.search.edit, QPalette.ColorRole.PlaceholderText) == t["placeholder"]
@@ -1042,10 +1045,10 @@ def test_every_other_shown_section_is_tinted(qapp):
 def test_the_nav_lights_the_section_in_view_and_a_click_goes_there(qapp):
     page, store = make_page(ALL_ON, "ja")
     assert page.nav["setup"].isChecked()
-    page.nav["sentences"].click()
-    assert page.nav["sentences"].isChecked()
+    page.nav["length"].click()
+    assert page.nav["length"].isChecked()
     vp = page.scroll.viewport()
-    assert abs(page.slabs["sentences"].mapTo(vp, QPoint(0, 0)).y()) <= round(theme.SPACING["settings-search-gap"] *
+    assert abs(page.slabs["length"].mapTo(vp, QPoint(0, 0)).y()) <= round(theme.SPACING["settings-search-gap"] *
                                                                            theme.text_factor("M")) + 1
 
 
@@ -1058,6 +1061,7 @@ def test_connect_with_us_is_a_block_of_three_even_buttons_each_opening_its_page_
     opened = []
     monkeypatch.setattr(windows, "open_url", lambda url: opened.append(url) or True)
     page, store = make_page(ALL_ON, "ja")
+    page.fold("app")                                      # (S2: App's fold holds the block)
     view = page.rows["surasura"]
     assert view.isVisibleTo(page) and view.label.text() == S.ROWS["surasura"][0]
     for word in ("discord", "community", "website", "homepage", "surasura.dev", "star", "github"):
@@ -1087,6 +1091,8 @@ def test_a_rows_description_waits_behind_its_question_mark_and_shows_on_hover_fo
     settings extremely clean." One rule in `RowView`: the catalog's line is kept as text, hidden, and is the ?'s
     bubble — on hover, on Tab focus, on a click; a row without a line has no ?."""
     page, store = make_page(ALL_ON, "ja")
+    page.fold("words")                                    # (S2: the names rows and App's *Logs* / version are in folds)
+    page.fold("app")
     view = page.rows["names_kanji"]
     row = catalog.ROW["names_kanji"]
     assert view.help.text() == row.help and not view.help.isVisibleTo(page)
@@ -1122,8 +1128,7 @@ def test_a_live_line_in_a_rows_place_shows_and_its_description_moves_behind_the_
     """A state, a warning or a readout always shows: *Count as known in Anki* with two states picked names them
     (an "and" never silent: a7), the description behind the ? then; back to one state, the line hides again."""
     page, store = make_page(dict(ALL_ON, known_from_anki=["suspended", "marked"]), "ja")
-    page.fold("known")
-    view, row = page.rows["known_from_anki"], catalog.ROW["known_from_anki"]
+    view, row = page.rows["known_from_anki"], catalog.ROW["known_from_anki"]     # (Flags, in sight: S2)
     assert view.help.text() == S.KNOWN_ALL_OF.format(states="Suspended + Marked") and view.help.isVisibleTo(page)
     assert view.mark.isVisibleTo(page) and view.mark.toolTip() == row.help
     view.set_words(row.label, row.help)

@@ -539,10 +539,10 @@ def test_r4_a_placing_rule_picked_repaints_only_inside_its_own_row(qapp, tmp_pat
 
 # --- R5: a reveal of a row (a search link) ---------------------------------------------------------------------- #
 def test_r5_a_reveal_scrolls_the_page_to_the_row_washes_it_and_makes_no_widget(page, monkeypatch):
-    """A reveal of Known words' first row (a search link; *Connection* since S2) after an earlier reveal: the page scrolls from the top to put
+    """A reveal of Known words' first row (a search link; its picture since S5) after an earlier reveal: the page scrolls from the top to put
     the row at its top third and washes it (the wash rises, then ends at 0); no widget is made. (Paint containment is
     not pinned here: the page itself repaints as the scroll area glides.)"""
-    row = page.rows["anki_connection"]
+    row = page.rows["know_picture"]                                  # S5: the chapter's picture leads it
     levels = []
     real_set_wash = row.set_wash
     monkeypatch.setattr(row, "set_wash", lambda v: (levels.append(v), real_set_wash(v))[1])

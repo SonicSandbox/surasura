@@ -61,6 +61,7 @@ from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import settings_live
+from app.qt import settings_walk
 from app.qt import settings_strings as S
 from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
@@ -74,6 +75,7 @@ FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_ena
             # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
             "card": "enable_junban"}
 PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+_STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
@@ -440,7 +442,7 @@ class Slab(QWidget):
         line = col = 0
         for w in shown:
             row = getattr(w, "row", None)
-            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in catalog.STACKED or w in wide
+            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED or w in wide
             if across:
                 if col:
                     line, col = line + 1, 0
@@ -666,6 +668,11 @@ class RowView(QWidget):
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
+        elif row.id in catalog.PICTURES:      # a chapter's picture (S5): its slot alone across the row — the slab's
+            line = QVBoxLayout(self)          # question is its title, so no label, ? or help (`set_words`)
+            self.words = QVBoxLayout()        # (never laid out)
+            line.addWidget(self.slot)
+            self.stacked = True
         elif row.kind == "links" or row.id in catalog.STACKED:
             if row.kind != "links":               # the choices packed from the left at their own size, never spread
                 slot.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -716,7 +723,8 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
+        words = 0 if self.row.id in catalog.PICTURES else self._words_min() // 2    # (a picture shows no words)
+        return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
         """Side by side when `width` (the row's own) holds both, else the words above the control; a `links` block's
@@ -727,7 +735,7 @@ class RowView(QWidget):
         if self.row.kind in TITLE_ASIDE:
             self._arrange_aside(self.width() if width is None else width)
             return
-        if self.row.id in catalog.STACKED:
+        if self.row.id in _STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
         stacked = width < self.side_by_side()
@@ -796,7 +804,10 @@ class RowView(QWidget):
 
     def set_words(self, label, help_):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
-        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row)."""
+        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
+        chapter's picture shows none of them (its question is the slab's title)."""
+        if self.row.id in catalog.PICTURES:
+            label, help_ = "", ""
         self.label.setText(label)
         self.label.setVisible(bool(label))
         self._fit_title()
@@ -832,7 +843,7 @@ class RowView(QWidget):
             self._arrange_links(self.width())
         elif self.aside is not None:                                    # a new size: the title's controls too
             self._arrange_aside(self.width())
-        elif self.row.kind not in TITLE_ASIDE and self.row.id not in catalog.STACKED and self.stacked is not None:
+        elif self.row.kind not in TITLE_ASIDE and self.row.id not in _STACKED and self.stacked is not None:
             #                                                           a new text size: asked again (a row not
             self.stacked = None                                         # yet laid out is asked at its first resize)
             self.arrange()
@@ -1172,6 +1183,7 @@ class SettingsPage(QWidget):
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
+        self.right = right                    # (S4: walking pins the route here, in the search's place)
         self.top = QWidget(self)
         top = QHBoxLayout(self.top)
         self.search = Search(self.top)
@@ -1199,8 +1211,11 @@ class SettingsPage(QWidget):
         self.column_box.addStretch(1)
         # the setup route first (r7: *Your setup*, eight stones; S4 walks it), then each act's lead over its chapters
         self.route = frame.Route(catalog.ROUTE, self.column)
-        self.route.pressed.connect(self.go_to)
+        self.route.pressed.connect(self._route_pressed)
         self._column_insert(self.route, (-1, 0))
+        self.walk = settings_walk.Walk(self)  # S4: *▶ Walk it again* walks the route here, a chapter at a time
+        self.route.walk.connect(self.walk.start)
+        self.after_first_build(self.walk.load)     # (its progress: local data, read on a worker)
         order = {section.id: i for i, section in enumerate(catalog.SECTIONS)}
         self.leads = {}
         for act, chapters in catalog.ACTS:
@@ -1241,7 +1256,8 @@ class SettingsPage(QWidget):
     def _show_leads(self):
         """An act's lead on the page shown while any of its chapters' slabs is; only when that moved."""
         for act, chapters in catalog.ACTS:
-            shows = any((slab := self.slabs.get(c)) is not None and not slab.isHidden() for c in chapters)
+            shows = self.walk.chapter is None and any((slab := self.slabs.get(c)) is not None and not slab.isHidden()
+                                                      for c in chapters)
             lead = self.leads[act]
             if lead.isHidden() == shows:
                 _unsized(lead, shows)
@@ -1260,6 +1276,7 @@ class SettingsPage(QWidget):
                 tab.setChecked(name == side)
         if side == self.side:
             return
+        self.walk.leave()                     # (a Tools row revealed from elsewhere: the walk is left where it is)
         self.side = side
         self._let_go()
         self.list_scroll.setVisible(side == "settings")
@@ -1270,20 +1287,39 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
 
     def _show_route(self):
-        """The route shown on the Settings side while nothing is searched, its answers read again (each stone
-        repainted only when its own moved). -> the chapters repainted."""
-        shows = self.side == "settings" and not self._query.strip()
+        """The route shown on the Settings side while nothing is searched (or the search names setup: `WALK_FINDS`)
+        and no walk is on, its answers read again and its stones as the route's progress says (each stone repainted
+        only when its own moved); walking, the pinned route's stones. -> the chapters repainted."""
+        shows = self.side == "settings" and self.walk.chapter is None and (not self._query.strip()
+                                                                           or self._walk_found())
         if self.route.isHidden() == shows:
             _unsized(self.route, shows)
             self.route.setVisible(shows)
-        if not shows:
-            return []
         try:
+            if not shows:
+                self.walk.show_route()
+                return []
             answers = catalog.route_answers(self._settings(), self.language, self._figures())
+            carry_on, states = self.walk.route_view()
+            self.route.set_walk(carry_on)
         except Exception as e:                                    # noqa: BLE001 — an answer never stops the page
             applog.log("settings", f"the route's answers: {type(e).__name__}: {e}")
             return []
-        return self.route.show_answers(answers)
+        return self.route.show_answers(answers, states)
+
+    def _route_pressed(self, chapter):
+        """A route stone: its chapter — a search standing (one for setup shows the route) cleared first, so the chapter
+        it hid shows."""
+        if self._query:
+            self.search.edit.clear()
+        self.go_to(chapter)
+
+    def _walk_found(self):
+        """S4: a search for setup (*set up again*, *wizard*, *walk*: `S.WALK_FINDS`) shows the route and its button —
+        where *Set up again* was found before."""
+        q = self._query.strip().casefold()
+        words = S.WALK_FINDS.split()
+        return len(q) >= 3 and (any(w.startswith(q) for w in words) or (" " in q and q in S.WALK_FINDS))
 
     def _figures(self):
         """What the answers read beyond the settings (`catalog.answers`): the known-words count the live rows read,
@@ -1329,6 +1365,7 @@ class SettingsPage(QWidget):
         self.column_box.setSpacing(gap)
         self.search.restyle()
         self.route.restyle()
+        self.walk.restyle()
         for part in [*getattr(self, "leads", {}).values(), *self.side_tabs.values()]:   # their height: a live text
             part.updateGeometry()                                                       # size sends no FontChange
 
@@ -1527,6 +1564,7 @@ class SettingsPage(QWidget):
             chain += handle + [slab.reset]                        # *↺ Reset this chapter*: the fold's last line
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
+        self.walk.order_tabs()                                    # S4: walking, Back and Next after the chapter
 
     def _section_built(self, section_id):
         return not any(row.section == section_id for _i, row in self._queue)
@@ -2141,8 +2179,8 @@ class SettingsPage(QWidget):
             for section in catalog.SECTIONS:
                 self._show_section(section.id, settings, ctx, matches, openers, tint=False)
             self._tint()
-            self._show_nothing(matches)
             self._show_route()
+            self._show_nothing(matches)
         self._light_nav()
 
     @contextmanager
@@ -2230,6 +2268,7 @@ class SettingsPage(QWidget):
         slab.flow()                                          # the fold's shown rows into its two columns
         # the fold: its rows, and *↺ Reset this chapter* as its last line (a chapter with no fold rows still has it)
         folds = adv_count > 0 or (not slab.reset_line.isHidden() and (matches is None or section_id in self._open))
+        folds = folds and self.walk.chapter is None          # S4: walking shows the chapter's own rows, its fold shut
         opened = folds and (section_id in self._open or (matches is not None and adv_count > 0))
         if slab.adv.isHidden() == opened:
             _unsized(slab.adv, opened)
@@ -2240,7 +2279,8 @@ class SettingsPage(QWidget):
         slab.set_open(opened, adv_count)
         named = getattr(slab, "named", None)                # S13: a tool found by its name alone (tsubasa)
         found = bool(any_main or adv_count) or (matches is not None and named is not None and named(self._query))
-        slab_shows = found and (matches is not None or self.on_side(section_id))
+        slab_shows = found and (matches is not None or self.on_side(section_id)) \
+            and self.walk.chapter in (None, section_id)      # S4: walking, the chapter walked alone
         if slab.isHidden() == slab_shows:
             slab.setVisible(slab_shows)
         if tint:
@@ -2264,7 +2304,7 @@ class SettingsPage(QWidget):
                 slab.update()
 
     def _show_nothing(self, matches):
-        none = matches is not None and not matches
+        none = matches is not None and not matches and self.route.isHidden()     # (S4: setup found: the route)
         if none:
             self.nothing.setText(S.SEARCH_NONE.format(q=self._query.strip()))
         if self.nothing.isHidden() == none:
@@ -2293,7 +2333,10 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
 
     def focus_search(self):
-        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is)."""
+        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is). Walking:
+        nothing (the search is the walk's head's place)."""
+        if self.walk.chapter is not None:
+            return
         self._let_go()
         self.search.edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search.edit.selectAll()
@@ -2321,6 +2364,7 @@ class SettingsPage(QWidget):
             if lit is None or self._y_in_body(slab) <= line:
                 lit = section.id
         lit = lit if self.side == "settings" else None
+        lit = self.walk.chapter or lit                # S4: walking, the chapter walked
         for section_id, b in self.nav.items():       # one lit, by hand: a QButtonGroup takes Tab from all but one
             if b.isChecked() != (section_id == lit):
                 b.setChecked(section_id == lit)
@@ -2328,7 +2372,9 @@ class SettingsPage(QWidget):
                     self.list_scroll.ensureWidgetVisible(b, 0, 0)     # a list taller than the page: the lit line in it
 
     def go_to(self, section_id):
-        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump)."""
+        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump). A walk
+        on is left first, where it is."""
+        self.walk.leave()
         self._let_go()
         if section_id in FALLBACK and not self._section_shows(section_id, self._settings(), self._ctx()):
             self.reveal(FALLBACK[section_id])         # a route stone on a chapter that shows nothing (Card, 順 off)
@@ -2391,6 +2437,7 @@ class SettingsPage(QWidget):
         located = catalog.locate(target)
         if located is None:
             return False
+        self.walk.leave()                             # S4: a setting shown from elsewhere: the walk left where it is
         section_id, row_id = located
         settings, ctx = self._settings(), self._ctx()
         if row_id in FALLBACK:

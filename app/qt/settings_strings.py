@@ -118,6 +118,24 @@ ROUTE_STONE_TIP = "{name}: {answer}\n• Go to {section}"
 ROUTE_STONE_SAID = "{answer} · {state}"
 ROUTE_UNSAID = "not set"
 ROUTE_STATES = {"cut": "answered", "ring": "next", "rock": "to come"}
+# S4: walking the route on the page (setup again; the first run keeps its own wizard) — one chapter at a time, the route
+# pinned over it, *n of 8 · ‹ Back · Next ›* under it (Next names the next stop); ✕, Esc and Back return to all settings
+WALK_AGAIN = "▶ Walk it again"
+WALK_AGAIN_TIP = "Your setup's eight chapters, one at a time"
+WALK_ON = "▶ Carry on"
+WALK_ON_TIP = "Back to your setup where you left it"
+WALK_STEP = "{n} of {total}"
+WALK_BACK = "‹ Back"
+WALK_BACK_TIP = "The chapter before"
+WALK_NEXT = "{name} ›"
+WALK_NEXT_TIP = "Next: {section}"
+WALK_DONE = "✓ Done"
+WALK_DONE_TIP = "Your setup is walked: back to all settings"
+WALK_CLOSE = "✕"
+WALK_CLOSE_NAME = "Leave the walk"
+WALK_CLOSE_TIP = "Back to all settings\n• Carry on later where you left it"
+WALK_NAME = "Walking your setup"
+WALK_FINDS = "set up again setup wizard walk route first steps start"     # a search for these shows the route
 LINK_OPEN = "Open ↗"
 HELP_MARK = "?"                                       # a9.1: a row's description, behind its ? (`RowView`)
 HELP_MARK_NAME = "About {label}"
@@ -173,6 +191,8 @@ ANSWERS = {
     "card": "{n} added · {when}", "card_short": "{n} added", "card_auto": "by itself", "card_press": "on a press",
     "ahead": {"small": "3 episodes", "full": "20 episodes", "prestudied": "Pre-studied"}, "ahead_cap": "{n} waiting",
     "library": "{n} folders", "library_one": "1 folder", "journey": "{size} · pitch {pitch}", "app": "Text {size}",
+    # Level with *Automatic* on: the saved band (PROVISIONAL, waiting on a ruling; the other way is "Auto · {band}")
+    "level_auto": "{band}",
 }
 # The list's act heads (S2's acts), *↺ Reset this chapter* — the fold's last line (S3; the changed mark ruled B: no
 # per-row mark, Sonic 2026-12-15; never usage counts, updates, automation, the language or folders) — and the toast a
@@ -811,8 +831,6 @@ ROWS = {
                  "connect with us website homepage home page site web download surasura.dev discord community help "
                  "chat support join server star github stars like repository source"),
     "version": ("Version {version}", "", "Copies the version number, for a message or a report", "version copy about"),
-    "set_up_again": ("Set up again", "Walks through the first steps again", "Opens the setup again",
-                     "set up again wizard setup"),
     "settings_file": ("Your settings", "Save settings to a file, or load them from one.",
     "Export or import every setting",
                       "settings export import save backup move new computer pc file"),
@@ -1185,11 +1203,10 @@ NEW_CARDS_VALUE_MOVED = ("New cards a day for “{deck}” is now {n} in Anki �
                          "was written; look at it again.")
 NEW_CARDS_UNREAD_NOW = "New cards a day wasn't changed: Anki can't be read now. Nothing was written."
 
-# --- P6: the store's two lines; *Set up again* (settings_store.py) ------------------------------------------------- #
+# --- P6: the store's two lines (settings_store.py; *Set up again* retired in S4: *Walk it again* on the route) ------ #
 STORE_FILES = "files"
 STORE_NO_LIBRARY_TIP = "Opens with your library"
 STORE_NOT_SAVED = "Not saved: {reason}"
-SET_UP_AGAIN_OPEN = "Start ›"
 
 # --- a6: *Your settings* — export and import (settings_io.py; SI-1…SI-5, PROVISIONAL) ------------------------------- #
 SETTINGS_EXPORT = "Export settings…"

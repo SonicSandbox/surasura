@@ -936,6 +936,7 @@ PARTS = (
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
+    ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),

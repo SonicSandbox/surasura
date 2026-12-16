@@ -89,7 +89,8 @@ SECTION_MOVED = {"known": "know", "anki": "ahead", "junban": "tools", "backfill"
                  "sentences": "focus", "export": "app", "setup": "know"}
 # S3: ★ Your setup's five summaries (retired: the route says it) -> the setting each one's *Change ›* went to
 ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahead", "setup_level": "level",
-             "setup_cards": "enable_junban"}
+             "setup_cards": "enable_junban",
+             "set_up_again": "know"}       # S4: *Set up again* retired — *Walk it again* on the route, over Known words
 # The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
 WAS_IN = {**{id_: "junban" for id_ in (
               "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
@@ -123,7 +124,7 @@ FILLED_BY = {
     "placing_rules": _RULES,
     "library_folders": "app.qt.settings_sources",          # --- SRC W1b: the folders read where they are
     "fresh_library": "app.qt.settings_sources",            # --- K7: *Sort again or start over…*
-    "mine_line": _STORE, "soon_line": _STORE, "set_up_again": _STORE,
+    "mine_line": _STORE, "soon_line": _STORE,
     "settings_file": "app.qt.settings_io",                 # --- a6: *Export settings…* · *Import settings…*
     "keep_watched": _STORE,                     # --- W-1: the library's *Keep studying watched episodes*
     "new_cards_from": _STORE,                   # --- Kyou-A: the library's *Learn two shows at once* (Mado-PZ2)
@@ -570,7 +571,6 @@ ROWS = (
     _row("logs", "app", "custom", adv=True),                     # a9.1: *Data folder* · *Logs*, the one way to both
     _row("data_credits", "app", "custom", adv=True),
     _row("settings_file", "app", "custom", adv=True),            # a6: export / import, `settings_io`
-    _row("set_up_again", "app", "custom", adv=True),             # S10: the wizard (W3.5 part 3); walking takes it (S4)
     # Export (P11 wires the three actions)
     _row("sentence_dictionary", "app", "door", adv=True, door=("sentence-dictionary",)),
     _row("export_frequency_list", "app", "action", adv=True),
@@ -1316,7 +1316,11 @@ def answers(settings, language, figures=None):
     if figures.get("known") is not None:
         out["know"] = a["know"].format(n=figures["known"])
     mode = chosen(settings, language)
-    out["level"] = said("level").split(" · ")[0] if mode == "freq" else S.OPTIONS["strategy"].get(mode, "")
+    if mode == "freq":                  # the band; with *Automatic* on, `ANSWERS["level_auto"]`'s words round it
+        band, *auto = said("level").split(" · ")
+        out["level"] = a["level_auto"].format(band=band) if auto else band
+    else:
+        out["level"] = S.OPTIONS["strategy"].get(mode, "")
     try:
         preset = source_preset(control_value(ROW["sentence_sources"], settings, language), language)
     except (ValueError, TypeError, KeyError, AttributeError):

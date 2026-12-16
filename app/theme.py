@@ -741,3 +741,88 @@ NEEDS_STONE = MappingProxyType({
 NEEDS_STONE_PX = 24                     # its square (viewBox 24), × the text size
 TYPE.update({"needs-stone": (13, 700)})    # its number (13.2 px, 800 in the reference: drawn 700)
 # --- end W3.2 Q5 -------------------------------------------------------------------------------------------------- #
+# --- The Settings revamp, S1 (TheForge 3.0/tracks/window/DESIGN-LANGUAGE.md § 2.3; work/settings-revamp/BUILD-PLAN.md)
+# The design language's new tokens, read by the revamp's frame (S3) and chapters (S5–S15); nothing reads them before.
+# Every px below is the reference page's (r7, 1280 × 800 at the text size M) ÷ 1.15, so `size()` / `font()` give the
+# page's own px at M and scale with S / L like every other size. The colours the page shares with the window today
+# (`cut`, `settings-nav`, `settings-tablet`, `toggle-lit`, the vein's `IRIS` …) already equal § 2.3's table: not
+# repeated here.
+#
+# The Houseki members' gems (branding/PROCESS.md § Colours taken; Tools r2 `build.py` TOOL_GEM), as GEM: base, light,
+# edge. Only where that member touches the screen (§ 1.6), five touches a page at most. Torii is not here on purpose:
+# its name and colour are never shown until it is out (Sonic, 2026-12-15); Tools' veiled tile is an outline in `line-hi`.
+# **Invented here:** Surasura's aquamarine base and edge (the light, #4fc3e8, is the brand's), derived as the others.
+SUITE = MappingProxyType({
+    "hato": ("#a8483e", "#f8a890", "#ffe4da"),       # opal (its light = SOURCE_INK["hato"], the folder chip's)
+    "piyo": ("#127230", "#54c072", "#c9f5d2"),       # spring jade
+    "ukai": ("#a06818", "#f5b73b", "#f8e098"),       # citrine
+    "tsubasa": ("#5a3fb4", "#a98bff", "#e9e0ff"),    # amethyst (the iris's violet)
+    "surasura": ("#1a7690", "#4fc3e8", "#d4f3fb"),   # aquamarine: an act's lead gem
+})
+# The card picture (S8): one Anki card drawn in the card's own look, not the window's (r7 `--card*`), and the pitch
+# accents' colours — the journey page's own (`templates/journey/page.html` --heiban … --odaka), so a word is the same
+# colour on the card, in Settings and on the journey. Atamadaka is 4.0:1 on the card: a word in it is drawn large (the
+# card's word), never as body text (tests/test_theme.py proves 3:1 for each, 4.5:1 for the card's ink and dim).
+CARD = MappingProxyType({"ground": "#221c33", "ink": "#ece8f6", "dim": "#a59dbd"})
+PITCH = MappingProxyType({"heiban": "#6f9fd8", "atamadaka": "#dc4a45", "nakadaka": "#d69a55", "odaka": "#5faa79"})
+MIXES.update({
+    # the fold, open: a ground a little darker than the slab it hangs from (r7 `.fine`)
+    "settings-fold": ("DESIGN-LANGUAGE § 2.3; r7 .fine", ("mix", "bg", 55, "slab", None)),
+})
+_COLOURS = {theme_: _build(theme_) for theme_ in THEMES}
+# Type (§ 2.3 *Type*): name -> (px at S, weight). Numbers are tabular (the painters set it).
+TYPE.update({
+    "settings-question": (21, 600),          # a chapter's question: 24 / 600 at M, line 1.25
+    "settings-route-head": (16.5, 600),      # *Your setup*: 19 / 600
+    "settings-row-name": (13, 600),          # a row's name: 15 / 600 (its body 15 / 400: `settings-row-body`)
+    "settings-row-body": (13, 400),
+    "settings-tile-name": (14, 600),         # a tile's name: 16 / 600
+    "settings-tile-line": (11.5, 400),       # a tile's one line: 13.2
+    "settings-sample": (17.5, 400),          # a sample sentence in a tile / box: 20 (line 1.6)
+    "settings-sample-wide": (19, 400),       # … in a two-across tile: 22
+    "settings-figure": (23.5, 600),          # a readout's figure: 27 / 600
+    "settings-figure-caption": (11.5, 400),  # its caption: 13.4
+    "settings-count": (29.5, 600),           # the big count (*9,874*): 34 / 600
+    "settings-list-line": (13, 400),         # a quiet-list line: 14.8 (lit: 600)
+    "settings-act": (10.5, 700),             # an act's lead: 12 / 700, caps
+    "settings-list-head": (10, 700),         # the list's act head: 11.5 / 700, caps
+    "settings-state": (11.5, 400),           # a state / example line: 13.2–13.5
+    "settings-fold-count": (12, 600),        # the fold's count: 13.8
+})
+LETTER_SPACING_EM.update({"settings-act": 0.1, "settings-list-head": 0.1})
+SETTINGS_LINE_HEIGHT = MappingProxyType({"settings-question": 1.25, "settings-sample": 1.6, "settings-sample-wide": 1.6})
+# Space and shape (§ 2.3 *Space and shape*). The page's roomy measures under their own names: today's compact page
+# keeps reading `settings-nav` / `settings-card-max` until S3 moves it onto these (S12 retires what nothing reads).
+SIZES.update({
+    "settings-list-w": 209,                  # the quiet list: 240 at M
+    "settings-list-line-h": 27,              # a list line: 31
+    "settings-column-max": 835,              # the page column: 960
+    "settings-row-min": 50.5,                # a row: ≥ 58
+    "settings-fold-row-min": 38,             # a fold row: 44
+    "settings-find-w": 287, "settings-find-h": 36.5,   # search: 330 × 42
+    "settings-seg-h": 33,                    # a segmented choice: 38
+    "settings-tablet-h": 31.5, "settings-chip-h": 26,  # tablets 36, kind chips 30
+    "settings-route-stone": 31.5,            # the route's stones: 36 (26 while walking)
+    "settings-route-stone-walk": 22.5,
+    "settings-card-picture-w": 282,          # the card picture: 324
+    "settings-help-ring": 16.5,              # the ? beside a question: 19
+})
+SPACING.update({
+    "settings-column-gap": 29.5,             # the list → the column: 34
+    "settings-slab-pad": (24.5, 29.5),       # a slab's padding, top / bottom · sides: 28 / 34
+    "settings-slab-gap": 14,                 # slabs apart: 16
+    "settings-chapter-gap": 19,              # question → picture → rows: 22 · 22
+    "settings-row-gap": 15.5,                # a row's name → its control: 18
+    "settings-tile-gap": 10.5,               # tiles apart: 12
+    "settings-tile-pad": (15.5, 17.5),       # a tile's padding, top / bottom · sides: 18 / 20
+    "settings-fold-gap": 48.5,               # the fold's two columns apart: 56
+})
+RADII.update({
+    "settings-list-line": 7, "settings-find": 9, "settings-tile": 9, "settings-seg": 8, "settings-tablet": 7,
+    "settings-chip": 7, "settings-toggle": 5, "settings-card-picture": 14,
+})
+# The vein under a chosen tile / segment (§ 2.2–2.3): IRIS at SETTINGS_LIGHT["vein"], these px at M, never scaled
+# (a 2.5 px line is a line at every text size).
+SETTINGS_VEIN = MappingProxyType({"height": 2.5, "radius": 2, "inset-tile": 20, "inset-seg": 9, "lift-tile": 7,
+                                  "lift-seg": 4})
+# --- end the Settings revamp, S1 ------------------------------------------------------------------------------------- #

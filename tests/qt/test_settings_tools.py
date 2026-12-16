@@ -260,12 +260,23 @@ def test_every_tools_row_stands_in_its_own_tools_panel_and_still_writes_its_own_
             continue
         assert slab.panels[tool].isAncestorOf(view), row_id
         place = st.PLACE_OF.get(row_id, "rows")
-        holder = {"picture": slab.panels[tool].picture, "fold": slab.panels[tool].fold}.get(place)
-        assert holder is None or holder.isAncestorOf(view), row_id
-    slab, panel = _open(page, "youtube")
-    page.rows["enable_youtube_transcripts"].controls[0]._toggle()     # a press (Space): the switch flips
-    QApplication.processEvents()
-    assert [set(changes) for changes, _update in store.calls] == [{"enable_youtube_transcripts"}]
+        layout = slab.panels[tool].places[place]
+        assert any(layout.itemAt(i).widget() is view for i in range(layout.count())), (row_id, place)
+    # every switch among them, pressed in its panel, writes the one key it always wrote
+    toggles = [r for r in st.TOOL_OF if r in sp.catalog.ROW and sp.catalog.ROW[r].kind == "toggle"]
+    assert len(toggles) >= 6
+    pressed = 0
+    for row_id in toggles:
+        st.open_tool(page, st.TOOL_OF[row_id], fold=True)
+        view = page.rows[row_id]
+        if view.isHidden() or not view.controls:
+            continue
+        store.calls.clear()
+        view.controls[0]._toggle()                                  # a press (Space): the switch flips
+        QApplication.processEvents()
+        assert [set(changes) for changes, _update in store.calls] == [set(sp.catalog.ROW[row_id].keys)], row_id
+        pressed += 1
+    assert pressed >= 4                                             # the ones shown with ALL_ON, each pressed
     page.close()
 
 
@@ -298,7 +309,7 @@ def test_ukais_panel_unpaired_shows_its_pairing_and_its_three_settings_waiting_w
     QApplication.processEvents()
     panel = slab.panels["ukai"]
     assert panel.picture.isAncestorOf(page.rows["ukai"])           # the pairing stands in the picture
-    assert panel.picture.stones.at == 1                              # Pair: the next step, ringed
+    assert panel.picture.stones.at == 0                              # nothing read says Ukai is in the browser
     assert panel.foot_words.text() == T.FOOT["browser"]
     waiting = [r for r in T.UKAI_ROWS if r not in sp.catalog.ROW]
     assert sorted(slab.ukai_waiting) == sorted(waiting)
@@ -363,6 +374,58 @@ def test_tools_opens_with_no_call_off_the_machine(qapp, monkeypatch):
     for tool in slab.panels:
         slab.open(tool)
         QApplication.processEvents()
-    QApplication.processEvents()
+    assert wait_until(lambda: "tsubasa" in slab.facts and slab.voices_asked, 10)   # the worker reads done too
+    for _ in range(20):
+        QApplication.processEvents()
     assert calls == []
+    page.close()
+
+
+def test_the_listening_voices_are_read_when_the_pages_look_answers_after_the_first_build(qapp, monkeypatch):
+    """The window makes the page with no look handed in: AI voice's tile stands only once the look answers, and the
+    voices are read then (once), never before the first build turn."""
+    monkeypatch.setattr(st, "listening_voices", lambda: ["Woman, 20s"])
+    page, _store = make_page(ALL_ON, "ja", found=None)
+    slab = _tools(page)
+    assert wait_until(lambda: slab.shelf["ai_voice"].shows, 20)
+    assert wait_until(lambda: slab.panels["ai_voice"].voices.text() == "Woman, 20s", 10)
+    page.close()
+
+
+def test_ukais_rows_once_in_the_catalog_stand_under_its_sign(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    page.set_found("ukai_on", True)
+    _ukai(page, (None, 0))
+    slab.open("ukai")
+    panel = slab.panels["ukai"]
+    landed = QLabel("a row UKAI-SYNC-2WAY lands")                   # where the page would place such a row
+    panel.place(landed, 10_000, st.PLACE_OF["ukai_badge"])
+    QApplication.processEvents()
+    sign = panel.extra[0]
+    assert page._y_in_body(sign) < page._y_in_body(landed)
+    assert slab.named("Record by itself")                          # a waiting row's name finds Ukai
+    page.close()
+
+
+def test_a_row_that_changed_while_its_panel_was_shut_opens_at_its_full_height(qapp):
+    """Ukai pairs while its panel is shut (its *Forget Ukai* comes): opened, the row stands at its height for its
+    width — the door never cut at its foot. (The unstyled test font fits it either way; the styled reproduction is
+    the shot `reviews/s14-shots/s14-ukai-paired.png`.)"""
+    page, _store = make_page(ALL_ON, "ja", size=(1280, 800))
+    slab = _tools(page)
+    page.set_found("ukai_on", True)
+    _ukai(page, (None, 0))
+    slab.open("ukai")
+    QApplication.processEvents()
+    slab.open(None)
+    QApplication.processEvents()
+    page.live._ukai({"version": "1.0.2"}, 12)                       # paired while shut: Live draws its row's part
+    slab.open("ukai")
+    row = page.rows["ukai"]
+    door = [w for w in row.findChildren(QAbstractButton) if w.isVisible() and w.accessibleName()]
+    picture = slab.panels["ukai"].picture
+    assert door and wait_until(lambda: all(picture.rect().contains(w.mapTo(picture, w.rect().bottomRight()))
+                                           and row.rect().contains(w.mapTo(row, w.rect().bottomRight()))
+                                           for w in door), 3)
     page.close()

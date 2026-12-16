@@ -303,7 +303,7 @@ DRAWN = {
     ("settings_frame.py", "RouteStone.paintEvent", "self.name"): "a route stone's name (S.ROUTE_NAMES, a constant)",
     ("settings_frame.py", "RouteStone.paintEvent", "words"): "its answer, cut from scrub.shown(self.answer) just above",
     ("settings_frame.py", "FoldGlyph.paintEvent", "str(self.count)"): "a count",
-    ("settings_tools.py", "Tile._name_line", "name"): "a tool's name, scrub.shown(self.name) just above (S13)",
+    ("settings_tools.py", "Tile._name_line", "name"): "a tool's name, elided from scrub.shown(self.name) in Tile.fit_name (S14)",
     ("settings_tools.py", "Tile._name_line", "extra"): "its native name or Beta tag, scrub.shown just above",
     ("settings_tools.py", "Tile._words", "words"): "elided from scrub.shown(text) just above",
     ("settings_tools.py", "StoneString.paintEvent", "word"): "a step's word, elided from scrub.shown(...) just above (S14)",

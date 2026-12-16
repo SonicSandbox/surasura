@@ -38,7 +38,8 @@ KEYS = tuple(SWITCH.values()) + ("junban_auto_backfill", "subs_with_hato", "subs
 
 # S14: an app's setup steps, in order (each a code the strings name). Only what Surasura can read: Anki Miner's card's
 # own four checks (`connect.settings_values.card_state`), hato here and finding subtitles (the learner's yes,
-# `subs_with_hato`), Ukai's pairing. Piyo has none read here: its panel has no stones
+# `subs_with_hato`), Ukai's pairing and the lines it has waiting (PROVISIONAL: unpaired rings *In Chrome*, as
+# nothing here can tell it is there). Piyo has none read here: its panel has no stones
 STEPS = {"anki_miner": ("installed", "up_to_date", "profile", "set_up"),
          "hato": ("installed", "finds"),
          "ukai": ("in_chrome", "pair", "lines")}
@@ -142,8 +143,10 @@ def steps(tool, settings, language, facts):
     if tool == "ukai":
         if "ukai" not in facts:
             return codes, None
-        paired, _waits = facts["ukai"]
-        return codes, 3 if paired else 1        # unpaired: Ukai answered from the browser (its door), the pairing next
+        paired, waits = facts["ukai"]
+        if not paired:                          # not paired: nothing says Ukai is in the browser yet — it is next
+            return codes, 0
+        return codes, 3 if waits else 2         # paired: it is in the browser; lines waiting = they arrive
     return (), None
 
 

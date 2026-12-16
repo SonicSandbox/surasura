@@ -54,7 +54,8 @@ TOOL_OF = {row_id: tool for tool, rows in ROWS_OF.items() for row_id in rows}
 # S14: where a row stands in its panel (r2) — in the picture, under the stones (the rows that show the tool's state),
 # in the fold (⁂ N: Card order's rows under its switch), in AI voice's *On your cards*; any other: the rows
 PLACE_OF = {"anki_miner": "picture", "hato": "picture", "ukai": "picture", "ai_audio": "cards",
-            **{row_id: "fold" for row_id in ROWS_OF["card_order"][1:]}}
+            **{row_id: "fold" for row_id in ROWS_OF["card_order"][1:]},
+            **{row_id: "reach" for row_id in T.UKAI_ROWS}}
 UNSHOWN = ("anilist", "more_from_houseki")       # the chapter's rows no tool holds (hidden until they exist)
 # A panel's door to the tool's own window, when it has one and no row of its own here (Backfill: its window)
 DOORS = {"backfill": "backfill"}
@@ -299,8 +300,9 @@ class Tile(QAbstractButton):
         box = _px(26)
         line_top = rect.top() + _pad(True)[0]
         mid = line_top + max(name_h, box) / 2
-        name_w = QFontMetricsF(sc._font("settings-tile-name")).horizontalAdvance(scrub.shown(self.name))
-        extra = T.BETA.upper() if self.tool in T.BETA_TAGGED else ""
+        inset = _pad(True)[2]
+        name, extra = self.fit_name(rect.width() - 2 * inset - box - _px(9))      # what it will show, centred
+        name_w = QFontMetricsF(sc._font("settings-tile-name")).horizontalAdvance(name)
         extra_w = (_px(6) + QFontMetricsF(sc._font("settings-tile-line")).horizontalAdvance(extra)) if extra else 0
         width = box + _px(9) + name_w + extra_w
         x = max(rect.left() + _pad(True)[2], rect.center().x() - width / 2)
@@ -458,7 +460,6 @@ class StoneString(QWidget):
         super().__init__(parent)
         self.tool = tool
         self.codes, self.at = tools_shelf.STEPS.get(tool, ()), None
-        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._describe()
 
@@ -529,7 +530,6 @@ class Picture(QWidget):
     def __init__(self, tool, parent=None):
         super().__init__(parent)
         self.setObjectName(f"toolpicture-{tool}")
-        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         box = QVBoxLayout(self)
         box.setSpacing(0)
         self.stones = StoneString(tool, self)
@@ -571,8 +571,11 @@ class Panel(QWidget):
         self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         box.addLayout(self.body)
         self.picture = Picture(tool, self) if tool in tools_shelf.STEPS else None
-        if self.picture is not None:
-            self.body.addWidget(self.picture, 5, Qt.AlignmentFlag.AlignTop)
+        if self.picture is not None:              # its height for its width (a row in it wraps), at the top
+            side = QVBoxLayout()
+            side.addWidget(self.picture)
+            side.addStretch(1)
+            self.body.addLayout(side, 5)
         self.rows = QVBoxLayout()
         self.rows.setContentsMargins(0, 0, 0, 0)
         self.rows.setSpacing(0)
@@ -656,7 +659,8 @@ class Panel(QWidget):
             self.voices.setText(words)
 
     def place(self, widget, index, where="rows"):
-        layout = self.places.get(where, self.rows)
+        where = where if where in self.places else "rows"
+        layout = self.places[where]
         placed = self.placed.setdefault(where, [])
         at = bisect.bisect(placed, index)
         placed.insert(at, index)
@@ -695,22 +699,48 @@ class Panel(QWidget):
         foot = handle or bool(self.foot_words.text())
         if self.foot.isHidden() == foot:
             self.foot.setVisible(foot)
+        if self.isHidden():
+            self.direct(self.parentWidget().width() if self.parentWidget() is not None else None)
+
+    def asked_afresh(self):
+        """Every size in it asked again as it is shown (a row's state moved while it was shut: Ukai paired, a door
+        shown), so the page's one pass lays it out at its real height — never cut, never one turn late."""
+        for widget in [self.picture, *self.views, *self.extra]:
+            if widget is not None:
+                widget.updateGeometry()
+        inner = [self.picture.layout()] if self.picture is not None else []
+        for layout in (*inner, self.layout(), self.body, self.rows, *self.places.values()):
+            layout.invalidate()
+
+    def settle(self):
+        """(The turn after it opens.) A row whose height is not yet its height for its width (its state moved while the
+        panel was shut and its width came with this pass) laid out again, once."""
+        stale = [w for w in self.views if w.isVisible() and w.hasHeightForWidth()
+                 and w.height() != w.heightForWidth(w.width())]
+        if stale:
+            self.asked_afresh()
+            self.layout().activate()
 
     def set_foot(self, words):
         if self.foot_words.text() != words:
             self.foot_words.setText(words)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def direct(self, width=None):
+        """The picture beside the rows, or above them when narrow (on a resize, a restyle, before it shows)."""
         if self.picture is None:
             return
-        wanted = (QBoxLayout.Direction.LeftToRight if event.size().width() >= _px(620)
-                  else QBoxLayout.Direction.TopToBottom)                # narrow: the picture above the rows
+        width = self.width() if width is None else width
+        wanted = (QBoxLayout.Direction.LeftToRight if width >= _px(620) else QBoxLayout.Direction.TopToBottom)
         if self.body.direction() != wanted:
             self.body.setDirection(wanted)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.direct(event.size().width())
+
     def restyle(self):
         row_x = round(theme.SPACING["settings-row"][1] * _f())
+        self.direct()
         self.layout().setContentsMargins(0, _px(6), 0, _px(10))
         self.name.setContentsMargins(row_x, _px(10), 0, _px(2))
         # the rows keep their own side margins; only a picture is set in from the panel's edge
@@ -782,7 +812,8 @@ class ToolsSlab(Slab):
         live = getattr(page, "live", None)
         if live is not None and hasattr(live, "moved"):
             live.moved.connect(self._facts_moved)
-        page.after_first_build(self._read_tsubasa)
+        self.first_done = self.voices_asked = False
+        page.after_first_build(self._first_reads)
         self.restyle()
 
     # --- the shelf -------------------------------------------------------------------------------------------- #
@@ -849,6 +880,12 @@ class ToolsSlab(Slab):
         line.addWidget(mark)
         line.addStretch(1)
         panel.add_line(sign)
+        self.ukai_mark = mark
+        reach = QVBoxLayout()                     # Ukai's three, under the sign: their rows once in the catalog
+        reach.setContentsMargins(0, 0, 0, 0)
+        reach.setSpacing(0)
+        panel.rows.addLayout(reach)
+        panel.places["reach"] = reach
         self.ukai_waiting = {}
         for row_id, name in T.UKAI_ROWS.items():
             if row_id in catalog.ROW:
@@ -864,7 +901,8 @@ class ToolsSlab(Slab):
             said.setObjectName("settingshelp")
             said.setToolTip(T.UKAI_NOT_YET_TIP)
             box.addWidget(said)
-            panel.add_line(row)
+            reach.addWidget(row)
+            panel.extra.append(row)
             self.ukai_waiting[row_id] = row
 
     def restyle(self):
@@ -915,7 +953,8 @@ class ToolsSlab(Slab):
         if not self.shelf[tool].shows:
             return False
         name, native, line = T.TOOLS[tool]
-        return q in catalog._fold(" ".join((name, native, line, T.GLYPHS.get(tool, ""))))
+        waiting = " ".join(T.UKAI_ROWS[r] for r in getattr(self, "ukai_waiting", {})) if tool == "ukai" else ""
+        return q in catalog._fold(" ".join((name, native, line, T.GLYPHS.get(tool, ""), waiting)))
 
     # --- states ------------------------------------------------------------------------------------------------- #
     def _settings_read(self):
@@ -932,14 +971,14 @@ class ToolsSlab(Slab):
                 if key in live.facts:
                     facts[key] = live.facts[key]
         try:
-            self.shelf = tools_shelf.tiles(self._settings_read(), self.page.language, self.page._ctx(), facts)
+            settings = self._settings_read()
+            self.shelf = tools_shelf.tiles(settings, self.page.language, self.page._ctx(), facts)
         except Exception as e:                                # noqa: BLE001 — a state never stops the page
             applog.log("settings", f"the tools' states: {type(e).__name__}: {e}")
             return
         for tool, tile in self.tiles.items():
             state = self.shelf[tool]
             tile.set_state(state)
-        settings = self._settings_read()
         for tool, panel in self.panels.items():
             if panel.picture is not None:
                 panel.picture.stones.set_steps(*tools_shelf.steps(tool, settings, self.page.language, facts))
@@ -948,6 +987,7 @@ class ToolsSlab(Slab):
         if self.opened is not None and not self.shelf[self.opened].shows:
             self.opened = None
         self.needs_mark.set_needs(tools_shelf.needs(self.shelf))
+        self._want_voices()
         self._lay()
         tools_list = getattr(self.page, "tools_list", None)
         if tools_list is not None:
@@ -974,6 +1014,8 @@ class ToolsSlab(Slab):
                 panel.name.setVisible(searching)
             panel.lay(searching)
             if panel.isHidden() == shows:
+                if shows:
+                    panel.asked_afresh()          # a row that changed while it was shut: its size asked again
                 panel.setVisible(shows)
         hook = self.opened is not None and not searching
         if self.escape.isHidden() == hook:
@@ -994,12 +1036,21 @@ class ToolsSlab(Slab):
             with self.page._paused():
                 self.refresh()
 
-    def _read_tsubasa(self):
+    def _first_reads(self):
+        """(After the page's first build turn.) tsubasa's version; the listening voices once AI voice stands."""
+        self.first_done = True
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
                              failed=lambda info: applog.log("settings", f"tsubasa's version: {info[1]}"))
-        if self.shelf["ai_voice"].shows or (self.page.language == "ja" and "modules.irodori" in self.page._ctx()):
-            bridge.run_in_worker(listening_voices, then=self._voices,
-                                 failed=lambda info: applog.log("settings", f"the listening voices: {info[1]}"))
+        self._want_voices()
+
+    def _want_voices(self):
+        """The listening voices read once, on a worker — only after the first build turn and once AI voice's tile
+        stands (the page's look may answer later: each refresh asks again until it does)."""
+        if self.voices_asked or not self.first_done or not self.shelf["ai_voice"].shows:
+            return
+        self.voices_asked = True
+        bridge.run_in_worker(listening_voices, then=self._voices,
+                             failed=lambda info: applog.log("settings", f"the listening voices: {info[1]}"))
 
     def _voices(self, names):
         if _alive(self):
@@ -1042,6 +1093,7 @@ class ToolsSlab(Slab):
         """The opened tool's tile and the top of its panel in view (the page glides only when they aren't)."""
         if self.opened != tool:
             return
+        self.panels[tool].settle()
         page, tile = self.page, self.tiles[tool]
         bar = page.scroll.verticalScrollBar()
         top = page._y_in_body(tile)
@@ -1105,6 +1157,8 @@ class ToolsSlab(Slab):
                     chain.append(panel.door)
                 if panel.rounds_door is not None:
                     chain.append(panel.rounds_door)
+                if tool == "ukai":
+                    chain.append(self.ukai_mark)
                 chain.append(panel.more)
         return chain
 
@@ -1128,9 +1182,10 @@ def tsubasa_version():
 def listening_voices():
     """(A worker.) The listening rounds' voices by name, the default first (`modules.irodori`'s packs); [] without."""
     try:
-        from modules.irodori import listen, voice
-        packs = voice.packs()
-        return [(packs.get(v) or {}).get("name") or v for v in listen.voices()]
+        from modules.irodori import listen
+        packs = listen._listening_packs()
+        ids = sorted(sorted(packs), key=lambda k: k != listen.DEFAULT_VOICE)          # (as `listen.voices`)
+        return [packs[v].get("name") or v for v in ids]
     except Exception:                                     # noqa: BLE001 — no voice module, or a broken pack: none
         return []
 

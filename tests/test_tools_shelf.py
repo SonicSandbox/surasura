@@ -99,8 +99,10 @@ def test_anki_miners_stones_follow_its_cards_own_checks_and_light_nothing_before
     ok = {check: "ok" for check in ts.MINER_CHECKS}
     assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": ok})[1] == 4
     assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": dict(ok, anki_miner_profile="needs-you")})[1] == 2
-    # an older Anki Miner with no profile check at all: the count stops where the check is missing
-    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": {"anki_miner": "ok"}})[1] == 1
+    # the checks after a failed one are never run (`connect.setup`: "not-checked"): the count stops at the failure
+    unrun = {"anki_miner": "ok", "anki_miner_version": "update", "anki_miner_profile": "not-checked",
+             "anki_miner_setup": "not-checked"}
+    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": unrun})[1] == 1
     assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": {}})[1] == 0               # not installed
 
 
@@ -116,7 +118,9 @@ def test_hatos_stones_are_here_then_the_learners_yes_for_this_librarys_language(
 
 def test_ukais_stones_wait_on_the_pairing_and_piyo_and_the_small_tools_have_none():
     assert ts.steps("ukai", {}, "ja", {})[1] is None
-    assert ts.steps("ukai", {}, "ja", {"ukai": (None, 0)}) == (("in_chrome", "pair", "lines"), 1)
+    # unpaired: nothing here can tell Ukai is in the browser, so the first step is the next one
+    assert ts.steps("ukai", {}, "ja", {"ukai": (None, 0)}) == (("in_chrome", "pair", "lines"), 0)
+    assert ts.steps("ukai", {}, "ja", {"ukai": ({"version": "1.0.2"}, 0)})[1] == 2       # paired, no lines yet
     assert ts.steps("ukai", {}, "ja", {"ukai": ({"version": "1.0.2"}, 12)})[1] == 3
     for tool in ("piyo",) + ts.SMALL:
         assert ts.steps(tool, SETTINGS, "ja", FACTS) == ((), None)

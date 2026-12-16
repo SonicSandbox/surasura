@@ -141,9 +141,13 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
     for row_id in catalog.PICTURES:
         row = catalog.ROW[row_id]
         assert not row.keys and not row.reaches and not catalog.holds_value(row)
-        landed = not catalog.FILLED_BY[row_id].startswith("pending: ") and row_id not in settings_ch_shelf.NO_PICTURE
+        filler = catalog.FILLED_BY[row_id]
         for language in ("ja", "zh"):
-            assert catalog.visible(row, catalog.defaults(), language, frozenset(catalog.MODULES) | TOOLS) == landed
+            shown = catalog.visible(row, catalog.defaults(), language, frozenset(catalog.MODULES) | TOOLS)
+            if filler.startswith("pending: ") or row_id in settings_ch_shelf.NO_PICTURE:
+                assert not shown, row_id
+            elif filler == "app.qt.settings_ch_shelf":      # S11's pictures always show; other chapters give their own `when`
+                assert shown, row_id
 
 
 # S11: two rows made one — a query that found either finds the one
@@ -183,8 +187,9 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         assert want <= found, query
         # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
         named = catalog._chapters_named(catalog._fold(query))
+        # (S5: *Start from a list* shows on either road now, so a query finds it on Anki's too)
         added = {r for r in ADDED if catalog._fold(query).strip() in _own_words(r, settings, language)}
-        assert found - want - added - set(catalog.PICTURES) <= \
+        assert found - want - added - {"known_import"} - set(catalog.PICTURES) <= \
             {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
         # a chapter found brings its picture (Q4), and only then
         hit = {catalog.ROW[r].section for r in found if r not in catalog.PICTURES}

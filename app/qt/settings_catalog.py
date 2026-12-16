@@ -44,8 +44,12 @@ from app.connect import settings_values
 from app.connect import known_signal, review_loop
 from app.qt import settings_strings as S
 from app.qt import settings_ch_shelf_strings as SHELF
+from app.qt import settings_words_strings as WORDS_S
 from app.services import journey_settings as J
 from app.services import tools_found
+
+# S5: the *Your words* chapters' own strings laid over the shared table (BUILD-PLAN § 5.2 #19)
+S.ROWS.update(WORDS_S.ROWS)
 
 Section = namedtuple("Section", "id icon name")
 Row = namedtuple("Row",
@@ -114,6 +118,7 @@ PENDING_OPENERS = {
 _LIVE, _CONNECT_ROWS, _RULES = "app.qt.settings_live", "app.qt.settings_connect", "app.qt.settings_rules"
 _STORE = "app.qt.settings_store"
 _SHELF = "app.qt.settings_ch_shelf"
+_WORDS = "app.qt.settings_ch_words"
 FILLED_BY = {
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
     "connect_needs_miner": _LIVE,               # row 13
@@ -136,7 +141,7 @@ FILLED_BY = {
     "card_sound_remove_ai": _LIVE,              # --- AUDIO-FILL: *Remove all AI audio…*
     "word_list": "app.qt.settings_word_list",   # --- WL-4: *Your word list* (its name, Change / Remove, its numbers)
     # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
-    "know_picture": "pending: S5 (L2)", "level_picture": "pending: S5 (L2)", "words_picture": "pending: S5 (L2)",
+    "know_picture": _WORDS, "level_picture": _WORDS, "words_picture": _WORDS,      # S5 (level's: hidden, its control)
     "focus_picture": "pending: S7 (L2)", "line_picture": "pending: S7 (L2)", "length_picture": "pending: S7 (L2)",
     "spoil_picture": "pending: S7 (L2)", "card_picture": "pending: S8 (L3)", "ahead_picture": "pending: S10 (L3)",
     "flags_picture": "pending: S10 (L3)",
@@ -335,11 +340,15 @@ def _row(id_, section, kind, keys=(), options=None, adv=False, group=None, sub=F
                tuple(reaches), target, bounds)
 
 
-def _picture(chapter):
+def _drawn(settings, language, ctx):
+    return True
+
+
+def _picture(chapter, when=_never):
     """A chapter's picture (S2): the first row of its block, a slot its chapter file fills (`FILLED_BY`). Hidden until
-    that file lands and gives it a `when`; it holds no setting."""
+    that file lands and gives it a `when` (`_drawn`: always); it holds no setting."""
     return Row(f"{chapter}_picture", chapter, "custom", (), S.QUESTIONS.get(chapter, S.SECTIONS[chapter]), "", "", "",
-               None, False, None, False, _never, (), (), None, None)
+               None, False, None, False, when, (), (), None, None)
 
 
 def _shows(row):
@@ -365,13 +374,14 @@ ROWS = (
     # S2 (the Settings revamp, BUILD-PLAN § 2): one block per chapter, in the r7 order — a chapter's slice edits only its
     # own block. In each: its picture (empty until its chapter file lands), the rows in sight, then the fold (`adv`).
     # ── know: *Where are the words you already know?* ────────────────────────────────────────────────────────────── #
-    _picture("know"),
+    _picture("know", _drawn),
     _row("anki_connection", "know", "status"),
     # one road, its rows under it
     _row("known_road", "know", "choice", options=("anki", "import")),
     _row("anki_decks", "know", "door", sub=True, when=_road("anki"), door=("anki",),
          reaches=("anki_sync_decks", "anki_sync_fields")),
-    _row("known_import", "know", "door", sub=True, when=_road("import"), door=("migaku", "jiten", "apkg_known")),
+    # S5: *Start from a list* — a head start beside Anki (r7), on either road
+    _row("known_import", "know", "door", sub=True, door=("migaku", "jiten", "apkg_known")),
     _row("anki_sync_auto", "know", "toggle", ("anki_sync_auto",), adv=True, when=_road("anki")),
     _row("anki_auto_generate", "know", "toggle", ("anki_auto_generate",), adv=True, when=_road("anki")),
     _row("words_to_leave_out", "know", "door", adv=True, door=("word-lists",)),
@@ -396,7 +406,7 @@ ROWS = (
 
     # ── words: *What counts as one word?* (05 §5.7: the script and a show's own names for Chinese, Ignore names and
     # the songs for both, the rest Japanese only) ──────────────────────────────────────────────────────────────────── #
-    _picture("words"),
+    _picture("words", _drawn),
     _row("ignore_names", "words", "toggle", ("logic.ignore_names",)),         # both languages
     _row("phrase_rows", "words", "toggle", ("logic.phrase_rows",), when=_ja),
     _row("count_song_lyrics", "words", "toggle", ("logic.count_song_lyrics",)),         # Kotoba-OP: both languages

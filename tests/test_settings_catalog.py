@@ -430,7 +430,7 @@ def test_your_own_cards_is_one_choice_and_their_tag_sits_under_it_never_greyed()
     "first". Now one choice writes `junban_order_all` (First → False, In your list's order → True) and *Their tag* is
     indented under it, shown under both choices (the tag keeps a card from being suspended either way)."""
     row, tag = catalog.ROW["junban_order_all"], catalog.ROW["junban_own_tag"]
-    assert (row.kind, row.keys, row.options, row.section) == ("choice", ("junban_order_all",), (False, True), "ahead")
+    assert (row.kind, row.keys, row.options, row.section) == ("select", ("junban_order_all",), (False, True), "ahead")
     assert (tag.kind, tag.keys, tag.sub) == ("text", ("junban_own_tag",), True)
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("junban_own_tag") == ids.index("junban_order_all") + 1

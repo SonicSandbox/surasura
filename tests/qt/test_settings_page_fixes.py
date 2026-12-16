@@ -447,7 +447,7 @@ def test_your_own_cards_choice_writes_order_all_and_their_tag_stays_open_under_i
     page.fold("ahead")                                    # (S2: the pair is Ahead's fold's)
     view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
     choice = view.controls[0]
-    assert isinstance(choice, sc.Choice) and choice.values() == [False, True]
+    assert isinstance(choice, sc.Select) and [v for v, _l, _t in choice._options] == [False, True]    # (a list)
     assert choice.toolTip() and tag.controls[0].toolTip()
     assert _written(store, choice, chosen) == [written]
     store.land()

@@ -577,8 +577,9 @@ ROWS = (
          when=_CONNECT),
     _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws
     # Q29: *Your own cards* — first, or in the list's order — and, under it, the tag that marks them (it keeps them
-    # from being suspended under either choice, so it is never greyed)
-    _row("junban_order_all", "ahead", "choice", ("junban_order_all",), options=(False, True), adv=True,
+    # from being suspended under either choice, so it is never greyed). A list (as *Sync Anki after…*, Mado-LT 4): its
+    # two long choices side by side were wider than a small window's page, so opening Ahead's fold widened the page
+    _row("junban_order_all", "ahead", "select", ("junban_order_all",), options=(False, True), adv=True,
          when=_all(_CONNECT, _JUNBAN)),
     _row("junban_own_tag", "ahead", "text", ("junban_own_tag",), adv=True, sub=True, when=_all(_CONNECT, _JUNBAN)),
     _row("connect_trust_timing", "ahead", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),

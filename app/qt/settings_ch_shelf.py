@@ -88,10 +88,11 @@ def episode_changes(settings, language, choice):
     return out
 
 
-def journey_look(settings, language):
-    """{key: the page's value} of the five keys the picture draws, as the journey reads them (`journey_settings`)."""
-    look = {key: J.page_value(settings, key) for key in JOURNEY_KEYS}
-    look["journey_meanings"] = J.stored_now(settings, "journey_meanings")
+def journey_look(settings, language, meanings=None):
+    """{key: the page's value} of the five keys the picture draws, as the journey reads them (`journey_settings`).
+    Meanings unchosen reads Anki Miner's dictionaries (a file): pass the value read before (`meanings`) to keep it."""
+    look = {key: J.page_value(settings, key) for key in JOURNEY_KEYS if key != "journey_meanings"}
+    look["journey_meanings"] = meanings if meanings is not None else J.stored_now(settings, "journey_meanings")
     look["language"] = language if language in W.SAMPLE else "ja"
     return look
 
@@ -139,6 +140,9 @@ class FolderList(QWidget):
         if settings_sources._heard(self, summary) is None:
             return
         self.sources = tuple(summary.get("sources") or ())
+        wanted = [s for s in self.sources if s.get("on", True)] if self.known else []
+        if (self.known, tuple((s["path"], settings_sources.count_words(s)) for s in wanted)) == self.shown:
+            return                                   # nothing moved: no hold, no layout pass
         with self.page.hold(self):
             self._paint()
 
@@ -382,6 +386,15 @@ class ShelfChapters(QObject):
         self.word = JourneyWord(journey_look(page._settings(), page.language))
         page.custom_row("journey_picture").layout().addWidget(self.word, 1)
         page.bridge.settings_written.connect(self._written)
+        page.language_set.connect(lambda _language: self._look(read_meanings=False))
+
+    def _look(self, read_meanings):
+        """The word's look again: the page's language (Chinese draws its own word), the keys as written; Meanings read
+        again only when its key was written (unchosen, it reads a file)."""
+        if not _alive(self.word):
+            return
+        meanings = None if read_meanings else self.word.look.get("journey_meanings")
+        self.word.set_look(journey_look(self.page._settings(), self.page.language, meanings))
 
     def _written(self, keys):
         if not _alive(self.page):
@@ -390,4 +403,4 @@ class ShelfChapters(QObject):
         if "placing_rules" in keys:
             self.episode.sync()
         if keys & set(JOURNEY_KEYS):
-            self.word.set_look(journey_look(self.page._settings(), self.page.language))
+            self._look(read_meanings="journey_meanings" in keys)

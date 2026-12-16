@@ -159,8 +159,12 @@ def test_the_word_follows_the_five_keys_as_the_journey_reads_them(qapp):
     store.outside({"journey_word_size": "l", "journey_pitch": "hidden"})
     QApplication.processEvents()
     assert word.look["journey_word_size"] == "l" and word.look["journey_pitch"] == "hidden"
+    look = dict(word.look)
     store.outside({"connect_enabled": False})                    # another key: the word untouched
-    assert word.look["journey_word_size"] == "l"
+    assert word.look == look
+    page.set_language("zh")                                      # the page's language: Chinese draws its own word
+    QApplication.processEvents()
+    assert word.look["language"] == "zh"
     word.grab()                                                  # (painted off-screen too)
     assert word.paints > paints
 
@@ -204,11 +208,16 @@ def test_updates_on_the_page_writes_its_two_keys_and_reset_leaves_them(qapp):
     control.changed.emit("tell")
     assert store.calls[-1][0] == {"update_check_enabled": True, "auto_update_enabled": False}
     store.land()
+    store.outside({"update_check_enabled": False, "app_motion": "reduced", "telemetry_enabled": False})
     store.calls.clear()
     page.fold("app")
     page.slabs["app"].reset.click()
+    assert store.calls, "Motion is off its default: the reset writes it"
     for changes, _update in store.calls:
+        assert "app_motion" in changes
         assert not set(changes) & {"update_check_enabled", "auto_update_enabled", "telemetry_enabled"}
+    store.land()
+    assert catalog.control_value(catalog.ROW["updates"], store.get(), "ja") == "off"     # never turned back on
 
 
 def test_app_has_no_picture_and_its_four_rows_in_sight():

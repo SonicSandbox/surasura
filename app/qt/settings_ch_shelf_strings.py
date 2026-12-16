@@ -11,8 +11,8 @@ ROWS = {
     "new_episode": ("A new episode", "Where a show's next episode goes once Surasura finds it.",
                     "Where the next episode of a show goes",
                     "new episode arrivals next joins show waits new arrivals"),
-    "updates": ("Updates", "Asks GitHub for a new version at start. Off: no request at all.",
-                "Whether Surasura looks for a new version, and installs it",
+    "updates": ("Updates", "Asks GitHub for new versions at start. Off: no request at all.",
+                "Whether Surasura looks for a new version of itself and Anki Miner",
                 "updates update check github new version automatically install"),
 }
 OPTIONS = {

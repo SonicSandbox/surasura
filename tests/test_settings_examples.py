@@ -100,7 +100,7 @@ def test_practising_takes_one_words_lines_from_two_or_more_kinds(run, monkeypatc
     language, root = run
     _in_root(monkeypatch, root)
 
-    def kinds(_language, sources, srcs):
+    def kinds(_language, sources, srcs, _read=None):
         return {s: ("drama" if str(sources[s][0]).endswith((".srt", ".ass")) else "book", None) for s in srcs}
     monkeypatch.setattr(E, "_kinds", kinds)
     focus = E._from_library(language).get("focus")
@@ -120,7 +120,7 @@ def test_a_hit_reads_the_kept_file_and_a_new_generate_makes_it_again(run, monkey
     _in_root(monkeypatch, root)
     made = []
     real = E._from_library
-    monkeypatch.setattr(E, "_from_library", lambda lang: made.append(lang) or real(lang))
+    monkeypatch.setattr(E, "_from_library", lambda lang, read=None: made.append(lang) or real(lang, read))
     first = E.examples(language)
     kept = os.path.join(root, "local", f"settings_examples_{language}.json")
     assert os.path.isfile(kept) and os.path.getsize(kept) < 16_000         # a few KB
@@ -201,5 +201,38 @@ def test_the_shipped_lines_are_real_lines_of_the_test_resources_of_their_size(la
 
 
 def test_the_plan_files_name_is_the_analyzers():
-    """The service names the plan file itself (importing the analyzer took 180 ms of a miss)."""
-    assert E.PLAN_FILE == analyzer.PLAN_FILE
+    """The service names the plan file and the run's stamp itself (importing the analyzer took 180 ms of a miss)."""
+    assert E.PLAN_FILE == analyzer.PLAN_FILE and E.RUN_STAMP_FILE == analyzer.RUN_STAMP_FILE
+
+
+def test_a_read_that_failed_is_never_kept_and_is_tried_again(run, monkeypatch):
+    """No token store for a moment (busy, a drive offline): the shipped lines now, nothing kept — the next ask reads
+    the library again and keeps it (a failure kept until the next Generate hid the learner's own lines)."""
+    language, root = run
+    _in_root(monkeypatch, root)
+    from app import token_index
+    kept = os.path.join(root, "local", f"settings_examples_{language}.json")
+    if os.path.exists(kept):
+        os.remove(kept)
+    real = token_index.open_reader
+    monkeypatch.setattr(token_index, "open_reader", lambda *a, **k: None)
+    assert E.examples(language)["length"]["medium"]["sample"] is True
+    assert not os.path.exists(kept)
+    monkeypatch.setattr(token_index, "open_reader", real)
+    assert E.examples(language)["from"] == "library" and os.path.exists(kept)
+
+
+def test_a_table_of_another_run_is_not_read(run, monkeypatch, tmp_path):
+    """The run's stamp names another Generate (its table write failed, the table left from before): shipped lines."""
+    language, root = run
+    _in_root(monkeypatch, root)
+    stamp = os.path.join(root, "results", E.RUN_STAMP_FILE)
+    with open(stamp, encoding="utf-8") as f:
+        was = f.read()
+    try:
+        with open(stamp, "w", encoding="utf-8") as f:
+            f.write("another run")
+        assert E._from_library(language) == {}
+    finally:
+        with open(stamp, "w", encoding="utf-8") as f:
+            f.write(was)

@@ -34,6 +34,7 @@ FOCUS = {"speaking": ("drama", "movie", "youtube", "podcast"), "reading": ("book
 TOP_ROWS = 60               # the list's first rows read: the words a learner meets next (their blocks only)
 TRIES = 4                   # the candidates a picture's texts are read for (a word the text spells otherwise: the next)
 PLAN_FILE = "plan.json.gz"  # `analyzer.PLAN_FILE` (not imported: the analyzer is heavy; a test holds them equal)
+RUN_STAMP_FILE = "run_signature.txt"    # `analyzer.RUN_STAMP_FILE` (the same: a table of another run is not read)
 CARD_CHARS = 22             # the card line's pick: the length a line is nearest to (Medium's middle)
 CARD_LEAST = 8              # a card line or a practising line is at least this long (Short's low end)
 # A word worth lighting in a picture: two characters or more with a kanji / hanzi or katakana in them (a particle or a
@@ -57,20 +58,27 @@ def examples(language):
         held = _HELD.get(language)
         if held is not None and key is not None and held[0] == key:
             return held[1]
-    own = None
+    own, hold = None, key is not None
     if key is not None:
         own = _read_kept(language, key)
         if own is None:
+            read = {"ok": True}         # (cleared by a read that failed: a passing failure is never kept)
             try:
-                own = _from_library(language)
+                own = _from_library(language, read)
             except Exception as e:      # noqa: BLE001 — a picture never breaks: the shipped lines
                 _log(f"the library's lines not read ({language}): {type(e).__name__}: {e}")
-                own = {}
-            _write_kept(language, key, own)
-    out = _merged(own or {}, shipped(language))
-    with _LOCK:
-        _HELD[language] = (key, out)
-    return out
+                own, read["ok"] = {}, False
+            if read["ok"]:
+                _write_kept(language, key, own)
+            hold = read["ok"]
+    try:
+        out = _merged(own or {}, shipped(language))
+    except Exception:                   # (a kept file of another shape)
+        out = _merged({}, shipped(language))
+    if hold:                            # (a failed read held nowhere: the next ask reads again)
+        with _LOCK:
+            _HELD[language] = (key, out)
+    return json.loads(json.dumps(out))  # a copy: no caller changes another's
 
 
 def shipped(language):
@@ -124,8 +132,10 @@ def _read_kept(language, key):
     try:
         with open(_kept_path(language), encoding="utf-8") as f:
             data = json.load(f)
-        if data.get("key") == key and isinstance(data.get("examples"), dict):
-            return data["examples"]
+        own = data.get("examples")
+        if data.get("key") == key and isinstance(own, dict) and all(
+                isinstance(g, dict) and all(isinstance(ln, dict) for ln in g.values()) for g in own.values()):
+            return own
     except (OSError, ValueError, AttributeError):
         pass
     return None
@@ -133,12 +143,12 @@ def _read_kept(language, key):
 
 def _write_kept(language, key, own):
     path = _kept_path(language)
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"key": key, "examples": own}, f, ensure_ascii=False)
         os.replace(tmp, path)
-    except OSError as e:
+    except Exception as e:              # noqa: BLE001 — not kept: read again next time
         _log(f"not kept ({language}): {e}")
         try:
             os.remove(tmp)
@@ -155,13 +165,20 @@ def _log(text):
 
 
 # --- the library's lines ---------------------------------------------------------------------------------------- #
-def _from_library(language):
+def _from_library(language, read=None):
     """{"length": …, "line": …, "focus": …} of the library's lines, each picture only when it found one ({} with no
-    table)."""
+    table, or a table of another run than the last Generate's). `read["ok"]` is cleared when a store couldn't be read
+    (busy, offline): the answer is then not kept."""
+    read = {} if read is None else read
     from app import sentence_table
     from app.path_utils import get_data_path
     table_path, _plan = _paths(language)
-    tab = sentence_table.open_table(table_path, language)
+    try:
+        with open(os.path.join(os.path.dirname(table_path), RUN_STAMP_FILE), encoding="utf-8") as f:
+            run = f.read().strip() or None
+    except OSError:
+        run = None
+    tab = sentence_table.open_table(table_path, language, run_signature=run)
     if tab is None:
         return {}
     keys, places = tab.head["keys"], tab.places()
@@ -179,7 +196,7 @@ def _from_library(language):
             seen[src] = tab.as_read(src, root)
         return seen[src]
 
-    kinds = _kinds(language, sources, {ln["src"] for ln in lines})
+    kinds = _kinds(language, sources, {ln["src"] for ln in lines}, read)
     for ln in lines:
         ln["kind"] = kinds.get(ln["src"], (None, None))[0]
     # each picture's candidates, best first (a few: a line whose text spells its word otherwise is passed over)
@@ -193,7 +210,7 @@ def _from_library(language):
     tries[("line",)] = [dict(zip(("best", "nearest"), pair)) for pair in _card_pairs(lines, fresh)]
     tries[("focus",)] = _focus(lines, fresh)
     chosen = [ln for group in tries.values() for picture in group for ln in picture.values()]
-    texts = _texts(language, root, sources, chosen)
+    texts = _texts(language, root, sources, chosen, read)
     out, used = {}, set()
     for (name, *_size), group in tries.items():
         for picture in group:
@@ -230,9 +247,9 @@ def _lines(tab, top, places):
     """The top rows' lines -> [{row, place, src, number, chars, starts, others, other_rows}] — a line over *Never
     longer than* left out; `others`: its co-words still new when its word is taught (the score's `known_at` over the
     Generate's places), `other_rows`: their rows (a co-word that is no single row: counted, never lit)."""
-    import numpy as np
     from app import sentence_score
-    from app.sentence_table import OVER
+    from app.sentence_table import OVER, _np
+    np = _np()                          # (the one door: BLAS held to one thread)
     rows = len(tab.head["keys"])
     placed = np.full(rows + 1, sentence_score.BIG, np.int64)
     for k, at in enumerate(places):
@@ -311,7 +328,7 @@ def _focus(lines, fresh):
     return out
 
 
-def _kinds(language, sources, srcs):
+def _kinds(language, sources, srcs, read=None):
     """{src: (its title's kind, its title)} from the library store, one read-only query over those files; {} with no
     store. A title with no stored kind: the store's own guess (`connect.sentences._kinds`, *Sentences from*'s rule)."""
     if not srcs:
@@ -344,18 +361,22 @@ def _kinds(language, sources, srcs):
         return {rel_of[row[1]]: (kind_of.get(row[4]), row[11]) for row in rows if row[1] in rel_of}
     except Exception as e:              # noqa: BLE001 — no kinds: Practising keeps its shipped lines
         _log(f"kinds not read ({language}): {type(e).__name__}: {e}")
+        if read is not None:
+            read["ok"] = False
         return {}
     finally:
         store.close()
 
 
-def _texts(language, root, sources, chosen):
+def _texts(language, root, sources, chosen, read=None):
     """{(src, number): text} of the chosen lines, one token-store read (only those sentences decoded)."""
     if not chosen:
         return {}
     from app import token_index
     store = token_index.open_reader(language)
     if store is None:
+        if read is not None:
+            read["ok"] = False
         return {}
     try:
         asked, at = {}, {}
@@ -383,9 +404,13 @@ def _title(rel, stored):
     if stored and parts and stored in (parts[-1], stem):
         stored = None                   # a title the store named after the file: its name without the extension
     folder = parts[-2] if len(parts) >= 2 and parts[-2].lower() not in _TIERS else ""
-    numbers = re.findall(r"\d+", stem)
+    try:
+        from app.episode_names import identity
+        episode = identity(parts[-1] if parts else "", folder or None).episode
+    except Exception:
+        episode = None
     if stored or folder:
-        return (stored or folder), int(numbers[-1]) if numbers else None
+        return (stored or folder), episode if isinstance(episode, int) else None
     loose = _NUMBERED.match(stem)       # a loose file: its own name, split as *Show_ep03* / *Show 第3話*
     if loose and loose.group(1):
         return loose.group(1), int(loose.group(2))

@@ -15,7 +15,7 @@ def test_the_settings_page_opens_and_builds_without_asking_for_examples(qapp, mo
     """A probe: the page made and its first turns run — no example asked, nothing of the library read."""
     asked = []
     monkeypatch.setattr(E, "examples", lambda lang: asked.append(("examples", lang)))
-    monkeypatch.setattr(E, "_from_library", lambda lang: asked.append(("library", lang)))
+    monkeypatch.setattr(E, "_from_library", lambda lang, *_a: asked.append(("library", lang)))
     page, _store = make_page(ALL_ON, language)
     for _ in range(5):
         QApplication.processEvents()

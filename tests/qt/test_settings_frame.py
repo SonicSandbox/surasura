@@ -226,3 +226,26 @@ def test_the_quiet_list_never_sets_the_pages_least_height_and_its_switch_keeps_i
         assert 0 <= top and top + line.height() <= view.height()       # the lit line in sight in its list
     finally:
         style.apply(qapp, "night", "M", "ja")
+
+
+# --- a chapter's picture (S5) ---------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("picture", ["know_picture", "length_picture", "app_picture"])
+def test_a_pictures_row_is_its_slot_alone_across_the_row(qapp, picture):
+    """A chapter's picture row shows no label, ? or help (the slab's question is its title, r7) and its slot spans the
+    row's whole width at any width — a picture drawn beside a label would repeat the question and halve the drawing."""
+    from PyQt6.QtWidgets import QLabel
+    from app.qt.settings_page import RowView
+    row = catalog.ROW[picture]
+    view = RowView(row)
+    drawing = QLabel("少年は首を傾げた。", view.slot)
+    view.slot.layout().addWidget(drawing)
+    view.set_words(row.label, "a help line no picture shows")
+    for width in (420, 960):
+        view.resize(width, 160)
+        view.show()
+        QApplication.processEvents()
+        assert view.label.isHidden() and view.help.isHidden() and view.mark.isHidden() and view.tag.isHidden()
+        m = view.layout().contentsMargins()
+        assert view.slot.width() == width - m.left() - m.right(), (width, view.slot.width())
+        assert view.stacked is True
+    view.deleteLater()

@@ -180,7 +180,10 @@ def test_the_answers_of_a_japanese_and_a_chinese_settings_file():
     assert [chapter for chapter, _a in route] == list(catalog.ROUTE)
     assert dict(route)["card"] == "4 added"
 
-    zh = dict(catalog.defaults(), zh_script="s", target_language="zh", connect_backlog_cap={"zh": 120})
+    # 順 off said here: `defaults()` holds each present module's defaults (Junban's turns 順 on), so a file that relied on
+    # them read 順 off only in company that filled the cache with the modules hidden (red on GitHub, shard 7/8)
+    zh = dict(catalog.defaults(), zh_script="s", target_language="zh", connect_backlog_cap={"zh": 120},
+              enable_junban=False)
     found = catalog.answers(zh, "zh")
     assert found["ahead"] == "" and found["card"] == "", "no cards made, 順 off: those chapters say nothing"
     zh["connect_enabled"] = True

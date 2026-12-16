@@ -244,6 +244,15 @@ def test_your_setup_says_what_the_settings_and_the_reads_say(qapp, fakes):
     for row_id in live.SETUP:
         page.live.parts[row_id]["change"].click()
     assert revealed == ["know", "ahead", "ahead", "level", "card"]
+    del page.reveal
+    # with 順 and Connect off Card look shows nothing: its *Change ›* falls back to 順's own switch, never a dead press
+    store.outside({"enable_junban": False, "connect_enabled": False})
+    washed = []
+    page._wash = lambda view: washed.append(view.row.id)
+    page.live.parts["setup_cards"]["change"].click()
+    assert wait_until(lambda: washed == ["enable_junban"])
+    del page._wash
+    store.outside({"enable_junban": True, "connect_enabled": True})
     # Level chosen (another window's write): the band, its words and its share again, at once
     store.outside({"strategy": "freq"})
     assert wait_until(lambda: help_of(page, "setup_level") == "Common · ≈1,234 words · 91.3% of your content")

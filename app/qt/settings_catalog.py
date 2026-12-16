@@ -333,7 +333,7 @@ ROWS = (
     _row("setup_anki", "setup", "summary", target="ahead"),
     _row("setup_mining", "setup", "summary", target="ahead"),
     _row("setup_level", "setup", "summary", target="level"),
-    _row("setup_cards", "setup", "summary", target="enable_junban", when=_JUNBAN),   # (Card look hides with 順 off)
+    _row("setup_cards", "setup", "summary", target="card", when=_JUNBAN),    # (順 off: the page falls back to its switch)
 
     # ── know: *Where are the words you already know?* ────────────────────────────────────────────────────────────── #
     _picture("know"),

@@ -71,7 +71,7 @@ def test_the_length_window_is_the_users_own_setting_widened_by_five(level_0):
     assert sc.length_range(_context(min_chars=10, preferred_max_chars=35, max_chars=150)) == (5, 40, 10, 35)
     assert sc.length_range(_context(min_chars=20, preferred_max_chars=60, max_chars=150)) == (15, 65, 20, 60)
     assert sc.length_range(_context(min_chars=3, preferred_max_chars=148, max_chars=150)) == (1, 150, 3, 148)
-    # why: the shipped default is the level's (10–50 at level 0, 14–25 since the flip): read from its one home
+    # why: the shipped default is the level's (10–50 at level 0, 14–30 since the flip: Medium, S7): read from its one home
     from app import settings_manager
     low, high = settings_manager.sentence_length_default()
     assert (low, high) == (10, 50)
@@ -88,7 +88,7 @@ def test_at_level_2_the_length_window_throws_out_no_line_for_being_short(monkeyp
     assert sc.length_range(_context(min_chars=20, preferred_max_chars=148, max_chars=150)) == (1, 150, 20, 148)
     from app import settings_manager
     low, high = settings_manager.sentence_length_default()
-    assert (low, high) == (14, 25)
+    assert (low, high) == (14, 30)
     assert sc.length_range({}) == (1, high + sc.LENGTH_LEEWAY, low, high)
 
 

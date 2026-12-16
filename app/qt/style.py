@@ -420,7 +420,8 @@ QLabel#settingsrowname {{ color: {t['label']}; {font('settings-row-name')} }}
 QLabel#settingsrowbody {{ color: {t['help']}; {font('settings-row-body')} }}
 QLabel#settingsstate {{ color: {t['help']}; {font('settings-state')} }}
 QLabel#settingsact {{ color: {t['group']}; {font('settings-act')} letter-spacing: 0.1em; }}
-QLabel#settingslisthead {{ color: {t['nav-head']}; {font('settings-list-head')} letter-spacing: 0.1em; }}
+QLabel#settingslisthead {{ color: {t['nav-head']}; {font('settings-list-head')} letter-spacing: 0.1em;
+  padding: {px(14)} 0 {px(3.5)} {px(9)}; }}
 QPushButton#settingslistline {{ background: transparent; color: {t['nav-unlit']}; border: 0;
   border-radius: {rad['settings-list-line']}px; text-align: left; min-height: {px(theme.SIZES['settings-list-line-h'])};
   padding: 0 {px(9)}; {font('settings-list-line')} }}
@@ -437,7 +438,7 @@ QLabel#settingsfigure {{ color: {t['value']}; {font('settings-figure')} }}
 QLabel#settingsfigurecaption {{ color: {t['help']}; {font('settings-figure-caption')} }}
 QLabel#settingscount {{ color: {c['settings-count']}; {font('settings-count')} }}
 QPushButton#settingsswitch {{ background: transparent; color: {t['nav-unlit']}; border: 0; min-height: 0;
-  padding: {px(4)} 0 {px(7)} 0; {font('settings-row-name')} }}
+  padding: {px(4)} 0 {px(7)} 0; {font('settings-row-name')} font-weight: 600; }}
 QPushButton#settingsswitch:hover {{ color: {t['nav-lit']}; border: 0; }}
 QPushButton#settingsswitch:checked {{ color: {t['nav-lit']}; }}
 QPushButton#settingsswitch:focus {{ border: 2px solid {c['accent']}; padding: {round(4 * f) - 2}px 0 {round(7 * f) - 2}px 0; }}

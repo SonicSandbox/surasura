@@ -1268,7 +1268,8 @@ class SettingsPage(QWidget):
         top, right, bottom, left = theme.SPACING["settings-nav"]
         self.nav_panel.layout().setContentsMargins(round(left * f), round(top * f), round(right * f), round(bottom * f))
         self.nav_panel.layout().setSpacing(round(2 * f))
-        self.switch.layout().setSpacing(round(14 * f))
+        self.switch.layout().setSpacing(round(19 * f))
+        self.switch.layout().setContentsMargins(round(9 * f), 0, 0, round(10.5 * f))     # r7: the list's text edge
         self.nav_panel.setFixedWidth(round(theme.size("settings-list-w", size)))
         top, side, bottom = theme.SPACING["settings-main"]
         gap = round(theme.SPACING["settings-slab-gap"] * f)

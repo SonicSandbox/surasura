@@ -131,14 +131,15 @@ def test_r4_a_switch_that_reveals_nothing_repaints_only_inside_its_own_row(page)
         wc.settle()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="S2's holding place: 順's switch sits in Tools, below Card look, whose "
-                   "rows it hides — the view slides once to hold it; S3 puts Tools on its own screen (lift this)")
 def test_r4_r1_a_sections_switch_repaints_nothing_above_itself_and_lays_the_page_out_once(page):
     """*Junban* off hides its section's rows (on brings them back): the page below the switch repaints, nothing
     above it — but the scroll bar (the page's length changed); one layout pass at most; no widget made or deleted
-    (rows are hidden, never rebuilt; S2: Junban's rows sit in Tools and Card look, so no nav button goes with them —
-    Card look's are above the switch: the view slides once — the strict xfail until S3). (found.md, its first finding: the page's paused layouts resumed deepest first laid every
-    slab out twice, and the body, its column and the slabs repainted whole as they resized.)"""
+    (rows are hidden, never rebuilt; S2: Junban's rows sit in Tools and Card look, so no nav button goes with them;
+    S3: Tools on its own screen, so Card look's rows it hides are on the other one and nothing above the switch moves).
+    (found.md, its first finding: the page's paused layouts resumed deepest first laid every slab out twice, and the
+    body, its column and the slabs repainted whole as they resized.)"""
+    page.set_side("tools")
+    wc.settle()
     view = _in_view(page, page.rows["enable_junban"])
     toggle = view.controls[0]
     unit = wc.one_pass(page.body, page)

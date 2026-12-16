@@ -9,7 +9,7 @@ from app import ankiconnect_addon as _addon
 # --- the frame -------------------------------------------------------------------------------------------------------- #
 NAME = "Setting up Surasura"
 FINISH_LATER = "Finish later"
-FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → Set up again."
+FINISH_LATER_TIP = "Close setup, go to your list.\n• Resume: Settings → ▶ Carry on."
 BACK = "Back"
 BACK_TIP = "The step before. Your choices stay as you left them."
 SKIP = "Skip"

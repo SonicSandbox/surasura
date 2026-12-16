@@ -61,6 +61,7 @@ from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import settings_live
+from app.qt import settings_walk
 from app.qt import settings_strings as S
 from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
@@ -1177,6 +1178,7 @@ class SettingsPage(QWidget):
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
+        self.right = right                    # (S4: walking pins the route here, in the search's place)
         self.top = QWidget(self)
         top = QHBoxLayout(self.top)
         self.search = Search(self.top)
@@ -1204,8 +1206,11 @@ class SettingsPage(QWidget):
         self.column_box.addStretch(1)
         # the setup route first (r7: *Your setup*, eight stones; S4 walks it), then each act's lead over its chapters
         self.route = frame.Route(catalog.ROUTE, self.column)
-        self.route.pressed.connect(self.go_to)
+        self.route.pressed.connect(self._route_pressed)
         self._column_insert(self.route, (-1, 0))
+        self.walk = settings_walk.Walk(self)  # S4: *▶ Walk it again* walks the route here, a chapter at a time
+        self.route.walk.connect(self.walk.start)
+        self.after_first_build(self.walk.load)     # (its progress: local data, read on a worker)
         order = {section.id: i for i, section in enumerate(catalog.SECTIONS)}
         self.leads = {}
         for act, chapters in catalog.ACTS:
@@ -1246,7 +1251,8 @@ class SettingsPage(QWidget):
     def _show_leads(self):
         """An act's lead on the page shown while any of its chapters' slabs is; only when that moved."""
         for act, chapters in catalog.ACTS:
-            shows = any((slab := self.slabs.get(c)) is not None and not slab.isHidden() for c in chapters)
+            shows = self.walk.chapter is None and any((slab := self.slabs.get(c)) is not None and not slab.isHidden()
+                                                      for c in chapters)
             lead = self.leads[act]
             if lead.isHidden() == shows:
                 _unsized(lead, shows)
@@ -1265,6 +1271,7 @@ class SettingsPage(QWidget):
                 tab.setChecked(name == side)
         if side == self.side:
             return
+        self.walk.leave()                     # (a Tools row revealed from elsewhere: the walk is left where it is)
         self.side = side
         self._let_go()
         if side == "tools":
@@ -1273,20 +1280,39 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
 
     def _show_route(self):
-        """The route shown on the Settings side while nothing is searched, its answers read again (each stone
-        repainted only when its own moved). -> the chapters repainted."""
-        shows = self.side == "settings" and not self._query.strip()
+        """The route shown on the Settings side while nothing is searched (or the search names setup: `WALK_FINDS`)
+        and no walk is on, its answers read again and its stones as the route's progress says (each stone repainted
+        only when its own moved); walking, the pinned route's stones. -> the chapters repainted."""
+        shows = self.side == "settings" and self.walk.chapter is None and (not self._query.strip()
+                                                                           or self._walk_found())
         if self.route.isHidden() == shows:
             _unsized(self.route, shows)
             self.route.setVisible(shows)
-        if not shows:
-            return []
         try:
+            if not shows:
+                self.walk.show_route()
+                return []
             answers = catalog.route_answers(self._settings(), self.language, self._figures())
+            carry_on, states = self.walk.route_view()
+            self.route.set_walk(carry_on)
         except Exception as e:                                    # noqa: BLE001 — an answer never stops the page
             applog.log("settings", f"the route's answers: {type(e).__name__}: {e}")
             return []
-        return self.route.show_answers(answers)
+        return self.route.show_answers(answers, states)
+
+    def _route_pressed(self, chapter):
+        """A route stone: its chapter — a search standing (one for setup shows the route) cleared first, so the chapter
+        it hid shows."""
+        if self._query:
+            self.search.edit.clear()
+        self.go_to(chapter)
+
+    def _walk_found(self):
+        """S4: a search for setup (*set up again*, *wizard*, *walk*: `S.WALK_FINDS`) shows the route and its button —
+        where *Set up again* was found before."""
+        q = self._query.strip().casefold()
+        words = S.WALK_FINDS.split()
+        return len(q) >= 3 and (any(w.startswith(q) for w in words) or (" " in q and q in S.WALK_FINDS))
 
     def _figures(self):
         """What the answers read beyond the settings (`catalog.answers`): the known-words count the live rows read,
@@ -1332,6 +1358,7 @@ class SettingsPage(QWidget):
         self.column_box.setSpacing(gap)
         self.search.restyle()
         self.route.restyle()
+        self.walk.restyle()
         for part in [*getattr(self, "leads", {}).values(), *self.side_tabs.values()]:   # their height: a live text
             part.updateGeometry()                                                       # size sends no FontChange
 
@@ -1527,6 +1554,7 @@ class SettingsPage(QWidget):
             chain += handle + [slab.reset]                        # *↺ Reset this chapter*: the fold's last line
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
+        self.walk.order_tabs()                                    # S4: walking, Back and Next after the chapter
 
     def _section_built(self, section_id):
         return not any(row.section == section_id for _i, row in self._queue)
@@ -2144,8 +2172,8 @@ class SettingsPage(QWidget):
             for section in catalog.SECTIONS:
                 self._show_section(section.id, settings, ctx, matches, openers, tint=False)
             self._tint()
-            self._show_nothing(matches)
             self._show_route()
+            self._show_nothing(matches)
         self._light_nav()
 
     @contextmanager
@@ -2233,6 +2261,7 @@ class SettingsPage(QWidget):
         slab.flow()                                          # the fold's shown rows into its two columns
         # the fold: its rows, and *↺ Reset this chapter* as its last line (a chapter with no fold rows still has it)
         folds = adv_count > 0 or (not slab.reset_line.isHidden() and (matches is None or section_id in self._open))
+        folds = folds and self.walk.chapter is None          # S4: walking shows the chapter's own rows, its fold shut
         opened = folds and (section_id in self._open or (matches is not None and adv_count > 0))
         if slab.adv.isHidden() == opened:
             _unsized(slab.adv, opened)
@@ -2241,7 +2270,8 @@ class SettingsPage(QWidget):
             _unsized(slab.more_row, folds)
             slab.more_row.setVisible(folds)
         slab.set_open(opened, adv_count)
-        slab_shows = bool(any_main or adv_count) and (matches is not None or self.on_side(section_id))
+        slab_shows = bool(any_main or adv_count) and (matches is not None or self.on_side(section_id)) \
+            and self.walk.chapter in (None, section_id)      # S4: walking, the chapter walked alone
         if slab.isHidden() == slab_shows:
             slab.setVisible(slab_shows)
         if tint:
@@ -2265,7 +2295,7 @@ class SettingsPage(QWidget):
                 slab.update()
 
     def _show_nothing(self, matches):
-        none = matches is not None and not matches
+        none = matches is not None and not matches and self.route.isHidden()     # (S4: setup found: the route)
         if none:
             self.nothing.setText(S.SEARCH_NONE.format(q=self._query.strip()))
         if self.nothing.isHidden() == none:
@@ -2294,7 +2324,10 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
 
     def focus_search(self):
-        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is)."""
+        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is). Walking:
+        nothing (the search is the walk's head's place)."""
+        if self.walk.chapter is not None:
+            return
         self._let_go()
         self.search.edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search.edit.selectAll()
@@ -2322,6 +2355,7 @@ class SettingsPage(QWidget):
             if lit is None or self._y_in_body(slab) <= line:
                 lit = section.id
         lit = lit if self.side == "settings" else None
+        lit = self.walk.chapter or lit                # S4: walking, the chapter walked
         for section_id, b in self.nav.items():       # one lit, by hand: a QButtonGroup takes Tab from all but one
             if b.isChecked() != (section_id == lit):
                 b.setChecked(section_id == lit)
@@ -2329,7 +2363,9 @@ class SettingsPage(QWidget):
                     self.list_scroll.ensureWidgetVisible(b, 0, 0)     # a list taller than the page: the lit line in it
 
     def go_to(self, section_id):
-        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump)."""
+        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump). A walk
+        on is left first, where it is."""
+        self.walk.leave()
         self._let_go()
         if section_id in FALLBACK and not self._section_shows(section_id, self._settings(), self._ctx()):
             self.reveal(FALLBACK[section_id])         # a route stone on a chapter that shows nothing (Card, 順 off)
@@ -2392,6 +2428,7 @@ class SettingsPage(QWidget):
         located = catalog.locate(target)
         if located is None:
             return False
+        self.walk.leave()                             # S4: a setting shown from elsewhere: the walk left where it is
         section_id, row_id = located
         settings, ctx = self._settings(), self._ctx()
         if row_id in FALLBACK:

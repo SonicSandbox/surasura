@@ -443,8 +443,13 @@ QPushButton#settingsswitch {{ background: transparent; color: {t['nav-unlit']}; 
 QPushButton#settingsswitch:hover {{ color: {t['nav-lit']}; border: 0; }}
 QPushButton#settingsswitch:checked {{ color: {t['nav-lit']}; }}
 QPushButton#settingsswitch:focus {{ border: 2px solid {c['accent']}; padding: {round(4 * f) - 2}px 0 {round(7 * f) - 2}px 0; }}
+QPushButton#settingslistline:disabled, QPushButton#settingsswitch:disabled, QLabel#settingslisthead:disabled {{
+  color: {c['ink-faint']}; }}
+QPushButton#settingslistline:checked:disabled {{ color: {t['nav-lit']}; }}
+QWidget#settingswalkfoot {{ background: transparent; border: 0; border-top: 1px solid {c['line']}; }}
 """
-    # --- end the Settings revamp, S1 (S3: the *Settings · Tools* switch, above)
+    # --- end the Settings revamp, S1 (S3: the *Settings · Tools* switch, above; S4: walking — the list dimmed, the
+    # walked chapter's line lit, the foot's rule)
     # --- W3.2 Q1: New arrivals' tray (arrivals.py): its scroll and body on the tray's own face; its heading, ✕ and
     # *✓ All to Finished* in the overlay's ink
     rules += f"""

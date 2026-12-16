@@ -39,7 +39,7 @@ import html
 import os
 import time
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
 
@@ -580,6 +580,8 @@ def _let_go(signal, slot):
 
 class Live(QObject):
     """The page's live rows. Made by `SettingsPage`; fills each slot as its row is built (`page.row_built`)."""
+
+    moved = pyqtSignal(str)               # S13: a fact Tools' tiles read moved ("hato", "ukai")
 
     def __init__(self, page):
         super().__init__(page)
@@ -1201,6 +1203,7 @@ class Live(QObject):
         changed = self.facts.get("hato") != version
         self.facts["hato"] = version
         if changed:
+            self.moved.emit("hato")
             self.facts.pop("hato_update", None)     # Hato-UP: a word read for another version is never shown
             self._read_hato_update()
         mark = self.parts.get("hato", {}).get("mark")
@@ -1252,6 +1255,9 @@ class Live(QObject):
             self._run(lambda: (pairing.paired(), _ukai_waits()), then=lambda got: self._ukai(*got))
 
     def _ukai(self, paired, waits=0):
+        if self.facts.get("ukai") != (paired, waits):
+            self.facts["ukai"] = (paired, waits)
+            self.moved.emit("ukai")
         part = self.parts.get("ukai")
         if part is None:
             return

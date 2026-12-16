@@ -20,6 +20,7 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
+from app.qt.settings_tools import open_tool
 from app import exports
 from app.qt import motion, strings, style, windows
 from app.qt import press as qpress
@@ -1230,7 +1231,7 @@ def test_piyo_says_no_round_yet_then_the_last_rounds_date_and_words_read_on_a_wo
     page, store, shell = make(fakes)
     line = page.live.parts["practice_then"]["round"]
     assert wait_until(lambda: "read_piyo" in fakes.names() and line.text() == S.PIYO_NO_ROUND)
-    page.set_side("tools")                                # (S3: Piyo's row on Tools' own screen)
+    open_tool(page, "piyo")                               # (S13: its rows in its tool's panel, opened)
     assert line.isVisibleTo(page) and line.toolTip()
     assert {args for name, _gui, args in fakes.calls if name == "read_piyo"} == {("ja",)}
     played = datetime.now() - timedelta(days=9)

@@ -106,9 +106,8 @@ def test_houseki_tools_is_named_once_above_hatos_row(qapp, fakes, tmp_path, lang
     name = S.GROUPS["houseki"].upper()
     shown = [g for g in page.findChildren(QLabel, "settingsgroup") if g.text() == name and not g.isHidden()]
     assert len(shown) == 1, f"{len(shown)} headings say {name}"
-    hato = page.row("hato")
-    box = hato.parentWidget().layout()
-    assert box.indexOf(shown[0]) == box.indexOf(hato) - 1, "the name stands right above hato's row"
+    # S13: hato's and Ukai's rows now sit in their own panels under the shelf's tiles, so the name no longer stands
+    # right above hato's row; what this test guards (the name never twice) holds as it was
     assert page.row("ukai").isHidden() == (found is EVERYTHING)
     page.close()
 

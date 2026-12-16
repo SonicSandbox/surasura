@@ -9,8 +9,12 @@ search go on as for any row):
   *Every field* is press-only (Backfill forces it too, `backfill.py`): choosing it writes *When I press* with it, and
   *By itself* while it is on writes *Empty fields* with it — one write, one Undo.
 Without 順 Junban (or with it off) the card shows as it is and the rows don't.
+
+*Fill cards…* (S9) is the module's (`modules/junban/qt_fill_place.py`, lazy-imported: no module, no button): placed
+under *when* and shown while *When I press* is, it opens the cards Backfill would fill in the three rows' place (the page
+holds them hidden, `page.hold_rows`), and the card above shows the lit row's card with what the fill writes in it.
 """
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
@@ -27,6 +31,9 @@ from app.services import card_look
 PICTURE = "card_picture"
 REPLACE, AUTO = "junban_backfill_replace", "junban_auto_backfill"
 WATCHED = {catalog.FILLS_KEY, catalog.MARKS_KEY, REPLACE, AUTO, "enable_junban"}
+OPTION_ROWS = (catalog.CARD_ADDS, REPLACE, AUTO)     # the rows the fill list stands in for while it is open (S9)
+STALE = WATCHED | {"junban_backfill_deck", "junban_backfill_cards", "junban_backfill_fields",
+                   "junban_backfill_note_languages", "junban_url"}     # a preview made before one of these is stale
 MAKING = ("furigana", "pitch")           # `backfill.MAKING`, when the module is absent
 
 
@@ -156,6 +163,7 @@ class CardChapter:
         self.page = page
         self.chips = self.tiles = None
         self.tile_rows = {}
+        self.place = None                     # the module's `FillPlace` (S9), once *when* is built with the module here
         self.look = card_picture.CardLook()
         slot = page.custom_row(PICTURE)
         slot.layout().addWidget(self.look)
@@ -191,6 +199,8 @@ class CardChapter:
             self.chips.set_options([(key, CS.OPTIONS[catalog.CARD_ADDS][key], CS.CHIPS[key][2]) for key in keys])
             self.chips.set_value(catalog.value(catalog.ROW[catalog.CARD_ADDS], self.page._settings(), language))
         self.cards = [card_look.sample(language)]
+        if self.place is not None and settings_page._alive(self.place):
+            self.place.set_language(language)
         self._show()
         self.read()
 
@@ -229,7 +239,61 @@ class CardChapter:
         self.tile_rows[row.id] = tiles
         self.page.takes[row.id] = lambda v, r=row: self._take(r, v)
         self._lines(settings)
+        if row.id == AUTO:
+            self._make_place(tiles)
         return tiles
+
+    # --- the fill in place (S9; the module's widget) ---------------------------------------------------------- #
+    def _make_place(self, tiles):
+        """*Fill cards…* under *when*: the module's, placed once in the chapter's rows (just after *when*); it follows
+        *when*'s row shown or hidden (`_Follow`)."""
+        tiles.installEventFilter(_Follow(tiles, self._show_place))
+        if self.place is not None and settings_page._alive(self.place):
+            self._show_place()
+            return
+        try:
+            from modules.junban import qt_fill_place
+        except ImportError:
+            return
+        slab = self.page.slabs.get("card")
+        if slab is None:
+            return
+        self.place = qt_fill_place.FillPlace(self.page, slab.main)
+        self.place.opened.connect(self._opened)
+        self.place.lit.connect(self._lit)
+        index = next(i for i, r in enumerate(catalog.ROWS) if r.id == AUTO)
+        slab.place(self.place, index + 0.5, False)
+        self._show_place()
+
+    def _show_place(self):
+        """The bar shows with *when* and *When I press* chosen; the list, while it is open."""
+        place = self.place
+        if place is None or not settings_page._alive(place):
+            return
+        tiles = self.tile_rows.get(AUTO)
+        slab = self.page.slabs.get("card")
+        shows = place.is_open or (
+            tiles is not None and settings_page._alive(tiles) and slab is not None and tiles.isVisibleTo(slab)
+            and catalog.value_of(self.page._settings(), AUTO) is not True)
+        if place.isHidden() == shows:
+            place.setVisible(shows)
+
+    def _opened(self, on):
+        self.page.hold_rows(OPTION_ROWS, on, anchor=self.look)
+        self._show_place()
+
+    def _lit(self, note):
+        """The lit row's card (None: his cards again)."""
+        if not settings_page._alive(self.look):
+            return
+        card = card_look.place(note, self.page._settings(), self.page.language) if note else None
+        if card is None:
+            self._show()
+            return
+        settings = self.page._settings()
+        chips = catalog.value(catalog.ROW[catalog.CARD_ADDS], settings, self.page.language)
+        self.look.picture.fills = True
+        self.look.show_cards([card], chips, self.page.language)
 
     def _take(self, row, value):
         """*Every field* is press-only: a choice that would leave both on writes the other key with it (one write,
@@ -263,18 +327,35 @@ class CardChapter:
             tile.line.setVisible(bool(line))
 
     def _written(self, keys):
-        if not WATCHED & set(keys or ()) or not settings_page._alive(self.look):
+        keys = set(keys or ())
+        if STALE & keys and self.place is not None and settings_page._alive(self.place):
+            self.place.stale()
+        if not WATCHED & keys or not settings_page._alive(self.look):
             return
         settings = self.page._settings()
         self._lock(settings)
         self._lines(settings)
         self._why(settings)
         self._show()
+        self._show_place()
 
     def _why(self, settings):
         slab = self.page.slabs.get("card")
         if slab is not None and S.SECTION_WHY.get("card"):
             slab.why.setVisible(catalog.value_of(settings, "enable_junban") is True)
+
+
+class _Follow(QObject):
+    """*when*'s tiles shown or hidden (its row's rule, a search, the fold): `then()`."""
+
+    def __init__(self, parent, then):
+        super().__init__(parent)
+        self.then = then
+
+    def eventFilter(self, _obj, event):
+        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self.then()
+        return False
 
 
 def _chapter(page):

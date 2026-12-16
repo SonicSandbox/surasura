@@ -67,7 +67,7 @@ KEY_WORDS = {"anki_deck_name": "the deck", "anki_note_type": "the note type", "a
              "ankiconnect_url": "Surasura's AnkiConnect address"}
 # A5F2: a profile Surasura's setting names that Anki Miner lacks (`choose_profile`): what to do, never "make it in
 # Anki Miner"
-PROFILE_MADE = "Surasura makes it for you: Settings → Anki & mining → Finish its setup…"
+PROFILE_MADE = "Surasura makes it for you: Settings → Tools → Finish its setup…"
 PROFILE_UPDATE = ("Choose a profile Anki Miner has in Surasura's settings, or update Anki Miner from Surasura so "
                   "Surasura can make it.")
 PROGRESS = "progress.json"      # a run's progress, in its folder (API.md; written at most every 0.25 s)
@@ -1170,7 +1170,7 @@ def choose_profile(info, listed, name):
         return next((entry.get("id") for entry in listed if entry.get("active")), None)
     raise AnkiMinerError("needs-you", f'Anki Miner has no profile called "{DEFAULT_PROFILE}", which an Anki Miner '
                          "older than 3.7 needs to make Surasura's cards. Update Anki Miner from Surasura (Settings → "
-                         "Anki & mining).")
+                         "Tools).")
 
 
 # --------------------------------------------------------------------------- #

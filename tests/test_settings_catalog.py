@@ -414,7 +414,7 @@ def test_your_own_cards_is_one_choice_and_their_tag_sits_under_it_never_greyed()
     "first". Now one choice writes `junban_order_all` (First → False, In your list's order → True) and *Their tag* is
     indented under it, shown under both choices (the tag keeps a card from being suspended either way)."""
     row, tag = catalog.ROW["junban_order_all"], catalog.ROW["junban_own_tag"]
-    assert (row.kind, row.keys, row.options, row.group) == ("choice", ("junban_order_all",), (False, True), "in_anki")
+    assert (row.kind, row.keys, row.options, row.section) == ("choice", ("junban_order_all",), (False, True), "ahead")
     assert (tag.kind, tag.keys, tag.sub) == ("text", ("junban_own_tag",), True)
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("junban_own_tag") == ids.index("junban_order_all") + 1
@@ -732,9 +732,10 @@ def test_junban_rows_follow_its_switch_but_put_anki_back_stays_and_backfill_leav
     off = _shown({"enable_junban": False}, "ja")
     assert {"enable_junban", "put_back"} <= off
     assert not {"junban_scope", "junban_order", "junban_door", "junban_chunk_size"} & off
-    ids = [section.id for section in catalog.sections({"enable_junban": False}, "ja", EVERYTHING)]
-    assert "junban" in ids and "backfill" not in ids
-    assert "backfill" in [section.id for section in catalog.sections({}, "ja", EVERYTHING)]
+    # S2: Backfill's rows are Card look's; with Junban off only the fold's Connect rows could show there
+    on = {row.id for row in catalog.rows("card")} & _shown({"enable_junban": True}, "ja")
+    assert {"backfill_patterns", "junban_backfill_replace"} <= on
+    assert not {row.id for row in catalog.rows("card")} & off
 
 
 def test_connects_rows_show_only_with_its_switch_on():
@@ -778,8 +779,8 @@ def test_download_covers_is_a_connections_toggle_writing_only_its_key_and_remove
     under it — shown in both languages, the switch off or on (old covers can be removed). In Content since Fine-tune
     (Mado-EZA, EZ-4 §2.4: the covers read with the library)."""
     row, remove = catalog.ROW["covers_download"], catalog.ROW["remove_downloaded_covers"]
-    assert (row.section, row.kind, row.keys) == ("content", "toggle", ("covers_download",))
-    assert (remove.section, remove.kind, remove.keys, remove.sub) == ("content", "action", (), True)
+    assert (row.section, row.kind, row.keys) == ("library", "toggle", ("covers_download",))
+    assert (remove.section, remove.kind, remove.keys, remove.sub) == ("library", "action", (), True)
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("remove_downloaded_covers") == ids.index("covers_download") + 1
     for language in ("ja", "zh"):
@@ -840,10 +841,11 @@ def test_an_empty_search_is_every_visible_row_and_a_miss_is_none():
 
 
 def test_reveal_targets_and_written_keys_find_their_rows():
-    assert catalog.locate("known") == ("known", None)
-    assert catalog.locate("mine_line") == ("anki", "mine_line")
-    assert catalog.locate("soon_line") == ("content", "soon_line")
-    assert catalog.locate("logic.names_kanji") == ("parsing", "names_kanji")
+    assert catalog.locate("know") == ("know", None)
+    assert catalog.locate("known") == ("know", None)                    # S2: a section id from before the chapters
+    assert catalog.locate("mine_line") == ("ahead", "mine_line")
+    assert catalog.locate("soon_line") == ("library", "soon_line")
+    assert catalog.locate("logic.names_kanji") == ("words", "names_kanji")
     assert catalog.locate("koe_voice") is None and "koe_voice" in catalog.NOT_SHOWN    # Speech's: no row (D15)
     assert catalog.locate("app_theme") is None
     assert catalog.rows_for(["logic.selection.auto"]) == ["level"]
@@ -853,6 +855,8 @@ def test_reveal_targets_and_written_keys_find_their_rows():
 def test_every_row_section_choice_and_door_has_its_words():
     """Tooltips on every button and toggle (D17); a help line is one line; the readout never says "% known" (S4)."""
     for row in catalog.ROWS:
+        if row.id in catalog.PICTURES:      # S2: a chapter's picture, hidden until its chapter file draws it
+            continue
         assert row.id in S.ROWS and row.tip, row.id
         assert "\n" not in row.label, row.id
         # Anki Miner's card alone: Sonic's two lines for Zero, broken before "He's" (2026-10-30)
@@ -1022,7 +1026,7 @@ def test_make_cards_for_me_waits_for_anki_miner_as_one_line_that_says_so():
     assert "connect_enabled" in on and "connect_needs_miner" not in on
     assert {"connect_every_word", "mine_line"} <= on                       # Connect's own rows follow its switch
     row = catalog.ROW["connect_needs_miner"]
-    assert row.section == "anki" and row.keys == () and row.label == "Cards made for you"
+    assert row.section == "ahead" and row.keys == () and row.label == "Cards made for you"
     assert row.help == S.CARDS_WHY and row.tip                       # what you get: behind its ? (Kantan-S2)
     assert catalog.help_line(row, {}, "ja") == S.NEEDS_MINER             # what it needs: its line, in sight
     assert "connect_needs_miner" in catalog.find("needs anki miner", {}, "ja", NO_MINER)   # the line in sight finds it
@@ -1074,8 +1078,8 @@ def test_what_counts_as_known_is_one_row_always_shown_and_red_or_green_is_never_
     Mado-LT (3.0.18): the row is the loop's ✓ Known move card, moved to Anki & mining (one home); the picks leave out
     the loop's two flags as they are now (red and green by default)."""
     row = catalog.ROW["known_from_anki"]
-    assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "tablets", ("known_from_anki",))
-    assert row.group == "loop" and "anki_sync_include_suspended" not in catalog.ROW
+    assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "tablets", ("known_from_anki",))
+    assert "anki_sync_include_suspended" not in catalog.ROW
     assert "known_from_anki" in _shown(CONNECT_ON, "ja") and "known_from_anki" in _shown({}, "ja")
     picks = [v for v, _label, _line in catalog.options(row, {}, "ja")]
     assert picks == ["suspended", "marked", "flag:2", "flag:4", "flag:5", "flag:6", "flag:7"]
@@ -1127,7 +1131,7 @@ def test_cards_for_every_new_word_is_one_switch_under_more_options_and_the_study
     Level decides, *Cards for every new word* (a switch under Connect's More options, counted in the cap) adds the
     rest; 順's *Order* is the list's *Study order*, in Settings › Level, shown with or without 順."""
     row = catalog.ROW["connect_every_word"]
-    assert (row.section, row.kind, row.adv, row.keys) == ("anki", "toggle", True, ("connect_every_word",))
+    assert (row.section, row.kind, row.adv, row.keys) == ("ahead", "toggle", True, ("connect_every_word",))
     assert "connect_every_word" in _shown(CONNECT_ON, "ja") and "connect_every_word" not in _shown({}, "ja")
     assert "Keep up to" in row.help and len(row.tip.split()) <= 12
     order = catalog.ROW["study_order"]
@@ -1141,7 +1145,7 @@ def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_
     for videos kept elsewhere — under Anki & mining's *More options*, with Connect on. SETTINGS-PASS: *More video
     folders* read as the journey's search; named for what it holds, its ? says only card clips and pictures read it."""
     row = catalog.ROW["connect_video_folders"]
-    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "Videos kept elsewhere")
+    assert (row.section, row.adv, row.kind, row.label) == ("ahead", True, "list", "Videos kept elsewhere")
     assert "sound and pictures" in row.help and "searched already" in row.help
     assert len(row.tip.split()) <= 12
     assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" not in _shown({}, "ja")
@@ -1161,33 +1165,37 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
     assert row_id in catalog.find(query, CONNECT_ON, "ja", EVERYTHING)
 
 
-# SETTINGS-PASS (3.0.22; the parts' names PROVISIONAL): Anki & mining in four parts, each row once
-ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
-                              "connect_sentence_dial")),
-              ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
-              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",     # SWAP-ASK
-                        "loop_ignore_flag")),
-              ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
-                                "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
-                                "connect_zh_word_audio", "unmined_words")),
-              ("in_anki", ("junban_order_all", "junban_own_tag")))
+# S2 (the Settings revamp, BUILD-PLAN register § Left): each chapter's rows in sight — the rest in its fold
+IN_SIGHT = {
+    "know": ("anki_connection", "known_road", "anki_decks", "known_import"),
+    "level": ("level", "study_order"),
+    "words": ("ignore_names", "phrase_rows", "count_song_lyrics"),
+    "focus": ("sentence_sources",),
+    "line": ("connect_sentence_dial",),
+    "length": ("sentence_length", "max_chars"),
+    "spoil": ("spoilers", "keep_watched"),
+    "card": ("backfill_patterns", "backfill_sentence", "backfill_furigana", "backfill_pitch", "junban_tag_markers",
+             "junban_backfill_replace", "junban_auto_backfill"),
+    "ahead": ("connect_enabled", "connect_needs_miner", "mine_line", "connect_prestudied_only", "connect_backlog_cap",
+              "new_cards_a_day", "connect_open_anki"),
+    "flags": ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"),
+    "library": ("library_folders", "placing_rules", "finish_cards", "covers_download", "remove_downloaded_covers"),
+    "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
+    "app": ("text_size", "update_check_enabled", "auto_update_enabled", "app_motion", "telemetry_enabled"),
+}
 
 
-def test_anki_and_minings_rows_stand_in_four_parts_each_under_one_header_then_more_options():
-    """SETTINGS-PASS: what you get (*Your cards*, then *Card sound*), your moves in Anki (*While you review*), when and
-    how much is mined (*How mining runs*), *Cards already in Anki*; the rest under More options, *While cards are made*
-    and *Trust my subtitles' timing* among them. Each part's header is drawn by its first row alone (the page draws a
-    row's group above it): a header on a second row of a part draws the name twice (Card sound's did three times)."""
-    rows = catalog.rows("anki")
-    main = [r for r in rows if not r.adv]
-    assert [r.id for r in main] == [row_id for _group, ids in ANKI_PARTS for row_id in ids]
-    for group, ids in ANKI_PARTS:
-        assert [catalog.ROW[row_id].group for row_id in ids] == [group] + [None] * (len(ids) - 1), group
-        assert S.GROUPS[group]
-    assert [S.GROUPS[g] for g, _ids in ANKI_PARTS[:4]] == ["Your cards", "Card sound", "While you review",
-                                                           "How mining runs"]
-    assert all(r.adv for r in rows[len(main):]), "every main row first, then More options"
-    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= {r.id for r in rows if r.adv}
+def test_each_chapter_shows_the_rows_r7_draws_and_folds_the_rest():
+    """S2: a chapter is its question, one picture, a few rows in sight and the fold (DESIGN-LANGUAGE § 4). The rows in
+    sight are the design's (a row added in sight by mistake grows every learner's page); the fold takes the rest, *While
+    cards are made* and *Trust my subtitles' timing* among them; no group headers inside a chapter (the fold is its
+    only part)."""
+    for chapter, ids in IN_SIGHT.items():
+        rows = [r for r in catalog.rows(chapter) if r.id not in catalog.PICTURES]
+        assert tuple(r.id for r in rows if not r.adv) == ids, chapter
+        assert all(r.group is None for r in rows), chapter
+    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= \
+        {r.id for r in catalog.rows("ahead") if r.adv}
 
 
 # Junban's switch as its module's default sets it: `enable_junban`'s default lives only in modules/junban
@@ -1226,10 +1234,10 @@ def test_the_closed_doors_are_gone_and_the_links_block_holds_three_pages_each_in
     assert not gone & set(catalog.ROW)
     block = catalog.ROW["surasura"]
     assert (block.section, block.kind, block.options) == ("app", "links", ("github", "discord", "website"))
-    assert catalog.ROWS[-1] is block                                   # the App section's last block, its own
+    assert catalog.rows("app")[-1] is block                            # the App chapter's last block, its own
     assert {S.LINK_URLS[p] for p in block.options} == {S.STAR_URL, S.DISCORD_URL, S.WEBSITE_URL}
     assert all(label and tip for label, tip, _url in S.LINKS.values())
-    assert catalog.ROW["how_parsing_works"].section == "parsing"       # where it belongs, never in the block
+    assert catalog.ROW["how_parsing_works"].section == "words"         # where it belongs, never in the block
     assert catalog.ROW["enable_youtube_preview"].door == ("youtube-preview",)
     assert "extract" not in catalog.doors() and "youtube-downloader" not in catalog.doors()   # + Add has them
 
@@ -1292,15 +1300,13 @@ def test_the_three_move_cards_sit_together_in_anki_and_mining_known_swap_ignore(
     # is on (`read_known_signal`), so their cards show only then — Known's always (the plain sync reads it too)
     # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block; SWAP-ASK:
     # *Cards Surasura didn't make* under it)
-    ids = [r.id for r in catalog.ROWS]
-    at = ids.index("known_from_anki")
-    block = [rid for rid in ids[at:at + 5] if not catalog.ROW[rid].sub]
-    assert block == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
-    assert ids[at:at + 5] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",
-                              "loop_ignore_flag"]
+    # S2: the three are the Flags chapter, in sight; *Swap gives* and *Cards Surasura didn't make* in its fold
+    ids = [r.id for r in catalog.rows("flags") if not r.adv and r.id not in catalog.PICTURES]
+    assert ids == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
+    assert [r.id for r in catalog.rows("flags") if r.adv][:2] == ["swap_in_place", "swap_not_ours"]
     for rid in catalog.MOVE_ROWS[1:]:
         row = catalog.ROW[rid]
-        assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "select", (rid,))
+        assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "select", (rid,))
         assert rid in _shown(CONNECT_ON, "ja") and rid not in _shown({}, "ja")
         assert len(row.tip.split()) <= 12 and row.help and rid in settings_placement.PLACED
     assert [catalog.ROW[r].label for r in catalog.MOVE_ROWS] == ["✓ Known", "⇄ Swap", "✕ Ignore"]

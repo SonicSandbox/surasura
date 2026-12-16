@@ -506,7 +506,7 @@ MAKE_DECK_VERB = "Finish its setup (a new deck)"
 SAID_DECK_MADE = " Surasura made the deck “{deck}” in Anki."
 SAID_DECK_KNOWN = " Its cards count as words you know."
 DECK_KNOWN_NOT_SAVED = (" Surasura couldn't add it to the decks it reads your known words from: add it in Settings → "
-                        "Anki & mining.")
+                        "Known words.")
 
 
 def _make_deck(settings, language, deck, save):

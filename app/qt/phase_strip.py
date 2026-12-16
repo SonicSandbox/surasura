@@ -83,10 +83,11 @@ PAUSED_TOKEN = "accent-2"       # Mado-PZ: a paused circle's ring and its badge 
 #                                 `warn`, amber is a decision's — a7)
 BADGE = 0.40                    # the paused circle's badge (two bars on a disc at the ring's lower right): its
 #                                 diameter, a share of the circle's side
-# What a press opens (`SettingsPage.reveal`'s targets: a section id or a row id): 届 the library folders (Sources),
-# ス Generate's level, Anki Miner the cards Connect makes, 順 Junban's section, Anki the known-words sync
+# What a press opens (`SettingsPage.reveal`'s targets: a chapter id or a row id): 届 the library folders (Sources),
+# ス Generate's level, Anki Miner the cards Connect makes, 順 Junban's switch (Tools' rows since S2), Anki the Known
+# words chapter
 SETTINGS = {phase.ARRIVALS: "library_folders", phase.SURASURA: "level", phase.MINER: "connect_enabled",
-            phase.JUNBAN: "junban", phase.ANKI: "known"}
+            phase.JUNBAN: "enable_junban", phase.ANKI: "know"}
 STANDING = {phase.JUNBAN: "replan", phase.MINER: "connect"}   # a circle -> its standing line's snapshot field
 SHOWS = frozenset({phase.MINER, phase.JUNBAN})   # the circles whose running work can be seen somewhere (try a9.1)
 

@@ -30,16 +30,18 @@ KEPT_OFF = {
 
 
 # --- the heads, the order, the nav following the scroll -------------------------------------------------------- #
-def test_the_sections_stand_under_three_heads_cards_library_app_each_once_in_page_order():
+def test_the_chapters_stand_under_four_acts_each_once_in_page_order_setup_first_and_tools_last():
+    # S2 (the Settings revamp): Your words · Your sentences · Your cards · Your shelf over r7's 13 chapters; ★ Your
+    # setup above them until the route (S3), Tools below them, under no act, until its own screen (S3 / S13)
     heads = [head for head, _sections in catalog.HEADS]
-    assert heads == ["cards", "library", "app"]
+    assert heads == ["words", "sentences", "cards", "shelf"]
     order = [s.id for s in catalog.SECTIONS]
     headed = [section for _head, sections in catalog.HEADS for section in sections]
-    assert sorted(headed) == sorted(set(order) - {"setup"})          # every section but Your setup, once
-    assert order == ["setup"] + headed                               # the page's order is the heads' order
-    assert {S.HEADS[h] for h in heads} == {"Cards", "Library", "App"}
-    # the round-1 placing (EZ-4 §2.4): the covers' two rows read with Content
-    assert catalog.ROW["covers_download"].section == catalog.ROW["remove_downloaded_covers"].section == "content"
+    assert sorted(headed) == sorted(set(order) - {"setup", "tools"})  # every chapter once
+    assert order == ["setup"] + headed + ["tools"]                  # the page's order is the acts' order
+    assert [S.HEADS[h] for h in heads] == ["Your words", "Your sentences", "Your cards", "Your shelf"]
+    # the round-1 placing (EZ-4 §2.4): the covers' two rows read with the library
+    assert catalog.ROW["covers_download"].section == catalog.ROW["remove_downloaded_covers"].section == "library"
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -112,7 +114,7 @@ def test_a_search_typed_deep_in_the_page_shows_its_matches_from_the_top(qapp, la
     QApplication.processEvents()
     assert bar.maximum() > page.scroll.viewport().height()          # (still longer than its view)
     assert bar.value() == 0
-    assert page._in_view(page.rows["anki_sync_auto"])               # Known words' match, the page's first
+    assert page._in_view(page.rows["anki_connection"])              # Known words' match, the page's first chapter
     assert store.calls == []
 
 
@@ -128,13 +130,16 @@ def test_at_the_defaults_no_value_row_reads_changed_in_either_language():
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_changed_row_has_a_dot_whose_hover_names_the_default_and_whose_click_puts_it_back(qapp, language):
     page, store = make_page(dict(ALL_ON, connect_send_grammar=False), language)
+    page.fold("card")                                    # S2: *Send grammar words* is Card look's fold's
+    page.fold("ahead")
+    QApplication.processEvents()
     view = page.rows["connect_send_grammar"]
     assert view.dot.isVisibleTo(page)
     tip = view.dot.toolTip()
     assert tip.startswith(S.CHANGED_NAME) and S.TOGGLE_STATE[True] in tip and "• Click" in tip
-    # rows at their defaults carry none (the Anki address, Generate's settle: never touched in this file)
-    assert not page.rows["anki_connect_url"].dot.isVisibleTo(page)
-    assert not page.rows["journey_settle_s"].dot.isVisibleTo(page)
+    # rows at their defaults carry none (the Anki address, *Never longer than*: never touched in this file)
+    assert page.rows["anki_connect_url"].isVisibleTo(page) and not page.rows["anki_connect_url"].dot.isVisibleTo(page)
+    assert page.rows["max_chars"].isVisibleTo(page) and not page.rows["max_chars"].dot.isVisibleTo(page)
     view.dot.click()
     assert store.calls == [({"connect_send_grammar": True}, None)]       # its own key, nothing else
     store.land()
@@ -206,7 +211,7 @@ def test_reset_never_touches_usage_counts_updates_automation_language_folders_or
 def test_reset_puts_a_sections_rows_back_including_two_switches_of_one_list():
     # Backfill's two switches share `junban_backfill_fills`: both flipped, the reset makes one list of both defaults
     settings = {"junban_backfill_fills": ["sentence"], "junban_backfill_replace": True}
-    rows = catalog.rows("backfill")
+    rows = catalog.rows("card")                         # (Card look's, Backfill's rows since S2)
     changes = catalog.reset_changes(rows, settings, "ja")
     defaults = catalog.defaults()
     assert changes == {"junban_backfill_fills": catalog.plain(defaults["junban_backfill_fills"]),
@@ -218,7 +223,7 @@ def test_reset_section_writes_once_keeps_the_exceptions_and_its_undo_puts_every_
     # differs from what it stores (*Where a sentence came from*: hover)
     data = dict(ALL_ON, **KEPT_OFF, line_player=False, source_display="hover", journey_word_size="l")
     page, store = make_page(data, "ja")
-    slab = page.slabs["reading"]
+    slab = page.slabs["journey"]
     assert slab.reset.isVisibleTo(page)
     slab.reset.click()
     (changes, update), = store.calls
@@ -226,7 +231,7 @@ def test_reset_section_writes_once_keeps_the_exceptions_and_its_undo_puts_every_
     # (*Where a sentence came from* back to its default in the page's words: the icon; "off" read so before the cut)
     assert changes == {"line_player": True, "source_display": "icon", "journey_word_size": "m"}
     message, undo = page.last_toast
-    assert message == S.RESET_DONE.format(section=S.SECTIONS["reading"])
+    assert message == S.RESET_DONE.format(section=S.SECTIONS["journey"])
     store.land()
     store.calls.clear()
     undo()
@@ -242,7 +247,7 @@ def test_reset_section_writes_once_keeps_the_exceptions_and_its_undo_puts_every_
 def test_reset_with_nothing_to_put_back_writes_nothing_and_says_so(qapp):
     # always lit, so a row's click never repaints the section's head (S19); pressed in vain it says so
     page, store = make_page({}, "ja")
-    slab = page.slabs["sentences"]
+    slab = page.slabs["length"]
     assert slab.reset.isVisibleTo(page) and slab.reset.isEnabled() and slab.reset.toolTip() == S.RESET_SECTION_TIP
     slab.reset.click()
     assert store.calls == [] and page.last_toast == (S.RESET_NOTHING, None)
@@ -253,24 +258,26 @@ def test_reset_while_searching_puts_back_only_the_rows_the_search_shows(qapp):
     page.search.edit.setText("audio")                     # Journey shows its audio row, not *Word size*
     QApplication.processEvents()
     assert page.rows["line_player"].isVisibleTo(page) and not page.rows["journey_word_size"].isVisibleTo(page)
-    page.slabs["reading"].reset.click()
+    page.slabs["journey"].reset.click()
     assert store.calls == [({"line_player": True}, None)]
 
 
 # --- a closed fold's values on one line -------------------------------------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_closed_fold_shows_its_rows_values_on_one_line_and_never_moves_the_page(qapp, language):
+    # (S2: Level's fold — *Never longer than*, this test's row before, is in sight in Length now)
     page, store = make_page(ALL_ON, language)
-    slab = page.slabs["sentences"]
+    slab = page.slabs["level"]
     words = slab.folded.text()
-    max_chars = catalog.ROW["max_chars"]
-    assert S.FOLDED_VALUE.format(label=max_chars.label, value="150") in words
+    row = catalog.ROW["min_count"]
+    was = catalog.words_of(row, ALL_ON, language)
+    assert S.FOLDED_VALUE.format(label=row.label, value=was) in words
     height = slab.more_row.height()
-    store.outside({"logic.context.max_chars": 220})
+    store.outside({"logic.selection.min_count": 7})
     QApplication.processEvents()
-    assert S.FOLDED_VALUE.format(label=max_chars.label, value="220") in slab.folded.text()
+    assert was != "7" and S.FOLDED_VALUE.format(label=row.label, value="7") in slab.folded.text()
     assert slab.more_row.height() == height
-    page.fold("sentences")                                      # opened: the rows themselves say it
+    page.fold("level")                                          # opened: the rows themselves say it
     assert slab.folded.text() == ""
 
 def test_a_per_language_undo_after_the_language_changed_writes_nothing(qapp):

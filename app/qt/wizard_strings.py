@@ -176,7 +176,7 @@ FOLDER_REMOVE_TIP = "Leave it out: nothing is read from it."
 FOLDER_REFUSED = "{folder}: {why}"
 # K6: a folder inside the ones picked that is never read (a backup, a game's files), skipped before the first look
 SKIP_FOLDER = "Skip a folder…"
-SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Content "
+SKIP_FOLDER_TIP = ("Choose a folder inside one you picked to never read.\n• Nothing in it changes; Settings › Library "
                    "reads it again")
 SKIP_TITLE = "A folder Surasura never reads"
 SKIPPED_ROW = "Skipped: {folder}"
@@ -219,7 +219,7 @@ KEEP_ORDER_MOVES = ("It moves the 1 new card in {deck}. Another deck? Pick it be
                     "It moves the {n:,} new cards in {deck}. Another deck? Pick it below.")    # Kantan-T (PROVISIONAL)
 DECK = "New cards are in"
 DECK_PICK_TIP = ("The deck of new cards Surasura keeps in order.\n"
-                 "• Change it later: Settings › Card order › Junban…")
+                 "• Change it later: Settings › Tools › Junban…")
 LATER = "Cards for words not on your list"
 LATER_NAME = "Cards for words not on your list"
 LATER_CHOICES = {"leave": "Leave them", "mark": "Mark them", "aside": "Set them aside"}
@@ -385,7 +385,7 @@ NOT_STARTED = "Your list couldn't start: press Generate at the top when you're r
 # --- ONB-1: *Your start* (Sonic § 102 / § 105, 2026-11-26; every word PROVISIONAL) — after *Your list*, while the first
 # cards wait for the learner's yes: three starts on his own show, its *Start* the yes (nothing is mined before it)
 START_TITLE = "How would you like to start?"
-START_ABOUT = "Choose how many cards Surasura makes at first. Change it any time in Settings › Anki & mining."
+START_ABOUT = "Choose how many cards Surasura makes at first. Change it any time in Settings › Ahead."
 START_ABOUT_NAME = "About how to start"
 START_TOP = "{title} is at the top"
 START_PACE = "{n} new cards a day"

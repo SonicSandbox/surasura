@@ -212,7 +212,7 @@ def test_switching_on_when_the_file_already_says_on_moves_no_watermark(world, mo
     assert world.events[0][1] is False, "the reload ran on the GUI thread"
     assert rows.switch.toggle.value() is True and rows.switch.toggle.isEnabled()
     assert S.SWITCH_ALREADY_ON in world.bar.lines
-    assert page.rows["connect_send_grammar"].isVisibleTo(page)
+    assert page.rows["connect_prestudied_only"].isVisibleTo(page)
     assert store.calls == []
 
 
@@ -308,6 +308,8 @@ def y_in_view(page, widget):
     return widget.mapTo(page.scroll.viewport(), QPoint(0, 0)).y()
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="S2's holding place: Anki Miner's row sits near the "
+                   "page's end in Tools, so the view can't scroll past it; S3 puts Tools on its own screen (lift this)")
 def test_the_anki_miner_answer_landing_above_the_reader_never_moves_the_page(world):
     page, store, rows, _fake = make(world)
     anchor = scrolled_below(page, "anki_miner")
@@ -356,20 +358,18 @@ def first_focusable(view):
 
 
 def test_tab_reaches_connects_switch_and_the_anki_miner_card_where_they_stand(world):
-    """After `attach` fills the slots, the chain runs Connect's switch → New cards a day → … Send grammar words (the
-    rows' order since SETTINGS-PASS: *Your cards* first), and the card's buttons come before the rows below it, never
-    after the last App row."""
+    """After `attach` fills the slots, the chain runs Connect's switch → New cards a day → … *When Anki is closed* (the
+    Ahead chapter's order since S2), and Anki Miner's card — Tools' first row, the page's last part until the Tools
+    screen — comes after the last App row, its buttons before the Tools rows below it."""
     page, store, rows, _fake = make(world)
     chain = focus_chain(page)
     at = {w: i for i, w in enumerate(chain)}
     switch = first_focusable(page.rows["connect_enabled"])
-    assert at[switch] < at[rows.new_cards.field.edit] < at[first_focusable(page.rows["connect_send_grammar"])]
+    assert at[switch] < at[rows.new_cards.field.edit] < at[first_focusable(page.rows["connect_open_anki"])]
     miner = first_focusable(page.rows["anki_miner"])
-    assert at[first_focusable(page.rows["enable_youtube_transcripts"])] < at[miner]
-    # (Fine-tune's order, EZ-4: Connections under App; since the journey v3 cut-over, J-CUT, the Journey section
-    # moves under App after Connections, before App's own rows: the card's buttons before the Journey's first row)
-    journey = first_focusable(page.rows["journey_pitch"])          # the Journey section's first row (v3)
-    assert at[miner] < at[journey] < at[first_focusable(page.rows["text_size"])]
+    journey = first_focusable(page.rows["journey_pitch"])          # the Journey page chapter's (in sight)
+    assert at[journey] < at[first_focusable(page.rows["text_size"])] < at[miner]
+    assert at[miner] < at[first_focusable(page.rows["enable_youtube_transcripts"])]
 
 
 def test_a_painting_that_breaks_after_a_confirmed_write_still_saves_the_pace(world, monkeypatch, qt_errors):

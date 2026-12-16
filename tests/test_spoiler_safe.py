@@ -288,10 +288,10 @@ def test_a_generate_with_nothing_else_changed_redraws_when_the_files_let_in_move
 
 # --- the Settings page's row ------------------------------------------------------------------------------------------ #
 
-def test_the_row_is_one_choice_of_three_steps_in_sentences_main_rows():
+def test_the_row_is_one_choice_of_three_steps_in_sight_in_the_spoilers_chapter():
     from app.qt import settings_catalog as catalog, settings_strings as S
     row = next(r for r in catalog.ROWS if r.id == "spoilers")
-    assert (row.section, row.kind, row.keys, row.adv) == ("sentences", "choice", ("logic.spoilers",), False)
+    assert (row.section, row.kind, row.keys, row.adv) == ("spoil", "choice", ("logic.spoilers",), False)   # S2
     assert row.options == ("allowed", "next", "none")
     assert [S.OPTIONS["spoilers"][o] for o in row.options] == ["Allowed", "Next episode only", "None"]
     assert row.label == "Spoilers" and row.tip

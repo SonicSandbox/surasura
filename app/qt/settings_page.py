@@ -69,7 +69,9 @@ SLICE_MS = 4.0                  # the GUI thread's step (charter §4): what a sl
 BUILD_MS = 2.5                  # rows built and shown until then; the section's layout fills the rest
 BIG = 10 ** 6                   # a number field's ceiling where the catalog names none
 # What a store line reveals until P6 draws it (the RUNBOOK: until then, the switch's row / the Content section)
-FALLBACK = {"mine_line": "connect_enabled", "soon_line": "content", "connect_enabled": "connect_needs_miner"}
+FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_enabled": "connect_needs_miner",
+            # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
+            "card": "enable_junban"}
 PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
@@ -2336,6 +2338,8 @@ class SettingsPage(QWidget):
         settings, ctx = self._settings(), self._ctx()
         if row_id in FALLBACK:
             self._attach_for(frozenset((catalog.ROW[row_id].section,)))     # (its slot filled before it is read)
+        if row_id is None and section_id in FALLBACK and not self._section_shows(section_id, settings, ctx):
+            section_id, row_id = catalog.locate(FALLBACK[section_id])     # a chapter with nothing shown: its fallback
         if row_id is not None and (not self._visible(catalog.ROW[row_id], settings, ctx)
                                    or (row_id in FALLBACK and not self.slots[row_id].layout().count())):
             fallback = FALLBACK.get(row_id, section_id)

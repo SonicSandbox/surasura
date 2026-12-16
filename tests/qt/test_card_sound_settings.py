@@ -72,6 +72,7 @@ def world(qapp, monkeypatch, tmp_path):
 def _page(world, language, toasts=True):
     from tests.qt.test_settings_live import make
     page, store, shell = make(world["fakes"], data={"connect_enabled": True}, language=language)
+    page.fold("card")                                   # S2: the two rows are Card look's fold's
     if toasts:
         shell.toasts = Toasts()
     return page, store, shell
@@ -86,34 +87,32 @@ def _seed(world, language):
         assert cs.recount(anki, ledger, language, MAPPING, None)["real"] == 2
 
 
-def test_both_rows_sit_under_the_one_card_sound_header_filled_by_the_live_page():
-    # why: a header on each row drew *Card sound* three times (SETTINGS-PASS): the AI voice's row carries it, its slot
-    # is made whatever the module, and the header stands over every row up to the next one
+def test_add_and_remove_sound_sit_together_in_card_looks_fold_filled_by_the_live_page():
+    # why: S2 (the Settings revamp) put both rows in *How should your card look?*'s fold, side by side, with no header
+    # inside the chapter (the fold is its only part); the AI voice's own row is a tool's (Tools, S3 / S14)
     rows = [r.id for r in catalog.ROWS]
-    assert rows.index("card_sound_add") == rows.index("ai_audio") + 1
     assert rows.index("card_sound_remove_ai") == rows.index("card_sound_add") + 1
-    assert catalog.ROW["ai_audio"].group == "card_sound"
     for row_id in ("card_sound_add", "card_sound_remove_ai"):
         row = catalog.ROW[row_id]
-        assert row.group is None and row.kind == "custom" and row.keys == ()
+        assert (row.section, row.adv, row.group) == ("card", True, None)
+        assert row.kind == "custom" and row.keys == ()
         assert catalog.FILLED_BY[row_id] == "app.qt.settings_live" and row.label and row.tip and row.help
+    assert (catalog.ROW["ai_audio"].section, catalog.ROW["ai_audio"].group) == ("tools", "in_surasura")       # S2: r2's heading over it
 
 
 @pytest.mark.parametrize("lang, found", [("ja", "all"), ("ja", "no voice"), ("zh", "all")])
-def test_the_page_draws_one_card_sound_header_and_anki_and_minings_parts_top_to_bottom(qapp, lang, found):
-    # why (SETTINGS-PASS): the page drew *Card sound* over each of its three rows; one header now, shown while any row
-    # under it shows — the AI voice's row only with its module in Japanese, *Add sound* in both languages
-    from PyQt6.QtCore import QPoint
+def test_card_look_draws_no_header_and_its_fold_shows_add_sound_while_tools_holds_the_ai_voice(qapp, lang, found):
+    # why (SETTINGS-PASS, then S2): the page once drew *Card sound* over each of three rows; in a chapter no group
+    # header is drawn at all — *Add sound* shows in Card look's fold in both languages, the AI voice's row in Tools only
+    # with its module in Japanese
     from PyQt6.QtWidgets import QLabel
     from tests.qt.test_settings_page import ALL_ON, EVERYTHING, make_page
     page, _store = make_page(ALL_ON, lang, found=EVERYTHING if found == "all" else EVERYTHING - {"modules.irodori"})
-    slab = page.slabs["anki"]
-    names = sorted(((w.mapTo(page, QPoint(0, 0)).y(), w.accessibleName()) for w in slab.findChildren(QLabel)
-                    if w.objectName() == "settingsgroup" and w.isVisibleTo(page)))
-    shown = [name for _y, name in names]
-    assert shown.count("Card sound") == 1
-    assert shown[:5] == ["Your cards", "Card sound", "While you review", "How mining runs", "Cards already in Anki"]
-    assert page.rows["card_sound_add"].isVisibleTo(page)
+    slab = page.slabs["card"]
+    assert not [w for w in slab.findChildren(QLabel) if w.objectName() == "settingsgroup" and w.isVisibleTo(page)]
+    assert not page.rows["card_sound_add"].isVisibleTo(page), "in the fold until it opens"
+    page.fold("card")
+    assert wait_until(lambda: page.rows["card_sound_add"].isVisibleTo(page), 5)
     assert page.rows["ai_audio"].isVisibleTo(page) is (lang == "ja" and found == "all")
 
 
@@ -187,6 +186,7 @@ def test_the_page_says_cards_wait_for_the_ai_voice_and_follows_its_switch_and_da
         assert (got["real"], got["ai"]) == (0, 2)
     world["voice"][0] = True
     page, store, _shell = make(world["fakes"], data={"connect_enabled": True, "card_sound_days": 1}, language="ja")
+    page.fold("card")                                   # (S2: *Add sound* is Card look's fold's)
     count = page.live.parts["card_sound_add"]["count"]
     assert wait_until(lambda: count.isVisible() and count.text() == S.SOUND_WAIT_AI.format(n=2, ahead="a day"), 5)
     store.file["card_sound_days"] = 7
@@ -285,4 +285,5 @@ def test_remove_is_japanese_only_and_both_rows_need_connect(world):
     assert wait_until(lambda: page.rows["card_sound_add"].isVisibleTo(page), 5)
     assert not page.rows["card_sound_remove_ai"].isVisibleTo(page)
     off, _s, _sh = make(world["fakes"], data={"connect_enabled": False}, language="ja")
+    off.fold("card")
     assert not off.rows["card_sound_add"].isVisibleTo(off) and not off.rows["card_sound_remove_ai"].isVisibleTo(off)

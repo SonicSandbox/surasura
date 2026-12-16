@@ -45,10 +45,7 @@ def _lines_saved():
 def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_custom(world):
     _seed, win, _writer = world()
     page = open_settings(win)
-    assert "sentence_sources" not in shown(page), "under More options"
-    if "sentences" not in page.folds():
-        page.slabs["sentences"].more.click()
-    view = page.rows["sentence_sources"]
+    view = page.rows["sentence_sources"]              # S2: the Practising chapter's row, in sight (was a fold's)
     assert wait_until(lambda: view.isVisibleTo(page), 5)
     levels = view.controls[0]
     assert levels.presets.value() == "all_normal" and not levels.tick.isEnabled()

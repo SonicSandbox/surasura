@@ -60,7 +60,7 @@ def test_setup_says_which_deck_it_moves_and_where_another_is_picked():
     many, one = WS.KEEP_ORDER_MOVES[1].format(n=1234, deck=DECK), WS.KEEP_ORDER_MOVES[0].format(deck=DECK)
     assert DECK in many and "1,234" in many and many.endswith("Pick it below.")
     assert DECK in one and one.endswith("Pick it below.")
-    assert "Settings" in WS.DECK_PICK_TIP and "Card order" in WS.DECK_PICK_TIP
+    assert "Settings" in WS.DECK_PICK_TIP and "Tools › Junban" in WS.DECK_PICK_TIP     # S2: 順's rows are Tools'
 
 
 def test_the_settings_page_shows_the_deck_in_sight_and_follows_junbans_window(qapp):

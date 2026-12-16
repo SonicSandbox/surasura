@@ -504,7 +504,7 @@ class Slab(QWidget):
 # live line in its place — a state, a warning, a readout — always shows (`described`).
 HELP_SHOWN = frozenset((
     "known_import",              # may replace your known words
-    "update_check_enabled",      # asks GitHub at start
+    "updates",                   # asks GitHub at start (S11: the check and its install, one choice)
     "telemetry_enabled",         # what the counts never hold
     "covers_download",           # what goes to AniList and YouTube
     "remove_downloaded_covers",  # deletes for good: what stays

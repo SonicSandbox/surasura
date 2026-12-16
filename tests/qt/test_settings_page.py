@@ -1161,7 +1161,7 @@ def test_a_rows_description_waits_behind_its_question_mark_and_shows_on_hover_fo
     assert store.calls == []
 
 
-@pytest.mark.parametrize("row_id", ["known_import", "update_check_enabled", "telemetry_enabled", "covers_download",
+@pytest.mark.parametrize("row_id", ["known_import", "updates", "telemetry_enabled", "covers_download",
                                     "remove_downloaded_covers", "practice_ai"])
 def test_a_line_the_learner_must_read_before_pressing_stays_in_sight_without_a_question_mark(qapp, row_id, request):
     """What leaves this computer, what replaces or deletes for good: read before the press, never hidden."""

@@ -97,8 +97,8 @@ def test_the_choice_and_the_editor_in_the_fold_show_and_write_one_setting(qapp, 
     store.land()
     QApplication.processEvents()
     assert control.value() == shelf.OWN and shelf.OWN in control.values()
-    control.changed.emit(shelf.OWN)                                 # (pressing the lit one writes nothing)
     n = len(store.calls)
+    control.changed.emit(shelf.OWN)                                 # (pressing the lit one writes nothing)
     assert len(store.calls) == n
     control.changed.emit(shelf.JOIN)
     store.land()

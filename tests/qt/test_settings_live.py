@@ -721,7 +721,7 @@ def test_every_why_find_hato_answers_has_words():
 # --- App: the update offer, the folders, the version ---------------------------------------------------------------- #
 def test_offer_again_shows_only_for_a_newer_skipped_version_and_calls_offer_again(qapp, fakes):
     page, store, shell = make(fakes, skipped="99.0.0")
-    offer = page.live.parts["auto_update_enabled"]["offer"]
+    offer = page.live.parts["updates"]["offer"]
     assert wait_until(lambda: offer.isVisibleTo(page))
     assert offer.text() == "Offer 99.0.0 again"
     offer.click()
@@ -736,7 +736,7 @@ def test_offer_again_shows_only_for_a_newer_skipped_version_and_calls_offer_agai
         pending = live.bridge._pending - busy
         assert wait_until(lambda: not pending & live.bridge._pending, 5)  # hidden before the answer, too
         assert ("read_skipped", False, (shell.services.updates,)) in fakes.calls
-        assert not other.live.parts["auto_update_enabled"]["offer"].isVisibleTo(other), old
+        assert not other.live.parts["updates"]["offer"].isVisibleTo(other), old
 
 
 def test_logs_and_the_data_folder_open_their_folders(qapp, fakes, monkeypatch):

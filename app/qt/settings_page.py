@@ -74,6 +74,7 @@ FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_ena
             # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
             "card": "enable_junban"}
 PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+_STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
@@ -439,7 +440,7 @@ class Slab(QWidget):
         line = col = 0
         for w in shown:
             row = getattr(w, "row", None)
-            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in catalog.STACKED or w in wide
+            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED or w in wide
             if across:
                 if col:
                     line, col = line + 1, 0
@@ -665,6 +666,11 @@ class RowView(QWidget):
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
+        elif row.id in catalog.PICTURES:      # a chapter's picture (S5): its slot alone across the row — the slab's
+            line = QVBoxLayout(self)          # question is its title, so no label, ? or help (`set_words`)
+            self.words = QVBoxLayout()        # (never laid out)
+            line.addWidget(self.slot)
+            self.stacked = True
         elif row.kind == "links" or row.id in catalog.STACKED:
             if row.kind != "links":               # the choices packed from the left at their own size, never spread
                 slot.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -715,7 +721,8 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
+        words = 0 if self.row.id in catalog.PICTURES else self._words_min() // 2    # (a picture shows no words)
+        return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
         """Side by side when `width` (the row's own) holds both, else the words above the control; a `links` block's
@@ -726,7 +733,7 @@ class RowView(QWidget):
         if self.row.kind in TITLE_ASIDE:
             self._arrange_aside(self.width() if width is None else width)
             return
-        if self.row.id in catalog.STACKED:
+        if self.row.id in _STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
         stacked = width < self.side_by_side()
@@ -795,7 +802,10 @@ class RowView(QWidget):
 
     def set_words(self, label, help_):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
-        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row)."""
+        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
+        chapter's picture shows none of them (its question is the slab's title)."""
+        if self.row.id in catalog.PICTURES:
+            label, help_ = "", ""
         self.label.setText(label)
         self.label.setVisible(bool(label))
         self._fit_title()
@@ -831,7 +841,7 @@ class RowView(QWidget):
             self._arrange_links(self.width())
         elif self.aside is not None:                                    # a new size: the title's controls too
             self._arrange_aside(self.width())
-        elif self.row.kind not in TITLE_ASIDE and self.row.id not in catalog.STACKED and self.stacked is not None:
+        elif self.row.kind not in TITLE_ASIDE and self.row.id not in _STACKED and self.stacked is not None:
             #                                                           a new text size: asked again (a row not
             self.stacked = None                                         # yet laid out is asked at its first resize)
             self.arrange()

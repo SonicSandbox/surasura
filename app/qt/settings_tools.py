@@ -26,8 +26,8 @@ import bisect
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
+                             QVBoxLayout, QWidget)
 
 from app import scrub, theme
 from app.qt import applog, bridge, confirm, style
@@ -620,6 +620,10 @@ class Panel(QWidget):
         foot = QHBoxLayout(self.foot)
         self.more = frame.FoldGlyph(self.foot)
         self.more.setVisible(False)
+        # the handle at its own height, and the foot never under its rows' minimum: shown, it is placed once in a pass
+        # (its foot laid out at the foot's old height first squeezed it, then the panel grew the foot: moved twice)
+        self.more.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        foot.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         foot.addWidget(self.more)
         foot.addStretch(1)
         self.foot_words = QLabel("", self.foot)
@@ -697,9 +701,9 @@ class Panel(QWidget):
         if self.fold.isHidden() == opened:
             self.fold.setVisible(opened)
         handle = folded > 0 and not searching
+        self.more.set_state(opened, folded)        # (its count first: shown at its width)
         if self.more.isHidden() == handle:
             self.more.setVisible(handle)
-        self.more.set_state(opened, folded)
         foot = handle or bool(self.foot_words.text())
         if self.foot.isHidden() == foot:
             self.foot.setVisible(foot)

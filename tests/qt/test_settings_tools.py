@@ -300,6 +300,40 @@ def test_card_orders_switch_stands_in_sight_and_its_other_rows_wait_in_the_panel
     page.close()
 
 
+def test_the_folds_handle_shown_again_is_placed_once_at_its_own_height(qapp):
+    """*Junban* off empties Card order's fold (its handle hidden), on brings it back: the handle comes back at its own
+    height, placed once in the page's pass. (S14 core 4/8: its foot was laid out at the foot's old height first,
+    squeezing the handle, then grown by the panel: moved three times on a cold page.)"""
+    from PyQt6.QtCore import QEvent, QObject
+    from tests.qt.test_settings_page import change
+
+    class Geometry(QObject):
+        def __init__(self):
+            super().__init__()
+            self.heights = []
+
+        def eventFilter(self, obj, event):
+            if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+                self.heights.append(obj.height())
+            return False
+
+    page, _store = make_page(ALL_ON, "ja")
+    slab, panel = _open(page, "card_order")
+    toggle = page.rows["enable_junban"].controls[0]
+    tall = panel.more.height()
+    change(toggle, False)
+    QApplication.processEvents()
+    assert not panel.more.isVisibleTo(page)
+    seen = Geometry()
+    panel.more.installEventFilter(seen)
+    change(toggle, True)
+    QApplication.processEvents()
+    panel.more.removeEventFilter(seen)
+    assert panel.more.isVisibleTo(page) and panel.more.height() == tall
+    assert len(seen.heights) <= 2 and all(h == tall for h in seen.heights), seen.heights   # (a move + its resize)
+    page.close()
+
+
 def test_ukais_panel_unpaired_shows_its_pairing_and_its_three_settings_waiting_with_no_control(qapp):
     page, store = make_page(ALL_ON, "ja")
     slab = _tools(page)

@@ -1,0 +1,109 @@
+{
+ "length": {
+  "short": {
+   "text": "她跟男朋友结婚了。",
+   "word": [
+    5,
+    7
+   ],
+   "other": [],
+   "others": 0,
+   "title": "patterns_zh_sample",
+   "episode": null,
+   "kind": "text"
+  },
+  "medium": {
+   "text": "很多照片是从私人收藏家那里借来的，以前很少有人见过。",
+   "word": [
+    2,
+    4
+   ],
+   "other": [],
+   "others": 0,
+   "title": "chinese_text_1",
+   "episode": null,
+   "kind": "text"
+  },
+  "long": {
+   "text": "一位带着孩子的父亲则说，他希望孩子能通过展览了解历史，“不是为了考试，而是知道我们是从哪里来的”。",
+   "word": [
+    20,
+    22
+   ],
+   "other": [],
+   "others": 0,
+   "title": "chinese_text_1",
+   "episode": null,
+   "kind": "text"
+  }
+ },
+ "line": {
+  "best": {
+   "text": "今天我们要去台北的夜市吃东西。",
+   "word": [
+    9,
+    11
+   ],
+   "other": [],
+   "others": 0,
+   "title": "night_market",
+   "episode": null,
+   "kind": "drama"
+  },
+  "nearest": {
+   "text": "我们明天去夜市吃牛肉面吧",
+   "word": [
+    5,
+    7
+   ],
+   "other": [
+    [
+     8,
+     11
+    ]
+   ],
+   "others": 1,
+   "title": "repeated_lines",
+   "episode": null,
+   "kind": "drama"
+  }
+ },
+ "focus": {
+  "balanced": {
+   "text": "我昨天买了一本书，今天又买了三本书。",
+   "word": [
+    9,
+    11
+   ],
+   "other": [],
+   "others": 0,
+   "title": "patterns_zh_sample",
+   "episode": null,
+   "kind": "text"
+  },
+  "speaking": {
+   "text": "今天我们要去台北的夜市吃东西。",
+   "word": [
+    0,
+    2
+   ],
+   "other": [],
+   "others": 0,
+   "title": "night_market",
+   "episode": null,
+   "kind": "drama"
+  },
+  "reading": {
+   "text": "为什么要坚持用旧写法？陈美玲解释说，说明牌引用的是原文，改成今天的写法，观众就看不出当年《臺湾民报》的样子了。",
+   "word": [
+    30,
+    32
+   ],
+   "other": [],
+   "others": 0,
+   "title": "chinese_text_1",
+   "episode": null,
+   "kind": "text"
+  }
+ }
+}

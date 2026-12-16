@@ -50,11 +50,12 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 6                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 7                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
-                                # the options both ways (UKAI-SYNC-2WAY: hello's `settings`, POST /v1/settings)
+                                # the options both ways (UKAI-SYNC-2WAY: hello's `settings`, POST /v1/settings);
+                                # v7, v6 with pairing by Ukai's pinned ids and no code (UKAI-PAIR-1)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"

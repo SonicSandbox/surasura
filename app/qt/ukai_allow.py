@@ -1,7 +1,7 @@
 """鵜 Ukai's Allow card (UKAI-S1; Ukai SPEC §0 U4: one Allow, nothing typed). Ukai asked to pair
 (`app/services/ukai_pairing.py`, on the door's thread, through the bridge's `ukai_asked`): the window comes to the
-front and asks with the one confirmation card (`confirm.ask`), naming the 4-digit code Ukai's menu shows, the store an
-id came from (an id no store gave: a warning line), and that a new pairing replaces the one kept. *Allow* is the
+front and asks with the one confirmation card (`confirm.ask`), naming where that Ukai came from (a store, or built from
+its source: only Ukai's pinned ids reach a card, UKAI-PAIR-1) and that a new pairing replaces the one kept. *Allow* is the
 switch; *Not now*, Esc, Back or a click beside the card answer No. Shown only while `door.EXTENSION_ON` (the window
 builds Ukai's pairing only then: `ShellWindow.ukai_extension`).
 """
@@ -10,11 +10,7 @@ from app.qt import confirm, strings
 
 def words(request):
     """The card's body for `request` (a `ukai_pairing.Request`): its lines in order."""
-    lines = [strings.UKAI_ALLOW_CODE.format(code=request.code)]
-    if request.store:
-        lines.append(strings.UKAI_ALLOW_STORE.format(store=request.store))
-    else:
-        lines.append(strings.UKAI_ALLOW_UNLISTED.format(ext_id=request.ext_id))
+    lines = [strings.UKAI_ALLOW_STORE.format(store=request.store) if request.store else strings.UKAI_ALLOW_SOURCE]
     if request.replaces:
         lines.append(strings.UKAI_ALLOW_REPLACES)
     return "\n\n".join(lines)

@@ -8,14 +8,19 @@ ROWS = {
     # one row of chips: what Surasura adds (Backfill's fills and 順's marks)
     "card_adds": ("Surasura adds", "",
                   "Press one out and it leaves your cards.",
-                  "surasura adds patterns examples readings pitch marks fill パターン 例文 ふりがな アクセント "
-                  "furigana accent example sentences backfill markers star lopsided ✦ tag"),
+                  "surasura adds patterns examples readings pitch marks 順 junban fill パターン 例文 ふりがな アクセント "
+                  "furigana accent example sentences backfill markers star lopsided ✦ tag "
+                  # (the five rows it took over: their words still find it)
+                  "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
+                  "pitchposition how the word is used"),
     "junban_backfill_replace": ("into", "",
                                 "Every field: you see the cards first; Restore puts them back.",
-                                "replace overwrite every field empty fields yours stay into backfill"),
+                                "replace overwrite every field empty fields yours stay into backfill "
+                                "replace what's already in the field"),
     "junban_auto_backfill": ("when", "",
                              "By itself fills only empty fields of new cards.",
-                             "by itself when i press auto backfill automatic fill new cards when"),
+                             "by itself when i press auto backfill automatic fill new cards when "
+                             "fill new cards by itself after each reorder unstudied"),
 }
 # The chips: key -> (glyph, name, tip). `marks` is 順's (`junban_tag_markers`), the rest Backfill's fills
 CHIPS = {

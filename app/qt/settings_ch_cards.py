@@ -40,8 +40,9 @@ def _making():
 
 # --- the chips ------------------------------------------------------------------------------------------------------ #
 class FillChips(sc.Tablets):
-    """*Surasura adds*: one chip a part, glyph and name, any number in; a short vein under each chip that's in (not a
-    tick: the chips are the card's parts). `set_locked(keys)`: those wear 🔒 and its tip."""
+    """*Surasura adds*: one chip a part, glyph and name, any number in — a chip that's in is raised (the lit tablet;
+    never a vein, a choice's one pick: Q31), with no tick (the chips are the card's parts). `set_locked(keys)`: those
+    wear 🔒 and its tip."""
 
     def __init__(self, keys, value=None, tooltip=None, name=None, parent=None):
         self.locked = frozenset()
@@ -73,7 +74,6 @@ class FillChips(sc.Tablets):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setFont(sc._font("chip", 400))
         radius = theme.RADII["button-sm"]
-        pad = sc._px("settings-pill-pad-x")
         enabled = self.isEnabled()
         for i, (_kind, key, label, r, _cross) in enumerate(self._parts()):
             lit = key in self._picked
@@ -82,9 +82,6 @@ class FillChips(sc.Tablets):
             p.drawRoundedRect(r, radius, radius)
             p.setPen(self._ink(lit))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown(label))
-            if lit and enabled:
-                vh = max(2.0, round(2 * sc._f()))
-                sc.paint_vein(p, QRectF(r.left() + pad * 0.6, r.bottom() - vh - 1, r.width() - pad * 1.2, vh))
             if self.hasFocus() and i == self._cursor:
                 sc.paint_ring(p, r, radius)
         p.end()

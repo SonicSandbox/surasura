@@ -29,11 +29,11 @@ LIFT = 0.06                 # a panel: the card's ink over its ground, this much
 CHIP_PART = {"patterns": "patterns", "sentence": "examples", "furigana": "furigana", "pitch": "pitch"}
 
 
-def _font(language, px, weight=QFont.Weight.Normal):
+def _font(language, px, bold=False):
     f = QFont(QApplication.font())
     f.setFamilies(list(theme.font_families(language)))
     f.setPixelSize(max(1, round(px * sc._f())))
-    f.setWeight(weight)
+    f.setWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
     return f
 
 
@@ -117,7 +117,7 @@ class CardPicture(QWidget):
             return round(pad * 2 + WORD_PX * f)
         y = pad
         # ① the word, in its pitch's colour while Pitch is on (atamadaka is drawn here only: large)
-        word_font = _font(lang, WORD_PX, QFont.Weight.Bold)
+        word_font = _font(lang, WORD_PX, bold=True)
         fm = QFontMetricsF(word_font)
         pitch = card.get("pitch") if "pitch" in self.chips else None
         if p is not None:

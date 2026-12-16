@@ -1537,7 +1537,7 @@ def settings_attaches():
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
                 (settings_io.attach, (settings_io.ROW_ID,)),
                 (settings_word_list.attach, (settings_word_list.ROW_ID,)),      # WL-4: *Your word list*
-                (settings_ch_cards.attach, (settings_ch_cards.PICTURE, "card_adds"))]   # S8: Card look
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,))]   # S8: Card look
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))

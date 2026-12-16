@@ -410,7 +410,7 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
         {"junban_backfill_fills": ["sentence", "furigana"]}
     assert catalog.value(adds, {"junban_backfill_fills": ["sentence"], "junban_tag_markers": True}, "ja") == \
         ["sentence", "marks"]
-    assert catalog.value(adds, {"junban_backfill_fills": "patterns"}, "ja") == []
+    assert catalog.value(adds, {"junban_backfill_fills": "patterns", "junban_tag_markers": False}, "ja") == []
     # IK-4: ✦ ⚖ 📖 are glyph tablets again, written in the marks' order
     assert catalog.change(catalog.ROW["junban_only_markers"], {}, "ja", ["reading", "star"])[0] == \
         {"junban_only_markers": ["star", "reading"]}

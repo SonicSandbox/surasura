@@ -482,15 +482,16 @@ def test_only_words_marked_is_glyph_tablets_again_writing_one_list(qapp):
     assert _written(store, control, ["star", "reading"]) == [{"junban_only_markers": ["star", "reading"]}]
 
 
-def test_backfills_fills_are_two_switches_writing_one_list(qapp):
-    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; now a switch each."""
-    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"]), "ja")
-    patterns, sentence = (page.rows[r].controls[0] for r in ("backfill_patterns", "backfill_sentence"))
-    assert isinstance(patterns, sc.Toggle) and patterns.value() is True and sentence.value() is False
-    assert _written(store, sentence, True) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
+def test_backfills_fills_are_chips_writing_one_list(qapp):
+    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; then a switch each; since S8 one
+    row of multi-pick chips (*Surasura adds*, ticked here: the kind's own control, Card look's file not attached)."""
+    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"], junban_tag_markers=False), "ja")
+    chips = page.rows["card_adds"].controls[0]
+    assert isinstance(chips, sc.Tablets) and chips.multi and chips.value() == ["patterns"]
+    assert _written(store, chips, ["patterns", "sentence"]) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
     store.land()
-    assert patterns.value() is True and sentence.value() is True
-    assert _written(store, patterns, False) == [{"junban_backfill_fills": ["sentence"]}]
+    assert chips.value() == ["patterns", "sentence"]
+    assert _written(store, chips, ["sentence"]) == [{"junban_backfill_fills": ["sentence"]}]
 
 
 def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
@@ -499,7 +500,7 @@ def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
     page, _store = make_page(dict(ALL_ON, known_from_anki=["suspended", "flag:3"], junban_only_markers=["star"]), "ja")
     tablets = {view.row.id: c for view in page.rows.values() for c in view.controls
                if isinstance(c, sc.Tablets) and not c.is_list}
-    assert set(tablets) == {"known_from_anki", "junban_only_markers"}
+    assert set(tablets) == {"known_from_anki", "junban_only_markers", "card_adds"}
     page.reveal("known_from_anki")              # Mado-LT: Anki & mining's *Your daily loop* (reveal: scrolled to)
     page._settle()
     tablets = {k: c for k, c in tablets.items() if c.isVisibleTo(page)}   # Junban's show only with it installed

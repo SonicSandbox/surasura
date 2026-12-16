@@ -43,6 +43,7 @@ from app import plan_rules, settings_manager
 from app.connect import settings_values
 from app.connect import known_signal, review_loop
 from app.qt import settings_strings as S
+from app.qt import settings_ch_shelf_strings as SHELF
 from app.services import journey_settings as J
 from app.services import tools_found
 
@@ -85,7 +86,9 @@ SECTION_MOVED = {"known": "know", "anki": "ahead", "junban": "tools", "backfill"
                  "sentences": "focus", "export": "app", "setup": "know"}
 # S3: ★ Your setup's five summaries (retired: the route says it) -> the setting each one's *Change ›* went to
 ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahead", "setup_level": "level",
-             "setup_cards": "enable_junban"}
+             "setup_cards": "enable_junban",
+             # S11: *Check for updates* + *Update automatically* -> one choice, *Updates*
+             "update_check_enabled": "updates", "auto_update_enabled": "updates"}
 # The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
 WAS_IN = {**{id_: "junban" for id_ in (
               "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
@@ -109,6 +112,7 @@ PENDING_OPENERS = {
 # row with nothing to click — the test fails on one missing here). PL's logos sit beside the words, never in a slot.
 _LIVE, _CONNECT_ROWS, _RULES = "app.qt.settings_live", "app.qt.settings_connect", "app.qt.settings_rules"
 _STORE = "app.qt.settings_store"
+_SHELF = "app.qt.settings_ch_shelf"
 FILLED_BY = {
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
     "connect_needs_miner": _LIVE,               # row 13
@@ -134,8 +138,9 @@ FILLED_BY = {
     "know_picture": "pending: S5 (L2)", "level_picture": "pending: S5 (L2)", "words_picture": "pending: S5 (L2)",
     "focus_picture": "pending: S7 (L2)", "line_picture": "pending: S7 (L2)", "length_picture": "pending: S7 (L2)",
     "spoil_picture": "pending: S7 (L2)", "card_picture": "pending: S8 (L3)", "ahead_picture": "pending: S10 (L3)",
-    "flags_picture": "pending: S10 (L3)", "library_picture": "pending: S11 (L4)",
-    "journey_picture": "pending: S11 (L4)", "app_picture": "pending: S11 (L4)",
+    "flags_picture": "pending: S10 (L3)",
+    "library_picture": _SHELF, "journey_picture": _SHELF, "app_picture": _SHELF,      # S11 (L4): Your shelf
+    "new_episode": _SHELF,                      # S11: *A new episode*, over the placing rules' two defaults
 }
 
 
@@ -285,9 +290,20 @@ def _connect_switch(settings, language, ctx):
     return tools_found.make_cards_shown(level, _CONNECT(settings, language, ctx))
 
 
-def _update_check(settings, language, ctx):
-    """*Update automatically* shows under *Check for updates* while it is on — the one rule the check obeys."""
-    return settings_manager.update_check_on(settings)
+# S11: *Updates*, one choice over two keys — the check (`settings_manager.update_check_on`: off sends no request) and
+# *Update automatically* under it. Off writes the check alone (the other is kept for the day it is back on)
+UPDATES = {"off": {"update_check_enabled": False},
+           "tell": {"update_check_enabled": True, "auto_update_enabled": False},
+           "auto": {"update_check_enabled": True, "auto_update_enabled": True}}
+
+
+def updates_choice(settings):
+    """*Updates* as the check reads it: "off" while the check is off, else "auto" or "tell" by *Update automatically*
+    (its default on, as `services.updates` reads it)."""
+    if not settings_manager.update_check_on(settings):
+        return "off"
+    auto = settings.get("auto_update_enabled", True) if hasattr(settings, "get") else True
+    return "auto" if auto is not False else "tell"
 
 
 def _needs_miner(settings, language, ctx):
@@ -325,7 +341,23 @@ def _picture(chapter):
                None, False, None, False, _never, (), (), None, None)
 
 
+def _shows(row):
+    """A chapter's picture shown (its chapter file has landed and fills it)."""
+    return row._replace(when=None)
+
+
 PICTURES = tuple(f"{chapter}_picture" for chapter in CHAPTERS)
+
+
+def _chapter_words(*tables):
+    """S11 (BUILD-PLAN § 5.2 call 19): a chapter file's own strings table laid over `settings_strings`' (its `ROWS`,
+    `OPTIONS`, `OPTION_TIPS`), so every reader of a row's words reads them where it always did."""
+    for table in tables:
+        for name in ("ROWS", "OPTIONS", "OPTION_TIPS"):
+            getattr(S, name).update(getattr(table, name, {}))
+
+
+_chapter_words(SHELF)
 
 
 ROWS = (
@@ -500,20 +532,25 @@ ROWS = (
     _row("unmined_words", "flags", "door", adv=True, when=_CONNECT, door=("unmined-words",)),
 
     # ── library: *Where are your shows and books?* ────────────────────────────────────────────────────────────────── #
-    _picture("library"),
+    # S11: the picture is your folders, one line each (`settings_ch_shelf.FolderList`)
+    _shows(_picture("library")),
     # SRC W1b: the store's sources, read where they are; row 32: a summary here, the folders in their own window
     _row("library_folders", "library", "custom", door=("library-folders",)),
-    # New arrivals: one line per source, merged per key with the defaults (D30, RD-S16; a default's Wait is kept)
-    _row("placing_rules", "library", "custom", ("placing_rules",),
-         options=("wait", "top", "after-show", "soon", "goal", "finished")),
+    # S11: *A new episode* — Joins its show · Waits in New arrivals, over the placing rules' two defaults (hato's and
+    # your folders'); a learner's own rules light neither (*Your own*), the editor in the fold shows them
+    _row("new_episode", "library", "custom"),
     # Sonic 2026-11-05 (the mock's rows): what ▶ opens a file with, what finishing does to its cards — each its name
     # on one line, its choices under it (`STACKED`); the program kept beside the choice (`PROGRAM_ROWS`)
     _row("finish_cards", "library", "choice", ("finish_cards",), options=settings_manager.FINISH_CARDS),
     # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*
     _row("covers_download", "library", "toggle", ("covers_download",)),
-    _row("remove_downloaded_covers", "library", "action", sub=True),
     # --- end W3.2 L3
     _row("soon_line", "library", "custom", adv=True),                                       # P6: the store's line
+    # New arrivals: one line per source, merged per key with the defaults (D30, RD-S16; a default's Wait is kept) —
+    # S11: the full editor, in the fold under *A new episode*
+    _row("placing_rules", "library", "custom", ("placing_rules",),
+         options=("wait", "top", "after-show", "soon", "goal", "finished"), adv=True),
+    _row("remove_downloaded_covers", "library", "action", adv=True),                # W3.2 L3 (S11: in the fold)
     _row("known_score", "library", "choice", ("known_score",), options=("words", "sentences"), adv=True),
     _row("target_language", "library", "choice", ("target_language",), options=LANGUAGES, adv=True),
     _row("open_video", "library", "choice", ("open_video",), options=("default", "program"), adv=True,
@@ -528,7 +565,7 @@ ROWS = (
     # ── journey: *How should a word look on your page?* (J-SET, SPEC §1.4; words PROVISIONAL) ────────────────────── #
     # The journey's ten keys have one table, `journey_settings` (the keys, the choices, how an older value reads); the
     # page's ⚙ writes the same. The old page's own rows are gone — their keys stay in settings.json (`_V3_NOT_SHOWN`).
-    _picture("journey"),
+    _shows(_picture("journey")),                    # S11: a live word (`settings_ch_shelf.JourneyWord`)
     _row("journey_word_size", "journey", "choice", ("journey_word_size",), options=J.CHOICES["journey_word_size"]),
     _row("journey_sentence_size", "journey", "choice", ("journey_sentence_size",),
          options=J.CHOICES["journey_sentence_size"]),
@@ -552,8 +589,8 @@ ROWS = (
     # ── app (no theme picker: one theme in 3.0, RS-1) ─────────────────────────────────────────────────────────────── #
     _picture("app"),
     _row("text_size", "app", "choice", ("text_size",), options=("S", "M", "L")),
-    _row("update_check_enabled", "app", "toggle", ("update_check_enabled",)),
-    _row("auto_update_enabled", "app", "toggle", ("auto_update_enabled",), sub=True, when=_update_check),
+    # S11: *Updates* — Off · Tell me · By itself, one choice over the check and *Update automatically* (`UPDATES`)
+    _row("updates", "app", "choice", ("update_check_enabled", "auto_update_enabled"), options=("off", "tell", "auto")),
     _row("app_motion", "app", "choice", ("app_motion",), options=("follow", "full", "reduced")),
     _row("telemetry_enabled", "app", "toggle", ("telemetry_enabled",)),
     _row("version", "app", "custom", adv=True),                  # a9.1: the version, *Copy*
@@ -993,6 +1030,8 @@ def find(query, settings, language, ctx=frozenset()):
     for row in ROWS:
         if not visible(row, settings, language, ctx):
             continue
+        if row.id in PICTURES and q and row.section not in chapters:
+            continue                          # S11: a picture holds no words of its own — found with its chapter (below)
         if row.section in chapters and not row.adv:
             found.append(row.id)
             continue
@@ -1008,7 +1047,12 @@ def find(query, settings, language, ctx=frozenset()):
                 text = " ".join((text, name))
         if not q or q in _fold(text):
             found.append(row.id)
-    return found
+    # S11 (Q4, Sonic 2026-12-15: a matching chapter shows whole, its picture too): a chapter with a row found brings its
+    # picture, when the picture shows
+    hit = {ROW[row_id].section for row_id in found}
+    pictures = {f"{section}_picture" for section in hit} - set(found)
+    pictures = {p for p in pictures if p in ROW and visible(ROW[p], settings, language, ctx)}
+    return [row.id for row in ROWS if row.id in pictures] + found if pictures else found
 
 
 # --- changing ------------------------------------------------------------------------------------------------------ #
@@ -1136,6 +1180,12 @@ def _wanted(row, settings, language, new):
         if not isinstance(new, Mapping):            # voice and days): {key: value}, as `value` gives it
             raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
         return {key: v for key, v in new.items() if key in keys}
+    if row.id == "updates":                         # S11: Off · Tell me · By itself -> the two keys (`UPDATES`)
+        if isinstance(new, Mapping):                # the two keys as `value` gives them
+            return {key: bool(v) for key, v in new.items() if key in keys}
+        if not isinstance(new, str) or new not in UPDATES:
+            raise ValueError(f"not a choice of updates: {new!r}")
+        return dict(UPDATES[new])
     key = keys[0]
     if row.id == "known_from_anki":
         return {key: settings_values.known_value(set(new or ()))}
@@ -1190,6 +1240,8 @@ def holds_value(row):
 def control_value(row, settings, language):
     """`row`'s value as its control shows it and `change()` takes it: several switches as the keys on, a range as its
     (low, high)."""
+    if row.id == "updates":             # S11: one choice over two keys
+        return updates_choice(settings)
     found = value(row, settings, language)
     if row.kind == "tablets" and len(row.keys) > 1:
         return [key for key in row.keys if found.get(key)]

@@ -47,12 +47,21 @@ class ListLine(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def enterEvent(self, event):
+    def _read_answer(self):
+        """Its answer asked now; a screen reader hears it after the name (the hover's words, on focus too)."""
         answer = self.answer_of(self.chapter) or ""
         if answer != self.answer:
             self.answer = answer
+            self.setAccessibleDescription(answer)
+
+    def enterEvent(self, event):
+        self._read_answer()
         self.update()
         super().enterEvent(event)
+
+    def focusInEvent(self, event):
+        self._read_answer()
+        super().focusInEvent(event)
 
     def leaveEvent(self, event):
         self.update()
@@ -175,8 +184,8 @@ class RouteStone(QAbstractButton):
         """Its tooltip (its name first: an icon-only control's) and what a screen reader hears after the name."""
         self.setToolTip(S.ROUTE_STONE_TIP.format(name=self.name, answer=self.answer or S.ROUTE_UNSAID,
                                                  section=S.SECTIONS[self.chapter]))
-        self.setAccessibleDescription(S.ROUTE_STONE_SAID.format(answer=self.answer or S.ROUTE_UNSAID,
-                                                                state=S.ROUTE_STATES[self.state]))
+        self.setAccessibleDescription(S.ROUTE_STONE_SAID.format(answer=self.answer, state=S.ROUTE_STATES[self.state])
+                                      if self.answer else S.ROUTE_UNSAID)            # never "not set · answered"
 
     def set_answer(self, answer, state):
         """Its answer and its state ('cut' · 'ring' · 'rock') — repainted only when either moved."""
@@ -292,6 +301,15 @@ class FoldGlyph(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(S.MORE_TIP)
         self.setAccessibleName(S.MORE_TIP)
+        self.setAccessibleDescription(S.MORE_COUNT.format(n=0))
+
+    def enterEvent(self, event):                           # lit under the pointer (`underMouse` in the paint)
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
 
     def set_state(self, opened, count):
         if (opened, count) == (self.opened, self.count):

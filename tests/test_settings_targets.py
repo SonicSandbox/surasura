@@ -161,7 +161,11 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:
         want = set(before[query]) - gone
-        assert want <= set(catalog.find(query, settings, language, ctx)), query
+        found = set(catalog.find(query, settings, language, ctx))
+        assert want <= found, query
+        # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
+        named = catalog._chapters_named(catalog._fold(query))
+        assert found - want <= {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -175,6 +179,9 @@ def test_search_finds_a_chapter_by_its_question_or_name_its_rows_in_sight_not_it
     assert {r for r in level if not catalog.ROW[r].adv} <= set(found)
     assert not any(catalog.ROW[r].adv for r in found if catalog.ROW[r].section == "level")
     assert "spoilers" in catalog.find("Spoilers", settings, language, TOOLS)
+    # a word every question has names no chapter: *you* finds what it found before S3, not 9 chapters' rows
+    for common in ("you", "how", "your", "what"):
+        assert catalog._chapters_named(common) == set(), common
 
 
 def test_the_answers_of_a_japanese_and_a_chinese_settings_file():

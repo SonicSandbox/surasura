@@ -911,7 +911,6 @@ class Live(QObject):
         if "update_check_enabled" in keys:
             self._paint_check()
         self._paint_level()                   # the page put the settings' band back: Automatic's shown again (S2)
-        self._paint_setup()
         if "enable_junban" in keys:
             self._paint_needs()                # S1: Card order's needs line follows 順's switch
         if keys & {"enable_irodori", "card_sound_days"}:
@@ -930,7 +929,6 @@ class Live(QObject):
         connect = getattr(snap, "connect", None)
         if connect != self.facts["connect"]:
             self.facts["connect"] = connect
-            self._paint_setup()
 
     def _automation(self, state):
         moved = False
@@ -940,18 +938,19 @@ class Live(QObject):
             self.facts["report"] = None                   # the newest word wins: this sync's over *Check*'s look
             moved = True
         known = getattr(state, "known", None)
-        if known is not None and getattr(state, "language", None) == self.page.language and known != self.facts["known"]:
+        counted = known is not None and getattr(state, "language", None) == self.page.language and known != self.facts["known"]
+        if counted:
             self.facts["known"] = known
             self._level_moved()                           # new known words: the readout's numbers move
-            moved = True
-        if moved:
+        if moved or counted:
             self._paint_anki()
-            self._paint_setup()
+        if counted:
+            self._paint_setup()                           # the route reads the count (S3), never Anki's state
 
     # --- the route (S3) ------------------------------------------------------------------------------------------- #
     def _paint_setup(self):
-        """The route's answers read again (the known count, Anki, Connect moved): each stone repainted only when its
-        own answer moved (S19)."""
+        """The route's answers read again (the known count moved, the language switched; a write's come through the
+        page's `_refresh_visibility`): each stone repainted only when its own answer moved (S19)."""
         self.page._show_route()
 
     def _read_known(self):
@@ -1082,7 +1081,6 @@ class Live(QObject):
         band, auto, previews, choice = (tuple(answer) + (None,))[:4]
         self.facts.update(band=band, auto=bool(auto), previews=previews, choice=choice)
         self._paint_level()
-        self._paint_setup()
 
     def _paint_level(self, keep=True):
         view = self.page.row("level")
@@ -1192,14 +1190,12 @@ class Live(QObject):
             return
         self._checking = True
         self._paint_anki()
-        self._paint_setup()
         self._run(probe_anki, self._settings(), then=self._checked, failed=lambda _info: self._checked(None))
 
     def _checked(self, report):
         self._checking = False
         self.facts["report"] = report if report is not None else {"ok": False}
         self._paint_anki()
-        self._paint_setup()
 
     def _hato(self, version):
         changed = self.facts.get("hato") != version

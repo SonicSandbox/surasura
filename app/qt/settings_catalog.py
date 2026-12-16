@@ -34,6 +34,7 @@ says and hands every change on through `change()`; it decides nothing.
 import copy
 import importlib.util
 import os
+import re
 import unicodedata
 from collections import namedtuple
 from collections.abc import Mapping
@@ -970,13 +971,25 @@ def _fold(text):
     return unicodedata.normalize("NFKC", str(text or "")).casefold()
 
 
+def _chapters_named(q):
+    """The chapters `q` names (S3): a word of the chapter's name it begins (*spoil*, *card*), or whole words of its
+    question that no other question holds (*too rare*: Level) — never *you*, *how* or *your*, which every question has."""
+    if not q:
+        return set()
+    named = {id_ for id_ in CHAPTERS if any(word.startswith(q) for word in [_fold(S.SECTIONS[id_])]
+                                             + _fold(S.SECTIONS[id_]).split())}
+    words = re.compile(r"(?<!\w)" + re.escape(q) + r"(?!\w)")
+    asked = {id_ for id_ in CHAPTERS if words.search(_fold(S.QUESTIONS.get(id_, "")))}
+    return named | (asked if len(asked) == 1 else set())
+
+
 def find(query, settings, language, ctx=frozenset()):
     """The ids of the visible rows whose label, help, search words, choice labels or door labels hold `query` (NFKC,
-    case-folded); an empty query: every visible row. S3: a chapter's question or name typed finds its rows in sight
-    (its fold's only where their own words match)."""
+    case-folded); an empty query: every visible row. S3: a chapter's name or question typed finds its rows in sight
+    (its fold's only where their own words match; `_chapters_named`)."""
     q = _fold(query).strip()
     found = []
-    chapters = {id_ for id_ in CHAPTERS if q and (q in _fold(S.SECTIONS[id_]) or q in _fold(S.QUESTIONS.get(id_, "")))}
+    chapters = _chapters_named(q)
     for row in ROWS:
         if not visible(row, settings, language, ctx):
             continue

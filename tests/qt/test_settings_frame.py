@@ -144,3 +144,63 @@ def test_a_hover_that_cannot_read_its_answer_says_nothing(qapp, monkeypatch):
     page, _store = make_page(ALL_ON, "ja")
     monkeypatch.setattr(catalog, "answers", lambda *a, **k: (_ for _ in ()).throw(ValueError("hand-edited")))
     assert page.answer_of("level") == ""
+
+
+# --- the review's (S3 register) -------------------------------------------------------------------------------------- #
+def test_shelf_counts_the_folders_only_once_a_listing_landed_and_follows_each_listing(qapp):
+    """Before the library's listing lands the shell's sources are () — *0 folders* would be a guess, so Shelf says
+    nothing; each listing (`sources_seen`) reads it again."""
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from app.qt import settings_page as sp
+    from tests.qt.test_settings_page import EVERYTHING, Recorder
+
+    class Shell(QObject):
+        sources_seen = pyqtSignal(object)
+
+    shell = Shell()
+    shell.services = SimpleNamespace(settings=Recorder(dict(ALL_ON, target_language="ja")))
+    shell.sources, shell.sources_listed = (), False
+    page = sp.SettingsPage(shell, "ja", found=EVERYTHING)
+    page.resize(1100, 700)
+    page.show()
+    assert wait_until(lambda: page.built, 20)
+    assert page.route.stones["library"].answer == ""
+    shell.sources = ({"id": 1, "path": "E:\\アニメ"}, {"id": 2, "path": "D:\\動画\\日本語"})
+    shell.sources_listed = True
+    shell.sources_seen.emit({"language": "ja", "sources": list(shell.sources)})
+    assert page.route.stones["library"].answer == S.ANSWERS["library"].format(n=2)
+
+
+def test_the_switch_a_stone_and_a_hover_write_nothing(qapp):
+    page, store = make_page(ALL_ON, "ja")
+    page.set_side("tools")
+    page.set_side("settings")
+    page.route.stones["level"].click()
+    _enter(page.nav["length"])
+    QApplication.processEvents()
+    assert store.calls == []
+
+
+def test_a_list_line_pressed_on_tools_goes_back_to_settings_and_lands(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    page.set_side("tools")
+    page.nav["spoil"].click()
+    assert page.side == "settings" and page.slabs["spoil"].isVisibleTo(page)
+    assert wait_until(lambda: page.nav["spoil"].isChecked(), 5)
+
+
+def test_tab_meets_the_folds_handle_before_its_rows_and_reset_last(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    page.fold("level")
+    slab = page.slabs["level"]
+    seen, w = [], slab.more
+    for _ in range(80):
+        seen.append(w)
+        if w is slab.reset:
+            break
+        w = w.nextInFocusChain()
+    assert seen[-1] is slab.reset, "Reset this chapter follows its fold's rows"
+    folded = [r.id for r in catalog.rows("level") if r.adv and r.id in page.rows]
+    inside = {r for r in folded if any(page.rows[r].isAncestorOf(x) for x in seen)}
+    assert inside, "the fold's rows come between the handle and Reset"

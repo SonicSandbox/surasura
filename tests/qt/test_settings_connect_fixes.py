@@ -393,6 +393,7 @@ def test_the_anki_miner_cards_wrapped_steps_keep_their_height_when_the_row_narro
     # text size L in the window's minimum width: the steps wrap to more lines; the card asks for their height, so no
     # line runs into the path field (the shots' 100 % L, 1000 wide)
     page, store, rows, _fake = make(world)
+    page.set_side("tools")                                # (S3: Anki Miner's card on Tools' own screen)
     world.miner = miner_result("setup")
     rows.miner.check()
     assert wait_until(lambda: not rows.miner.checking, 5)

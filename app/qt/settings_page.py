@@ -51,8 +51,8 @@ from PyQt6 import sip
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
-                             QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from app import scrub, theme
 from app.qt import applog, bridge, logos, motion, style, windows
@@ -1080,6 +1080,9 @@ class SettingsPage(QWidget):
         self.takes = {}                       # row id -> fn(value) -> True when it handled the change itself (P4)
         self.bridge.settings_written.connect(self._written)
         self.live = settings_live.Live(self)  # P4: the live rows (after `_written`: its repaint comes second)
+        seen = getattr(self.shell, "sources_seen", None)
+        if seen is not None:
+            seen.connect(self._sources_seen)  # S3: the route's *Shelf* counts the folders once a listing landed
         windows._ROWS.add(self)               # told when the doors' modules have been looked for (`refresh`)
         if self._found is None:
             QTimer.singleShot(0, self._look)
@@ -1222,7 +1225,8 @@ class SettingsPage(QWidget):
             return
         self.side = side
         self._let_go()
-        self._finish_build_of("tools") if side == "tools" else None
+        if side == "tools":
+            self._finish_build_of("tools")
         self._refresh_visibility(anchor=None, fallback=False)
         self.scroll.verticalScrollBar().setValue(0)
 
@@ -1251,9 +1255,14 @@ class SettingsPage(QWidget):
         if known is not None:
             figures["known"] = known
         sources = getattr(self.shell, "sources", None)
-        if sources is not None:
+        if sources is not None and getattr(self.shell, "sources_listed", False):     # () before a listing is unread
             figures["folders"] = len(tuple(sources))
         return figures
+
+    def _sources_seen(self, _summary):
+        """(The shell's `sources_seen`.) A listing landed: *Shelf*'s answer read again."""
+        if _alive(self):
+            self._show_route()
 
     def answer_of(self, chapter):
         """A chapter's answer for its list line's hover (pure; "" when its words can't be read)."""
@@ -1280,6 +1289,8 @@ class SettingsPage(QWidget):
         self.column_box.setSpacing(gap)
         self.search.restyle()
         self.route.restyle()
+        for lead in getattr(self, "leads", {}).values():      # its caps' height: a live text size sends no FontChange
+            lead.updateGeometry()
 
     def restyle(self):
         """A text size applied live (the shell's `set_look`; Qt sends no event the painted parts could catch): every
@@ -1451,8 +1462,8 @@ class SettingsPage(QWidget):
         self._attach_for()                    # (a package whose sections built no row: attached all the same)
         self.built = True
         self._revealed = None
-        if self.built_order != [s.id for s in catalog.SECTIONS if s.id in self.slabs]:
-            self._tab_order()                 # built out of order (a reveal first): Tab follows the page, not the build
+        self._tab_order()                     # Tab follows the page, not the build (a reveal first; S3: each slab's fold
+                                              # handle and Reset are made with it, before its rows)
         self._light_nav()
         self.ready.emit()
 
@@ -1462,12 +1473,15 @@ class SettingsPage(QWidget):
             slab = self.slabs.get(section.id)
             if slab is None:
                 continue
+            handle = [slab.more]                                  # S3: the fold's handle above its rows, as drawn
             for row in catalog.rows(section.id):
+                if row.adv and handle:
+                    chain.append(handle.pop())
                 view = self.rows.get(row.id)
                 if view is not None:
                     chain += [w for w in view.findChildren(QWidget)
                               if w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.parentWidget() is not None]
-            chain.append(slab.more)
+            chain += handle + [slab.reset]                        # *↺ Reset this chapter*: the fold's last line
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
 
@@ -2339,6 +2353,8 @@ class SettingsPage(QWidget):
             if row_id is not None and not self._visible(catalog.ROW[row_id], settings, ctx):
                 row_id = None
         if not self.on_side(section_id):              # S3: a Tools row on Tools' own screen, a chapter's on Settings'
+            if self._query and self._section_built(section_id):
+                self.search.edit.clear()              # (first: one visibility pass, not the side's and then the clear's)
             self.set_side("tools" if section_id == "tools" else "settings")
         if not self._section_built(section_id):
             if self._reveal_wanted is None:

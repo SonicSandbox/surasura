@@ -273,6 +273,7 @@ def test_reading_is_a_preset_and_the_route_names_the_tiles(qapp):
     assert catalog.source_preset(reading, "ja") == "reading" == catalog.source_preset(reading, "zh")
     assert [S.SOURCE_PRESETS[p] for p, _l, _k in sent.T.FOCUS_TILES] == [l for _p, l, _k in sent.T.FOCUS_TILES]
     assert S.OPTIONS["spoilers"] == {"allowed": "Any", "next": "Next episode", "none": "None"}
+    assert "reading" not in catalog.source_presets("ja") and "reading" in catalog.source_presets("ja", every=True)
 
 
 # --- the review's (S7) ------------------------------------------------------------------------------------------------ #

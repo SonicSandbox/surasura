@@ -1395,9 +1395,11 @@ def source_lines(held):
     return lines_of(dict(held) if isinstance(held, Mapping) else None)
 
 
-def source_presets(language):
-    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet)."""
-    return [name for name in SOURCE_PRESETS if name != "spoken" or language == "ja"]
+def source_presets(language, every=False):
+    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet).
+    *Reading* is the S7 tiles' (`settings_ch_sentences`): the row's older control (a page without the chapter file)
+    offers the rest; `every` names it too (the lit preset, the route's answer)."""
+    return [name for name in SOURCE_PRESETS if (name != "spoken" or language == "ja") and (every or name != "reading")]
 
 
 def source_preset(value, language):
@@ -1406,7 +1408,7 @@ def source_preset(value, language):
     nothing) and only in Japanese."""
     lines = source_lines(value.get(SOURCE_LINES_KEY))
     tick = bool(lines) and language == "ja" and value.get(SOURCE_SPOKEN_KEY) is True
-    for name in source_presets(language):
+    for name in source_presets(language, every=True):
         if SOURCE_PRESETS[name] == (lines, tick):
             return name
     return "custom"

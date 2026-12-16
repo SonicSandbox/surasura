@@ -94,6 +94,8 @@ class _Line(QWidget):
         self.restyle()
 
     def set_line(self, line, bright=None):
+        if (line or {}) == self.line and (bright is None or bright == self.bright):
+            return
         self.line = line or {}
         if bright is not None:
             self.bright = bright
@@ -229,6 +231,11 @@ class _Tiles(sc.ChoiceTiles):
     """`sc.ChoiceTiles` whose slots' drawings dim and brighten with their tile's words (`light(bright)`) and take a
     new text size with it (`restyle`)."""
 
+    def set_value(self, value):
+        if self._find(value) == self._index:
+            return                           # (the page's refresh after any write: nothing moved, nothing painted)
+        super().set_value(value)
+
     def restyle(self):
         super().restyle()
         for tile in getattr(self, "tiles", ()):
@@ -312,6 +319,8 @@ class _Chips(sc._Control):
         self._cursor = 0
 
     def set_lines(self, lines):
+        if lines == self.lines():
+            return
         for chip in self.chips:
             chip.level = lines.get(chip.kind, "normal")
             chip.update()
@@ -524,7 +533,10 @@ class PractisingControl(sc._Control):
                 catalog.SOURCE_SPOKEN_KEY: self._value[catalog.SOURCE_SPOKEN_KEY]}
 
     def set_value(self, value):
-        self._value = self._clean(value)
+        value = self._clean(value)
+        if value == self._value:
+            return
+        self._value = value
         self.tiles.set_value(self._lit())
         self.chips.set_lines(self._value[catalog.SOURCE_LINES_KEY])
         self.tick.set_value(self._value[catalog.SOURCE_SPOKEN_KEY])
@@ -690,8 +702,9 @@ class _Band(sc._Control):
         return QSize(round(420 * sc._f()), round(48 * sc._f()))
 
     def set_pair(self, pair):
-        self.pair = list(pair)
-        self.update()
+        if list(pair) != self.pair:
+            self.pair = list(pair)
+            self.update()
 
     def _track(self):
         pad = 12 * sc._f()
@@ -862,7 +875,10 @@ class LengthControl(sc._Control):
         return tuple(self.pair)
 
     def set_value(self, value):
-        self.pair = self._clean(value)
+        pair = self._clean(value)
+        if pair == self.pair:
+            return
+        self.pair = pair
         self.tiles.set_value(size_of(self.pair))
         self.band.set_pair(self.pair)
         self._say(self.pair)

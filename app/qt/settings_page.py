@@ -393,6 +393,8 @@ class Slab(QWidget):
         self.placed = {"main": [], "adv": []}          # catalog index of each widget placed, per container
         self.adv_items = []                            # [(catalog index, widget)] in the fold, in order (`flow`)
         self.flowed = ()                               # the fold's widgets as laid in its two columns now
+        self.flowed_wide = frozenset()                 # ... and those of them laid across both (`_wide`)
+        self.flowed_width = None                       # ... at this rows' width (None: ask the rows again)
         # resized (a row shown or hidden in it), only what changed repaints: the part it gained and the edge its
         # rounded corners and bottom border move to (`resizeEvent`) — never its head and rows above (WC F1, F2)
         self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
@@ -407,6 +409,8 @@ class Slab(QWidget):
                 self.update(0, min(old.height(), new.height()) - edge, new.width(), edge)
             if old.width() != new.width():
                 self.update(min(old.width(), new.width()) - edge, 0, edge, new.height())
+                if self.flowed:
+                    self.flow()                        # a row that no longer fits half the fold goes across (and back)
 
     def place(self, widget, index, adv):
         """`widget` into its container at the place of its catalog `index` (a slice may build out of order); a fold
@@ -423,7 +427,11 @@ class Slab(QWidget):
         """The fold's shown rows laid in two columns, in order: a group's name, a stacked row and a block of links
         across both; the rest two to a line. Only when what shows (or its order) moved. -> True when laid again."""
         shown = tuple(w for _i, w in self.adv_items if not w.isHidden())
-        if shown == self.flowed:
+        if (shown, self.main.width()) == (self.flowed, self.flowed_width):
+            return False                               # (no row asked its size: a refresh that moved nothing)
+        wide = self._wide(shown)
+        self.flowed_width = self.main.width()
+        if (shown, wide) == (self.flowed, self.flowed_wide):
             return False
         for w in self.flowed:
             if _alive(w):
@@ -431,7 +439,7 @@ class Slab(QWidget):
         line = col = 0
         for w in shown:
             row = getattr(w, "row", None)
-            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in catalog.STACKED
+            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in catalog.STACKED or w in wide
             if across:
                 if col:
                     line, col = line + 1, 0
@@ -440,8 +448,18 @@ class Slab(QWidget):
             else:
                 self.adv_box.addWidget(w, line, col)
                 line, col = (line + 1, 0) if col else (line, 1)
-        self.flowed = shown
+        self.flowed, self.flowed_wide = shown, wide
         return True
+
+    def _wide(self, shown):
+        """The fold's rows whose least width is more than half the slab's rows' width: laid across both columns, so an
+        open fold never asks the page for more than its column (large text, the window's least width)."""
+        m = self.adv.layout().contentsMargins()
+        width = self.main.width() - m.left() - m.right()
+        if width <= 0:
+            return frozenset()
+        half = (width - self.adv_box.horizontalSpacing()) / 2
+        return frozenset(w for w in shown if w.minimumSizeHint().width() > half)
 
     def set_needs(self, need, where=""):
         """S1: the needs line — `need` (its words, the row *Show me* reveals) shown, None hidden; only when it moved."""
@@ -476,6 +494,7 @@ class Slab(QWidget):
         self.reset_line.layout().setContentsMargins(round(row_x * f), round(10 * f), 0, 0)
         self.more.updateGeometry()
         self.setMaximumWidth(round(theme.size("settings-column-max", style.current()[1])))
+        self.flowed_width = None                       # a text size: the rows' least widths asked again at the next flow
 
 
 # a9.1 (Sonic: "the subtitles unless it's absolutely needed, to be hidden with a ? hover icon instead. To keep settings

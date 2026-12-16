@@ -6,7 +6,8 @@ deck Anki Miner is set to put its cards in). After setup it changes only in Junb
 order › *Which cards*' *Junban…* — whose line said only "This deck is chosen in Junban's window", never which deck.
 Now (words PROVISIONAL):
 - *Which cards* names the deck in sight (`catalog.help_line`: a live line, never behind the ?), beside its *Junban…*;
-- Your setup's *Cards in Anki* leads with the deck, so the first page of Settings says it (its *Change ›* goes there);
+- (Your setup's *Cards in Anki*, which led with the deck, is retired in S3: the route says what it said; an old
+  link to it lands on 順's switch, beside *Which cards*, which names the deck);
 - setup's own line says which deck it will move, and that the menu below picks another; the menu's hover says where
   it changes later.
 The deck is this language's only (`setup_wizard.junban_deck`: a deck recorded for the other language is no deck here).
@@ -20,7 +21,6 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication
 
 from app.qt import settings_catalog as catalog
-from app.qt import settings_live as live
 from app.qt import settings_strings as S
 from app.qt import wizard_strings as WS
 from tests.qt.test_settings_page import ALL_ON, _no_direct_save, make_page  # noqa: F401 (the autouse guard)
@@ -47,13 +47,13 @@ def test_which_cards_names_this_languages_deck_and_says_when_none_is_chosen():
     assert catalog.help_line(row, _base(junban_deck=DECK, junban_scope="all"), "ja") == S.JUNBAN_ALL_DECKS
 
 
-def test_cards_in_anki_leads_with_the_deck():
-    rest = S.SETUP_ORDER_OFF + S.SEP + S.SETUP_NOTHING_FILLED                       # (順 not keeping them in order)
-    lines = live.setup_lines(_base(junban_deck=DECK), "ja", {})
-    assert lines["setup_cards"] == S.SETUP_DECK.format(deck=DECK) + S.SEP + rest
-    assert live.setup_lines(_base(), "ja", {})["setup_cards"] == rest                  # no deck: nothing to name
-    off = live.setup_lines(_base(junban_deck=DECK, enable_junban=False), "ja", {})
-    assert off["setup_cards"] == S.SETUP_NOT_ORDERED                                   # 順 off: as before
+def test_an_old_link_to_cards_in_anki_lands_beside_the_row_that_names_the_deck():
+    # S3 retired ★ Your setup's *Cards in Anki* (it led with the deck); a link that still names it (an `open_setting`,
+    # a *Show me*) must land where the deck is named now — 順's switch on Tools, *Which cards* beside it — so the deck
+    # stays findable from wherever the learner came
+    assert "setup_cards" not in catalog.ROW
+    assert catalog.locate("setup_cards") == ("tools", "enable_junban")
+    assert catalog.ROW["junban_scope"].section == "tools"
 
 
 def test_setup_says_which_deck_it_moves_and_where_another_is_picked():

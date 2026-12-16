@@ -62,6 +62,8 @@ def _at_rest(page, monkeypatch):
     monkeypatch.setattr(settings_manager, "save_keys", refused)
     if page.search.edit.text():
         page.search.edit.setText("")
+    if page.side != "settings":                       # (S3: a test on Tools' own screen leaves it; the page is shared)
+        page.set_side("settings")
     page.store_.land()
     page.scroll.verticalScrollBar().setValue(0)
     wc.pointer_away(page.scroll)

@@ -125,7 +125,8 @@ def test_each_chapter_is_one_block_its_picture_first_then_in_sight_then_the_fold
     for chapter in catalog.CHAPTERS:
         rows = catalog.rows(chapter)
         assert rows[0].id == f"{chapter}_picture" and rows[0].id in catalog.PICTURES
-        assert catalog.FILLED_BY[rows[0].id].startswith("pending: ")
+        filler = catalog.FILLED_BY[rows[0].id]          # still to come, or its chapter file (S5 on)
+        assert filler.startswith(("pending: ", "app.qt.settings_ch_")), filler
         folded = [row.adv for row in rows[1:]]
         assert folded == sorted(folded), f"{chapter}: a row in sight below its fold"
         for i, row in enumerate(rows[1:], 1):
@@ -134,10 +135,27 @@ def test_each_chapter_is_one_block_its_picture_first_then_in_sight_then_the_fold
 
 
 def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file_lands():
+    """A picture shows once its chapter file fills it — except one its chapter names as having none (App: r7 draws
+    its rows alone, `settings_ch_shelf.NO_PICTURE`)."""
+    from app.qt import settings_ch_shelf
     for row_id in catalog.PICTURES:
         row = catalog.ROW[row_id]
         assert not row.keys and not row.reaches and not catalog.holds_value(row)
-        assert not catalog.visible(row, catalog.defaults(), "ja", frozenset(catalog.MODULES) | TOOLS)
+        landed = not catalog.FILLED_BY[row_id].startswith("pending: ") and row_id not in settings_ch_shelf.NO_PICTURE
+        for language in ("ja", "zh"):
+            assert catalog.visible(row, catalog.defaults(), language, frozenset(catalog.MODULES) | TOOLS) == landed
+
+
+# S11: two rows made one — a query that found either finds the one
+MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
+# rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
+ADDED = {"new_episode"}
+
+
+def _own_words(row_id, settings, language):
+    row = catalog.ROW[row_id]
+    labels = [label for _v, label, _l in catalog.options(row, settings, language)]
+    return catalog._fold(" ".join([row.label, row.help, row.words] + labels))
 
 
 @pytest.mark.parametrize("variant", ["modules/default", "modules/full", "core/default", "core/full"])
@@ -160,12 +178,17 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
     gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED}
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:
-        want = set(before[query]) - gone
+        want = {MERGED.get(row_id, row_id) for row_id in before[query]} - gone
         found = set(catalog.find(query, settings, language, ctx))
         assert want <= found, query
         # S3 adds only the rows in sight of a chapter the query names (`_chapters_named`), never a flood
         named = catalog._chapters_named(catalog._fold(query))
-        assert found - want <= {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
+        added = {r for r in ADDED if catalog._fold(query).strip() in _own_words(r, settings, language)}
+        assert found - want - added - set(catalog.PICTURES) <= \
+            {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
+        # a chapter found brings its picture (Q4), and only then
+        hit = {catalog.ROW[r].section for r in found if r not in catalog.PICTURES}
+        assert {catalog.ROW[r].section for r in found if r in catalog.PICTURES} <= hit, query
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

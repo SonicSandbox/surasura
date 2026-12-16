@@ -737,9 +737,10 @@ def test_reveal_of_a_section_id_and_the_store_lines_until_p6(qapp):
     page, store = make_page(ALL_ON, "ja")
     assert page.reveal("sentences") is True               # (an old id: Practising since S2)
     assert _at_third(page, page.rows["sentence_sources"])
-    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Library chapter's first row
+    # mine_line's slot is still empty (P6): the switch's row; soon_line: the Library chapter's first row (S11: its
+    # picture, the folders)
     assert page.reveal("mine_line") is True and _at_third(page, page.rows["connect_enabled"])
-    assert page.reveal("soon_line") is True and _at_third(page, page.rows["library_folders"])
+    assert page.reveal("soon_line") is True and _at_third(page, page.rows["library_picture"])
     assert page.reveal("no such thing") is False
 
 
@@ -1161,7 +1162,7 @@ def test_a_rows_description_waits_behind_its_question_mark_and_shows_on_hover_fo
     assert store.calls == []
 
 
-@pytest.mark.parametrize("row_id", ["known_import", "update_check_enabled", "telemetry_enabled", "covers_download",
+@pytest.mark.parametrize("row_id", ["known_import", "updates", "telemetry_enabled", "covers_download",
                                     "remove_downloaded_covers", "practice_ai"])
 def test_a_line_the_learner_must_read_before_pressing_stays_in_sight_without_a_question_mark(qapp, row_id, request):
     """What leaves this computer, what replaces or deletes for good: read before the press, never hidden."""

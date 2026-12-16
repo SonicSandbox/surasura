@@ -199,7 +199,9 @@ def test_a_rows_label_and_help_are_words_that_remember(qapp):
     page, _store = make_page(ALL_ON, "ja")
     page.fold("library")                       # (S2: the row is Library's fold's: laid out once it opens)
     _settled()
-    view = page.rows["split_length"]
+    # (a fold row: since S11's rows joined the fold, split_length's label is laid out at a width its row never asked —
+    # the same height, 33 px; register S11 row 16)
+    view = page.rows["fresh_library"]
     assert isinstance(view.label, sp.Words) and isinstance(view.help, sp.Words)
     words = view.label                         # (a9.1, Mado-S: the help line waits behind the ?: the label is laid out)
     width = words.width()

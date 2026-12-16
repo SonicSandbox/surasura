@@ -765,7 +765,7 @@ class Live(QObject):
             self.parts[row_id] = {"hint": hint}
         elif row_id == "level":
             self._paint_level(keep=False)
-        elif row_id == "auto_update_enabled":
+        elif row_id == "updates":                     # S11: the one Updates choice (was *Update automatically*)
             offer = sc.Door(S.OFFER_AGAIN_NAME, tooltip=S.OFFER_AGAIN_TIP)
             offer.clicked.connect(lambda _c=False: self.offer_again())
             offer.setVisible(False)
@@ -1426,7 +1426,7 @@ class Live(QObject):
 
     def _paint_offer(self, version):
         self.facts["skipped"] = version or ""
-        offer = self.parts.get("auto_update_enabled", {}).get("offer")
+        offer = self.parts.get("updates", {}).get("offer")
         if offer is None:
             return
         text = S.OFFER_AGAIN.format(version=version) if version else S.OFFER_AGAIN_NAME

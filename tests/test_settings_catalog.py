@@ -668,20 +668,36 @@ def _shown(settings, language, ctx=EVERYTHING):
     return {row.id for row in catalog.ROWS if catalog.visible(row, settings, language, ctx)}
 
 
-def test_check_for_updates_is_an_app_switch_on_by_default_and_update_automatically_sits_under_it():
-    """*Check for updates* (Settings → App; Sonic 2026-10-31): its own key, on by default; off hides *Update
-    automatically* (nothing is offered to update), which comes back with it."""
-    row = catalog.ROW["update_check_enabled"]
-    assert (row.section, row.kind, row.keys) == ("app", "toggle", ("update_check_enabled",))
+def test_updates_is_one_app_choice_over_the_check_and_update_automatically_both_ways():
+    """S11 (BUILD-PLAN § 5.2 call 13): *Updates* — Off · Tell me · One click — is one choice over *Check for updates*
+    and *Update automatically* (on by default: One click). Each choice reads back from the two keys and writes only the
+    key that moves; Off writes the check alone (no request at all: `update_check_on`), so *Update automatically* is
+    kept for the day it is back on. Reset never touches either (each sends a request or installs by itself)."""
+    row = catalog.ROW["updates"]
+    assert (row.section, row.kind, row.keys) == ("app", "choice", ("update_check_enabled", "auto_update_enabled"))
     assert settings_manager.DEFAULT_SETTINGS["update_check_enabled"] is True
-    assert catalog.change(row, {}, "ja", False) == ({"update_check_enabled": False}, None)
-    app = [r.id for r in catalog.rows("app")]
-    assert app.index("auto_update_enabled") == app.index("update_check_enabled") + 1
-    assert catalog.ROW["auto_update_enabled"].sub
+    assert settings_manager.DEFAULT_SETTINGS["auto_update_enabled"] is True
+    read = {(): "auto", (True, True): "auto", (True, False): "tell", (False, True): "off", (False, False): "off"}
+    for pair, choice in read.items():
+        settings = dict(zip(row.keys, pair))
+        assert catalog.control_value(row, settings, "ja") == choice, pair
+        assert catalog.control_value(row, freeze(settings), "zh") == choice, pair      # the service's frozen copy
+    assert catalog.change(row, {}, "ja", "off") == ({"update_check_enabled": False}, None)
+    assert catalog.change(row, {}, "ja", "tell") == ({"auto_update_enabled": False}, None)
+    assert catalog.change(row, {}, "ja", "auto") == ({}, None)                        # already so: nothing written
+    assert catalog.change(row, {"update_check_enabled": False, "auto_update_enabled": False}, "ja", "auto") == \
+        ({"update_check_enabled": True, "auto_update_enabled": True}, None)
+    assert catalog.change(row, {"update_check_enabled": False}, "ja", "tell") == \
+        ({"update_check_enabled": True, "auto_update_enabled": False}, None)
+    with pytest.raises(ValueError):
+        catalog.change(row, {}, "ja", "sometimes")
+    assert [label for _v, label, _l in catalog.options(row, {}, "ja")] == ["Off", "Tell me", "One click"]
+    assert not catalog.resets(row) and catalog.is_default(row, {}, "ja")
+    assert catalog.reset_changes([row], {"update_check_enabled": False}, "ja") == {}
+    for old in ("update_check_enabled", "auto_update_enabled"):     # an old target lands on the one choice
+        assert catalog.locate(old) == ("app", "updates")
     for language in ("ja", "zh"):
-        assert {"update_check_enabled", "auto_update_enabled"} <= _shown({}, language)
-        assert "auto_update_enabled" not in _shown({"update_check_enabled": False}, language)
-        assert "update_check_enabled" in _shown({"update_check_enabled": False}, language)
+        assert "updates" in _shown({"update_check_enabled": False}, language)
 
 
 def test_update_check_on_reads_only_a_saved_false_as_off():
@@ -780,9 +796,9 @@ def test_download_covers_is_a_connections_toggle_writing_only_its_key_and_remove
     (Mado-EZA, EZ-4 §2.4: the covers read with the library)."""
     row, remove = catalog.ROW["covers_download"], catalog.ROW["remove_downloaded_covers"]
     assert (row.section, row.kind, row.keys) == ("library", "toggle", ("covers_download",))
-    assert (remove.section, remove.kind, remove.keys, remove.sub) == ("library", "action", (), True)
-    ids = [r.id for r in catalog.ROWS]
-    assert ids.index("remove_downloaded_covers") == ids.index("covers_download") + 1
+    # S11 (BUILD-PLAN § 1.1): *Remove downloaded covers* in Library's fold, the switch in sight
+    assert (remove.section, remove.kind, remove.keys, remove.adv) == ("library", "action", (), True)
+    assert not row.adv
     for language in ("ja", "zh"):
         for on in (False, True):
             assert {"covers_download", "remove_downloaded_covers"} <= _shown({"covers_download": on}, language)
@@ -1179,9 +1195,9 @@ IN_SIGHT = {
     "ahead": ("connect_enabled", "connect_needs_miner", "mine_line", "connect_prestudied_only", "connect_backlog_cap",
               "new_cards_a_day", "connect_open_anki"),
     "flags": ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"),
-    "library": ("library_folders", "placing_rules", "finish_cards", "covers_download", "remove_downloaded_covers"),
+    "library": ("library_folders", "new_episode", "finish_cards", "covers_download"),        # S11
     "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
-    "app": ("text_size", "update_check_enabled", "auto_update_enabled", "app_motion", "telemetry_enabled"),
+    "app": ("text_size", "updates", "app_motion", "telemetry_enabled"),                       # S11: the 2 × 2
 }
 
 

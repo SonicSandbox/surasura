@@ -32,10 +32,15 @@ CUSTOM = {k: v for k, v in REAL.items() if k != "drama"}     # Real speech, then
 MOVIE = "LowPriority/phrases_sample.srt"     # rp2-ja's title the learner calls a movie (*What is it?*)
 
 
-def _press(choice, value):
-    """A mouse press on `choice`'s option `value`, where a person clicks it."""
-    at = choice.values().index(value)
-    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=choice._rects()[at].center().toPoint())
+def _press(tiles, value):
+    """A mouse press on the tile `value` (S7: Practising's tiles), where a person clicks it."""
+    QTest.mouseClick(tiles, Qt.MouseButton.LeftButton, pos=tiles.tiles[tiles.values().index(value)].geometry().center())
+
+
+def _press_chip(chips, kind):
+    """A mouse press on the chip of `kind` (S7: a press steps it Normal → ▲ → ▼ → Normal)."""
+    chip = next(c for c in chips.chips if c.kind == kind)
+    QTest.mouseClick(chips, Qt.MouseButton.LeftButton, pos=chip.geometry().center())
 
 
 def _lines_saved():
@@ -47,26 +52,28 @@ def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_cust
     page = open_settings(win)
     view = page.rows["sentence_sources"]              # S2: the Practising chapter's row, in sight (was a fold's)
     assert wait_until(lambda: view.isVisibleTo(page), 5)
-    levels = view.controls[0]
-    assert levels.presets.value() == "all_normal" and not levels.tick.isEnabled()
+    levels = view.controls[0]                         # S7: Practising's tiles over the kinds as chips
+    assert levels.tiles.value() == "all_normal" and not levels.tick.isEnabled()
 
-    _press(levels.presets, "real_speech")
+    _press(levels.tiles, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10), "one press writes every line"
-    assert wait_until(lambda: {k for k, line in levels.lines.items() if line.value() != "normal"} == set(REAL), 5)
+    assert wait_until(lambda: levels.chips.lines() == REAL, 5)
     assert levels.tick.isEnabled(), "a line set: the tick can count"
 
     undo = win.toasts.card.buttons[0]
     assert undo.isVisible()
     QTest.mouseClick(undo, Qt.MouseButton.LeftButton)
     assert wait_until(lambda: _lines_saved() == {}, 10), "Undo takes every line back in one go"
-    assert wait_until(lambda: levels.presets.value() == "all_normal", 5)
-    assert all(line.value() == "normal" for line in levels.lines.values())     # (S3: no per-line dot)
+    assert wait_until(lambda: levels.tiles.value() == "all_normal", 5)
+    assert levels.chips.lines() == {}, "every chip back at Normal"
 
-    _press(levels.presets, "real_speech")
+    _press(levels.tiles, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10)
-    _press(levels.lines["drama"], "normal")
+    _press_chip(levels.chips, "drama")                # ▲ → ▼
+    assert wait_until(lambda: (_lines_saved() or {}).get("drama") == "less", 10)
+    _press_chip(levels.chips, "drama")                # ▼ → Normal
     assert wait_until(lambda: _lines_saved() == CUSTOM, 10), "Drama back to Normal is never kept in the file"
-    assert levels.presets.value() == "custom" and "custom" in levels.presets.values()
+    assert levels.tiles.value() is None, "Custom: no tile's lines, none lit"
     assert catalog.words_of(view.row, saved(), page.language) == "Custom"
 
 

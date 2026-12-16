@@ -935,7 +935,9 @@ def spoil_states(reach):
 def _spoilers(row, value, settings, page):
     if value not in [v for v, _n, _l, _r in T.SPOIL_TILES]:
         raise ValueError(f"{row.id}: not a spoilers value: {value!r}")
-    tiles = _Tiles([(v, name, line) for v, name, line, _r in T.SPOIL_TILES], value, tooltip=row.tip, name=row.label)
+    tips = catalog.S.OPTION_TIPS.get(row.id, {})        # *None*'s own hover: what ⏳ means (SPOILER-SAFE, 12-09)
+    tiles = _Tiles([(v, name, line, tips.get(v)) for v, name, line, _r in T.SPOIL_TILES], value, tooltip=row.tip,
+                   name=row.label)
     for v, _n, _l, reach in T.SPOIL_TILES:
         tiles.slot(v).layout().addWidget(_Stones(spoil_states(reach), WATCHED, tiles.slot(v)))
     tiles._light()

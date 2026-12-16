@@ -120,6 +120,10 @@ class CardPicture(QWidget):
         # ① the word, in its pitch's colour while Pitch is on (atamadaka is drawn here only: large)
         word_font = _font(lang, WORD_PX, bold=True)
         fm = QFontMetricsF(word_font)
+        wide = fm.horizontalAdvance(scrub.shown(card["word"]))
+        if wide > inner:                     # a long word (a phrase, a sentence-card's front): shrunk to fit
+            word_font.setPixelSize(max(1, int(word_font.pixelSize() * inner / wide)))
+            fm = QFontMetricsF(word_font)
         pitch = card.get("pitch") if "pitch" in self.chips else None
         if p is not None:
             p.setFont(word_font)
@@ -183,11 +187,18 @@ class CardPicture(QWidget):
         readings = "furigana" in self.chips
         line_h = fm.height() + (rm.height() if readings else 0)
         pad = PAD * f * 0.6
-        lines, cur, cur_w = [], [], 0.0
+        room = inner - 2 * pad
+        pieces = []
         for text, reading, is_word in card["sentence"]:
             shown = scrub.shown(text)
+            if not reading and fm.horizontalAdvance(shown) > room:      # a long piece with no reading (a Chinese
+                pieces += [(c, "", is_word) for c in shown]               # line, a sentence without furigana): by
+            else:                                                         # its characters, so it wraps
+                pieces.append((shown, reading, is_word))
+        lines, cur, cur_w = [], [], 0.0
+        for shown, reading, is_word in pieces:
             pw = fm.horizontalAdvance(shown)
-            if cur and cur_w + pw > inner - 2 * pad:
+            if cur and cur_w + pw > room:
                 lines.append((cur, cur_w))
                 cur, cur_w = [], 0.0
             cur.append((shown, scrub.shown(reading) if readings else "", is_word, pw))

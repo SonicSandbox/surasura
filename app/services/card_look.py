@@ -8,7 +8,8 @@ one Anki note; `sample(language)` is the shipped card shown with no Anki, no car
 - **Which notes:** the newest notes Connect made in this language (its ledger's `made` outcomes: one read-only query,
   note ids are Anki's add times, so the biggest is the newest); with none, the newest notes added in the last
   `RECENT_DAYS` days in the mining deck (`junban_deck`, else every deck) that read as this language.
-- **Two loopback requests at most** (`findNotes` only when the ledger has none, then one `notesInfo` for ≤ 5 notes),
+- **Three loopback requests at most** (the ledger's notes' `notesInfo`; `findNotes` + one `notesInfo` only when it has
+  none, or Anki holds none of them),
   each with a `TIMEOUT` s limit. Read, never written. Kept for the session (`_KEPT`), never on disk: a second open of
   the chapter asks nothing.
 - **Placing fields:** each part of the card from the note's own field names (Lapis, Anki Miner's, the common
@@ -99,10 +100,19 @@ def read(settings, language, ledger_path=None):
             notes = _deck_notes(settings, language, url)
     except anki_connect.AnkiError:
         return None
-    cards = [card for card in (place(note, settings, language) for note in notes) if card is not None][:LAST]
-    with _LOCK:
-        _KEPT[(language, url)] = cards
+    cards = [card for card in (_placed(note, settings, language) for note in notes) if card is not None][:LAST]
+    if cards:                   # (none yet: asked again at the next open, so a card made since shows)
+        with _LOCK:
+            _KEPT[(language, url)] = cards
     return cards
+
+
+def _placed(note, settings, language):
+    """`place`, a note Anki answered oddly (fields not a mapping, a value not text) skipped, never the whole read."""
+    try:
+        return place(note, settings, language)
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def made_notes(language, ledger_path=None):
@@ -129,12 +139,13 @@ def made_notes(language, ledger_path=None):
 
 def _deck_notes(settings, language, url):
     """No card made by Surasura: the mining deck's newest notes of this language (two requests)."""
-    deck = str((settings or {}).get("junban_deck") or "").strip()
+    from app.services import setup_wizard
+    deck = setup_wizard.junban_deck(settings or {}, language) or ""     # (never the other language's deck)
     query = (f'deck:"{anki_connect.escape_query(deck)}" ' if deck else "") + f"added:{RECENT_DAYS}"
     found = anki_connect.invoke("findNotes", url, timeout=TIMEOUT, query=query)
     ids = sorted((int(n) for n in found or () if str(n).isdigit()), reverse=True)[:SCAN]
-    notes = anki_connect.notes_info(url, ids, timeout=TIMEOUT) if ids else []
-    notes.sort(key=lambda note: -int(note.get("noteId") or 0))
+    notes = [note for note in (anki_connect.notes_info(url, ids, timeout=TIMEOUT) if ids else []) if isinstance(note, dict)]
+    notes.sort(key=lambda note: -int(note["noteId"]) if str(note.get("noteId")).isdigit() else 0)
     return [note for note in notes if _of_language(note, language)][:LAST]
 
 
@@ -143,7 +154,10 @@ _HAN = re.compile("[一-鿿]")
 
 
 def _of_language(note, language):
-    text = " ".join(str((f or {}).get("value") or "") for f in (note.get("fields") or {}).values())
+    fields = note.get("fields")
+    if not isinstance(fields, dict):
+        return False
+    text = " ".join(str(f.get("value") or "") for f in fields.values() if isinstance(f, dict))
     return bool(_KANA.search(text)) if language == "ja" else bool(_HAN.search(text)) and not _KANA.search(text)
 
 

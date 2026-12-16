@@ -196,3 +196,22 @@ def test_the_sample_is_the_languages_own_card_tagged_and_never_opened_in_anki(la
     card = card_look.sample(language)
     assert card["word"] == word and card["sample"] is True and card["note_id"] is None
     assert card_look.sample(language) is not card                # a copy: a change to one never reaches the next
+
+
+def test_a_note_anki_answers_oddly_is_skipped_and_the_others_still_show(tmp_path, monkeypatch):
+    """Fields not a mapping, a field's value not text: that note is left out, never the whole read."""
+    monkeypatch.setattr(anki_connect, "invoke", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(anki_connect, "notes_info", lambda url, ids, timeout=None: [
+        {"noteId": "x", "fields": ["front", "猫"]},
+        {"noteId": 2, "fields": {"Expression": "犬"}},
+        _note({"Expression": "猫", "Sentence": "<b>猫</b>がいる。"}, note_id=3)])
+    cards = card_look.read({}, "ja", ledger_path=str(tmp_path / "none.db"))
+    assert [c["word"] for c in cards] == ["猫"]
+
+
+def test_no_card_yet_is_not_kept_so_a_card_made_later_shows_at_the_next_open(tmp_path, monkeypatch):
+    answers = [[], [_note({"Expression": "猫", "Sentence": "<b>猫</b>がいる。"}, note_id=4)]]
+    monkeypatch.setattr(anki_connect, "invoke", lambda *a, **k: [4])
+    monkeypatch.setattr(anki_connect, "notes_info", lambda url, ids, timeout=None: answers.pop(0))
+    assert card_look.read({}, "ja", ledger_path=str(tmp_path / "none.db")) == []
+    assert [c["word"] for c in card_look.read({}, "ja", ledger_path=str(tmp_path / "none.db"))] == ["猫"]

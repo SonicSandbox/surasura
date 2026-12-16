@@ -46,7 +46,7 @@ class FillChips(sc.Tablets):
 
     def __init__(self, keys, value=None, tooltip=None, name=None, parent=None):
         self.locked = frozenset()
-        options = [(key, f"{CS.CHIPS[key][0]}  {CS.CHIPS[key][1]}", CS.CHIPS[key][2]) for key in keys]
+        options = [(key, CS.OPTIONS[catalog.CARD_ADDS][key], CS.CHIPS[key][2]) for key in keys]
         super().__init__(options, multi=True, value=value, tooltip=tooltip, name=name, parent=parent)
         self.setMouseTracking(True)
 
@@ -163,6 +163,7 @@ class CardChapter:
         self.cards = [card_look.sample(page.language)]
         self._show()
         page.bridge.settings_written.connect(self._written)
+        page.language_set.connect(self._language)
         page.after_first_build(self.read)
 
     # --- the card ------------------------------------------------------------------------------------------- #
@@ -170,15 +171,28 @@ class CardChapter:
         settings, language = self.page._settings(), self.page.language
         kept = card_look.kept(settings, language)
         if kept:
-            self._got(kept)
+            self._got(kept, language)
             return
-        bridge.run_in_worker(card_look.read, settings, language, then=self._got,
+        bridge.run_in_worker(card_look.read, settings, language, then=lambda cards: self._got(cards, language),
                              failed=lambda info: applog.log("settings", f"the card not read: {info[0]!r}"))
 
-    def _got(self, cards):
-        if cards and settings_page._alive(self.look):
+    def _got(self, cards, language=None):
+        """His cards, once read — dropped when the page moved to the other language meanwhile."""
+        if cards and settings_page._alive(self.look) and language in (None, self.page.language):
             self.cards = list(cards)
             self._show()
+
+    def _language(self, language):
+        """The window's language changed: that language's chips, its sample, then its cards."""
+        if not settings_page._alive(self.look):
+            return
+        if self.chips is not None:
+            keys = catalog.card_chips(language)
+            self.chips.set_options([(key, CS.OPTIONS[catalog.CARD_ADDS][key], CS.CHIPS[key][2]) for key in keys])
+            self.chips.set_value(catalog.value(catalog.ROW[catalog.CARD_ADDS], self.page._settings(), language))
+        self.cards = [card_look.sample(language)]
+        self._show()
+        self.read()
 
     def _show(self):
         settings, language = self.page._settings(), self.page.language

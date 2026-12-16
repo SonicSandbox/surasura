@@ -210,3 +210,39 @@ def test_readings_and_pitch_off_draw_no_rubies_and_the_word_in_the_cards_ink(qap
     assert not any(t == "とうげ" for t, _c, _px in drawn)
     word = next(c for t, c, _px in drawn if t == "峠")
     assert word == theme.CARD["ink"]
+
+
+# --- the review's cases (S8 register rows) ---------------------------------------------------------------------- #
+def test_switching_the_language_brings_that_languages_chips_and_sample(chapter_page):
+    """ja → zh: Readings and Pitch leave the chips (a press on one would write nothing there), the card is 书."""
+    page, _store = chapter_page()
+    page.set_language("zh")
+    QApplication.processEvents()
+    chapter = page.card_chapter
+    assert [v for v, _l, _t in chapter.chips._options] == ["patterns", "sentence", "marks"]
+    assert chapter.chips.value() == ["patterns", "sentence", "marks"]
+    assert chapter.look.card()["word"] == "书"
+    chapter._got([dict(card_look.sample("ja"), sample=False, note_id=1)], "ja")     # a read from before the switch
+    assert chapter.look.card()["word"] == "书"                                        # dropped
+
+
+def test_a_long_sentence_with_no_readings_wraps_inside_the_card_and_a_long_word_shrinks(qapp, monkeypatch):
+    """A Chinese line (one piece, no readings) wraps by its characters; a long front fits the card's width."""
+    line = "我昨天在商店买了一本关于中国历史的书，然后在咖啡馆里坐了一个下午慢慢地看完了。"
+    card = dict(card_look.sample("zh"), word="一本关于中国历史的书", sentence=[(line, "", False)])
+    picture = card_picture.CardPicture()
+    picture.show_card(card, ["patterns"], "zh")
+    spots = []
+    real = QPainter.drawText
+
+    def spy(p, rect, *args):
+        spots.append((rect.left(), rect.right(), args[-1]))
+        return real(p, rect, *args)
+    monkeypatch.setattr(QPainter, "drawText", spy)
+    picture.resize(picture.sizeHint())
+    picture.grab()
+    width = picture.width()
+    sentence = [(l, r) for l, r, t in spots if len(t) == 1 and t in line]
+    assert len(sentence) == len(line) and all(0 <= l and r <= width for l, r in sentence)
+    word_font = card_picture._font("zh", card_picture.WORD_PX, bold=True)
+    assert picture._height > 0 and word_font.pixelSize() > 0

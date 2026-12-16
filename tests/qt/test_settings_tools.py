@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from PyQt6.QtWidgets import QAbstractButton, QApplication
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QLabel
 
 from app import theme
 from app.qt import settings_page as sp
@@ -237,4 +237,132 @@ def test_tsubasa_not_found_goes_dim_and_a_failed_look_says_nothing(qapp, monkeyp
     tile = slab.tiles["tsubasa"]
     assert tile.state.say == state
     assert tile.state.level == (tools_shelf.AWAY if found is False else None)
+    page.close()
+
+
+# --- S14: the panels -------------------------------------------------------------------------------------------------- #
+def _open(page, tool):
+    slab = _tools(page)
+    slab.open(tool)
+    QApplication.processEvents()
+    return slab, slab.panels[tool]
+
+
+def test_every_tools_row_stands_in_its_own_tools_panel_and_still_writes_its_own_key(qapp):
+    """The rows moved from Connections are the catalog's own (`ROWS_OF`): each lands in its tool's panel, in its place
+    there (`PLACE_OF`), and a press writes the key it always wrote (export / import and the targets guard unchanged)."""
+    page, store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    for row_id, tool in st.TOOL_OF.items():
+        view = page.rows.get(row_id)
+        if view is None:                                   # Ukai's three: not in the catalog yet (UKAI-SYNC-2WAY)
+            assert row_id in T.UKAI_ROWS
+            continue
+        assert slab.panels[tool].isAncestorOf(view), row_id
+        place = st.PLACE_OF.get(row_id, "rows")
+        holder = {"picture": slab.panels[tool].picture, "fold": slab.panels[tool].fold}.get(place)
+        assert holder is None or holder.isAncestorOf(view), row_id
+    slab, panel = _open(page, "youtube")
+    page.rows["enable_youtube_transcripts"].controls[0]._toggle()     # a press (Space): the switch flips
+    QApplication.processEvents()
+    assert [set(changes) for changes, _update in store.calls] == [{"enable_youtube_transcripts"}]
+    page.close()
+
+
+def test_card_orders_switch_stands_in_sight_and_its_other_rows_wait_in_the_panels_fold(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    slab, panel = _open(page, "card_order")
+    assert page.rows["enable_junban"].isVisibleTo(page)
+    assert not panel.fold.isVisibleTo(page) and panel.more.isVisibleTo(page)
+    shown = [r for r in st.ROWS_OF["card_order"][1:] if not page.rows[r].isHidden()]
+    assert panel.more.count == len(shown) > 0                       # ⁂ N: the rows the fold holds, as shown now
+    panel.more.click()
+    QApplication.processEvents()
+    assert panel.fold.isVisibleTo(page) and all(page.rows[r].isVisibleTo(page) for r in shown)
+    panel.more.click()                                              # again: shut
+    QApplication.processEvents()
+    assert not panel.fold.isVisibleTo(page)
+    # a search finds a folded row: the fold stands open for it, its handle aside
+    page.search.edit.setText("auto")
+    assert wait_until(lambda: panel.fold.isVisibleTo(page), 5)
+    assert not panel.more.isVisibleTo(page)
+    page.close()
+
+
+def test_ukais_panel_unpaired_shows_its_pairing_and_its_three_settings_waiting_with_no_control(qapp):
+    page, store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    page.set_found("ukai_on", True)                                # the door's Ukai class on: its tile stands
+    _ukai(page, (None, 0))
+    slab.open("ukai")
+    QApplication.processEvents()
+    panel = slab.panels["ukai"]
+    assert panel.picture.isAncestorOf(page.rows["ukai"])           # the pairing stands in the picture
+    assert panel.picture.stones.at == 1                              # Pair: the next step, ringed
+    assert panel.foot_words.text() == T.FOOT["browser"]
+    waiting = [r for r in T.UKAI_ROWS if r not in sp.catalog.ROW]
+    assert sorted(slab.ukai_waiting) == sorted(waiting)
+    for row_id, line in slab.ukai_waiting.items():
+        assert line.isVisibleTo(page)
+        assert not line.findChildren(QAbstractButton)                # nothing to press: no key is written
+        texts = [w.text() for w in line.findChildren(QLabel)]
+        assert texts == [T.UKAI_ROWS[row_id], T.UKAI_NOT_YET]
+    _ukai(page, ({"version": "1.0.2"}, 12))
+    assert panel.picture.stones.at == 3 and panel.foot_words.text() == "Paired · 1.0.2"
+    assert store.calls == []
+    page.close()
+
+
+def test_anki_miners_stones_light_in_sapphire_as_its_card_checks_and_say_each_step_on_hover(qapp):
+    page, _store = make_page(ALL_ON, "ja")
+    slab, panel = _open(page, "anki_miner")
+    stones = panel.picture.stones
+    assert stones.at is None and "not read yet" in stones.toolTip()
+    slab.set_fact("miner", {"anki_miner": "ok", "anki_miner_version": "ok", "anki_miner_profile": "needs-you"})
+    assert stones.at == 2
+    assert stones.toolTip().splitlines() == ["Installed: done", "Up to date: done", "Profile: next", "Set up: not yet"]
+    assert st.gem_of("anki_miner") == theme.GEM["sapphire"] and st.gem_of("ukai") == theme.SUITE["ukai"]
+    page.close()
+
+
+def test_ai_voice_stands_by_place_and_its_voices_are_read_on_a_worker_after_the_first_build(qapp, monkeypatch):
+    reads = []
+    monkeypatch.setattr(st, "listening_voices",
+                        lambda: reads.append(threading.current_thread()) or ["Woman, 20s", "Man, 30s"])
+    page, _store = make_page(ALL_ON, "ja", wait=False)
+    assert reads == []
+    assert wait_until(lambda: page.built, 20)
+    slab, panel = _open(page, "ai_voice")
+    assert [h.text() for h in panel.heads] == [T.VOICE_PLACES["cards"], T.VOICE_PLACES["rounds"]]
+    assert wait_until(lambda: panel.voices.text() == "Woman, 20s · Man, 30s", 5)
+    assert reads and all(t is not threading.main_thread() for t in reads)
+    panel.rounds_door.click()                                       # Piyo's door: Piyo's panel
+    QApplication.processEvents()
+    assert slab.opened == "piyo"
+    page.close()
+
+
+def test_a_long_name_at_large_text_drops_its_small_word_then_elides_and_never_runs_past_the_tile(qapp):
+    tile = st.Tile("ukai", False)
+    full = st.QFontMetricsF(st.sc._font("settings-tile-name")).horizontalAdvance("Ukai")
+    assert tile.fit_name(1000) == ("Ukai", "鵜飼")
+    name, extra = tile.fit_name(full + 2)
+    assert (name, extra) == ("Ukai", "")                            # the native name goes first
+    name, extra = tile.fit_name(full / 2)
+    assert name.endswith("…") and extra == ""
+
+
+def test_tools_opens_with_no_call_off_the_machine(qapp, monkeypatch):
+    """Network guard: making the page, switching to Tools and opening every panel connects nowhere."""
+    import socket
+    calls = []
+    monkeypatch.setattr(socket.socket, "connect", lambda self, *a: calls.append(a))
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: calls.append(a))
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    for tool in slab.panels:
+        slab.open(tool)
+        QApplication.processEvents()
+    QApplication.processEvents()
+    assert calls == []
     page.close()

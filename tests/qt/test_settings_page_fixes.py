@@ -98,7 +98,7 @@ def test_a_door_row_with_no_door_there_never_shows_and_comes_when_its_door_does(
             view = page.rows[row.id]
             if row.kind == "door" and view.isVisibleTo(page):
                 assert any(d.isVisibleTo(page) for d in view.doors.values()), row.id      # never a bare label
-    open_tool(page, "card_order")                             # (S13: 順's row in its tool's panel)
+    open_tool(page, "card_order", fold=True)                  # (S13/S14: 順's rows in its panel and its fold)
     assert not page.rows["put_back"].isVisibleTo(page)        # (Tools' screen: 順's row)
     monkeypatch.setattr(windows, "OPENERS", windows.OPENERS + [
         windows.Opener("put-back", "Put Anki back", "tip", windows.always, lambda shell: None)])
@@ -460,7 +460,7 @@ def test_phrases_is_a_switch_hidden_for_chinese_and_i_plus_one_first_is_gone(qap
     (always on), and *At the back* — your own cards only now — keeps the phrases."""
     pytest.importorskip("modules.junban.reposition")     # Junban's rows show only with Junban installed (private)
     page, store = make_page(dict(ALL_ON, junban_phrases=True), "ja")
-    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     phrases = page.rows["junban_phrases"]
     assert "junban_ready_first" not in page.rows
     assert isinstance(phrases.controls[0], sc.Toggle) and phrases.controls[0].value() is True

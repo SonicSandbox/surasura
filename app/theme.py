@@ -819,6 +819,8 @@ SPACING.update({
     "settings-row-gap": 15.5,                # a row's name → its control: 18
     "settings-tile-gap": 10.5,               # tiles apart: 12
     "settings-tile-pad": (15.5, 17.5),       # a tile's padding, top / bottom · sides: 18 / 20
+    "settings-tool-pad": (22, 20, 8),        # Tools' app tile: top · bottom · its words' side inset (S14)
+    "settings-tool-pad-small": (14, 14, 8),  # Tools' small tile: the same three
     "settings-fold-gap": 48.5,               # the fold's two columns apart: 56
 })
 RADII.update({

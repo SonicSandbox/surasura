@@ -833,7 +833,7 @@ def test_a_write_that_turns_a_switch_shows_and_hides_its_rows(qapp, monkeypatch)
     assert not page.rows["connect_prestudied_only"].isVisibleTo(page)
     store.outside({"enable_junban": False})                # (S2: Card look holds Backfill's rows and Connect's)
     assert not page.slabs["card"].isVisibleTo(page) and not page.nav["card"].isVisibleTo(page)
-    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     assert page.rows["put_back"].isVisibleTo(page)        # Put Anki back stays (N3)
 
 
@@ -877,7 +877,7 @@ def test_a_door_shows_only_while_its_opener_is_registered_and_available(qapp, mo
     anki = page.rows["anki_decks"].doors["anki"]
     junban = page.rows["junban_scope"].doors["junban"]
     assert anki.isVisibleTo(page)
-    open_tool(page, "card_order")                         # (S13: its rows in its tool's panel, opened)
+    open_tool(page, "card_order", fold=True)              # (S13/S14: its rows in its tool's panel and its fold)
     assert not junban.isVisibleTo(page)                   # its module not found (yet)
     windows._found({"junban": True})                      # the look answered: every door row told
     assert junban.isVisibleTo(page)

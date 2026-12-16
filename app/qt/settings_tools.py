@@ -26,7 +26,7 @@ import bisect
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from app import scrub, theme
 from app.qt import applog, bridge, style
@@ -34,7 +34,7 @@ from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import settings_tools_strings as T
-from app.qt.settings_page import Slab, _alive
+from app.qt.settings_page import HelpMark, Slab, _alive
 from app.services import tools_shelf
 from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 
@@ -43,7 +43,7 @@ from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 ROWS_OF = {
     "anki_miner": ("anki_miner", "connect_anki_miner_profile"),
     "hato": ("hato", "jimaku"),
-    "ukai": ("ukai",),
+    "ukai": ("ukai",) + tuple(T.UKAI_ROWS),       # Ukai's three: placed once UKAI-SYNC-2WAY's rows are in `tools`
     "piyo": ("practice_ai", "practice_keep_rounds"),
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
@@ -51,6 +51,10 @@ ROWS_OF = {
     "youtube": ("enable_youtube_transcripts", "enable_youtube_preview"),
 }
 TOOL_OF = {row_id: tool for tool, rows in ROWS_OF.items() for row_id in rows}
+# S14: where a row stands in its panel (r2) — in the picture, under the stones (the rows that show the tool's state),
+# in the fold (⁂ N: Card order's rows under its switch), in AI voice's *On your cards*; any other: the rows
+PLACE_OF = {"anki_miner": "picture", "hato": "picture", "ukai": "picture", "ai_audio": "cards",
+            **{row_id: "fold" for row_id in ROWS_OF["card_order"][1:]}}
 UNSHOWN = ("anilist", "more_from_houseki")       # the chapter's rows no tool holds (hidden until they exist)
 # A panel's door to the tool's own window, when it has one and no row of its own here (Backfill: its window)
 DOORS = {"backfill": "backfill"}
@@ -64,6 +68,12 @@ def _f():
 
 def _px(n):
     return round(n * _f())
+
+
+def _pad(small):
+    """A tile's padding (top, bottom, words' side inset), scaled: `theme.SPACING["settings-tool-pad"]`."""
+    top, bottom, inset = theme.SPACING["settings-tool-pad-small" if small else "settings-tool-pad"]
+    return _px(top), _px(bottom), _px(inset)
 
 
 def gem_of(tool):
@@ -150,10 +160,11 @@ class Tile(QAbstractButton):
         name = QFontMetricsF(sc._font("settings-tile-name")).height()
         line = QFontMetricsF(sc._font("settings-tile-line")).height()
         state = QFontMetricsF(sc._font("settings-state")).height()
+        top, bottom, _inset = _pad(self.small)
         if self.small:
-            h = _px(14) + max(name, _px(26)) + _px(6) + line + _px(7) + state + _px(14)
+            h = top + max(name, _px(26)) + _px(6) + line + _px(7) + state + bottom
         else:
-            h = _px(22) + self._logo_px() + _px(12) + name + _px(3) + line + _px(14) + state + _px(20)
+            h = top + self._logo_px() + _px(12) + name + _px(3) + line + _px(14) + state + bottom
         return QSize(_px(150), round(h))
 
     def minimumSizeHint(self):
@@ -201,16 +212,30 @@ class Tile(QAbstractButton):
             sc.paint_ring(p, rect, radius)
         p.end()
 
+    def fit_name(self, room):
+        """Its name and the small word beside it (its native name, else BETA) in `room` px: at large text the small
+        word goes first, then the name is elided (scrubbed before it is elided)."""
+        name = scrub.shown(self.name)                    # (measured; the cut below scrubs its own copy)
+        extra = scrub.shown(self.native) or (scrub.shown(T.BETA.upper()) if self.tool in T.BETA_TAGGED else "")
+        fm_name = QFontMetricsF(sc._font("settings-tile-name"))
+        extra_w = _px(6) + QFontMetricsF(sc._font("settings-tile-line")).horizontalAdvance(extra) if extra else 0
+        if extra and fm_name.horizontalAdvance(name) + extra_w > room:
+            extra = ""
+        return fm_name.elidedText(scrub.shown(self.name), Qt.TextElideMode.ElideRight, int(max(room, 0))), extra
+
     def _name_line(self, p, top, rect, centre_x=None, left=None):
         """Its name (and its native name, dim) on one line at `top`, centred on `centre_x` or from `left`."""
         name_font = sc._font("settings-tile-name")
         native_font = sc._font("settings-tile-line")
-        name, native = scrub.shown(self.name), scrub.shown(self.native)
+        native = scrub.shown(self.native)
         tag = scrub.shown(T.BETA.upper()) if self.tool in T.BETA_TAGGED else ""
         fm_name, fm_small = QFontMetricsF(name_font), QFontMetricsF(native_font)
         gap = _px(6)
-        extra = scrub.shown(native) or tag
-        width = fm_name.horizontalAdvance(name) + (gap + fm_small.horizontalAdvance(extra) if extra else 0)
+        inset = _pad(self.small)[2]
+        room = (rect.right() - inset - left) if centre_x is None else (rect.width() - 2 * inset)
+        name, extra = self.fit_name(room)
+        extra_w = gap + fm_small.horizontalAdvance(extra) if extra else 0
+        width = fm_name.horizontalAdvance(name) + extra_w
         x = (centre_x - width / 2) if centre_x is not None else left
         h = fm_name.height()
         p.setFont(name_font)
@@ -228,9 +253,10 @@ class Tile(QAbstractButton):
         p.setFont(font)
         p.setPen(sc._c(colour))
         fm = QFontMetricsF(font)
-        room = rect.width() - 2 * _px(8)
+        inset = _pad(self.small)[2]
+        room = rect.width() - 2 * inset
         words = fm.elidedText(scrub.shown(text), Qt.TextElideMode.ElideRight, int(room))
-        p.drawText(QRectF(rect.left() + _px(8), top, room, fm.height()), int(Qt.AlignmentFlag.AlignHCenter), words)
+        p.drawText(QRectF(rect.left() + inset, top, room, fm.height()), int(Qt.AlignmentFlag.AlignHCenter), words)
         return fm.height()
 
     def _state_line(self, p, top, rect):
@@ -257,7 +283,7 @@ class Tile(QAbstractButton):
                        int(Qt.AlignmentFlag.AlignVCenter), shown)
 
     def _paint_app(self, p, rect, hover):
-        top = rect.top() + _px(22)
+        top = rect.top() + _pad(False)[0]
         side = self._logo_px()
         if self.logo is not None and not self.logo.isNull():
             w = self.logo.width() / self.logo.devicePixelRatio()
@@ -271,13 +297,13 @@ class Tile(QAbstractButton):
     def _paint_small(self, p, rect, hover):
         name_h = QFontMetricsF(sc._font("settings-tile-name")).height()
         box = _px(26)
-        line_top = rect.top() + _px(14)
+        line_top = rect.top() + _pad(True)[0]
         mid = line_top + max(name_h, box) / 2
         name_w = QFontMetricsF(sc._font("settings-tile-name")).horizontalAdvance(scrub.shown(self.name))
         extra = T.BETA.upper() if self.tool in T.BETA_TAGGED else ""
         extra_w = (_px(6) + QFontMetricsF(sc._font("settings-tile-line")).horizontalAdvance(extra)) if extra else 0
         width = box + _px(9) + name_w + extra_w
-        x = rect.center().x() - width / 2
+        x = max(rect.left() + _pad(True)[2], rect.center().x() - width / 2)
         self._paint_glyph(p, QRectF(x, mid - box / 2, box, box))
         self._name_line(p, mid - name_h / 2, rect, left=x + box + _px(9))
         top = line_top + max(name_h, box) + _px(6)
@@ -422,10 +448,110 @@ class NeedsMark(QAbstractButton):
         p.end()
 
 
+# --- a panel's setup stones (S14) ------------------------------------------------------------------------------------ #
+class StoneString(QWidget):
+    """An app's setup steps on a string (r2): a stone per step in the tool's own gem once done, the window's ring on the
+    next one, grey for the rest; each step's word under its stone (scrubbed, then elided to its share). Nothing lit or
+    ringed until read (`at` None)."""
+
+    def __init__(self, tool, parent=None):
+        super().__init__(parent)
+        self.tool = tool
+        self.codes, self.at = tools_shelf.STEPS.get(tool, ()), None
+        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._describe()
+
+    def set_steps(self, codes, at):
+        if (tuple(codes), at) == (self.codes, self.at):
+            return False
+        self.codes, self.at = tuple(codes), at
+        self._describe()
+        self.update()
+        return True
+
+    def state_of(self, i):
+        if self.at is None:
+            return "unknown"
+        return "done" if i < self.at else ("next" if i == self.at else "later")
+
+    def _describe(self):
+        said = "\n".join(T.STEP_TIP.format(step=T.STEPS[code], state=T.STEP_STATES[self.state_of(i)])
+                         for i, code in enumerate(self.codes))
+        if self.toolTip() != said:
+            self.setToolTip(said)
+            self.setAccessibleDescription(said)
+
+    def sizeHint(self):
+        word = QFontMetricsF(sc._font("settings-state")).height()
+        return QSize(_px(240), round(_px(8) + _px(18) + _px(10) + word + _px(6)))
+
+    def paintEvent(self, _event):
+        n = len(self.codes)
+        if not n:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        font = sc._font("settings-state")
+        fm = QFontMetricsF(font)
+        share = self.width() / n
+        side, mid = _px(15), _px(8) + _px(9)
+        xs = [share * (i + 0.5) for i in range(n)]
+        p.setPen(QPen(sc._c("line"), 1.0))
+        p.drawLine(QPointF(xs[0], mid), QPointF(xs[-1], mid))                  # the string
+        base, light, edge = gem_of(self.tool)
+        grey = sc._c("ink-faint")
+        for i, x in enumerate(xs):
+            state = self.state_of(i)
+            centre = QPointF(x, mid)
+            if state == "done":
+                sc.paint_gem(p, centre, side * 0.8, side * 1.1, style.qcolor(light), style.qcolor(base),
+                             style.qcolor(edge))
+            else:
+                sc.paint_gem(p, centre, side * 0.7, side, grey, grey.darker(140), grey.lighter(130))
+            if state == "next":                                                  # you are here: the window's ring
+                p.setPen(QPen(style.qcolor(style.colours()["ring"]), max(1.0, _px(1.5))))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(centre, side * 0.85, side * 0.85)
+            p.setFont(font)
+            p.setPen(sc._c(theme.SETTINGS_TEXT["label"] if state in ("done", "next") else theme.SETTINGS_TEXT["help"]))
+            room = share - _px(6)
+            word = fm.elidedText(scrub.shown(T.STEPS[self.codes[i]]), Qt.TextElideMode.ElideRight, int(room))
+            p.drawText(QRectF(x - room / 2, mid + _px(10) + _px(4), room, fm.height()),
+                       int(Qt.AlignmentFlag.AlignHCenter), word)
+        p.end()
+
+
+class Picture(QWidget):
+    """An app panel's picture (r2's *setup* box): its stones over the rows that show its state (Anki Miner's card,
+    hato's, Ukai's pairing), on the cut."""
+
+    def __init__(self, tool, parent=None):
+        super().__init__(parent)
+        self.setObjectName(f"toolpicture-{tool}")
+        self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
+        box = QVBoxLayout(self)
+        box.setSpacing(0)
+        self.stones = StoneString(tool, self)
+        box.addWidget(self.stones)
+        self.rows = QVBoxLayout()
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(0)
+        box.addLayout(self.rows)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        sc.paint_cut(p, QRectF(self.rect()), theme.RADII["settings-tile"])
+        p.end()
+
+
 # --- a panel ------------------------------------------------------------------------------------------------------- #
 class Panel(QWidget):
-    """A tool's panel, under its row of tiles: its name (shown only while a search stands), then its rows (the page's
-    `RowView`s, in the catalog's order), or a door to the tool's own window."""
+    """A tool's panel, under its row of tiles (r2): its name (shown only while a search stands); its picture (an
+    app's stones and the rows that show its state) beside its rows (above them when narrow); its fold (⁂ N: the rows
+    under the first, Card order's eight); its foot (the fold's handle, what the tool is in a few words). AI voice: its
+    two places side by side. Rows are the page's `RowView`s, each in its place in the catalog's order."""
 
     def __init__(self, tool, parent=None):
         super().__init__(parent)
@@ -442,13 +568,64 @@ class Panel(QWidget):
         self.name.setAccessibleName(T.TOOLS[tool][0])
         self.name.setVisible(False)
         box.addWidget(self.name)
+        self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        box.addLayout(self.body)
+        self.picture = Picture(tool, self) if tool in tools_shelf.STEPS else None
+        if self.picture is not None:
+            self.body.addWidget(self.picture, 5, Qt.AlignmentFlag.AlignTop)
         self.rows = QVBoxLayout()
         self.rows.setContentsMargins(0, 0, 0, 0)
         self.rows.setSpacing(0)
-        box.addLayout(self.rows)
-        self.placed = []                          # the catalog index of each row placed, in order
+        column = QVBoxLayout()                    # the rows at the top beside a taller picture, never stretched
+        column.addLayout(self.rows)
+        column.addStretch(1)
+        self.body.addLayout(column, 6)
+        self.places = {"rows": self.rows}
+        if self.picture is not None:
+            self.places["picture"] = self.picture.rows
+        self.heads, self.voices, self.rounds_door = [], None, None
+        if tool == "ai_voice":                    # by place (r2): *On your cards* · *In listening rounds*
+            halves = QHBoxLayout()
+            self.halves = halves
+            self.rows.addLayout(halves)
+            self.places["cards"] = self._half(halves, "cards")
+            rounds = self._half(halves, "rounds")
+            self.voices = QLabel("", self)        # the listening voices' names, read after the first build turn
+            self.voices.setObjectName("settingsvalue")
+            self.voices.setWordWrap(True)
+            self.voices.setToolTip(T.VOICE_ROUNDS_TIP)
+            rounds.addWidget(self.voices)
+            self.rounds_door = sc.Door(T.PIYO_DOOR, tooltip=T.PIYO_DOOR_TIP, name=T.PIYO_DOOR, parent=self)
+            self.rounds_line = QHBoxLayout()
+            self.rounds_line.addWidget(self.rounds_door)
+            self.rounds_line.addStretch(1)
+            rounds.addLayout(self.rounds_line)
+            rounds.addStretch(1)
+        self.fold = QWidget(self)
+        self.fold.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
+        self.fold_rows = QVBoxLayout(self.fold)
+        self.fold_rows.setContentsMargins(0, 0, 0, 0)
+        self.fold_rows.setSpacing(0)
+        self.fold.setVisible(False)
+        box.addWidget(self.fold)
+        self.places["fold"] = self.fold_rows
+        self.foot = QWidget(self)
+        foot = QHBoxLayout(self.foot)
+        self.more = frame.FoldGlyph(self.foot)
+        self.more.setVisible(False)
+        foot.addWidget(self.more)
+        foot.addStretch(1)
+        self.foot_words = QLabel("", self.foot)
+        self.foot_words.setObjectName("settingshelp")
+        foot.addWidget(self.foot_words)
+        self.foot.setVisible(False)
+        box.addWidget(self.foot)
+        self.fold_open = False
+        self.placed = {}                          # place -> the catalog index of each row placed there, in order
+        self.views = []                           # every row placed, any place
         self.door = None
         self.said = None
+        self.extra = []                           # the panel's own lines (Ukai's sign and rows to come)
         if tool in NO_PANEL:                      # nothing to set: a search finds it by name, and this says why
             self.said = QLabel(T.NOTHING_TO_SET, self)
             self.said.setObjectName("settingshint")
@@ -456,10 +633,35 @@ class Panel(QWidget):
             self.rows.addWidget(self.said)
         self.restyle()
 
-    def place(self, widget, index):
-        at = bisect.bisect(self.placed, index)
-        self.placed.insert(at, index)
-        self.rows.insertWidget(at, widget)
+    def _half(self, halves, place):
+        half = QVBoxLayout()
+        half.setSpacing(0)
+        head = QLabel(T.VOICE_PLACES[place], self)
+        head.setObjectName("settingslabel")
+        head.setAccessibleName(T.VOICE_PLACES[place])
+        half.addWidget(head)
+        self.heads.append(head)
+        rows = QVBoxLayout()
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        half.addLayout(rows)
+        if place == "cards":
+            half.addStretch(1)                    # (the rounds' half adds its voices and door first)
+        halves.addLayout(half, 1)
+        return rows
+
+    def set_voices(self, names):
+        words = " · ".join(names)
+        if self.voices is not None and self.voices.text() != words:
+            self.voices.setText(words)
+
+    def place(self, widget, index, where="rows"):
+        layout = self.places.get(where, self.rows)
+        placed = self.placed.setdefault(where, [])
+        at = bisect.bisect(placed, index)
+        placed.insert(at, index)
+        layout.insertWidget(at, widget)
+        self.views.append(widget)
 
     def add_door(self, door):
         self.door = door
@@ -469,19 +671,67 @@ class Panel(QWidget):
         line.addStretch(1)
         self.rows.addLayout(line)
 
+    def add_line(self, widget):
+        """A line of the panel's own after its rows (Ukai's → sign and its rows to come)."""
+        self.rows.addWidget(widget)
+        self.extra.append(widget)
+
     def shown_rows(self):
-        return [w for i in range(self.rows.count()) if (w := self.rows.itemAt(i).widget()) is not None
-                and w is not self.said and not w.isHidden()]
+        return [w for w in self.views if not w.isHidden()]
+
+    def folded(self):
+        return [w for w in self.views if w.parentWidget() is self.fold and not w.isHidden()]
+
+    def lay(self, searching):
+        """The fold (open while a search stands), its handle's count, the foot's words — only what moved."""
+        folded = len(self.folded())
+        opened = folded > 0 and (self.fold_open or searching)
+        if self.fold.isHidden() == opened:
+            self.fold.setVisible(opened)
+        handle = folded > 0 and not searching
+        if self.more.isHidden() == handle:
+            self.more.setVisible(handle)
+        self.more.set_state(opened, folded)
+        foot = handle or bool(self.foot_words.text())
+        if self.foot.isHidden() == foot:
+            self.foot.setVisible(foot)
+
+    def set_foot(self, words):
+        if self.foot_words.text() != words:
+            self.foot_words.setText(words)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.picture is None:
+            return
+        wanted = (QBoxLayout.Direction.LeftToRight if event.size().width() >= _px(620)
+                  else QBoxLayout.Direction.TopToBottom)                # narrow: the picture above the rows
+        if self.body.direction() != wanted:
+            self.body.setDirection(wanted)
 
     def restyle(self):
-        row_x = theme.SPACING["settings-row"][1]
+        row_x = round(theme.SPACING["settings-row"][1] * _f())
         self.layout().setContentsMargins(0, _px(6), 0, _px(10))
-        self.name.setContentsMargins(round(row_x * _f()), _px(10), 0, _px(2))
+        self.name.setContentsMargins(row_x, _px(10), 0, _px(2))
+        # the rows keep their own side margins; only a picture is set in from the panel's edge
+        self.body.setContentsMargins(row_x if self.picture is not None else 0, _px(10) if self.picture else 0, 0, 0)
+        self.body.setSpacing(_px(18))
+        if self.picture is not None:
+            self.picture.layout().setContentsMargins(_px(14), _px(12), _px(14), _px(10))
+        self.foot.layout().setContentsMargins(row_x, _px(10), row_x, 0)
         if self.said is not None:
-            self.said.setContentsMargins(round(row_x * _f()), _px(4), 0, _px(6))
+            self.said.setContentsMargins(row_x, _px(4), 0, _px(6))
+        for head in self.heads:
+            head.setContentsMargins(row_x, _px(8), 0, _px(6))
+        if self.voices is not None:
+            self.halves.setSpacing(_px(28))
+            self.voices.setContentsMargins(row_x, 0, row_x, _px(10))
+            self.rounds_line.setContentsMargins(row_x, 0, 0, _px(10))
         if self.door is not None:
-            self.rows.itemAt(self.rows.count() - 1).layout().setContentsMargins(round(row_x * _f()), _px(12), 0,
-                                                                                 _px(8))
+            for i in range(self.rows.count()):
+                item = self.rows.itemAt(i)
+                if item.layout() is not None:
+                    item.layout().setContentsMargins(row_x, _px(12), 0, _px(8))
 
 
 class _EscapeHook(QWidget):
@@ -568,6 +818,11 @@ class ToolsSlab(Slab):
                 panel.setVisible(False)
                 hold.addWidget(panel)
                 self.panels[tool] = panel
+                panel.more.clicked.connect(lambda _c=False, t=tool: self.fold(t))
+                if panel.rounds_door is not None:
+                    panel.rounds_door.clicked.connect(lambda _c=False: self.open("piyo"))
+                if tool == "ukai":
+                    self._ukai_lines(panel)
                 door = DOORS.get(tool)
                 if door is not None:
                     from app.qt import settings_strings as S
@@ -578,6 +833,39 @@ class ToolsSlab(Slab):
             board.addWidget(holder)
             self.inner_boxes += [hold] + [p.layout() for t, p in self.panels.items() if t in tools]
         self.main_box.insertWidget(0, self.board)
+
+    def _ukai_lines(self, panel):
+        """Ukai's → sign (its ? says how they travel), then a place for each of its three settings the catalog doesn't
+        hold yet: its name and *Not here yet*, no control, no key (UKAI-SYNC-2WAY lands the rows: `ROWS_OF`)."""
+        sign = QWidget(panel)
+        line = QHBoxLayout(sign)
+        line.setContentsMargins(0, 0, 0, 0)
+        arrow = QLabel(T.UKAI_SIGN, sign)
+        arrow.setObjectName("settingsgroup")
+        arrow.setAccessibleName(T.UKAI_REACH)
+        line.addWidget(arrow)
+        mark = HelpMark(sign)
+        mark.set_about(T.UKAI_REACH, T.UKAI_REACH_TIP)
+        line.addWidget(mark)
+        line.addStretch(1)
+        panel.add_line(sign)
+        self.ukai_waiting = {}
+        for row_id, name in T.UKAI_ROWS.items():
+            if row_id in catalog.ROW:
+                continue
+            row = QWidget(panel)
+            row.setObjectName(f"toolwaits-{row_id}")
+            box = QHBoxLayout(row)
+            label = QLabel(name, row)
+            label.setObjectName("settingslabel")
+            box.addWidget(label)
+            box.addStretch(1)
+            said = QLabel(T.UKAI_NOT_YET, row)
+            said.setObjectName("settingshelp")
+            said.setToolTip(T.UKAI_NOT_YET_TIP)
+            box.addWidget(said)
+            panel.add_line(row)
+            self.ukai_waiting[row_id] = row
 
     def restyle(self):
         super().restyle()
@@ -595,6 +883,10 @@ class ToolsSlab(Slab):
         self.veiled.setFixedHeight(h)
         for panel in self.panels.values():
             panel.restyle()
+        row_y, row_x = theme.SPACING["settings-row"]
+        for widget in self.panels["ukai"].extra:
+            widget.layout().setContentsMargins(round(row_x * _f()), round(row_y * _f()), round(row_x * _f()),
+                                               round(row_y * _f()))
         self.needs_mark.updateGeometry()
 
     # --- where the page's rows go ------------------------------------------------------------------------------ #
@@ -606,7 +898,7 @@ class ToolsSlab(Slab):
         if tool is None:
             widget.setParent(self._bin)
             return
-        self.panels[tool].place(widget, index)
+        self.panels[tool].place(widget, index, PLACE_OF.get(row.id, "rows"))
 
     def flow(self):
         """(Each visibility pass.) The tiles' states read again; while a search stands, each tool with a match shows
@@ -647,6 +939,12 @@ class ToolsSlab(Slab):
         for tool, tile in self.tiles.items():
             state = self.shelf[tool]
             tile.set_state(state)
+        settings = self._settings_read()
+        for tool, panel in self.panels.items():
+            if panel.picture is not None:
+                panel.picture.stones.set_steps(*tools_shelf.steps(tool, settings, self.page.language, facts))
+            code, value = tools_shelf.foot(tool, self.shelf[tool], facts)
+            panel.set_foot(T.FOOT[code].format(value=value) if code else "")
         if self.opened is not None and not self.shelf[self.opened].shows:
             self.opened = None
         self.needs_mark.set_needs(tools_shelf.needs(self.shelf))
@@ -674,6 +972,7 @@ class ToolsSlab(Slab):
                 shows = tool == self.opened and self.shelf[tool].shows
             if panel.name.isHidden() == searching:
                 panel.name.setVisible(searching)
+            panel.lay(searching)
             if panel.isHidden() == shows:
                 panel.setVisible(shows)
         hook = self.opened is not None and not searching
@@ -688,9 +987,24 @@ class ToolsSlab(Slab):
             with self.page._paused():
                 self.refresh()
 
+    def set_fact(self, key, value):
+        """A fact another part of the page read (Anki Miner's card: `miner`), the tiles and stones redrawn."""
+        if _alive(self) and self.facts.get(key) != value:
+            self.facts[key] = value
+            with self.page._paused():
+                self.refresh()
+
     def _read_tsubasa(self):
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
                              failed=lambda info: applog.log("settings", f"tsubasa's version: {info[1]}"))
+        if self.shelf["ai_voice"].shows or (self.page.language == "ja" and "modules.irodori" in self.page._ctx()):
+            bridge.run_in_worker(listening_voices, then=self._voices,
+                                 failed=lambda info: applog.log("settings", f"the listening voices: {info[1]}"))
+
+    def _voices(self, names):
+        if _alive(self):
+            with self.page._paused():
+                self.panels["ai_voice"].set_voices(names)
 
     def _tsubasa(self, version):
         if _alive(self):
@@ -741,12 +1055,23 @@ class ToolsSlab(Slab):
     def show_row(self, row_id):
         """(The page's reveal.) The panel holding `row_id` opened, so the row can be brought into view."""
         tool = TOOL_OF.get(row_id)
+        if tool is not None and PLACE_OF.get(row_id) == "fold" and not self.panels[tool].fold_open:
+            self.panels[tool].fold_open = True                  # a row in the fold: the fold opened under it
+            if tool == self.opened:
+                self.panels[tool].lay(self.searching)
         if tool is not None and tool != self.opened and not self.searching and self.shelf[tool].shows:
             self.opened = tool
             self._lay()
             tools_list = getattr(self.page, "tools_list", None)
             if tools_list is not None:
                 tools_list.show_states(self.shelf, self.opened)
+
+    def fold(self, tool):
+        """A panel's ⁂ handle: its fold opened, or shut."""
+        panel = self.panels[tool]
+        panel.fold_open = not panel.fold_open
+        with self.page._paused():
+            panel.lay(self.searching)
 
     def _open_needed(self):
         needed = tools_shelf.needs(self.shelf)
@@ -778,6 +1103,9 @@ class ToolsSlab(Slab):
                                   if w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.parentWidget() is not None]
                 if panel.door is not None:
                     chain.append(panel.door)
+                if panel.rounds_door is not None:
+                    chain.append(panel.rounds_door)
+                chain.append(panel.more)
         return chain
 
 
@@ -795,6 +1123,16 @@ def tsubasa_version():
         return "" if fit_check.find_tsubasa() else False
     except Exception:                                     # noqa: BLE001 — a look that fails: not known
         return None
+
+
+def listening_voices():
+    """(A worker.) The listening rounds' voices by name, the default first (`modules.irodori`'s packs); [] without."""
+    try:
+        from modules.irodori import listen, voice
+        packs = voice.packs()
+        return [(packs.get(v) or {}).get("name") or v for v in listen.voices()]
+    except Exception:                                     # noqa: BLE001 — no voice module, or a broken pack: none
+        return []
 
 
 # --- the quiet list on Tools ---------------------------------------------------------------------------------------- #
@@ -873,9 +1211,9 @@ class ToolsList(QWidget):
         self.layout().setSpacing(round(2 * _f()))
 
 
-def open_tool(page, tool):
+def open_tool(page, tool, fold=False):
     """A tool opened from anywhere on the page (its list line): Tools shown, its slab built, its panel open and in
-    view; tsubasa (no panel) brought into view."""
+    view (`fold`: its fold open too); tsubasa (no panel) brought into view."""
     if page.side != "tools":
         page.set_side("tools")
     page._finish_build_of("tools")
@@ -887,6 +1225,8 @@ def open_tool(page, tool):
         page._glide(tile, lambda: page._y_in_body(tile) - _px(14))
     else:
         slab.open(tool)
+        if fold and not slab.panels[tool].fold_open:
+            slab.fold(tool)
     tools_list = getattr(page, "tools_list", None)
     if tools_list is not None:
         tools_list.show_states(slab.shelf, slab.opened)

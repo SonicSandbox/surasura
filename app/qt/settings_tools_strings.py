@@ -45,3 +45,35 @@ TILE_TIP_PLAIN = "{name}: {state}"
 TSUBASA_TIP = "tsubasa: {state}\nShips inside Surasura. Nothing to set."
 NOTHING_TO_SET = "Ships inside Surasura. Nothing to set."   # tsubasa's line when a search finds it
 STATE_UNKNOWN = "…"
+
+# --- a panel (S14): its setup stones, its foot, its fold -------------------------------------------------------------- #
+# An app's steps (`tools_shelf.STEPS`), each a word under its stone (PROVISIONAL where r2's words name a step Surasura
+# can't read: Anki Miner's four are its card's own checks)
+STEPS = {
+    "installed": "Installed", "up_to_date": "Up to date", "profile": "Profile", "set_up": "Set up",
+    "finds": "Finds subtitles", "in_chrome": "In Chrome", "pair": "Pair", "lines": "Lines arrive",
+}
+STEP_TIP = "{step}: {state}"
+STEP_STATES = {"done": "done", "next": "next", "later": "not yet", "unknown": "not read yet"}
+FOOT = {
+    "browser": "In your browser · nothing installed here", "paired": "Paired", "paired_version": "Paired · {value}",
+    "inside": "Inside Surasura", "version": "{value}",
+}
+
+# Ukai's three settings (r2; ratified two-way): placed under → UKAI. Their keys land with UKAI-SYNC-2WAY; until then
+# each row stands with *Not here yet* and no control (no key is written)
+UKAI_REACH = "Ukai"
+UKAI_SIGN = "→ UKAI"                        # its sign over the three: set here, used there
+UKAI_REACH_TIP = "Set here, used in your browser.\nUkai shows each as “set in Surasura”."
+UKAI_ROWS = {
+    "ukai_badge": "% on the icon", "ukai_auto_record": "Record by itself",
+    "ukai_youtube_add": "Add YouTube videos I open",
+}
+UKAI_NOT_YET = "Not here yet"
+UKAI_NOT_YET_TIP = "Comes with Ukai’s next update."
+
+# AI voice, by the place it is used (r2, ratified)
+VOICE_PLACES = {"cards": "On your cards", "rounds": "In listening rounds"}
+VOICE_ROUNDS_TIP = "Your AI picks one for each round."
+PIYO_DOOR = "Listening rounds"
+PIYO_DOOR_TIP = "Opens Piyo"

@@ -306,6 +306,7 @@ DRAWN = {
     ("settings_tools.py", "Tile._name_line", "name"): "a tool's name, scrub.shown(self.name) just above (S13)",
     ("settings_tools.py", "Tile._name_line", "extra"): "its native name or Beta tag, scrub.shown just above",
     ("settings_tools.py", "Tile._words", "words"): "elided from scrub.shown(text) just above",
+    ("settings_tools.py", "StoneString.paintEvent", "word"): "a step's word, elided from scrub.shown(...) just above (S14)",
     ("settings_tools.py", "Tile._state_line", "shown"): "scrub.shown(word) just above",
     ("frame.py", "KnownCorner.paintEvent", "number"): "a count",
     ("frame.py", "KnownCorner.paintEvent", "word"): "the word 'known'",

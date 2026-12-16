@@ -446,6 +446,27 @@ def test_a_specials_title_of_another_type_stays_and_a_keep_apart_answer_moves_to
         assert sorted([ids[b], ids[c]]) in json.loads(store.meta()["kept_apart"])
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_keep_apart_carried_by_an_earlier_join_of_the_same_run_still_holds(language):
+    """KEEP-APART: he kept the show's `Extras` title apart from its `Specials` title. The run joins `Extras` into the
+    show first and carries his answer onto the show; `Specials` must then find the show kept apart from it and stay —
+    a *Keep apart* read once before the run's joins (the stale set) would join it, against his answer."""
+    store, data_dir = _empty(language)
+    src = _source_root()
+    b = names(language)[87]
+    with store:
+        root = store.add_source(src)
+        found, rels = _files(language, data_dir, src, {b: [f"{b} - 01.srt"], f"{b}/Extras": [f"{b} SP - 01.srt"],
+                                                      f"{b}/Specials": [f"{b} OVA - 01.srt"]})
+        _before_rule(store, root, found)
+        ids = {k: _work_of(store, v[0]) for k, v in rels.items()}
+        assert len(set(ids.values())) == 3
+        assert store.keep_apart([ids[f"{b}/Extras"], ids[f"{b}/Specials"]])
+        assert store.join_specials() == [ids[f"{b}/Extras"]]
+        assert _work_of(store, rels[f"{b}/Specials"][0]) == ids[f"{b}/Specials"], "kept apart: as it stands"
+        assert json.loads(store.meta()["kept_apart"]) == [sorted([ids[b], ids[f"{b}/Specials"]])]
+
+
 class _Counting:
     """The store's connection, every statement's text kept (what a run read)."""
 

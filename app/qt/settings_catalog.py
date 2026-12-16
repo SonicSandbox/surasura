@@ -42,9 +42,15 @@ from collections.abc import Mapping
 from app import plan_rules, settings_manager
 from app.connect import settings_values
 from app.connect import known_signal, review_loop
+from app.qt import settings_ch_cards_strings as CARD_S
 from app.qt import settings_strings as S
 from app.services import journey_settings as J
 from app.services import tools_found
+
+# S8: a chapter's own strings table laid over the shared one (BUILD-PLAN § 5.2 #19): Card look's rows' words
+for _table, _own in ((S.ROWS, CARD_S.ROWS), (S.OPTIONS, CARD_S.OPTIONS), (S.OPTION_LINES, CARD_S.OPTION_LINES),
+                     (S.OPTION_TIPS, CARD_S.OPTION_TIPS)):
+    _table.update(_own)
 
 Section = namedtuple("Section", "id icon name")
 Row = namedtuple("Row",
@@ -85,16 +91,18 @@ SECTION_MOVED = {"known": "know", "anki": "ahead", "junban": "tools", "backfill"
                  "sentences": "focus", "export": "app", "setup": "know"}
 # S3: ★ Your setup's five summaries (retired: the route says it) -> the setting each one's *Change ›* went to
 ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahead", "setup_level": "level",
-             "setup_cards": "enable_junban"}
+             "setup_cards": "enable_junban",
+             # S8: Backfill's four fills and 順's marks are one row of chips now (*Surasura adds*)
+             "backfill_patterns": "card_adds", "backfill_sentence": "card_adds", "backfill_furigana": "card_adds",
+             "backfill_pitch": "card_adds", "junban_tag_markers": "card_adds"}
 # The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
 WAS_IN = {**{id_: "junban" for id_ in (
               "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
               "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back",
               "junban_write_frequency", "junban_frequency_field", "junban_write_freqsort", "junban_tag",
-              "junban_tag_markers", "junban_only_markers")},
+              "junban_only_markers")},
           **{id_: "backfill" for id_ in (
-              "backfill_patterns", "backfill_sentence", "backfill_furigana", "backfill_pitch", "junban_backfill_cards",
-              "junban_backfill_replace", "junban_auto_backfill")}}
+              "card_adds", "junban_backfill_cards", "junban_backfill_replace", "junban_auto_backfill")}}
 
 # Doors no `OPENERS` entry held when this was written, and who brings each (the intent keeper's S8: none pending at
 # release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
@@ -133,7 +141,7 @@ FILLED_BY = {
     # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
     "know_picture": "pending: S5 (L2)", "level_picture": "pending: S5 (L2)", "words_picture": "pending: S5 (L2)",
     "focus_picture": "pending: S7 (L2)", "line_picture": "pending: S7 (L2)", "length_picture": "pending: S7 (L2)",
-    "spoil_picture": "pending: S7 (L2)", "card_picture": "pending: S8 (L3)", "ahead_picture": "pending: S10 (L3)",
+    "spoil_picture": "pending: S7 (L2)", "card_picture": "app.qt.settings_ch_cards", "ahead_picture": "pending: S10 (L3)",
     "flags_picture": "pending: S10 (L3)", "library_picture": "pending: S11 (L4)",
     "journey_picture": "pending: S11 (L4)", "app_picture": "pending: S11 (L4)",
 }
@@ -327,6 +335,43 @@ def _picture(chapter):
 
 PICTURES = tuple(f"{chapter}_picture" for chapter in CHAPTERS)
 
+# --- Card look's chips (S8): Backfill's fills and 順's marks as one row, its value the chips pressed in ---------------- #
+CARD_ADDS = "card_adds"
+FILLS_KEY, MARKS_KEY = "junban_backfill_fills", "junban_tag_markers"
+MARKS = "marks"
+
+
+def card_chips(language):
+    """The chips a library in `language` shows, in r7's order: Backfill's fills that work in it (`backfill.FILLS`:
+    Chinese has Patterns and Examples), then Marks. () without the module."""
+    try:
+        from modules.junban import backfill
+    except ImportError:
+        return ()
+    return tuple(fill.key for fill in backfill.FILLS if language in fill.languages) + (MARKS,)
+
+
+def _card_picks(settings, language):
+    held = _held(settings, FILLS_KEY, language)
+    shown = card_chips(language)
+    return [key for key in shown if key in held or (key == MARKS and value_of(settings, MARKS_KEY) is True)]
+
+
+def _card_writes(settings, language, picks):
+    """{fills: the list, marks: bool} for the chips `picks`: a fill this language doesn't show (Readings in a Chinese
+    library) or a hand-edited one is kept as the file holds it."""
+    picks, shown = set(picks or ()), card_chips(language)
+    held = _held(settings, FILLS_KEY, language)
+    try:
+        from modules.junban import backfill
+        order = list(backfill.FILL_KEYS)
+    except ImportError:
+        order = []
+    kept = [key for key in held if key not in shown]
+    fills = [key for key in order if (key in picks and key in shown) or key in kept] + \
+        [key for key in kept if key not in order]
+    return {FILLS_KEY: fills, MARKS_KEY: MARKS in picks}
+
 
 ROWS = (
     # S2 (the Settings revamp, BUILD-PLAN § 2): one block per chapter, in the r7 order — a chapter's slice edits only its
@@ -408,14 +453,13 @@ ROWS = (
     _row("keep_watched", "spoil", "custom"),                       # W-1: the library's option, a toggle the store draws
 
     # ── card: *How should your card look?* (Backfill, with modules/junban; hides with Junban's switch, as in 2.4: N3) ─ #
-    _picture("card"),
-    _row("backfill_patterns", "card", "toggle", ("junban_backfill_fills",), options=("patterns",), when=_JUNBAN_ON),
-    _row("backfill_sentence", "card", "toggle", ("junban_backfill_fills",), options=("sentence",), when=_JUNBAN_ON),
-    _row("backfill_furigana", "card", "toggle", ("junban_backfill_fills",), options=("furigana",), when=_JUNBAN_ON),
-    _row("backfill_pitch", "card", "toggle", ("junban_backfill_fills",), options=("pitch",), when=_JUNBAN_ON),
-    _row("junban_tag_markers", "card", "toggle", ("junban_tag_markers",), when=_JUNBAN_ON),
-    _row("junban_backfill_replace", "card", "toggle", ("junban_backfill_replace",), when=_JUNBAN_ON),
-    _row("junban_auto_backfill", "card", "toggle", ("junban_auto_backfill",), when=_JUNBAN_ON),
+    # S8 (r7; DESIGN-LANGUAGE § 2.2): one card — his newest, or the sample — drawn by `settings_ch_cards`, shown with
+    # or without 順 (the chips and modes go with it); *Surasura adds* as chips; *into* and *when* as two tiles each
+    _picture("card")._replace(when=None),
+    _row(CARD_ADDS, "card", "tablets", (FILLS_KEY, MARKS_KEY), when=_JUNBAN_ON),
+    _row("junban_backfill_replace", "card", "choice", ("junban_backfill_replace",), options=(False, True),
+         when=_JUNBAN_ON),
+    _row("junban_auto_backfill", "card", "choice", ("junban_auto_backfill",), options=(True, False), when=_JUNBAN_ON),
     # a9.1: Backfill's window has one door, here (it had three: the deck, Preview, the fields)
     _row("junban_backfill_cards", "card", "choice", ("junban_backfill_cards",), options=("all", "new"), adv=True,
          when=_JUNBAN_ON, door=("backfill",),
@@ -833,6 +877,8 @@ def value(row, settings, language):
         return None
     if _member(row):
         return row.options[0] in _held(settings, row.keys[0], language)
+    if row.id == CARD_ADDS:
+        return _card_picks(settings, language)
     switch = row.kind == "toggle" or row.kind in ("tablets", "slider") and len(row.keys) > 1
     shown = {key: _one(settings, key, language) for key in row.keys}
     if switch:                  # a switch not in the defaults (the dashboard's `logic.hide_audio_button`) reads as off
@@ -1074,6 +1120,8 @@ def change(row, settings, language, new):
         return ({key: want} if want != held else {}), None
     wanted = _wanted(row, settings, language, new)
     current = value(row, settings, language)
+    if row.id == CARD_ADDS:                         # its value is the chips; what it writes is the two keys
+        current = {FILLS_KEY: _held(settings, FILLS_KEY, language), MARKS_KEY: value_of(settings, MARKS_KEY) is True}
     if len(row.keys) == 1:
         current = {row.keys[0]: current}
     out = {key: v for key, v in wanted.items() if key in row.keys and current.get(key) != v}
@@ -1125,6 +1173,8 @@ def _wanted(row, settings, language, new):
         return {keys[0]: new, keys[1]: False}
     if row.kind == "range":
         return {key: _number(row, n) for key, n in zip(keys, new)}
+    if row.id == CARD_ADDS:
+        return _card_writes(settings, language, new)
     if row.kind == "tablets" and len(keys) > 1:
         picked = new if isinstance(new, Mapping) else {key: key in set(new) for key in keys}
         return {key: bool(v) for key, v in picked.items()}
@@ -1191,7 +1241,7 @@ def control_value(row, settings, language):
     """`row`'s value as its control shows it and `change()` takes it: several switches as the keys on, a range as its
     (low, high)."""
     found = value(row, settings, language)
-    if row.kind == "tablets" and len(row.keys) > 1:
+    if row.kind == "tablets" and len(row.keys) > 1 and row.id != CARD_ADDS:
         return [key for key in row.keys if found.get(key)]
     if row.kind == "range":
         return tuple(found[key] or 0 for key in row.keys)

@@ -22,6 +22,7 @@ from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_controls as sc
 from app.qt import settings_page
 from app.qt import settings_strings as S
+from app.qt import style
 from app.services import card_look
 
 PICTURE = "card_picture"
@@ -112,7 +113,7 @@ class Drawing(QWidget):
         box = QRectF(0, 0, 40 * f, 30 * f)
         if self.kind in ("empty", "every"):
             p.setPen(QPen(yours, 1))
-            p.setBrush(QColor(0, 0, 0, 50))
+            p.setBrush(style.qcolor(theme.FIXED["tile-sketch"]))
             p.drawRoundedRect(box, 5, 5)
             p.setPen(Qt.PenStyle.NoPen)
             for i, w in enumerate((0.45, 0.7, 0.6, 0.5)):
@@ -121,7 +122,7 @@ class Drawing(QWidget):
         elif self.kind == "auto":
             card = QRectF(12 * f, 3 * f, 16 * f, 24 * f)
             p.setPen(QPen(yours, 1))
-            p.setBrush(QColor(0, 0, 0, 50))
+            p.setBrush(style.qcolor(theme.FIXED["tile-sketch"]))
             p.drawRoundedRect(card, 3, 3)
             p.setPen(QPen(ours, 1.6 * f))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -131,7 +132,7 @@ class Drawing(QWidget):
             p.drawArc(QRectF(26 * f, 8 * f, 12 * f, 18 * f), 280 * 16, 80 * 16)
         else:                                               # press: a button, the pointer on it
             p.setPen(QPen(yours, 1))
-            p.setBrush(QColor(0, 0, 0, 50))
+            p.setBrush(style.qcolor(theme.FIXED["tile-sketch"]))
             p.drawRoundedRect(QRectF(2 * f, 8 * f, 34 * f, 13 * f), 4, 4)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(ours)

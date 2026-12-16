@@ -17,10 +17,11 @@ from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_controls as sc
 
 # The card's own sizes (px at Medium, scaled with the text size; r7 `.card`)
-PAD = 16                    # the card's inner edge
+PAD = 14                    # the card's inner edge
 GAP = 10                    # between its parts
 WORD_PX = 36                # the word
-BODY_PX = 13.5              # the sentence, the meaning
+BODY_PX = 13.5              # the meaning
+SENTENCE_PX = 13            # the sentence (r7's line fits the card in one)
 SMALL_PX = 11               # labels, patterns, the hint
 RUBY_PX = 7.5               # a reading over its kanji
 PANEL = 8                   # a panel's radius
@@ -177,7 +178,7 @@ class CardPicture(QWidget):
     def _sentence(self, p, card, x, y, inner):
         """The sentence's parts, wrapped by part (a part is never split), rubies above while Readings is on."""
         f, lang = sc._f(), self.language
-        body, ruby = _font(lang, BODY_PX), _font(lang, RUBY_PX)
+        body, ruby = _font(lang, SENTENCE_PX), _font(lang, RUBY_PX)
         fm, rm = QFontMetricsF(body), QFontMetricsF(ruby)
         readings = "furigana" in self.chips
         line_h = fm.height() + (rm.height() if readings else 0)

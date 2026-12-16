@@ -78,6 +78,11 @@ PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
 _STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
+# S8a (the Settings revamp, BUILD-PLAN § 6): a chapter's own control for one of its value rows — row id ->
+# `factory(row, value, settings, page)` -> a control with `value()`, `set_value(v)` and `changed(v)` (or None: the
+# kind's own). Filled by the chapter files from their `attach`; the row keeps its kind, so its writes, *Reset this
+# chapter*, `_show_value`, export and search go on as for any row of that kind
+CONTROLS = {}
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
 # `_settle`'s passes: one per level a size change climbs, from the deepest widget under the body (a field's edit, 8
 # down) to the body the scroll area resizes. Fewer and a line re-flowed deep in a row (Your setup's, 5 down) reached
@@ -1756,7 +1761,13 @@ class SettingsPage(QWidget):
             view.arrange()
 
     def _control(self, row, value, settings, tip, name):
-        """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take)."""
+        """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take): its
+        chapter's own (`CONTROLS`), else its kind's."""
+        own = CONTROLS.get(row.id)
+        if own is not None:
+            control = own(row, value, settings, self)
+            if control is not None:
+                return control
         kind = row.kind
         if kind == "toggle":
             control = sc.Toggle(value, tooltip=tip, name=name)

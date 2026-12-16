@@ -57,7 +57,7 @@ STEP_TIP = "{step}: {state}"
 STEP_STATES = {"done": "done", "next": "next", "later": "not yet", "unknown": "not read yet"}
 FOOT = {
     "browser": "In your browser · nothing installed here", "paired": "Paired", "paired_version": "Paired · {value}",
-    "inside": "Inside Surasura", "version": "{value}",
+    "inside": "Inside Surasura", "version": "{value}", "size": "{value} on this PC",
 }
 
 # Ukai's three settings (r2; ratified two-way): placed under → UKAI. Their keys land with UKAI-SYNC-2WAY; until then
@@ -77,3 +77,31 @@ VOICE_PLACES = {"cards": "On your cards", "rounds": "In listening rounds"}
 VOICE_ROUNDS_TIP = "Your AI picks one for each round."
 PIYO_DOOR = "Listening rounds"
 PIYO_DOOR_TIP = "Opens Piyo"
+
+# --- Space (S15): *What's taking space?* under the shelf, and its line in the list (r2: ON THIS PC · Space) ---------- #
+SPACE_GROUP = "On this PC"                  # its group's name over the card (shown upper-case, as r2's)
+SPACE_HEAD = "What’s taking space?"
+SPACE_FREE = "{free} free"
+SPACE_FREE_TIP = "Free on the drive Surasura keeps its data on"
+SPACE_LIST = "Space"
+# A thing's name and the small words beside it ({n}: the covers counted)
+SPACE_NAMES = {
+    "ai_voice": ("AI voice", ""), "covers": ("Covers", "{n}"), "anki_miner": ("Anki Miner", ""),
+    "hato": ("hato", ""), "youtube": ("YouTube", "its helper"),
+}
+SPACE_MEASURING = "…"
+SPACE_CANT = "Sizes couldn’t be read. They’re read again next time"
+SPACE_ACTION_NAME = "{name}: {action}"      # a line's button, as a screen reader names it
+SPACE_NONE = "Nothing here takes space yet"
+SPACE_REMOVE = "Remove"
+SPACE_REMOVE_TIPS = {
+    "ai_voice": "Deletes the AI voice and its programs\n• Asks first",
+    "covers": "Deletes the downloaded covers\n• Asks first",
+}
+SPACE_OPEN = "Open ›"                       # a tool with no remove here: its panel
+SPACE_OPEN_TIP = "{name} has no remove in Surasura\n• Opens its panel"
+# Covers' confirm (their remove has none of its own; nothing to undo: they download again)
+COVERS_ASK = "Remove downloaded covers?"
+COVERS_ASK_BODY = ("Deletes the covers downloaded for this library.\nThe pictures you chose and those from your "
+                   "files and books stay. While Download covers is on, they download again.")
+COVERS_YES, COVERS_YES_TIP = "Remove", "Deletes the downloaded covers now"

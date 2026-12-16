@@ -26,16 +26,19 @@ import bisect
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QAbstractButton, QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
+                             QWidget)
 
 from app import scrub, theme
-from app.qt import applog, bridge, style
+from app.qt import applog, bridge, confirm, style
+from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_frame as frame
 from app.qt import settings_tools_strings as T
 from app.qt.settings_page import HelpMark, Slab, _alive
-from app.services import tools_shelf
+from app.services import press as press_service
+from app.services import tools_shelf, tools_space
 from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 
 # Each tool's catalog rows (the `tools` chapter), in its panel in the catalog's order. A row of the chapter not named
@@ -59,6 +62,7 @@ PLACE_OF = {"anki_miner": "picture", "hato": "picture", "ukai": "picture", "ai_a
 UNSHOWN = ("anilist", "more_from_houseki")       # the chapter's rows no tool holds (hidden until they exist)
 # A panel's door to the tool's own window, when it has one and no row of its own here (Backfill: its window)
 DOORS = {"backfill": "backfill"}
+ENDED = (press_service.DONE, press_service.FAILED)   # S15: a press that ended (an owner's remove: Space measures again)
 NO_PANEL = ("tsubasa",)                           # ships inside Surasura, nothing to set: its tile opens nothing
 LOGOS = {"anki_miner": "anki_miner", "hato": "hato", "ukai": "ukai", "piyo": "piyo", "tsubasa": "tsubasa"}
 
@@ -812,7 +816,14 @@ class ToolsSlab(Slab):
         live = getattr(page, "live", None)
         if live is not None and hasattr(live, "moved"):
             live.moved.connect(self._facts_moved)
-        self.first_done = self.voices_asked = False
+        self.first_done = self.voices_asked = self.space_asked = False
+        self.space_gen, self.voice_phase = 0, None
+        # S15: *What's taking space?* — its own card in the page's column, under this slab (shown with it)
+        self.space = SpaceArea(page.column)
+        self.space.setVisible(False)
+        for thing, line in self.space.lines.items():
+            line.action.clicked.connect(lambda _c=False, t=thing: self.space_press(t))
+        page._column_insert(self.space, ([s.id for s in catalog.SECTIONS].index(section.id), 2))
         page.after_first_build(self._first_reads)
         self.restyle()
 
@@ -926,6 +937,14 @@ class ToolsSlab(Slab):
             widget.layout().setContentsMargins(round(row_x * _f()), round(row_y * _f()), round(row_x * _f()),
                                                round(row_y * _f()))
         self.needs_mark.updateGeometry()
+        if hasattr(self, "space"):
+            self.space.restyle()
+
+    def setVisible(self, visible):
+        """(The page shows and hides the slab.) Space shows with it."""
+        super().setVisible(visible)
+        if hasattr(self, "space"):
+            self._show_space()
 
     # --- where the page's rows go ------------------------------------------------------------------------------ #
     def place(self, widget, index, adv):
@@ -1023,6 +1042,7 @@ class ToolsSlab(Slab):
         needs = bool(self.needs_mark.words) and not searching
         if self.needs_mark.isHidden() == needs:
             self.needs_mark.setVisible(needs)
+        self._show_space()
 
     def _facts_moved(self, _what=None):
         if _alive(self):
@@ -1042,6 +1062,8 @@ class ToolsSlab(Slab):
         bridge.run_in_worker(tsubasa_version, then=self._tsubasa,
                              failed=lambda info: applog.log("settings", f"tsubasa's version: {info[1]}"))
         self._want_voices()
+        self._hear_owners()
+        self._want_space()
 
     def _want_voices(self):
         """The listening voices read once, on a worker — only after the first build turn and once AI voice's tile
@@ -1056,6 +1078,126 @@ class ToolsSlab(Slab):
         if _alive(self):
             with self.page._paused():
                 self.panels["ai_voice"].set_voices(names)
+
+    # --- Space (S15) ------------------------------------------------------------------------------------------ #
+    def _show_space(self):
+        """Space shown while this slab is and no search stands; once shown (after the first build turn), measured."""
+        shows = not self.isHidden() and not self.searching
+        if self.space.isHidden() == shows:
+            self.space.setVisible(shows)
+        if shows:
+            self._want_space()
+
+    def _want_space(self):
+        """The sizes: the session's measure (painted the next turn, never inside the page's pass that showed Space),
+        else measured on a worker — only after the page's first build turn and once Space shows (nothing is measured
+        at the making, nor for a page never on Tools). Only the newest ask paints (`space_gen`)."""
+        if self.space_asked or not self.first_done or self.space.isHidden():
+            return
+        self.space_asked = True
+        gen = self.space_gen
+        kept = tools_space.cached()
+        if kept is not None:
+            QTimer.singleShot(0, lambda: self._spaced(kept, gen))
+            return
+        bridge.run_in_worker(measure_space, dict(self.page._settings() or {}),
+                             then=lambda space: self._spaced(space, gen),
+                             failed=lambda info: self._space_failed(info, gen))
+
+    def _spaced(self, space, gen=None):
+        if not _alive(self) or gen not in (None, self.space_gen):
+            return
+        tools_space.keep(space)
+        size = space.sizes.get("ai_voice")
+        self.facts["ai_voice_size"] = size.bytes if size is not None else 0
+        with self.page._paused():
+            self.space.show_space(space)
+            self.refresh()
+        tools_list = getattr(self.page, "tools_list", None)
+        if tools_list is not None:
+            tools_list.show_space(space)
+        if getattr(self, "space_wanted", False):                # the list's *Space* pressed before its lines came
+            QTimer.singleShot(0, lambda: _alive(self) and self.bring_space())
+
+    def bring_space(self):
+        """Space glided to the top (the list's *Space*); its lines not measured yet, again once they are."""
+        self.space_wanted = self.space.space is None
+        self.page._glide(self.space, lambda: self.page._y_in_body(self.space) - _px(14))
+
+    def _space_failed(self, info, gen=None):
+        applog.log("settings", f"Tools' space: {info[1] if len(info) > 1 else info}")
+        if _alive(self) and gen in (None, self.space_gen):
+            self.space_asked = False                      # read again the next time Space shows
+            with self.page._paused():
+                self.space.show_failed()
+
+    def measure_again(self, *_answer):
+        """(A remove or an install ended, here or anywhere.) The old lines gone at once, the session's measure
+        forgotten, measured again while Space shows (else when it next does); an older ask still out paints nothing."""
+        if not _alive(self):
+            return
+        tools_space.forget()
+        self.space_gen += 1
+        self.space_asked = False
+        self.facts.pop("ai_voice_size", None)
+        with self.page._paused():
+            self.space.show_space(None)
+            self.refresh()
+        tools_list = getattr(self.page, "tools_list", None)
+        if tools_list is not None:
+            tools_list.show_space(None)
+        self._want_space()
+
+    def _hear_owners(self):
+        """(After the first build turn.) An owner's remove ending wherever it was pressed (the window's presses:
+        AI voice's row, Library's *Remove downloaded covers*, Space's own), and the AI voice's setup run ending (an
+        install, or one stopped half-way): measured again."""
+        qpress.presses_of(getattr(self.page, "shell", None)).subscribe(self._owner_pressed)
+        try:
+            from modules.irodori import setup
+        except Exception:                                  # noqa: BLE001 — no AI voice here: nothing to watch
+            return
+        self.voice_phase = setup.JOB.state.get("phase")
+        relay = bridge.Relay(self)
+        relay.said.connect(lambda state, installing=setup.INSTALLING: self._voice_setup(state, installing))
+        setup.JOB.watch(relay.call)
+        self.destroyed.connect(lambda *_a, call=relay.call, job=setup.JOB: job.unwatch(call))
+
+    def _owner_pressed(self, press):
+        if _alive(self) and press.key in tools_space.REMOVE_KEYS and press.state in ENDED:
+            QTimer.singleShot(0, lambda: _alive(self) and self.measure_again())
+
+    def _voice_setup(self, state, installing):
+        if not _alive(self):
+            return
+        was, self.voice_phase = self.voice_phase, (state or {}).get("phase")
+        if was == installing and self.voice_phase != installing:
+            self.measure_again()
+
+    def space_press(self, thing):
+        """A line's press: its owner's remove (AI voice: its row's, which asks first; Covers: asked here, their remove
+        having no question of its own), or — a tool with no remove in Surasura — its panel."""
+        if thing in tools_space.PANELS:
+            open_tool(self.page, tools_space.PANELS[thing])
+            return
+        space = self.space.space
+        size = space.sizes.get(thing) if space is not None else None
+        if thing == "ai_voice":
+            row = _ai_voice_row(self.page)
+            if row is None:
+                applog.log("settings", "Tools' space: AI voice's row isn't here")
+                return
+            row.start_remove(control=self.space.lines[thing].action, size=size.bytes if size is not None else None)
+            return
+        self.asking = confirm.ask(self.page, T.COVERS_ASK, T.COVERS_ASK_BODY, T.COVERS_YES, T.COVERS_YES_TIP,
+                                  default_no=True, danger=True, on_answer=lambda yes: yes and self._remove_covers())
+
+    def _remove_covers(self):
+        """Covers' own remove (`settings_live.remove_covers`: the fetcher's, on a worker; the bar says how it went);
+        its press's end is heard as any owner's (`_hear_owners`)."""
+        live = getattr(self.page, "live", None)
+        if live is not None and _alive(self):
+            live.remove_covers()
 
     def _tsubasa(self, version):
         if _alive(self):
@@ -1164,6 +1306,15 @@ class ToolsSlab(Slab):
 
 
 
+def _ai_voice_row(page):
+    """AI voice's own row (`modules.irodori.qt_settings.AiAudioRow`, in the `ai_audio` slot), or None (its module
+    absent, or not attached yet)."""
+    slot = getattr(page, "slots", {}).get("ai_audio")
+    if slot is None:
+        return None
+    return next((w for w in slot.findChildren(QWidget) if hasattr(w, "start_remove")), None)
+
+
 def tsubasa_version():
     """(A worker.) tsubasa's version as its package says it; "" when it is here but names none (its program, run by
     Connect: `fit_check.find_tsubasa`); False when it is not found; None when the look failed (not known)."""
@@ -1188,6 +1339,232 @@ def listening_voices():
         return [packs[v].get("name") or v for v in ids]
     except Exception:                                     # noqa: BLE001 — no voice module, or a broken pack: none
         return []
+
+
+# --- Space (S15): *What's taking space?* -------------------------------------------------------------------------- #
+class SpaceBar(QWidget):
+    """A thing's share of the biggest (r2): the groove, the vein to its share — never less than its own height."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.share = 0
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self):
+        return QSize(_px(120), _px(6))
+
+    def minimumSizeHint(self):
+        return QSize(_px(24), _px(6))
+
+    def set_share(self, share):
+        if share != self.share:
+            self.share = share
+            self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        h = _px(6)
+        groove = QRectF(0, (self.height() - h) / 2, self.width(), h)
+        p.setBrush(sc._c("groove"))
+        p.drawRoundedRect(groove, h / 2, h / 2)
+        p.end()
+        if self.share > 0:
+            p = QPainter(self)
+            sc.paint_vein(p, QRectF(groove.left(), groove.top(), max(h, groove.width() * self.share / 100), h))
+            p.end()
+
+
+class SpaceLine(QWidget):
+    """One thing on this computer: its name (Covers: their number beside it), its bar, its size and — its owner's
+    remove (AI voice, Covers) or its panel (Anki Miner, hato, YouTube: no remove in Surasura)."""
+
+    def __init__(self, thing, parent=None):
+        super().__init__(parent)
+        self.thing = thing
+        self.setObjectName(f"toolspace-{thing}")
+        box = QHBoxLayout(self)
+        name, _small = T.SPACE_NAMES[thing]
+        self.label = QWidget(self)                        # its name and the small words beside it: one column
+        named = QHBoxLayout(self.label)
+        named.setContentsMargins(0, 0, 0, 0)
+        self.name = QLabel(name, self.label)
+        self.name.setObjectName("settingslabel")
+        self.small = QLabel("", self.label)
+        self.small.setObjectName("settingshelp")
+        self.small.setVisible(False)
+        named.addWidget(self.name)
+        named.addWidget(self.small)
+        named.addStretch(1)
+        self.bar = SpaceBar(self)
+        self.size = QLabel("", self)
+        self.size.setObjectName("settingsvalue")
+        self.size.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if thing in tools_space.REMOVES:
+            self.action = qpress.room(QPushButton(T.SPACE_REMOVE, self), end=True)
+            self.action.setToolTip(T.SPACE_REMOVE_TIPS[thing])
+            self.action.setAccessibleName(T.SPACE_ACTION_NAME.format(name=name, action=T.SPACE_REMOVE))
+        else:
+            self.action = QPushButton(T.SPACE_OPEN, self)
+            self.action.setToolTip(T.SPACE_OPEN_TIP.format(name=name))
+            self.action.setAccessibleName(T.SPACE_ACTION_NAME.format(name=name, action=T.SPACE_OPEN))
+        self.action.setObjectName("windowlink")
+        self.action.setProperty("plain", "true")                  # r2: plain words, no underline (the stylesheet's)
+        self.action.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.action.setCursor(Qt.CursorShape.PointingHandCursor)
+        box.addWidget(self.label)
+        box.addWidget(self.bar, 1)
+        box.addWidget(self.size)
+        box.addWidget(self.action)
+        self.ruled = False                                # a hairline over it: every line but the first (r2)
+
+    def set_ruled(self, ruled):
+        if ruled != self.ruled:
+            self.ruled = ruled
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.ruled:
+            p = QPainter(self)
+            p.setPen(QPen(sc._c("needs-row-border"), 1.0))
+            side = self.layout().contentsMargins().left()
+            p.drawLine(QPointF(side, 0.5), QPointF(self.width() - side, 0.5))
+            p.end()
+
+    def set_size(self, size, share):
+        words = tools_space.words(size.bytes)
+        if self.size.text() != words:
+            self.size.setText(words)
+        small = T.SPACE_NAMES[self.thing][1].format(n=f"{size.files:,}")
+        if self.small.text() != small:
+            self.small.setText(small)
+            if self.small.isHidden() == bool(small):
+                self.small.setVisible(bool(small))
+        self.bar.set_share(share)
+
+    def restyle(self, side, name_w):
+        box = self.layout()
+        box.setContentsMargins(side, _px(4), side, _px(4))
+        box.setSpacing(_px(20))
+        self.label.layout().setSpacing(_px(8))
+        self.setMinimumHeight(_px(46))
+        # r2's columns: the name (150, or the longest name's), the bar, the size (76), the action (84)
+        self.label.setFixedWidth(name_w)
+        self.size.setFixedWidth(_px(76))
+        self.action.setFixedWidth(_px(84))
+
+
+class SpaceArea(QWidget):
+    """*What's taking space?* (S15; r2's ON THIS PC): its group's name, then a card — the question, the total and the
+    free space at its right, one line per thing found, biggest first. In the page's column under the Tools slab
+    (`ToolsSlab`), shown with it, never while a search stands. Until measured: *…* and no lines."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("toolspace")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.group = QLabel(T.SPACE_GROUP.upper(), self)
+        self.group.setObjectName("settingsgroup")
+        self.group.setAccessibleName(T.SPACE_GROUP)
+        box.addWidget(self.group)
+        self.card = style.styled(QWidget(self), "settingsslab")
+        self.card.setProperty("tint", "false")
+        card = QVBoxLayout(self.card)
+        card.setSpacing(0)
+        head = QHBoxLayout()
+        self.head = head
+        self.question = QLabel(T.SPACE_HEAD, self.card)
+        self.question.setObjectName("settingsquestion")
+        self.question.setAccessibleName(T.SPACE_HEAD)
+        head.addWidget(self.question)
+        head.addStretch(1)
+        self.total = QLabel(T.SPACE_MEASURING, self.card)
+        self.total.setObjectName("settingsquestion")
+        self.free = QLabel("", self.card)
+        self.free.setObjectName("settingshelp")
+        self.free.setToolTip(T.SPACE_FREE_TIP)
+        head.addWidget(self.total, 0, Qt.AlignmentFlag.AlignBaseline)
+        head.addWidget(self.free, 0, Qt.AlignmentFlag.AlignBaseline)
+        card.addLayout(head)
+        self.box = QVBoxLayout()
+        self.box.setSpacing(0)
+        card.addLayout(self.box)
+        self.lines = {}
+        self.order = ()
+        for thing in tools_space.THINGS:
+            line = SpaceLine(thing, self.card)
+            line.setVisible(False)
+            self.lines[thing] = line
+            self.box.addWidget(line)
+        self.none = QLabel(T.SPACE_NONE, self.card)
+        self.none.setObjectName("settingshint")
+        self.none.setVisible(False)
+        card.addWidget(self.none)
+        box.addWidget(self.card)
+        self.space = None
+        self.restyle()
+
+    def show_space(self, space):
+        """The lines as `space` says (None: not measured yet) — biggest first; only what moved."""
+        self.space = space
+        total = T.SPACE_MEASURING if space is None else tools_space.words(tools_space.total(space))
+        if self.total.text() != total:
+            self.total.setText(total)
+        free = "" if space is None or space.free is None else T.SPACE_FREE.format(free=tools_space.words(space.free))
+        if self.free.text() != free:
+            self.free.setText(free)
+        order = tuple(tools_space.order(space))
+        if order != self.order:
+            self.order = order
+            for at, thing in enumerate(order):                       # biggest first, the rest after (hidden)
+                self.box.removeWidget(self.lines[thing])
+                self.box.insertWidget(at, self.lines[thing])
+                self.lines[thing].set_ruled(at > 0)
+        for thing, line in self.lines.items():
+            shows = thing in order
+            if shows:
+                line.set_size(space.sizes[thing], tools_space.share(space, thing))
+            if line.isHidden() == shows:
+                line.setVisible(shows)
+        none = space is not None and not order
+        if none and self.none.text() != T.SPACE_NONE:
+            self.none.setText(T.SPACE_NONE)
+        if self.none.isHidden() == none:
+            self.none.setVisible(none)
+        self.restyle()
+
+    def show_failed(self):
+        """The measure failed: no total, a line saying so (read again the next time Space shows)."""
+        self.show_space(None)
+        self.total.setText("")
+        self.none.setText(T.SPACE_CANT)
+        self.none.setVisible(True)
+
+    def restyle(self):
+        """The slab's own padding and width (a chapter's: `Slab.restyle`), its lines' columns as r2's."""
+        f = _f()
+        top, side = theme.SPACING["settings-slab-pad"]
+        top, side = round(top * f), round(side * f)
+        self.setMaximumWidth(round(theme.size("settings-column-max", style.current()[1])))
+        self.card.layout().setContentsMargins(0, top, 0, top)
+        self.head.setContentsMargins(side, 0, side, round(theme.SPACING["settings-chapter-gap"] * f))
+        self.head.setSpacing(_px(10))
+        self.none.setContentsMargins(side, 0, side, 0)
+        shown = [line for line in self.lines.values() if not line.isHidden()] or list(self.lines.values())
+        name_w = max([_px(150)] + [line.label.sizeHint().width() for line in shown])
+        for line in self.lines.values():
+            line.restyle(side, name_w)
+
+
+def measure_space(settings):
+    """(A worker.) `tools_space.measure`, logged with how long it took (the budget, measured: the register)."""
+    space = tools_space.measure(settings)
+    applog.log("settings", f"Tools' space measured in {space.seconds * 1000:.0f} ms")
+    return space
 
 
 # --- the quiet list on Tools ---------------------------------------------------------------------------------------- #
@@ -1239,12 +1616,30 @@ class ToolsList(QWidget):
                 line.setVisible(tool in APPS + ("tsubasa",))
                 self.lines[tool] = line
                 box.addWidget(line)
+        label = QLabel(T.SPACE_GROUP.upper(), self)                  # S15: ON THIS PC · Space (its total)
+        label.setObjectName("settingslisthead")
+        label.setAccessibleName(T.SPACE_GROUP)
+        self.heads["on_this_pc"] = label
+        box.addWidget(label)
+        self.space_words = ""
+        self.space_line = frame.ListLine("space", T.SPACE_LIST, self.answer_of, self)
+        self.space_line.setCheckable(False)
+        self.space_line.setToolTip(T.SPACE_HEAD)
+        self.space_line.setAccessibleName(T.SPACE_LIST)
+        self.space_line.clicked.connect(lambda _c=False: open_space(self.page))
+        box.addWidget(self.space_line)
         box.addStretch(1)
         self.restyle()
 
     def answer_of(self, tool):
+        if tool == "space":
+            return self.space_words
         state = self.states.get(tool)
         return state_words(state) if state is not None else ""
+
+    def show_space(self, space):
+        """Space's line says the total under the pointer once measured."""
+        self.space_words = tools_space.words(tools_space.total(space)) if space is not None else ""
 
     def show_states(self, shelf, opened):
         """The lines as the shelf says: shown with their tile, the amber stone, the open one lit."""
@@ -1264,6 +1659,17 @@ class ToolsList(QWidget):
 
     def restyle(self):
         self.layout().setSpacing(round(2 * _f()))
+
+
+def open_space(page):
+    """*What's taking space?* brought into view from the list: Tools shown, its slab built, Space at the top."""
+    if page.side != "tools":
+        page.set_side("tools")
+    page._finish_build_of("tools")
+    slab = page.slabs.get("tools")
+    if slab is None:
+        return
+    slab.bring_space()
 
 
 def open_tool(page, tool, fold=False):

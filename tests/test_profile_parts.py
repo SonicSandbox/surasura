@@ -59,6 +59,7 @@ CALL_SITES = {
     "app/services/chores.py": 1,
     "app/services/covers.py": 4,
     "app/services/covers_online.py": 6,
+    "app/services/tools_space.py": 2,    # S15: Tools' Space reads the covers' folder and the local root's drive (writes none)
     "app/services/first_run.py": 1,
     "app/services/generate.py": 1,
     "app/own_dicts.py": 1,            # JOURNEY-SPEED: the page's memo, journey/own-<lang>.json (PARTS: install, moves)

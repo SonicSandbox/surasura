@@ -324,6 +324,7 @@ QPushButton#windowlink {{ background: transparent; color: {c['ink-dim']}; border
   border-radius: 6px; padding: 0 {2 * room}px 0 2px; min-height: 0; text-decoration: underline; {font('body')}
   font-weight: 400; }}
 QPushButton#windowlink:hover {{ color: {c['ink']}; }}
+QPushButton#windowlink[plain="true"] {{ text-decoration: none; }}
 QPushButton#windowlink:focus {{ border-color: {c['accent']}; }}
 QLabel#confirmtitle {{ color: {c['ink']}; {font('dialog-title')} }}
 QLabel#confirmline {{ color: {c['ink-dim']}; {font('body')} font-weight: 400; }}

@@ -7,7 +7,9 @@ painted pieces the page (`settings_page`) lays out around its chapters. Nothing 
 - **`SwitchTab`** — *Settings* · *Tools* above the list: the chosen one in bright ink with the vein under it.
 - **`ActLead`** — an act's lead over its first chapter: a small aquamarine gem, the act's name in caps, then a groove.
 - **`Route`** — *Your setup*: the eight route chapters as stones on one string, each with its name and answer (cut =
-  answered, ring = next, rock = to come; S4 keeps the progress). A stone is a button: a press goes to its chapter.
+  answered, ring = next, rock = to come: the route's progress, `settings_walk`), and *▶ Walk it again* (or *▶ Carry
+  on*) at its head's right. A stone is a button: a press goes to its chapter. `compact` (S4, walking): the stones
+  smaller, names only, no head — pinned over the chapter walked.
 - **`FoldGlyph`** — the fold's handle: three gems on their channels, the count and a chevron (› closed, ⌄ open). No
   word; its tooltip names it.
 """
@@ -171,10 +173,11 @@ def _stone(state, seed):
 class RouteStone(QAbstractButton):
     """One route chapter: its stone over the string, its name, its answer under it. A press goes to its chapter."""
 
-    def __init__(self, chapter, seed, parent=None):
+    def __init__(self, chapter, seed, parent=None, compact=False):
         super().__init__(parent)
         self.chapter = chapter
         self.seed = seed
+        self.compact = compact                         # walking (S4): smaller, its name only
         self.state = "cut"
         self.answer = ""
         self.name = S.ROUTE_NAMES[chapter]
@@ -200,13 +203,19 @@ class RouteStone(QAbstractButton):
         return True
 
     def stone_height(self):
-        return _size("settings-route-stone")
+        return _size("settings-route-stone-walk" if self.compact else "settings-route-stone")
+
+    def said(self):
+        """The answer under the stone: an answered (cut) stone's only — a ring or a rock is still to come (r7's
+        newcomer route), and the walking route shows names alone."""
+        return self.answer if self.state == "cut" and not self.compact else ""
 
     def sizeHint(self):
         name = QFontMetricsF(sc._font("settings-row-name"))
         line = QFontMetricsF(sc._font("settings-state"))
         width = max(name.horizontalAdvance(self.name), line.horizontalAdvance(self.answer or "")) + _px(8)
-        return QSize(round(width), round(self.stone_height() + _px(10) + name.height() + line.height() + _px(4)))
+        under = 0 if self.compact else line.height() + _px(4)      # (room kept for an answer: a stone cut later)
+        return QSize(round(width), round(self.stone_height() + _px(6 if self.compact else 10) + name.height() + under))
 
     def minimumSizeHint(self):
         return QSize(_px(40), self.sizeHint().height())
@@ -223,17 +232,17 @@ class RouteStone(QAbstractButton):
         p.scale(k, k)
         stones.paint_ops(p, ops)
         p.restore()
-        y = side + _px(10)
+        y = side + _px(6 if self.compact else 10)
         name = sc._font("settings-row-name")
         p.setFont(name)
-        p.setPen(sc._c(theme.SETTINGS_TEXT["label"]))
+        p.setPen(sc._c(theme.SETTINGS_TEXT["label" if self.state != "rock" else "help"]))     # a rock's name dim
         h = QFontMetricsF(name).height()
         p.drawText(QRectF(0, y, self.width(), h), int(Qt.AlignmentFlag.AlignHCenter), self.name)
-        if self.answer:
+        if self.said():
             line = sc._font("settings-state")
             p.setFont(line)
             p.setPen(sc._c(theme.SETTINGS_TEXT["help"]))
-            words = QFontMetricsF(line).elidedText(scrub.shown(self.answer), Qt.TextElideMode.ElideRight, self.width())
+            words = QFontMetricsF(line).elidedText(scrub.shown(self.said()), Qt.TextElideMode.ElideRight, self.width())
             p.drawText(QRectF(0, y + h, self.width(), QFontMetricsF(line).height() + 2),
                        int(Qt.AlignmentFlag.AlignHCenter), words)
         if self.hasFocus():
@@ -242,24 +251,34 @@ class RouteStone(QAbstractButton):
 
 
 class Route(QWidget):
-    """*Your setup* (the first place to look): its head, then the eight stones on one string. `pressed(chapter)` on a
-    stone's press."""
+    """*Your setup* (the first place to look): its head (*▶ Walk it again* at its right: `walk` on its press), then the
+    eight stones on one string. `pressed(chapter)` on a stone's press. `compact` (walking): the stones alone."""
     pressed = pyqtSignal(str)
+    walk = pyqtSignal()
 
-    def __init__(self, chapters, parent=None):
+    def __init__(self, chapters, parent=None, compact=False):
         super().__init__(parent)
         self.setAccessibleName(S.ROUTE_HEAD)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        self.head = QLabel(S.ROUTE_HEAD, self)
-        self.head.setObjectName("settingsroutehead")
-        box.addWidget(self.head)
+        self.head = self.walk_button = None
+        if not compact:
+            top = QHBoxLayout()
+            top.setContentsMargins(0, 0, 0, 0)
+            self.head = QLabel(S.ROUTE_HEAD, self)
+            self.head.setObjectName("settingsroutehead")
+            top.addWidget(self.head)
+            top.addStretch(1)
+            self.walk_button = sc.Door(S.WALK_AGAIN, tooltip=S.WALK_AGAIN_TIP, parent=self)
+            self.walk_button.clicked.connect(lambda _c=False: self.walk.emit())
+            top.addWidget(self.walk_button)
+            box.addLayout(top)
         line = QHBoxLayout()
         line.setContentsMargins(0, 0, 0, 0)
         line.setSpacing(0)
         self.stones = {}
         for i, chapter in enumerate(chapters):
-            stone = RouteStone(chapter, 1 + i, self)
+            stone = RouteStone(chapter, 1 + i, self, compact)
             stone.clicked.connect(lambda _c=False, c=chapter: self.pressed.emit(c))
             self.stones[chapter] = stone
             line.addWidget(stone, 1)
@@ -272,11 +291,21 @@ class Route(QWidget):
             stone.updateGeometry()
 
     def show_answers(self, answers, states=None):
-        """[(chapter, answer)] in the route's order; `states` {chapter: 'cut' | 'ring' | 'rock'} (S4's progress; every
-        stone cut until then). -> the chapters repainted."""
+        """[(chapter, answer)] in the route's order; `states` {chapter: 'cut' | 'ring' | 'rock'} (the route's progress,
+        `settings_walk.states`; a chapter it doesn't name is cut). -> the chapters repainted."""
         states = states or {}
         return [chapter for chapter, answer in answers
                 if chapter in self.stones and self.stones[chapter].set_answer(answer, states.get(chapter, "cut"))]
+
+    def set_walk(self, carry_on):
+        """The head's button: *▶ Carry on* while a walk waits part-way, else *▶ Walk it again* (only when it moved)."""
+        if self.walk_button is None:
+            return
+        words, tip = (S.WALK_ON, S.WALK_ON_TIP) if carry_on else (S.WALK_AGAIN, S.WALK_AGAIN_TIP)
+        if self.walk_button.text() != words:
+            self.walk_button.setText(words)
+            self.walk_button.setToolTip(tip)
+            self.walk_button.setAccessibleName(words)
 
     def paintEvent(self, _event):
         """The string between the first stone's centre and the last's, behind them (`ROW_COLOURS["string"]`)."""

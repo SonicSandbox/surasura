@@ -21,6 +21,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
+from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_page as sp
 from app.qt import settings_store as store_rows
@@ -180,17 +181,17 @@ def test_a_new_view_repaints_only_a_line_that_moved(qapp):
         _close(page)
 
 
-def test_set_up_again_opens_the_wizard_over_the_window(qapp, monkeypatch):
+def test_walk_it_again_walks_the_page_and_never_opens_the_wizard(qapp, monkeypatch):
+    # S4: *Set up again* (the wizard over the window) is retired — *Walk it again* walks the route on the page; the
+    # first run keeps its own wizard (and Anki Miner's page and *Change folders…* still open it: `first_run.open_again`)
     from app.qt import first_run
     asked = []
     monkeypatch.setattr(first_run, "open_again", lambda shell, **kw: asked.append((shell, kw)) or "wizard")
-    page, rows, shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
+    page, rows, _shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
     try:
-        page.fold("app")                                  # (S2: App's fold holds it)
-        assert page.row("set_up_again") is not None and page.row("set_up_again").isVisibleTo(page)
-        rows.again.click()
-        assert asked == [(shell, {})]
-        assert rows.again.toolTip() and rows.again.accessibleName()
+        assert "set_up_again" not in catalog.ROW and not hasattr(rows, "again")
+        page.route.walk_button.click()
+        assert page.walk.chapter == catalog.ROUTE[0] and asked == []
     finally:
         _close(page)
 

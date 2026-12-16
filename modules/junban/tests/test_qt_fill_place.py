@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from tests.qt.conftest import _per_test_window_state, qapp, wait_until  # noqa: E402,F401  (the window harness)
 
-from app.qt import press  # noqa: E402
+from app import anki_connect  # noqa: E402
+from app.qt import confirm, press  # noqa: E402
 from app.services import jobs  # noqa: E402
 from modules.junban import backfill, undo  # noqa: E402
 from modules.junban import qt_fill_place as F  # noqa: E402
@@ -75,6 +76,22 @@ def _previewed(widget, fake):
         widget.on_ask()
         assert wait_until(lambda: widget.is_open or widget.said.text())
     QApplication.processEvents()
+
+
+def _question(widget):
+    """The Restore question open in `widget` (it opens once the worker read what Restore would put back)."""
+    assert wait_until(lambda: [c for c in widget.findChildren(confirm.Confirm) if c.answer is None])
+    return [c for c in widget.findChildren(confirm.Confirm) if c.answer is None][-1]
+
+
+def _restored(widget, fake, yes=True):
+    with _patched(fake):
+        widget.restore.click()
+        card = _question(widget)
+        assert card.default is card.no                         # No by default, as Backfill's window
+        (card.yes if yes else card.no).click()
+        assert wait_until(lambda: widget.writing is None and not press.live(None, "card_fill:restore:ja"), 10)
+        QApplication.processEvents()
 
 
 def _wait_report(widget, fake, start):
@@ -182,10 +199,12 @@ def test_fill_writes_what_was_shown_then_restore_puts_it_back_byte_for_byte(plac
     _previewed(place, fake)
     _wait_report(place, fake, place.go.click)
     assert not place.is_open and place.done.text() == "✓  2 cards filled" and not place.restore.isHidden()
-    assert place.ask.isHidden()
+    assert not place.ask.isHidden()                             # new cards next week: Fill cards… still there
     assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == FIELD["探検"]
     assert fake.notes[FIRST_NOTE + 1]["fields"]["Patterns"]["value"] == FIELD["大切"]
-    _wait_report(place, fake, place.restore.click)
+    _restored(place, fake, yes=False)                           # No: nothing put back
+    assert fake.notes[FIRST_NOTE]["fields"]["Patterns"]["value"] == FIELD["探検"] and not place.restore.isHidden()
+    _restored(place, fake)
     assert wait_until(lambda: place.restore.isHidden())
     after = {nid: dict((k, v["value"]) for k, v in n["fields"].items()) for nid, n in fake.notes.items()}
     assert after == before and "Restored 2 notes." in place.said.text() and not place.ask.isHidden()
@@ -239,6 +258,59 @@ def test_restore_with_nothing_filled_says_so_and_writes_nothing(place):
     fake = _anki()
     place.filled = {"written": [1]}
     place._paint_bar()
-    _wait_report(place, fake, place.restore.click)
-    assert wait_until(lambda: place.said.text() == S.BF_NOTHING_FILLED)
+    with _patched(fake):
+        place.restore.click()
+        assert wait_until(lambda: place.said.text() == S.BF_NOTHING_FILLED)
+    assert fake.note_writes == [] and place.restore.isHidden()
+
+
+def test_back_while_the_fill_waits_for_another_writer_calls_it_off_and_writes_nothing(place):
+    """A fill pressed, then Back (or an option changed) before it could write: it never writes the old list."""
+    fake = _anki()
+    _previewed(place, fake)
+    held, _problem = anki_connect.take_writer("another writer", URL, 0)
+    assert held is not None
+    try:
+        with _patched(fake):
+            place.go.click()
+            assert wait_until(lambda: place.writing is not None and place.writing[0] is not None)
+            place.wait.setText("")
+            place._waiting({"verb": "another writer"})                    # (what the job's wait says, relayed)
+            assert wait_until(lambda: place.wait.text())        # said in the list's foot, where Fill was pressed
+            place.back.click()
+            assert wait_until(lambda: place.writing is None, 10)
+    finally:
+        held.release()
+    QApplication.processEvents()
+    assert fake.note_writes == [] and not place.is_open
+
+
+def test_a_fill_that_ends_after_a_language_switch_never_lights_the_other_languages_bar(place):
+    place.set_language("zh")
+    place._filled({"ok": True, "written": [1, 2], "message": "Filled 2 notes.", "problems": []}, "ja")
+    assert place.filled is None and place.restore.isHidden()
+
+
+def test_a_preview_that_lands_after_the_options_moved_never_opens(place):
+    fake = _anki()
+    with _patched(fake):
+        result = backfill.preview(dict(SETTINGS), _Session())
+    key = place._key()
+    place.saved["junban_backfill_replace"] = True                 # Every field chosen while it read
+    place._previewed((result, F.listing(result)), "ja", key)
+    assert not place.is_open and place.said.text() == S.FP_PREVIEW_STALE
+    place.saved["junban_backfill_replace"] = False
+    place.saved["junban_auto_backfill"] = True                    # By itself chosen while it read
+    place._previewed((result, F.listing(result)), "ja", key)
+    assert not place.is_open
+
+
+def test_a_fill_refused_until_an_unfinished_fill_is_restored_offers_restore(place):
+    """The engine refuses while an earlier fill is unfinished ("Press Restore first"): the bar shows Restore."""
+    undo.save([], ["All decks"], language="ja", fields={str(FIRST_NOTE): {"Patterns": {"before": "", "after": "x"}}},
+              kind="backfill")                                  # (saved, never marked complete: cut short)
+    fake = _anki()
+    _previewed(place, fake)
+    _wait_report(place, fake, place.go.click)
     assert fake.note_writes == []
+    assert not place.restore.isHidden() and "Restore first" in place.said.text()

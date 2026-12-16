@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushBut
                              QWidget)
 
 from app import anki_connect, scrub, theme
-from app.qt import bridge, press
+from app.qt import bridge, confirm, press
 from app.qt import settings_ch_cards_strings as CS
 from app.qt import settings_controls as sc
 from app.services import card_look
@@ -89,6 +89,23 @@ def preview_work(settings, keeper):
     except anki_connect.AnkiError as e:
         return {"problem": str(e)}
     return result, listing(result)
+
+
+def noting_unfinished(work, language):
+    """`work` (a fill), its report also saying whether a fill is left unfinished (`unfinished_fill`: Connect's, or a
+    fill cut short — the engine refuses the next until Restore), read on the job's thread after the write."""
+    def run():
+        report = work()
+        if isinstance(report, dict) and not report.get("ok"):
+            try:
+                from modules.junban import undo
+                snapshot = undo.load(language, kind="backfill") or {}
+                report["unfinished_fill"] = (undo.unfinished(language, "backfill") is not None
+                                             or snapshot.get("complete") is False)
+            except Exception:                   # (unreadable: Restore not offered; Backfill's window still has it)
+                pass
+        return report
+    return run
 
 
 def _font(language, px, bold=False):
@@ -238,6 +255,9 @@ class FillPlace(QWidget):
         self.result = self.listed = None     # the preview on screen and its list
         self.asked = None                    # the cards the last preview found (the button's N), while it holds
         self.filled = None                   # the last fill's report, while its ✓ and Restore show
+        self.restorable = False              # a fill refused or cut short: Restore is offered (its question says what)
+        self.writing = None                  # (job or None, its stop) while a Fill or a Restore is live
+        self.asking = None                   # the Restore question while it is open
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         # the bar: a line (what happened) · ✓ N filled · ↺ Restore · Fill cards…
@@ -286,7 +306,10 @@ class FillPlace(QWidget):
         foot = QHBoxLayout()
         self.back = self._button(S.FP_BACK, S.FP_BACK_TIP, self.close_list, self.sheet)
         foot.addWidget(self.back)
-        foot.addStretch(1)
+        self.wait = QLabel(self.sheet)       # a wait for another Anki writer, said where Fill was pressed
+        self.wait.setObjectName("settingshelp")
+        self.wait.setWordWrap(True)
+        foot.addWidget(self.wait, 1)
         self.go = self._button(S.FP_GO.format(n=0), S.FP_GO_TIP, self.on_fill, self.sheet)
         self.go.setProperty("kind", "primary")
         foot.addWidget(self.go)
@@ -315,46 +338,77 @@ class FillPlace(QWidget):
         saved = self.page._settings()
         return V.engine_settings(saved, self.language, V.Choices.from_settings(saved))
 
-    # --- the bar --------------------------------------------------------------------------------------------- #
-    def _paint_bar(self, line=""):
-        filled = self.filled
-        n = len((filled or {}).get("written") or ())
+    # --- the bar ------------------------------------------------------------------------------------------- #
+    def _paint_bar(self, line=None):
+        """The bar as things stand: *✓ N cards filled* and *↺ Restore* after a fill (Restore also after a fill that was
+        refused or cut short), and *Fill cards…* always. `line`: what happened (None: the line kept)."""
+        n = len((self.filled or {}).get("written") or ())
         self.done.setText(S.FP_FILLED_ONE if n == 1 else S.FP_FILLED.format(n=n))
-        self.done.setVisible(filled is not None and n > 0)
-        self.restore.setVisible(filled is not None and n > 0)
+        self.done.setVisible(n > 0)
+        self.restore.setVisible(n > 0 or self.restorable)
         self.ask.setText(S.FP_ASK if self.asked is None else (S.FP_ASK_ONE if self.asked == 1
                                                                else S.FP_ASK_N.format(n=self.asked)))
-        self.ask.setVisible(not self.restore.isVisible())
+        if line is not None:
+            self._say(line)
+
+    def _say(self, line):
         self.said.setText(line)
         self.said.setVisible(bool(line))
+        self.wait.setText(line if self.is_open else "")
+
+    def _key(self):
+        """What a preview is made for: the language, Backfill's choices, and *When I press* (a list never opens under
+        *By itself*)."""
+        saved = self.page._settings()
+        return (V.Choices.from_settings(saved).key(self.language), saved.get("junban_auto_backfill") is True)
 
     def stale(self):
-        """The options changed: a preview on screen describes other cards — the options come back; the ✓ goes."""
+        """The options changed: a preview on screen (or on its way) describes other cards — the options come back, a
+        fill pressed but not yet writing is called off; the ✓ goes."""
         self.asked = self.filled = None
-        if self.is_open:
+        self.restorable = False
+        was_open = self.is_open
+        self._call_off()
+        if was_open:
             self.close_list()
-            self._paint_bar(S.FP_PREVIEW_STALE)
-        else:
-            self._paint_bar()
+        self._paint_bar(S.FP_PREVIEW_STALE if was_open else "")
 
     def set_language(self, language):
         """The window's language changed: its cards are other cards."""
         self.language = language
         self.asked = self.filled = None
+        self.restorable = False
+        self._call_off()
         if self.is_open:
             self.close_list()
-        self._paint_bar()
+        self._paint_bar("")
+
+    def _call_off(self):
+        """A Fill or Restore pressed but not yet writing stops there (a write under way finishes its batch)."""
+        if self.writing is None:
+            return
+        job, stop = self.writing
+        stop.set()
+        registry = getattr(self.page.services, "registry", None)
+        if job is not None and registry is not None:
+            registry.cancel(job.id)
 
     # --- the preview ----------------------------------------------------------------------------------------- #
     def on_ask(self):
-        language = self.language
-        self._paint_bar()
+        if self.writing is not None:                          # one job at a time on the session (`SessionKeeper`)
+            self._paint_bar(S.FP_BUSY)
+            return
+        language, key = self.language, self._key()
+        self._paint_bar("")
         press.run(self.ask, f"card_fill:preview:{language}", preview_work, self._settings(), self.keeper,
-                  then=lambda got: self._previewed(got, language),
+                  then=lambda got: self._previewed(got, language, key),
                   failed=lambda info: self._paint_bar(S.FP_PREVIEW_FAILED.format(why=info[0])))
 
-    def _previewed(self, got, language):
+    def _previewed(self, got, language, key=None):
         if not _alive(self) or language != self.language:
+            return
+        if key is not None and key != self._key():            # the options moved while it read: other cards
+            self._paint_bar(S.FP_PREVIEW_STALE)
             return
         if isinstance(got, dict):                             # Anki closed, or not answering: nothing written
             self._paint_bar(S.FP_PREVIEW_FAILED.format(why=got.get("problem") or ""))
@@ -374,7 +428,7 @@ class FillPlace(QWidget):
         self.go.setText(S.FP_GO_ONE if n == 1 else S.FP_GO.format(n=n))
         self.go.setVisible(bool(n))
         self.go.setAccessibleName(self.go.text())
-        self._paint_bar()
+        self._paint_bar("")
         self.bar.setVisible(False)
         self.sheet.setVisible(True)
         self.opened.emit(True)
@@ -390,15 +444,24 @@ class FillPlace(QWidget):
             self.lit.emit(card_note(self.result, cards[index].note_id))
 
     def close_list(self):
-        """*‹ Back*: the options again, nothing written."""
+        """*‹ Back*: the options again; a fill pressed but not yet writing is called off (nothing written)."""
         if not self.is_open:
             return
+        self._call_off()
         self.result = self.listed = None
+        self.wait.setText("")
         self.sheet.setVisible(False)
         self.bar.setVisible(True)
         self.opened.emit(False)
         self.lit.emit(None)
         self.ask.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._let_session_go()
+
+    def _let_session_go(self):
+        """The session (its databases, the tagger) closed on a worker once no list or job needs it: the next preview
+        opens it afresh — a パターン set rebuilt meanwhile, the known words and settings as they are then."""
+        if self.writing is None and not self.is_open:
+            bridge.run_in_worker(self.keeper.close)
 
     # --- Fill and Restore: `backfill` jobs ------------------------------------------------------------------- #
     def _write(self, control, key, label, make, then):
@@ -410,17 +473,24 @@ class FillPlace(QWidget):
             return
         stop = threading.Event()
         work = make(stop)
+        self.writing = (None, stop)
 
         def finish(report):
             ok = isinstance(report, dict) and (report.get("ok") or bool(report.get("written")))
             press.end(p, failed=not ok, why=None if ok else S.FP_NOTHING)
+            self.writing = None
             then(report)
+            if _alive(self):
+                self._let_session_go()
         registry = getattr(self.page.services, "registry", None)
         if registry is None:                                  # (a page with no shell: the engine's lock still holds)
             bridge.run_in_worker(work, then=finish, failed=lambda info: finish(None))
             return
-        if V.submit_write(registry, label, work, lambda report: self.relay.call((finish, report)), stop) is None:
+        job = V.submit_write(registry, label, work, lambda report: self.relay.call((finish, report)), stop)
+        if job is None:
             finish(None)
+        elif self.writing is not None and self.writing[1] is stop:
+            self.writing = (job, stop)
 
     def _said(self, item):
         then, report = item
@@ -428,21 +498,25 @@ class FillPlace(QWidget):
 
     def on_fill(self):
         planned, language = self.result, self.language
-        if not planned or not planned.get("edits"):
+        if not planned or not planned.get("edits") or self.writing is not None:
             return
         settings = self._settings()
         self._write(self.go, f"card_fill:fill:{language}", S.BF_JOB_FILL,
-                    lambda stop: V.fill_work(settings, self.keeper, planned, stop, self._waiting), self._filled)
+                    lambda stop: noting_unfinished(V.fill_work(settings, self.keeper, planned, stop, self._waiting),
+                                                   language),
+                    lambda report: self._filled(report, language))
 
-    def _filled(self, report):
-        if not _alive(self):
+    def _filled(self, report, language):
+        if not _alive(self) or language != self.language:     # (another language's bar since: not this one's)
             return
         self.close_list()
         self.asked = None
         if report is None:
             self._paint_bar(S.FP_NOTHING)
             return
-        self.filled = report if report.get("written") else None
+        if report.get("written"):
+            self.filled = report
+        self.restorable = bool(report.get("failures") or report.get("unfinished_fill"))
         problems = [p for p in report.get("problems") or () if p]
         line = "" if report.get("ok") and not report.get("skipped") else " ".join(
             [report.get("message") or ""] + problems[:1]).strip()
@@ -451,7 +525,11 @@ class FillPlace(QWidget):
         self._paint_bar(line)
 
     def on_restore(self):
+        """Restore, as Backfill's own window does it: what it would put back read first (`restore_plan`: one of
+        Connect's unfinished fills before the fills' snapshot), then asked — the question says which, No by default."""
         language = self.language
+        if self.writing is not None or self.asking is not None:
+            return
         p = press.begin(self.restore, f"card_fill:restore:{language}")
         if p is None:
             return
@@ -461,30 +539,43 @@ class FillPlace(QWidget):
             if not _alive(self) or plan is None or plan.language != self.language:
                 return
             if plan.kind == "nothing":
-                self.filled = None
+                self.filled, self.restorable = None, False
                 self._paint_bar(S.BF_NOTHING_FILLED)
                 return
-            settings = self._settings()
-            self._write(self.restore, f"card_fill:restore:{language}", S.BF_JOB_RESTORE,
-                        lambda stop: V.restore_work(plan, settings, stop, self._waiting), self._restored)
+            self.asking = confirm.ask(self, plan.title(), plan.line, S.BF_ASK_RESTORE_YES, S.BF_ASK_RESTORE_YES_TIP,
+                                      default_no=True, on_answer=lambda yes: self._restore_answered(plan, yes))
         bridge.run_in_worker(V.restore_plan, language, then=planned,
                              failed=lambda info: (press.end(p, failed=True, why=info[0]),
                                                   self._paint_bar(S.FP_NOTHING)))
 
-    def _restored(self, report):
-        if not _alive(self):
+    def _restore_answered(self, plan, yes):
+        self.asking = None
+        if not yes or not _alive(self):
+            return
+        if plan.language != self.language or self.writing is not None:
+            self._paint_bar(S.BF_LOOK_AGAIN)
+            return
+        settings = self._settings()
+        self._write(self.restore, f"card_fill:restore:{plan.language}", S.BF_JOB_RESTORE,
+                    lambda stop: V.restore_work(plan, settings, stop, self._waiting),
+                    lambda report: self._restored(report, plan))
+
+    def _restored(self, report, plan):
+        if not _alive(self) or plan.language != self.language:
             return
         if report is None:
             self._paint_bar(S.FP_NOTHING)
             return
-        if report.get("ok"):
-            self.filled = None
+        if report.get("ok") and plan.kind == "snapshot":     # (Connect's run put back: his own fill still stands)
+            self.filled, self.restorable = None, False
+        elif report.get("ok"):
+            self.restorable = False
         problems = [p for p in report.get("problems") or () if p]
         self._paint_bar(S.FP_RESTORED.format(message=" ".join([report.get("message") or ""] + problems[:1]).strip()))
 
     def _waiting(self, holder):
-        """Another Anki writer holds the lock (a worker's call): said in the bar's line."""
-        self.relay.call((self._paint_bar, anki_connect.waiting_line(holder)))
+        """Another Anki writer holds the lock (a worker's call): said where the press was (the list's foot, or the bar)."""
+        self.relay.call((self._say, anki_connect.waiting_line(holder)))
 
 
 def _alive(widget):

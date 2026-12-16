@@ -311,6 +311,19 @@ def test_a_change_to_the_fill_options_closes_a_list_it_no_longer_describes(chapt
     assert not place.is_open and page.row(ch.REPLACE).isVisibleTo(page)
 
 
+def test_a_when_row_hidden_while_its_chapter_was_hides_the_bar_when_the_chapter_shows_again(chapter_page):
+    """A search hides the whole chapter, then (unseen) the *when* row; a later search shows the chapter without it:
+    Fill cards… never stands there alone."""
+    page, _store = chapter_page()
+    slab, place = page.slabs["card"], page.card_chapter.place
+    slab.setVisible(False)
+    page.row(ch.AUTO).setVisible(False)
+    slab.setVisible(True)
+    assert not place.isVisibleTo(slab)
+    page.row(ch.AUTO).setVisible(True)
+    assert place.isVisibleTo(slab)
+
+
 def test_without_the_module_there_is_no_fill_button(chapter_page, monkeypatch):
     import sys
     import modules.junban

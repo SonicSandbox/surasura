@@ -33,7 +33,7 @@ REPLACE, AUTO = "junban_backfill_replace", "junban_auto_backfill"
 WATCHED = {catalog.FILLS_KEY, catalog.MARKS_KEY, REPLACE, AUTO, "enable_junban"}
 OPTION_ROWS = (catalog.CARD_ADDS, REPLACE, AUTO)     # the rows the fill list stands in for while it is open (S9)
 STALE = WATCHED | {"junban_backfill_deck", "junban_backfill_cards", "junban_backfill_fields",
-                   "junban_backfill_note_languages", "junban_url"}     # a preview made before one of these is stale
+                   "junban_backfill_note_languages", "junban_url", "anki_connect_url"}     # a preview made before one of these is stale
 MAKING = ("furigana", "pitch")           # `backfill.MAKING`, when the module is absent
 
 
@@ -259,6 +259,7 @@ class CardChapter:
         if slab is None:
             return
         self.place = qt_fill_place.FillPlace(self.page, slab.main)
+        slab.installEventFilter(_Follow(slab, self._show_place))    # a row hidden while its slab was: asked on show
         self.place.opened.connect(self._opened)
         self.place.lit.connect(self._lit)
         index = next(i for i, r in enumerate(catalog.ROWS) if r.id == AUTO)

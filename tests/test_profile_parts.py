@@ -44,6 +44,7 @@ CALL_SITES = {
     "app/locks.py": 8,
     "app/path_utils.py": 19,
     "app/profile_reset.py": 1,
+    "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
     "app/qt/single.py": 1,
     "app/replan_preview.py": 1,
@@ -120,6 +121,7 @@ def _writers():
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
     from app.services import anki_miner_setup, guide, settings_examples, ukai_pairing
+    from app.qt import settings_walk
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
@@ -139,6 +141,7 @@ def _writers():
         ("the covers cache", os.path.join(path_utils.get_covers_cache_path(), "a.jpg"), False),
         ("the airing cache", airing.cache_path("ja"), False),
         ("the window's state", os.path.join(path_utils.get_local_data_path(), "window_state.json"), False),
+        ("the settings route's progress", settings_walk.state_path(), False),
         ("the feature guide's state", guide.state_path(), False),
         ("the one-window lock", os.path.join(path_utils.get_local_data_path(), "window-abc.lock"), False),
         ("the update's state", updater.update_state_path(), False),

@@ -15,12 +15,16 @@ not here) and the small tiles under them (`SMALL`: Card order 順, Backfill 補,
 
 `facts` (what the page's live reads found, each key absent until read): `hato` (its version, "" when it names none,
 None when not installed), `ukai` ((paired, lines waiting): paired a dict or None), `tsubasa` (its version, "" when it names none, False when not found),
-`miner` (Anki Miner's card's last look: {check id: its state}, S14).
+`miner` (Anki Miner's card's last look: {check id: its state}, S14), `ai_voice_size` (its bytes, once Space has
+measured them: S15).
 
 **A panel's setup stones** (`steps`, S14): an app's steps in order and how many are done (`at`; None until read: no
-stone lit, none ringed). **A panel's foot** (`foot`): a code and its value, the words in the strings.
+stone lit, none ringed). **A panel's foot** (`foot`): a code and its value, the words in the strings (AI voice's:
+its size, S15).
 """
 from collections import namedtuple
+
+from app.services import tools_space
 
 APPS = ("anki_miner", "hato", "ukai", "piyo")
 SMALL = ("card_order", "backfill", "ai_voice", "youtube", "tsubasa")
@@ -161,6 +165,11 @@ def foot(tool, shelf_tile, facts):
         return ("paired_version", version) if version else ("paired", "")
     if tool in ("piyo", "card_order", "backfill", "youtube"):
         return "inside", ""
+    if tool == "ai_voice":                      # S15: its size on this computer, once Space has measured it
+        size = facts.get("ai_voice_size")
+        if not size:
+            return "", ""
+        return "size", tools_space.words(size)
     if shelf_tile.say == "version":
         return "version", shelf_tile.value
     return "", ""

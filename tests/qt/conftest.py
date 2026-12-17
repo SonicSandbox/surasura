@@ -153,6 +153,26 @@ def _per_test_window_state(request, monkeypatch):
         pytest.fail("an exception escaped a Qt slot:\n" + "".join(traceback.format_exception(*errors[0])))
 
 
+@pytest.fixture(autouse=True)
+def _space_not_measured(request, monkeypatch):
+    """A Settings page a test builds never measures the disk for Tools' *Space* (S15) unless its file says
+    `MEASURES_SPACE = True` (`test_settings_tools_space.py`): the real measure is a worker's answer that lands whenever
+    its walk ends, and Space growing mid-test relaid the page under another file's assertions (L5f: a door row's
+    height, red in the private copy's company only). The page's ask is held: Space stays at its *…*."""
+    if not HAVE_QT or getattr(request.module, "MEASURES_SPACE", False):
+        return
+    from app.qt import bridge
+    from app.services import tools_space
+    tools_space.forget()                          # (a kept measure would paint without asking a worker)
+    real = bridge.run_in_worker
+
+    def held(fn, *args, **kwargs):
+        if getattr(fn, "__module__", None) == "app.qt.settings_tools" and getattr(fn, "__name__", "") == "measure_space":
+            return None
+        return real(fn, *args, **kwargs)
+    monkeypatch.setattr(bridge, "run_in_worker", held)
+
+
 def _kept(w):
     """A top-level a file keeps for its next test (`wc_keep`), or a popup / bubble parented to one."""
     while w is not None:

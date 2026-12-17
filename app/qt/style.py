@@ -324,6 +324,7 @@ QPushButton#windowlink {{ background: transparent; color: {c['ink-dim']}; border
   border-radius: 6px; padding: 0 {2 * room}px 0 2px; min-height: 0; text-decoration: underline; {font('body')}
   font-weight: 400; }}
 QPushButton#windowlink:hover {{ color: {c['ink']}; }}
+QPushButton#windowlink[plain="true"] {{ text-decoration: none; }}
 QPushButton#windowlink:focus {{ border-color: {c['accent']}; }}
 QLabel#confirmtitle {{ color: {c['ink']}; {font('dialog-title')} }}
 QLabel#confirmline {{ color: {c['ink-dim']}; {font('body')} font-weight: 400; }}
@@ -394,7 +395,8 @@ QWidget#settingsslab[tint="true"] {{ background: {c['settings-slab-tint']}; }}
 QLabel#settingshead {{ color: {t['label']}; {font('settings-head')} }}
 QLabel#settingslabel {{ color: {t['label']}; {font('settings-label')} }}
 QLabel#settingssublabel {{ color: {t['sub-label']}; {font('settings-label')} font-weight: 500; }}
-QLabel#settingslabel:disabled, QLabel#settingssublabel:disabled, QLabel#settingshelp:disabled {{
+QLabel#settingslabel:disabled, QLabel#settingssublabel:disabled, QLabel#settingshelp:disabled,
+QLabel#settingsvalue:disabled {{
   color: {t['greyed']}; }}
 QLabel#settingshelp {{ color: {t['help']}; {font('settings-help')} }}
 QLabel#settingsvalue {{ color: {t['value']}; {font('body')} font-weight: 400; }}

@@ -67,7 +67,7 @@ APP = ("text_size", "updates", "app_motion", "telemetry_enabled")
 
 def test_the_table_names_journey_beside_and_app_grid_and_only_known_chapters():
     """The two shelf chapters r7 lays out, and nothing the page doesn't know (Card look's own slice adds it)."""
-    assert catalog.MAIN_LAYOUT == {"journey": "beside", "app": "grid"}
+    assert catalog.MAIN_LAYOUT == {"card": "beside", "journey": "beside", "app": "grid"}
     assert set(catalog.MAIN_LAYOUT) <= set(catalog.CHAPTERS)
 
 
@@ -97,6 +97,28 @@ def test_beside_puts_the_picture_left_and_its_rows_right_at_960_and_stacks_them_
         slab.deleteLater()
 
 
+def test_a_picture_filled_after_its_rows_are_laid_is_laid_out_as_it_fills(qapp):
+    """S12 (S11a's #2): a chapter file that fills its picture after the slab was laid (Card look's card, read late)
+    has the split asked again the turn after it fills — with no width change and no page pass to ask it: an empty
+    picture stood beside its rows; a drawing too wide to stand beside them stacks the chapter."""
+    slab, views = _slab("journey", JOURNEY, picture=False)
+    try:
+        row = next(r for r in catalog.rows("journey") if r.id in catalog.PICTURES)
+        picture = sp.RowView(row, slab.main)
+        slab.place(picture, 0, False)
+        _laid(slab, 960)
+        assert slab.main_split is True                  # (an empty picture's least width: beside)
+        wide = QWidget(picture.slot)
+        wide.setMinimumSize(800, 200)
+        picture.slot.layout().addWidget(wide)           # its drawing arrives, after the slab was laid
+        assert wait_until(lambda: slab.main_split is False, 2)
+        QApplication.processEvents()
+        slab.main_box.activate()
+        assert wait_until(lambda: picture.geometry().bottom() < min(views[i].y() for i in JOURNEY), 2)
+    finally:
+        slab.deleteLater()
+
+
 def test_beside_with_no_picture_in_sight_is_one_column(qapp):
     """A picture its chapter file hasn't filled (or the search hid): nothing to stand beside, the rows one column."""
     slab, views = _slab("journey", JOURNEY, picture=False)
@@ -122,6 +144,26 @@ def test_grid_lays_rows_two_to_a_line_in_catalog_order_at_960_and_one_column_at_
         _laid(slab, 420)
         assert slab.main_split is False
         assert len({v.x() for v in rows}) == 1 and [v.y() for v in rows] == sorted({v.y() for v in rows})
+    finally:
+        slab.deleteLater()
+
+
+def test_a_short_name_in_a_half_column_stands_left_of_its_control_and_a_named_line_keeps_its_room(qapp):
+    """S12 (r7's App): in a half column *Motion* — a short name, its line behind its ? — needs only its own width
+    beside the control, so the name sits on its left (it stacked above at Medium before); *Updates* keeps its line in
+    sight (what it asks GitHub: `HELP_SHOWN`), so its words keep `settings-words-min`."""
+    slab, views = _slab("app", APP, picture=False)
+    try:
+        for view in views.values():
+            view.set_words(view.row.label, view.row.help)
+        _laid(slab, 960)
+        assert slab.main_split is True
+        motion = views["app_motion"]
+        assert motion.help.isHidden() and motion._words_least() < motion._words_min()
+        assert motion.stacked is False
+        assert motion.label.geometry().right() < motion.slot.geometry().left()
+        updates = views["updates"]
+        assert not updates.help.isHidden() and updates._words_least() == updates._words_min()
     finally:
         slab.deleteLater()
 

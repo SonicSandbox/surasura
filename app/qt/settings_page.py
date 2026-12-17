@@ -3,16 +3,17 @@
 Settings*, §4: the page on the ground, its sections layer-0 slabs, the top hairline lit, the lower edge darker, no side
 edges).
 
-`SettingsPage(shell_or_services, language)`: the nav on the left (each section's icon and name, the one in view lit; a
-click glides the page there on the motion clock, reduced motion jumps); on the right one scroll area holding the big
-search first, then the section slabs in order, every other one tinted. A slab: its head, its rows, its *More options ·
-N* fold (opened in place; *Fewer options*). The page **decides nothing**: what a row shows, when it shows and what a
+`SettingsPage(shell_or_services, language)`: on the left the switch (Settings · Tools) over the quiet list of
+chapters under their acts' heads (the one in view lit; a click glides the page there on the motion clock, reduced
+motion jumps); on the right one scroll area holding the search, the setup route (*Your setup*'s stones), then each
+act's lead over its chapter slabs. A slab: its question head, its rows, its ⁂ fold (opened in place; its tip *More
+options*, *Fewer options* when open). The page **decides nothing**: what a row shows, when it shows and what a
 change writes are `settings_catalog`'s; the page paints it and hands every change to the settings service.
 
 - **Rows** from the catalog, one widget each (`RowView`): its label in bold and its one-line help under it, its control
   on the right (`settings_controls`); a `sub` row indented, group names above their rows. A door row's buttons open
   `windows.OPENERS` (each shown only while its opener is registered and `windows.available` says so; the modules looked
-  for on a worker, as `windows._Doors` does). Status, summary, custom and action rows are laid out with an empty slot
+  for on a worker, as `windows._Doors` does). Status, custom and action rows are laid out with an empty slot
   their own package fills (`custom_row(row_id)`: P4, P5, P8, P9, P11).
 - **Saving:** a control's `changed(v)` → `catalog.change(row, settings, language, v)` → `services.settings.set(changes)`
   — only when there is something to write; nothing at build, search, fold or reveal, nothing for the same value. A
@@ -74,7 +75,7 @@ BIG = 10 ** 6                   # a number field's ceiling where the catalog nam
 FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_enabled": "connect_needs_miner",
             # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
             "card": "enable_junban"}
-PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+PLACEHOLDER_KINDS = ("status", "custom", "action")
 _STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
@@ -118,6 +119,15 @@ ICONS = {
     "app": (1.4, '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 5.5h12"/>'
                  '<circle cx="4" cy="4" r=".5" fill="currentColor"/><circle cx="5.6" cy="4" r=".5" fill="currentColor"/>'),
     "search": (1.6, '<circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/>'),
+    # S12: *What are you practicing?*'s four tiles (r7's: the scale, and the kinds' drama · book · anime marks)
+    "scale": (1.15, '<path d="M8 2.5v11M5 13.5h6M3 4.8h10M3 4.8L1.5 9a1.7 1.7 0 0 0 3 0zM13 4.8L11.5 9a1.7 1.7 0 0 0 3 0z"/>'),
+    "k-drama": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<circle cx="8" cy="6.4" r="1.35"/><path d="M5.5 10.6c.5-1.25 1.35-1.9 2.5-1.9s2 .65 2.5 1.9"/>'),
+    "k-book": (1.15, '<path d="M3 3.1a1.3 1.3 0 0 1 1.3-1.3h8.4v10.4H4.3A1.3 1.3 0 0 0 3 13.5z"/>'
+                     '<path d="M3 13.5a1.3 1.3 0 0 0 1.3 1.3h8.4v-2.6"/>'),
+    "k-anime": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<path d="M8 5.2l.75 1.55 1.7.22-1.25 1.17.32 1.68L8 9l-1.52.82.32-1.68-1.25-1.17 1.7-.22z"'
+                      ' fill="currentColor" stroke="none"/>'),
     "chev": (1.8, '<path d="M6 3.5L10.5 8 6 12.5"/>'),
     "chev-open": (1.8, '<path d="M3.5 6L8 10.5 12.5 6"/>'),
 }
@@ -284,8 +294,8 @@ class Search(QWidget):
         self.kbd.setToolTip(S.SEARCH_KEY_TIP)
         row.addWidget(self.icon)
         row.addWidget(self.edit, 1)
-        row.addWidget(self.kbd)
-        self.setFocusProxy(self.edit)
+        row.addWidget(self.kbd, 0, Qt.AlignmentFlag.AlignVCenter)     # S12 (S3 #18): r7's small inset key, not
+        self.setFocusProxy(self.edit)                                  # the field's full height
         self.restyle()
 
     def restyle(self):
@@ -369,6 +379,7 @@ class Slab(QWidget):
         self.main_grid = None
         self.main_items = []                           # [(catalog index, widget)] of a laid-out chapter, in order
         self.main_flowed, self.main_split, self.main_flowed_width = (), None, None
+        self.main_picture_least = None                 # the picture's least width at the last flow (`_picture_filled`)
         if self.main_layout:
             self.main_grid = QGridLayout()
             self.main_grid.setContentsMargins(0, 0, 0, 0)
@@ -437,7 +448,21 @@ class Slab(QWidget):
         if obj is self.main and event.type() == QEvent.Type.Resize and self.main_items \
                 and event.oldSize().width() != event.size().width():
             self.flow_main()
+        elif event.type() == QEvent.Type.LayoutRequest and obj is not self.main and self.main_items:
+            # S12: a picture filled after its rows (its chapter's drawing put in its slot, its layout asked again):
+            # when its least width moved, the split is asked again — the turn after, the drawing laid
+            QTimer.singleShot(0, self._picture_filled)
         return False
+
+    def _picture_filled(self):
+        if not _alive(self):
+            return
+        pictures = [w for _i, w in self.main_items if not w.isHidden()        # (shown ones, as `flow_main` measures)
+                    and getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        least = pictures[0].minimumSizeHint().width() if pictures else None
+        if least != self.main_picture_least:
+            self.main_flowed_width = None
+            self.flow_main()
 
     def place(self, widget, index, adv):
         """`widget` into its container at the place of its catalog `index` (a slice may build out of order); a fold
@@ -449,6 +474,8 @@ class Slab(QWidget):
             self.adv_items.insert(at, (index, widget))
         elif self.main_grid is not None:
             self.main_items.insert(at, (index, widget))
+            if getattr(getattr(widget, "row", None), "id", None) in catalog.PICTURES:
+                widget.slot.installEventFilter(self)    # (its drawing may come after: `_picture_filled`)
         else:
             self.main_box.insertWidget(at, widget)
 
@@ -495,6 +522,7 @@ class Slab(QWidget):
         self.main_flowed_width = self.main.width()
         pictures = [w for w in shown if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
         rows = [w for w in shown if w not in pictures]
+        self.main_picture_least = pictures[0].minimumSizeHint().width() if pictures else None
         m, gap = self.main_box.contentsMargins(), self.main_grid.horizontalSpacing()
         room = self.main.width() - m.left() - m.right()
         least = max((w.minimumSizeHint().width() for w in rows), default=0)
@@ -631,6 +659,54 @@ ROW_CARDS = {"connect_enabled": "cards", "mine_line": "current", "anki_sync_auto
              "level": "level"}
 
 
+# S12: r7's glyph boxes before the three Anki moves' names (Flags): the name's own first glyph, drawn in its colour in
+# a small cut square (the strings keep the glyph: search, export and the screen reader read it there)
+GLYPH_BOXES = {"loop_swap_flag": ("⇄", theme.STATUS["ok"]), "loop_ignore_flag": ("✕", theme.ANKI_FLAG[1]),
+               "known_from_anki": ("✓", theme.STATUS["ok"])}
+
+
+class GlyphBox(QWidget):
+    """A row name's glyph in a small square (`GLYPH_BOXES`): the cut's ground, the glyph in the colour of the flag its
+    row's control holds (Anki's flag colours, as the flag picker draws them: the lead, S12 review #5) — `colour` only
+    while no flag is picked."""
+
+    def __init__(self, glyph, colour, parent=None):
+        super().__init__(parent)
+        self.glyph, self.colour = glyph, colour
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.restyle()
+
+    def picked(self):
+        """The flag (1 … 7) its row's control holds — Swap's or Ignore's pick, *I know it*'s flag — or None."""
+        controls = getattr(self.parentWidget(), "controls", None) or ()
+        control = controls[0] if controls else None
+        try:
+            n = control.flag() if hasattr(control, "flag") else control.value() if control is not None else None
+        except Exception:                      # noqa: BLE001 — a control mid-build: the row's own colour
+            return None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n in theme.ANKI_FLAG else None
+
+    def restyle(self):
+        side = _px(30)
+        if self.width() != side or self.height() != side:
+            self.setFixedSize(side, side)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(style.qcolor(style.colours()["cut"]))
+        p.drawRoundedRect(QRectF(self.rect()), _px(7), _px(7))
+        font = self.font()
+        font.setPixelSize(_px(16))
+        font.setBold(True)
+        p.setFont(font)
+        flag = self.picked()
+        p.setPen(style.qcolor(theme.ANKI_FLAG[flag] if flag is not None else self.colour))
+        p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), scrub.shown(self.glyph))
+        p.end()
+
+
 class HelpMark(AboutMark):
     """A row's ? (a9.1) — and a section's (Kantan-S2: what it gets you): its description in the bubble on hover, on
     keyboard focus (Tab) and on a click or Enter / Space (`tooltip.AboutMark`; the bubble's own rules: wrapped to its
@@ -727,6 +803,9 @@ class RowView(QWidget):
         self.doors = {}                       # opener name -> Door
         self.links = {}                       # a `links` block's page name -> its button (a9.1)
         self.stacked = None                   # the words above the control (True) or beside it (False)
+        # its slot alone, no label, ? or line: a chapter's picture (S5), or tiles that are its chapter's picture when
+        # the chapter's own control draws them (S12, `catalog.UNTITLED`; a page without the chapter keeps its title)
+        self.bare = row.id in catalog.PICTURES or row.id in catalog.UNTITLED and row.id in CONTROLS
         self.label = Words(self)
         self.label.setObjectName("settingssublabel" if row.sub else "settingslabel")
         self.label.setWordWrap(True)
@@ -739,6 +818,10 @@ class RowView(QWidget):
         self.tag.setObjectName("settingshelp")
         self.tag.setVisible(bool(self.tag.text()))
         self.title = QHBoxLayout()                # the label, its tool's name, its ?, room after
+        self.glyph = None
+        if getattr(row, "id", None) in GLYPH_BOXES:   # S12: r7's glyph box before the name
+            self.glyph = GlyphBox(*GLYPH_BOXES[row.id], parent=self)
+            self.title.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.label, 1000)    # (as wide as its words, `_fit_title`; the room after takes the rest)
         self.title.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -749,7 +832,7 @@ class RowView(QWidget):
         slot = QHBoxLayout(self.slot)
         slot.setContentsMargins(0, 0, 0, 0)
         self.aside = self.words = None
-        if row.kind in TITLE_ASIDE:            # the level; *Sentences from*'s presets beside its title, its lines under
+        if row.kind in TITLE_ASIDE and not self.bare:   # the level; a "levels" row's presets beside its title
             line = QVBoxLayout(self)
             top = QHBoxLayout()
             top.addLayout(self.title, 1)
@@ -760,10 +843,11 @@ class RowView(QWidget):
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
-        elif row.id in catalog.PICTURES:      # a chapter's picture (S5): its slot alone across the row — the slab's
-            line = QVBoxLayout(self)          # question is its title, so no label, ? or help (`set_words`)
+        elif self.bare:                       # a chapter's picture (S5) or its tiles (S12): its slot alone across the
+            line = QVBoxLayout(self)          # row — the slab's question is its title, so no label, ? or help
             self.words = QVBoxLayout()        # (never laid out)
             line.addWidget(self.slot)
+            line.addWidget(self.help)         # (a live line only, under it: *Card sentences*' quiet line, S12)
             self.stacked = True
         elif row.kind == "links" or row.id in catalog.STACKED:
             if row.kind != "links":               # the choices packed from the left at their own size, never spread
@@ -803,7 +887,19 @@ class RowView(QWidget):
         # a custom slot that narrows further once stacked says what it needs beside the words (`slot_needs`)
         needs = next((w.slot_needs for w in self.slot.children() if getattr(w, "slot_needs", None)), None)
         slot = needs() if needs is not None else self.slot.minimumSizeHint().width()
-        return m.left() + m.right() + self._words_min() + self.layout().spacing() + slot
+        return m.left() + m.right() + self._words_least() + self.layout().spacing() + slot
+
+    def _words_least(self):
+        """The words' least width beside the control: `settings-words-min`, or less for a short name with no line in
+        sight (S12: r7's half columns put *Motion*, *Updates* on the left of their controls) — its name, tool tag and ?
+        on one line."""
+        least = self._words_min()
+        if not self.help.isHidden() or not self.label.text():
+            return least
+        title = [w for w in (self.glyph, self.tag, self.mark) if w is not None and not w.isHidden()]
+        one_line = (self.label.maximumWidth() + sum(w.sizeHint().width() for w in title)
+                    + self.title.spacing() * len(title))
+        return min(least, one_line)
 
     def minimumSizeHint(self):
         """As narrow as the stacked row: the page never cuts a control at its right edge, it stacks the row (B4); a
@@ -815,7 +911,7 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        words = 0 if self.row.id in catalog.PICTURES else self._words_min() // 2    # (a picture shows no words)
+        words = 0 if self.bare else self._words_min() // 2    # (a picture shows no words)
         return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
@@ -824,7 +920,7 @@ class RowView(QWidget):
         if self.row.kind == "links":
             self._arrange_links(self.width() if width is None else width)
             return
-        if self.row.kind in TITLE_ASIDE:
+        if self.aside is not None:
             self._arrange_aside(self.width() if width is None else width)
             return
         if self.row.id in _STACKED:
@@ -837,7 +933,7 @@ class RowView(QWidget):
         line = self.layout()
         line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         line.setAlignment(self.slot, self._slot_align(stacked))
-        least = 0 if stacked else self._words_min()
+        least = 0 if stacked else self._words_least()
         self._least = least
         self.help.setMinimumWidth(least)
         self._fit_title()
@@ -898,8 +994,11 @@ class RowView(QWidget):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
         too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
         chapter's picture shows none of them (its question is the slab's title)."""
-        if self.row.id in catalog.PICTURES:
-            label, help_ = "", ""
+        if self.bare:                         # (a tile row's live line stays: why its tiles are quiet — never a
+            live = self.row.id in catalog.UNTITLED and help_ and not described(self.row, help_)    # description)
+            label, help_ = "", help_ if live else ""
+        if self.glyph is not None and label.startswith(self.glyph.glyph):    # (its glyph in the box, not twice)
+            label = label[len(self.glyph.glyph):].lstrip()
         self.label.setText(label)
         self.label.setVisible(bool(label))
         self._fit_title()
@@ -920,7 +1019,9 @@ class RowView(QWidget):
         self.layout().setContentsMargins(round(left * f), round(pad_y * f), round(pad_x * f), round(pad_y * f))
         self.layout().setSpacing(round((6 if self.row.kind in TITLE_ASIDE else 14) * f))
         self.slot.layout().setSpacing(round(8 * f))
-        self.title.setSpacing(round(6 * f))
+        self.title.setSpacing(round((10 if self.glyph is not None else 6) * f))
+        if self.glyph is not None:
+            self.glyph.restyle()
         self._fit_title()                         # a new text size: the label's words measured again
         self.label.ensurePolished()
         if self.aside is not None:
@@ -1157,6 +1258,7 @@ class SettingsPage(QWidget):
     door_asked = pyqtSignal(str)              # a door's opener name, when the page has no shell to open it in
     row_built = pyqtSignal(str)               # a row's widget placed (P4: its live words filled then)
     language_set = pyqtSignal(str)            # `set_language` done (P4: the live rows read again)
+    waiting_seen = pyqtSignal(object)         # S12: the new cards waiting in Anki, as the footer's mark heard them
     looked = pyqtSignal()                     # row 13: the tools' gates answered or moved (the rules row follows)
 
     def __init__(self, shell_or_services, language=None, parent=None, found=None):
@@ -1851,10 +1953,13 @@ class SettingsPage(QWidget):
         if control is None:
             return
         control.changed.connect(lambda v, r=row, c=control: self._changed(r, v, c))
+        if view.glyph is not None:               # (its box takes the picked flag's colour: S12)
+            control.changed.connect(lambda _v, g=view.glyph: g.update())
         view.controls.append(control)
         view.slot.layout().addWidget(control)
         if kind == "levels":                     # *Sentences from*: the presets and the tick beside its title
-            view.aside.addWidget(control.head)
+            if view.aside is not None:       # (none on a bare row: S12's *Sentences from*)
+                view.aside.addWidget(control.head)
         if row.id in catalog.PROGRAM_ROWS:       # *Videos open in* / *Books open in*: the program's picker
             self._program_controls(view, row, control, settings)
         if kind == "slider":                     # *Automatic* beside the slider: the row's other key
@@ -1979,6 +2084,8 @@ class SettingsPage(QWidget):
                 applog.log("settings", f"{row.id}: {e}")
             finally:
                 control.blockSignals(False)
+        if moved and view.glyph is not None:
+            view.glyph.update()
         return moved
 
     def _show_decks(self, view, settings):

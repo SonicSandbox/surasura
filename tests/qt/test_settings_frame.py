@@ -53,6 +53,34 @@ def test_a_long_answer_never_widens_the_route_past_its_stones_least(qapp):
                         sum(s.minimumSizeHint().width() for s in page.route.stones.values())) + 40
 
 
+def test_route_stones_draw_at_r7s_size_and_an_answered_one_paints_its_answer_under_its_name(qapp):
+    """r7 draws each stone in a 28-unit box (`viewBox="-14 -14 28 28"`) in its 36 px: a stone ~16–20 px, the ring ~31.
+    Before, each stone was stretched to fill the box (~34 px, about twice r7's). The answer line: a cut stone's only
+    (r7 hides a ring's or a rock's, keeping its room), drawn under the name."""
+    from app.qt.settings_frame import _stone
+    page, _store = make_page(ALL_ON, "ja")
+    stone = page.route.stones["level"]
+    k = stone.stone_scale()
+    assert k == pytest.approx(stone.stone_height() / 28)                     # r7's box, at every text size
+    for state in ("cut", "rock"):
+        for seed in range(1, 9):
+            x0, y0, x1, y1 = _stone(state, seed)[1]
+            share = max(x1 - x0, y1 - y0) * k / stone.stone_height()
+            assert 0.45 <= share <= 0.7, (state, seed, share)                # (was 1.0: every stone filled its box)
+    x0, _y0, x1, _y1 = _stone("ring", 1)[1]
+    assert (x1 - x0) * k <= stone.stone_height()                             # the ring stays inside its box
+    stone.resize(stone.sizeHint())
+    stone.set_answer("", "cut")
+    bare = stone.grab().toImage()
+    stone.set_answer("ふつう", "cut")
+    assert stone.said() == "ふつう"
+    said = stone.grab().toImage()
+    under = range(stone.height() - 12, stone.height())                       # the answer's line, under the name
+    assert any(bare.pixel(x, y) != said.pixel(x, y) for x in range(stone.width()) for y in under)
+    stone.set_answer("ふつう", "rock")
+    assert stone.said() == ""                                                # to come: no answer under it (r7)
+
+
 def test_a_write_moves_only_its_stones_answer(qapp):
     """Spoilers' answer follows a value written from elsewhere; the other stones keep theirs (nothing else repainted)."""
     page, store = make_page(dict(ALL_ON, logic={"spoilers": "allowed"}), "ja")

@@ -378,11 +378,6 @@ QWidget#settingsnav {{ background: {c['settings-nav']}; }}
 QScrollArea#settingsscroll {{ background: {c['content']}; border: 0; }}
 QScrollArea#settingslistscroll, QWidget#settingslistbody {{ background: transparent; border: 0; }}
 QWidget#settingsbody {{ background: {c['content']}; }}
-QPushButton#settingsnavitem {{ background: transparent; color: {t['nav-unlit']}; border: 0; border-radius: 7px;
-  text-align: left; min-height: 0; padding: {px(6)} {px(9)}; {font('settings-nav')} }}
-QPushButton#settingsnavitem:hover {{ color: {t['nav-lit']}; border: 0; }}
-QPushButton#settingsnavitem:checked {{ background: {c['settings-nav-lit']}; color: {t['nav-lit']}; }}
-QPushButton#settingsnavitem:focus {{ border: 2px solid {c['accent']}; padding: {round(6 * f) - 2}px {round(9 * f) - 2}px; }}
 QWidget#settingsfind {{ background: {c['cut']}; border: 0; border-top: 1px solid {c['cut-wall-top']};
   border-bottom: 1px solid {c['cut-wall-low']}; border-radius: {theme.RADII['button']}px; }}
 QLineEdit#settingssearch {{ background: transparent; color: {t['search']}; border: 0; padding: 0;
@@ -405,8 +400,6 @@ QLabel#settingsnumber {{ color: {t['value']}; {font('settings-label')} font-weig
 QLabel#settingsgroup {{ color: {t['group']}; {font('group-label')}
   padding: {px(sp['settings-group'][0])} {px(sp['settings-group'][1])} {px(sp['settings-group'][2])} {px(sp['settings-group'][1])}; }}
 QLabel#settingshint {{ color: {t['hint']}; {font('body')} font-weight: 400; }}
-QLabel#settingsnavhead {{ color: {t['nav-head']}; {font('group-label')}
-  padding: {px(sp['settings-group'][0])} {px(9)} {px(sp['settings-group'][2])} {px(9)}; }}
 QPushButton#settingsmore {{ background: transparent; color: {t['more']}; border: 0; border-radius: 4px; min-height: 0;
   padding: 0; text-align: left; {font('settings-more')} }}
 QPushButton#settingsmore:hover {{ border: 0; }}

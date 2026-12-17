@@ -39,7 +39,7 @@ CARDS = (
     Card("known", "words", settings="anki_sync_auto", try_it="sync_known"),
     Card("cards", "anki", settings="connect_enabled", try_it="mine_top"),
     Card("junban", "anki", settings="enable_junban", try_it="junban"),
-    Card("backfill", "anki", settings="backfill_patterns", clip=False, stills=1),
+    Card("backfill", "anki", settings="card_adds", clip=False, stills=1),
     Card("generate", "automatic", settings="automation", try_it="update_journey"),
     Card("piyo", "more", settings="practice_ai", clip=False, stills=1),
     Card("automation", "automatic", settings="automation", clip=False, stills=1),

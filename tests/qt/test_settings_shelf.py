@@ -216,6 +216,32 @@ def test_the_words_height_never_moves_as_a_size_is_picked_so_the_page_holds_stil
     assert 0 < word.bottom <= word.sizeHint().height() - 10
 
 
+def _gem_pixels(word):
+    """How many pixels of the picture are the sample mark's gem colour (the journey's tv mark, in sapphire)."""
+    from app import theme
+    from app.qt import style
+    gem = style.qcolor(theme.GEM[shelf.SAMPLE_GEM][1])
+    image = word.grab().toImage()
+    return sum(1 for y in range(image.height()) for x in range(image.width())
+               if max(abs(image.pixelColor(x, y).red() - gem.red()), abs(image.pixelColor(x, y).green() - gem.green()),
+                      abs(image.pixelColor(x, y).blue() - gem.blue())) <= 24)
+
+
+def test_the_samples_where_from_is_the_journeys_own_source_mark_in_its_gem(qapp):
+    """S12 (Sonic's answer 2): the line's where-from is the journey's real mark for a show (its tv, in sapphire), with
+    its name only on *Icon + name*; on hover nothing is drawn until the pointer is there — so no gem pixel at all."""
+    _page, _store, chapters = _shelf()
+    word = chapters.word
+    word.resize(word.sizeHint())
+    word.set_look(dict(word.look, source_display="hover"))
+    assert _gem_pixels(word) == 0
+    word.set_look(dict(word.look, source_display="icon"))
+    icon = _gem_pixels(word)
+    assert icon >= 4                                             # the mark's outline (antialiased: a few full pixels)
+    word.set_look(dict(word.look, source_display="icon_name"))
+    assert _gem_pixels(word) >= icon                             # the same mark, its name beside it in ink
+
+
 @pytest.mark.parametrize("language, words", [("ja", "支度"), ("zh", "牛肉面")])
 def test_each_language_draws_its_own_real_line(qapp, language, words):
     page, _store, chapters = _shelf(language=language)

@@ -104,12 +104,14 @@ def test_practising_takes_one_words_lines_from_two_or_more_kinds(run, monkeypatc
         return {s: ("drama" if str(sources[s][0]).endswith((".srt", ".ass")) else "book", None) for s in srcs}
     monkeypatch.setattr(E, "_kinds", kinds)
     focus = E._from_library(language).get("focus")
-    if focus is None:
-        pytest.skip(f"RP-2 {language} has no word in both a subtitle and a text of eight characters or more")
+    if focus is None and language == "zh":      # (S6 #15: Japanese never skips — RP-2 ja has such a word)
+        pytest.skip("RP-2 zh has no word in both a subtitle and a text of eight characters or more")
+    assert focus is not None, language
     assert {"balanced", "speaking", "reading"} <= set(focus)
     assert focus["speaking"]["kind"] == "drama" and focus["reading"]["kind"] == "book"
     lit = {_lit(line, line["word"]) for line in focus.values()}
-    assert len({w[0] for w in lit}) == 1, lit
+    stem = os.path.commonprefix(sorted(lit))                # one word, its forms (S6 #15: more than a first character)
+    assert stem and all(len(stem) >= min(2, len(w)) and len(w) - len(stem) <= 3 for w in lit), lit
     for line in focus.values():
         _check_line(line)
         assert len(line["text"]) >= E.CARD_LEAST
@@ -121,15 +123,18 @@ def test_a_hit_reads_the_kept_file_and_a_new_generate_makes_it_again(run, monkey
     made = []
     real = E._from_library
     monkeypatch.setattr(E, "_from_library", lambda lang, read=None: made.append(lang) or real(lang, read))
-    first = E.examples(language)
     kept = os.path.join(root, "local", f"settings_examples_{language}.json")
-    assert os.path.isfile(kept) and os.path.getsize(kept) < 16_000         # a few KB
+    if os.path.isfile(kept):            # (S6 #15: an earlier test of the module's run may have kept it — start clean)
+        os.remove(kept)
+    first = E.examples(language)
+    assert len(made) == 1 and os.path.isfile(kept) and os.path.getsize(kept) < 16_000         # a few KB
     E.forget()                                                            # a new process: the kept file
-    assert E.examples(language) == first and len(made) <= 1
+    assert E.examples(language) == first and len(made) == 1
     was = len(made)
     table = os.path.join(root, "results", "sentences.bin")
     st = os.stat(table)
-    os.utime(table, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))        # what a new Generate does to its stamp
+    os.utime(table, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))     # what a new Generate does to its stamp
+    assert os.stat(table).st_mtime_ns != st.st_mtime_ns                       # (a whole 2 s: any file system's step)
     E.examples(language)
     assert len(made) == was + 1
 
@@ -236,3 +241,32 @@ def test_a_table_of_another_run_is_not_read(run, monkeypatch, tmp_path):
     finally:
         with open(stamp, "w", encoding="utf-8") as f:
             f.write(was)
+
+
+def test_a_line_counts_its_new_set_phrases_and_skips_the_lines_no_picture_shows(monkeypatch):
+    """S12 (S6 #4, #8): Best's *no other new word* counts a set phrase not yet taught, as the score does (`new_phrase`:
+    never the word's own, never one taught before it); a line shorter than 8 or longer than 60 characters is left out
+    before any co-word work (no picture shows it)."""
+    from app import sentence_score
+    from app.sentence_table import _np
+    np = _np()
+    monkeypatch.setattr(sentence_score, "known_at", lambda formulas, placed: np.array([0, 5, 9, 9]))
+
+    class Tab:                          # 支度 at place 3; 準備 taught first (0); 文化祭 later (7)
+        head = {"keys": [("支度",), ("準備",), ("文化祭",)]}
+
+        def formulas(self):
+            return (np.array([0, 1, 2, 2]),)
+
+        def blocks(self, top):
+            # (a skipped line first: its co-words and phrases are stepped over, never read as the next line's)
+            cols = {"src": np.array([0, 0, 1]), "number": np.array([2, 1, 3]), "chars": np.array([70, 20, 5]),
+                    "starts": np.array([0, 0, 0]), "marks": np.array([0, 0, 0]), "ncow": np.array([1, 1, 0]),
+                    "nphr": np.array([1, 3, 0])}
+            return {0: (cols, np.array([1, 2]), np.array([2, 0, 2, 1]))}
+
+    lines = E._lines(Tab(), [0], [3, 0, 7])
+    assert [ln["number"] for ln in lines] == [1]                    # 70 and 5 characters: no picture shows them
+    (line,) = lines
+    assert line["other_rows"] == [2]                                # its one new co-word (文化祭), lit
+    assert line["others"] == 2                                      # + 文化祭 as a new set phrase; 準備's taught; its own

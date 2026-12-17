@@ -1,8 +1,8 @@
-"""The *Your sentences* chapters' own drawing (the Settings revamp, S7; r7's Practising, Card line, Length, Spoilers).
+"""The *Your sentences* chapters' own drawing (the Settings revamp, S7; r7's Practicing, Card line, Length, Spoilers).
 
 Each chapter's picture is its value row's own control (`settings_page.CONTROLS`), so the picture rows stay hidden
 (`HIDDEN`: they are this file's slots, so `attach` runs — and registers the controls — before those sections build):
-- **Practising** (`sentence_sources`): four tiles (Balanced · Speaking · Reading · Anime: the presets they write,
+- **Practicing** (`sentence_sources`): four tiles (Balanced · Speaking · Reading · Anime: the presets they write,
   `settings_catalog.SOURCE_PRESETS`), the kinds as chips (a press: ▲ more → ▼ less → as the others; the mix is then
   your own and no tile is lit), a real line from the lit tile's kind, *Spoken words count double* (Japanese only) and
   *Say them out loud* → Piyo's row, shown only once Piyo has kept a round (`practice_rounds.last_round`).
@@ -12,7 +12,8 @@ Each chapter's picture is its value row's own control (`settings_page.CONTROLS`)
 - **Length** (`sentence_length`): Short 8–20 · Medium 14–30 · Long 24–60, each with a real line, and the band
   (0–80): drag an end and the length is *Your own*. One write per release (both ends and `sentence_length_chosen`,
   `settings_catalog.change`), never per move. *Never longer than* (`max_chars`) 80 · 150 · 300 stays apart.
-- **Spoilers** (`spoilers`): None · Next episode · Any, drawn on nine episodes (three watched).
+- **Spoilers** (`spoilers`): None · Next episode · Any, drawn on the show at the top of Current (S12; nine
+  sample episodes, three watched, without one).
 
 The lines are `settings_examples.examples(language)`'s (the learner's own after a Generate, shipped samples until
 then: a sample's tooltip says so), read once per page and language on a worker, when the first of these controls is
@@ -39,6 +40,8 @@ SIZES = {"short": (8, 20), "medium": (14, 30), "long": (24, 60)}   # = settings_
 RULER = 80                          # the band's scale, 0–80 characters
 LEAST_GAP = 4                       # the band's ends at least this far apart
 MAX_CHOICES = (80, 150, 300)
+CAP_MOST = 9999                 # *Your own*'s field: a line longer than this never shows (S12)
+CAP_LEAST = 20                  # … and at least the top of Short (the lead, S12 review #3: a cap of 5 left no examples)
 STONES = 12                         # the card line's string: where you are, where each line comes from (r7)
 HERE, BEST_AT = 2, 9
 EPISODES, WATCHED = 9, 3
@@ -251,6 +254,27 @@ class _Tiles(sc.ChoiceTiles):
                     part.light(i in (self._index, self._hover))
 
 
+class _TileIcon(QLabel):
+    """A tile's drawn mark (`settings_page.ICONS`): its tile's ink — bright chosen or under the pointer, else dim."""
+
+    def __init__(self, icon, parent=None):
+        super().__init__(parent)
+        self.icon, self.bright = icon, False
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._draw()
+
+    def _draw(self):
+        self.setPixmap(settings_page.icon_pixmap(self.icon, "ink" if self.bright else "ink-dim", "settings-tile-icon"))
+
+    def light(self, bright):
+        if bright != self.bright:
+            self.bright = bright
+            self._draw()
+
+    def restyle(self):
+        self._draw()
+
+
 def _box(parent):
     box = QFrame(parent)
     box.setObjectName("s7box")
@@ -270,7 +294,7 @@ def _sample_tip(widget, line):
     widget.setToolTip(T.SAMPLE_TIP if (line or {}).get("sample") else "")
 
 
-# --- Practising ------------------------------------------------------------------------------------------------------ #
+# --- Practicing ------------------------------------------------------------------------------------------------------ #
 class _Chip(QWidget):
     """One kind as a chip: its name and ▲ / ▼ (none: as the others). Pressed by its `_Chips`."""
 
@@ -422,7 +446,7 @@ def _kind_name(kind):
 
 
 class PractisingControl(sc._Control):
-    """*What are you practising?*: the tiles, the chips, the line, the tick and Piyo. Its value is the row's
+    """*What are you practicing?*: the tiles, the chips, the line, the tick and Piyo. Its value is the row's
     ({lines key: {kind: level}, tick key: bool}); a tile writes its preset's lines and keeps the tick."""
 
     def __init__(self, value, page, tooltip=None, name=None, parent=None):
@@ -440,6 +464,11 @@ class PractisingControl(sc._Control):
         self.tiles = _Tiles([(preset, label, "", S.SOURCE_PRESET_TIPS.get(preset))
                              for preset, label, _key in T.FOCUS_TILES], self._lit(), tooltip=T.FOCUS_TIP,
                             name=name, parent=self)
+        for preset, _label, _key in T.FOCUS_TILES:       # S12: r7's mark over each tile's name
+            tile = self.tiles.tiles[self.tiles._find(preset)]
+            tile.slot.layout().addWidget(_TileIcon(T.FOCUS_ICONS[preset], tile.slot), 0, Qt.AlignmentFlag.AlignHCenter)
+            tile.name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.tiles._light()
         self.tiles.changed.connect(self._tile)
         self.chips = _Chips([(kind, _kind_name(kind)) for kind in T.CHIP_ORDER if kind in catalog.source_kinds()],
                             self)
@@ -906,30 +935,103 @@ def _length(row, value, settings, page):
 def _max_chars(row, value, settings, page):
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{row.id}: not a number: {value!r}")
-    return _Cap(_cap_options(value), value, tooltip=row.tip, name=row.label)
+    return _Cap(value, tooltip=row.tip, name=row.label)
 
 
-def _cap_options(value):
-    """80 · 150 · 300, and a number set by hand (or by an older row): kept, as its own."""
-    return [(n, str(n)) for n in MAX_CHOICES] + ([] if value in MAX_CHOICES else [(value, str(value))])
+class _Cap(sc._Control):
+    """*Never longer than*: 80 · 150 · 300 · *Your own* (r7) — *Your own* opens a number field beside the choice,
+    holding the number now; a number typed there writes. A number no choice names (set by hand, an undo, an import)
+    shows as *Your own* with it. Its value: the number."""
 
+    OWN = "own"
 
-class _Cap(sc.Choice):
-    """*Never longer than*: a value that comes later (an undo, an import) and isn't offered becomes its own option."""
+    def __init__(self, value, tooltip=None, name=None, parent=None):
+        super().__init__(tooltip, name, parent, focus=Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._value = self._clean(value)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(round(8 * sc._f()))
+        self.choice = sc.Choice([(n, str(n)) for n in MAX_CHOICES] + [(self.OWN, T.CAP_OWN, T.CAP_OWN_TIP)],
+                                self._picked(), tooltip=tooltip, name=name, parent=self)
+        self.field = sc.NumberField(CAP_LEAST, CAP_MOST, self._value, suffix=T.LENGTH_UNIT, tooltip=T.CAP_OWN_TIP,
+                                    name=T.CAP_OWN, parent=self)
+        row.addWidget(self.choice)
+        row.addWidget(self.field)
+        row.addStretch(1)
+        self.field.setVisible(self._picked() == self.OWN)
+        self.choice.changed.connect(self._chose)
+        self.field.changed.connect(self._typed)
 
-    def set_value(self, value):
+    @staticmethod
+    def _clean(value):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ValueError(f"max_chars: not a number: {value!r}")
-        if value not in [v for v, _l, _t in self._options]:
-            self.set_options(_cap_options(value), value)
+        return value
+
+    def _picked(self):
+        return self._value if self._value in MAX_CHOICES else self.OWN
+
+    def _chose(self, picked):
+        if picked == self.OWN:                       # the field opens on the number now: nothing written yet
+            self.field.set_value(self._value)
+            self.field.show()
+            self.field.setFocus(Qt.FocusReason.OtherFocusReason)
             return
-        super().set_value(value)
+        self.field.hide()
+        if picked != self._value:
+            self._value = picked
+            self.changed.emit(picked)
+
+    def _typed(self, n):
+        if n != self._value:
+            self._value = n
+            self.changed.emit(n)
+
+    def value(self):
+        return self._value
+
+    def set_value(self, value):
+        value = self._clean(value)
+        if value == self._value and self.choice.value() in (self._picked(), self.OWN):
+            return                               # (the page's refresh after any write: nothing moved — *Your own*
+            #                                      picked and nothing typed yet keeps its field open)
+        self._value = value
+        self.choice.set_value(self._picked())
+        self.field.set_value(value)
+        self.field.setVisible(self._picked() == self.OWN)
+
+    def restyle(self):
+        self.choice.restyle()
+        self.field.restyle()
 
 
 # --- Spoilers -------------------------------------------------------------------------------------------------------- #
-def spoil_states(reach):
-    """The nine episodes' stones for a tile reaching episode `reach` (three watched, the fourth the one you're on)."""
-    return ["gem" if i < WATCHED else "dim" if i < reach else "dark" for i in range(EPISODES)]
+def spoil_states(reach, show=None):
+    """(the stones, the ring) for a tile reaching `reach` of the sample's nine (three watched, the fourth the one you're
+    on). `show` (S12): the learner's own — (its episodes, the one you're on, as an index) — drawn instead, at most nine
+    stones around the one you're on: the same reach past it (None: watched only; Next: one more; Any: to its end)."""
+    episodes, here = show or (EPISODES, WATCHED)
+    last = episodes if reach >= EPISODES else min(episodes, here + reach - WATCHED)
+    start = max(0, min(here - WATCHED, episodes - EPISODES))
+    return (["gem" if i < here else "dim" if i < last else "dark" for i in range(start, min(episodes, start + EPISODES))],
+            here - start)
+
+
+def spoil_show(page):
+    """S12 (Sonic: the learner's real show, not the sample's): Current's first row in the library reader's newest view
+    (`library_reader.view`, as `settings_store.follow` reads it: no read of its own) — (its episodes, Up next's index);
+    None while there is none, or it has one episode, or every one is watched (the sample's nine then)."""
+    reader = getattr(getattr(page, "services", None), "library", None)
+    try:
+        view = reader.view() if reader is not None else None
+        row = view.rows[0] if view is not None and view.rows else None
+        eps = tuple(getattr(row, "episodes", None) or ())
+        if len(eps) < 2 or all(e.watched for e in eps):
+            return None
+        return len(eps), int(row.next_index)
+    except Exception:                      # noqa: BLE001 — a view of another shape: the sample's stones
+        return None
 
 
 def _spoilers(row, value, settings, page):
@@ -938,8 +1040,9 @@ def _spoilers(row, value, settings, page):
     tips = catalog.S.OPTION_TIPS.get(row.id, {})        # *None*'s own hover: what ⏳ means (SPOILER-SAFE, 12-09)
     tiles = _Tiles([(v, name, line, tips.get(v)) for v, name, line, _r in T.SPOIL_TILES], value, tooltip=row.tip,
                    name=row.label)
+    show = spoil_show(page)
     for v, _n, _l, reach in T.SPOIL_TILES:
-        tiles.slot(v).layout().addWidget(_Stones(spoil_states(reach), WATCHED, tiles.slot(v)))
+        tiles.slot(v).layout().addWidget(_Stones(*spoil_states(reach, show), tiles.slot(v)))
     tiles._light()
     return tiles
 

@@ -18,7 +18,7 @@ import math
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QLabel, QWidget
 
 from app import scrub, theme
 from app.connect import review_loop, settings_values
@@ -32,6 +32,7 @@ from app.services import setup_wizard
 
 PICTURE = "ahead_picture"
 SWAP_ROW, IGNORE_ROW, KNOWN_ROW = "loop_swap_flag", "loop_ignore_flag", "known_from_anki"
+CAP_ROW = "connect_backlog_cap"
 MOVE_OF = {SWAP_ROW: review_loop.SWAP, IGNORE_ROW: review_loop.IGNORE}
 WATCHED = {SWAP_ROW, IGNORE_ROW, KNOWN_ROW}
 AHEAD_WATCHED = {"connect_backlog_cap", setup_wizard.PRESTUDIED_KEY}
@@ -419,12 +420,35 @@ class FlagsChapter:
             slot.layout().addWidget(self.tiles)
         page.bridge.settings_written.connect(self._written)
         page.language_set.connect(self._switched)
+        self.now = None                         # S12: *N now* beside *Waiting at most* (r7)
+        page.row_built.connect(self._built)
+        page.waiting_seen.connect(self._waiting)
         switched = getattr(page.shell, "library_switched", None)
         if switched is not None:                # a language switch's new library bridge (after Settings followed)
             switched.connect(self._switched)
         self._hear()
 
     # --- Ahead ----------------------------------------------------------------------------------------------- #
+    def _built(self, row_id):
+        if row_id != CAP_ROW or row_id not in self.page.rows:
+            return
+        view = self.page.rows[row_id]
+        self.now = QLabel(view.slot)
+        self.now.setObjectName("settingsaffix")
+        self.now.hide()                         # (nothing said until a count is heard)
+        view.slot.layout().addWidget(self.now)
+        self._waiting(getattr(getattr(self.page.shell, "anki_mark", None), "waiting", None))
+
+    def _waiting(self, n):
+        """The new cards waiting in Anki now (the status service's count, the footer's *Anki · N waiting*): none
+        heard yet (no backlog file), nothing said."""
+        if self.now is None or not settings_page._alive(self.now):
+            return
+        words = "" if n is None else FS.WAITING_NOW.format(n=max(0, int(n)))
+        if words != self.now.text():
+            self.now.setText(words)
+            self.now.setVisible(bool(words))
+
     def _switched(self, *_args):
         """Another language's library: its bridge heard, a line asked of the last one dropped, the tiles lit again."""
         self._asked_line = None

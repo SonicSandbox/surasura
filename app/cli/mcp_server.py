@@ -1917,7 +1917,7 @@ def build(state=None, warm=True, serving=False, calls=None):
         each line). play: open it in the learner's player. open_folder: show its files. cancel: stop making it."""
         return _answered(listening_status_tool, state, round_id, play, cancel, open_folder, language or None)
 
-    @server.prompt(title=f"Practise with {NAME}", description=(
+    @server.prompt(title=f"Practice with {NAME}", description=(
         "Start a practice round, four words in this order: how many words (1-20), who's talking (friend, coworker, "
         "boss, customer, senpai, kohai, shopkeeper, teacher, child), what kind (chat, reading = a short story, quiz, "
         "produce = say words you know, recognize, cloze, write, workout = a warm-up, two drills and a task), from what "

@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QPoint, QPointF, Qt
-from PyQt6.QtGui import QImage, QPainter
+from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -241,3 +241,68 @@ def test_every_painted_word_goes_through_scrub(chapter_page, monkeypatch):
         image = QImage(control.size(), QImage.Format.Format_ARGB32)
         control.render(image)
     assert any("Suspended" in t for t in seen) and any("suspended or not" in t for t in seen)
+
+
+def test_each_moves_name_stands_behind_its_glyph_box_and_the_glyph_is_said_once(chapter_page, monkeypatch):
+    """S12 (r7): ⇄ ✕ ✓ drawn as boxes before the three names, in their colours (the font's own glyphs were boxes);
+    the label drops its glyph (never twice) while the strings keep it, and the box paints it through scrub."""
+    from app import scrub
+    from app.qt import settings_strings as S
+    seen = []
+    real = scrub.shown
+    monkeypatch.setattr(scrub, "shown", lambda text: seen.append(text) or real(text))
+    page, _store = chapter_page()
+    for row_id, (glyph, colour) in sp.GLYPH_BOXES.items():
+        view = page.row(row_id)
+        assert view.glyph is not None and view.glyph.isVisibleTo(page), row_id
+        assert view.glyph.glyph == glyph and view.glyph.colour == colour
+        named = S.ROWS[row_id][0] if row_id in S.ROWS else ""
+        assert named.startswith(glyph) and not view.label.text().startswith(glyph), (row_id, view.label.text())
+        view.glyph.grab()
+        assert glyph in seen, row_id
+
+
+def test_a_list_in_a_moves_flag_never_crashes_the_build_or_a_refresh(chapter_page):
+    # why (S12, the board's 12-16 note): a hand-edited list where one flag belongs crashed the page's refresh once;
+    # the reader (`move_flags`) reads it as its default, and the page shows what the reader reads
+    page, store = chapter_page(dict(ON, loop_swap_flag=[3], loop_ignore_flag=[5, 6]))
+    swap, ignore, _known = _controls(page)
+    assert (swap.value(), ignore.value()) == tuple(review_loop.move_flags(store.get()).get(m)
+                                                   for m in (review_loop.SWAP, review_loop.IGNORE))
+    store.file["loop_ignore_flag"] = [[1]]
+    page.refresh()
+    assert ignore.value() == review_loop.move_flags(store.get())[review_loop.IGNORE]
+
+
+def test_waiting_at_most_says_how_many_wait_now_as_the_footer_heard_it(chapter_page):
+    """S12 (r7): *Waiting at most* · *N now* — the status service's count (the footer's *Anki · N waiting*), never a
+    read of its own; nothing said until a count is heard."""
+    page, _store = chapter_page()
+    page.fold("ahead")
+    page.waiting_seen.emit(None)
+    now = page.flags_chapter.now
+    assert now is not None and now.isHidden()
+    page.waiting_seen.emit(1420)
+    assert now.text() == "· 1,420 now" and now.isVisibleTo(page)
+    page.waiting_seen.emit(None)
+    assert now.isHidden()
+
+
+def test_each_glyph_box_takes_the_colour_of_the_flag_its_row_picked(chapter_page):
+    """S12 (the lead's ruling): ⇄ and ✕ are drawn in their move's flag colour (Anki's, as the picker draws them) and
+    follow a new pick; ✓ with no flag of its own keeps its green."""
+    from app import theme
+    from tests.qt.test_settings_page import wait_until
+    page, _store = chapter_page()
+    swap, ignore, _known = _controls(page)
+    boxes = {row_id: page.row(row_id).glyph for row_id in sp.GLYPH_BOXES}
+    assert boxes["loop_swap_flag"].picked() == swap.value() == 3
+    assert boxes["loop_ignore_flag"].picked() == ignore.value() == 1
+    assert boxes["known_from_anki"].picked() is None                 # no flag: the row's own colour
+    _press(swap, 4)
+    assert wait_until(lambda: boxes["loop_swap_flag"].picked() == 4, 5)
+    image = boxes["loop_swap_flag"].grab().toImage()
+    blue = QColor(theme.ANKI_FLAG[4])
+    assert any(max(abs(image.pixelColor(x, y).red() - blue.red()), abs(image.pixelColor(x, y).green() - blue.green()),
+                   abs(image.pixelColor(x, y).blue() - blue.blue())) <= 24
+               for y in range(image.height()) for x in range(image.width())), "⇄ drawn in the picked flag's blue"

@@ -25,7 +25,7 @@ ROWS = {
                         "add a flag"),
     # Ahead: the number moves to the fold, under the tiles that set it
     "connect_backlog_cap": ("Waiting at most", "new cards waiting in Anki, for this language. 0: no limit",
-                            "Stop making cards when this many new cards on your list wait. 0: no limit.",
+                            "Stops making cards when this many new cards wait. 0: no limit",
                             "cap backlog waiting keep up to limit waiting at most how far ahead"),
 }
 
@@ -54,5 +54,6 @@ FLAG_KNOWN_TIP = "{colour} means I know it: not on offer here."
 FLAG_MOVE_TIP = "{colour} is {move}'s flag: not on offer."
 FLAG_OUT_TIP = "Press to take the flag away."
 MOVE_NAMES = {"swap": "Swap", "ignore": "Ignore"}
+WAITING_NOW = "· {n:,} now"                 # S12: beside *Waiting at most*: the cards waiting in Anki now (r7)
 PAUSE = "❚❚"                             # Suspend's glyph (⏸ is drawn as a colour emoji on Windows)
 KNOWN_STATES = {"suspended": (PAUSE, "Suspended"), "marked": ("★", "Marked")}

@@ -97,6 +97,47 @@ def test_the_practising_tiles_write_their_presets_lines_and_keep_the_tick(qapp, 
     page.close()
 
 
+def test_each_practicing_tile_carries_its_r7_mark_lit_only_with_its_tile(qapp, lines):
+    """S12 (r7): every Practicing tile draws its own mark over its name (`T.FOCUS_ICONS`) — bright on the chosen tile
+    and the one under the pointer, dim on the rest — and the brightness follows a choice and the pointer."""
+    page, _store = _page({"logic": {"sentence_sources": dict(catalog.SOURCE_PRESETS["real_speech"][0])}})
+    focus = _control(page, "sentence_sources")
+    presets = [v for v, _l, _k in sent.T.FOCUS_TILES]
+
+    def marks():
+        return [next(p for p in tile.slot.findChildren(sent._TileIcon) if p.parent() is tile.slot)
+                for tile in focus.tiles.tiles]
+
+    assert [m.icon for m in marks()] == [sent.T.FOCUS_ICONS[p] for p in presets]
+    assert all(not m.pixmap().isNull() for m in marks())
+    assert [m.bright for m in marks()] == [p == "real_speech" for p in presets]
+    focus.tiles._choose(presets.index("reading"))
+    assert [m.bright for m in marks()] == [p == "reading" for p in presets]
+    focus.tiles._hover = presets.index("anime")                 # the pointer over another tile: it brightens too
+    focus.tiles._light()
+    assert [m.bright for m in marks()] == [p in ("reading", "anime") for p in presets]
+    page.close()
+
+
+def test_the_tile_rows_stand_bare_with_their_chapter_and_keep_their_title_without_it(qapp, lines, monkeypatch):
+    """S12 (r7): a tile row whose chapter draws it (`catalog.UNTITLED`) shows no label, ? or line above its tiles —
+    the slab's question is its title; a page without the chapter's control keeps the row's title (never nameless)."""
+    from app.qt import settings_page as sp
+    page, _store = _page({})
+    for row_id in catalog.UNTITLED:
+        view = page.row(row_id)
+        assert view is not None and view.bare, row_id
+        assert not view.label.isVisibleTo(page) and not view.mark.isVisibleTo(page), row_id
+        assert view.controls and view.controls[0].isVisibleTo(page), row_id
+    page.close()
+    for row_id in catalog.UNTITLED:
+        monkeypatch.delitem(sp.CONTROLS, row_id, raising=False)
+    plain = sp.RowView(catalog.ROW["sentence_length"])
+    plain.set_words(S.ROWS["sentence_length"][0], "")
+    assert not plain.bare and plain.label.text() == S.ROWS["sentence_length"][0]
+    plain.deleteLater()
+
+
 def test_a_chip_press_makes_the_mix_your_own_and_lights_no_tile(qapp, lines):
     """A kind pressed: ▲ more, then ▼ less, then as the others — each press one write; no tile is lit while the
     lines are no preset's, and the line shown is Balanced's, *from anywhere*."""
@@ -233,7 +274,26 @@ def test_the_band_keeps_its_ends_apart_and_inside_the_scale(qapp):
 def test_never_longer_than_offers_three_and_keeps_a_number_set_by_hand(qapp, lines):
     page, store = _page({"logic": {"context": {"max_chars": 212}}})
     cap = _control(page, "max_chars")
-    assert [v for v, _l, _t in cap._options] == [80, 150, 300, 212] and cap.value() == 212
+    assert [v for v, _l, _t in cap.choice._options] == [80, 150, 300, "own"] and cap.value() == 212
+    assert cap.choice.value() == "own" and cap.field.isVisibleTo(page) and cap.field.value() == 212
+    page.close()
+
+
+def test_never_longer_than_your_own_opens_its_number_and_a_typed_number_writes(qapp, lines):
+    """S12 (r7): *Your own* opens the field on the number now and writes nothing; a number typed writes the cap once;
+    a choice of the three hides the field and writes its number."""
+    page, store = _page({"logic": {"context": {"max_chars": 150}}})
+    cap = _control(page, "max_chars")
+    assert not cap.field.isVisibleTo(page)
+    at = len(store.calls)
+    cap.choice.changed.emit("own")
+    assert cap.field.isVisibleTo(page) and cap.field.value() == 150 and _written(store, at) == []
+    cap.field.edit.setText("240")
+    cap.field._commit()
+    assert _written(store, at) == [{"logic.context.max_chars": 240}] and cap.value() == 240
+    store.land()
+    cap.choice.changed.emit(80)
+    assert _written(store, at)[-1] == {"logic.context.max_chars": 80} and not cap.field.isVisibleTo(page)
     page.close()
 
 
@@ -250,9 +310,45 @@ def test_the_spoiler_tiles_go_none_next_any_and_write_the_value_they_name(qapp, 
 
 
 def test_the_spoiler_strings_reach_as_far_as_each_tile_allows():
-    assert sent.spoil_states(3) == ["gem"] * 3 + ["dark"] * 6
-    assert sent.spoil_states(4) == ["gem"] * 3 + ["dim"] + ["dark"] * 5
-    assert sent.spoil_states(9) == ["gem"] * 3 + ["dim"] * 6
+    assert sent.spoil_states(3) == (["gem"] * 3 + ["dark"] * 6, 3)
+    assert sent.spoil_states(4) == (["gem"] * 3 + ["dim"] + ["dark"] * 5, 3)
+    assert sent.spoil_states(9) == (["gem"] * 3 + ["dim"] * 6, 3)
+
+
+def test_the_spoiler_stones_draw_the_learners_own_show_around_the_one_theyre_on():
+    """S12 (Sonic: the learner's real show): a 12-episode show on its 8th — nine stones around it (5 to 13 would run
+    past the end: the window ends at the show's last), the ring on the 8th; a 5-episode show on its 2nd — five stones;
+    *Any* reaches the show's end, never the sample's ninth."""
+    assert sent.spoil_states(3, (12, 7)) == (["gem"] * 4 + ["dark"] * 5, 4)
+    assert sent.spoil_states(4, (12, 7)) == (["gem"] * 4 + ["dim"] + ["dark"] * 4, 4)
+    assert sent.spoil_states(9, (12, 7)) == (["gem"] * 4 + ["dim"] * 5, 4)
+    assert sent.spoil_states(3, (5, 1)) == (["gem"] + ["dark"] * 4, 1)
+    assert sent.spoil_states(4, (5, 1)) == (["gem", "dim"] + ["dark"] * 3, 1)
+    assert sent.spoil_states(9, (5, 1)) == (["gem"] + ["dim"] * 4, 1)
+    assert sent.spoil_states(4, (30, 0)) == (["dim"] + ["dark"] * 8, 0)      # nothing watched yet: from the first
+
+
+def test_the_spoiler_show_is_currents_first_row_in_the_readers_view_else_the_sample(qapp):
+    """The stones read the view the library reader already holds (`reader.view()`, no read of their own): Current's
+    first row and its Up next; no reader, no view, a one-file row or a show watched to its end keep the sample's."""
+    from types import SimpleNamespace as NS
+    ep = lambda watched: NS(watched=watched)                         # noqa: E731
+
+    def page(rows, reader=True):
+        view = NS(rows=rows)
+        return NS(services=NS(library=NS(view=lambda: view) if reader else None))
+
+    show = NS(episodes=(ep(True),) * 3 + (ep(False),) * 9, next_index=3)
+    assert sent.spoil_show(page([show, NS(episodes=(ep(False),) * 2, next_index=0)])) == (12, 3)
+    assert sent.spoil_show(page([show], reader=False)) is None
+    assert sent.spoil_show(page([])) is None
+    assert sent.spoil_show(page([NS(episodes=(ep(False),), next_index=0)])) is None
+    assert sent.spoil_show(page([NS(episodes=(ep(True),) * 4, next_index=3)])) is None
+    assert sent.spoil_show(NS()) is None
+    tiles = sent._spoilers(catalog.ROW["spoilers"], "none", {}, page([show]))
+    stones = [s for s in tiles.findChildren(sent._Stones)]
+    assert len(stones) == 3 and all(len(s.states) == 9 and s.ring == 3 for s in stones)
+    assert stones[-1].states == ["gem"] * 3 + ["dim"] * 6
 
 
 @pytest.mark.parametrize("row_id, bad", [("spoilers", "sometimes"), ("connect_sentence_dial", 3),
@@ -308,7 +404,9 @@ def test_a_held_arrow_writes_once_at_its_release_and_a_saved_end_past_80_stays_u
 def test_never_longer_than_takes_a_number_that_comes_later(qapp):
     cap = sent._max_chars(catalog.ROW["max_chars"], 150, {}, None)
     cap.set_value(212)
-    assert cap.value() == 212 and [v for v, _l, _t in cap._options] == [80, 150, 300, 212]
+    assert cap.value() == 212 and cap.choice.value() == "own" and cap.field.value() == 212
+    cap.set_value(300)
+    assert cap.choice.value() == 300 and cap.field.isHidden()
 
 
 def test_a_language_switch_reads_the_new_languages_lines_and_hides_the_japanese_tick(qapp, lines):
@@ -321,4 +419,33 @@ def test_a_language_switch_reads_the_new_languages_lines_and_hides_the_japanese_
     zh = settings_examples.shipped("zh")
     assert wait_until(lambda: length.lines["short"].text() == zh["length"]["short"]["text"], 10)
     assert focus.tick_row.isHidden()
+    page.close()
+
+
+def test_your_own_picked_keeps_its_field_open_through_a_refresh_of_the_same_number(qapp):
+    """S12 review: *Your own* picked writes nothing until a number is typed — a page refresh with the same cap (another
+    key's write landing) never puts the preset back and closes the field under the learner."""
+    cap = sent._max_chars(catalog.ROW["max_chars"], 150, {}, None)
+    cap.choice.set_value("own")                         # (a press: the chips light it, then say so)
+    cap.choice.changed.emit("own")
+    assert cap.choice.value() == "own" and not cap.field.isHidden()
+    cap.set_value(150)
+    assert cap.choice.value() == "own" and not cap.field.isHidden()
+    cap.set_value(300)                                  # a real change still lands
+    assert cap.choice.value() == 300 and cap.field.isHidden()
+
+
+def test_your_own_cap_is_never_below_the_top_of_short(qapp, lines):
+    """S12 (the lead's ruling): *Your own* takes 20 at least — Short's longest — so a cap never leaves a word with no
+    example but its own; a smaller number typed writes 20, and the catalog clamps any write the same."""
+    assert sent.CAP_LEAST == sent.SIZES["short"][1] == 20
+    page, store = _page({"logic": {"context": {"max_chars": 150}}})
+    cap = _control(page, "max_chars")
+    cap.choice.set_value("own")
+    cap.choice.changed.emit("own")
+    at = len(store.calls)
+    cap.field.edit.setText("5")
+    cap.field._commit()
+    assert _written(store, at) == [{"logic.context.max_chars": 20}] and cap.field.value() == 20
+    assert catalog.change(catalog.ROW["max_chars"], {}, "ja", 3)[0] == {"logic.context.max_chars": 20}
     page.close()

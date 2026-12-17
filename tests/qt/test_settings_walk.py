@@ -376,15 +376,12 @@ def test_every_walk_control_is_tipped_and_named(qapp):
         assert stone.toolTip().startswith(stone.name) and stone.accessibleName() == stone.name
 
 
-# --- Level's answer with Automatic on (waiting on a ruling: one string) -------------------------------------------- #
+# --- Level's answer with Automatic on (Sonic 2026-12-16: *Auto · Rare*) ------------------------------------------- #
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_levels_answer_with_automatic_on_is_the_one_string_around_the_band(language, monkeypatch):
+def test_levels_answer_with_automatic_on_reads_auto_and_its_band(language):
     settings = dict(catalog.defaults(), strategy_by_language={language: "freq"},
                     logic={"selection": {"band": "rare", "auto": True}})
     off = dict(settings, logic={"selection": {"band": "rare", "auto": False}})
     band = catalog.answers(off, language)["level"]
-    assert band and catalog.answers(settings, language)["level"] == S.ANSWERS["level_auto"].format(band=band)
-    # the one string is what decides it: worded the other way, Automatic's answer follows (and Off's never does)
-    monkeypatch.setitem(S.ANSWERS, "level_auto", "Auto · {band}")
+    assert band and "Auto" not in band                    # a hand-picked band says the band alone
     assert catalog.answers(settings, language)["level"] == f"Auto · {band}"
-    assert catalog.answers(off, language)["level"] == band

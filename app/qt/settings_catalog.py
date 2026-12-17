@@ -8,13 +8,13 @@ says and hands every change on through `change()`; it decides nothing.
   ones a door row's window holds (decks, fields, the deck pickers, Speech's tunables, Backfill's note types — reached
   there, shown here, never written here: 🧭 call 3; a `PROGRAM_ROWS` row's program, its own picker's); `adv` under
   *More options*; `group` a group name above it; `sub` indented under the row above; `when(settings, language, ctx)`
-  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` the section a
-  summary's *Change ›* goes to.
+  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` unused (the
+  summary it pointed went with S3's route).
 - **Kinds:** `toggle` (a bool key; with `options` one value of a list key, Q31) · `choice` (one of a few) · `cards`
   (choice cards, a line under each) · `tablets` (a list value's picks, each lit one ticked — never the vein a choice
   draws under its one, so no multi-pick reads as a pick-one: Q31; picks a word each says better are switches, a row
   each) · `list` (a list value: its items + the empty bed) · `slider` (the level) · `number` · `range` (two numbers) ·
-  `text` · `select` (a long one-of) · `door` · `status` · `summary` (Your setup) · `link` · `links` (a block of its
+  `text` · `select` (a long one-of) · `door` · `status` · `link` · `links` (a block of its
   own: its title, then a button per page in `options` across its width, a9.1) · `action` (an export, P11) ·
   `custom` (a row its own package draws: Connect's switch, the store lines, the placing rules, Anki Miner's card, the
   credits…).
@@ -334,6 +334,9 @@ def _needs_miner(settings, language, ctx):
 
 # --- the review loop's moves (Mado-LT) ------------------------------------------------------------------------------ #
 MOVE_FLAGS = tuple(range(1, 8))             # Anki's flags 1 … 7 (red, orange, green, blue, pink, turquoise, purple)
+# S12: switches whose On writes their key's False — *Your own cards first* over `junban_order_all` (Junban reads only
+# True as "in your list's order", `modules/junban/connect.py`)
+FLIPPED = frozenset({"junban_order_all"})
 MOVE_ROWS = ("loop_swap_flag", "loop_ignore_flag", "known_from_anki")     # the three move cards, in order (S10: r7's)
 
 
@@ -501,7 +504,7 @@ ROWS = (
     _row("exclude_single", "words", "toggle", ("exclude_single",), adv=True, when=_ja),
     _row("how_parsing_works", "words", "link", adv=True),
 
-    # ── focus: *What are you practising?* ─────────────────────────────────────────────────────────────────────────── #
+    # ── focus: *What are you practicing?* ─────────────────────────────────────────────────────────────────────────── #
     _picture("focus"),
     # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
     # count double* (Japanese only) — one row, its two keys
@@ -520,7 +523,7 @@ ROWS = (
     _picture("length"),
     _row("sentence_length", "length", "range", ("logic.context.min_chars", "logic.context.preferred_max_chars"),
          bounds=(0, None)),
-    _row("max_chars", "length", "number", ("logic.context.max_chars",), bounds=(1, None)),
+    _row("max_chars", "length", "number", ("logic.context.max_chars",), bounds=(20, None)),     # (Short's top: S12)
 
     # ── spoil: *Spoilers on your cards?* ──────────────────────────────────────────────────────────────────────────── #
     _picture("spoil"),
@@ -576,11 +579,9 @@ ROWS = (
     _row("connect_card_pace", "ahead", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
          when=_CONNECT),
     _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws
-    # Q29: *Your own cards* — first, or in the list's order — and, under it, the tag that marks them (it keeps them
-    # from being suspended under either choice, so it is never greyed). A list (as *Sync Anki after…*, Mado-LT 4): its
-    # two long choices side by side were wider than a small window's page, so opening Ahead's fold widened the page
-    _row("junban_order_all", "ahead", "select", ("junban_order_all",), options=(False, True), adv=True,
-         when=_all(_CONNECT, _JUNBAN)),
+    # Q29: *Your own cards first* — and, under it, the tag that marks them (it keeps them from being suspended either
+    # way, so it is never greyed). S12 (Sonic 2026-12-16): one switch, on — On writes False (first), Off True (`FLIPPED`)
+    _row("junban_order_all", "ahead", "toggle", ("junban_order_all",), adv=True, when=_all(_CONNECT, _JUNBAN)),
     _row("junban_own_tag", "ahead", "text", ("junban_own_tag",), adv=True, sub=True, when=_all(_CONNECT, _JUNBAN)),
     _row("connect_trust_timing", "ahead", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL words): every episode's audio heard before its cards, in the fold
@@ -749,10 +750,13 @@ STACKED = ("open_video", "open_book", "finish_cards", "word_list",
            # S7: *Your sentences*' tiles are their chapters' pictures (`settings_ch_sentences`): across the row
            "sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers",
            CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill")    # S8: r7's name over its chips / tiles
+# S12: value rows whose tiles are their chapter's picture (r7): the tiles alone across the slab — no name, ? or line
+# over them (the slab's question and its ? say it; the control keeps the row's name and tip for a screen reader)
+UNTITLED = ("sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers")
 # S11a: a chapter whose rows in sight are not one column (r7; `Slab.flow_main`): "beside" — its picture on the left,
 # its rows on the right (picture above when the width can't hold both); "grid" — its rows two to a line, in order
 # (one column when a row can't fit half). A chapter not named: one column.
-MAIN_LAYOUT = {"journey": "beside", "app": "grid"}
+MAIN_LAYOUT = {"card": "beside", "journey": "beside", "app": "grid"}    # (card: S12, L3's leftover)
 # A choice row whose "program" choice opens a program kept in another key: row id -> that key (its path; the page's
 # picker writes it, *Change…* picks again)
 PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_program"}
@@ -975,6 +979,8 @@ def value(row, settings, language):
         return _card_picks(settings, language)
     if row.id in FLAG_KEYS_OF:                  # S10: the flag the reader acts on (`move_flags`), never a clash
         return review_loop.move_flags(settings)[FLAG_KEYS_OF[row.id][0]]
+    if row.id in FLIPPED:                       # S12: a switch whose On is its key's False (as its reader reads it)
+        return _one(settings, row.keys[0], language) is not True
     switch = row.kind == "toggle" or row.kind in ("tablets", "slider") and len(row.keys) > 1
     shown = {key: _one(settings, key, language) for key in row.keys}
     if switch:                  # a switch not in the defaults (the dashboard's `logic.hide_audio_button`) reads as off
@@ -1230,6 +1236,8 @@ def change(row, settings, language, new):
         return ({key: want} if want != held else {}), None
     wanted = _wanted(row, settings, language, new)
     current = value(row, settings, language)
+    if row.id in FLIPPED:                           # (its key as held: the switch shows the other way round)
+        current = not current
     if row.id == CARD_ADDS:                         # its value is the chips; what it writes is the two keys
         current = {FILLS_KEY: _held(settings, FILLS_KEY, language), MARKS_KEY: value_of(settings, MARKS_KEY) is True}
     if len(row.keys) == 1:
@@ -1303,6 +1311,8 @@ def _wanted(row, settings, language, new):
             raise ValueError(f"not a choice of updates: {new!r}")
         return dict(UPDATES[new])
     key = keys[0]
+    if row.id in FLIPPED:
+        return {key: not bool(new)}
     if row.id == "known_from_anki":
         return {key: settings_values.known_value(set(new or ()))}
     if row.kind == "tablets":

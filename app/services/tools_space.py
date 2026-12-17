@@ -34,7 +34,7 @@ Size = namedtuple("Size", "bytes files")
 # voice's install (`install_sizes`: None when its module isn't here)
 Space = namedtuple("Space", "sizes free seconds install", defaults=(None,))
 
-_SESSION = {}                               # "space": the session's last measure (`keep`) and its library, until `forget`
+_SESSION = {}                               # library -> the session's last measure of it (`keep`), until `forget`
 
 
 # --- where each thing is: its owner's own code ------------------------------------------------------------------- #
@@ -205,18 +205,17 @@ def install_sizes():
 def cached(language=None):
     """The session's measure of this library (Covers are a library's), or None (never measured, forgotten, or another
     library's)."""
-    kept = _SESSION.get("space")
-    return kept[1] if kept is not None and kept[0] == language else None
+    return _SESSION.get(language)
 
 
 def keep(space, language=None):
-    _SESSION["space"] = (language, space)
+    _SESSION[language] = space
     return space
 
 
 def forget():
-    """A press removed something (or a test starts): the next look measures again."""
-    _SESSION.pop("space", None)
+    """A press removed something (or a test starts): the next look measures again, either library's."""
+    _SESSION.clear()
 
 
 # --- what the lines say ------------------------------------------------------------------------------------------ #

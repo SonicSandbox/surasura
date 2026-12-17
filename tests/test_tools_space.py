@@ -135,8 +135,11 @@ def test_the_session_keeps_one_measure_of_its_library_until_a_remove_forgets_it(
     space = tools_space.Space({"covers": tools_space.Size(512_000_000, 1204)}, 212_000_000_000, 0.2)
     assert tools_space.keep(space, "ja") is space and tools_space.cached("ja") is space
     assert tools_space.cached("zh") is None, "Covers are a library's: the other library measures its own"
+    other = tools_space.Space({}, None, 0.1)
+    tools_space.keep(other, "zh")
+    assert tools_space.cached("ja") is space and tools_space.cached("zh") is other, "each kept: neither measured twice"
     tools_space.forget()
-    assert tools_space.cached("ja") is None
+    assert tools_space.cached("ja") is None and tools_space.cached("zh") is None
 
 
 # --- Covers: what their remove frees, for this library ---------------------------------------------------------------- #

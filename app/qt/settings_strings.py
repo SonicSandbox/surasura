@@ -645,8 +645,7 @@ ROWS = {
                                "youtube preview score a video"),
     # YT3 (PROVISIONAL words): what it needs behind its ?, never a visible subtitle
     "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
-                          "For a video with only YouTube’s automatic captions: Anki Miner’s large speech model hears "
-                          "its words first. Needs the YouTube risk tick and the model already installed.",
+                          "Needs the YouTube risk tick and Anki Miner’s large speech model.",
                           "youtube automatic captions auto hear transcribe speech whisper anki miner"),
 
     # New arrivals

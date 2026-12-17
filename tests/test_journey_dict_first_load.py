@@ -43,6 +43,7 @@ def test_the_meaning_left_shown_fills_on_the_next_open_without_hiding_and_showin
     with Edge() as e:
         assert e.open(url, seconds=30), e.errors()
         assert e.evaluate("!window.__J.S.open.meaning")              # a first-ever open: the pane starts hidden
+        assert e.open_wait("window.__J.blobNow('meanings') !== null")  # the idle step done: the key alone shows it
         _press(e, e.evaluate("window.__J.KEYS().meaning"))
         assert e.open_wait(f"!({OPENING}) && ({PANE}) !== ''"), e.evaluate(PANE)
         assert e.open_wait(SAVED_OPEN), "the shown pane was never saved to the view"

@@ -432,10 +432,12 @@ def known_args(parser):
     add_language(parser)
 
 
-def _cached_known(lang, script):
+def _cached_known(lang, script, missed=None):
     """The token store's known-words cache, read `mode=ro`, when it matches KnownWord.json as it is: (tuples, lemmas)
     or None. A store of another schema is read as not built (`token_index.open_reader`): an older one passes the start
-    check, and its cache was read by that schema's rules."""
+    check, and its cache was read by that schema's rules. `missed` (a list): on a miss, the store's per-term cache (G8,
+    `Store.known_terms`) is appended to it, so the caller tokenizes only the terms the last read didn't (REVIEW-LAG:
+    Connect's look after a Generate read every ~14k known terms again, 6-9 s on a laptop, for a word or two)."""
     import pathlib
     import sqlite3
     from app import token_index
@@ -453,7 +455,11 @@ def _cached_known(lang, script):
             return None
         reader = token_index.Store.__new__(token_index.Store)     # its reads, over this read-only connection
         reader.conn, reader.language = conn, lang
-        return reader.get_cached_known(signature)
+        suffix = reader.known_suffix()
+        cached = reader.get_cached_known(signature, suffix)
+        if cached is None and missed is not None:
+            missed.append(reader.known_terms(script, suffix))
+        return cached
     except sqlite3.Error:
         return None
     finally:
@@ -1238,10 +1244,12 @@ def _known_test(lang, tokenizer, script):
     from app import analyzer
     from app.path_utils import get_user_files_path
     folder = get_user_files_path(lang)
-    cached = _cached_known(lang, script)
+    missed = []
+    cached = _cached_known(lang, script, missed)
     if cached is None:
         try:
-            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer)
+            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer,
+                                               missed[0] if missed else None)
         except (ValueError, UnicodeDecodeError) as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e), need="known-words-unreadable") from None

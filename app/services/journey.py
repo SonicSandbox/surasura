@@ -57,6 +57,10 @@ SETTLE_BATTERY_S = 30.0     # ... and on a laptop's battery, every 30 seconds
 SETTLE_MAX_S = 3600.0       # a hand-edited setting is held to an hour (a Timer can't wait for ever)
 REST_MAX_S = 300.0          # a7: after a Generate, the next background one waits as long as it took, at most 5 min
 FIRST_LOOK_S = 0.5          # a burst's timer looks this soon at most, so a shorter setting is never a burst late
+KNOWN_EVERY_S = 600.0       # REVIEW-LAG: a Generate owed only to new known words, at most once this long after the last
+                            # Generate that finished (any asker's: each read the known words) — the automatic
+                            # Generate's own limit (`automation.GENERATE_EVERY`); the words that came meanwhile, after it
+REVIEW_LOOK_S = 20.0        # ... and while Anki's reviewer is open, looked at again this often (one Generate after it)
 LOOKS = ("start", "settled")   # `changed` reasons that are looks, not changes (nor is a host's ask, "replan: …": it
                                # follows a change or a look already told)
 REDRAW_ARG = "--from-plan"     # F7: the analyzer's redraw of the journey from the plan after a plain move
@@ -224,6 +228,52 @@ def moved_state(settings, language, plan_path=None):
         return None
 
 
+def known_only(settings, language, plan_path=None):
+    """REVIEW-LAG: whether the journey is owed only to new known words — the last Generate's plan (`plan_path`, default
+    `plan_file()`) is this run's (its run stamp, engine, language and store), and of the run signature's order-free
+    parts (`plan_rules.part_digests`, the plan's `order_free_parts`) the known words alone moved. False for anything
+    else and whenever it can't be told (then the Generate goes as before: never a guess). Stats every library file: a
+    worker's call (the keeper's timer)."""
+    try:
+        from app import library_store, plan_engine, plan_rules
+        from app.path_utils import get_data_path, get_user_files_path
+        from app.services import moves
+        header = plan_engine.read_header(plan_path or plan_file())
+        kept = (header or {}).get("order_free_parts")
+        if not isinstance(kept, dict) or header.get("language") != language:
+            return False
+        store = library_store.open_store(language, get_data_path(language), get_user_files_path(language),
+                                         role="window", busy_wait=1.0)
+        if store is None:
+            return False
+        with store:
+            engine, stamp, parts, epoch = moves.plan_inputs(language, settings, store)
+        if (parts is None or header.get("engine") != engine or not stamp or header.get("run_signature") != stamp
+                or (epoch is not None and (header.get("store") or {}).get("epoch") != epoch)):
+            return False
+        now = plan_rules.part_digests(parts)
+        return {name for name in set(kept) | set(now) if kept.get(name) != now.get(name)} == {"known"}
+    except Exception as e:
+        print(f"Journey: whether only the known words moved couldn't be told ({e}); generating as before")
+        return False
+
+
+def anki_reviewing(settings):
+    """Is the learner reviewing in Anki now (`anki_connect.reviewing`: the one check, an idle reviewer is none)? False
+    when Anki doesn't answer or can't say (fail open: the Generate goes)."""
+    try:
+        from app import anki_connect
+        return bool(anki_connect.reviewing(anki_connect.address(settings)))
+    except Exception:
+        return False
+
+
+def is_look(reason):
+    """A `changed` reason that is a look, not a change the learner made: the start's and a focus's (`LOOKS`) and the
+    re-order host's own Generate asks ("replan: …")."""
+    return reason in LOOKS or str(reason).startswith("replan: ")
+
+
 class JourneyKeeper:
     """One per window and language. `controller`: the window's `GenerateController`. `settings()`: the settings now
     (the window's settings service `get`; default `settings_manager.load_settings`). `pending()`: whether the journey
@@ -234,10 +284,16 @@ class JourneyKeeper:
     `enabled()`: whether the background Generate is on (D29's one switch, the window's; default always).
     `only_moved()`: whether the journey is owed only to moves — True, False, or `moved_state`'s "owed" / "drawn" /
     None (default `moved_state` on this keeper's plan file) —, asked on the timer's thread once `pending()` says yes:
-    then the journey is redrawn from the plan (F7), unless it is drawn for this order already."""
+    then the journey is redrawn from the plan (the redraw), unless it is drawn for this order already.
+    REVIEW-LAG: a Generate owed only to new known words (`known_only()`, default `known_only` on this keeper's plan
+    file), with no change of the learner's since the keeper last asked (only looks: `is_look`), waits until
+    KNOWN_EVERY_S after the last Generate that finished, and while Anki's reviewer is open (`reviewing(settings)`,
+    default `anki_reviewing`), looked at again every REVIEW_LOOK_S — so a sync's words, or a review's, make one Generate,
+    and a steady trickle at most one every KNOWN_EVERY_S plus one after it stops. A move, a level, a mark, a reader's
+    want or the user's own Generate go as before."""
 
     def __init__(self, controller, language, settings=None, pending=None, on_done=None, battery=None,
-                 plan_path=None, launcher=None, enabled=None, only_moved=None):
+                 plan_path=None, launcher=None, enabled=None, only_moved=None, known_only=None, reviewing=None):
         self.controller = controller
         self.language = language
         self._settings = settings
@@ -248,7 +304,11 @@ class JourneyKeeper:
         self._launcher = launcher
         self._enabled = enabled
         self._only_moved = only_moved
+        self._known_only = known_only
+        self._reviewing = reviewing
         self._lock = threading.Lock()
+        self._full_at = None        # REVIEW-LAG: time.monotonic() the last full Generate finished (any asker's)
+        self._changes = False       # ... a change of the learner's (not a look) since the keeper last asked or found none
         self._timer = None
         self._armed = 0             # which arming the timer is: a timer already firing as it was cancelled is stale
         self._last_change = 0.0     # time.monotonic() of the last `changed`
@@ -286,6 +346,7 @@ class JourneyKeeper:
                 return
             self.reasons.append(reason)
             self._why_reasons.append(reason)
+            self._changes = self._changes or not is_look(reason)
             self._last_change = time.monotonic()
             self._changed_at = time.time()
             self._again = reason            # set before the state is read: a run that ends meanwhile still looks
@@ -349,6 +410,7 @@ class JourneyKeeper:
                 return
             self._again = reason
             self._why_reasons.append(reason)
+            self._changes = True
             self._changed_at = time.time()
         if not self.generating():
             self._look_again()          # nothing in flight (or it ended as we looked): the look now
@@ -504,6 +566,7 @@ class JourneyKeeper:
                 if armed == self._armed:
                     self.reasons = []
                     self._wanted = False   # current after all: nothing to catch up
+                    self._changes = False
             return
         with self._lock:
             render_only = self._render_only
@@ -514,13 +577,47 @@ class JourneyKeeper:
                 if armed == self._armed:
                     self.reasons = []
                     self._wanted = False
+                    self._changes = False
             return
+        if moved is None and not render_only and not wanted:
+            wait = self._known_wait(settings)
+            if wait > 0:
+                with self._lock:
+                    if not self._closed and armed == self._armed:
+                        self._arm(wait)     # REVIEW-LAG: new known words alone wait (a review, the 10-minute limit)
+                return
         try:
             # A + F7: only the order or the pins moved — the engine serves the numbers, Anki and Connect already, and
             # the journey is redrawn from the plan (its re-pick is the Generate's); anything else, a Generate
             self._ask(armed, redraw=moved == "owed")
         except Exception as e:              # the timer's thread: said, never silent; the next move tries again
             print(f"Journey: the background Generate couldn't be asked for: {e}")
+
+    def _known_wait(self, settings):
+        """(The timer's thread, a Generate about to be asked.) REVIEW-LAG: seconds a Generate owed only to new known
+        words waits — the rest of KNOWN_EVERY_S after the last full Generate finished, else REVIEW_LOOK_S while Anki's
+        reviewer is open — or 0: go now (a change of the learner's since the last ask, anything but the known words
+        moved, or it can't be told)."""
+        with self._lock:
+            if self._changes:
+                return 0.0
+            full_at = self._full_at
+        try:
+            only = self._known_only() if self._known_only is not None else known_only(settings, self.language,
+                                                                                         self._path())
+        except Exception:
+            only = False
+        if not only:
+            return 0.0
+        if full_at is not None:
+            left = full_at + KNOWN_EVERY_S - time.monotonic()
+            if left > 0.005:
+                return left
+        reviewing = self._reviewing or anki_reviewing
+        try:
+            return REVIEW_LOOK_S if reviewing(settings) else 0.0
+        except Exception:
+            return 0.0                      # can't be said: the Generate goes (fail open)
 
     def _ask(self, armed, redraw=False):
         settings = self._read_settings()
@@ -536,6 +633,7 @@ class JourneyKeeper:
             cause = why(self._why_reasons, self._wanted, redraw, self._changed_at)   # F7: moves = the redraw
             self._why_reasons = []
             self.reasons = []
+            self._changes = False
             render_only = self._render_only
         argv = None
         if redraw:
@@ -575,6 +673,8 @@ class JourneyKeeper:
                 return
             previous, self._previous = self._previous or self._last_plan, None
             redraw = run is self._redraw_run
+            if not redraw and not (run is self._run and self._run_render_only):
+                self._full_at = time.monotonic()    # REVIEW-LAG: a full Generate read the known words (any asker's)
         threading.Thread(target=self._landed, args=(previous, redraw), name="journey-landed", daemon=True).start()
 
     def _landed(self, previous, redraw=False):

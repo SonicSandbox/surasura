@@ -16,7 +16,7 @@ import pytest
 
 from app.connect import anki_miner, fit_check, runner, swap
 from tests.connect.fake_steps import FakeSteps
-from tests.connect.test_am_fix_swap_duplicate import Anki, _simple_swap, _steps, _words
+from tests.connect.test_am_fix_swap_duplicate import MAPPING, Anki, _simple_swap, _steps, _words
 from tests.connect.test_full_swap import _card, _rendered
 from tests.connect.test_kantan_sl_swap import Steps, ledger  # noqa: F401
 
@@ -51,7 +51,7 @@ def _in_doubt(done, lang):
     """The batch's answer a crashed `mine` gives: every word uncertain, the batch in doubt — never None (`mine`)."""
     assert done is not None, "a failed render never sends the swap to `mine` (refused there as a duplicate)"
     assert done["doubt"] and [o["outcome"] for o in done["outcomes"]] == ["uncertain"]
-    assert done["outcomes"][0]["word"] == _words(lang)[0]["word"]
+    assert done["outcomes"][0]["word"] == _words(lang)[0]["word"] and done["deck"] == MAPPING.deck
 
 
 # --------------------------------------------------------------------------- #
@@ -181,6 +181,9 @@ def test_the_loop_renders_again_after_a_failed_render_and_adds_the_card_beside_t
     assert runner._outcome(ledger, row["job_id"], _words(lang)[0]) == "made"
     assert ledger.job_by_id(row["job_id"])["state"] == "filling"
     assert [op[0] for op in anki.log].count("add_note") == 1, "one new card, beside the old one"
+    new = ledger.conn.execute("SELECT note_id FROM outcomes WHERE job_id = ?", (row["job_id"],)).fetchone()[0]
+    assert new != 900
+    assert anki.notes_[new]["fields"]["Sentence"]["value"] == _rendered(tmp_path, lang)["fields"]["Sentence"]
     assert anki.notes_[900]["fields"]["Sentence"]["value"] != _rendered(tmp_path, lang)["fields"]["Sentence"]
 
 

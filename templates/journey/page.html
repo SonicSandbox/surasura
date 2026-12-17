@@ -873,8 +873,8 @@ async function readState() {                              // true when an answer
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
     applyLook();
   }
-  if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words, only while made from this page's plan
-    const nu = a.helps.plan === HEAD.plan && a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
+  if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
+    const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
     if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
   }
   if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
@@ -1166,8 +1166,8 @@ function marksHtml(m) {
 }
 const ankiHtml = (m) => m & 8 ? `<span class="anki" data-tip="It has a card in Anki">★</span>` : "";
 /* 順's unlocking word (§17; JOURNEY-STUDY-ORDER s2): a word 順 brings forward in Anki, to just before the card whose
-   sentence needs it — the head's helps at the render, the door's state answer after it (only while its plan is this
-   page's); none with no 順 (PROVISIONAL words) */
+   sentence needs it — the head's helps at the render, the door's state answer after it (the app checks the plan);
+   none with no 順 (PROVISIONAL words) */
 let HELPS = HEAD.helps && typeof HEAD.helps === "object" ? HEAD.helps : {};
 function helpsHtml(w) {
   const k = Object.prototype.hasOwnProperty.call(HELPS, w[0]) ? w[0] : w[1] && Object.prototype.hasOwnProperty.call(HELPS, w[1]) ? w[1] : null;

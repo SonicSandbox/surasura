@@ -1766,9 +1766,8 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
-    run = plan_run(gen.RESULTS_DIR)             # s2: the plan's stamp, and 順's helper words made from it
-    out.head["plan"] = run or ""
-    helps = helper_words(language, run)
+    helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan
+
     if helps:
         out.head["helps"] = helps
     if timer is not None and not sources.saved:
@@ -1830,17 +1829,21 @@ def helper_words(language, plan):
 
 
 def helps_door_state(lang, since_ns, app):
-    """The door's `state` part "helps": {"plan", "words"} when 順's record changed since the page's render (`since_ns`;
-    None: always), else None. The page keeps the words only while `plan` is its own (a newer plan's: no marks)."""
+    """The door's `state` part "helps": {"words"} when 順's record changed since the page's render (`since_ns`; None:
+    always), else None — its words only while it was made from the plan there is now (another plan's: {}, the page's
+    marks go). The stamp stays here, never in the page: the page is byte for byte a Generate's."""
     try:
         from modules.junban import undo
+        from app.path_utils import get_user_file
         path = undo.helpers_path(lang)
         if since_ns is not None and os.stat(path).st_mtime_ns <= since_ns:
             return None
         found = undo.load_helpers(lang)
+        if not found:
+            return None
+        return {"words": helper_words(lang, plan_run(get_user_file("results")))}
     except Exception:
         return None
-    return {"plan": found[0], "words": found[1]} if found else None
 
 
 # --- the page ------------------------------------------------------------------------------------------------------ #

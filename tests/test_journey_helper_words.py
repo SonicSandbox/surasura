@@ -51,12 +51,23 @@ def test_no_record_a_broken_one_or_no_junban_marks_nothing(undo, monkeypatch):
     assert journey_render.helps_door_state("ja", None, None) is None
 
 
+def _plan_file(run):
+    import gzip
+    from app.path_utils import get_user_file
+    os.makedirs(get_user_file("results"), exist_ok=True)
+    with gzip.open(os.path.join(get_user_file("results"), journey_render.PLAN_FILE), "wb") as f:
+        f.write((json.dumps({"run_signature": "run-1", "order_free_signature": run}) + "\n").encode("utf-8"))
+
+
 def test_the_door_answers_only_when_the_record_is_newer_than_the_page(undo):
+    _plan_file(PLAN)
     undo.save_helpers("ja", {"眼鏡": "散歩"}, PLAN)
     written = os.stat(undo.helpers_path("ja")).st_mtime_ns
-    assert journey_render.helps_door_state("ja", None, None) == {"plan": PLAN, "words": {"眼鏡": "散歩"}}
-    assert journey_render.helps_door_state("ja", written - 1, None) == {"plan": PLAN, "words": {"眼鏡": "散歩"}}
+    assert journey_render.helps_door_state("ja", None, None) == {"words": {"眼鏡": "散歩"}}
+    assert journey_render.helps_door_state("ja", written - 1, None) == {"words": {"眼鏡": "散歩"}}
     assert journey_render.helps_door_state("ja", written, None) is None     # the page already has it
+    _plan_file("a-newer-plan")                                              # a Generate since: the marks go
+    assert journey_render.helps_door_state("ja", None, None) == {"words": {}}
     from app.services import journey_door
     assert journey_door.READERS["helps"] == ("app.journey_render", "helps_door_state")
 
@@ -93,7 +104,7 @@ def test_a_pulled_word_shows_the_word_it_helps_and_a_kept_word_shows_nothing(tmp
     base = fx.build(lang, 30)
     pulled, kept = _first_two_words(base)
     helped = "散歩" if lang == "ja" else "散步"
-    parts = fx.build(lang, 30, helps={pulled: helped}, plan_run=PLAN)
+    parts = fx.build(lang, 30, helps={pulled: helped})
     path = os.path.join(str(tmp_path), f"helps-{lang}.html")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(fx.assemble(parts))
@@ -109,14 +120,13 @@ def test_a_pulled_word_shows_the_word_it_helps_and_a_kept_word_shows_nothing(tmp
         e.evaluate("window.__J.step(-1)")
         # the door: 順 re-ordered again since, from another plan (a newer Generate): this page's marks go
         e.evaluate("window.__J_FAKE_DOOR = async (route) => route === 'state' ? { ok: true, at: Date.now(), "
-                   "helps: { plan: 'a-newer-plan', words: { %s: '%s' } } } : { ok: false, kind: 'not_yet' }"
-                   % (json.dumps(pulled), helped))
+                   "helps: { words: {} } } : { ok: false, kind: 'not_yet' }")
         e.evaluate("window.__J.readState()")
         after_other = mark()
         # and from this page's plan again: back
         e.evaluate("window.__J_FAKE_DOOR = async (route) => route === 'state' ? { ok: true, at: Date.now(), "
-                   "helps: { plan: '%s', words: { %s: '%s' } } } : { ok: false, kind: 'not_yet' }"
-                   % (PLAN, json.dumps(pulled), helped))
+                   "helps: { words: { %s: '%s' } } } : { ok: false, kind: 'not_yet' }"
+                   % (json.dumps(pulled), helped))
         e.evaluate("window.__J.readState()")
         after_same = mark()
         errs = e.errors()

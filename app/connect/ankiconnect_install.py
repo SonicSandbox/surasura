@@ -94,7 +94,7 @@ CANCEL, CANCEL_TIP = "Cancel", "Stop waiting: nothing is downloaded"
 RUNNING_LINE = "Installing AnkiConnect…"
 DONE_LINE = "AnkiConnect is installed"
 DONE_ELSEWHERE = ("AnkiConnect is installed. It answers at 127.0.0.1:8765, but Surasura is set to {url} "
-                  "(Settings › Anki & mining)")
+                  "(Settings › Ahead)")
 OPEN, OPEN_TIP = "Open Anki", "Opens Anki. Surasura checks again by itself once AnkiConnect answers"
 FAILED_LINE = "Couldn't install it for you: {reason}."
 STAYED_OPEN_LINE = "Close Anki, then press Install again."

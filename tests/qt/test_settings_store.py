@@ -1,4 +1,4 @@
-"""Settings' store rows and *Set up again* (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
+"""Settings' store rows (W3.3 P6; `app/qt/settings_store.py`), and the Connect watermarks a write that
 turns Connect on asks for (Michi's W-A7, the intent keeper's B2: `resume_connect`).
 
 What a wrong answer would cost: *Soon starts after* or *Mine automatically* written into settings.json (they are the
@@ -21,6 +21,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
+from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
 from app.qt import settings_page as sp
 from app.qt import settings_store as store_rows
@@ -180,16 +181,17 @@ def test_a_new_view_repaints_only_a_line_that_moved(qapp):
         _close(page)
 
 
-def test_set_up_again_opens_the_wizard_over_the_window(qapp, monkeypatch):
+def test_walk_it_again_walks_the_page_and_never_opens_the_wizard(qapp, monkeypatch):
+    # S4: *Set up again* (the wizard over the window) is retired — *Walk it again* walks the route on the page; the
+    # first run keeps its own wizard (and Anki Miner's page and *Change folders…* still open it: `first_run.open_again`)
     from app.qt import first_run
     asked = []
     monkeypatch.setattr(first_run, "open_again", lambda shell, **kw: asked.append((shell, kw)) or "wizard")
-    page, rows, shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
+    page, rows, _shell, _store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1})
     try:
-        assert page.row("set_up_again") is not None and page.row("set_up_again").isVisibleTo(page)
-        rows.again.click()
-        assert asked == [(shell, {})]
-        assert rows.again.toolTip() and rows.again.accessibleName()
+        assert "set_up_again" not in catalog.ROW and not hasattr(rows, "again")
+        page.route.walk_button.click()
+        assert page.walk.chapter == catalog.ROUTE[0] and asked == []
     finally:
         _close(page)
 
@@ -526,16 +528,17 @@ def _turn_on(rows):
     QTest.keyClick(rows.side, Qt.Key.Key_Space)
 
 
-def test_side_the_row_sits_in_how_mining_runs_and_shows_the_librarys_choice(qapp):
+def test_side_the_row_sits_first_in_aheads_fold_after_the_pace_and_shows_the_librarys_choice(qapp):
     """In Anki & mining (Sonic: reuse what exists, sorted where it belongs) — since SETTINGS-PASS (3.0.22, PROVISIONAL)
     in *How mining runs*, after *When Anki is closed* (which shows are mined from is how mining runs; it stood under
     *New cards a day*); one switch named *Learn two shows at once* (on: Current's first two titles side by side; off:
     Current in order) — its explainer is the row's ?, never a visible line under it; a library without the option
-    reads off."""
+    reads off. (S2: Ahead's fold, after the pace — how mining runs; *Unmined words* went to Flags.)"""
     from app.qt import settings_catalog as catalog
-    anki = [row.id for row in catalog.ROWS if row.section == "anki"]
-    assert anki.index("new_cards_from") == anki.index("connect_open_anki") + 1
-    assert anki.index("mine_line") < anki.index("new_cards_from") < anki.index("unmined_words")
+    ahead = [row.id for row in catalog.ROWS if row.section == "ahead"]
+    assert ahead.index("new_cards_from") == ahead.index("connect_card_pace") + 1
+    assert ahead.index("connect_open_anki") < ahead.index("mine_line") < ahead.index("new_cards_from")   # S10: the fold
+    assert catalog.ROW["new_cards_from"].adv and not catalog.ROW["connect_open_anki"].adv
     assert catalog.ROW["new_cards_from"].label == "Learn two shows at once"
     for options, value in ((dict(LINES, side_by_side=1), True), (dict(LINES), False),
                            (dict(LINES, side_by_side=0), False)):

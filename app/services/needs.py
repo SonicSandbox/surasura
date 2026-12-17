@@ -322,7 +322,7 @@ STRINGS = {
     "voice_say_one": "1 of your cards has no real sound to cut from. The AI voice can read its sentence, made on this "
                      "computer.",
     "more_say": "Next {to} episodes makes cards for your next {to} episodes by themselves, up to {cap} waiting. Keep "
-                "it small keeps {n} at a time. Either way this isn't asked again: Settings › Anki & mining changes "
+                "it small keeps {n} at a time. Either way this isn't asked again: Settings › Ahead changes "
                 "it any time.",
     "known_title": "You'd already {states} {n} cards in Anki: mark their words known?",
     "known_title_one": "You'd already {states} a card in Anki: mark its word known?",

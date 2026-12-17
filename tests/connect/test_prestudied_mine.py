@@ -227,13 +227,13 @@ def test_the_switch_never_moves_a_run_and_its_change_lets_waiting_episodes_go():
     assert settings_store.releases({KEY: False}, {KEY: True})
 
 
-def test_the_row_sits_beside_keep_up_to_in_settings_anki_shown_with_connect():
+def test_the_row_sits_beside_keep_up_to_in_settings_ahead_shown_with_connect():
     from app.qt import settings_catalog as catalog
     from app.qt import settings_strings as S
-    ids = [r.id for r in catalog.ROWS if r.section == "anki"]
+    ids = [r.id for r in catalog.ROWS if r.section == "ahead"]     # S2: the Ahead chapter
     assert KEY in ids and abs(ids.index(KEY) - ids.index("connect_backlog_cap")) == 1, "beside Keep up to"
     row = next(r for r in catalog.ROWS if r.id == KEY)
-    assert row.kind == "toggle" and row.keys == (KEY,) and not row.adv
+    assert row.kind == "toggle" and row.keys == (KEY,) and row.adv      # S10: in Ahead's fold (*Pre-studied only* is a tile)
     label, help_ = S.ROWS[KEY][:2]
     assert label == "Mine only episodes I’ve pre-studied" and help_, "its line behind the ?"
 

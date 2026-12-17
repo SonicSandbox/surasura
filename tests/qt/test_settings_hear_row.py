@@ -172,6 +172,29 @@ def test_a_switch_to_a_language_anki_miner_could_not_be_asked_about_lights_the_r
     page.close()
 
 
+def test_a_language_switch_while_an_ask_is_under_way_asks_for_the_new_one_when_it_answers(qapp, speech, monkeypatch):
+    """Japanese's ask still out, the page switched to Chinese (no second check beside it): Japanese's answer is
+    dropped and Chinese is asked then — its answer paints."""
+    from app.qt import bridge
+    page, _store = _page(speech, None)
+    held = []
+    monkeypatch.setattr(bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, **k: held.append((fn, a, then)))
+    page.hide()
+    page.show()                                              # Japanese asked
+    speech["answers"].update(ja=None, zh=catalog.SPEECH["speech"])
+    page.set_language("zh")                                  # while it is out: nothing started beside it
+    asks = [h for h in held if h[0] is settings_live.read_speech]
+    assert [a[1] for _f, a, _t in asks] == ["ja"]
+    fn, args, then = asks[0]
+    then(fn(*args))                                          # Japanese's answer lands: Chinese asked now
+    asks = [h for h in held if h[0] is settings_live.read_speech]
+    assert [a[1] for _f, a, _t in asks] == ["ja", "zh"]
+    fn, args, then = asks[1]
+    then(fn(*args))
+    _settle(page, True)
+    page.close()
+
+
 def test_a_language_switch_asks_for_that_language(qapp, speech):
     page, _store = _page(speech, None)
     assert not _dimmed(page)

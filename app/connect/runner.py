@@ -77,7 +77,7 @@ import time
 from types import SimpleNamespace
 
 from app import path_utils, youtube_hold
-from app.connect import browser, fit_check, inbox, level, stopping
+from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
 from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
                                 STOPPED_REASON, SWAP, Ledger)
@@ -932,6 +932,7 @@ def _waiting_all(ledger, lang, parked, out, reason, look, tried=()):
     return look
 
 
+@anki_miner.card_session()
 def _language(steps, ledger, lang, prepared, parked, out):
     """Every open job of one language, once -> True when one waits on something outside Connect (look again). The top
     20 and the inbox are read again before each job (adversary P2.4-A #2): an episode moved out mid-burst is dropped,
@@ -4658,6 +4659,7 @@ class Steps:
         updating your list*."""
         from app.cli import verbs
         from app.cli.contract import CliError
+        anki_miner.retire_worker()
         _updating(ledger, ns.lang, True)
         try:
             return verbs.generate(ns)
@@ -6177,7 +6179,7 @@ class Steps:
                                          known=setup[:2], show=(self.source(lang, job) or (None,))[0], word_audio=False,
                                          workers=power.pace_cuts(settings_manager.card_pace(now),
                                                                  own=power.profile_cuts(export)),
-                                         reading=picked.get("reading"))     # a book's or a text's line (SWAP-BOOK)
+                                         reading=picked.get("reading"), sentence_only=True)     # a book's or a text's line (SWAP-BOOK)
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
             if e.kind in ("no-reading", "no-audio"):    # another Anki Miner since the pick: the book (or a lined-up

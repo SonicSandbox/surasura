@@ -67,6 +67,7 @@ def test_a_lone_surrogate_is_refused_before_anything_is_written(tmp_path):
 
 
 @pytest.mark.parametrize("change, says", [
+    (lambda d: d.update(sentence_only=1), "sentence_only must be true or false"),
     (lambda d: d.update(extra=1), "unknown keys"),
     (lambda d: d.update(config=None), "config must be an object"),
     (lambda d: d["config"].update(whitelist_path="x"), "doesn't take"),

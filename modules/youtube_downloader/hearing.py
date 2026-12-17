@@ -225,6 +225,17 @@ def _can_hear(settings, language, out, found=None):
     return None, SMALL if said == online.NOT_LARGE else NO_MODEL
 
 
+def model_missing(settings, language):
+    """YT3-ROW: the gate (`_can_hear`) asked about Anki Miner's speech model alone, the switch and the risk tick read as
+    on (Settings dims *Hear auto-captions* by it; the stored values are never written) -> NO_MODEL (no Anki Miner that
+    makes subtitles from audio, or no speech model), SMALL (a `LARGE_ONLY` language's model is the small one), or None:
+    it hears, or it couldn't be asked now (busy, failed: never dimmed on a guess). Never downloads; its answers are
+    `speech_ready`'s and `can_make`'s own kept ones (a yes for the session, a no 15 min and across runs by stamps)."""
+    asked = dict(settings or {}, **{SETTING: True, "youtube_risk_acknowledged": True})
+    _miner, why = _can_hear(asked, language, folder(language))
+    return SMALL if why == SMALL else NO_MODEL if why in (NO_MINER, NO_MODEL) else None
+
+
 class Gate:
     """One captions run's hearing (`downloader.extract(hearing=)`): asked once, at its first machine-captioned YouTube
     video (Anki Miner is started only then). `origin`: PRESS (a learner's run) or REST (a playlist's background rest).

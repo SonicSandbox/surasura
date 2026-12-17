@@ -241,7 +241,13 @@ QUIET = {"level": ("coverage", "list"),             # the band picks nothing
          "auto_max_words": ("coverage", "list"),    # Automatic's floor
          "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
          "connect_every_word": ("list",),           # the list beats it
-         "connect_sentence_dial": ("spoilers",)}    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
+         "connect_sentence_dial": ("spoilers",),    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
+         "youtube_hear_auto": ("speech", "speech_large")}   # YT3-ROW: no speech model YT3's gate hears with
+# YT3-ROW (Sonic 12-17): a quiet mode -> the page's ctx token that silences it (`Live._read_speech`:
+# `hearing.model_missing` on a worker as Settings shows), and the modes whose line stands behind the row's ?, never in
+# sight (no subtitle line: the row dims, its ? says what it needs)
+SPEECH = {"speech": "speech:none", "speech_large": "speech:small"}
+QUIET_ASIDE = frozenset(SPEECH)
 
 
 def quiet(row, settings, language, ctx=None):
@@ -249,6 +255,8 @@ def quiet(row, settings, language, ctx=None):
     modes = QUIET.get(row.id)
     if not modes:
         return None
+    if "speech" in modes:
+        return next((mode for mode in modes if SPEECH[mode] in (ctx or ())), None)
     if "spoilers" in modes:
         from app.connect.sentences import spoilers_of, NONE
         return "spoilers" if spoilers_of(settings) == NONE else None
@@ -939,7 +947,7 @@ def help_line(row, settings, language, ctx=None):
     the sync's own *Count suspended cards as known* (not on screen with it, a9.1) counts more than the picks, it says so
     (set there before, or in the Anki window)."""
     mode = quiet(row, settings, language, ctx)
-    if mode is not None:
+    if mode is not None and mode not in QUIET_ASIDE:
         return S.QUIET[mode]
     if row.id == "known_from_anki":
         held = set(value(row, settings, language) or ())

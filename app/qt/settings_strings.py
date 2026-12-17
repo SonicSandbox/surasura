@@ -1161,7 +1161,9 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 # --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
 # A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
 QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
-         "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
+         "spoilers": "Spoilers: None picks from what you've watched",      # SPOILER-SAFE (Q7; PROVISIONAL)
+         # YT3-ROW (PROVISIONAL words): behind *Hear auto-captions*' ? while it is dimmed, never in sight
+         "speech": "Needs Anki Miner’s speech model", "speech_large": "Needs Anki Miner’s large speech model"}
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
 READOUT_BY = {"coverage": "Coverage % picks your words: {n}% of sentences", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet

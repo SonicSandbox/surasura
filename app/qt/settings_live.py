@@ -177,6 +177,18 @@ def read_piyo(language):
     return practice_rounds.last_round(language)
 
 
+def read_speech(settings, language):
+    """(A worker.) YT3-ROW: Anki Miner's speech model as YT3's gate finds it (`hearing.model_missing`: its own kept
+    answers, never a download) -> the page's ctx token that dims *Hear auto-captions* (`catalog.SPEECH`), or None (it
+    hears; the module absent; it couldn't be asked)."""
+    try:
+        from modules.youtube_downloader import hearing
+    except ImportError:
+        return None
+    why = hearing.model_missing(settings, language)
+    return catalog.SPEECH["speech_large" if why == hearing.SMALL else "speech"] if why else None
+
+
 def read_tidies(language):
     """Kyou-SH3 part 2: *Put back…*'s list — the last 10 tidies (`tidy.act_past`: Connect's ledger, no Anki); [] when
     None when it can't be read."""
@@ -648,6 +660,8 @@ class Live(QObject):
         b.generate_changed.connect(self._generated)                         # BRIDGE-2: a Generate's remembered band
         b.update_changed.connect(self._update_changed)
         page.installEventFilter(self)               # Kantan-B2: Piyo's last round read again as Settings shows
+        self._speech = self._speech_asked = None    # YT3-ROW: (language, ctx token or None) once answered
+        page.looked.connect(self._paint_speech)     # (the look's ctx replaced: the kept answer put back, or asked)
         page.takes["text_size"] = self._text_size
         page.takes["app_motion"] = self._motion
         self._read_known()
@@ -951,7 +965,36 @@ class Live(QObject):
         self._read_piyo()
         self._read_tidies()
         self._read_sound()
+        self._read_speech()
         self._paint_setup()
+
+    # --- *Hear auto-captions* dimmed while YT3's gate finds no speech model (YT3-ROW, Sonic 12-17) ---------------- #
+    def _read_speech(self):
+        """Asked on a worker as Settings shows and its language moves, once the look has found the YouTube module
+        (before it, the look's answer asks: `_paint_speech`). The stored switch is never written."""
+        if "modules.youtube_downloader" not in self.page._ctx():
+            return
+        language = self.page.language
+        self._speech_asked = language
+        self._run(read_speech, settings_service.thaw(self._settings()), language,
+                  then=lambda token, lang=language: self._spoke(lang, token))
+
+    def _spoke(self, language, token):
+        if language != self.page.language:
+            return                                       # (another language's answer: its own read is on its way)
+        self._speech = (language, token)
+        self._paint_speech()
+
+    def _paint_speech(self):
+        """The kept answer as the page's ctx tokens (`set_found`: the row greyed or lit only when one moved); none yet
+        for this language: asked."""
+        language = self.page.language
+        if self._speech is None or self._speech[0] != language:
+            if self._speech_asked != language:
+                self._read_speech()
+            return
+        for token in catalog.SPEECH.values():
+            self.page.set_found(token, token == self._speech[1])
 
     def _status(self, snap):
         connect = getattr(snap, "connect", None)
@@ -1004,6 +1047,7 @@ class Live(QObject):
         if kind == QEvent.Type.Show and obj is self.page:
             self._read_piyo()
             self._read_hato_update()
+            self._read_speech()                          # YT3-ROW: a speech model installed meanwhile lights the row
             if self._level["stale"]:
                 self._read_level()                       # BRIDGE-2: the library moved while Settings was out of sight
         elif kind == QEvent.Type.WindowActivate and self._alive() and self.page.isVisible():

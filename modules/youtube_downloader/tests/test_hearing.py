@@ -177,6 +177,29 @@ def test_the_gate_holds_only_with_the_switch_the_tick_and_a_model_it_has(monkeyp
     assert gate.why == why
 
 
+@pytest.mark.parametrize("settings,miner,ready,model,language,missing", [
+    (ON, MINER, True, "large-v3", "ja", None),                      # it hears: the row lit
+    (ON, MINER, True, "small", "ja", hearing.SMALL),                # Japanese hears with a large one only
+    (ON, MINER, True, "small", "zh", None),
+    (ON, MINER, False, "large-v3", "ja", hearing.NO_MODEL),
+    (ON, MINER, False, "large-v3", "zh", hearing.NO_MODEL),
+    (ON, None, True, "large-v3", "ja", hearing.NO_MODEL),           # no Anki Miner that hears: no model either
+    (ON, MINER, "busy", "large-v3", "ja", None),                    # couldn't be asked now: never dimmed on a guess
+    (ON, MINER, "crashed", "large-v3", "ja", None),
+    # the stored switch and tick never decide it: a learner who turns them on later finds the row as it will be
+    ({"youtube_hear_auto": False, "youtube_risk_acknowledged": False}, MINER, False, "large-v3", "ja", hearing.NO_MODEL),
+    ({"youtube_hear_auto": False}, MINER, True, "large-v3", "ja", None),
+])
+def test_model_missing_is_the_gates_own_answer_about_the_speech_model_alone(monkeypatch, settings, miner, ready, model,
+                                                                            language, missing):
+    """YT3-ROW: Settings dims *Hear auto-captions* by the gate's own answer (never a second check), asked with the switch
+    and the tick read as on; the settings handed in are never changed and nothing is downloaded (`_anki_miner`)."""
+    _anki_miner(monkeypatch, miner, ready, model)
+    before = dict(settings)
+    assert hearing.model_missing(settings, language) == missing
+    assert settings == before
+
+
 def test_the_switch_is_on_by_default(monkeypatch):
     from modules import youtube_downloader
     assert youtube_downloader.SETTINGS_DEFAULTS[hearing.SETTING] is True

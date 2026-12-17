@@ -814,6 +814,7 @@ class RowView(QWidget):
         self.help.setWordWrap(True)
         self.mark = HelpMark(self)
         self.mark.card = ROW_CARDS.get(getattr(row, "id", None))
+        self.quiet_why = None                     # YT3-ROW: a quiet row's why behind its ? (`catalog.QUIET_ASIDE`)
         self.tag = QLabel(S.ROW_TAGS.get(getattr(row, "id", None), ""), self)    # S1: its tool's name, small
         self.tag.setObjectName("settingshelp")
         self.tag.setVisible(bool(self.tag.text()))
@@ -1010,7 +1011,7 @@ class RowView(QWidget):
         # (shown, its ? stays only when it opens the row's help card: S1's *Cards made for you*)
         about = (help_ if self.mark.card else "") if shown and own else help_ if own else \
             self.row.help if "{" not in self.row.help else ""
-        self.mark.set_about(label, about if label else "")
+        self.mark.set_about(label, (self.quiet_why or about) if label else "")
 
     def restyle(self):
         f = _f()
@@ -2043,15 +2044,20 @@ class SettingsPage(QWidget):
     def _quiet(self, view, settings, ctx):
         """WL-4 (WHITELIST § 3.3): a row the choice silences — its controls greyed, its line *Off while … picks your
         words* (the level's readout is `settings_live`'s) — or lit again as it was; only what changed is touched. Its
-        value is kept and never written."""
+        value is kept and never written. YT3-ROW: a `catalog.QUIET_ASIDE` mode's line stands behind the row's ?
+        instead (*Needs Anki Miner's speech model*), its description back there once lit."""
         row = view.row
-        lit = catalog.quiet(row, settings, self.language, ctx) is None
+        mode = catalog.quiet(row, settings, self.language, ctx)
+        lit = mode is None
         for control in view.controls:
             if control.isEnabled() != lit:
                 control.setEnabled(lit)
         if row.kind != "slider":
             line = catalog.help_line(row, settings, self.language, ctx)
-            if view.help.text() != line:
+            why = S.QUIET[mode] if mode in catalog.QUIET_ASIDE else None    # YT3-ROW: its why behind the ? only,
+            if view.help.text() != line or view.quiet_why != why:              # its name greyed with its switch (as
+                view.quiet_why = why                                           # Tools' tile name: not here yet)
+                view.label.setEnabled(why is None)
                 view.set_words(row.label, line)
 
     def _show_value(self, view, settings):

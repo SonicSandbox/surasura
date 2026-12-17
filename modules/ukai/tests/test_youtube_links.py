@@ -179,14 +179,16 @@ def test_without_a_window_to_run_them_the_links_are_refused(tmp_path, monkeypatc
         d.stop()
 
 
-def test_while_off_nothing_listens_for_the_links(tmp_path, monkeypatch):
-    """`door.EXTENSION_ON = False` (until Ukai 1.0): the class is handed in, yet no port answers for it."""
-    assert door.EXTENSION_ON is False
+@pytest.mark.parametrize("on, listen", [(False, True), (True, False)])
+def test_while_off_nothing_listens_for_the_links(tmp_path, monkeypatch, on, listen):
+    """`door.EXTENSION_ON = False` (a build without Ukai), or on as shipped (3.0.28) while the learner hasn't chosen
+    Ukai (`listen=False`, UKAI-SETUP): the class is handed in, yet no port answers for it."""
+    monkeypatch.setattr(door, "EXTENSION_ON", on)
     port = _free_port()
     monkeypatch.setattr(door, "EXT_PORT", port)
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=dict, youtube=lambda u, r: pytest.fail("ran")),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), extension=ext, listen=listen).start()
     try:
         assert d.ext_port is None
         with pytest.raises(OSError):

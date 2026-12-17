@@ -287,7 +287,7 @@ def test_a_netflix_episodes_cards_are_made_from_the_clips_ukai_posts(ukai_door, 
 
 
 def test_while_ukai_is_off_connect_never_hands_a_netflix_episode_off(tmp_path, monkeypatch):
-    """`door.EXTENSION_ON` False (as shipped): Connect's real `Steps.online` finds no online title in a Netflix item
+    """`door.EXTENSION_ON` False (a build without Ukai; on since 3.0.28): Connect's real `Steps.online` finds no online title in a Netflix item
     (`online.is_online`), so nothing is handed off and no folder is made — the item is what it was before this lane."""
     monkeypatch.setattr(door, "EXTENSION_ON", False)
     assert not online.is_online({"source_type": "netflix", "rel_path": "Processed/第3話 [netflix-80000003].txt"})

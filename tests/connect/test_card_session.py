@@ -1,0 +1,112 @@
+"""Connect's active pass may reuse one capable Miner. Never replay a lost write."""
+import json
+from pathlib import Path
+
+import pytest
+
+from app.connect import anki_miner as miner, stopping
+
+
+@pytest.fixture
+def program(tmp_path):
+    # Each launch leaves its first argument. A broken pipe after a write must not start a second mine.
+    path = tmp_path / "鉱山.py"
+    path.write_text("""
+import json, os, sys
+from pathlib import Path
+log = Path(__file__).with_suffix(".log")
+with log.open("a") as f:
+    print(sys.argv[2], file=f)
+
+def answer(args):
+    if 'crash' in args:
+        sys.exit(5)
+    if 'wait' in args:
+        sys.stdin.readline()
+    print(json.dumps(dict(schema=1, command='check' if 'wrong' in args else args[0], ok=True, result={'ready':True}, pid=os.getpid())), flush=True)
+
+if sys.argv[2] == 'session':
+    for line in sys.stdin.buffer:
+        answer(json.loads(line))
+else:
+    answer(sys.argv[2:])
+""", encoding="utf-8")
+    return str(path)
+
+
+def check(path, enabled=True):
+    info = {"features": ["card-session"] if enabled else []}
+    miner.preflight(path, "ja", "", known=(info, None))
+
+
+def launches(path):
+    return Path(path).with_suffix(".log").read_text().splitlines()
+
+
+def test_one_worker_per_pass_only_when_supported(program):
+    with miner.card_session():
+        check(program, False)
+        check(program)
+        first = miner.api(program, ["mine", "新しい本"])
+        check(program)
+        assert miner.api(program, ["render", "学习"])["pid"] == first["pid"]
+    check(program)
+    assert launches(program) == ["check", "session", "check"]
+
+
+def test_failed_write_is_not_retried(program):
+    with miner.card_session():
+        check(program)
+        with pytest.raises(miner.AnkiMinerError) as err:
+            miner.api(program, ["mine", "crash"])
+        assert err.value.kind == "crashed"
+        assert launches(program) == ["session"]
+        check(program)
+    assert launches(program) == ["session", "session"]
+
+
+def test_restart_on_program_change_and_reject_wrong_reply(program):
+    with miner.card_session():
+        check(program)
+        with open(program, "a", encoding="utf-8") as f:
+            f.write("# upgraded")
+        check(program)
+        with pytest.raises(miner.AnkiMinerError) as err:
+            miner.api(program, ["mine", "wrong"])
+        assert err.value.kind == "crashed"
+        check(program)
+    assert launches(program) == ["session", "session", "session"]
+
+
+def test_worker_reloads_after_priority_or_profile_changes_and_closes_on_error(program, tmp_path, monkeypatch):
+    monkeypatch.setattr(miner, "home", lambda: str(tmp_path))
+    procs = []
+    start = miner._popen
+
+    def launch(*args, **kwargs):
+        procs.append(start(*args, **kwargs))
+        return procs[-1]
+
+    monkeypatch.setattr(miner, "_popen", launch)
+    with pytest.raises(RuntimeError, match="abandoned"):
+        with miner.card_session():
+            check(program)
+            monkeypatch.setattr(miner, "LOW_PRIORITY", True)
+            check(program)
+            (tmp_path / "gui_config.json").write_text("{}")
+            check(program)
+            raise RuntimeError("abandoned")
+    assert len(procs) == 3 and all(proc.poll() is not None for proc in procs)
+
+
+def test_session_obeys_stop_and_timeout(program, monkeypatch):
+    with miner.card_session():
+        check(program)
+        monkeypatch.setattr(miner, "POLL_S", .01)
+        with pytest.raises(stopping.Stopped):
+            miner.api(program, ["mine", "wait"], on_poll=lambda: stopping.END)
+        check(program)
+        with pytest.raises(miner.AnkiMinerError) as err:
+            miner.api(program, ["mine", "wait"], timeout=.05)
+        assert err.value.kind == "timeout"
+    assert launches(program) == ["session", "session"]

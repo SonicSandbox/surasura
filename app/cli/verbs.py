@@ -1360,6 +1360,7 @@ def _anki_miner_setup(loaded, lang, run_dir, held=None):
             kept = None                 # read from Anki Miner, which writes the file itself
     if kept is not None:
         info, profile, mapping, export = kept
+        anki_miner.card_program(miner, info)
     else:
         name = loaded.get("connect_anki_miner_profile") or "Surasura"
         try:

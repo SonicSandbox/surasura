@@ -669,6 +669,118 @@ class _Calls:
 
 
 _CALLS = _Calls()
+_CARD = threading.local()
+
+
+@contextlib.contextmanager
+def card_session():
+    """One active Connect pass, never the idle wait, the window or a parallel look-up thread."""
+    previous = getattr(_CARD, "session", None)
+    _CARD.session = session = _CardSession()
+    try:
+        yield
+    finally:
+        _CARD.session = previous
+        session.close()
+
+
+def card_program(path, info):
+    """Remember a capable Miner only on this thread and only until the active pass ends."""
+    session = getattr(_CARD, "session", None)
+    if session is not None:
+        features = info.get("features") or ()
+        if session.path != path or "card-session" not in features:
+            retire_worker()
+        session.path = path if "card-session" in features else None
+
+
+def retire_worker():
+    """Release the installer mutex before other work. Never interrupt a running command."""
+    session = getattr(_CARD, "session", None)
+    if session is not None and not session.busy:
+        session.close()
+
+
+class _Reply:
+    """One request, one line back. Give stopping.wait its usual interruptible communicate()."""
+
+    def __init__(self, proc, args):
+        self.proc = proc
+        self.line = None
+        self.ready = threading.Event()
+        self.request = (json.dumps(args, ensure_ascii=True) + "\n").encode("ascii")
+        threading.Thread(target=self._exchange, daemon=True, name="miner-reply").start()
+
+    def _exchange(self):
+        try:
+            self.proc.stdin.write(self.request)
+            self.proc.stdin.flush()
+            self.line = self.proc.stdout.readline()
+        except (OSError, ValueError):
+            pass                   # a lost pipe is a crash, even if the write reached Anki
+        finally:
+            self.ready.set()
+
+    def communicate(self, timeout):
+        if not self.ready.wait(timeout):
+            raise subprocess.TimeoutExpired(self.proc.args, timeout)
+        return self.line, None
+
+
+class _CardSession:
+    """A capable Miner can handle consecutive commands on pipes. The caller still owns each lock and check."""
+    path = proc = key = None
+    busy = False
+
+    def close(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.stdin.close()             # EOF ends the worker after its last verdict
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                stopping.end(proc, collect=False)
+            proc.stdout.close()
+
+    def abort(self, reply):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            stopping.end(proc, collect=False)  # the reader owns the pipes until it returns
+            if reply.ready.wait(timeout=1):
+                with contextlib.suppress(OSError):
+                    proc.stdin.close()
+                proc.stdout.close()
+
+    def call(self, path, args, timeout, on_poll, look_up):
+        key = (path, home(), stamp(path), LOW_PRIORITY)
+        if self.proc is not None and (self.key != key or key[2] is None or self.proc.poll() is not None):
+            self.close()
+        if self.proc is None:
+            flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self.proc = _popen(_command(path) + ["--api", "session"], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+            _bind(self.proc)
+            self.key = key
+        self.busy = True
+        try:
+            reply = _Reply(self.proc, args)
+            try:
+                line, _ = stopping.wait(reply, timeout, on_poll, self.abort, look_up=look_up, every=POLL_S)
+                if not line or not line.endswith(b"\n"):
+                    raise AnkiMinerError("crashed", "Anki Miner stopped before completing its answer.")
+                verdict = _verdict(0, line)
+                if verdict.get("command") != args[0]:
+                    raise AnkiMinerError("crashed", "Anki Miner answered a different command.")
+                return verdict
+            except subprocess.TimeoutExpired:
+                self.abort(reply)
+                raise AnkiMinerError("timeout", f"Anki Miner didn't answer within {int(timeout)} s, so it was stopped.") \
+                    from None
+            except BaseException:
+                self.abort(reply)              # never resend a mine after losing its answer
+                raise
+        finally:
+            self.busy = False
 
 
 def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None, env=None, below=False,
@@ -700,6 +812,12 @@ def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None
                 held = (kept_look_ups(path, now), _kept_no_speech(path, now, folders))
             drop_look_ups()             # DSA-CONNECT 2: Anki Miner's settings rewritten: never answered from before
         try:
+            session = getattr(_CARD, "session", None)
+            if session is not None and not session.busy and session.path == path:
+                if not dropping and bind and env is None and not below and args and args[0] in (
+                        "profiles", "settings-export", "check", "mine", "render", "media"):
+                    return session.call(path, args, timeout, on_poll, look_up)
+            retire_worker()
             proc = _popen(_command(path) + ["--api", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=flags, env=env, below=below)
             if bind:
@@ -756,6 +874,7 @@ def start(path, args, out, bind=True):
     flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
     if args and args[0] in DROPS:
         drop_look_ups()                 # DSA-CONNECT 2: its setup (the speech model) may rewrite its settings
+    retire_worker()                     # the long call can run for hours
     with _CALLS.starting(path, args[0] if args else None) as under_way:
         try:
             with open(out, "wb") as f:
@@ -807,6 +926,7 @@ def version(path):
         raise AnkiMinerError("unknown-version", f"Anki Miner {result.get('app')} isn't one Surasura has been "
                              "checked with. Update Surasura, or wait for an update that knows it.")
     result.setdefault("features", [])
+    card_program(path, result)
     return result
 
 
@@ -1303,6 +1423,7 @@ def preflight(path, language, profile_name, known=None):
     else:
         info = version(path)
         profile = choose_profile(info, profiles(path), profile_name)
+    card_program(path, info)
     ready = check(path, language, profile)
     items = {item.get("name"): item for item in ready.get("items") or () if isinstance(item, dict)}
     if items.get("anki") and not items["anki"].get("ok"):

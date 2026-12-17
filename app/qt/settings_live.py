@@ -1443,7 +1443,7 @@ class Live(QObject):
                 restart()
             else:
                 self.say(strings.RESTART_TO_APPLY)
-        label = S.OPTIONS["text_size"].get(size, size)
+        label = S.OPTION_TIPS["text_size"].get(size, size)     # the full name (the chips say S · M · L, r7)
         self.asking = confirm.ask(self.page, S.TEXT_SIZE_RESTART_ASK, S.TEXT_SIZE_RESTART_BODY.format(size=label),
                                   S.TEXT_SIZE_RESTART_YES, S.TEXT_SIZE_RESTART_YES_TIP, no=S.TEXT_SIZE_RESTART_NO,
                                   no_tip=S.TEXT_SIZE_RESTART_NO_TIP, on_answer=answered)

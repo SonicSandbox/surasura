@@ -105,13 +105,39 @@ def read_previews(settings, language):
                                                 settings)       # (its one read, never settings.json again)
         if freqs is None:
             return None
-        return word_selection.band_previews(
-            freqs, sel.get("bands_ppm"), sel.get("min_count", word_selection.DEFAULT_MIN_COUNT),
-            freqs["total_tokens"] / (store.file_count() or 1),
+        min_count = sel.get("min_count", word_selection.DEFAULT_MIN_COUNT)
+        previews = word_selection.band_previews(
+            freqs, sel.get("bands_ppm"), min_count, freqs["total_tokens"] / (store.file_count() or 1),
             sel.get("minutes_per_file", word_selection.MINUTES_PER_FILE),
             sel.get("chars_per_minute", word_selection.DEFAULT_CHARS_PER_MINUTE))
+        for band, word in band_words(freqs, sel.get("bands_ppm"), min_count).items():
+            if previews.get(band) is not None:
+                previews[band]["word"] = word
+        return previews
     finally:
         store.close()
+
+
+def band_words(freqs, bands_ppm=None, min_count=None):
+    """{band: the word over its stop} (S5, Level's control): the commonest unknown word a band adds to the commoner
+    one before it — a count under that band's floor and at its own — or None. In `freqs["unknown"]` (most
+    uses first, as `token_index.preview_frequencies` sorts it): a bisection per band; a phrase row's name is its
+    words."""
+    import bisect
+    from app import word_selection
+    if min_count is None:
+        min_count = word_selection.DEFAULT_MIN_COUNT
+    total, unknown = freqs.get("total_tokens", 0), freqs.get("unknown") or ()
+    words, ceiling = {}, float("inf")
+    for band in word_selection.BANDS_ORDER:
+        floor = word_selection.band_floor_count(band, total, bands_ppm, min_count)
+        i = bisect.bisect_right(unknown, -ceiling, key=lambda entry: -entry[1])     # the first under the ceiling
+        word = None
+        if i < len(unknown) and unknown[i][1] >= floor:
+            word = str(unknown[i][0]).split("|")[0]
+        words[band] = word
+        ceiling = min(ceiling, floor)
+    return words
 
 
 def read_level(settings, language):
@@ -1102,6 +1128,11 @@ class Live(QObject):
                     slider.blockSignals(False)
         choice = self._choice()
         line = readout((self.facts["previews"] or {}).get(slider.value()), choice)
+        show = getattr(slider, "set_previews", None)    # S5: Level's own control draws the numbers and the box
+        if show is not None:
+            show(self.facts["previews"], choice[0] == "freq", self._level["asked"] > 0 and not self._level["busy"])
+            if choice[0] == "freq":
+                line = ""                                # (said once, in its box)
         if choice[0] != "freq":               # WL-4 (§ 3.2): *Change ›* goes to the choice's own sub-row
             line = f'{html.escape(line)}{S.SEP}<a href="change">{html.escape(S.READOUT_CHANGE)}</a>'
             if not getattr(view, "change_wired", False):

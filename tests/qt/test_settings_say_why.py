@@ -190,7 +190,7 @@ def test_a_slab_built_after_ankis_answer_gets_its_needs_line_as_it_is_built(qapp
     slab = page.slabs["card"]                         # as if not painted yet
     slab.set_needs(None)
     assert not slab.needs.isVisibleTo(page)
-    page.live._built("backfill_patterns")
+    page.live._built("card_adds")
     assert slab.needs.isVisibleTo(page) and slab.needs_line.text() == S.NEEDS_ANKI
 
 

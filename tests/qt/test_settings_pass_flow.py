@@ -61,7 +61,8 @@ def test_a_learner_finds_the_moved_rows_by_their_words_picks_fast_by_keyboard_an
     assert shown(page) == set(catalog.find("clips", win.services.settings.get(), page.language, page._found))
     search.clear()
     QTest.keyClicks(search, "video folders")
-    assert wait_until(lambda: shown(page) == {"connect_video_folders"}, 5)
+    # (S11 Q4: a chapter with a row found brings its picture — S10's Ahead has one)
+    assert wait_until(lambda: shown(page) == {"ahead_picture", "connect_video_folders"}, 5)
     search.clear()
     assert wait_until(lambda: "connect_card_pace" not in shown(page), 5), "back under the closed More options"
 

@@ -562,6 +562,15 @@
         await settle(8);
         ok("…the library free: the retry sends it, marked at the end card, ⧗ gone, nothing left queued", !queued().length && page.ep(B).pre.on && page.ep(B).pre.by === "end" && !page.ep(B).pre.wait && !J.QUEUE().length, JSON.stringify(page.ep(B).pre));
         ok("…and no retry left set once the queue is empty", !landNow(4 * J.BUSY_RETRY_MS) && !landNow(J.BUSY_RETRY_MS));
+        // a word's Known answered busy (no list of words goes after it): its own retry, short again after that success
+        const W = J.seq(B)[0], word = J.wordNow(W)[0];
+        busy = true;
+        window.__J_DOOR_HOOK = (rt) => (busy && rt === "words/mark" ? { ok: false, kind: "busy", error: "Your word lists are busy." } : null);
+        J.markWord("known", W); await settle(6);
+        ok("a Known answered busy waits ⧗ and sets its own retry, the wait short again after the last success", J.MWAIT.get(word) === "queued" && J.MARK.get(word) === "known" && landNow(J.BUSY_RETRY_MS), J.MWAIT.get(word));
+        await settle(8); busy = false;
+        ok("…sent at its next retry once free: ⧗ gone, nothing queued", landNow(2 * J.BUSY_RETRY_MS) && (await settle(8), !J.MWAIT.has(word) && J.MARK.get(word) === "known" && !J.QUEUE().length), J.MWAIT.get(word));
+        J.markWord("known", W); await settle(6);      // (back to no mark)
         window.__J_DOOR_HOOK = null;
       }
     }

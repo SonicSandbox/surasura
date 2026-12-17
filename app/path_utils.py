@@ -936,6 +936,7 @@ PARTS = (
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
+    ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
@@ -943,6 +944,7 @@ PARTS = (
     ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)
     ("install", "airing_*.json", "airing", MOVES, STAYS),        # AniList's answers, kept as covers are
     ("install", "card_chip_*.json*", "card_chip", MOVES, STAYS),  # Michi-CK2: the ✓'s studied words + last answers
+    ("install", "settings_examples_*.json", "window_cache", MOVES, STAYS),   # S6: Settings' example lines, kept until the next Generate
     ("install", "settings_import.json", "settings_import", MOVES, STAYS),
     ("install", "backlog_shows_*.json", "junban_backlog_shows", MOVES, STAYS),
     ("install", "anki-miner-install", "staging", MOVES, STAYS),

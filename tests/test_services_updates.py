@@ -469,6 +469,9 @@ def test_start_returns_at_once_and_never_twice(world, monkeypatch):
     assert svc.start() is False
     assert h.until(lambda: svc.state().state == U.DOWNLOADING, seconds=10)
     assert svc.start() is False
+    # why (S12): the state reads DOWNLOADING before the download's own thread calls the stage — wait for that call,
+    # then hold that it came once (a second *Update now* would add one)
+    assert h.until(lambda: world.stage.calls == [NEWER], seconds=10)
     assert len(registry.live("update")) == 1 and world.stage.calls == [NEWER]
 
 

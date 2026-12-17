@@ -57,7 +57,7 @@ def test_the_settings_page_is_made_the_first_time_its_tab_shows_and_only_once(wi
     window.show_tab("settings")
     assert window.settings_page is page and len(window.findChildren(sp.SettingsPage)) == 1
     assert wait_until(lambda: page.built, 20)       # (each package attached before its sections' rows: SETTINGS-OPEN)
-    for row_id in ("connect_enabled", "placing_rules", "soon_line", "mine_line", "set_up_again"):
+    for row_id in ("connect_enabled", "placing_rules", "soon_line", "mine_line", "keep_watched"):
         assert page.custom_row(row_id).layout().count() > 0, f"{row_id}'s rows weren't attached"
 
 
@@ -75,7 +75,7 @@ def test_a_package_whose_rows_fail_never_keeps_the_page_from_opening(window, mon
     window.show_tab("settings")
     assert isinstance(window.settings_page, sp.SettingsPage)
     assert wait_until(lambda: window.settings_page.built, 20)    # (each attached before its sections: SETTINGS-OPEN)
-    assert window.settings_page.custom_row("set_up_again").layout().count() > 0     # the others still attached
+    assert window.settings_page.custom_row("keep_watched").layout().count() > 0     # the others still attached
 
 
 def test_install_anki_miner_opens_the_wizard_at_its_anki_miner_page(window, monkeypatch):

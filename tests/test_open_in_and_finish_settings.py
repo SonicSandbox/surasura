@@ -75,9 +75,11 @@ THREE = ("open_video", "open_book", "finish_cards")
 
 
 # --- the catalog's rows -------------------------------------------------------------------------------------------- #
-def test_the_three_rows_sit_in_content_stacked_each_key_placed_as_never_a_run():
-    content = [row.id for row in catalog.rows("content")]
-    assert content.index("open_video") < content.index("open_book") < content.index("finish_cards")
+def test_the_three_rows_sit_in_library_stacked_each_key_placed_as_never_a_run():
+    # S2: Library's chapter — *A finished show's cards* in sight, *Videos open in* / *Books open in* in its fold
+    library = [row.id for row in catalog.rows("library")]
+    assert library.index("finish_cards") < library.index("open_video") < library.index("open_book")
+    assert not catalog.ROW["finish_cards"].adv and catalog.ROW["open_video"].adv and catalog.ROW["open_book"].adv
     assert set(THREE) <= set(catalog.STACKED)
     for key in ("open_video", "open_video_program", "open_book", "open_book_program", "finish_cards"):
         assert settings_placement.PLACED[key] == "neither" and key in catalog.reachable()

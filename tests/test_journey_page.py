@@ -36,7 +36,8 @@ QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
 # + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
 # with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen"}
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen",
+               "so", "st"}         # JOURNEY-STUDY-ORDER: the study order the view was saved under, and its render
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 

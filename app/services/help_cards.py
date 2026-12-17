@@ -39,7 +39,7 @@ CARDS = (
     Card("known", "words", settings="anki_sync_auto", try_it="sync_known"),
     Card("cards", "anki", settings="connect_enabled", try_it="mine_top"),
     Card("junban", "anki", settings="enable_junban", try_it="junban"),
-    Card("backfill", "anki", settings="backfill_patterns", clip=False, stills=1),
+    Card("backfill", "anki", settings="card_adds", clip=False, stills=1),
     Card("generate", "automatic", settings="automation", try_it="update_journey"),
     Card("piyo", "more", settings="practice_ai", clip=False, stills=1),
     Card("automation", "automatic", settings="automation", clip=False, stills=1),
@@ -52,8 +52,10 @@ TRY_IT = ("sync_known", "mine_top", "junban", "update_journey")
 
 # The main ?'s card for the screen in view (HC-4); Settings' own section card, where its section has one (`SECTION`)
 SCREEN_CARD = {"current": "current", "finished": "finished", "needs": "needs", "settings": "automation"}
-SECTION_CARD = {"known": "known", "junban": "junban", "backfill": "backfill", "level": "level", "arrivals": "arrivals",
-                "connect": "piyo", "anki": "cards"}
+# (S2, the Settings revamp: keyed by chapter — Card look holds Backfill's rows, Ahead the cards made for you, Library
+# the arrivals, Tools today's Connections and 順's rows until the Tools screen)
+SECTION_CARD = {"know": "known", "card": "backfill", "level": "level", "library": "arrivals", "tools": "junban",
+                "ahead": "cards"}
 
 # The tour (item 11), in this order; `arrivals` and `stones` stand for their automatic part (the placing rules, what
 # the last Done does)

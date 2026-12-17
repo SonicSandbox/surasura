@@ -143,6 +143,8 @@ def _make_watch(path, wake):
     return library_watch.TreeWatch(path, wake=wake)
 
 
+READ_FAILED = "read-failed"    # FINISHED-COPIES (Q6a, Sonic 12-17): a finished folder's read that failed: the
+#                                 learner gets one plain line (`finished.finished_read_line`), the error goes to the log
 FIND_NONE = "None of its episodes are in {folder}: that folder wasn't read."   # T6 option 2
 FIND_LOOK_MAX = 20000           # files a Find's check looks at before it lets the look decide (a whole drive picked)
 
@@ -733,7 +735,8 @@ class SourceLooks:
                     if not answer.get("later"):
                         answer["audiobooks"] = _audiobooks_read(store, path, book)
         except Exception as e:
-            answer["refused"] = str(e) or repr(e)
+            print(f"Source looks: {path} couldn't be read in: {e!r}")
+            answer["refused"] = READ_FAILED if placement else (str(e) or repr(e))
             if answer["change"] is not None and store is not None and not answer.get("taken_back"):
                 answer["taken_back"] = self._take_back(store, answer["change"])   # F9: never left read unsaid
         finally:

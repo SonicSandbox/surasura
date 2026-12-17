@@ -654,6 +654,33 @@ def _show_folders(subs):
     return out
 
 
+def _parts_from(folder, top):
+    """The folders from `top` (excluded) down to `folder` (included), as written; [] when `folder` isn't below it."""
+    try:
+        rel = os.path.relpath(folder, top)
+    except ValueError:                                       # another drive
+        return []
+    parts = rel.replace("\\", "/").split("/")
+    return [] if ".." in parts else [p for p in parts if p not in ("", ".")]
+
+
+def _seasons(name, folders):
+    """FINISHED-COPIES: the seasons a file's path states — its name's (a season folder above it gives a name that
+    writes none its own: `episode_names.identity`) and each folder's above it (`Season 2`, `S03`, `Show S3`, `Show
+    III`) — or {1} when none states one. A copy's and a video's agree when they share one."""
+    out = {en.identity(name, folder_name=folders[-1] if folders else None).season}
+    for f in folders:
+        s = en.season_folder(f)
+        out.add(s if isinstance(s, int) else en.identity(f).season)
+    out.discard(None)
+    return out or {1}
+
+
+def _narrow(rows, test):
+    """The rows that pass `test` — or all of them when none does (a tie-break, never a filter)."""
+    return [r for r in rows if test(r)] or rows
+
+
 def _library_show(rel):
     """D3: the show of an item's copy `Library/<show>/<file>` (its folder below Library), or None (a 2.x tier's)."""
     parts = str(rel or "").split("/")
@@ -1260,6 +1287,8 @@ class _Look:
         self.evidence = None         # D3: the origins' keys by text / video size, and each size's shows (`_evidence`)
         self.content_keys = {}       # D3: {a video's path: its content key}, read once a look (`_content_key`)
         self.waiting_named = None    # FIX1 (MV-A4): the waiting items' videos by name and size (`_waiting_named`)
+        self.copies = None           # FINISHED-COPIES: Finished's rows with no record, by name and episode (`_copies`)
+        self.copies_taken = set()    # FINISHED-COPIES: the rows a video was found for this look
         self.roots = {}              # D5: {a source's id: its folder} (`run`), and {its id: away?} asked once a look
         self.away_roots = {}
         self.cache_roots = {}        # T6: the folder-time cache's entries (each source's volume as last read)
@@ -2741,6 +2770,8 @@ class _Look:
         added = set(change.added)                            # LM3 (a): an item in before took a version
         self.better.update(i for i in getattr(change, "versions", None) or () if i not in added)
         self.out["attached"] += len(change.attached)
+        self.out["paired"] += sum(f.get("finished_copy") is True and change.recorded.get(os.path.abspath(f["origin"]))
+                                  == f["item_id"] for f in found)     # FINISHED-COPIES: a Finished row's video found
         self.out["skipped"] += sum(len(v) for v in change.skipped.values())
         for rel in change.unused:
             self._trash(rel)
@@ -3193,6 +3224,11 @@ class _Look:
             if gone:
                 f["moved_from"] = gone
             return f
+        copy, unsure = self._finished_copy(folder, name)
+        if copy is not None:                                 # FINISHED-COPIES: a Finished row's own video
+            return self._copy_video(folder, path, st, show, copy)
+        if unsure:                                           # one of several finished episodes: never a guess, and
+            return None                                      # never a second row (OPEN 39 (a))
         k = self._episode_key(name, show)
         if k is not None and k in self._waits(show):         # A5: its episode waits already, on another video
             return None
@@ -3219,6 +3255,90 @@ class _Look:
         episode, _version = _episode_of(name)
         if episode is not None:
             f["episode"] = episode
+        return f
+
+    def _finished_copy(self, folder, name):
+        """FINISHED-COPIES (Sonic 12-17: "That way they become good candidate sentences"): the Finished row this video
+        `name` (in `folder`) is the episode of — a row with no record of where it came from (`Store.finished_copies`:
+        a text Finished's importer copied in before FINISHED-VIDEOS, a 2.x Graduated folder's file), so its lines
+        get the video Connect and ▶ read. The one pairing rule's name first (`video_for`: the copy's stem, the names
+        Connect pairs); else its episode — the same show by the one "same show?" key (the copy's name or a folder it
+        is in; the video's name, else its nearest folder that isn't a season's), the same number and part, never a
+        special's — in a season both paths allow (`_seasons`); of several, the one whose show is written as the
+        video's, then the one whose seasons are the video's. -> (item id or None, unsure): `unsure` when it could be
+        any of several — left alone (never a guess) and never made a waiting row (no second row for an episode he
+        has, OPEN-FOR-SONIC 39 (a)). A row takes one video a look; the rows read once a look, when a video asks."""
+        names, episodes = self._copies()
+        if not names:
+            return None, False
+        hits = {i for i in names.get(name.lower(), ()) if i not in self.copies_taken}
+        if hits:
+            return (hits.pop(), False) if len(hits) == 1 else (None, True)
+        k = episode_key(name, self.language)
+        if k is None or k[4]:
+            return None, False
+        parts = _parts_from(folder, os.path.dirname(os.path.normpath(self.base)))
+        show = self._one_show(k[0]) or next((self._one_show(en.identity(p).key[0]) for p in reversed(parts)
+                                             if en.season_folder(p) is None), "")
+        seasons = _seasons(name, parts)
+        cands = [c for c in episodes.get((show, k[2], k[3]), ()) if c[0] not in self.copies_taken and c[1] & seasons]
+        full = en.show_key(en.identity(name).show or "")
+        cands = _narrow(_narrow(cands, lambda c: c[2] == full), lambda c: c[1] == seasons)
+        ids = {c[0] for c in cands}
+        return (ids.pop(), False) if len(ids) == 1 else (None, len(ids) > 1)
+
+    def _copies(self):
+        """FINISHED-COPIES: ({a video name a row's name pairs with: {item ids}}, {(show key, episode, part): [(item
+        id, its seasons, its show as written)]}) of Finished's rows with no record — one store read a look, only
+        when a video asks; each row's name read once."""
+        if self.copies is None:
+            from app.connect import runner, videos
+            names, episodes = {}, {}
+            for item, rel in self.store.finished_copies():
+                name = rel.rsplit("/", 1)[-1]
+                for v in [_tag(name)[0] + e for e in runner.VIDEO_EXTENSIONS] + videos.names_for(name):
+                    names.setdefault(v.lower(), set()).add(item)
+                k = episode_key(name, self.language)
+                if k is None or k[4]:
+                    continue
+                parts = [p for p in ls._below_tier(rel).split("/") if p]
+                shows = {self._one_show(k[0])} | {self._one_show(en.identity(p).key[0]) for p in parts
+                                                  if en.season_folder(p) is None}
+                row = (item, _seasons(name, parts), en.show_key(en.identity(name).show or ""))
+                for s in shows - {""}:
+                    episodes.setdefault((s, k[2], k[3]), []).append(row)
+            self.copies = (names, episodes)
+        return self.copies
+
+    def _one_show(self, text):
+        """The one "same show?" key (`episode_names.show_key`) of a show as read, folded for the library's language."""
+        return en.show_key(ls.search_fold(text or "", self.language))
+
+    def _copy_video(self, folder, path, st, show, item):
+        """FINISHED-COPIES: the found-record recording the video `path` on the Finished row `item` (`take_in`'s
+        `item_id`: its origin written, the row, its tier and its text untouched) — or None: kept out (S6), another
+        item's video, or a file still being written (the next look). A placeholder's key is never read (B3)."""
+        f = {"origin": os.path.abspath(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns, "show": show,
+             "item_id": item, "video_path": os.path.abspath(path), "video_size": st.st_size, "finished_copy": True}
+        if not ls.is_placeholder(st):
+            if self._recent(st):
+                self._wait(folder)
+                return None
+            vkey = self._content_key(path)
+            if vkey is None:                                 # changed while read
+                self._wait(folder)
+                return None
+            if vkey in self.ex_videos:
+                self.out["skipped"] += 1
+                self._kept_out(folder, path, video=vkey)
+                return None
+            if self._video_item(vkey) is not None:
+                return None
+            f["video_key"] = vkey
+        episode = _episode_of(os.path.basename(path))[0]
+        if episode is not None:
+            f["episode"] = episode
+        self.copies_taken.add(item)
         return f
 
     def _moved_wait(self, path, st):

@@ -104,6 +104,12 @@ FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
 FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
 FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
 FIN_IMPORT_READING = "Reading {name} into Finished…"
+# FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
+# their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
+FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"
+FIN_IMPORT_PAIRED_TOO = "{line} · ▶ {n} found their videos"
+FIN_IMPORT_UNREADABLE = "Couldn't read {name}: nothing was added"
+FIN_IMPORT_UNREADABLE_LEFT = "Couldn't read all of {name}"
 FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
 FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
                        "locked": "the book is locked by its shop (DRM)",

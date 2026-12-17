@@ -180,3 +180,36 @@ def test_a_drop_of_a_folder_of_videos_alone_is_accepted(tmp_path):
     actions.import_paths = lambda paths: asked.append(paths) or actions.reading.update({paths[0]: object()})
     assert drop(actions, None) is True
     assert len(asked) == 2
+
+
+def test_real_window_finished_copies_from_before_find_their_videos_and_undo_takes_them_off(real, monkeypatch):
+    """FINISHED-COPIES (Sonic 12-17): a season copied into Finished before FINISHED-VIDEOS (no video known), then its
+    videos' folder through Finished › *A folder…*: no new row, the toast *▶ 3 finished episodes found their videos*
+    with *Undo*, each copy's lines now with its video (Connect's and ▶'s record); Undo takes the videos off again,
+    the copies stay in Finished with their text, the folder no longer read, his videos untouched."""
+    from app.connect.library import pairing_of
+    store, win, writer = real()
+    show = names("ja")[91]
+    old = os.path.join(_drive("old-subs"), show)
+    for e in (1, 2, 3):
+        _write(os.path.join(old, f"{show}.S01E{e:02d}.ja.srt"), _text("ja", e))
+    rels = ls.copy_into_finished(store.data_dir, [old], language="ja")
+    store.import_finished([os.path.join(store.data_dir, *r.split("/")) for r in rels])
+    copies = sorted(store.ids("graduated"))
+    assert len(copies) == 3 and all(pairing_of(store, i) is None for i in copies)
+    src = _drive("finished-videos")
+    videos = [_video(os.path.join(src, show, f"[Grp] {show} - {e:02d} (1080p).mkv"),
+                     body=b"\x1a\x45\xdf\xa3 fake %d " % e) for e in (1, 2, 3)]
+    _looks(win, monkeypatch)
+    _pick_folder(win, monkeypatch, src)
+    toast = strings.FIN_IMPORT_PAIRED.format(n="3")
+    assert wait_until(lambda: win.toasts.shown and win.toasts.card.base == toast, 20), win.bar_line.full()
+    assert sorted(store.ids("graduated")) == copies                               # never a second row
+    assert sorted((pairing_of(store, i) or {}).get("video_path") for i in copies) == sorted(
+        os.path.abspath(v) for v in videos)
+    win.toasts.card.buttons[0].click()                                            # Undo
+    assert wait_until(lambda: all(pairing_of(store, i) is None for i in copies), 15)
+    assert wait_until(lambda: store.sources(all=True, counts=False) == [], 5)
+    assert sorted(store.ids("graduated")) == copies
+    assert all(os.path.isfile(os.path.join(store.data_dir, *store.item(i)["rel_path"].split("/"))) for i in copies)
+    assert all(os.path.isfile(v) for v in videos)

@@ -151,9 +151,15 @@ def _holds_video(folder, exts):
 
 def finished_read_line(name, answer):
     """FINISHED-VIDEOS: the bar's line for a folder read into Finished (`SourceLooks.add`'s answer) — what it added and
-    how many of those wait for subtitles, nothing found there, everything in already, or why it couldn't be read."""
+    how many of those wait for subtitles, nothing found there, everything in already, or why it couldn't be read.
+    FINISHED-COPIES: how many Finished rows copied in before found their videos there (`paired`); a read that failed
+    is one plain line (Q6a: its error is in the log, `SourceLooks._add`)."""
+    from app.services.source_looks import READ_FAILED
     refused = answer.get("refused")
     result = answer.get("result") or {}
+    if refused == READ_FAILED:
+        return (strings.FIN_IMPORT_UNREADABLE if answer.get("taken_back") or answer.get("change") is None else
+                strings.FIN_IMPORT_UNREADABLE_LEFT).format(name=name)
     if refused:
         return strings.FIN_IMPORT_FAILED.format(why=strings.SOURCES_NO_LIBRARY if refused == "no-library" else
                                                 strings.store_reason(refused))
@@ -161,12 +167,16 @@ def finished_read_line(name, answer):
         return strings.SOURCES_READ_LATER.format(name=name)
     if not result.get("reachable", True):
         return strings.SOURCES_UNREACHABLE.format(name=name)
-    added, waiting = result.get("added") or 0, answer.get("waiting") or 0
+    added, waiting, paired = result.get("added") or 0, answer.get("waiting") or 0, result.get("paired") or 0
     if added and waiting:
-        return strings.FIN_IMPORTED_WAITING.format(n=f"{added:,}", w=f"{waiting:,}")
-    if added:
-        return strings.FIN_IMPORTED.format(n=f"{added:,}")
-    return strings.FIN_IMPORT_NOTHING if result.get("found") else strings.FIN_IMPORT_NONE_FOUND.format(name=name)
+        line = strings.FIN_IMPORTED_WAITING.format(n=f"{added:,}", w=f"{waiting:,}")
+    elif added:
+        line = strings.FIN_IMPORTED.format(n=f"{added:,}")
+    elif paired:
+        return strings.FIN_IMPORT_PAIRED.format(n=f"{paired:,}")
+    else:
+        return strings.FIN_IMPORT_NOTHING if result.get("found") else strings.FIN_IMPORT_NONE_FOUND.format(name=name)
+    return strings.FIN_IMPORT_PAIRED_TOO.format(line=line, n=f"{paired:,}") if paired else line
 
 
 def _cant_line(job):
@@ -790,8 +800,9 @@ class FinishedActions(QObject):
             self._say(strings.FIN_IMPORT_STOPPED)        # (taken back by its look: `SourceLooks._take_back`)
             return
         line = finished_read_line(name, answer)
+        result = answer.get("result") or {}
         if change is None or moves is None or refused or answer.get("later") or \
-                not (answer.get("result") or {}).get("added"):
+                not (result.get("added") or result.get("paired")):     # (FINISHED-COPIES: its links' Undo too)
             self._say(line)
             return
         ticket = drag.Ticket(line)

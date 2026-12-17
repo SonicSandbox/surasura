@@ -70,6 +70,28 @@ def test_put_back_from_ukai_is_undone_by_surasuras_undo_back_into_removed(lib):
     assert _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")[1]["removed"] is True
 
 
+def test_a_second_put_back_after_its_undo_brings_the_video_back_again(lib):
+    """Put back, Undo in Surasura (to Removed again), then ↩ Put back once more: the video comes back again — never an
+    answer of ok that does nothing (H8: the press's mark is the trash row's, and Undo's Remove makes a new row)."""
+    item = _removed(lib, auto=False)
+    for _round in range(2):
+        assert _put_back(lib) == (200, {"ok": True, "put_back": True})
+        assert h.until(lambda: lib.store.item(item) is not None and _trash(lib) == [])
+        assert lib.writer.undo() is not None
+        assert h.until(lambda: lib.store.item(item) is None and len(_trash(lib)) == 1)
+    assert _put_back(lib) == (200, {"ok": True, "put_back": True})
+    assert h.until(lambda: lib.store.item(item) is not None and _trash(lib) == [])
+
+
+def test_a_video_back_in_the_library_under_a_new_name_is_never_put_back_beside_itself(lib):
+    """Removed, then downloaded again under its new title (a popup open from before): the old row in Removed is not his
+    to bring back now — a 409, and the library keeps the one item (H9: never the video twice)."""
+    old = _removed(lib, auto=False)
+    again = _land(lib, auto=False, n=30)
+    assert _put_back(lib)[0] == 409
+    assert lib.store.item(old) is None and lib.store.item(again) is not None and len(_trash(lib)) == 1
+
+
 def test_the_put_back_carries_its_own_label_with_the_videos_title(lib):
     from modules.ukai import stats
     _removed(lib)

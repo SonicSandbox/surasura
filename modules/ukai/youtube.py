@@ -258,11 +258,13 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
     return (row["id"], row["title"] or video, seen[1]), None
 
 
-def removed(held, video):
+def removed(held, video, unless_here=False):
     """`video`'s entry in `held`'s library's Removed (`stats.removed_of`: taken out by his Remove or the short watch,
     not put back, its file still able to come back), or None — an automatic add never runs the downloader for it: Ukai
-    follows it instead, and a real watch puts it back (`watched_route`). Read on this thread (a handle of its own,
-    closed after). Raises door.RouteError 503 *busy* when the store can't be read now."""
+    follows it instead, and a real watch puts it back (`watched_route`). `unless_here`: None too while the video is in
+    the library again (downloaded since under a new name: the stats' own rule, never put back beside itself). Read on
+    this thread (a handle of its own, closed after). Raises door.RouteError 503 *busy* when the store can't be read
+    now."""
     from app import door
     from modules.ukai import stats
     if getattr(held.opener, "data_dir", None) is None:
@@ -271,6 +273,9 @@ def removed(held, video):
     try:
         if store is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if unless_here and (store.paired_item(f"youtube:{video}") is not None
+                            or stats.item_of(store, "youtube", video) is not None):
+            return None
         return stats.removed_of(store, "youtube", video)
     except sqlite3.Error:
         raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
@@ -535,7 +540,7 @@ def put_back_route(writer, landed=None):
         held = writer()
         if held is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
-        gone = removed(held, video)                 # (503 *busy*: no library, or its store busy)
+        gone = removed(held, video, unless_here=True)   # (503 *busy*: no library, or its store busy)
         if gone is None:
             raise door.RouteError(NOT_REMOVED, "refused", 409)
         key = (held.opener.data_dir, gone["trash_id"])

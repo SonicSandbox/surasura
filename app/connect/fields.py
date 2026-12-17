@@ -34,8 +34,8 @@ AUDIO_CARD, SENTENCE_CARD = "audio", "sentence"
 
 # Where each of these is set right: Surasura's own *Finish its setup* (A4M1-2b), never Anki Miner's window — offered
 # only with an Anki Miner whose settings-import (Z-3) sets it (A5F3: `pointer`), else Surasura's update
-FINISH = "Surasura sets it: Settings → Anki & mining → Finish its setup…"
-UPDATE = "Update Anki Miner from Surasura (Settings → Anki & mining): then Surasura sets it for you."
+FINISH = "Surasura sets it: Settings → Tools → Finish its setup…"
+UPDATE = "Update Anki Miner from Surasura (Settings → Tools): then Surasura sets it for you."
 UNREAD = ("Check again in a moment; if it keeps happening, update Anki Miner from Surasura (Settings → Anki & "
           "mining).")
 

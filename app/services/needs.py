@@ -905,11 +905,14 @@ def _miner_entry(update, rows, seen):
 
 def _no_subs_all(view):
     """Every waiting video of the view, once (its audiobooks and files gone left out): what the card's key holds, so
-    the card keeps its key while one of them is being made (alpha 4 D2: *Not now* holds until a NEW video waits)."""
+    the card keeps its key while one of them is being made (alpha 4 D2: *Not now* holds until a NEW video waits).
+    FINISHED-VIDEOS (Q4, PROVISIONAL): Finished's too — a finished folder's videos wait there, and this one card is
+    where the learner says yes to hato or makes them from the audio."""
     if view is None or view.mode != "store":
         return []
     out, seen = [], set()
-    for r in tuple(view.rows) + tuple(getattr(view, "arrivals", None) or ()):
+    finished = tuple(r for m in getattr(view, "finished", None) or () for r in getattr(m, "rows", None) or ())
+    for r in tuple(view.rows) + tuple(getattr(view, "arrivals", None) or ()) + finished:
         for e in getattr(r, "episodes", None) or ():
             if e.id not in seen and getattr(e, "waiting", False) and not e.missing and not view_rows._heard(e):
                 seen.add(e.id)
@@ -919,7 +922,7 @@ def _no_subs_all(view):
 
 def no_subs_waiting(view):
     """Michi-NS: the view's waiting videos a way could get a subtitle for -> [(row, episode)] (Current's rows, then New
-    arrivals', each once): never an audiobook's own item, a file gone, one being made now, or one Anki Miner already
+    arrivals', then Finished's — FINISHED-VIDEOS —, each once): never an audiobook's own item, a file gone, one being made now, or one Anki Miner already
     heard no speech in or couldn't open (`no_subs.DONE_NOTES`: offered again once a subtitle file comes)."""
     from app import no_subs
     out = []

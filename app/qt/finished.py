@@ -119,6 +119,56 @@ def word_text(word, reading):
     return word if not reading or reading == word else f"{word}（{reading}）"
 
 
+def _videos_apart(paths):
+    """FINISHED-VIDEOS: the picks apart -> (folders that hold a video at any depth: read where they are; videos picked
+    alone: Q3, a line; the rest: today's copy). One walk per picked folder, stopping at its first video."""
+    from app.connect.runner import VIDEO_EXTENSIONS
+    folders, alone, rest = [], [], []
+    for p in paths:
+        if os.path.isdir(p):
+            (folders if _holds_video(p, VIDEO_EXTENSIONS) else rest).append(p)
+        elif os.path.splitext(p)[1].lower() in VIDEO_EXTENSIONS:
+            alone.append(p)
+        else:
+            rest.append(p)
+    return folders, alone, rest
+
+
+VIDEO_DEPTH = 4                                  # how deep a picked folder is looked into for a video (F8)
+
+
+def _holds_video(folder, exts):
+    """A video at most `VIDEO_DEPTH` folders below `folder` (Show/Season/Disc/ep: + Add's look is bounded the same way,
+    `add_menu.AUDIO_DEPTH`) — the walk on the window thread stops at the first one."""
+    top = folder.rstrip("\\/").count(os.sep)
+    for where, dirs, files in os.walk(folder):
+        if any(os.path.splitext(f)[1].lower() in exts for f in files):
+            return True
+        if where.rstrip("\\/").count(os.sep) - top >= VIDEO_DEPTH:
+            dirs[:] = []
+    return False
+
+
+def finished_read_line(name, answer):
+    """FINISHED-VIDEOS: the bar's line for a folder read into Finished (`SourceLooks.add`'s answer) — what it added and
+    how many of those wait for subtitles, nothing found there, everything in already, or why it couldn't be read."""
+    refused = answer.get("refused")
+    result = answer.get("result") or {}
+    if refused:
+        return strings.FIN_IMPORT_FAILED.format(why=strings.SOURCES_NO_LIBRARY if refused == "no-library" else
+                                                strings.store_reason(refused))
+    if answer.get("later"):
+        return strings.SOURCES_READ_LATER.format(name=name)
+    if not result.get("reachable", True):
+        return strings.SOURCES_UNREACHABLE.format(name=name)
+    added, waiting = result.get("added") or 0, answer.get("waiting") or 0
+    if added and waiting:
+        return strings.FIN_IMPORTED_WAITING.format(n=f"{added:,}", w=f"{waiting:,}")
+    if added:
+        return strings.FIN_IMPORTED.format(n=f"{added:,}")
+    return strings.FIN_IMPORT_NOTHING if result.get("found") else strings.FIN_IMPORT_NONE_FOUND.format(name=name)
+
+
 def _cant_line(job):
     """HELP-1213: the bar's line for what an import couldn't take (`ImportJob.left`: a file of another kind, a book
     locked or without the library's language, a folder with nothing to take), by its name — or None."""
@@ -365,6 +415,7 @@ class FinishedActions(QObject):
         win.register_overlay(self.card)
         self._asking = None                         # (token, row, answers) of the card's estimates
         self.import_job = None
+        self.reading = {}                           # FINISHED-VIDEOS: folders read into Finished, until their look answers
         self._landing = None                        # (the import handed to the writer, idle looks) until it lands
         self._land_until = 0.0                      # ... and the monotonic time `_land` stops looking (T2)
         self._land_timer = QTimer(self)
@@ -605,6 +656,12 @@ class FinishedActions(QObject):
             if qpress.begin(self.page.importer, self._stop_key(self.import_job),                # job ends
                             busy=strings.FIN_IMPORT_STOPPING, win=self.win) is not None:
                 self.import_job.cancel()
+                self._stop_reading()
+            return None
+        if self.reading:                             # FINISHED-VIDEOS: a folder's look runs — *Stop adding* stops it
+            if qpress.begin(self.page.importer, ("finished-stop-read",), busy=strings.FIN_IMPORT_STOPPING,
+                            win=self.win) is not None:
+                self._stop_reading()
             return None
         m = QMenu(self.page.importer)
         m.aboutToHide.connect(m.deleteLater)            # (L1 N7)
@@ -635,7 +692,7 @@ class FinishedActions(QObject):
         folder already in the library (its data folder) is left out with a line: finishing it is its row's (the drag,
         ⋯) with the choice for its cards, never an import dated *Earlier* (L1 N5)."""
         paths = [os.path.normpath(p) for p in paths if p]
-        if not paths or self.import_job is not None or self._refused():
+        if not paths or self.import_job is not None or self.reading or self._refused():
             return None
         from app.library_store import library_rel
         data = path_utils.get_data_path(self.language)
@@ -646,6 +703,17 @@ class FinishedActions(QObject):
             paths = [p for p in paths if p not in mine]
             if not paths:
                 return None
+        folders, alone, paths = _videos_apart(paths)     # FINISHED-VIDEOS: videos are read where they are
+        if alone:
+            self._say(strings.FIN_IMPORT_VIDEO_FILE)     # Q3: a video picked alone adds nothing (its folder does)
+        looks = getattr(self.win, "looks", None)
+        for folder in folders:
+            if looks is None:
+                paths.append(folder)                     # (no looks — a 2.x library: copied as before)
+            else:
+                self.read_finished(folder)
+        if not paths:
+            return None
         from app.services import finished_import
         ticket = _ImportTicket("")
         job = finished_import.ImportJob(self.language, paths, _TicketWriter(self.writer, ticket),
@@ -658,6 +726,78 @@ class FinishedActions(QObject):
         self.import_job = job
         self._show_importing(True)
         return job
+
+    def read_finished(self, folder):
+        """FINISHED-VIDEOS: a picked folder that holds videos, read where it is as a source whose items land in Finished
+        (`SourceLooks.add(placement=FINISHED_PLACEMENT)`: the root and its placement in one write, then its first look on
+        the looks' worker; its waiting videos are filled in place by their tracks, hato and the audio, as any source's).
+        What it found said in the bar once the look answers. Without the looks (a 2.x library), copied as text is.
+        -> True when it was asked."""
+        looks = getattr(self.win, "looks", None)
+        if looks is None:
+            return False
+        from app.library_store import FINISHED_PLACEMENT
+        name = os.path.basename(os.path.normpath(folder)) or folder
+        p = qpress.begin(None, ("finished-folder", os.path.normpath(folder)), win=self.win)
+        if p is None:
+            return True                                  # its look asked already, still running: asked once
+        relay = None
+        try:
+            relay = bridge.Relay(self.page)
+            relay.said.connect(lambda answer: self._finished_read(name, answer, relay, p))
+            asked = bool(looks.add(os.path.normpath(folder), relay.call, placement=FINISHED_PLACEMENT))
+        except Exception:
+            qpress.end(p, self.win, failed=True)
+            if relay is not None:
+                relay.deleteLater()
+            raise
+        if not asked:                                    # (the looks closing: the window is going)
+            qpress.end(p, self.win, failed=True)
+            relay.deleteLater()
+            return asked
+        self.reading[os.path.normpath(folder)] = looks
+        self._show_importing(True)                       # *Stop adding* while its look runs
+        if looks.busy() if hasattr(looks, "busy") else False:
+            self._say(strings.FIN_IMPORT_READING.format(name=name))
+        return asked
+
+    def _stop_reading(self):
+        for folder, looks in self.reading.items():
+            looks.stop_adding(folder)
+
+    def _finished_read(self, name, answer, relay, p=None):
+        """A finished folder's look answered: its line, in a toast with *Undo* when it added something (the read's
+        `read_finished` change: everything it took in out again, the folder no longer read — E8). *Stop adding* pressed
+        meanwhile: the read taken back whole at once, as the import's Stop does. Another library's answer (a language
+        switch mid-look, E9) says nothing here: its folder is read in its own library."""
+        relay.deleteLater()
+        looks = self.reading.pop(os.path.normpath(answer.get("path") or ""), None)
+        if looks is not None:
+            looks.stop_adding(answer.get("path") or "", on=False)    # (a press after its look ended stops nothing)
+        refused = answer.get("refused")
+        if p is not None and p.live():
+            qpress.end(p, self.win, failed=bool(refused))
+        if not self.reading:
+            stopping = qpress.presses_of(self.win).find(("finished-stop-read",))
+            if stopping is not None and stopping.live():
+                qpress.end(stopping, self.win)
+            if self.import_job is None:
+                self._show_importing(False)
+        if answer.get("language") not in (None, self.language):
+            return
+        change, moves = answer.get("change"), self.moves
+        if answer.get("stopped") and answer.get("taken_back"):
+            self._say(strings.FIN_IMPORT_STOPPED)        # (taken back by its look: `SourceLooks._take_back`)
+            return
+        line = finished_read_line(name, answer)
+        if change is None or moves is None or refused or answer.get("later") or \
+                not (answer.get("result") or {}).get("added"):
+            self._say(line)
+            return
+        ticket = drag.Ticket(line)
+        ticket.change = change
+        ticket.told = lambda event: looks.hold_finds() if event == "undone" and looks is not None else None
+        moves._toast(ticket)
 
     def _show_importing(self, on):
         b = self.page.importer
@@ -754,10 +894,11 @@ class FinishedActions(QObject):
         return [os.path.normpath(u.toLocalFile()) for u in mime.urls() if u.isLocalFile() and u.toLocalFile()]
 
     def files_wanted(self, event):
-        return bool(self._files(event)) and self.import_job is None
+        return bool(self._files(event)) and self.import_job is None and not self.reading
 
     def files_dropped(self, event):
-        return self.import_paths(self._files(event)) is not None
+        reading = len(self.reading)
+        return self.import_paths(self._files(event)) is not None or len(self.reading) > reading   # (F6: read, taken)
 
     def eventFilter(self, obj, event):
         if obj is self.tab:

@@ -83,7 +83,8 @@ WHATIF_CLOSE_NAME = "Close"
 FIN_IMPORT = "Add what you finished before…"
 FIN_IMPORT_TIP = "Add what you finished before Surasura. Its sentences can be your examples."
 FIN_IMPORT_FILES = ("Files…", "Choose subtitles, texts or books (EPUB) you finished")   # (HELP-1213: books too)
-FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished (it keeps its name)")
+FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished: videos stay where they are, and their "
+                                   "subtitles are found")   # (FINISHED-VIDEOS, PROVISIONAL words)
 FIN_IMPORT_PICK = "Add what you finished before"
 FIN_IMPORT_STOP = "Stop adding"
 FIN_IMPORT_STOP_TIP = "Stop adding: what was copied goes to the trash."
@@ -98,6 +99,11 @@ FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them
 # HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
 FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
 FIN_IMPORT_CANT = "Can't add {name}: {why}"
+# FINISHED-VIDEOS (PROVISIONAL words): a folder of videos is read where it is, into Finished; a video picked alone
+FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
+FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
+FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
+FIN_IMPORT_READING = "Reading {name} into Finished…"
 FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
 FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
                        "locked": "the book is locked by its shop (DRM)",

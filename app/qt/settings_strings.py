@@ -1218,6 +1218,7 @@ SOURCES_STOP_NAME = "Stop reading {path}"
 SOURCES_PICK_TITLE = "A folder for Surasura to read where it is"
 SOURCES_COUNT = "{n:,} episodes"
 SOURCES_COUNT_ONE = "1 episode"
+SOURCES_FINISHED = "✓ Finished · {count}"    # FINISHED-VIDEOS Q2 (PROVISIONAL): a folder read into Finished
 SOURCES_AWAY = "{count} · not reachable now"
 SOURCES_LISTING = "Looking at your folders…"
 SOURCES_NONE = "No folders yet: Surasura reads only what you add"

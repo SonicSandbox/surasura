@@ -165,9 +165,9 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
-    if (NOTYET.has("episode/prestudied")) SKIP.add("pre");
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    if (NOTYET.has("episode/prestudied")) { SKIP.add("pre"); SKIP.add("busy"); }
     if (NOTYET.has("line/flag")) SKIP.add("flag");
     if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
@@ -537,6 +537,35 @@
     }
 
     /* ---- the door: closed, by hand, not yet (SPEC §3.4, §3.5) ---- */
+    /* ---- a busy library (RR-5ZAX2G): a mark the door answers busy waits ⧗ and is sent again by itself on a timer that
+       slows while it stays busy — never only at the next focus or press (an end card's mark sat ⧗ while the learner
+       read on, and Connect, mining only pre-studied episodes, waited on it) ---- */
+    if (group("busy")) {
+      const B = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== E && page.canPre(i));
+      ok("the busy checks have an episode never marked", B != null);
+      if (B != null) {
+        const id = page.ep(B).id, queued = () => J.QUEUE().filter((q) => q.tag === "p:" + id);
+        let busy = true, sent = 0;
+        window.__J_DOOR_HOOK = (rt) => {
+          if (rt === "episode/prestudied" || rt === "episode/seen") sent++;     // the queue's head goes first: its words, then the mark
+          return busy && (rt === "episode/prestudied" || rt === "episode/seen") ? { ok: false, kind: "busy", error: "Surasura's library is busy: try again in a moment." } : null;
+        };
+        await goWord(B, J.seq(B).length); await settle(6);
+        ok("busy: the end card's mark waits ⧗ in the queue (drawn as marked)", queued().length === 1 && page.ep(B).pre.on && page.ep(B).pre.wait === "queued", JSON.stringify(page.ep(B).pre));
+        const n0 = sent;
+        ok("…a retry is set while the library is busy (no focus, no press needed)", landNow(J.BUSY_RETRY_MS));
+        await settle(8);
+        ok("…still busy at the retry: asked again, still waiting ⧗", sent > n0 && queued().length === 1 && page.ep(B).pre.wait === "queued", `${sent - n0} sent`);
+        ok("…and tried again later, twice the wait (never faster)", !landNow(J.BUSY_RETRY_MS) && J.BUSY_RETRY_MS > 0);
+        busy = false;
+        ok("(the next retry, twice the wait)", landNow(2 * J.BUSY_RETRY_MS));
+        await settle(8);
+        ok("…the library free: the retry sends it, marked at the end card, ⧗ gone, nothing left queued", !queued().length && page.ep(B).pre.on && page.ep(B).pre.by === "end" && !page.ep(B).pre.wait && !J.QUEUE().length, JSON.stringify(page.ep(B).pre));
+        ok("…and no retry left set once the queue is empty", !landNow(4 * J.BUSY_RETRY_MS) && !landNow(J.BUSY_RETRY_MS));
+        window.__J_DOOR_HOOK = null;
+      }
+    }
+
     if (group("door")) {
       await goWord(E, 0);
       window.__J_DOOR_MODE = "off"; J.setDoor("off");

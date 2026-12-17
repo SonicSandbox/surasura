@@ -89,3 +89,49 @@ def test_hato_and_tsubasa_naming_no_version_say_installed():
 def test_an_unknown_tool_is_a_key_error():
     with pytest.raises(KeyError):
         ts.tile("anilist", SETTINGS, "ja", LOOKED, FACTS)
+
+
+# --- S14: a panel's setup stones and its foot -------------------------------------------------------------------------- #
+def test_anki_miners_stones_follow_its_cards_own_checks_and_light_nothing_before_the_look():
+    """The four stones are the card's four checks, in order: the first not ok stops the count (its stone ringed)."""
+    codes, at = ts.steps("anki_miner", SETTINGS, "ja", {})
+    assert codes == ("installed", "up_to_date", "profile", "set_up") and at is None     # not looked yet: nothing lit
+    ok = {check: "ok" for check in ts.MINER_CHECKS}
+    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": ok})[1] == 4
+    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": dict(ok, anki_miner_profile="needs-you")})[1] == 2
+    # the checks after a failed one are never run (`connect.setup`: "not-checked"): the count stops at the failure
+    unrun = {"anki_miner": "ok", "anki_miner_version": "update", "anki_miner_profile": "not-checked",
+             "anki_miner_setup": "not-checked"}
+    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": unrun})[1] == 1
+    assert ts.steps("anki_miner", SETTINGS, "ja", {"miner": {}})[1] == 0               # not installed
+
+
+@pytest.mark.parametrize("language, key", [("ja", "subs_with_hato"), ("zh", "subs_with_hato_zh")])
+def test_hatos_stones_are_here_then_the_learners_yes_for_this_librarys_language(language, key):
+    assert ts.steps("hato", {}, language, {})[1] is None
+    assert ts.steps("hato", {}, language, {"hato": None})[1] == 0                      # not installed
+    assert ts.steps("hato", {}, language, {"hato": "1.2.0"})[1] == 1
+    assert ts.steps("hato", {key: True}, language, {"hato": "1.2.0"})[1] == 2
+    other = "subs_with_hato_zh" if language == "ja" else "subs_with_hato"
+    assert ts.steps("hato", {other: True}, language, {"hato": ""})[1] == 1             # the other library's yes: not this
+
+
+def test_ukais_stones_wait_on_the_pairing_and_piyo_and_the_small_tools_have_none():
+    assert ts.steps("ukai", {}, "ja", {})[1] is None
+    # unpaired: nothing here can tell Ukai is in the browser, so the first step is the next one
+    assert ts.steps("ukai", {}, "ja", {"ukai": (None, 0)}) == (("in_chrome", "pair", "lines"), 0)
+    assert ts.steps("ukai", {}, "ja", {"ukai": ({"version": "1.0.2"}, 0)})[1] == 2       # paired, no lines yet
+    assert ts.steps("ukai", {}, "ja", {"ukai": ({"version": "1.0.2"}, 12)})[1] == 3
+    for tool in ("piyo",) + ts.SMALL:
+        assert ts.steps(tool, SETTINGS, "ja", FACTS) == ((), None)
+
+
+def test_a_panels_foot_says_where_the_tool_lives_in_a_few_words():
+    shelf = ts.tiles(SETTINGS, "ja", LOOKED, FACTS)
+    assert ts.foot("ukai", shelf["ukai"], {"ukai": (None, 0)}) == ("browser", "")
+    assert ts.foot("ukai", shelf["ukai"], FACTS) == ("paired_version", "0.4.2")
+    assert ts.foot("ukai", shelf["ukai"], {"ukai": ({"id": "ext"}, 3)}) == ("paired", "")   # no version said
+    assert ts.foot("hato", shelf["hato"], FACTS) == ("version", "1.1.0")
+    for tool in ("piyo", "card_order", "backfill", "youtube"):
+        assert ts.foot(tool, shelf[tool], FACTS) == ("inside", "")
+    assert ts.foot("anki_miner", shelf["anki_miner"], FACTS) == ("", "")          # its card says its version

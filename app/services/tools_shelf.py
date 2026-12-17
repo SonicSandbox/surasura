@@ -14,7 +14,11 @@ not here) and the small tiles under them (`SMALL`: Card order 順, Backfill 補,
 - `say`: a code the window turns into words (`settings_tools_strings.STATES`); `value` fills it (a version).
 
 `facts` (what the page's live reads found, each key absent until read): `hato` (its version, "" when it names none,
-None when not installed), `ukai` ((paired, lines waiting): paired a dict or None), `tsubasa` (its version, "" when it names none, False when not found).
+None when not installed), `ukai` ((paired, lines waiting): paired a dict or None), `tsubasa` (its version, "" when it names none, False when not found),
+`miner` (Anki Miner's card's last look: {check id: its state}, S14).
+
+**A panel's setup stones** (`steps`, S14): an app's steps in order and how many are done (`at`; None until read: no
+stone lit, none ringed). **A panel's foot** (`foot`): a code and its value, the words in the strings.
 """
 from collections import namedtuple
 
@@ -30,7 +34,17 @@ MODULE = {"card_order": "modules.junban", "backfill": "modules.junban", "ai_voic
 SWITCH = {"card_order": "enable_junban", "ai_voice": "enable_irodori", "youtube": "enable_youtube_transcripts"}
 # Every setting a tile reads: the caller hands them in as the settings hold them, else their defaults (a module's
 # default included: `enable_junban` is on when the file never names it)
-KEYS = tuple(SWITCH.values()) + ("junban_auto_backfill",)
+KEYS = tuple(SWITCH.values()) + ("junban_auto_backfill", "subs_with_hato", "subs_with_hato_zh")
+
+# S14: an app's setup steps, in order (each a code the strings name). Only what Surasura can read: Anki Miner's card's
+# own four checks (`connect.settings_values.card_state`), hato here and finding subtitles (the learner's yes,
+# `subs_with_hato`), Ukai's pairing and the lines it has waiting (PROVISIONAL: unpaired rings *In Chrome*, as
+# nothing here can tell it is there). Piyo has none read here: its panel has no stones
+STEPS = {"anki_miner": ("installed", "up_to_date", "profile", "set_up"),
+         "hato": ("installed", "finds"),
+         "ukai": ("in_chrome", "pair", "lines")}
+MINER_CHECKS = ("anki_miner", "anki_miner_version", "anki_miner_profile", "anki_miner_setup")
+HATO_YES = {"ja": "subs_with_hato", "zh": "subs_with_hato_zh"}
 
 Tile = namedtuple("Tile", "shows level say value")
 _UNKNOWN = Tile(True, None, "", "")
@@ -100,3 +114,53 @@ def tiles(settings, language, ctx, facts):
 def needs(shelf):
     """The tools that need you, in the shelf's order (the head's *N needs you*; none counted on the tab: ruled)."""
     return tuple(tool for tool in TOOLS if shelf[tool].shows and shelf[tool].level == NEEDS)
+
+
+def _done(flags):
+    """How many steps are done, in order: the first one not done stops the count."""
+    at = 0
+    for flag in flags:
+        if not flag:
+            break
+        at += 1
+    return at
+
+
+def steps(tool, settings, language, facts):
+    """An app's setup stones -> (codes, at): `at` steps done (the next one ringed), None while not read; a tool with
+    no stones -> ((), None)."""
+    codes = STEPS.get(tool, ())
+    facts = facts or {}
+    if tool == "anki_miner":
+        looked = facts.get("miner")
+        if looked is None:
+            return codes, None
+        return codes, _done(looked.get(check) == "ok" for check in MINER_CHECKS)
+    if tool == "hato":
+        if "hato" not in facts:
+            return codes, None
+        return codes, _done((facts["hato"] is not None, _on(settings, HATO_YES.get(language, "subs_with_hato"))))
+    if tool == "ukai":
+        if "ukai" not in facts:
+            return codes, None
+        paired, waits = facts["ukai"]
+        if not paired:                          # not paired: nothing says Ukai is in the browser yet — it is next
+            return codes, 0
+        return codes, 3 if waits else 2         # paired: it is in the browser; lines waiting = they arrive
+    return (), None
+
+
+def foot(tool, shelf_tile, facts):
+    """A panel's foot -> (code, value): what the tool is and where it lives, in a few words ("", "" for none)."""
+    facts = facts or {}
+    if tool == "ukai":
+        paired = (facts.get("ukai") or (None, 0))[0]
+        if not paired:
+            return "browser", ""
+        version = paired.get("version") if isinstance(paired, dict) else None
+        return ("paired_version", version) if version else ("paired", "")
+    if tool in ("piyo", "card_order", "backfill", "youtube"):
+        return "inside", ""
+    if shelf_tile.say == "version":
+        return "version", shelf_tile.value
+    return "", ""

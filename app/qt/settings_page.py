@@ -87,8 +87,9 @@ SETTLE_MORE = 4                 # `hold`: layout passes after the first settle w
 # `_settle`'s passes: one per level a size change climbs, from the deepest widget under the body (a field's edit, 8
 # down) to the body the scroll area resizes. Fewer and a line re-flowed deep in a row (Your setup's, 5 down) reached
 # the body a turn late: the page squeezed a row to fit, then slid once it grew (AD-1). Each empty pass costs nothing.
-# (S13: a Tools row sits in its tool's panel, under the shelf's board and its holder: one level deeper.)
-SETTLE_PASSES = 11
+# (S13: a Tools row sits in its tool's panel, under the shelf's board and its holder: one level deeper. S14: and in
+# its panel's picture or fold: one more.)
+SETTLE_PASSES = 12
 
 # The sections' icons: the old mock's line icons (mock-g16 `<symbol id="i-…">`, 16 × 16), drawn in a text colour.
 ICONS = {

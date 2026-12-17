@@ -58,5 +58,11 @@ def test_the_meaning_left_shown_fills_on_the_next_open_without_hiding_and_showin
         _press(e, key)
         assert e.open_wait(f"!({OPENING}) && ({PANE}) !== ''"), e.evaluate(PANE)
         assert e.evaluate(PANE) == first
+        if meanings == "en":
+            # English shows no Yours tab: its dictionaries are never decoded; the setting turned to Yours, then
+            # English while the pane is shown: they come, and the Yours tab fills without the key
+            assert e.evaluate("window.__J.blobNow('yours') === null")
+            e.evaluate("window.__J.setSetting('meanings', 'yours_en'), 1")
+            assert e.open_wait(f"!({OPENING}) && document.querySelector('#meaning [data-mtab=\"yours\"].on') !== null"), e.evaluate(PANE)
         errs = e.errors()
     assert not errs, errs

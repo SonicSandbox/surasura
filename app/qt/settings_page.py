@@ -378,6 +378,7 @@ class Slab(QWidget):
         self.main_grid = None
         self.main_items = []                           # [(catalog index, widget)] of a laid-out chapter, in order
         self.main_flowed, self.main_split, self.main_flowed_width = (), None, None
+        self.main_picture_least = None                 # the picture's least width at the last flow (`_picture_filled`)
         if self.main_layout:
             self.main_grid = QGridLayout()
             self.main_grid.setContentsMargins(0, 0, 0, 0)
@@ -446,7 +447,20 @@ class Slab(QWidget):
         if obj is self.main and event.type() == QEvent.Type.Resize and self.main_items \
                 and event.oldSize().width() != event.size().width():
             self.flow_main()
+        elif event.type() == QEvent.Type.LayoutRequest and obj is not self.main and self.main_items:
+            # S12: a picture filled after its rows (its chapter's drawing put in its slot, its layout asked again):
+            # when its least width moved, the split is asked again — the turn after, the drawing laid
+            QTimer.singleShot(0, self._picture_filled)
         return False
+
+    def _picture_filled(self):
+        if not _alive(self):
+            return
+        pictures = [w for _i, w in self.main_items if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        least = pictures[0].minimumSizeHint().width() if pictures else None
+        if least != self.main_picture_least:
+            self.main_flowed_width = None
+            self.flow_main()
 
     def place(self, widget, index, adv):
         """`widget` into its container at the place of its catalog `index` (a slice may build out of order); a fold
@@ -458,6 +472,8 @@ class Slab(QWidget):
             self.adv_items.insert(at, (index, widget))
         elif self.main_grid is not None:
             self.main_items.insert(at, (index, widget))
+            if getattr(getattr(widget, "row", None), "id", None) in catalog.PICTURES:
+                widget.slot.installEventFilter(self)    # (its drawing may come after: `_picture_filled`)
         else:
             self.main_box.insertWidget(at, widget)
 
@@ -504,6 +520,7 @@ class Slab(QWidget):
         self.main_flowed_width = self.main.width()
         pictures = [w for w in shown if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
         rows = [w for w in shown if w not in pictures]
+        self.main_picture_least = pictures[0].minimumSizeHint().width() if pictures else None
         m, gap = self.main_box.contentsMargins(), self.main_grid.horizontalSpacing()
         room = self.main.width() - m.left() - m.right()
         least = max((w.minimumSizeHint().width() for w in rows), default=0)
@@ -640,6 +657,41 @@ ROW_CARDS = {"connect_enabled": "cards", "mine_line": "current", "anki_sync_auto
              "level": "level"}
 
 
+# S12: r7's glyph boxes before the three Anki moves' names (Flags): the name's own first glyph, drawn in its colour in
+# a small cut square (the strings keep the glyph: search, export and the screen reader read it there)
+GLYPH_BOXES = {"loop_swap_flag": ("⇄", theme.STATUS["ok"]), "loop_ignore_flag": ("✕", theme.ANKI_FLAG[1]),
+               "known_from_anki": ("✓", theme.STATUS["ok"])}
+
+
+class GlyphBox(QWidget):
+    """A row name's glyph in a small square (`GLYPH_BOXES`): the cut's ground, the glyph in its colour."""
+
+    def __init__(self, glyph, colour, parent=None):
+        super().__init__(parent)
+        self.glyph, self.colour = glyph, colour
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.restyle()
+
+    def restyle(self):
+        side = _px(30)
+        if self.width() != side or self.height() != side:
+            self.setFixedSize(side, side)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(style.qcolor(style.colours()["cut"]))
+        p.drawRoundedRect(QRectF(self.rect()), _px(7), _px(7))
+        font = self.font()
+        font.setPixelSize(_px(16))
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(style.qcolor(self.colour))
+        p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), scrub.shown(self.glyph))
+        p.end()
+
+
 class HelpMark(AboutMark):
     """A row's ? (a9.1) — and a section's (Kantan-S2: what it gets you): its description in the bubble on hover, on
     keyboard focus (Tab) and on a click or Enter / Space (`tooltip.AboutMark`; the bubble's own rules: wrapped to its
@@ -751,6 +803,10 @@ class RowView(QWidget):
         self.tag.setObjectName("settingshelp")
         self.tag.setVisible(bool(self.tag.text()))
         self.title = QHBoxLayout()                # the label, its tool's name, its ?, room after
+        self.glyph = None
+        if getattr(row, "id", None) in GLYPH_BOXES:   # S12: r7's glyph box before the name
+            self.glyph = GlyphBox(*GLYPH_BOXES[row.id], parent=self)
+            self.title.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.label, 1000)    # (as wide as its words, `_fit_title`; the room after takes the rest)
         self.title.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -824,7 +880,7 @@ class RowView(QWidget):
         least = self._words_min()
         if not self.help.isHidden() or not self.label.text():
             return least
-        title = [w for w in (self.tag, self.mark) if not w.isHidden()]
+        title = [w for w in (self.glyph, self.tag, self.mark) if w is not None and not w.isHidden()]
         one_line = (self.label.maximumWidth() + sum(w.sizeHint().width() for w in title)
                     + self.title.spacing() * len(title))
         return min(least, one_line)
@@ -924,6 +980,8 @@ class RowView(QWidget):
         chapter's picture shows none of them (its question is the slab's title)."""
         if self.bare:
             label, help_ = "", ""
+        if self.glyph is not None and label.startswith(self.glyph.glyph):    # (its glyph in the box, not twice)
+            label = label[len(self.glyph.glyph):].lstrip()
         self.label.setText(label)
         self.label.setVisible(bool(label))
         self._fit_title()
@@ -944,7 +1002,9 @@ class RowView(QWidget):
         self.layout().setContentsMargins(round(left * f), round(pad_y * f), round(pad_x * f), round(pad_y * f))
         self.layout().setSpacing(round((6 if self.row.kind in TITLE_ASIDE else 14) * f))
         self.slot.layout().setSpacing(round(8 * f))
-        self.title.setSpacing(round(6 * f))
+        self.title.setSpacing(round((10 if self.glyph is not None else 6) * f))
+        if self.glyph is not None:
+            self.glyph.restyle()
         self._fit_title()                         # a new text size: the label's words measured again
         self.label.ensurePolished()
         if self.aside is not None:
@@ -1181,6 +1241,7 @@ class SettingsPage(QWidget):
     door_asked = pyqtSignal(str)              # a door's opener name, when the page has no shell to open it in
     row_built = pyqtSignal(str)               # a row's widget placed (P4: its live words filled then)
     language_set = pyqtSignal(str)            # `set_language` done (P4: the live rows read again)
+    waiting_seen = pyqtSignal(object)         # S12: the new cards waiting in Anki, as the footer's mark heard them
     looked = pyqtSignal()                     # row 13: the tools' gates answered or moved (the rules row follows)
 
     def __init__(self, shell_or_services, language=None, parent=None, found=None):

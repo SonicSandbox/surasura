@@ -241,3 +241,29 @@ def test_every_painted_word_goes_through_scrub(chapter_page, monkeypatch):
         image = QImage(control.size(), QImage.Format.Format_ARGB32)
         control.render(image)
     assert any("Suspended" in t for t in seen) and any("suspended or not" in t for t in seen)
+
+
+def test_a_list_in_a_moves_flag_never_crashes_the_build_or_a_refresh(chapter_page):
+    # why (S12, the board's 12-16 note): a hand-edited list where one flag belongs crashed the page's refresh once;
+    # the reader (`move_flags`) reads it as its default, and the page shows what the reader reads
+    page, store = chapter_page(dict(ON, loop_swap_flag=[3], loop_ignore_flag=[5, 6]))
+    swap, ignore, _known = _controls(page)
+    assert (swap.value(), ignore.value()) == tuple(review_loop.move_flags(store.get()).get(m)
+                                                   for m in (review_loop.SWAP, review_loop.IGNORE))
+    store.file["loop_ignore_flag"] = [[1]]
+    page.refresh()
+    assert ignore.value() == review_loop.move_flags(store.get())[review_loop.IGNORE]
+
+
+def test_waiting_at_most_says_how_many_wait_now_as_the_footer_heard_it(chapter_page):
+    """S12 (r7): *Waiting at most* · *N now* — the status service's count (the footer's *Anki · N waiting*), never a
+    read of its own; nothing said until a count is heard."""
+    page, _store = chapter_page()
+    page.fold("ahead")
+    page.waiting_seen.emit(None)
+    now = page.flags_chapter.now
+    assert now is not None and now.isHidden()
+    page.waiting_seen.emit(1420)
+    assert now.text() == "· 1,420 now" and now.isVisibleTo(page)
+    page.waiting_seen.emit(None)
+    assert now.isHidden()

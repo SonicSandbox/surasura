@@ -233,7 +233,26 @@ def test_the_band_keeps_its_ends_apart_and_inside_the_scale(qapp):
 def test_never_longer_than_offers_three_and_keeps_a_number_set_by_hand(qapp, lines):
     page, store = _page({"logic": {"context": {"max_chars": 212}}})
     cap = _control(page, "max_chars")
-    assert [v for v, _l, _t in cap._options] == [80, 150, 300, 212] and cap.value() == 212
+    assert [v for v, _l, _t in cap.choice._options] == [80, 150, 300, "own"] and cap.value() == 212
+    assert cap.choice.value() == "own" and cap.field.isVisibleTo(page) and cap.field.value() == 212
+    page.close()
+
+
+def test_never_longer_than_your_own_opens_its_number_and_a_typed_number_writes(qapp, lines):
+    """S12 (r7): *Your own* opens the field on the number now and writes nothing; a number typed writes the cap once;
+    a choice of the three hides the field and writes its number."""
+    page, store = _page({"logic": {"context": {"max_chars": 150}}})
+    cap = _control(page, "max_chars")
+    assert not cap.field.isVisibleTo(page)
+    at = len(store.calls)
+    cap.choice.changed.emit("own")
+    assert cap.field.isVisibleTo(page) and cap.field.value() == 150 and _written(store, at) == []
+    cap.field.edit.setText("240")
+    cap.field._commit()
+    assert _written(store, at) == [{"logic.context.max_chars": 240}] and cap.value() == 240
+    store.land()
+    cap.choice.changed.emit(80)
+    assert _written(store, at)[-1] == {"logic.context.max_chars": 80} and not cap.field.isVisibleTo(page)
     page.close()
 
 
@@ -308,7 +327,9 @@ def test_a_held_arrow_writes_once_at_its_release_and_a_saved_end_past_80_stays_u
 def test_never_longer_than_takes_a_number_that_comes_later(qapp):
     cap = sent._max_chars(catalog.ROW["max_chars"], 150, {}, None)
     cap.set_value(212)
-    assert cap.value() == 212 and [v for v, _l, _t in cap._options] == [80, 150, 300, 212]
+    assert cap.value() == 212 and cap.choice.value() == "own" and cap.field.value() == 212
+    cap.set_value(300)
+    assert cap.choice.value() == 300 and cap.field.isHidden()
 
 
 def test_a_language_switch_reads_the_new_languages_lines_and_hides_the_japanese_tick(qapp, lines):

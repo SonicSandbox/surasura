@@ -2720,6 +2720,8 @@ class ShellWindow(QMainWindow):
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
         if self.anki_mark.set_waiting(getattr(snap, "backlog", None)):     # W31A-2: *Anki · N waiting*
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
+            if self.settings_page is not None:                             # S12: *Waiting at most*'s *N now*
+                self.settings_page.waiting_seen.emit(self.anki_mark.waiting)
         if self.duties is not None:
             self._paint_journey_dot()
         needs_page = self.page_widgets.get("needs")

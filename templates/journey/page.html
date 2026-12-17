@@ -300,7 +300,7 @@ $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey
 const SETTINGS = [
   { k: "sentences", key: "logic.context.max_contexts", data: true, name: "Sentences per word", def: 3, opts: [[1, "1"], [2, "2"], [3, "3"], [5, "5"], [10, "10"], [0, "All"]],
     help: ["How many of the word's sentences show, best first.", "Each extra sentence makes the page about 0.4 MB bigger at 20,000 episodes.", "More than the page holds now arrive at the next Generate."] },
-  { k: "pitch", key: "journey_pitch", name: "Pitch and tones", def: "shown", opts: [["shown", "Shown"], ["hidden", "Hidden until F"]],
+  { k: "pitch", key: "journey_pitch", name: "Pitch and tones", def: "shown", opts: [["shown", "Shown"], ["hidden", "Hidden · press F"]],
     help: ["Japanese: the pitch graph over the reading.", "Chinese: the tone marks and the tones line.", "Hidden: F shows it for the word you are on."] },
   { k: "meanings", key: "journey_meanings", data: true, name: "Meanings", def: "en", opts: [["en", "English"], ["yours_en", "Yours, then English"], ["yours", "Yours only"]],
     help: ["English: JMdict (Japanese) or CC-CEDICT (Chinese).", "Yours: your own dictionaries in Anki Miner, first, as your card will say it.", "Yours only: the kanji hover shows readings, no English.", "Your dictionaries' text never leaves this PC."] },

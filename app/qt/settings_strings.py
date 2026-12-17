@@ -453,10 +453,11 @@ ROWS = {
                                    "made. Only with Anki Miner’s speech model on this PC",
                                    "audio check every episode dub language listen speech safe"),
     # Q29 / S12: one switch — your own cards first — and the tag that marks them under it
-    "junban_order_all": ("Your own cards first", "Yours go first; never marked or suspended as not on your list",
-                         "On: the cards you made yourself go ahead of the cards made for you, in the order you made "
-                         "them. Off: they go among them, by your list. Either way they are never marked or suspended "
-                         "as not on your list", "own cards first order all list manual yomitan"),
+    "junban_order_all": ("Your own cards first",
+                         "On: yours go ahead of the made-for-you cards, in the order you made them. Off: among them, "
+                         "by your list. Either way, never marked or suspended as not on your list",
+                         "Either way, never marked or suspended as not on your list",
+                         "own cards first order all list manual yomitan"),
     "junban_own_tag": ("Their tag", "Every card carrying it is yours too, whenever you made it",
                        "Your own cards' tag: never suspended. Empty: after the first auto card.",
                        "own cards tag immersion manual yomitan"),
@@ -1447,7 +1448,7 @@ ROWS.update({
 })
 _SIZES = {"s": "Small", "m": "Medium", "l": "Large"}
 OPTIONS.update({
-    "journey_pitch": {"shown": "Shown", "hidden": "Hidden until F"},
+    "journey_pitch": {"shown": "Shown", "hidden": "Hidden · press F"},
     "journey_meanings": {"en": "English", "yours_en": "Yours, then English", "yours": "Yours only"},
     "journey_source": {"icon": "Icon", "full": "Icon + name", "hover": "Only on hover"},
     "journey_word_size": _SIZES,

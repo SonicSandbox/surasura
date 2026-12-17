@@ -67,7 +67,7 @@ APP = ("text_size", "updates", "app_motion", "telemetry_enabled")
 
 def test_the_table_names_journey_beside_and_app_grid_and_only_known_chapters():
     """The two shelf chapters r7 lays out, and nothing the page doesn't know (Card look's own slice adds it)."""
-    assert catalog.MAIN_LAYOUT == {"journey": "beside", "app": "grid"}
+    assert catalog.MAIN_LAYOUT == {"card": "beside", "journey": "beside", "app": "grid"}
     assert set(catalog.MAIN_LAYOUT) <= set(catalog.CHAPTERS)
 
 
@@ -93,6 +93,28 @@ def test_beside_puts_the_picture_left_and_its_rows_right_at_960_and_stacks_them_
         assert picture.geometry().bottom() < rows[0].y()
         assert {v.x() for v in rows + [picture]} == {picture.x()} and {v.width() for v in rows} == {picture.width()}
         assert picture.label.isHidden() and picture.help.isHidden() and picture.mark.isHidden()
+    finally:
+        slab.deleteLater()
+
+
+def test_a_picture_filled_after_its_rows_are_laid_is_laid_out_as_it_fills(qapp):
+    """S12 (S11a's #2): a chapter file that fills its picture after the slab was laid (Card look's card, read late)
+    has the split asked again the turn after it fills — with no width change and no page pass to ask it: an empty
+    picture stood beside its rows; a drawing too wide to stand beside them stacks the chapter."""
+    slab, views = _slab("journey", JOURNEY, picture=False)
+    try:
+        row = next(r for r in catalog.rows("journey") if r.id in catalog.PICTURES)
+        picture = sp.RowView(row, slab.main)
+        slab.place(picture, 0, False)
+        _laid(slab, 960)
+        assert slab.main_split is True                  # (an empty picture's least width: beside)
+        wide = QWidget(picture.slot)
+        wide.setMinimumSize(800, 200)
+        picture.slot.layout().addWidget(wide)           # its drawing arrives, after the slab was laid
+        assert wait_until(lambda: slab.main_split is False, 2)
+        QApplication.processEvents()
+        slab.main_box.activate()
+        assert wait_until(lambda: picture.geometry().bottom() < min(views[i].y() for i in JOURNEY), 2)
     finally:
         slab.deleteLater()
 

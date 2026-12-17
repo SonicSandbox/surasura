@@ -193,7 +193,7 @@ def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(
     for view in page.rows.values():                          # a row side by side never squeezes its words
         if view.isVisibleTo(page) and view.stacked is False:
             # (a9.1: the label is as wide as its words, its ? after them — the words' room is up to the control)
-            room = view.slot.geometry().left() - view.label.geometry().left()
+            room = view.slot.geometry().left() - (view.glyph or view.label).geometry().left()   # (S12: its glyph box)
             # (S12: a short name with no line in sight needs only its own width: `_words_least`)
             assert room >= view._words_least() - 1, view.row.id
             assert view.label.width() >= min(view.label.maximumWidth(), view._words_least()) - 1, view.row.id

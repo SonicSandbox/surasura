@@ -756,7 +756,7 @@ UNTITLED = ("sentence_sources", "connect_sentence_dial", "sentence_length", "spo
 # S11a: a chapter whose rows in sight are not one column (r7; `Slab.flow_main`): "beside" — its picture on the left,
 # its rows on the right (picture above when the width can't hold both); "grid" — its rows two to a line, in order
 # (one column when a row can't fit half). A chapter not named: one column.
-MAIN_LAYOUT = {"journey": "beside", "app": "grid"}
+MAIN_LAYOUT = {"card": "beside", "journey": "beside", "app": "grid"}    # (card: S12, L3's leftover)
 # A choice row whose "program" choice opens a program kept in another key: row id -> that key (its path; the page's
 # picker writes it, *Change…* picks again)
 PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_program"}

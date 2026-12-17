@@ -39,6 +39,7 @@ SIZES = {"short": (8, 20), "medium": (14, 30), "long": (24, 60)}   # = settings_
 RULER = 80                          # the band's scale, 0–80 characters
 LEAST_GAP = 4                       # the band's ends at least this far apart
 MAX_CHOICES = (80, 150, 300)
+CAP_MOST = 9999                 # *Your own*'s field: a line longer than this never shows (S12)
 STONES = 12                         # the card line's string: where you are, where each line comes from (r7)
 HERE, BEST_AT = 2, 9
 EPISODES, WATCHED = 9, 3
@@ -932,24 +933,74 @@ def _length(row, value, settings, page):
 def _max_chars(row, value, settings, page):
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{row.id}: not a number: {value!r}")
-    return _Cap(_cap_options(value), value, tooltip=row.tip, name=row.label)
+    return _Cap(value, tooltip=row.tip, name=row.label)
 
 
-def _cap_options(value):
-    """80 · 150 · 300, and a number set by hand (or by an older row): kept, as its own."""
-    return [(n, str(n)) for n in MAX_CHOICES] + ([] if value in MAX_CHOICES else [(value, str(value))])
+class _Cap(sc._Control):
+    """*Never longer than*: 80 · 150 · 300 · *Your own* (r7) — *Your own* opens a number field beside the choice,
+    holding the number now; a number typed there writes. A number no choice names (set by hand, an undo, an import)
+    shows as *Your own* with it. Its value: the number."""
 
+    OWN = "own"
 
-class _Cap(sc.Choice):
-    """*Never longer than*: a value that comes later (an undo, an import) and isn't offered becomes its own option."""
+    def __init__(self, value, tooltip=None, name=None, parent=None):
+        super().__init__(tooltip, name, parent, focus=Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._value = self._clean(value)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(round(8 * sc._f()))
+        self.choice = sc.Choice([(n, str(n)) for n in MAX_CHOICES] + [(self.OWN, T.CAP_OWN, T.CAP_OWN_TIP)],
+                                self._picked(), tooltip=tooltip, name=name, parent=self)
+        self.field = sc.NumberField(1, CAP_MOST, self._value, suffix=T.LENGTH_UNIT, tooltip=T.CAP_OWN_TIP,
+                                    name=T.CAP_OWN, parent=self)
+        row.addWidget(self.choice)
+        row.addWidget(self.field)
+        row.addStretch(1)
+        self.field.setVisible(self._picked() == self.OWN)
+        self.choice.changed.connect(self._chose)
+        self.field.changed.connect(self._typed)
 
-    def set_value(self, value):
+    @staticmethod
+    def _clean(value):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ValueError(f"max_chars: not a number: {value!r}")
-        if value not in [v for v, _l, _t in self._options]:
-            self.set_options(_cap_options(value), value)
+        return value
+
+    def _picked(self):
+        return self._value if self._value in MAX_CHOICES else self.OWN
+
+    def _chose(self, picked):
+        if picked == self.OWN:                       # the field opens on the number now: nothing written yet
+            self.field.set_value(self._value)
+            self.field.show()
+            self.field.setFocus(Qt.FocusReason.OtherFocusReason)
             return
-        super().set_value(value)
+        self.field.hide()
+        if picked != self._value:
+            self._value = picked
+            self.changed.emit(picked)
+
+    def _typed(self, n):
+        if n != self._value:
+            self._value = n
+            self.changed.emit(n)
+
+    def value(self):
+        return self._value
+
+    def set_value(self, value):
+        value = self._clean(value)
+        if value == self._value and self.choice.value() == self._picked():
+            return                               # (the page's refresh after any write: nothing moved)
+        self._value = value
+        self.choice.set_value(self._picked())
+        self.field.set_value(value)
+        self.field.setVisible(self._picked() == self.OWN)
+
+    def restyle(self):
+        self.choice.restyle()
+        self.field.restyle()
 
 
 # --- Spoilers -------------------------------------------------------------------------------------------------------- #

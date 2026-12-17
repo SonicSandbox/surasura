@@ -646,10 +646,15 @@ function okEntry(q) {                                  // a stored press is repl
   const m = Array.isArray(q.body.marks) && q.body.marks[0];
   return !!m && typeof m.word === "string" && (m.mark === "" || !!RANK[m.mark]);
 }
+const BUSY_RETRY_MS = 5000, BUSY_RETRY_MAX = 60000;
+let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 let QUEUE = [], QN = 0;
 try { QUEUE = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { QUEUE = []; }
 QUEUE = (Array.isArray(QUEUE) ? QUEUE : []).filter(okEntry).map((q) => Object.assign(q, { id: ++QN, sent: false }));
-function saveQueue() { try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {} }
+function saveQueue() {                                // (an empty queue: the busy wait starts short again, however it emptied)
+  if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
+  try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {}
+}
 function enqueue(q) {                                  // a newer press on the same thing replaces the waiting one, never an older
   const cur = QUEUE.find((x) => x.tag === q.tag);
   if (cur && cur.id > q.id) return false;
@@ -661,8 +666,6 @@ function enqueue(q) {                                  // a newer press on the s
 /* a busy library (RR-5ZAX2G): the waiting queue is sent again by itself, on a timer that slows while it stays busy (as
    the asks' look does) — never only at the next focus or press: an end card's mark kept ⧗ while he read on, and Connect,
    mining only pre-studied episodes, waited on it. Hidden or not: the window reads the mark, not this page */
-const BUSY_RETRY_MS = 5000, BUSY_RETRY_MAX = 60000;
-let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 function retryBusy() {
   if (BUSY_T || !QUEUE.length) return;
   BUSY_T = setTimeout(() => { BUSY_T = 0; flushQueue(); }, BUSY_WAIT);
@@ -749,7 +752,7 @@ async function flushQueue() {
     if (refused) await readState();                   // refused or stale: what the app has, drawn
   } finally {
     D.sending = false; settleWaits(); saveQueue();
-    if (busy) retryBusy(); else if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;     // free again: the next wait starts short
+    if (busy) retryBusy();
     if (sent) { drawWord(); rail.update("all"); } else redrawMarks();
   }
 }

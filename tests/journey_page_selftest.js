@@ -543,7 +543,8 @@
     if (group("busy")) {
       const B = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== E && page.canPre(i));
       ok("the busy checks have an episode never marked", B != null);
-      if (B != null) {
+      ok("(no asks look waiting: every timer this group lands is the retry's, never ASK_POLL_MS's)", ![...J.ASKS.values()].some((x) => x.state === "pending" || x.state === "running"));
+      if (B != null) try {
         const id = page.ep(B).id, queued = () => J.QUEUE().filter((q) => q.tag === "p:" + id);
         let busy = true, sent = 0;
         window.__J_DOOR_HOOK = (rt) => {
@@ -556,7 +557,7 @@
         ok("…a retry is set while the library is busy (no focus, no press needed)", landNow(J.BUSY_RETRY_MS));
         await settle(8);
         ok("…still busy at the retry: asked again, still waiting ⧗", sent > n0 && queued().length === 1 && page.ep(B).pre.wait === "queued", `${sent - n0} sent`);
-        ok("…and tried again later, twice the wait (never faster)", !landNow(J.BUSY_RETRY_MS) && J.BUSY_RETRY_MS > 0);
+        ok("…and not again at the first wait (it slows: the next is twice it, below)", !landNow(J.BUSY_RETRY_MS) && J.QUEUE().length > 0);
         busy = false;
         ok("(the next retry, twice the wait)", landNow(2 * J.BUSY_RETRY_MS));
         await settle(8);
@@ -571,8 +572,7 @@
         await settle(8); busy = false;
         ok("…sent at its next retry once free: ⧗ gone, nothing queued", landNow(2 * J.BUSY_RETRY_MS) && (await settle(8), !J.MWAIT.has(word) && J.MARK.get(word) === "known" && !J.QUEUE().length), J.MWAIT.get(word));
         J.markWord("known", W); await settle(6);      // (back to no mark)
-        window.__J_DOOR_HOOK = null;
-      }
+      } finally { window.__J_DOOR_HOOK = null; }
     }
 
     if (group("door")) {

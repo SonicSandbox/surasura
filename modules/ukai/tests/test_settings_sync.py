@@ -95,9 +95,9 @@ def _row(row_id):
 # --- hello ---------------------------------------------------------------------------------------------------------- #
 def test_hello_carries_all_three_options_with_their_change_times_and_no_say_by_default(door_):
     """A fresh Surasura has no say on any (null, never changed: 0) — Ukai's own boxes decide, as before. v5's two fields
-    stay for an older Ukai, the contract number goes up to 6 (7 since UKAI-PAIR-1)."""
+    stay for an older Ukai, the contract number goes up to 6 (7 since UKAI-PAIR-1, 8 since UKAI-TIDY)."""
     got = _hello(door_)
-    assert got["contract"] == ukai.CONTRACT == 7
+    assert got["contract"] == ukai.CONTRACT == 8
     assert got["settings"] == {f: {"value": None, "at": 0} for f in FIELDS}
     assert got["auto_record"] is None and got["youtube_add"] is None and "badge" not in got
 

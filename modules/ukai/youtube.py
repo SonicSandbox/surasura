@@ -57,6 +57,7 @@ ABSENT = "This Surasura has no YouTube downloader."
 OFF = "Surasura's YouTube downloader is off: turn on YouTube transcripts in Settings → Content."
 TICK = ("Surasura's YouTube downloader needs your OK first: open + Add → YouTube… in Surasura and tick "
         "“I understand the risks”.")
+RISK_KEY = "youtube_risk_acknowledged"          # the downloader's own tick: one setting, also set from Ukai (v8)
 RUNNING = "These links are being downloaded already: their transcripts come into New arrivals as they're read."
 NO_LIBRARY = "No library is open in Surasura: send them again once one is."
 STARTED = "YouTube links from Ukai: downloading their transcripts ({n} links)…"
@@ -264,15 +265,18 @@ def removed(held, video):
         held.opener.close()
 
 
+def _downloader_here():
+    import importlib.util
+    try:
+        return importlib.util.find_spec("modules.youtube_downloader") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def refused(values):
     """Why the links aren't taken (the 409's words), or None: the downloader is here, on and its risk tick given —
     never past the tick."""
-    import importlib.util
-    try:
-        here = importlib.util.find_spec("modules.youtube_downloader") is not None
-    except (ImportError, ValueError):
-        here = False
-    if not here:
+    if not _downloader_here():
         return ABSENT
     if not values.get("enable_youtube_transcripts"):
         return OFF
@@ -357,8 +361,8 @@ def route(writer, settings, start, runs=None):
         why = ABSENT if start is None else refused(values)
         if not why and auto and values.get("ukai_youtube_add") == "off":   # his Off here holds, whatever Ukai heard
             why = AUTO_OFF
-        if why:
-            raise door.RouteError(why, "refused", 409)
+        if why:                                     # (`risk`: the tick alone is missing — a v8 Ukai offers it in place)
+            raise door.RouteError(why, "risk" if why == TICK else "refused", 409)
         held = writer()
         if held is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
@@ -378,6 +382,54 @@ def route(writer, settings, start, runs=None):
             raise
         return {"queued": len(urls)}
     return youtube
+
+
+def risk_words():
+    """(label, tip): the downloader's own risk tick words (`modules.youtube_downloader.risk_words`), sent to Ukai with
+    each answer, so both sides say the same; None without the downloader."""
+    try:
+        from modules.youtube_downloader import risk_words as words
+        return words()
+    except Exception:
+        return None
+
+
+def risk_routes(settings, change):
+    """`GET` and `POST /v1/youtube/risk` (paired; UKAI-TIDY, CONTRACT.md v8) -> (get, post): the downloader's risk
+    tick, Surasura's one setting (`youtube_risk_acknowledged`), read and set from Ukai — Ukai keeps no copy. Each
+    answers {"ticked", "words", "tip", "why"}: the tick, the downloader's own words for it (`risk_words`: one source),
+    and why Surasura would still refuse YouTube links (`refused`'s words; None when it would take them: Ukai offers
+    *Send* only then). The POST's body {"schema": 1, "ticked": true|false} sets it as the downloader's window does,
+    compared and queued in one step (`change`: `SettingsService.set_if`). 409 without the downloader; 400 a body it
+    can't take; 503 no window to keep it."""
+    from app import door
+
+    def answer(held):
+        words = risk_words()
+        if words is None:
+            raise door.RouteError(ABSENT, "refused", 409)
+        return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "why": refused(held)}
+
+    def get(_call):
+        return answer(settings())
+
+    def post(call):
+        body = call.json()
+        ticked = body.get("ticked") if body.get("schema") == SCHEMA else None
+        if not isinstance(ticked, bool):
+            raise door.RouteError('the body must be {"schema": 1, "ticked": true|false}', "body", 400)
+        if risk_words() is None:
+            raise door.RouteError(ABSENT, "refused", 409)
+        if change is None:
+            raise door.RouteError("Surasura can't keep settings now: try again later", "busy", 503)
+        seen = {}
+
+        def decide(held):
+            seen["held"] = held
+            return {} if (held.get(RISK_KEY) is True) == ticked else {RISK_KEY: ticked}
+        changes = change(decide)
+        return answer(dict(seen["held"], **changes))
+    return get, post
 
 
 def watched_route(writer, settings, runs, landed=None):

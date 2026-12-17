@@ -92,7 +92,8 @@ def test_never_past_the_downloaders_switch_or_its_risk_tick(run, monkeypatch):
                           ({"enable_youtube_transcripts": True, "youtube_risk_acknowledged": "yes"}, youtube.TICK),
                           ({"youtube_risk_acknowledged": True}, youtube.OFF)):
         held["settings"] = values
-        assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": words, "kind": "refused"})
+        kind = "risk" if words == youtube.TICK else "refused"        # (v8: only the missing tick, offered in Ukai)
+        assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": words, "kind": kind})
     held["settings"] = dict(ON)
     monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)      # (the downloader's folder gone)
     assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": youtube.ABSENT, "kind": "refused"})

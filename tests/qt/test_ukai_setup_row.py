@@ -54,10 +54,13 @@ def test_a_browser_press_starts_it_on_a_worker_and_copies_its_page(qapp, fakes, 
     monkeypatch.setattr(ukai_setup, "open_browser",
                         lambda browser, found: asked.append((browser, found)) or ("X:/ukai", "edge://extensions"))
     page, shell = _make(fakes, tmp_path)
+    chosen = []
+    shell.want_ukai = chosen.append
     assert wait_until(lambda: not _setup(page)["edge"].isHidden())
     _setup(page)["edge"].click()
     assert wait_until(lambda: QApplication.clipboard().text() == "edge://extensions")
     assert asked == [("edge", [EDGE])]
+    assert chosen == [True], "the learner chose Ukai: the door listens for it from now on (UKAI-SETUP)"
     assert page.live.said[-1] == S.UKAI_PAGE_COPIED.format(page="edge://extensions", browser="Edge")
     page.close()
 
@@ -65,22 +68,28 @@ def test_a_browser_press_starts_it_on_a_worker_and_copies_its_page(qapp, fakes, 
 def test_the_folder_press_copies_the_folders_path(qapp, fakes, tmp_path, monkeypatch):
     monkeypatch.setattr(ukai_setup, "browsers", lambda: [])
     monkeypatch.setattr(ukai_setup, "open_folder", lambda: "X:/local/ukai")
-    page, _shell = _make(fakes, tmp_path)
+    page, shell = _make(fakes, tmp_path)
+    chosen = []
+    shell.want_ukai = chosen.append
     _setup(page)["folder"].click()
     assert wait_until(lambda: QApplication.clipboard().text() == "X:/local/ukai")
+    assert chosen == [True]
     assert page.live.said[-1] == S.UKAI_FOLDER_COPIED
     page.close()
 
 
 def test_a_folder_that_cant_be_made_is_said_in_the_bar(qapp, fakes, tmp_path, monkeypatch):
     monkeypatch.setattr(ukai_setup, "browsers", lambda: [])
-    page, _shell = _make(fakes, tmp_path)
+    page, shell = _make(fakes, tmp_path)
+    chosen = []
+    shell.want_ukai = chosen.append
 
     def refused():
         raise OSError("no Ukai inside")
     monkeypatch.setattr(ukai_setup, "open_folder", refused)
     _setup(page)["folder"].click()
     assert wait_until(lambda: page.live.said and page.live.said[-1] == S.UKAI_SETUP_FAILED.format(why="no Ukai inside"))
+    assert chosen == [], "no folder to load: nothing chosen, nothing listens"
     page.close()
 
 

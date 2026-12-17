@@ -6,8 +6,8 @@ What a wrong answer would cost a learner: a web page, another extension or a rep
 with it posting into their library or reading what waits to be recorded); a pairing nobody allowed; a *Not now* that
 pairs anyway; another extension (not Ukai) getting as far as a card the learner might allow; *Forget Ukai* that
 still lets the old token in until a restart; the token in settings.json (it ships in
-the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and,
-until Ukai 1.0 ships with it, any of this switched on.
+the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and
+(UKAI-SETUP, 3.0.28: the switch on, Ukai inside) a door listening for Ukai on a learner's PC who never chose it.
 
 Through the real door on a free loopback port (EXT_PORT moved off 27631 whenever the class is on). Ukai's own
 requests carry no lines of a language: the paired route is fed real ja / zh subtitle lines from `tests/Test Resources`.
@@ -109,20 +109,24 @@ def _cues(resources, lang, name):
     return [[s.start.ordinal / 1000, s.end.ordinal / 1000, s.text] for s in subs[:3]]
 
 
-# --- still off ----------------------------------------------------------------------------------------------------- #
-def test_the_door_class_stays_off_so_nothing_pairs_until_ukai_ships():
-    """Sonic's condition (U12): Ukai 1.0 and Surasura's half ship in one go, so the pairing lands switched off."""
-    assert door.EXTENSION_ON is False
+# --- on as shipped, listening only for a learner who chose Ukai (UKAI-SETUP) --------------------------------------- #
+def test_the_door_class_is_on_as_shipped_so_ukai_inside_can_pair():
+    """3.0.28 ships Ukai inside Surasura (Sonic, 2026-12-17): the build's switch is on; whether anything listens is
+    the learner's choice (below)."""
+    assert door.EXTENSION_ON is True
 
 
-def _start_door_with(monkeypatch, on):
-    """`shell.start_door` with a stand-in window and door.start recorded -> (the extension it was handed, asked)."""
+def _start_door_with(monkeypatch, on, chosen=False):
+    """`shell.start_door` with a stand-in window and door.start recorded -> ([(the extension it was handed,
+    listen)], built)."""
     from app.qt import shell
     from app.services import journey_door
     monkeypatch.setattr(door, "EXTENSION_ON", on)
     monkeypatch.setattr(journey_door, "enabled", lambda: True)
+    monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
     started, built = [], []
-    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None: started.append(extension))
+    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True:
+                        started.append((extension, listen)))
 
     class Window:
         def door_routes(self):
@@ -132,18 +136,164 @@ def _start_door_with(monkeypatch, on):
             built.append(True)
             return "ukai's class"
 
+        def ukai_chosen(self):
+            return chosen
+
     shell.start_door(Window()).join(10)
     return started, built
 
 
 def test_while_off_the_window_hands_the_door_no_ukai_class_and_builds_no_pairing(monkeypatch):
-    started, built = _start_door_with(monkeypatch, False)
-    assert started == [None] and built == [], "off: no pairing made, no card possible, nothing on 27631"
+    """The switch off (a build without Ukai): no pairing made, no card possible, nothing on 27631."""
+    started, built = _start_door_with(monkeypatch, False, chosen=True)
+    assert started == [(None, False)] and built == []
 
 
-def test_once_on_the_window_hands_the_door_ukais_class_with_its_pairing(monkeypatch):
-    started, built = _start_door_with(monkeypatch, True)
-    assert started == ["ukai's class"] and built == [True]
+def test_on_the_window_hands_the_door_ukais_class_listening_only_once_chosen(monkeypatch):
+    """On: the class and its pairing are built (no socket: the pairing is a file read), and the door is told to
+    listen only when the learner chose Ukai."""
+    assert _start_door_with(monkeypatch, True) == ([("ukai's class", False)], [True])
+    assert _start_door_with(monkeypatch, True, chosen=True) == ([("ukai's class", True)], [True])
+
+
+class _Settings:
+    """The window's settings service as `ukai_chosen` / `want_ukai` use it (`get()`, `set(changes)`)."""
+
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+
+    def get(self):
+        return dict(self.values)
+
+    def set(self, changes):
+        self.values.update(changes)
+
+
+def _chooser(tmp_path, settings):
+    """A stand-in window with the real `ShellWindow.ukai_chosen` / `want_ukai` and a real pairing in `tmp_path`."""
+    from types import SimpleNamespace
+
+    from app.qt import shell
+
+    class Window:
+        ukai_chosen = shell.ShellWindow.ukai_chosen
+        want_ukai = shell.ShellWindow.want_ukai
+
+        def __init__(self):
+            self.services = SimpleNamespace(settings=settings)
+
+        def door_routes(self):
+            return {}
+
+        def ukai_extension(self):
+            self.ukai_pairing = up.Pairing(lambda request: None, where=str(tmp_path / "roaming" / up.FILE))
+            return self.ukai_pairing.extension({})
+
+    return Window()
+
+
+def _real_door(monkeypatch, window):
+    """`shell.start_door` with the real door on a free port -> the door (stopped by the caller)."""
+    from app.qt import shell
+    from app.services import journey_door
+    monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    monkeypatch.setattr(journey_door, "enabled", lambda: True)
+    monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
+    shell.start_door(window).join(10)
+    return door.current()
+
+
+def test_a_fresh_profile_has_nothing_listening_for_ukai_until_the_press_opens_it(tmp_path, monkeypatch):
+    """The lead's rule (3.0.28): a learner who never pressed *Add Ukai to your browser* and holds no pairing has no
+    listener on EXT_PORT — then the press (`want_ukai(True)`, as Tools' buttons call it) opens it at once, keeps the
+    choice in settings, and Ukai's hello is answered; *Forget Ukai* (`want_ukai(False)`) closes it at once."""
+    settings = _Settings()
+    window = _chooser(tmp_path, settings)
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d is not None and d.port is not None, "the page's class opens all the same"
+        assert d.ext_port is None and not [t for t in threading.enumerate() if t.name == "ukai-door"]
+        window.want_ukai(True)
+        assert settings.values == {"ukai_chosen": True}
+        assert d.ext_port is not None
+        assert _ask(d, "GET", "/v1/hello")[0] == 200
+        port = d.ext_port
+        window.want_ukai(False)
+        assert settings.values == {"ukai_chosen": False} and d.ext_port is None
+        import socket
+        with pytest.raises(OSError):
+            socket.create_connection((door.HOST, port), timeout=2).close()
+        window.want_ukai(True)                          # pressed again: open again (once)
+        assert d.ext_port is not None
+        window.want_ukai(True)
+        assert len([t for t in threading.enumerate() if t.name == "ukai-door"]) == 1
+    finally:
+        door.stop()
+
+
+def test_after_a_restart_the_choice_or_a_pairing_on_record_opens_the_listener(tmp_path, monkeypatch):
+    """The next start reads what the learner did: `ukai_chosen` kept by the press, or a pairing on record from
+    before that key (a learner who paired) — either opens the listener; Forget left neither, so the start after it
+    has none."""
+    window = _chooser(tmp_path, _Settings({"ukai_chosen": True}))
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d.ext_port is not None
+    finally:
+        door.stop()
+    keystore = tmp_path / "roaming" / up.FILE
+    keystore.parent.mkdir(parents=True)
+    keystore.write_text(json.dumps({"origin": ORIGIN, "token": "t" * 32, "version": "1.0.0", "at": 0}),
+                        encoding="utf-8")
+    window = _chooser(tmp_path, _Settings())
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d.ext_port is not None, "paired before the key: still listening"
+        window.ukai_pairing.forget()
+        window.want_ukai(False)
+        assert d.ext_port is None
+    finally:
+        door.stop()
+    d = _real_door(monkeypatch, _chooser(tmp_path, window.services.settings))
+    try:
+        assert not keystore.exists() and d.ext_port is None, "forgotten: nothing listens at the next start"
+    finally:
+        door.stop()
+
+
+def test_a_press_while_the_door_was_starting_is_followed_once_it_is_up(tmp_path, monkeypatch):
+    """The press can land between the start's read of the choice and the door opening: the window reads the choice
+    again once its door is up and follows it — both ways (a press opens it, a Forget closes it)."""
+    settings = _Settings()
+    window = _chooser(tmp_path, settings)
+    real = window.ukai_chosen
+    reads = []
+
+    def chosen():                                       # the press lands right after the start's first read
+        reads.append(real())
+        if len(reads) == 1:
+            settings.values["ukai_chosen"] = True
+        return reads[-1]
+    window.ukai_chosen = chosen
+    d = _real_door(monkeypatch, window)
+    try:
+        assert reads == [False, True] and d.ext_port is not None
+    finally:
+        door.stop()
+    reads.clear()
+    settings.values["ukai_chosen"] = True
+
+    def forgot():
+        reads.append(real())
+        if len(reads) == 1:
+            settings.values["ukai_chosen"] = False
+        return reads[-1]
+    window.ukai_chosen = forgot
+    d = _real_door(monkeypatch, window)
+    try:
+        assert reads == [True, False] and d.ext_port is None
+    finally:
+        door.stop()
 
 
 # --- one Allow ----------------------------------------------------------------------------------------------------- #

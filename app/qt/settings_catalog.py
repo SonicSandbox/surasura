@@ -750,7 +750,7 @@ ROWS = (
     # and the large model already there (never downloads one), so the switch alone is enough here
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
-    _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
+    _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: with the door's switch; under hato's name
     # UKAI-SETUP (3.0.28): Ukai ships inside Surasura — its browser buttons, its folder, the steps behind its ?
     _row("ukai_setup", "tools", "custom", when=_module("ukai_on")),
     # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY: the last change wins,
@@ -805,6 +805,8 @@ NOT_SHOWN = {
     "ukai_badge_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
     "ukai_auto_record_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
     "ukai_youtube_add_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
+    "ukai_chosen": "state: *Add Ukai to your browser* pressed (UKAI-SETUP; the press is its row): the door listens for "
+                   "Ukai only after it or with a pairing; *Forget Ukai* clears it",
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",

@@ -621,6 +621,18 @@ def _ukai_waits():
         return 0
 
 
+def _want_ukai(shell, on):
+    """(A worker.) The learner's choice of Ukai kept and said to the door (`ShellWindow.want_ukai`); a window without
+    it (a test's) skips it. Never fails the press it follows: logged."""
+    want = getattr(shell, "want_ukai", None)
+    if want is None:
+        return
+    try:
+        want(on)
+    except Exception as e:
+        applog.log("settings", f"Ukai's door: {e!r}")
+
+
 def _let_go(signal, slot):
     try:
         signal.disconnect(slot)
@@ -1353,7 +1365,11 @@ class Live(QObject):
         pairing = getattr(self.shell, "ukai_pairing", None)
         if pairing is None:
             return
-        self._press("ukai", "forget", pairing.forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
+
+        def forget():                   # then the door stops listening for Ukai (UKAI-SETUP): no pairing left
+            pairing.forget()
+            _want_ukai(self.shell, False)
+        self._press("ukai", "forget", forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
                     failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[1]), "ukai"))
 
     def _ukai_browsers(self, found):
@@ -1380,7 +1396,11 @@ class Live(QObject):
         def started(got):
             QApplication.clipboard().setText(got[1])
             self.say(S.UKAI_PAGE_COPIED.format(page=got[1], browser=name), "ukai_setup")
-        self._press("ukai_setup", browser, ukai_setup.open_browser, browser, part.get("found"), then=started,
+        def start(*args):               # the learner chose Ukai: the door listens for it now (UKAI-SETUP)
+            got = ukai_setup.open_browser(*args)
+            _want_ukai(self.shell, True)
+            return got
+        self._press("ukai_setup", browser, start, browser, part.get("found"), then=started,
                     failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
                     key=f"settings:ukai_setup:{browser}")
 
@@ -1392,7 +1412,11 @@ class Live(QObject):
         def shown(path):
             QApplication.clipboard().setText(path)
             self.say(S.UKAI_FOLDER_COPIED, "ukai_setup")
-        self._press("ukai_setup", "folder", ukai_setup.open_folder, then=shown,
+        def show():
+            got = ukai_setup.open_folder()
+            _want_ukai(self.shell, True)
+            return got
+        self._press("ukai_setup", "folder", show, then=shown,
                     failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
                     key="settings:ukai_setup:folder")
 

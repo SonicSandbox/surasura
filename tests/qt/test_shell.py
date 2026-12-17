@@ -88,10 +88,11 @@ def test_the_keyboard_reaches_every_tab_and_space_opens_its_page(window):
     QTest.keyClick(window.report_button, Qt.Key.Key_Tab)
     assert QApplication.focusWidget() is window.tab_buttons["current"]
     reached = [QApplication.focusWidget()]
-    for _ in range(2):
+    for _ in range(3):
         QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Right)
         reached.append(QApplication.focusWidget())
-    assert reached == [window.tab_buttons["current"], window.tab_buttons["finished"], window.tab_buttons["settings"]]
+    assert reached == [window.tab_buttons["current"], window.tab_buttons["finished"], window.tab_buttons["stats"],
+                       window.tab_buttons["settings"]]
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
     assert window.current_tab() == "settings"
     assert window.pages.currentWidget() is window.page_widgets["settings"]

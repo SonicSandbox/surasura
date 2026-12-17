@@ -1,0 +1,617 @@
+"""The Stats page's figures (Sonic's feature 1, 2026-12-13): counted only from what Surasura already keeps — no new
+stored data, nothing written. The rules are plain functions over plain rows (this module's first half); `read` (its
+second half) gathers those rows for a language, read only. The window only draws what they return.
+
+- **Words known over time** (`known_over_time`): KnownWord.json's known entries by `created`, the date the word became
+  known (`anki_sync._entry`). A word once, at its earliest date (known again after a lapse appends an entry).
+- **Cards made** (`made_over_time`): the library store's `made_words` rows by `made_at`.
+- **Hours watched** (`hours_watched`): each watched item's file hours (`word_selection.file_hours`' rule) by the month
+  of `watched_at` (Kura-WD: NULL for a mark made before the dates; counted, under *before dates*).
+- **Coverage per show** (`coverage_by_show`): each show's items' newest-Generate snapshot (the growth table's `last`),
+  summed known over summed counted, as the window's own row (`view_rows._row`, `pct_of`); in library order.
+
+The Stats tab's Overview (the user's mock, 2026-12-17) adds: what you know of Current (`current_known`), the hours of
+Finished (`finished_hours`), a figure's this month (`this_month`), the known words' milestones (`milestones`) and
+Piyo's progress (`practice_rounds.progress`, read only while rounds are kept).
+
+A month is "YYYY-MM"; a figure's months run from its first to its last with none skipped, so a chart's steps are even.
+"""
+import math
+from datetime import datetime, timezone
+
+CURRENT = ("now", "soon")                            # the Current tab's tiers (`library_store.CURRENT`)
+FINISHED = "graduated"                                # the Finished tab's
+MILESTONES = (1000, 2500, 5000, 7500, 10000, 15000, 20000, 30000)     # known words: the road's stops (PROVISIONAL)
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+EMPTY = {"total": 0, "undated": 0, "months": []}      # (read only: `empty()` for a figure of one's own)
+FIRST_YEAR = 2000                                     # a date before it (0, a placeholder) or past next year: undated
+
+
+def empty():
+    return {"total": 0, "undated": 0, "months": []}
+
+
+# --- the rules ---------------------------------------------------------------------------------------------------- #
+def month_of(when):
+    """A date as Surasura writes one -> "YYYY-MM", or None when it can't be read. An ISO text ("2026-10-03T09:00:00",
+    `anki_sync._now_iso`; the store's `_now()`), or a number of milliseconds (or seconds) since 1970, UTC (an imported
+    entry's)."""
+    if isinstance(when, bool) or when is None:
+        return None
+    head = None
+    if isinstance(when, (int, float)):
+        try:
+            seconds = when / 1000.0 if abs(when) > 1e11 else float(when)
+            head = datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m")
+        except (OverflowError, OSError, ValueError):
+            return None
+    elif isinstance(when, str) and len(when) >= 7:
+        head = when[:7]
+        try:
+            datetime.strptime(head, "%Y-%m")
+        except ValueError:
+            return None
+    if head is None or not FIRST_YEAR <= int(head[:4]) <= datetime.now().year + 1:
+        return None                                   # a placeholder (0, 1970) or a far year: never a chart's span
+    return head
+
+
+def _months_between(first, last):
+    """Every month from `first` to `last` ("YYYY-MM"), both in."""
+    y, m = int(first[:4]), int(first[5:7])
+    out = []
+    while True:
+        here = f"{y:04d}-{m:02d}"
+        out.append(here)
+        if here >= last:
+            return out
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+
+
+def _by_month(dated, running=False, start=0):
+    """{month: amount} -> [[month, amount], …] from the first month to the last, none skipped (a missing month 0);
+    `running`: each month the total so far, from `start`."""
+    if not dated:
+        return []
+    months = _months_between(min(dated), max(dated))
+    out, total = [], start
+    for m in months:
+        here = dated.get(m, 0)
+        if running:
+            total += here
+            out.append([m, total])
+        else:
+            out.append([m, here])
+    return out
+
+
+def known_over_time(entries):
+    """KnownWord.json's entries -> {"total", "undated", "months": [[month, words known by its end], …]}: the entries
+    the app counts known, each word as it counts one (`anki_sync._is_known`: KNOWN or on a card; `_norm`: NFKC,
+    spaces trimmed — so `total` is `anki_sync.count_known`'s), a word once at its earliest readable date; one with no
+    readable date counted from the start (in every month's total, and `undated`)."""
+    from app.anki_sync import _is_known, _norm
+    first = {}
+    for entry in entries or ():
+        if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
+            continue
+        word = _norm(entry.get("dictForm"))
+        if not word:
+            continue
+        m = month_of(entry.get("created"))
+        if word not in first:
+            first[word] = m
+        elif m is not None and (first[word] is None or m < first[word]):
+            first[word] = m
+    if not first:
+        return empty()
+    undated = sum(1 for m in first.values() if m is None)
+    dated = {}
+    for m in first.values():
+        if m is not None:
+            dated[m] = dated.get(m, 0) + 1
+    return {"total": len(first), "undated": undated, "months": _by_month(dated, running=True, start=undated)}
+
+
+def made_over_time(made_at):
+    """The cards' dates (`Store.made_dates`: one a card) -> {"total", "undated", "months": [[month, cards made in it],
+    …]}."""
+    dated, total, undated = {}, 0, 0
+    for when in made_at or ():
+        total += 1
+        m = month_of(when)
+        if m is None:
+            undated += 1
+        else:
+            dated[m] = dated.get(m, 0) + 1
+    return {"total": total, "undated": undated, "months": _by_month(dated)}
+
+
+def hours_watched(items, hours_of):
+    """The library's items and `hours_of(rel_path)` -> hours or None -> {"total", "undated", "months": [[month, hours
+    watched in it], …]}: every watched item's hours (none known: 0), by the month it was marked watched."""
+    dated, total, undated = {}, 0.0, 0.0
+    for item in items or ():
+        if not item.get("watched"):
+            continue
+        try:
+            hours = float(hours_of(item.get("rel_path")) or 0.0)
+        except (TypeError, ValueError):
+            hours = 0.0
+        if not math.isfinite(hours) or hours < 0:
+            hours = 0.0                                   # one file's odd length: none, never the figure's
+        total += hours
+        m = month_of(item.get("watched_at"))
+        if m is None:
+            undated += hours
+        else:
+            dated[m] = dated.get(m, 0.0) + hours
+    return {"total": total, "undated": undated, "months": _by_month(dated)}
+
+
+def coverage_by_show(items, works, last):
+    """The library's items, its works {id: {"title", …}} and each item's newest-Generate snapshot {item id: {"known",
+    "counted"}} -> [[show key, its name, % known (to a tenth), known, counted], …] in library order (a show's first
+    item's `ord`): known over counted summed per show, as the window's row. A show is the window's own
+    (`view_rows._show_key`: its work, else its folder, else the file) and named as the window names it
+    (`_show_name`: the work's title, else its channel, else the folder, else the file). A show with nothing counted
+    (never Generated) is left out. The key is "w<work id>", "f<folder>" or "f<item id>"."""
+    from app.services.view_rows import _show_key, _show_name, pct_of
+    shows = {}
+    for item in sorted(items or (), key=lambda it: (it.get("ord") is None, it.get("ord") or 0, it.get("id") or 0)):
+        kind, value = _show_key(item)
+        key = f"{kind}{value}"
+        row = shows.get(key)
+        if row is None:
+            row = shows[key] = [_show_name((works or {}).get(item.get("work_id")) or {}, item), 0, 0]
+        snap = (last or {}).get(item.get("id"))
+        if snap:
+            try:
+                known, counted = int(snap.get("known") or 0), int(snap.get("counted") or 0)
+            except (TypeError, ValueError):
+                continue                                  # one odd snapshot: that file not counted, never the table
+            row[1] += known
+            row[2] += counted
+    out = []
+    for key, (name, known, counted) in shows.items():
+        pct = pct_of(known, counted)
+        if pct is None:
+            continue
+        out.append([key, name, round(pct, 1), known, counted])
+    return out
+
+
+def current_known(items, last):
+    """The items (each with its `tier`) and each one's newest-Generate snapshot {item id: {"known", "counted"}} ->
+    {"pct" (None with nothing counted), "titles", "known", "counted"}: what you know of the Current tab — known over
+    counted summed across its items (Now and Soon), and how many of its titles (shows, as `coverage_by_show` groups
+    them) have anything counted."""
+    from app.services.view_rows import _show_key, pct_of
+    known = counted = 0
+    titles = set()
+    for item in items or ():
+        if item.get("tier") not in CURRENT:
+            continue
+        snap = (last or {}).get(item.get("id"))
+        if not snap:
+            continue
+        try:
+            k, c = int(snap.get("known") or 0), int(snap.get("counted") or 0)
+        except (TypeError, ValueError):
+            continue
+        if c <= 0:
+            continue
+        known += k
+        counted += c
+        titles.add(_show_key(item))
+    pct = pct_of(known, counted)
+    return {"pct": pct, "titles": len(titles), "known": known, "counted": counted}     # unrounded: the page rounds down
+
+
+def finished_hours(items, hours_of):
+    """The watched hours of the Finished tab's items (`hours_watched`' rule, its total only)."""
+    return hours_watched([it for it in items or () if it.get("tier") == FINISHED], hours_of)["total"]
+
+
+def this_month(figure, month, running=False):
+    """A figure's amount in `month` ("YYYY-MM", this month): its newest month's, when that is `month`, else 0.
+    `running` (known words): the month's gain over the month before (its first month: over what came undated)."""
+    months = (figure or {}).get("months") or []
+    if not months or months[-1][0] != month:
+        return 0
+    value = months[-1][1]
+    if not running:
+        return value
+    before = months[-2][1] if len(months) > 1 else (figure.get("undated") or 0)
+    return value - before
+
+
+def milestones(known):
+    """The known words' figure -> [[month, tier], …]: each of `MILESTONES` with the first month whose total reached it.
+    A tier reached before the dates began (by the undated words alone) has no month: left out."""
+    out = []
+    start = (known or {}).get("undated") or 0
+    for tier in MILESTONES:
+        if start >= tier:
+            continue
+        for month, total in (known or {}).get("months") or ():
+            if total >= tier:
+                out.append([month, tier])
+                break
+    return out
+
+
+# --- Media: a row a title, its sorts and filters ------------------------------------------------------------------ #
+SORTS = ("easiest", "known", "hours", "cards", "recent")
+STATUSES = ("all", "current", "finished", "ready")
+KINDS = ("shows", "films", "youtube", "reading", "audio", "other")
+_KIND = {"anime": "shows", "drama": "shows", "movie": "films", "youtube": "youtube", "podcast": "audio",
+         "audiobook": "audio", "book": "reading", "lightnovel": "reading", "manga": "reading", "text": "reading",
+         "game": "other", None: "shows"}       # no type and no guess: a video (*Video*, G2.2-5), a show's
+
+
+def kind_of(media_type):
+    """A title's media type (`library_store.MEDIA_TYPES`, or None) -> the tab's kind filter."""
+    return _KIND.get(media_type, "other")
+
+
+def titles(items, works, snaps, numbers, hours_of, cards):
+    """The library's titles for Media -> [{key, title, status, kind, episodes, pct, lines, new, eps, ready, hours,
+    cards, done}], in library order. A title is a show as `coverage_by_show` groups them; New arrivals' aren't titles
+    yet. `snaps`: {item id: newest-Generate {"known", "counted", "unknown"}}; `numbers`: the window's live numbers
+    {item id: (known, counted, n_new, ks)} (the Current list's *N new* and *Known sentences*), {} without the window;
+    `hours_of(rel_path)`; `cards`: {item id: cards made from it}.
+
+    - status: "current" with an episode in Current, else "finished" with one in Finished, else "goal".
+    - kind: the work's media type, else the app's guess from its files (`library_store.media_type_guess`).
+    - pct: known over counted summed (the last Generate's); lines: Known sentences' clear over sentences summed.
+    - eps: each episode's new words, in order — the live *N new*, else the snapshot's unknown words; new: their mean.
+    - ready: Current's unwatched episodes with no new words; done: the month its last episode was finished, when
+      finished."""
+    from app.library_store import media_type_guess
+    from app.services.view_rows import _show_key, _show_name, pct_of
+    shows = {}
+    for item in sorted(items or (), key=lambda it: (it.get("ord") is None, it.get("ord") or 0, it.get("id") or 0)):
+        if item.get("tier") not in CURRENT + (FINISHED, "goal"):
+            continue
+        shows.setdefault(_show_key(item), []).append(item)
+    out = []
+    for key, eps in shows.items():
+        work = (works or {}).get(eps[0].get("work_id")) or {}
+        tiers = {it.get("tier") for it in eps}
+        status = "current" if tiers & set(CURRENT) else ("finished" if FINISHED in tiers else "goal")
+        media = work.get("media_type")
+        if not media:
+            counts = {}
+            for it in eps:
+                counts[it.get("source_type")] = counts.get(it.get("source_type"), 0) + 1
+            media = media_type_guess(counts, work.get("anilist_id"), work.get("tmdb_id"))
+        known = counted = sentences = clear = 0
+        new, ready = [], 0
+        for it in eps:
+            snap = (snaps or {}).get(it.get("id")) or {}
+            live = (numbers or {}).get(it.get("id"))
+            try:
+                known += int(snap.get("known") or 0)
+                counted += int(snap.get("counted") or 0)
+            except (TypeError, ValueError):
+                pass
+            n = live[2] if live and len(live) > 2 and live[2] is not None else snap.get("unknown")
+            if isinstance(n, (int, float)) and not isinstance(n, bool):
+                new.append(int(n))
+                if n == 0 and it.get("tier") in CURRENT and not it.get("watched"):
+                    ready += 1
+            ks = live[3] if live and len(live) > 3 else None
+            if ks and ks[0]:
+                sentences += ks[0]
+                clear += ks[1]
+        dates = [month_of(it.get("graduated_at")) for it in eps if it.get("tier") == FINISHED]
+        dates = [d for d in dates if d]
+        out.append({"key": f"{key[0]}{key[1]}", "title": _show_name(work, eps[0]), "status": status,
+                    "kind": kind_of(media), "episodes": len(eps), "pct": pct_of(known, counted),
+                    "lines": pct_of(clear, sentences), "eps": new, "new": sum(new) / len(new) if new else None,
+                    "ready": ready, "hours": hours_watched(eps, hours_of)["total"],
+                    "cards": sum(int((cards or {}).get(it.get("id")) or 0) for it in eps),
+                    "done": max(dates) if status == "finished" and dates else None})
+    return out
+
+
+def sort_titles(rows, sort):
+    """Media's rows in `sort`'s order (`SORTS`): easiest — the fewest new words an episode; known — the most known;
+    hours; cards; recent — the latest finished. A row with no figure for it goes last, in its order."""
+    def figure(r):
+        return {"easiest": r.get("new"), "known": r.get("pct"), "hours": r.get("hours"), "cards": r.get("cards"),
+                "recent": r.get("done")}[sort]
+    have = [r for r in rows if figure(r) is not None]
+    rest = [r for r in rows if figure(r) is None]
+    return sorted(have, key=figure, reverse=sort != "easiest") + rest
+
+
+def filter_titles(rows, status, kind):
+    """Media's rows of `status` ("all" for any; "ready": Current's with a ready episode) and `kind` (None: any)."""
+    def keeps(r):
+        if status == "ready":
+            return r.get("status") == "current" and (r.get("ready") or 0) > 0
+        return status == "all" or r.get("status") == status
+    return [r for r in rows if keeps(r) and (kind is None or r.get("kind") == kind)]
+
+
+# --- Hours and Words & cards ------------------------------------------------------------------------------------- #
+def _month_back(month, k):
+    y, m = int(month[:4]), int(month[5:7]) - k
+    while m < 1:
+        y, m = y - 1, m + 12
+    return f"{y:04d}-{m:02d}"
+
+
+def last_months(figure, month, count=12):
+    """A figure's `count` months ending with `month` (this month), oldest first, a month without one 0."""
+    have = dict((figure or {}).get("months") or [])
+    return [[m, have.get(m, 0)] for m in (_month_back(month, k) for k in range(count - 1, -1, -1))]
+
+
+def mean_lately(figure, month, months=3, running=False):
+    """A month's mean over the last `months` (this one in): a quiet month counts as 0. `running` (known words): the
+    mean gain, from the total before them (the undated words, when the figure began inside them)."""
+    if not (figure or {}).get("months"):
+        return 0
+    if not running:
+        return sum(v for _m, v in last_months(figure, month, months)) / months
+    first = figure["months"][0][0]
+    before_m = _month_back(month, months)
+    if before_m < first:
+        before = figure.get("undated") or 0
+    else:
+        before = max((v for m, v in figure["months"] if m <= before_m), default=figure.get("undated") or 0)
+    now = max((v for m, v in figure["months"] if m <= month), default=before)
+    return (now - before) / months
+
+
+def top_titles(rows, field, status=None, count=5):
+    """The `count` titles with the most `field` (of `status`, any when None), none with 0 -> (rows, how many more,
+    their `field` summed)."""
+    have = [r for r in rows or () if (status is None or r.get("status") == status) and (r.get(field) or 0) > 0]
+    have.sort(key=lambda r: r.get(field) or 0, reverse=True)
+    return have[:count], len(have[count:]), sum(r.get(field) or 0 for r in have[count:])
+
+
+def by_kind(rows):
+    """Hours by kind -> [[kind, hours], …], the most first; a kind with none left out."""
+    out = {}
+    for r in rows or ():
+        out[r.get("kind")] = out.get(r.get("kind"), 0.0) + float(r.get("hours") or 0)
+    return [[k, h] for k, h in sorted(out.items(), key=lambda kv: -kv[1]) if h > 0]
+
+
+def adds_up(known, cards, hours):
+    """Words & cards' *How it adds up* -> {cards_per_hour, words_per_hour (the known words gained since the first
+    dated month, an hour watched), carded (cards made over those words, %)}; None where it can't be said."""
+    months = (known or {}).get("months") or []
+    gained = months[-1][1] - months[0][1] if len(months) > 1 else 0
+    return {"cards_per_hour": cards / hours if hours > 0 else None,
+            "words_per_hour": gained / hours if hours > 0 and gained > 0 else None,
+            "carded": 100.0 * cards / gained if gained > 0 else None}
+
+
+def sweep(items, snaps, numbers):
+    """The clean sweep (Achievements): watched episodes with 0 new words now — the live *N new*, else the newest
+    Generate's unknown words (the count at watch time isn't kept) -> {"count", "first": the earliest one's watched
+    month, None without a date}."""
+    count, months = 0, []
+    for it in items or ():
+        if not it.get("watched"):
+            continue
+        live = (numbers or {}).get(it.get("id"))
+        new = live[2] if live and len(live) > 2 and live[2] is not None else ((snaps or {}).get(it.get("id")) or {}
+                                                                              ).get("unknown")
+        if new == 0:
+            count += 1
+            m = month_of(it.get("watched_at"))
+            if m:
+                months.append(m)
+    return {"count": count, "first": min(months) if months else None}
+
+
+# --- Piyo ------------------------------------------------------------------------------------------------------- #
+LIGHT_KINDS = ("quiz", "recognize", "cloze")    # quick recognition rounds alone: light exercises (PROVISIONAL)
+
+
+def piyo_mode(progress):
+    """How the learner practises with Piyo, from the kinds of rounds kept (`progress(detail=True)`'s kinds): "none"
+    (no rounds), "light" (quick recognition rounds only) or "full" (workouts, chats, output or writing: the plugin).
+    A guess: a round keeps no word of which client started it."""
+    if not progress or not progress.get("rounds"):
+        return "none"
+    kinds = set(progress.get("kinds") or ())
+    return "light" if kinds and kinds <= set(LIGHT_KINDS) else "full"
+
+
+def calendar(days, today):
+    """The last five weeks, Monday first: [[date, answers, still to come], …] (35), from the Monday four weeks before
+    this week's to this week's Sunday."""
+    from datetime import timedelta
+    start = today - timedelta(days=today.weekday() + 28)
+    out = []
+    for k in range(35):
+        d = start + timedelta(days=k)
+        out.append([d.isoformat(), int((days or {}).get(d.isoformat()) or 0), d > today])
+    return out
+
+
+def week_keys(today, weeks=4):
+    """The newest `weeks` ISO weeks ("2026-W51"), oldest first, this one last."""
+    from datetime import timedelta
+    out = []
+    for k in range(weeks - 1, -1, -1):
+        y, w, _d = (today - timedelta(weeks=k)).isocalendar()
+        out.append(f"{y}-W{w:02d}")
+    return out
+
+
+def weekly(accuracy, today):
+    """Right answers a week by kind -> [[kind, [% or None, …four weeks, oldest first]], …] by kind's name."""
+    keys = week_keys(today)
+    out = []
+    for kind in sorted(accuracy or {}):
+        by_week = {row.get("week"): row for row in accuracy[kind] if isinstance(row, dict)}
+        out.append([kind, [100.0 * by_week[k]["right"] / by_week[k]["of"] if k in by_week and by_week[k].get("of")
+                           else None for k in keys]])
+    return out
+
+
+def skill_week(accuracy, skill, week):
+    """A skill's right answers in `week`, %: its kinds' (`practice_rounds.SKILLS`) summed; None with none."""
+    from app.practice_rounds import SKILLS
+    right = of = 0
+    for kind, rows_ in (accuracy or {}).items():
+        if SKILLS.get(kind) != skill:
+            continue
+        for row in rows_:
+            if isinstance(row, dict) and row.get("week") == week:
+                right += row.get("right") or 0
+                of += row.get("of") or 0
+    return 100.0 * right / of if of else None
+
+
+def month_name(month):
+    """"2026-12" -> "Dec 2026" (as the tab names a month); anything else as it is ("" for None)."""
+    if not month:
+        return ""
+    try:
+        m = int(month[5:7])
+        if 1 <= m <= 12:
+            return f"{MONTHS[m - 1]} {int(month[:4])}"
+    except (ValueError, TypeError):
+        pass
+    return str(month)
+
+
+# --- the reader --------------------------------------------------------------------------------------------------- #
+def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None, numbers=None):
+    """The four figures for `language`, read from what Surasura keeps -> {"known", "made", "hours", "coverage",
+    "store"}: `store` False when there is no ready library store (the figures that need it then empty). Read only:
+    KnownWord.json parsed (never written), the library store opened as a reader (its open's own look may mark a
+    damaged file, as every open does), the token store's lengths through its read-only opener. Each source alone:
+    one that can't be read is that figure's empty state, never the others'. `settings`: the settings dict (*Episode
+    length when a file has no times*, *Reading speed*: the hours' rule); `open_tokens`: () -> a token store reader
+    (default `token_index.open_reader`); `numbers`: the window's live numbers {item id: (known, counted, n_new, ks)}
+    (`moves.Numbers`' table, its snapshot), for Media's *N new* and *Known sentences*."""
+    from app.path_utils import get_data_path, get_user_files_path
+    data_dir = data_dir or get_data_path(language)
+    user_files_dir = user_files_dir or get_user_files_path(language)
+    out = {"known": empty(), "made": empty(), "hours": empty(), "coverage": [], "store": False,
+           "current": current_known((), {}), "hours_finished": 0.0, "milestones": [],
+           "month": datetime.now().strftime("%Y-%m"), "today": datetime.now().date().isoformat(), "piyo": None, "piyo_keeping": True, "titles": [],
+           "sweep": {"count": 0, "first": None}, "piyo_history": None}
+    out["known"] = _alone("known words", lambda: known_over_time(_known_entries(user_files_dir, language)), empty())
+    out["milestones"] = milestones(out["known"])
+    from app import practice_rounds
+    out["piyo_keeping"] = _alone("Piyo's switch", lambda: practice_rounds.keeps(settings), True)
+    if out["piyo_keeping"]:
+        out["piyo"] = _alone("Piyo's rounds", lambda: practice_rounds.progress(language, detail=True), None)
+        out["piyo_history"] = _alone("Piyo's rounds", lambda: practice_rounds.history(language), None)
+    try:
+        from app import library_store
+        store = library_store.open_store(language, data_dir, user_files_dir, role="reader", busy_wait=0.5)
+    except Exception:
+        store = None
+    if store is None:
+        return out
+    try:
+        with store._reading():                  # one read: the figures describe the same store
+            items, works = _alone("the library", lambda: _items(store), (None, {}))
+            if items is not None:
+                out["store"] = True
+                dates = _alone("the watched dates", store.watched_dates, {})
+                for item in items:
+                    item["watched_at"] = dates.get(item["id"])
+            out["made"] = _alone("the cards made", lambda: made_over_time(store.made_dates()), empty())
+            cards = _alone("the cards made", store.made_by_item, {})
+            last = _alone("the coverage", lambda: store.growth_of(kinds=("last",)) or {}, {})
+    except Exception as e:
+        print(f"Warning: the Stats page couldn't read the library store: {e}")
+        items, works, last, cards = None, {}, {}, {}
+    finally:
+        try:
+            store.close()
+        except Exception:
+            pass
+    if items is not None:
+        snaps = {i: k.get("last") for i, k in last.items() if k.get("last")}
+        out["coverage"] = _alone("the coverage", lambda: coverage_by_show(items, works, snaps), [])
+        out["current"] = _alone("the coverage", lambda: current_known(items, snaps), out["current"])
+        hours_of = _alone("the hours watched", lambda: _hours_reader(language, data_dir, items, settings, open_tokens),
+                          None)
+        if hours_of is not None:
+            out["hours"] = _alone("the hours watched", lambda: hours_watched(items, hours_of), empty())
+            out["hours_finished"] = _alone("the hours watched", lambda: finished_hours(items, hours_of), 0.0)
+        out["titles"] = _alone("the titles", lambda: titles(items, works, snaps, numbers or {},
+                                                            hours_of or (lambda _rel: None), cards), [])
+        out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}), out["sweep"])
+    return out
+
+
+def _alone(what, fn, fallback):
+    """One source's figure, or `fallback` when it can't be read (said once in the log): never another's."""
+    try:
+        return fn()
+    except Exception as e:
+        print(f"Warning: the Stats page couldn't read {what}: {e}")
+        return fallback
+
+
+def _items(store):
+    """(The library's items as the rules read them — `ord`: the window's order, the scheduled first —, its works
+    {id: row}), from one feed read."""
+    feed = store.read_feed()
+    works = {w["id"]: w for w in feed["works"]}
+    order = {i: n for n, (i, _tier) in enumerate(store.scheduled_ids())}
+    return [{"id": row["id"], "rel_path": row.get("rel_path"), "work_id": row.get("work_id"),
+             "watched": row.get("watched"), "tier": row.get("tier"), "graduated_at": row.get("graduated_at"),
+             "source_type": row.get("source_type"), "parent_folder": row.get("parent_folder"), "title": row.get("title"),
+             "ord": order.get(row["id"], len(order) + (row.get("ord") or 0))} for row in feed["items"]], works
+
+
+def _known_entries(user_files_dir, language):
+    """KnownWord.json's entries, read only (`anki_sync`'s own reader: its encodings, its shapes); [] when there is
+    none or it can't be read."""
+    try:
+        import os
+        from app import anki_sync
+        _data, words = anki_sync._read_known_file(language, os.path.join(user_files_dir, anki_sync.KNOWN_FILE))
+        return words or []
+    except Exception:
+        return []
+
+
+def _hours_reader(language, data_dir, items, settings, open_tokens):
+    """rel_path -> its file's hours by `word_selection.file_hours`' rule (the length the token store keeps; a file it
+    holds none for counted as one with no times), for the watched items, in one statement."""
+    import os
+    from app import word_selection
+    from app.services.density import selection
+    minutes, speed = selection(settings)
+    rels = {it["rel_path"] for it in items if it.get("watched") and it.get("rel_path")}
+    full = {rel: os.path.join(data_dir, *rel.split("/")) for rel in rels}
+    lengths = {}
+    tokens = None
+    try:
+        if open_tokens is not None:
+            tokens = open_tokens()
+        else:
+            from app import token_index
+            tokens = token_index.open_reader(language)
+        if tokens is not None and full:
+            got = tokens.lengths_by_path(full.values())
+            lengths = {rel: got[p] for rel, p in full.items() if p in got}
+    except Exception:
+        lengths = {}
+    finally:
+        if tokens is not None:
+            try:
+                tokens.close()
+            except Exception:
+                pass
+    return lambda rel: word_selection.file_hours(lengths.get(rel), minutes, speed) if rel in full else None

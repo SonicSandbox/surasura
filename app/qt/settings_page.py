@@ -3,16 +3,17 @@
 Settings*, §4: the page on the ground, its sections layer-0 slabs, the top hairline lit, the lower edge darker, no side
 edges).
 
-`SettingsPage(shell_or_services, language)`: the nav on the left (each section's icon and name, the one in view lit; a
-click glides the page there on the motion clock, reduced motion jumps); on the right one scroll area holding the big
-search first, then the section slabs in order, every other one tinted. A slab: its head, its rows, its *More options ·
-N* fold (opened in place; *Fewer options*). The page **decides nothing**: what a row shows, when it shows and what a
+`SettingsPage(shell_or_services, language)`: on the left the switch (Settings · Tools) over the quiet list of
+chapters under their acts' heads (the one in view lit; a click glides the page there on the motion clock, reduced
+motion jumps); on the right one scroll area holding the search, the setup route (*Your setup*'s stones), then each
+act's lead over its chapter slabs. A slab: its question head, its rows, its ⁂ fold (opened in place; its tip *More
+options*, *Fewer options* when open). The page **decides nothing**: what a row shows, when it shows and what a
 change writes are `settings_catalog`'s; the page paints it and hands every change to the settings service.
 
 - **Rows** from the catalog, one widget each (`RowView`): its label in bold and its one-line help under it, its control
   on the right (`settings_controls`); a `sub` row indented, group names above their rows. A door row's buttons open
   `windows.OPENERS` (each shown only while its opener is registered and `windows.available` says so; the modules looked
-  for on a worker, as `windows._Doors` does). Status, summary, custom and action rows are laid out with an empty slot
+  for on a worker, as `windows._Doors` does). Status, custom and action rows are laid out with an empty slot
   their own package fills (`custom_row(row_id)`: P4, P5, P8, P9, P11).
 - **Saving:** a control's `changed(v)` → `catalog.change(row, settings, language, v)` → `services.settings.set(changes)`
   — only when there is something to write; nothing at build, search, fold or reveal, nothing for the same value. A
@@ -74,7 +75,7 @@ BIG = 10 ** 6                   # a number field's ceiling where the catalog nam
 FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_enabled": "connect_needs_miner",
             # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
             "card": "enable_junban"}
-PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+PLACEHOLDER_KINDS = ("status", "custom", "action")
 _STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes

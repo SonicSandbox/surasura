@@ -8,13 +8,13 @@ says and hands every change on through `change()`; it decides nothing.
   ones a door row's window holds (decks, fields, the deck pickers, Speech's tunables, Backfill's note types — reached
   there, shown here, never written here: 🧭 call 3; a `PROGRAM_ROWS` row's program, its own picker's); `adv` under
   *More options*; `group` a group name above it; `sub` indented under the row above; `when(settings, language, ctx)`
-  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` the section a
-  summary's *Change ›* goes to.
+  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` unused (the
+  summary it pointed went with S3's route).
 - **Kinds:** `toggle` (a bool key; with `options` one value of a list key, Q31) · `choice` (one of a few) · `cards`
   (choice cards, a line under each) · `tablets` (a list value's picks, each lit one ticked — never the vein a choice
   draws under its one, so no multi-pick reads as a pick-one: Q31; picks a word each says better are switches, a row
   each) · `list` (a list value: its items + the empty bed) · `slider` (the level) · `number` · `range` (two numbers) ·
-  `text` · `select` (a long one-of) · `door` · `status` · `summary` (Your setup) · `link` · `links` (a block of its
+  `text` · `select` (a long one-of) · `door` · `status` · `link` · `links` (a block of its
   own: its title, then a button per page in `options` across its width, a9.1) · `action` (an export, P11) ·
   `custom` (a row its own package draws: Connect's switch, the store lines, the placing rules, Anki Miner's card, the
   credits…).

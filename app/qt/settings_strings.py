@@ -15,16 +15,13 @@ from app.plan_rules import SENTENCE_TABLE           # E-LENGTH: *Length*'s words
 SEARCH_PLACEHOLDER = "Search settings"
 SEARCH_KEY_TIP = "Press / to search"
 SEARCH_NONE = "No setting matches “{q}”."
-CHANGE = "Change ›"
 CHANGE_TIP = "Go to {section}"
 COMING_LATER = "coming later"
 COMING_WITH_HATO = "coming with hato"
 SET_UP_MINER = "Set up Anki Miner ›"                                  # row 13: the needs-Anki-Miner line's door
 SET_UP_MINER_TIP = "Goes to Anki Miner in Tools: install it or point to it."
 CONNECTED = "connected"
-NOT_CONNECTED = "not connected"
 CHECK = "Check"
-CHECK_TIP = "Checks AnkiConnect, the deck and the note type"
 INSTALLED = "installed · {version}"
 # Michi-HD (Mattias 2026-11-11; lean taken, PROVISIONAL): hato installed where Surasura can't see it — *Find hato…*
 HATO_NOT_FOUND = "not found"
@@ -79,21 +76,11 @@ LEVEL_READOUT = "≈{words} words · {coverage}% of your content · every {hours
 NEW_CARDS_FROM_ANKI = "· from Anki (deck: {deck})"
 CHANGE_IN_ANKI = "Change in Anki…"
 CHANGE_IN_ANKI_TIP = "Asks first, naming the deck"
-MINE_LINE_BEFORE = "the top"
-MINE_LINE_AFTER = "files"
-SOON_LINE_AFTER = "files"
 RULE_FROM = "From"
 RULE_ADD = "+ rule"
 RULE_ADD_TIP = "Add a rule: a source, and where its arrivals go"
 FOLDER_ADD = "+ folder"
-FOLDER_ADD_TIP = "Choose a folder"
 RANGE_TO = "to"
-UNIT_CHARACTERS = "characters"
-UNIT_PER_WORD = "per word"
-UNIT_TIMES = "times"
-UNIT_WORDS = "words"
-UNIT_SECONDS = "seconds"
-UNIT_PERCENT = "%"
 README_POINTER = "Each source's files and licence are in README's Data Credits."
 OFFER_AGAIN = "Offer {version} again"
 OFFER_AGAIN_TIP = "You chose Skip this version. Offer it again as a one-click update."
@@ -213,7 +200,6 @@ SOURCE_VIDEO = "Video"
 SOURCE_VIDEO_ABOUT = "Videos Surasura can't tell the kind of. Set one in a title's ⋯ › What is it?"
 SOURCE_LEVELS = {"more": "More: its lines win a close call for a card's sentence", "normal": "Normal",
                  "less": "Less: its lines lose a close call. Never removed"}
-SOURCE_NORMAL = "Normal"
 SOURCE_PRESETS_NAME = "Presets"
 SOURCE_PRESETS = {"all_normal": "Balanced", "real_speech": "Speaking", "reading": "Reading", "anime": "Anime",
                   "spoken": "Spoken words", "custom": "Custom"}       # S7: r7's tile names
@@ -235,7 +221,6 @@ SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 SECTION_TAGS = {"junban": "順 Junban", "backfill": "Backfill"}   # the old sections' (S2: search finds their rows by it)
 TAGGED_NAMES = {"junban": "Card order", "backfill": "Fill your cards"}       # and by their old names (`catalog.find`)
 NAV_TAGS = {}                                                  # a chapter's tag in the nav (順's went with Card order)
-SECTION_NAMED = "{name} · {tag}"                               # a tagged section, for the nav's tip and screen readers
 SECTION_WHY = {
     "card": "Adds to your Anki cards how each word is usually used (パターン), two more sentences from your own "
                 "content (例文), and the furigana and pitch a card is missing. Restore puts every card back",
@@ -464,12 +449,6 @@ ROWS = {
     "automation": ("Run things by themselves",
                    "Off stops all background re-ordering and Generate.",
                    "Turn off only on a slow computer.", "automation automatic background off slow"),
-    "journey_settle_s": ("Wait before the background Generate", "After your last move",
-                         "Seconds after your last move before your journey updates in the background",
-                         "journey settle wait seconds background generate"),
-    "journey_settle_battery_s": ("…on battery", "The same wait while a laptop runs on its battery",
-                                 "Seconds after your last move before your journey updates, on battery",
-                                 "journey settle battery laptop seconds"),
     "connect_anki_miner_profile": ("Anki Miner profile", "The Anki Miner profile your cards are made with",
                                    "The Anki Miner profile the cards made for you use", "anki miner profile"),
     "anki_connect_url": ("AnkiConnect address", "Only this computer’s own address (127.0.0.1) is used",
@@ -513,33 +492,14 @@ ROWS = {
     "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
                               "Overwrites Anki's sort number. Restore puts it back. Off by default.",
                               "freqsort sort number overwrite"),
-    # MARKERS-ON (3.0.22, PROVISIONAL): on by default, every listed card's marks kept true by each re-order
-    "junban_tag_markers": ("✦ ⚖ 📖 marks on your cards", "On: each re-order keeps them true on your listed cards",
-                           "✦ high leverage · ⚖ lopsided: almost all from one part of your library · 📖 a word "
-                           "you'll read more than hear. Tags under Surasura (::☆ ::⚖ ::文); a mark that no longer "
-                           "applies comes off.",
-                           "markers marks star lopsided reading tag card"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
                             "Reorder only words with these marks; the rest go to the back.",
                             "only markers star lopsided reading filter high leverage"),
     "junban_tag": ("Tag the notes I move", "Empty: no tag",
                    "Tags every moved note. Restore removes the tag.", "tag notes moved"),
-    "junban_chunk_size": ("Cards per write", "", "How many cards go to Anki in one request", "chunk cards per write"),
 
     # Backfill
-    "backfill_patterns": ("Fill パターン", "How the word is used",
-                          "Backfill fills each card's パターン field: how the word is used", "patterns fill パターン"),
-    "backfill_sentence": ("Fill 例文", "Two more sentences from your own content",
-                          "Backfill fills each card's 例文 field: two more sentences from your own content",
-                          "sentences examples fill 例文"),
-    # Kantan-PF (PROVISIONAL words): a card's missing furigana / pitch — Connect's own cards get both whatever these say
-    "backfill_furigana": ("Fill ふりがな", "The sentence's reading, when a card has none",
-                          "Backfill fills each card's empty SentenceFurigana from its sentence",
-                          "furigana reading ruby fill ふりがな"),
-    "backfill_pitch": ("Fill アクセント", "The word's pitch accent, when a card has none",
-                       "Backfill fills each card's empty PitchPosition: one word only, never a phrase or a name",
-                       "pitch accent fill アクセント"),
     "junban_backfill_cards": ("Which cards", "The deck is chosen in Backfill’s window",
                               "All: every card except known new ones. New only: unstudied cards.",
                               "deck cards new all choose the deck preview fill restore fields note "
@@ -717,12 +677,9 @@ ROWS = {
                           "houseki suite install tools"),
 
     # Journey
-    "theme": ("Look", "", "Your journey's look", "theme look dark flow report journey"),
     "open_app_mode": ("Open in its own window",
                       "Own browser window, so Yomitan still works. Off: a tab.",
                       "Open your journey in its own browser window", "open window tab browser"),
-    "source_display": ("Where a sentence came from", "", "Show which file each example sentence came from",
-                       "source badge file name"),
     "word_search_enabled": ("Word lookup button (⌕)", "More real sentences from Nadeshiko",
                             "A search icon beside each word, opening more real sentences on Nadeshiko",
                             "word lookup search nadeshiko"),
@@ -737,11 +694,6 @@ ROWS = {
                     "play line audio loop repeat chorus listen pause"),
     "word_search_category": ("Lookup examples from", "", "Which kind of sentences the lookup opens",
                              "lookup nadeshiko category anime"),
-    "enable_koe": ("Speak sentences (Gemini)", "On your own key; each sentence goes to Google to be spoken",
-                   "Hear a sentence read aloud (Gemini key; sentence goes to Google).",
-                   "speech speak koe gemini voice"),
-    "koe_door": ("Speech settings", "The key, voice and delivery", "Set the API key, voice and delivery",
-                 "speech settings voice key"),
 
     # Sentences
     # E-LENGTH (PROVISIONAL, the sentence choice's spec § 9 A4): once the sentence table is on, *Length* is the length
@@ -750,7 +702,6 @@ ROWS = {
                          "The sentence length you like best", "length chars sentence") if SENTENCE_TABLE >= 1 else
                         ("Length", "Shorter or longer ones are still used, just later",
                          "Preferred length for example sentences", "length chars sentence")),
-    "max_contexts": ("Up to", "", "Most example sentences per word", "max sentences per word"),
     "ensure_audio_example": ("Always include one with audio", "",
                              "A word always gets one video example, so you can hear it.", "audio example video"),
     # SPOILER-SAFE (PROVISIONAL words but the three steps, Sonic's): *Spoilers*
@@ -790,12 +741,6 @@ ROWS = {
                    "short fades stay",
                    "How much the window moves", "motion animation reduced less follow windows slide "
                    "fade"),
-    "update_check_enabled": ("Check for updates", "Checks GitHub for a new version at start. Off: no request.",
-                             "Check GitHub at start for a new Surasura or Anki Miner.",
-                             "update check updates new version github offline privacy network"),
-    "auto_update_enabled": ("Update automatically", "One click for small releases",
-                            "One-click updates for small releases; big ones by hand.",
-                            "update automatic"),
     # SETTINGS-PASS (3.0.22, PROVISIONAL words): Michi-LP's *Clips cut at once* and Beta's *Run Anki Miner at low
     # priority* as one choice (More options); the battery rule in its ?, never as a number on a choice
     "connect_card_pace": ("While cards are made",
@@ -881,8 +826,6 @@ OPTIONS = {
     "finish_cards": {"ask": "Ask each time", "keep": "Keep its cards", "out": "Leave them out"},
     "junban_off_list": {"leave": "Leave them", "back": "At the back", "aside": "Set aside"},
     "junban_only_markers": {"star": "✦", "lopsided": "⚖", "reading": "📖"},
-    "backfill_patterns": {"patterns": FILLS["patterns"]}, "backfill_sentence": {"sentence": FILLS["sentence"]},
-    "backfill_furigana": {"furigana": FILLS["furigana"]}, "backfill_pitch": {"pitch": FILLS["pitch"]},
     "junban_backfill_cards": {"all": "All", "new": "New only"},
     "strategy": {"freq": "Level", "coverage": "Coverage %", "list": "Word list"},
     "zh_script": {"asis": "As written", "s": "Simplified", "t": "Traditional"},
@@ -890,9 +833,6 @@ OPTIONS = {
     "target_language": {"ja": "日本語", "zh": "中文"},
     "placing_rules": {"wait": "Wait here, in New arrivals", "top": "Top of Current", "after-show": "After its show",
                       "soon": "Soon", "goal": "Goal", "finished": "Finished"},
-    "theme": {"Default (Dark)": "Default (Dark)", "Dark Flow": "Dark Flow", "Midnight (Vibrant)": "Midnight (Vibrant)",
-              "Modern Light": "Modern Light"},
-    "source_display": {"off": "Hidden", "icon": "Icon", "filename": "File name", "full": "Icon + file name"},
     "word_search_category": {"all": "All", "anime": "Anime", "liveaction": "Live action", "youtube": "YouTube"},
     "text_size": {"S": "Small", "M": "Medium", "L": "Large"},
     # S12: short words, so the three fit half of App's grid at M (r7's half column)
@@ -1130,7 +1070,6 @@ PRACTICE_THEN = ("Then, to start a round:\n"
                  "• For example: /surasura:practice 5 friend reading soon\n"
                  "• Or, in Claude Code, Codex or Claude Desktop, just say it: “{starter}”")
 # A7 (Sonic, 2026-10-30: the row's words no longer than *Download covers*'): what leaves and how to start, behind its ?
-PRACTICE_HELP = "?"
 PRACTICE_HELP_NAME = "About Piyo"
 PRACTICE_HELP_CLICK = "<br>• Click: its help card"
 HELP_MARK_CARD = "{text}\n• Click: its help card"         # a row's ? whose area has a help card
@@ -1193,7 +1132,6 @@ NEW_CARDS_ASK = "Change New cards a day in Anki?"
 NEW_CARDS_YES = "Set it to {n}"
 NEW_CARDS_YES_TIP = "Writes the new number into the deck's options group in Anki"
 NEW_CARDS_SAME = "Anki's New cards a day for “{deck}” is already {n}."
-NEW_CARDS_WAITING = "Waiting for Anki…"
 NEW_CARDS_BROKE = "New cards a day wasn't changed: {}"
 NEW_CARDS_DECK_MOVED = ("New cards a day wasn't changed: Junban's deck is “{deck}” now, not “{asked}”. Nothing was "
                         "written; look at it again.")
@@ -1248,13 +1186,10 @@ WL_COPY_TIP = "Copy the words not in your library, one a line"
 WL_COPIED = "{n:,} words copied"
 WL_SEE = "See ›"
 WL_SEE_TIP = "The words met only inside longer ones"
-WL_INSIDE_TITLE = "Only in longer words"
 WL_INSIDE_LINE = "{word}  →  {longer}"
 WL_INSIDE_MORE = "… and {n:,} more"
 WL_COUNT = "{n:,}"                                              # a cell's number
 WL_COPY_SEP = "\n"                                              # *Copy*: one word a line
-WL_INSIDE_CLOSE = "Close"
-WL_INSIDE_CLOSE_TIP = "Close this list"
 WL_PICK_TITLE = "Choose your word list"
 WL_PICK_FILTER = "Word lists (*.txt *.csv)"
 WL_CANT_READ = "That list can't be read: {why}"

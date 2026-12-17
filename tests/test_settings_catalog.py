@@ -121,11 +121,11 @@ def test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown():
     assert not unfilled, f"rows the page leaves an empty slot for that nothing fills: {unfilled}"
 
 
-SLOT_KINDS = ("summary", "status", "custom", "action")      # the page's PLACEHOLDER_KINDS: an empty slot each
+SLOT_KINDS = ("status", "custom", "action")      # the page's PLACEHOLDER_KINDS: an empty slot each
 
 
 def _unfilled_slots():
-    """The intent keeper's B2: a summary / status / custom / action row is an empty slot on the page until its package
+    """The intent keeper's B2: a status / custom / action row is an empty slot on the page until its package
     fills it, and `reachable()` counts its keys either way — so each names its filler in `catalog.FILLED_BY`: a module
     whose source names the row (it asks `custom_row` / its tables for it), or "pending: <who>". -> {row id: why}."""
     found = {}

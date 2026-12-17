@@ -2596,7 +2596,7 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
 
 
 def _plan_stamp():
-    """The plan file's run signature now (`journey_render.plan_run`), or None. Never raises."""
+    """The plan's stamp now (its order-free signature, `journey_render.plan_run`), or None. Never raises."""
     try:
         from app import journey_render
         from app.path_utils import get_user_file

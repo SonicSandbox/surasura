@@ -1767,7 +1767,7 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
     run = plan_run(gen.RESULTS_DIR)             # s2: the plan's stamp, and 順's helper words made from it
-    out.head["plan_run"] = run or ""
+    out.head["plan"] = run or ""
     helps = helper_words(language, run)
     if helps:
         out.head["helps"] = helps
@@ -1795,7 +1795,7 @@ def silent_lines(results_dir, settings):
     try:
         with gzip.open(os.path.join(results_dir, SHOWN_FILE), "rb") as f:
             data = json.loads(f.read())
-        run = plan_run(results_dir)
+        run = plan_run(results_dir, "run_signature")
         if not run or data.get("run_signature") != run:
             return set()
         return {(_text(rel), _text(text)) for rel, text in data.get("silent") or ()}
@@ -1803,12 +1803,13 @@ def silent_lines(results_dir, settings):
         return set()
 
 
-def plan_run(results_dir):
-    """The plan file's run signature (its header, the first line only): the plan's stamp the journey and 順's helper
-    words are told apart by; None when there is no plan or it won't read. Never raises."""
+def plan_run(results_dir, field="order_free_signature"):
+    """A field of the plan file's header (its first line only), None when there is no plan or it won't read. Its
+    order-free signature is the plan's stamp the journey and 順's helper words are told apart by: the same for a
+    redraw after a move and a Generate of that order, so the page stays byte for byte the Generate's. Never raises."""
     try:
         with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
-            run = json.loads(f.readline()).get("run_signature")
+            run = json.loads(f.readline()).get(field)
         return run if isinstance(run, str) and run else None
     except Exception:
         return None

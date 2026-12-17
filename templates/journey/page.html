@@ -874,7 +874,7 @@ async function readState() {                              // true when an answer
     applyLook();
   }
   if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words, only while made from this page's plan
-    const nu = a.helps.plan === HEAD.plan_run && a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
+    const nu = a.helps.plan === HEAD.plan && a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
     if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
   }
   if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed

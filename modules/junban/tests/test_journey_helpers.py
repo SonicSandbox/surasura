@@ -20,7 +20,7 @@ def _plan(tmp_path, run=PLAN):
     path = os.path.join(str(tmp_path), "results", "plan.json.gz")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with gzip.open(path, "wb") as f:
-        f.write((json.dumps({"run_signature": run}) + "\n").encode("utf-8"))
+        f.write((json.dumps({"run_signature": "run-1", "order_free_signature": run}) + "\n").encode("utf-8"))
 
 
 def _scene(entries):

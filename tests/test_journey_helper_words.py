@@ -65,8 +65,10 @@ def test_the_plans_stamp_is_the_plan_files_header(tmp_path):
     import gzip
     assert journey_render.plan_run(str(tmp_path)) is None
     with gzip.open(os.path.join(str(tmp_path), journey_render.PLAN_FILE), "wb") as f:
-        f.write((json.dumps({"run_signature": PLAN}) + "\n{\"rows\": []}\n").encode("utf-8"))
-    assert journey_render.plan_run(str(tmp_path)) == PLAN
+        f.write((json.dumps({"run_signature": "run-1", "order_free_signature": PLAN}) + "\n{\"rows\": []}\n")
+                .encode("utf-8"))
+    assert journey_render.plan_run(str(tmp_path)) == PLAN                   # order-free: a redraw's = a Generate's
+    assert journey_render.plan_run(str(tmp_path), "run_signature") == "run-1"
 
 
 # --- the page ------------------------------------------------------------------------------------------------------- #

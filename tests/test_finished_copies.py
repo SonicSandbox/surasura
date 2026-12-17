@@ -299,3 +299,76 @@ def test_the_bars_line_says_how_many_finished_episodes_found_their_videos(answer
     was added" only when that is so (the read taken back, or nothing ever read)."""
     from app.qt.finished import finished_read_line
     assert finished_read_line("葬送", answer) == line
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_finished_row_a_source_took_in_is_never_a_copy_to_give_a_video(language):
+    """A row with a record of where it came from (a source's text, finished since) is never asked: its own folder's
+    look pairs its video (A19), another folder's video of its number is never given to it."""
+    store, data_dir = _empty(language)
+    show = _SHOWS[language][0]
+    with store:
+        texts = _drive("texts")
+        _write(os.path.join(texts, show, f"{show} - 03.{language}.srt"), _text(language, 3))
+        (item,) = _look(store, language, store.add_source(texts), full=True)["ids"]
+        store.set_tier([item], "graduated")
+        assert store.finished_copies() == []
+        src = _drive("videos")
+        _video(os.path.join(src, show, f"{show} - 03.mkv"))
+        assert _look(store, language, store.add_source(src, placement=ls.FINISHED_PLACEMENT), full=True)["paired"] == 0
+        assert _video_of(store, item) is None
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_one_copy_takes_one_video_and_a_name_two_copies_share_is_left_alone(language):
+    """Two releases' videos of one episode (two folders): the copy takes one, never both; two copies of the same name
+    (two folders copied in) and one video of that name: either could be its — left alone."""
+    store, data_dir = _empty(language)
+    show, film = _SHOWS[language][0], f"{_SHOWS[language][1]} 劇場版"
+    old = _drive("old")
+    with store:
+        copies = _copied_before(store, data_dir, language, os.path.join(old, show), [f"{show} - 01.{language}.srt"])
+        for where in ("a", "b"):
+            _copied_before(store, data_dir, language, os.path.join(old, where), [f"{film}.{language}.srt"])
+        src = _drive("videos")
+        _video(os.path.join(src, "r1", show, f"{show} - 01.mkv"), body=b"release one")
+        _video(os.path.join(src, "r2", show, f"[Grp] {show} - 01 (720p).mkv"), body=b"release two")
+        _video(os.path.join(src, "films", f"{film}.mkv"), body=b"the film")
+        result = _look(store, language, store.add_source(src), full=True)
+        assert result["paired"] == 1
+        assert _video_of(store, copies[f"{show} - 01.{language}.srt"]) is not None
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_specials_video_never_takes_an_episodes_copy_of_its_number(language):
+    """`<show> OVA - 01` is no episode 1: a special is paired by its name only, never by its number."""
+    store, data_dir = _empty(language)
+    show = _SHOWS[language][1]
+    with store:
+        copies = _copied_before(store, data_dir, language, os.path.join(_drive("old"), show),
+                                [f"{show} - 01.{language}.srt"])
+        src = _drive("videos")
+        _video(os.path.join(src, show, f"{show} OVA - 01.mkv"))
+        assert _look(store, language, store.add_source(src), full=True)["paired"] == 0
+        assert _video_of(store, copies[f"{show} - 01.{language}.srt"]) is None
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_undo_of_a_read_of_a_folder_read_already_takes_its_links_off_and_says_so(language):
+    """A read whose folder was read already (its kind before: 'source'): its Undo leaves the folder read and takes
+    the videos it found off — done, never "nothing was undone"."""
+    from app.services import moves
+    store, data_dir = _empty(language)
+    show = _SHOWS[language][0]
+    with store:
+        copies = _copied_before(store, data_dir, language, os.path.join(_drive("old"), show),
+                                [f"{show} - 0{n}.{language}.srt" for n in (1, 2)])
+        src = _drive("videos")
+        root = store.add_source(src, placement=ls.FINISHED_PLACEMENT)
+        since = ls._now()
+        for n in (1, 2):
+            _video(os.path.join(src, show, f"{show} - 0{n}.mkv"), body=b"fake matroska %d" % n)
+        assert _look(store, language, root, full=True)["paired"] == 2
+        out = moves.take_back_read(store, store.finished_change(root, "source", since))
+        assert out.unlinked == 2 and all(_video_of(store, i) is None for i in copies.values())
+        assert [r["id"] for r in store.sources(counts=False)] == [root]

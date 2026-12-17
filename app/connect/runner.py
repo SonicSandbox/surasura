@@ -6187,6 +6187,8 @@ class Steps:
                 connect_setup.note_anki_miner(e.verdict)
                 raise Skip(BOOKS_WAIT if e.kind == "no-reading" else AUDIO_WAIT) from None
             if e.kind in ("no-render", "refused", "failed", "crashed", "timeout", "unreadable"):
+                if e.kind != "no-render":
+                    log.info("Connect: job %s's swap render gave no card (%s): %s", job.get("id"), e.kind, e.message)
                 return None, None, swap.NO_RENDER if e.kind == "no-render" else None
             raise _miner_wait_or_needs(e, self.url) from None
         word = words[0] if words else None
@@ -6206,8 +6208,10 @@ class Steps:
         """FS-1 (the full Swap): the swap's word rendered on its line (`_swap_render`: nothing sent to Anki)
         and its old card's sentence side rewritten in place (`swap.write_in_place`, the one field writer's replace
         mode) -> the batch's answer, the old card's note made (the job's other steps — the media named by the line,
-        Backfill's ふりがな, the record — run as for any card); None when it can't be (no `render`, Anki Miner's refusal
-        of the line, the card gone or changed by hand since): the swap makes a new card instead, said once."""
+        Backfill's ふりがな, the record — run as for any card); None when it can't be (the card gone, its word or
+        sentence changed by hand since, its note type): the swap makes a new card instead, said once. A render that
+        gave no card (Anki Miner's refusal or crash, the word not found on the line, a note it can't write) is a batch
+        in doubt (`_render_again`): tried again as any, a second failure the job's (SWAP-FALLBACK), never a new card."""
         from app.connect import swap
         ready = self._swap_setup(lang, job)
         mapping = ready[3][2]
@@ -6216,8 +6220,7 @@ class Steps:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
-            swap.fall_back(ledger, row, why)    # a new card instead
-            return None
+            return _render_again(job, words, mapping)
         from app import anki_connect, locks
         from app.connect import runfile, sentence_audio
         first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
@@ -6233,6 +6236,8 @@ class Steps:
             raise _anki_wait(self.url, "mining", e) from None
         if kind is None:
             raise Wait(said, True, "mining")        # the card open in Anki's editor: the same line once it is closed
+        if kind == swap.RENDER_AGAIN:
+            return _render_again(job, words, mapping)
         if kind == swap.NEW_CARD:
             swap.fall_back(ledger, row, said)
             return None
@@ -6503,6 +6508,15 @@ def _shown(source):
 def _unsure(word):
     return {"word": word["word"], "reading": word["reading"], "outcome": "uncertain", "note_id": None,
             "line_start": word.get("line_start")}
+
+
+def _render_again(job, words, mapping):
+    """SWAP-FALLBACK (the lead, 2026-12-14): an in-place swap's render that gave no card it can write -> the batch's
+    answer in doubt, as a crashed `mine`'s: `_mine` reads it back by the job's tag (render sent nothing: none), counts
+    a failure and renders again; a second failure fails the job (*Try again* renders it again, still in place). The
+    swap keeps its kind: a failed render is a retry, never a new card."""
+    log.info("Connect: job %s's in-place swap rendered no card: tried again", job.get("id"))
+    return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
 
 
 def anki_wait(reason):

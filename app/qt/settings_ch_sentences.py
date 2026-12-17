@@ -41,6 +41,7 @@ RULER = 80                          # the band's scale, 0–80 characters
 LEAST_GAP = 4                       # the band's ends at least this far apart
 MAX_CHOICES = (80, 150, 300)
 CAP_MOST = 9999                 # *Your own*'s field: a line longer than this never shows (S12)
+CAP_LEAST = 20                  # … and at least the top of Short (the lead, S12 review #3: a cap of 5 left no examples)
 STONES = 12                         # the card line's string: where you are, where each line comes from (r7)
 HERE, BEST_AT = 2, 9
 EPISODES, WATCHED = 9, 3
@@ -953,7 +954,7 @@ class _Cap(sc._Control):
         row.setSpacing(round(8 * sc._f()))
         self.choice = sc.Choice([(n, str(n)) for n in MAX_CHOICES] + [(self.OWN, T.CAP_OWN, T.CAP_OWN_TIP)],
                                 self._picked(), tooltip=tooltip, name=name, parent=self)
-        self.field = sc.NumberField(1, CAP_MOST, self._value, suffix=T.LENGTH_UNIT, tooltip=T.CAP_OWN_TIP,
+        self.field = sc.NumberField(CAP_LEAST, CAP_MOST, self._value, suffix=T.LENGTH_UNIT, tooltip=T.CAP_OWN_TIP,
                                     name=T.CAP_OWN, parent=self)
         row.addWidget(self.choice)
         row.addWidget(self.field)

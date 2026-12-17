@@ -523,7 +523,7 @@ ROWS = (
     _picture("length"),
     _row("sentence_length", "length", "range", ("logic.context.min_chars", "logic.context.preferred_max_chars"),
          bounds=(0, None)),
-    _row("max_chars", "length", "number", ("logic.context.max_chars",), bounds=(1, None)),
+    _row("max_chars", "length", "number", ("logic.context.max_chars",), bounds=(20, None)),     # (Short's top: S12)
 
     # ── spoil: *Spoilers on your cards?* ──────────────────────────────────────────────────────────────────────────── #
     _picture("spoil"),

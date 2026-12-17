@@ -282,6 +282,8 @@ def test_r1_a_search_keystroke_lays_the_page_out_once_whatever_it_shows_or_hides
     # why (S12): a search shows the folds' rows too, so the page it lands on can hold twice the rows at rest (*an*:
     # one pass at rest ~1840 hints, one where it lands ~4250, the keystroke ~3050) — once means one pass of the bigger
     wc.settle()
+    # (accepted, the lead 2026-12-16: a keystroke may cost one pass of the page it lands on — so two passes of a
+    # small resting page can hide under it; the bound is one pass of the bigger, not one of each)
     unit = max(unit, wc.one_pass(page.body, page))
     assert w.most_moved()[0] <= SEARCH_MOVES, w.report()
     assert w.hints <= unit * wc.PASS_SLACK, (unit, w.report())

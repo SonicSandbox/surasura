@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("PyQt6")
 from PyQt6.QtCore import QPoint, QPointF, Qt
-from PyQt6.QtGui import QImage, QPainter
+from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -286,3 +286,23 @@ def test_waiting_at_most_says_how_many_wait_now_as_the_footer_heard_it(chapter_p
     assert now.text() == "· 1,420 now" and now.isVisibleTo(page)
     page.waiting_seen.emit(None)
     assert now.isHidden()
+
+
+def test_each_glyph_box_takes_the_colour_of_the_flag_its_row_picked(chapter_page):
+    """S12 (the lead's ruling): ⇄ and ✕ are drawn in their move's flag colour (Anki's, as the picker draws them) and
+    follow a new pick; ✓ with no flag of its own keeps its green."""
+    from app import theme
+    from tests.qt.test_settings_page import wait_until
+    page, _store = chapter_page()
+    swap, ignore, _known = _controls(page)
+    boxes = {row_id: page.row(row_id).glyph for row_id in sp.GLYPH_BOXES}
+    assert boxes["loop_swap_flag"].picked() == swap.value() == 3
+    assert boxes["loop_ignore_flag"].picked() == ignore.value() == 1
+    assert boxes["known_from_anki"].picked() is None                 # no flag: the row's own colour
+    _press(swap, 4)
+    assert wait_until(lambda: boxes["loop_swap_flag"].picked() == 4, 5)
+    image = boxes["loop_swap_flag"].grab().toImage()
+    blue = QColor(theme.ANKI_FLAG[4])
+    assert any(max(abs(image.pixelColor(x, y).red() - blue.red()), abs(image.pixelColor(x, y).green() - blue.green()),
+                   abs(image.pixelColor(x, y).blue() - blue.blue())) <= 24
+               for y in range(image.height()) for x in range(image.width())), "⇄ drawn in the picked flag's blue"

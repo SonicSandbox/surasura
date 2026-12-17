@@ -433,3 +433,19 @@ def test_your_own_picked_keeps_its_field_open_through_a_refresh_of_the_same_numb
     assert cap.choice.value() == "own" and not cap.field.isHidden()
     cap.set_value(300)                                  # a real change still lands
     assert cap.choice.value() == 300 and cap.field.isHidden()
+
+
+def test_your_own_cap_is_never_below_the_top_of_short(qapp, lines):
+    """S12 (the lead's ruling): *Your own* takes 20 at least — Short's longest — so a cap never leaves a word with no
+    example but its own; a smaller number typed writes 20, and the catalog clamps any write the same."""
+    assert sent.CAP_LEAST == sent.SIZES["short"][1] == 20
+    page, store = _page({"logic": {"context": {"max_chars": 150}}})
+    cap = _control(page, "max_chars")
+    cap.choice.set_value("own")
+    cap.choice.changed.emit("own")
+    at = len(store.calls)
+    cap.field.edit.setText("5")
+    cap.field._commit()
+    assert _written(store, at) == [{"logic.context.max_chars": 20}] and cap.field.value() == 20
+    assert catalog.change(catalog.ROW["max_chars"], {}, "ja", 3)[0] == {"logic.context.max_chars": 20}
+    page.close()

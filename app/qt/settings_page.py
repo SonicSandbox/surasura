@@ -666,13 +666,25 @@ GLYPH_BOXES = {"loop_swap_flag": ("⇄", theme.STATUS["ok"]), "loop_ignore_flag"
 
 
 class GlyphBox(QWidget):
-    """A row name's glyph in a small square (`GLYPH_BOXES`): the cut's ground, the glyph in its colour."""
+    """A row name's glyph in a small square (`GLYPH_BOXES`): the cut's ground, the glyph in the colour of the flag its
+    row's control holds (Anki's flag colours, as the flag picker draws them: the lead, S12 review #5) — `colour` only
+    while no flag is picked."""
 
     def __init__(self, glyph, colour, parent=None):
         super().__init__(parent)
         self.glyph, self.colour = glyph, colour
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.restyle()
+
+    def picked(self):
+        """The flag (1 … 7) its row's control holds — Swap's or Ignore's pick, *I know it*'s flag — or None."""
+        controls = getattr(self.parentWidget(), "controls", None) or ()
+        control = controls[0] if controls else None
+        try:
+            n = control.flag() if hasattr(control, "flag") else control.value() if control is not None else None
+        except Exception:                      # noqa: BLE001 — a control mid-build: the row's own colour
+            return None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n in theme.ANKI_FLAG else None
 
     def restyle(self):
         side = _px(30)
@@ -689,7 +701,8 @@ class GlyphBox(QWidget):
         font.setPixelSize(_px(16))
         font.setBold(True)
         p.setFont(font)
-        p.setPen(style.qcolor(self.colour))
+        flag = self.picked()
+        p.setPen(style.qcolor(theme.ANKI_FLAG[flag] if flag is not None else self.colour))
         p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), scrub.shown(self.glyph))
         p.end()
 
@@ -981,8 +994,9 @@ class RowView(QWidget):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
         too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
         chapter's picture shows none of them (its question is the slab's title)."""
-        if self.bare:                         # (a live line stays: why its tiles are quiet — never its description)
-            label, help_ = "", "" if not help_ or described(self.row, help_) else help_
+        if self.bare:                         # (a tile row's live line stays: why its tiles are quiet — never a
+            live = self.row.id in catalog.UNTITLED and help_ and not described(self.row, help_)    # description)
+            label, help_ = "", help_ if live else ""
         if self.glyph is not None and label.startswith(self.glyph.glyph):    # (its glyph in the box, not twice)
             label = label[len(self.glyph.glyph):].lstrip()
         self.label.setText(label)
@@ -1939,6 +1953,8 @@ class SettingsPage(QWidget):
         if control is None:
             return
         control.changed.connect(lambda v, r=row, c=control: self._changed(r, v, c))
+        if view.glyph is not None:               # (its box takes the picked flag's colour: S12)
+            control.changed.connect(lambda _v, g=view.glyph: g.update())
         view.controls.append(control)
         view.slot.layout().addWidget(control)
         if kind == "levels":                     # *Sentences from*: the presets and the tick beside its title
@@ -2068,6 +2084,8 @@ class SettingsPage(QWidget):
                 applog.log("settings", f"{row.id}: {e}")
             finally:
                 control.blockSignals(False)
+        if moved and view.glyph is not None:
+            view.glyph.update()
         return moved
 
     def _show_decks(self, view, settings):

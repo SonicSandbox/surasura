@@ -103,7 +103,8 @@ def clean(content, arrows=True):
         text = parts[at["Text"]]
         style_small, style_colour, ruby, style_size = styles.get(parts[at["Style"]].strip(), (False, "", False, 0.0))
         timing = (parts[at["Start"]].strip(), parts[at["End"]].strip())
-        small_font = _size(text, style_size) * 100 <= SMALL_FONT * largest.get(timing, 0.0)
+        size = _size(text, style_size)            # (0: no size known — a file with no styles: never small)
+        small_font = 0 < size and size * 100 <= SMALL_FONT * largest.get(timing, 0.0)
         if _reading_row(text, style_small, ruby or small_font):
             fansub = fansub or not _reading_row(text, style_small)
             continue

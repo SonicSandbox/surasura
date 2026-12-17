@@ -193,3 +193,13 @@ def test_pieces_side_by_side_stay_apart_in_a_file_without_fansub_ruby(tmp_path):
                     "Dialogue: 0,0:00:01.00,0:00:03.00,Jpn,,0,0,0,,{\\pos(140,840)}ビー様ー！\n"
                     "Dialogue: 0,0:00:01.00,0:00:03.00,Jpn,,0,0,0,,{\\pos(520,840)}最高～！\n", encoding="utf-8")
     assert [c.text for c in cues.read(str(path), "ja")] == ["ビー様ー！ 最高～！"]
+
+
+@pytest.mark.parametrize("rows", [("え", "何でそうなるの"), ("ねえ　聞いて", "えっと　その")])
+def test_kana_rows_stay_in_a_file_that_names_no_type_size(rows):
+    # why: with no [V4+ Styles] section every event's size is unknown (0) — it is never "half of" another, so え and
+    # えっと　その stay lines (both were dropped)
+    content = ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+               "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+               + "".join(f"Dialogue: 0,0:00:02.00,0:00:04.50,Default,,0,0,0,,{row}\n" for row in rows))
+    assert all(row in caption_clean.clean(content) for row in rows)

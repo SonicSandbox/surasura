@@ -1224,3 +1224,58 @@ def test_a_close_without_anchor_closes_under_the_write_lock_it_asks_for(language
             store.close()
         except Exception:
             pass
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_connect_run_making_cards_starts_the_helper_at_most_once_a_spacing_and_its_last_state_at_exit(
+        language, store_helper_spawns, monkeypatch):
+    """RR-G2HMMV (3, a Send report: a laptop lagging while Connect made a card every ~30 s): each card's commit was a
+    burst of its own, so each started the helper — a whole program and a whole copy, seven in six minutes. A trigger
+    after this process started one waits out OUTSIDE_EXPORT_EVERY (still one burst, one export); exit exports the
+    last state at once, as before."""
+    _quick_idle(monkeypatch)
+    monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 30.0)
+    monkeypatch.setattr(ls, "_IDLE", {})
+    monkeypatch.setattr(ls, "_IDLE_SPAWNED", {})
+    data_dir, user_files_dir = roots(language)
+    migrated(language).close()
+    store_helper_spawns.clear()
+    connect = ls.open_store(language, data_dir, user_files_dir, role="connect")
+    try:
+        first, second = connect.ids("now")[:2]
+        assert connect.receipt(first, "2026-12-16T11:00:00Z") is not None
+        assert _until(lambda: store_helper_spawns), "the first card's trigger never started the helper"
+        assert connect.receipt(second, "2026-12-16T11:00:30Z") is not None
+        key = _idle_key(connect)
+        assert ls._IDLE[key][0].interval > 20, "the next card's trigger waits out the spacing"
+        assert not _until(lambda: len(store_helper_spawns) > 1, limit=0.6), "a second helper within the spacing"
+        ls._outside_idle_now()
+        assert store_helper_spawns == [(language,), (language,)], "exit exports the last state, once"
+    finally:
+        connect.close()
+        ls._outside_idle_now()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_card_made_after_the_spacing_starts_the_helper_after_the_short_wait_again(
+        language, store_helper_spawns, monkeypatch):
+    # why: the spacing only spaces — past it, a card's commit is exported OUTSIDE_IDLE_S after it, as before
+    _quick_idle(monkeypatch)
+    monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 0.3)
+    monkeypatch.setattr(ls, "_IDLE", {})
+    monkeypatch.setattr(ls, "_IDLE_SPAWNED", {})
+    data_dir, user_files_dir = roots(language)
+    migrated(language).close()
+    store_helper_spawns.clear()
+    connect = ls.open_store(language, data_dir, user_files_dir, role="connect")
+    try:
+        first, second = connect.ids("now")[:2]
+        connect.receipt(first, "2026-12-16T11:00:00Z")
+        assert _until(lambda: store_helper_spawns)
+        time.sleep(0.4)
+        connect.receipt(second, "2026-12-16T11:05:00Z")
+        assert ls._IDLE[_idle_key(connect)][0].interval == pytest.approx(0.2)
+        assert _until(lambda: len(store_helper_spawns) == 2), "past the spacing a card is exported as before"
+    finally:
+        connect.close()
+        ls._outside_idle_now()

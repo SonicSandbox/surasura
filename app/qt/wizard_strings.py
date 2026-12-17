@@ -219,7 +219,7 @@ KEEP_ORDER_MOVES = ("It moves the 1 new card in {deck}. Another deck? Pick it be
                     "It moves the {n:,} new cards in {deck}. Another deck? Pick it below.")    # Kantan-T (PROVISIONAL)
 DECK = "New cards are in"
 DECK_PICK_TIP = ("The deck of new cards Surasura keeps in order.\n"
-                 "• Change it later: Settings › Tools › Junban…")
+                 "• Change it later: Settings › Tools › Card order › Junban…")
 LATER = "Cards for words not on your list"
 LATER_NAME = "Cards for words not on your list"
 LATER_CHOICES = {"leave": "Leave them", "mark": "Mark them", "aside": "Set them aside"}

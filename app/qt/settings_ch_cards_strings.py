@@ -27,7 +27,7 @@ CHIPS = {
     "patterns": ("〜", "Patterns", "How the word is used."),
     "sentence": ("❝", "Examples", "Two more sentences from your library."),
     "furigana": ("あ", "Readings", "The reading over the sentence's kanji."),
-    "pitch": ("⌐", "Pitch", "The word's pitch accent, as its colour."),
+    "pitch": ("⌐", "Pitch", "The word's pitch colour; a phrase: its first word's; a name: none."),
     "marks": ("✦", "Marks", "High leverage · lopsided · reading, as tags."),
 }
 LOCKED_TIP = "Never written over: your card keeps its own."

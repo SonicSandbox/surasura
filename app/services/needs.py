@@ -820,6 +820,24 @@ def _anki_waits(connect):
     return out
 
 
+def _fresh_waits(waits, look):
+    """RR-G2HMMV (4): `waits` with Connect's *isn't open* episodes taken off when the window's own look (`read_connect`'s
+    `anki_look`, taken only while that reason shows) found Anki answering — usable, or open and busy: no line for them,
+    they go once Connect looks again. One that answered but kept Surasura out (a version, no permission: `probe`) is
+    open and needs you: those episodes count as a permission prompt's (`anki_session.UNUSABLE`). No answer (refused,
+    or no look) keeps them."""
+    look = look or {}
+    closed = _anki_closed()
+    if closed not in waits or not (look.get("ok") or look.get("timed_out") or look.get("version") is not None):
+        return waits
+    waits = dict(waits)
+    n = waits.pop(closed)
+    if not (look.get("ok") or look.get("timed_out")):
+        from app.connect import anki_session
+        waits[anki_session.UNUSABLE] = waits.get(anki_session.UNUSABLE, 0) + n
+    return waits
+
+
 def _anki_entry(connect, seen):
     """A3W-6: ONE line while Connect's episodes wait on Anki for you — *Anki isn't open: 19 episodes wait for it* (with
     *Open Anki* where Surasura can start it: `anki_openable`, `read_connect`'s), or *Anki needs you* with Anki's own
@@ -831,8 +849,10 @@ def _anki_entry(connect, seen):
     the process list together) and Mado-A's one rule (`ankiconnect_addon.needs_addon`): an Anki seen running is *Anki is open, but AnkiConnect isn't answering* with
     *Copy code* and the three steps (`data["steps"]` "no_addon"; no *Open Anki*: it is open), one it can't tell is
     *Anki isn't open, or AnkiConnect isn't answering* with *Open Anki* first in the steps ("unsure"), one seen closed
-    the plain line. The key stays the reason's: the words changing never count it again."""
-    waits = _anki_waits(connect)
+    the plain line. The key stays the reason's: the words changing never count it again.
+    RR-G2HMMV (4): Connect's closed reason can be minutes old (its run busy elsewhere: a Generate let in, its swaps);
+    that look answering is the fresher word (`_fresh_waits`)."""
+    waits = _fresh_waits(_anki_waits(connect), (connect or {}).get("anki_look"))
     if not waits:
         return None
     n = sum(waits.values())

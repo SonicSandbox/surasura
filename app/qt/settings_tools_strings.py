@@ -109,6 +109,6 @@ SPACE_INSTALL_TIP = SPACE_INSTALL_DOOR + "\n• {cpu} on your processor, {gpu} w
 COVERS_ASK = "Remove downloaded covers?"
 COVERS_ASK_BODY = ("Deletes the covers downloaded for this library.\nThe pictures you chose and those from your "
                    "files and books stay. While Download covers is on, they download again.")
-COVERS_ASK_BODY_SIZE = ("Frees {size}: the covers downloaded for this library.\nThe pictures you chose and those "
-                        "from your files and books stay. While Download covers is on, they download again.")
+COVERS_ASK_BODY_SIZE = ("Frees about {size}: the covers downloaded for this library.\nThe pictures you chose and "
+                        "those from your files and books stay. While Download covers is on, they download again.")
 COVERS_YES, COVERS_YES_TIP = "Remove", "Deletes the downloaded covers now"

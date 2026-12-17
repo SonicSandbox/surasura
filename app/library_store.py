@@ -11853,9 +11853,9 @@ def read_state(language, data_dir):
 
 def read_downloaded_covers(language, data_dir):
     """Tools' Space (S15): the cache's file names *Remove downloaded covers* would delete for this library — the
-    fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows) -> [name]; [] with no store (no
-    cover recorded); None when the store can't be read now (damaged, busy, an I/O error). A `mode=ro` look: never
-    built, never waits."""
+    fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows), less a name a locked cover still
+    holds (the writer's `forget_covers` keeps it) -> [name]; [] with no store (no cover recorded); None when the store
+    can't be read now (damaged, busy, an I/O error). A `mode=ro` look: never built, never waits."""
     db_path = library_db_path(language, data_dir)
     if not os.path.exists(db_path):
         return []
@@ -11865,8 +11865,11 @@ def read_downloaded_covers(language, data_dir):
     try:
         conn = sqlite3.connect(pathlib.Path(db_path).as_uri() + "?mode=ro", uri=True, timeout=0.5)
         try:
-            rows = conn.execute("SELECT cover_path FROM works WHERE cover_locked = 0 AND cover_path LIKE 'cache:%'")
-            return [r[0][len("cache:"):] for r in rows]
+            named, kept = set(), set()
+            for path, locked in conn.execute("SELECT cover_path, cover_locked FROM works WHERE cover_path LIKE "
+                                             "'cache:%'"):
+                (kept if locked else named).add(path[len("cache:"):])
+            return sorted(named - kept)
         finally:
             conn.close()
     except sqlite3.Error:

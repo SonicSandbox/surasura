@@ -174,6 +174,23 @@ def test_ai_voice_not_installed_shows_its_install_dim_and_last_and_install_opens
     page.close()
 
 
+def test_the_empty_card_says_nothing_takes_space_only_while_no_install_line_stands(qapp, measured, monkeypatch):
+    # why: the tile's look may answer after the measure (a fresh install: nothing measured yet) — the card said
+    # *Nothing here* over the install line, or stood empty once the tile went (the review's finding)
+    _voice_module_found(monkeypatch)
+    _calls, answer = measured
+    answer["space"] = tools_space.Space({}, 212 * GB, 0.1, (5 * GB, int(8.5 * GB)))
+    page, _store = make_page(ALL_ON, "ja")
+    slab = _tools(page)
+    assert wait_until(lambda: slab.space.space is answer["space"], 5)
+    area = slab.space
+    area.offer_install(False)
+    assert area.none.isVisibleTo(page) and not area.install.isVisibleTo(page)
+    area.offer_install(True)
+    assert area.install.isVisibleTo(page) and not area.none.isVisibleTo(page)
+    page.close()
+
+
 @pytest.mark.parametrize("language, space", [("ja", FOUND), ("zh", NO_VOICE),
                                              ("ja", NO_VOICE._replace(install=None))])
 def test_no_install_line_when_the_voice_is_here_in_a_chinese_library_or_without_its_module(qapp, measured, language,

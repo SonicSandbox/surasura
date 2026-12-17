@@ -165,6 +165,7 @@ def test_covers_count_only_what_their_remove_deletes_for_this_library(language, 
     store.set_cover(works[2], "user", path="user:mine.png", locked=True)                       # the user's: stays
     folder = path_utils.get_covers_cache_path()
     ours = _cache_file(folder, "anilist-1.jpg", os.path.join(ja_resources_dir, "context_test.txt"))
+    ours += _cache_file(folder, "anilist-1.jpg.part", os.path.join(ja_resources_dir, "KnownWord.json"))   # (goes too)
     video = _cache_file(folder, "video-abc123.jpg", os.path.join(zh_resources_dir, "night_market.srt"))
     _cache_file(folder, "anilist-2.jpg", os.path.join(zh_resources_dir, "chinese_text_1.txt"))
     _cache_file(folder, "anilist-other-library.jpg", os.path.join(ja_resources_dir, "KnownWord.json"))
@@ -177,6 +178,23 @@ def test_covers_count_only_what_their_remove_deletes_for_this_library(language, 
     store.close()
     assert "covers" not in tools_space.measure({}, language).sizes, "nothing left of what the line counted"
     assert sorted(os.listdir(folder)) == ["anilist-2.jpg", "anilist-other-library.jpg"]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_cover_file_a_locked_title_still_names_is_not_counted(language, ja_resources_dir):
+    """Two titles on one fetched picture, one of them locked: the remove keeps the file (`forget_covers`: the unlocked
+    names less the locked ones), so the line doesn't count it."""
+    from app import library_store as ls
+    from app import path_utils
+    from tests.test_library_store_support import migrated
+    store = migrated(language, shows=3, episodes=2)
+    works = sorted({store.item(i)["work_id"] for i in store.ids("now") + store.ids("soon")})[:2]
+    store.set_cover(works[0], "anilist", ref="7", path="cache:anilist-7.jpg")
+    store.set_cover(works[1], "anilist", ref="7", path="cache:anilist-7.jpg", locked=True)
+    store.close()
+    _cache_file(path_utils.get_covers_cache_path(), "anilist-7.jpg", os.path.join(ja_resources_dir, "KnownWord.json"))
+    assert ls.read_downloaded_covers(language, path_utils.get_data_path(language)) == []
+    assert "covers" not in tools_space.measure({}, language).sizes
 
 
 def test_covers_with_no_store_no_library_or_a_damaged_store_count_nothing_and_never_raise(tmp_path):

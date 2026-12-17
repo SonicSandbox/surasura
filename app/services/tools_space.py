@@ -86,7 +86,7 @@ def _covers_size(language):
     names = library_store.read_downloaded_covers(language, path_utils.get_data_path(language))
     if names is None:
         return Size(0, 0)
-    names = set(names)
+    names = set(names) | {n + ".part" for n in names}      # (a half-written one goes with it: `drop_cached`)
     total = files = 0
     try:
         with os.scandir(os.path.join(path_utils.get_local_data_path(), "covers")) as entries:   # (never made here)
@@ -95,7 +95,7 @@ def _covers_size(language):
                     try:
                         if entry.is_file(follow_symlinks=False):
                             total += entry.stat(follow_symlinks=False).st_size
-                            files += 1
+                            files += not entry.name.endswith(".part")      # (the covers counted: whole ones)
                     except OSError:
                         pass
     except OSError:                                      # no cache folder yet: nothing to free
@@ -196,8 +196,9 @@ def install_sizes():
     graphics card), or None: its module isn't here."""
     try:
         from modules.irodori import runtime
-        gpu = max(v for k, v in runtime.SIZE_GB.items() if k != "cpu")
-        return int(runtime.SIZE_GB["cpu"] * 1e9), int(gpu * 1e9)
+        cpu = runtime.SIZE_GB["cpu"]
+        gpu = max((v for k, v in runtime.SIZE_GB.items() if k != "cpu"), default=cpu)
+        return int(cpu * 1e9), int(gpu * 1e9)
     except Exception:                                    # noqa: BLE001 — no AI voice here
         return None
 

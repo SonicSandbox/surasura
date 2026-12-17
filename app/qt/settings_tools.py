@@ -1554,11 +1554,6 @@ class SpaceArea(QWidget):
             if line.isHidden() == shows:
                 line.setVisible(shows)
         self._show_install()
-        none = space is not None and not order and self.install.isHidden()
-        if none and self.none.text() != T.SPACE_NONE:
-            self.none.setText(T.SPACE_NONE)
-        if self.none.isHidden() == none:
-            self.none.setVisible(none)
         self.restyle()
 
     def offer_install(self, voice_here):
@@ -1581,6 +1576,11 @@ class SpaceArea(QWidget):
             self.install.set_ruled(bool(self.order))
         if self.install.isHidden() == shows:
             self.install.setVisible(shows)
+        none = self.space is not None and not self.order and not shows      # (the look may show the tile later)
+        if none and self.none.text() != T.SPACE_NONE:
+            self.none.setText(T.SPACE_NONE)
+        if self.none.isHidden() == none:
+            self.none.setVisible(none)
 
     def show_failed(self):
         """The measure failed: no total, a line saying so (read again the next time Space shows)."""

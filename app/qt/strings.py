@@ -1156,6 +1156,7 @@ STATS_SORTS = {
     "easiest": ("Easiest to watch", "Fewest new words per episode: a short or gentle episode wins even if the whole show "
                                     "is harder"),
     "known": ("Most words known", "Highest share of its words you know, however long the episodes"),
+    "lines": ("Most lines followed", "Highest share of its lines where you know every word"),
     "hours": ("Most hours", "Where your time went"),
     "cards": ("Most cards", "What fed your deck most"),
     "recent": ("Recently finished", "Finished titles, newest first"),
@@ -1165,6 +1166,7 @@ STATS_SORT_HELP = {
                "show as a whole is harder.",
     "known": "Most words known: the share of all its words you know. A long drama can rank high here and still bring "
              "many new words per episode.",
+    "lines": "Most lines followed: the share of its lines where you know every word.",
     "hours": "Most hours: where your time went.",
     "cards": "Most cards: the titles your cards came from.",
     "recent": "Recently finished: Finished titles, newest first; the rest after.",
@@ -3003,3 +3005,60 @@ STATS_CLOSE = "Close to unlocking"
 STATS_ALL_ACH = "All achievements ›"
 STATS_ALL_ACH_TIP = "Opens Achievements"
 STATS_CLOSE_NONE = "Keep watching: the next achievements show here once you're on your way."
+# --- STATS-ADAPT (2026-12-17): the tab in the design language — one scrolling page, a question per section, its one
+# picture, a readout, the fold (TheForge tracks/window/work/stats-adapt/DESIGN.md). Every word PROVISIONAL.
+STATS_LIST_TIP = "Scrolls to {section}"
+STATS_HEAD_WHY = "Each language keeps its own stats: nothing is added together across languages."
+STATS_QUESTIONS = {"overview": "How far have you come?", "media": "How well do you know each title?",
+                   "hours": "Where did your hours go?", "words": "How do your words and cards add up?",
+                   "piyo": "How is practice with Piyo going?", "achievements": "What's your next milestone?"}
+STATS_WHY = {
+    "overview": "Known words come from your known-words list, by the month each became known.",
+    "media": "From your last Generate. Lines you follow: lines where you know every word.",
+    "hours": ("Each watched episode counts its own length; a book, your reading time from its length. A title moved "
+              "into Finished counts in the month you moved it; a Finished import counts 0 h."),
+    "words": "Cards are the ones Surasura made: a word counts once for each episode it came from.",
+    "piyo": "Brighter days had more answers. A skill's level, 0 to 5, comes from its newest 20 answers.",
+    "achievements": "Counted from what you have now: a deck change, a Demote or an unwatched episode can take one back.",
+}
+STATS_KNOWN_COUNT = "known"
+STATS_IN_CURRENT_PCT = "of the words in Current"
+STATS_WATCHED = "watched"
+STATS_CARDS_MADE = "cards made"
+STATS_ANSWERS_90 = "answers, last 90 days"
+STATS_IN_A_ROW = "in a row"
+STATS_LATELY = "lately right"
+STATS_A_MONTH_TIP = "The average of the last 3 months"
+STATS_CHART_STONE = "{n}"
+STATS_CHART_NAME = "Known words over time"
+STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "hours": "≈ {h:.0f} h",
+                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} of {of}"}
+STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
+                       ("finished", "Finished", "Titles in Finished"),
+                       ("ready", "✓ Ready", "Titles in Current with an episode that has no new words"))
+STATS_STATUS_CHOICE_NAME = "Which titles"
+STATS_KIND_CHIP_TIP = "Shows only {kind}\n• Press it again for every kind"
+STATS_SORT_TIP = "{help}\n• Press to sort by it; again for the other way"
+STATS_SORT_BY = {1: "known", 2: "lines", 3: "easiest", 4: "hours"}      # a column's head -> its order
+STATS_READY_ROW = "✓ {n} ready"
+STATS_EPS_NONE = "✓ no new words"
+STATS_MORE_ROWS = "Every title that matches"
+STATS_FOLD_TIP = "More: {what}"
+STATS_FOLD_FEWER = "Fewer: {what}"
+STATS_FOLD_WHAT = {"media": "every title that matches", "hours": "In Finished, by title",
+                   "words": "where your cards came from", "piyo": "right answers a week and what trips you up",
+                   "achievements": "every achievement"}
+STATS_FIN_BY_TITLE = "In Finished, by title"
+STATS_FIN_TITLES = ("{n} title", "{n} titles")
+STATS_BY_KIND_HEAD = "By kind"
+STATS_ROUNDS_KEPT_ROW = "Rounds kept, last 90 days"
+STATS_SKILL_LEVEL = "{level} of 5"
+STATS_SKILL_STONES = "{skill}: level {level} of 5"
+STATS_PIYO_TAG_WHY = {"light": "Quick exercises only so far. Piyo's workouts and chats fill in the other skills."}
+STATS_PIYO_NONE_STATE = "No practice yet"
+STATS_ACH_EARNED_STATE = "{n} of {of} earned"
+STATS_ACH_RARE = "★ rare"
+STATS_ACH_ROW_TIP = "{desc}\n{state}"
+STATS_ROAD_NAME = "Your road so far"
+STATS_ROAD_MORE = "＋{n}"
+STATS_ROAD_MORE_TIP = "Earlier: {names}"

@@ -1,15 +1,13 @@
-"""The Stats tab's Hours and Words & cards (the user's mock, 2026-12-17): the months' bars, the titles the hours and
-cards came from, hours by kind and how it adds up. The figures are `stats.read`'s and the small rules beside it
-(`last_months`, `mean_lately`, `top_titles`, `by_kind`, `adds_up`); this only draws them. Every word here is a label:
-the bars paint shapes only."""
+"""The Stats tab's Hours and Words & cards (Mattias's sections, #990; redrawn in the design language by STATS-ADAPT,
+2026-12-17): each a slab — its question, the months' bars as its picture, its rows beside them, a readout, and the
+titles behind the fold. The figures are `stats.read`'s and the small rules beside it (`last_months`, `mean_lately`,
+`top_titles`, `by_kind`, `adds_up`); this only draws them. Every word here is a label: the bars paint shapes only."""
 from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter
-from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from app.qt import rows, strings
-from app.qt.stats_parts import heading, label, n, plural, slab
-
-KIND_COLOURS = ("accent", "accent-deep", "accent-2", "ink-dim", "ring", "warn")
+from app.qt.stats_parts import (Bar, BarRows, Beside, Readout, Slab, label, n, plural, px, set_text, show, size)
 
 
 class MonthBars(QWidget):
@@ -18,20 +16,23 @@ class MonthBars(QWidget):
 
     hovered = pyqtSignal(int)
 
-    def __init__(self, tip, height=170, parent=None):
+    def __init__(self, tip, parent=None):
         super().__init__(parent)
         self.months = []
         self.tip_of = tip                                 # (month, value) -> its words
         self.hover = -1
-        self.setFixedHeight(height)
+        self.setFixedHeight(size("stats-chart-h"))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
 
     def sizeHint(self):
-        return QSize(520, self.height())
+        return QSize(px(480), self.height())
 
     def set_months(self, months):
-        self.months = [list(m) for m in months]
+        months = [list(m) for m in months]
+        if months == self.months:
+            return
+        self.months = months
         self.hover = -1
         self.setAccessibleDescription("; ".join(self.tip_of(m, v) for m, v in self.months))
         self.update()
@@ -67,7 +68,7 @@ class MonthBars(QWidget):
         if not self.months or top <= 0:
             return
         slot = r.width() / len(self.months)
-        gap = min(8.0, slot * 0.2)
+        gap = min(px(10), slot * 0.3)
         last = len(self.months) - 1
         for k, (_m, v) in enumerate(self.months):
             h = max(2.0, (r.height() - 2) * v / top) if v > 0 else 2.0
@@ -75,122 +76,23 @@ class MonthBars(QWidget):
             p.drawRoundedRect(QRectF(r.left() + k * slot + gap / 2, r.bottom() - 1 - h, slot - gap, h), 3, 3)
 
 
-class Bar(QWidget):
-    """One thin bar: `share` of its width (0–1), in `colour`."""
+class MonthChart(QWidget):
+    """A section's picture: a state line at the right over the bars (the month under the pointer, else the year's),
+    the bars and their months' names."""
 
-    def __init__(self, colour="accent", height=10, parent=None):
+    def __init__(self, name, tip, parent=None):
         super().__init__(parent)
-        self.share = 0.0
-        self.colour = colour
-        self.setFixedHeight(height)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def set_share(self, share):
-        self.share = max(0.0, min(1.0, share))
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        r = QRectF(self.rect())
-        p.setBrush(rows.c("accent-wash"))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        if self.share > 0:
-            p.setBrush(rows.c(self.colour))
-            p.drawRoundedRect(QRectF(r.left(), r.top(), max(r.height(), r.width() * self.share), r.height()),
-                              r.height() / 2, r.height() / 2)
-
-
-class Split(QWidget):
-    """One bar split by kind: [(share, colour)], a 2 px gap between."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.parts = []
-        self.setFixedHeight(14)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def set_parts(self, parts):
-        self.parts = list(parts)
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        r = QRectF(self.rect())
-        total = sum(s for s, _c in self.parts)
-        if total <= 0:
-            return
-        x = r.left()
-        room = r.width() - 2 * (len(self.parts) - 1)
-        for s, colour in self.parts:
-            w = room * s / total
-            p.setBrush(rows.c(colour))
-            p.drawRoundedRect(QRectF(x, r.top(), max(1.0, w), r.height()), 3, 3)
-            x += w + 2
-
-
-class Swatch(QWidget):
-    def __init__(self, colour, parent=None):
-        super().__init__(parent)
-        self.colour = colour
-        self.setFixedSize(10, 10)
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(rows.c(self.colour))
-        p.drawRoundedRect(QRectF(self.rect()), 2, 2)
-
-
-class _Cards(QWidget):
-    """A row of four figures: a name, the figure, a line under it."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        grid = QGridLayout(self)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(14)
-        self.cells = []
-        for k in range(4):
-            w, box = slab(self, margins=(16, 14, 16, 14), spacing=4)
-            name, value, sub = label("", "statscardlabel", w), label("", "statscardvalue", w), \
-                label("", "statscardsub", w, wrap=True)
-            for x in (name, value, sub):
-                box.addWidget(x)
-            box.addStretch(1)
-            grid.addWidget(w, 0, k)
-            grid.setColumnStretch(k, 1)
-            self.cells.append((w, name, value, sub))
-
-    def show_cards(self, cards):
-        for (w, name, value, sub), (a, b, c) in zip(self.cells, cards):
-            name.setText(a)
-            value.setText(b)
-            sub.setText(c)
-            sub.setVisible(bool(c))
-            w.setAccessibleName(strings.STATS_CARD_NAME.format(label=a, value=b))
-
-
-class _Months(QWidget):
-    """A slab: its name, a line that says the month under the pointer (else the year's), the bars and their months."""
-
-    def __init__(self, title, tip, height, parent=None):
-        super().__init__(parent)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        w, box = slab(self)
-        outer.addWidget(w)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(px(10))
         top = QHBoxLayout()
-        top.addWidget(label(title, "statsh2", w))
+        top.addWidget(label(name, "statshead", self))
         top.addStretch(1)
-        self.line = label("", "statsherosub", w)
+        self.line = label("", "settingsstate", self)
         top.addWidget(self.line)
         box.addLayout(top)
-        self.bars = MonthBars(tip, height, w)
-        self.bars.setAccessibleName(title)
+        self.bars = MonthBars(tip, self)
+        self.bars.setAccessibleName(name)
         self.bars.hovered.connect(self._hovered)
         box.addWidget(self.bars)
         self.names = QHBoxLayout()
@@ -204,113 +106,105 @@ class _Months(QWidget):
         self.rest_line = rest_line
         self.bars.set_months(months)
         while len(self.name_labels) < len(months):
-            x = label("", "statsnote", self)
+            x = label("", "statsfig", self)
             x.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.names.addWidget(x, 1)
             self.name_labels.append(x)
         for k, x in enumerate(self.name_labels):
-            x.setVisible(k < len(months))
+            show(x, k < len(months))
             if k < len(months):
-                x.setText(stats.month_name(months[k][0])[:3])
-        self.line.setText(rest_line)
+                set_text(x, stats.month_name(months[k][0])[:3])
+        set_text(self.line, rest_line)
 
     def _hovered(self, i):
         self.line.setText(self.bars.tip_of(*self.bars.months[i]) if i >= 0 else self.rest_line)
 
 
-class _TitleBars(QWidget):
-    """Titles, a bar each (its share of the first) and its figure, made again each read."""
+class Facts(QWidget):
+    """A column of a few figures, each big with its caption under it (a section's rows beside its picture)."""
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(12)
-        self.grid.setVerticalSpacing(9)
-        self.grid.setColumnStretch(1, 1)
-        self.lines = []
-
-    def show_rows(self, lines):
-        """lines: [(title, share 0–1, figure's words)]."""
-        for parts in self.lines:
-            for w in parts:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        self.lines = []
-        for k, (title, share, words) in enumerate(lines):
-            name = label(title, "statscardvalue2", self)
-            name.setMaximumWidth(260)
-            name.setToolTip(title)
-            bar = Bar("accent", 10, self)
-            bar.set_share(share)
-            figure = label(words, "statsnote", self)
-            self.grid.addWidget(name, k, 0)
-            self.grid.addWidget(bar, k, 1)
-            self.grid.addWidget(figure, k, 2)
-            self.lines.append((name, bar, figure))
-
-
-class HoursSection(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, count, parent=None):
         super().__init__(parent)
         box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(22)
-        head, _sub = heading(self, strings.STATS_HOURS_HEAD, strings.STATS_HOURS_SUB)
-        box.addWidget(head)
-        self.cards = _Cards(self)
-        box.addWidget(self.cards)
-        self.months = _Months(strings.STATS_HOURS_BY_MONTH,
-                              lambda m, v: strings.STATS_HOURS_MONTH_TIP.format(month=_month(m), h=float(v)), 180, self)
-        box.addWidget(self.months)
-        line = QHBoxLayout()
-        line.setSpacing(16)
-        fin, fin_box = slab(self)
-        top = QHBoxLayout()
-        top.addWidget(label(strings.STATS_FIN_HEAD, "statsh2", fin))
-        top.addStretch(1)
-        self.fin_sum = label("", "statsnote", fin)
-        top.addWidget(self.fin_sum)
-        fin_box.addLayout(top)
-        self.fin = _TitleBars(fin)
-        fin_box.addWidget(self.fin)
-        self.fin_rest = label("", "statsnote", fin, wrap=True)
-        fin_box.addWidget(self.fin_rest)
-        fin_box.addStretch(1)
-        line.addWidget(fin, 3)
-        kinds, self.kind_box = slab(self)
-        self.kind_box.addWidget(label(strings.STATS_BY_KIND, "statsh2", kinds))
-        self.split = Split(kinds)
-        self.kind_box.addWidget(self.split)
-        self.kind_lines = QVBoxLayout()
-        self.kind_lines.setSpacing(6)
-        self.kind_box.addLayout(self.kind_lines)
-        self.kind_note = label(strings.STATS_BY_KIND_NOTE, "statsnote", kinds, wrap=True)
-        self.kind_box.addWidget(self.kind_note)
-        self.kind_box.addStretch(1)
-        self.kind_rows = []
-        line.addWidget(kinds, 2)
-        box.addLayout(line)
+        box.setContentsMargins(0, px(30), 0, 0)
+        box.setSpacing(px(22))
+        self.cells = []
+        for _ in range(count):
+            cell = QWidget(self)
+            c = QVBoxLayout(cell)
+            c.setContentsMargins(0, 0, 0, 0)
+            c.setSpacing(px(2))
+            figure = label("", "settingsfigure", cell)
+            caption = label("", "settingsfigurecaption", cell, wrap=True)
+            c.addWidget(figure)
+            c.addWidget(caption)
+            box.addWidget(cell)
+            self.cells.append((cell, figure, caption))
+        box.addStretch(1)
+
+    def set_facts(self, facts):
+        for (cell, figure, caption), (a, b) in zip(self.cells, facts):
+            set_text(figure, a)
+            set_text(caption, b)
+            cell.setAccessibleName(f"{a} {b}")
+
+
+def _month(m):
+    from app.services import stats
+    return stats.month_name(m)
+
+
+class HoursSection(Slab):
+    """*Where did your hours go?* — the hours a month, by kind beside them, the four totals, and In Finished by title
+    behind the fold (the same hours as the readout's *In Finished*: `stats.titles`' `finished_hours`)."""
+
+    def __init__(self, tint, parent=None):
+        super().__init__("hours", tint, parent)
+        self.months = MonthChart(strings.STATS_HOURS_BY_MONTH,
+                                 lambda m, v: strings.STATS_HOURS_MONTH_TIP.format(month=_month(m), h=float(v)), self)
+        side = QWidget(self)
+        s = QVBoxLayout(side)
+        s.setContentsMargins(0, 0, 0, 0)
+        s.setSpacing(px(14))
+        s.addWidget(label(strings.STATS_BY_KIND_HEAD, "statshead", side))
+        self.kinds = BarRows(side, name_w=110)
+        s.addWidget(self.kinds)
+        s.addStretch(1)
+        self.beside = Beside(self.months, side, self.inner)
+        self.body.addWidget(self.beside)
+        self.readout = Readout(4, self.inner)
+        self.body.addWidget(self.readout)
+        self.fold_box.addWidget(label(strings.STATS_FIN_BY_TITLE, "statshead", self.fold))
+        self.fin = BarRows(self.fold, name_w=260)
+        self.fold_box.addWidget(self.fin)
+        self.fin_rest = label("", "settingsstate", self.fold, wrap=True)
+        self.fold_box.addWidget(self.fin_rest)
+        self.folded.connect(lambda opened: opened and self._show_fold())
+        self.figures = {}
+
+    def answer(self):
+        total = (self.figures.get("hours") or {}).get("total") or 0
+        return strings.STATS_ANSWER["hours"].format(h=float(total)) if total else ""
 
     def show_figures(self, figures):
         from app.services import stats
+        self.figures = figures
         hours = figures.get("hours") or stats.empty()
         month = figures.get("month") or ""
         titles = figures.get("titles") or []
         months = (figures.get("known") or {}).get("months") or hours.get("months") or []
         since = stats.month_name(months[0][0]) if months else ""
         current = [t for t in titles if t.get("status") == "current"]
-        finished = [t for t in titles if t.get("status") == "finished"]
-        self.cards.show_cards([
-            (strings.STATS_ALL_TIME, strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)),
-             strings.STATS_SINCE_SHORT.format(since=since) if since else ""),
-            (strings.STATS_IN_FINISHED, strings.STATS_HOURS_VALUE.format(h=float(figures.get("hours_finished") or 0)),
-             plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished))),
-            (strings.STATS_IN_CURRENT, strings.STATS_HOURS_VALUE.format(h=sum(t.get("hours") or 0 for t in current)),
-             plural(strings.STATS_N_TITLES_GOING, len(current)).format(n=len(current))),
-            (strings.STATS_A_MONTH, strings.STATS_HOURS_VALUE.format(h=stats.mean_lately(hours, month)) if month
-             else "–", strings.STATS_LAST_3)])
+        finished = [t for t in titles if (t.get("finished_hours") or 0) > 0]
+        self.readout.set_cells([
+            (strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)),
+             strings.STATS_ALL_TIME + (" · " + strings.STATS_SINCE_SHORT.format(since=since) if since else "")),
+            (strings.STATS_HOURS_VALUE.format(h=sum(t.get("hours") or 0 for t in current)),
+             strings.STATS_IN_CURRENT + " · " + plural(strings.STATS_N_TITLES_GOING, len(current)).format(n=len(current))),
+            (strings.STATS_HOURS_VALUE.format(h=float(figures.get("hours_finished") or 0)),
+             strings.STATS_IN_FINISHED + " · " + plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished))),
+            (strings.STATS_HOURS_VALUE.format(h=stats.mean_lately(hours, month)) if month else "–",
+             strings.STATS_A_MONTH, strings.STATS_A_MONTH_TIP)])
         twelve = stats.last_months(hours, month) if month else []
         best = max(twelve, key=lambda mv: mv[1]) if twelve and any(v for _m, v in twelve) else None
         line = strings.STATS_HOURS_YEAR.format(h=sum(v for _m, v in twelve), month=_month(best[0])) if best else ""
@@ -318,116 +212,85 @@ class HoursSection(QWidget):
             line = strings.STATS_HOURS_UNDATED.format(line=line, h=hours["undated"]) if line else \
                 strings.STATS_UNDATED_HOURS.format(h=hours["undated"])
         self.months.show_months(twelve, line)
-        top, rest_n, rest = stats.top_titles(titles, "hours", "finished", 5)
-        most = top[0]["hours"] if top else 1
-        self.fin.show_rows([(t["title"], t["hours"] / most, strings.STATS_HOURS_VALUE_ROW.format(h=t["hours"]))
-                            for t in top])
-        fin_hours = sum(t.get("hours") or 0 for t in finished)
-        self.fin_sum.setText(plural(strings.STATS_FIN_SUM, len(finished)).format(n=len(finished), h=fin_hours) if finished else "")
-        self.fin_rest.setText(plural(strings.STATS_FIN_REST, rest_n).format(n=rest_n, h=rest) if rest_n else
-                              ("" if top else strings.STATS_FIN_NONE))
-        self.fin_rest.setVisible(bool(self.fin_rest.text()))
         kinds = stats.by_kind(titles)
-        colours = {k: KIND_COLOURS[i % len(KIND_COLOURS)] for i, (k, _h) in enumerate(kinds)}
-        self.split.set_parts([(h, colours[k]) for k, h in kinds])
-        for parts in self.kind_rows:
-            for w in parts:
-                self.kind_lines.removeWidget(w)           # (its layout sits in a slab: out of it by hand)
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        self.kind_rows = []
-        for k, h in kinds:
-            row = QWidget(self)
-            line = QHBoxLayout(row)
-            line.setContentsMargins(0, 0, 0, 0)
-            line.setSpacing(8)
-            line.addWidget(Swatch(colours[k], row))
-            line.addWidget(label(strings.STATS_KINDS.get(k, k), "statscardvalue2", row))
-            line.addStretch(1)
-            line.addWidget(label(strings.STATS_HOURS_VALUE_ROW.format(h=h), "statsnote", row))
-            self.kind_lines.addWidget(row)
-            self.kind_rows.append((row,))
-        self.kind_note.setVisible(any(k == "reading" for k, _h in kinds))
-        self.split.setVisible(bool(kinds))
+        most = kinds[0][1] if kinds else 1
+        self.kinds.show_rows([(strings.STATS_KINDS.get(k, k), h / most, strings.STATS_HOURS_VALUE_ROW.format(h=h))
+                              for k, h in kinds])
+        top, _rest_n, _rest = stats.top_titles(titles, "finished_hours", None, 5)
+        self.set_fold(len(top))
+        if self.opened:
+            self._show_fold()
+
+    def _show_fold(self):
+        from app.services import stats
+        titles = self.figures.get("titles") or []
+        top, rest_n, rest = stats.top_titles(titles, "finished_hours", None, 5)
+        most = top[0]["finished_hours"] if top else 1
+        self.fin.show_rows([(t["title"], t["finished_hours"] / most,
+                             strings.STATS_HOURS_VALUE_ROW.format(h=t["finished_hours"])) for t in top])
+        set_text(self.fin_rest, plural(strings.STATS_FIN_REST, rest_n).format(n=rest_n, h=rest) if rest_n else "")
+        show(self.fin_rest, rest_n)
 
 
-class WordsSection(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(22)
-        head, _sub = heading(self, strings.STATS_WORDS_HEAD, strings.STATS_WORDS_SUB)
-        box.addWidget(head)
-        self.cards = _Cards(self)
-        box.addWidget(self.cards)
-        line = QHBoxLayout()
-        line.setSpacing(16)
-        self.months = _Months(strings.STATS_CARDS_BY_MONTH,
-                              lambda m, v: plural(strings.STATS_CARDS_MONTH_TIP, v).format(month=_month(m), n=n(v)), 160, self)
-        line.addWidget(self.months, 3)
-        src, src_box = slab(self)
-        src_box.addWidget(label(strings.STATS_CARD_SOURCES, "statsh2", src))
-        self.sources = _TitleBars(src)
-        src_box.addWidget(self.sources)
-        self.sources_none = label(strings.STATS_CARD_SOURCES_NONE, "statsnote", src, wrap=True)
-        src_box.addWidget(self.sources_none)
-        src_box.addStretch(1)
-        line.addWidget(src, 2)
-        box.addLayout(line)
-        adds, adds_box = slab(self)
-        adds_box.addWidget(label(strings.STATS_ADDS_UP, "statsh2", adds))
-        grid = QHBoxLayout()
-        grid.setSpacing(16)
-        self.ratios = []
-        for words in (strings.STATS_CARDS_PER_HOUR, strings.STATS_WORDS_PER_HOUR, strings.STATS_CARDED):
-            cell = QVBoxLayout()
-            value = label("", "statscardvalue", adds)
-            cell.addWidget(value)
-            cell.addWidget(label(words, "statsnote", adds, wrap=True))
-            grid.addLayout(cell, 1)
-            self.ratios.append(value)
-        adds_box.addLayout(grid)
-        box.addWidget(adds)
+class WordsSection(Slab):
+    """*How do your words and cards add up?* — cards made a month, new words a month and lines followed beside them,
+    how it adds up, and where the cards came from behind the fold."""
+
+    def __init__(self, tint, parent=None):
+        super().__init__("words", tint, parent)
+        self.months = MonthChart(strings.STATS_CARDS_BY_MONTH,
+                                 lambda m, v: plural(strings.STATS_CARDS_MONTH_TIP, v).format(month=_month(m), n=n(v)),
+                                 self)
+        self.facts = Facts(2, self)
+        self.beside = Beside(self.months, self.facts, self.inner)
+        self.body.addWidget(self.beside)
+        self.readout = Readout(3, self.inner)
+        self.body.addWidget(self.readout)
+        self.fold_box.addWidget(label(strings.STATS_CARD_SOURCES, "statshead", self.fold))
+        self.sources = BarRows(self.fold, name_w=260)
+        self.fold_box.addWidget(self.sources)
+        self.folded.connect(lambda opened: opened and self._show_fold())
+        self.figures = {}
+
+    def answer(self):
+        made = (self.figures.get("made") or {}).get("total") or 0
+        return plural(strings.STATS_ANSWER["words"], made).format(n=n(made)) if made else ""
 
     def show_figures(self, figures):
         from app.services import stats
+        self.figures = figures
         known = figures.get("known") or stats.empty()
         made = figures.get("made") or stats.empty()
         month = figures.get("month") or ""
         titles = figures.get("titles") or []
         twelve = stats.last_months(made, month) if month else []
-        gain = stats.this_month(known, month, running=True) if month else 0
+        self.set_count(n(made.get("total") or 0) if made.get("total") else "",
+                       strings.STATS_CARDS_MADE)
         current = [t for t in titles if t.get("status") == "current" and t.get("lines") is not None]
         lines = sum(t["lines"] for t in current) / len(current) if current else None
-        self.cards.show_cards([
-            (strings.STATS_KNOWN, n(known.get("total") or 0) if known.get("total") else strings.STATS_NONE_YET,
-             strings.STATS_GAIN.format(n=n(gain)) if gain > 0 else ""),
-            (strings.STATS_MADE, n(made.get("total") or 0) if made.get("total") else strings.STATS_NONE_YET,
-             strings.STATS_THIS_YEAR.format(n=n(sum(v for _m, v in twelve))) if made.get("total") else ""),
-            (strings.STATS_LINES, strings.STATS_PCT.format(pct=int(lines)) if lines is not None else "–",
-             strings.STATS_LINES_SUB),
-            (strings.STATS_NEW_A_MONTH, strings.STATS_NEW_A_MONTH_VALUE.format(
-                n=n(round(stats.mean_lately(known, month, running=True)))) if month and known.get("months") else "–",
-             strings.STATS_LAST_3)])
+        self.facts.set_facts([
+            (strings.STATS_NEW_A_MONTH_VALUE.format(n=n(round(stats.mean_lately(known, month, running=True))))
+             if month and known.get("months") else "–", strings.STATS_NEW_A_MONTH),
+            (strings.STATS_PCT.format(pct=int(lines)) if lines is not None else "–",
+             strings.STATS_LINES + " · " + strings.STATS_LINES_SUB)])
         self.months.show_months(twelve, plural(strings.STATS_CARDS_YEAR, sum(v for _m, v in twelve)).format(
-            n=n(sum(v for _m, v in twelve)))
-                                if twelve else "")
+            n=n(sum(v for _m, v in twelve))) if twelve else "")
+        up = stats.adds_up(known, int(made.get("total") or 0), float((figures.get("hours") or {}).get("total") or 0))
+        carded = up["carded"]                             # (a word carded from two episodes counts twice: past 100
+        self.readout.set_cells([                          # it says nothing true)
+            (strings.STATS_ABOUT.format(v=f"{up['cards_per_hour']:.1f}") if up["cards_per_hour"] is not None else "–",
+             strings.STATS_CARDS_PER_HOUR),
+            (strings.STATS_ABOUT.format(v=n(round(up["words_per_hour"]))) if up["words_per_hour"] is not None else "–",
+             strings.STATS_WORDS_PER_HOUR),
+            (strings.STATS_PCT.format(pct=int(carded)) if carded is not None and carded <= 100 else "–",
+             strings.STATS_CARDED)])
         top, _rest_n, _rest = stats.top_titles(titles, "cards", None, 5)
+        self.set_fold(len(top))
+        if self.opened:
+            self._show_fold()
+
+    def _show_fold(self):
+        from app.services import stats
+        top, _rest_n, _rest = stats.top_titles(self.figures.get("titles") or [], "cards", None, 5)
         most = top[0]["cards"] if top else 1
         self.sources.show_rows([(t["title"], t["cards"] / most, n(t["cards"])) for t in top])
-        self.sources_none.setVisible(not top)
-        up = stats.adds_up(known, int(made.get("total") or 0), float((figures.get("hours") or {}).get("total") or 0))
-        self.ratios[0].setText(strings.STATS_ABOUT.format(v=f"{up['cards_per_hour']:.1f}")
-                               if up["cards_per_hour"] is not None else "–")
-        self.ratios[1].setText(strings.STATS_ABOUT.format(v=n(round(up["words_per_hour"])))
-                               if up["words_per_hour"] is not None else "–")
-        carded = up["carded"]                             # (a word carded from two episodes counts twice: past 100
-        self.ratios[2].setText(strings.STATS_PCT.format(pct=int(carded))    # it says nothing true)
-                               if carded is not None and carded <= 100 else "–")
-
-
-def _month(m):
-    from app.services import stats
-    return stats.month_name(m)

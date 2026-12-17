@@ -813,6 +813,18 @@ SIZES.update({
     "settings-card-picture-w": 282,          # the card picture: 324
     "settings-help-ring": 16.5,              # the ? beside a question: 19
 })
+# The Stats tab (STATS-ADAPT, 2026-12-17; its design: TheForge tracks/window/work/stats-adapt/DESIGN.md § 3): Settings'
+# roomy frame, and a slab's picture beside its rows until the column is too narrow for both (then stacked).
+SIZES.update({
+    "stats-side-w": 261,                     # a slab's rows beside its picture: 300
+    "stats-stack-at": 713,                   # under this column width the picture and its rows stack: 820
+    "stats-chart-h": 174,                    # a chart's bars or line: 200
+    "stats-panel-w": 240,                    # Media's picked title, beside its table: 276
+    "stats-table-row": 48.5,                 # a Media row: 56
+    "stats-ring": 130,                       # Achievements' ring: 150
+    "stats-cell": 29.5,                      # a day of Piyo's five weeks: 34
+    "stats-stone": 15.5,                     # a skill's or a badge's stone: 18
+})
 SPACING.update({
     "settings-column-gap": 29.5,             # the list → the column: 34
     "settings-slab-pad": (24.5, 29.5),       # a slab's padding, top / bottom · sides: 28 / 34

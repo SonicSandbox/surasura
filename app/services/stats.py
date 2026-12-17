@@ -244,7 +244,7 @@ def milestones(known):
 
 
 # --- Media: a row a title, its sorts and filters ------------------------------------------------------------------ #
-SORTS = ("easiest", "known", "hours", "cards", "recent")
+SORTS = ("easiest", "known", "lines", "hours", "cards", "recent")
 STATUSES = ("all", "current", "finished", "ready")
 KINDS = ("shows", "films", "youtube", "reading", "audio", "other")
 _KIND = {"anime": "shows", "drama": "shows", "movie": "films", "youtube": "youtube", "podcast": "audio",
@@ -259,7 +259,7 @@ def kind_of(media_type):
 
 def titles(items, works, snaps, numbers, hours_of, cards):
     """The library's titles for Media -> [{key, title, status, kind, episodes, pct, lines, new, eps, ready, hours,
-    cards, done}], in library order. A title is a show as `coverage_by_show` groups them; New arrivals' aren't titles
+    cards, finished_hours, done}], in library order. A title is a show as `coverage_by_show` groups them; New arrivals' aren't titles
     yet. `snaps`: {item id: newest-Generate {"known", "counted", "unknown"}}; `numbers`: the window's live numbers
     {item id: (known, counted, n_new, ks)} (the Current list's *N new* and *Known sentences*), {} without the window;
     `hours_of(rel_path)`; `cards`: {item id: cards made from it}.
@@ -269,7 +269,9 @@ def titles(items, works, snaps, numbers, hours_of, cards):
     - pct: known over counted summed (the last Generate's); lines: Known sentences' clear over sentences summed.
     - eps: each episode's new words, in order — the live *N new*, else the snapshot's unknown words; new: their mean.
     - ready: Current's unwatched episodes with no new words; done: the month its last episode was finished, when
-      finished."""
+      finished.
+    - finished_hours: the hours of its episodes in Finished (`finished_hours`' rule, by title: the titles' sum is it,
+      a show half in Finished included — STATS-ADAPT, Sonic 12-17: *In Finished* and its titles count one thing)."""
     from app.library_store import media_type_guess
     from app.services.view_rows import _show_key, _show_name, pct_of
     shows = {}
@@ -313,6 +315,7 @@ def titles(items, works, snaps, numbers, hours_of, cards):
                     "kind": kind_of(media), "episodes": len(eps), "pct": pct_of(known, counted),
                     "lines": pct_of(clear, sentences), "eps": new, "new": sum(new) / len(new) if new else None,
                     "ready": ready, "hours": hours_watched(eps, hours_of)["total"],
+                    "finished_hours": hours_watched([it for it in eps if it.get("tier") == FINISHED], hours_of)["total"],
                     "cards": sum(int((cards or {}).get(it.get("id")) or 0) for it in eps),
                     "done": max(dates) if status == "finished" and dates else None})
     return out
@@ -320,10 +323,11 @@ def titles(items, works, snaps, numbers, hours_of, cards):
 
 def sort_titles(rows, sort):
     """Media's rows in `sort`'s order (`SORTS`): easiest — the fewest new words an episode; known — the most known;
-    hours; cards; recent — the latest finished. A row with no figure for it goes last, in its order."""
+    lines — the most lines followed; hours; cards; recent — the latest finished. A row with no figure for it goes last,
+    in its order."""
     def figure(r):
-        return {"easiest": r.get("new"), "known": r.get("pct"), "hours": r.get("hours"), "cards": r.get("cards"),
-                "recent": r.get("done")}[sort]
+        return {"easiest": r.get("new"), "known": r.get("pct"), "lines": r.get("lines"), "hours": r.get("hours"),
+                "cards": r.get("cards"), "recent": r.get("done")}[sort]
     have = [r for r in rows if figure(r) is not None]
     rest = [r for r in rows if figure(r) is None]
     return sorted(have, key=figure, reverse=sort != "easiest") + rest

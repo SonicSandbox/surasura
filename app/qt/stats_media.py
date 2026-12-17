@@ -1,18 +1,25 @@
-"""The Stats tab's Media (the user's mock, 2026-12-17): every title of this language, sorted and filtered the learner's
-way to find what to watch next — a table (words known, lines followed, new words an episode, hours) and the picked
-title's detail (its new words episode by episode, the ready ones lit). The rows are `stats.titles`', the orders
-`stats.sort_titles`', the filters `stats.filter_titles`'; this only draws them."""
-from PyQt6.QtCore import QRectF, QSize, Qt
-from PyQt6.QtGui import QPainter
+"""The Stats tab's Media (Mattias's section, #990; redrawn in the design language by STATS-ADAPT, 2026-12-17): every
+title of this language, filtered the learner's way — which titles (a segmented choice) and which kinds (chips), sorted
+by a column's head — six rows in sight and the rest behind the fold (filled only while it is open), the picked title
+beside the table (its new words episode by episode). The rows are `stats.titles`', the orders `stats.sort_titles`', the
+filters `stats.filter_titles`'; this only draws them."""
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QSizePolicy, QStyledItemDelegate,
                              QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from app import scrub
 from app.qt import rows, strings
-from app.qt.stats_parts import Chips, heading, label, n, plural, slab, well
+from app.qt import settings_controls as sc
+from app.qt.stats_parts import (Beside, Chips, Readout, Slab, label, n, plural, px, set_text, show, size)
 
 PCT_ROLE = Qt.ItemDataRole.UserRole + 1
 SUB_ROLE = Qt.ItemDataRole.UserRole + 2
+IN_SIGHT = 6                    # rows in sight; the rest behind the fold
+OPEN_MOST = 14                  # opened, the table's height in rows (more scroll inside it)
+COLUMN_OF = {v: k for k, v in strings.STATS_SORT_BY.items()}      # an order -> its column's head
+FIRST_WAY = {"easiest": Qt.SortOrder.AscendingOrder}              # an order's own way (fewest new words first); the
+#                                                                   rest the most first
 
 
 def unit(kind, short=False):
@@ -24,39 +31,53 @@ def per_episode(value):
     return f"{value:.1f}" if value < 10 else n(round(value))
 
 
-class _Title(QStyledItemDelegate):
-    """A title and, dim under it, its kind and where it is."""
+def _ground(option, p):
+    """A cell's ground alone (washed when its row is picked): its words are drawn by the delegate."""
+    back = QStyleOptionViewItem(option)
+    back.text = ""
+    option.widget.style().drawControl(option.widget.style().ControlElement.CE_ItemViewItem, back, p, option.widget)
+
+
+class _Two(QStyledItemDelegate):
+    """A cell's words and, dim under them, a second line (a title's kind and where it is; *✓ 3 ready*)."""
 
     def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        return QSize(size.width(), option.fontMetrics.height() * 2 + 14)
+        size_ = super().sizeHint(option, index)
+        return QSize(size_.width(), max(size("stats-table-row"), option.fontMetrics.height() * 2 + px(14)))
 
     def paint(self, p, option, index):
         self.initStyleOption(option, index)
-        back = QStyleOptionViewItem(option)               # the row's ground alone: its words are drawn below
-        back.text = ""
-        option.widget.style().drawControl(option.widget.style().ControlElement.CE_ItemViewItem, back, p, option.widget)
-        r = QRectF(option.rect).adjusted(8, 6, -6, -6)
+        _ground(option, p)
+        r = QRectF(option.rect).adjusted(px(10), px(7), -px(6), -px(7))
         fm = option.fontMetrics
+        sub = index.data(SUB_ROLE) or ""
+        top = r.top() if sub else r.center().y() - fm.height() / 2
         p.save()
         p.setPen(rows.c("ink"))
-        p.drawText(QRectF(r.left(), r.top(), r.width(), fm.height()), int(Qt.AlignmentFlag.AlignLeft),
+        p.drawText(QRectF(r.left(), top, r.width(), fm.height()), int(Qt.AlignmentFlag.AlignLeft),
                    fm.elidedText(scrub.shown(option.text), Qt.TextElideMode.ElideRight, int(r.width())))
-        p.setPen(rows.c("ink-dim"))
-        p.drawText(QRectF(r.left(), r.top() + fm.height() + 2, r.width(), fm.height()), int(Qt.AlignmentFlag.AlignLeft),
-                   fm.elidedText(scrub.shown(index.data(SUB_ROLE) or ""), Qt.TextElideMode.ElideRight, int(r.width())))
+        if sub:
+            p.setPen(rows.c("ink-dim"))
+            p.drawText(QRectF(r.left(), top + fm.height() + 2, r.width(), fm.height()), int(Qt.AlignmentFlag.AlignLeft),
+                       fm.elidedText(scrub.shown(sub), Qt.TextElideMode.ElideRight, int(r.width())))
         p.restore()
 
 
 class _PctBar(QStyledItemDelegate):
-    """Words you know: a thin bar of the share, its figure beside it."""
+    """Words you know: a thin bar of the share (one colour at every share), its figure beside it."""
 
     def paint(self, p, option, index):
         pct = index.data(PCT_ROLE)
-        if pct is None:
-            return super().paint(p, option, index)
         self.initStyleOption(option, index)             # its words: the cell's own ("88 %"), read aloud too
-        r = QRectF(option.rect).adjusted(4, 0, -4, 0)
+        _ground(option, p)                              # picked: washed as the row's other cells (finding 6)
+        if pct is None:
+            p.save()
+            p.setPen(rows.c("ink-dim"))
+            p.drawText(QRectF(option.rect).adjusted(px(10), 0, 0, 0),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), scrub.shown(option.text))
+            p.restore()
+            return
+        r = QRectF(option.rect).adjusted(px(10), 0, -px(6), 0)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         fm = option.fontMetrics
@@ -65,7 +86,7 @@ class _PctBar(QStyledItemDelegate):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(rows.c("accent-wash"))
         p.drawRoundedRect(track, 3, 3)
-        p.setBrush(rows.c("accent" if pct >= 90 else "accent-deep"))
+        p.setBrush(rows.c("accent"))
         p.drawRoundedRect(QRectF(track.left(), track.top(), track.width() * max(0.0, min(pct, 100.0)) / 100, 6), 3, 3)
         p.setPen(rows.c("ink"))
         p.drawText(QRectF(track.right() + 8, r.top(), text_w, r.height()),
@@ -75,18 +96,18 @@ class _PctBar(QStyledItemDelegate):
 
 class EpisodeBars(QWidget):
     """A title's new words, episode by episode: a bar each, its share of the most; an episode with none (ready to
-    watch) lit in the ring's colour."""
+    watch) a small tick on the line."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.values = []
         self.unit = "episode"
-        self.setMinimumHeight(72)
+        self.setFixedHeight(px(64))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
 
     def sizeHint(self):
-        return QSize(260, 72)
+        return QSize(px(220), px(64))
 
     def set_values(self, values, unit_name):
         self.values = list(values)
@@ -101,7 +122,8 @@ class EpisodeBars(QWidget):
         return max(0, min(len(self.values) - 1, int(x * len(self.values) / self.width())))
 
     def tip(self, i):
-        return plural(strings.STATS_DETAIL_EP_TIP, self.values[i]).format(unit=self.unit.capitalize(), i=i + 1, n=n(self.values[i]))
+        return plural(strings.STATS_DETAIL_EP_TIP, self.values[i]).format(unit=self.unit.capitalize(), i=i + 1,
+                                                                          n=n(self.values[i]))
 
     def mouseMoveEvent(self, event):
         i = self.index_at(event.position().x())
@@ -111,7 +133,7 @@ class EpisodeBars(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(self.rect())
+        r = QRectF(self.rect()).adjusted(0, 0, 0, -px(8))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(rows.c("line-hi"))
         p.drawRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1))
@@ -121,135 +143,185 @@ class EpisodeBars(QWidget):
         slot = r.width() / len(self.values)
         gap = min(3.0, slot * 0.25)
         for k, v in enumerate(self.values):
+            x = r.left() + k * slot + gap / 2
+            w = max(1.0, slot - gap)
+            if v == 0:                                    # ready: a tick under the line
+                cx, y = x + w / 2, r.bottom() + px(4)
+                tick = QPainterPath(QPointF(cx - px(3), y))
+                tick.lineTo(QPointF(cx - px(1), y + px(2)))
+                tick.lineTo(QPointF(cx + px(3.5), y - px(2.5)))
+                pen = QPen(rows.c("ink-dim"), 1.4)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(tick)
+                p.setPen(Qt.PenStyle.NoPen)
+                continue
             h = max(3.0, (r.height() - 2) * v / top)
-            p.setBrush(rows.c("ring" if v == 0 else "accent-deep"))
-            p.drawRoundedRect(QRectF(r.left() + k * slot + gap / 2, r.bottom() - 1 - h, max(1.0, slot - gap), h), 2, 2)
+            p.setBrush(rows.c("accent-deep"))
+            p.drawRoundedRect(QRectF(x, r.bottom() - 1 - h, w, h), 2, 2)
 
 
-class MediaSection(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
+class _Cut(QWidget):
+    """A cut's ground (the picked title beside the table)."""
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        sc.paint_cut(p, QRectF(self.rect()), px(9))
+        p.end()
+
+
+class MediaSection(Slab):
+    """*How well do you know each title?*"""
+
+    def __init__(self, tint, parent=None):
+        super().__init__("media", tint, parent)
         self.rows = []                                    # every title, as last read
         self.shown = []                                   # the table's, sorted and filtered
         self.sort = "easiest"
-        self.status = "current"                         # what to watch next: Current first (All a click away)
+        self.way = FIRST_WAY.get(self.sort, Qt.SortOrder.DescendingOrder)
+        self.sort_pressed = False                         # a head pressed: the learner's order, kept through a filter
+        self.status = "current"                         # what to watch next: Current first (All a press away)
         self.kind = None
-        self.picked = None                                # the detail's title key
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(16)
-        head, self.summary = heading(self, strings.STATS_MEDIA)
-        box.addWidget(head)
-        self.sorts = Chips(strings.STATS_SORT, self)
-        self.sorts.set_chips([(k, *strings.STATS_SORTS[k]) for k in ("easiest", "known", "hours", "cards", "recent")],
-                             self.sort)
-        self.sorts.picked.connect(self._sorted)
-        box.addWidget(self.sorts)
-        filters = QHBoxLayout()
-        filters.setSpacing(12)
-        self.statuses = Chips(strings.STATS_SHOW, self)
-        self.statuses.set_chips([(k, strings.STATS_STATUSES[k], strings.STATS_STATUS_TIP)
-                                 for k in ("all", "current", "finished", "ready")], self.status)
-        self.statuses.picked.connect(self._status)
-        filters.addWidget(self.statuses)
-        self.kinds = Chips(None, self)
+        self.picked = None                                # the picked title's key
+        self.filled = None                                # the table's rows as last filled (keys, how many)
+        controls = QHBoxLayout()
+        controls.setSpacing(px(14))
+        self.statuses = sc.Choice(strings.STATS_STATUS_CHOICE, self.status, name=strings.STATS_STATUS_CHOICE_NAME,
+                                  tooltip=strings.STATS_STATUS_TIP, parent=self.inner)
+        self.statuses.changed.connect(self._status)
+        controls.addWidget(self.statuses)
+        self.kinds = Chips(self.inner)
         self.kinds.picked.connect(self._kind)
-        filters.addWidget(self.kinds, 1)
-        box.addLayout(filters)
-        self.help = label(strings.STATS_SORT_HELP[self.sort], "statsnote", self, wrap=True)
-        box.addWidget(self.help)
-        line = QHBoxLayout()
-        line.setSpacing(16)
-        table_slab, table_box = slab(self, margins=(10, 10, 10, 8))
-        self.table = QTreeWidget(table_slab)
+        controls.addWidget(self.kinds)
+        controls.addStretch(1)
+        self.body.addLayout(controls)
+        self.summary = label("", "settingsstate", self.inner)
+        self.body.addWidget(self.summary)
+        left = QWidget(self)
+        lbox = QVBoxLayout(left)
+        lbox.setContentsMargins(0, 0, 0, 0)
+        self.table = QTreeWidget(left)
         self.table.setObjectName("statstable")
         self.table.setAccessibleName(strings.STATS_MEDIA)
         self.table.setRootIsDecorated(False)
-        self.table.setUniformRowHeights(False)
+        self.table.setUniformRowHeights(True)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setColumnCount(len(strings.STATS_COLUMNS))
         self.table.setHeaderLabels(list(strings.STATS_COLUMNS))
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         header = self.table.header()
         header.setStretchLastSection(False)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.sectionClicked.connect(self._head)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 150)
-        fm = header.fontMetrics()
-        for col in (2, 3, 4):                             # each as wide as its heading (its figures are shorter)
+        for col in (1, 2, 3, 4):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
-            self.table.setColumnWidth(col, max(fm.horizontalAdvance(strings.STATS_COLUMNS[col]) + 28,
-                                               fm.horizontalAdvance("00.0 / video") + 20))
         for col, tip in enumerate(strings.STATS_COLUMN_TIPS):
-            self.table.headerItem().setToolTip(col, tip)
-        self.table.setItemDelegateForColumn(0, _Title(self.table))
+            key = strings.STATS_SORT_BY.get(col)
+            self.table.headerItem().setToolTip(col, strings.STATS_SORT_TIP.format(help=strings.STATS_SORT_HELP[key])
+                                               if key else tip)
+        two = _Two(self.table)
+        self.table.setItemDelegateForColumn(0, two)
         self.table.setItemDelegateForColumn(1, _PctBar(self.table))
-        self.table.setMinimumHeight(560)
+        self.table.setItemDelegateForColumn(2, two)
+        self.table.setItemDelegateForColumn(3, two)
+        self.table.setItemDelegateForColumn(4, two)
         self.table.itemSelectionChanged.connect(self._selected)
-        table_box.addWidget(self.table)
-        self.empty = label(strings.STATS_NOTHING_MATCHES, "statsnote", table_slab, wrap=True)
-        table_box.addWidget(self.empty)
-        line.addWidget(table_slab, 5)
+        lbox.addWidget(self.table)
+        self.empty = label(strings.STATS_NOTHING_MATCHES, "settingsstate", left, wrap=True)
+        lbox.addWidget(self.empty)
+        lbox.addStretch(1)
         self.detail = self._build_detail()
-        line.addWidget(self.detail, 2)
-        box.addLayout(line)
+        self.beside = Beside(left, self.detail, self.inner, side_name="stats-panel-w")
+        self.body.addWidget(self.beside)
+        self.folded.connect(lambda _o: self._fill())
+        self._widths()
+
+    def toggle_fold(self):                                # the fold is the table itself, growing in place
+        super().toggle_fold()
+        self.fold.setVisible(False)
+
+    def restyle(self):
+        super().restyle()
+        if hasattr(self, "table"):
+            self._widths()
+            self.filled = None
+            self._fill()
+
+    def _widths(self):
+        fm = self.table.header().fontMetrics()
+        self.table.setColumnWidth(1, px(124))
+        for col in (2, 3, 4):                             # each as wide as its heading (its figures are shorter)
+            self.table.setColumnWidth(col, max(fm.horizontalAdvance(strings.STATS_COLUMNS[col]) + px(26),
+                                               fm.horizontalAdvance("00.0 / video") + px(18)))
 
     def _build_detail(self):
-        w, box = slab(self, spacing=10)
+        w = _Cut(self)
         w.setAccessibleName(strings.STATS_DETAIL_NAME)
-        w.setMinimumWidth(300)
-        w.setMaximumWidth(400)
-        self.d_status = label("", "statseyebrow", w)
-        self.d_title = label("", "statsh2", w, wrap=True)
-        self.d_sub = label("", "statsnote", w)
-        for x in (self.d_status, self.d_title, self.d_sub):
-            box.addWidget(x)
-        figs = QHBoxLayout()
-        figs.setSpacing(8)
-        self.d_figs = []
-        for words in (strings.STATS_DETAIL_KNOWN, strings.STATS_DETAIL_CARDS, strings.STATS_DETAIL_HOURS):
-            cell, cell_box = well(w)
-            value = label("", "statsh2", cell)
-            cell_box.addWidget(value)
-            cell_box.addWidget(label(words, "statscardlabel", cell, wrap=True))
-            figs.addWidget(cell, 1)
-            self.d_figs.append(value)
-        box.addLayout(figs)
-        self.d_eps_head = label("", "statseyebrow", w)
+        box = QVBoxLayout(w)
+        box.setContentsMargins(px(18), px(16), px(18), px(16))
+        box.setSpacing(px(8))
+        self.d_title = label("", "settingsrowname", w, wrap=True)
+        self.d_sub = label("", "settingsstate", w)
+        box.addWidget(self.d_title)
+        box.addWidget(self.d_sub)
+        self.d_figs = Readout(3, w, compact=True)
+        box.addWidget(self.d_figs)
+        box.addSpacing(px(6))
+        self.d_eps_head = label("", "statshead", w)
         box.addWidget(self.d_eps_head)
         self.d_bars = EpisodeBars(w)
         box.addWidget(self.d_bars)
         legend = QHBoxLayout()
-        self.d_first = label("1", "statsnote", w)
-        self.d_legend = label(strings.STATS_DETAIL_LEGEND, "statsnote", w)
-        self.d_last = label("", "statsnote", w)
+        self.d_first = label("1", "statsfig", w)
+        self.d_legend = label(strings.STATS_EPS_NONE, "statsfig", w)
+        self.d_last = label("", "statsfig", w)
         legend.addWidget(self.d_first)
         legend.addStretch(1)
         legend.addWidget(self.d_legend)
         legend.addStretch(1)
         legend.addWidget(self.d_last)
         box.addLayout(legend)
-        self.d_note = label("", "statsherosub", w, wrap=True)
+        self.d_note = label("", "settingsstate", w, wrap=True)
         box.addWidget(self.d_note)
         box.addStretch(1)
         return w
 
+    def answer(self):
+        return plural(strings.STATS_ANSWER["media"], len(self.rows)).format(n=n(len(self.rows))) if self.rows else ""
+
     # --- the learner's picks ------------------------------------------------------------------------------------ #
-    def _sorted(self, key):
-        self.sort = key
-        self.help.setText(strings.STATS_SORT_HELP[key])
+    def _head(self, col):
+        key = strings.STATS_SORT_BY.get(col)
+        if key is None:                                   # Title: no order of its own (the indicator stays)
+            self._indicate()
+            return
+        first = FIRST_WAY.get(key, Qt.SortOrder.DescendingOrder)
+        if key == self.sort and self.sort_pressed:
+            self.way = Qt.SortOrder.AscendingOrder if self.way == Qt.SortOrder.DescendingOrder else \
+                Qt.SortOrder.DescendingOrder
+        else:
+            self.sort, self.way = key, first
+        self.sort_pressed = True
         self._fill()
 
     def _status(self, key):
         self.status = key
+        if not self.sort_pressed:                         # Finished, untouched: the latest finished first
+            self.sort = "recent" if key == "finished" else "easiest"
+            self.way = FIRST_WAY.get(self.sort, Qt.SortOrder.DescendingOrder)
         self._fill()
 
     def _kind(self, key):
-        self.kind = None if key == "all" else key
+        self.kind = key
         self._fill()
 
     def pick(self, key):
-        """Show `key`'s detail (and light its row)."""
+        """Show `key`'s title beside the table (and light its row)."""
         for i in range(self.table.topLevelItemCount()):
             item = self.table.topLevelItem(i)
             if item.data(0, Qt.ItemDataRole.UserRole) == key:
@@ -262,54 +334,88 @@ class MediaSection(QWidget):
             self.picked = items[0].data(0, Qt.ItemDataRole.UserRole)
             self._show_detail()
 
+    def _indicate(self):
+        col = COLUMN_OF.get(self.sort)
+        header = self.table.header()
+        header.setSortIndicatorShown(col is not None)
+        if col is not None:
+            header.setSortIndicator(col, self.way)
+
     # --- drawing ------------------------------------------------------------------------------------------------ #
     def show_figures(self, figures):
         self.rows = list(figures.get("titles") or [])
         present = [k for k in ("shows", "films", "youtube", "reading", "audio", "other")
                    if any(r.get("kind") == k for r in self.rows)]
-        self.kinds.set_chips([("all", strings.STATS_EVERY_KIND, strings.STATS_KIND_TIP)] +
-                             [(k, strings.STATS_KINDS[k], strings.STATS_KIND_TIP) for k in present],
-                             self.kind or "all")
         if self.kind not in present:
             self.kind = None
-        self.kinds.setVisible(len(present) > 1)
+        self.kinds.set_chips([(k, strings.STATS_KINDS[k], strings.STATS_KIND_CHIP_TIP.format(kind=strings.STATS_KINDS[k]))
+                              for k in present], self.kind)
+        show(self.kinds, len(present) > 1)
+        self.filled = None
         self._fill()
 
-    def _fill(self):
+    def _ordered(self):
         from app.services import stats
-        self.shown = stats.sort_titles(stats.filter_titles(self.rows, self.status, self.kind), self.sort)
+        rows_ = stats.sort_titles(stats.filter_titles(self.rows, self.status, self.kind), self.sort)
+        if self.way == FIRST_WAY.get(self.sort, Qt.SortOrder.DescendingOrder):
+            return rows_
+        field = {"easiest": "new", "known": "pct", "lines": "lines", "hours": "hours", "cards": "cards",
+                 "recent": "done"}[self.sort]
+        have = [r for r in rows_ if r.get(field) is not None]
+        return have[::-1] + [r for r in rows_ if r.get(field) is None]        # none still last
+
+    def _fill(self):
+        self.shown = self._ordered()
+        self._indicate()
         hours = sum(r.get("hours") or 0 for r in self.shown)
         pcts = [r["pct"] for r in self.shown if r.get("pct") is not None]
-        self.summary.setText(plural(strings.STATS_MEDIA_SUMMARY, len(self.shown)).format(n=len(self.shown), h=round(hours),
-                                                                pct=int(sum(pcts) / len(pcts)))
-                             if pcts else plural(strings.STATS_MEDIA_SUMMARY_SHORT, len(self.shown)).format(n=len(self.shown), h=round(hours)))
-        self.table.blockSignals(True)
-        self.table.clear()
-        for r in self.shown:
-            kind = strings.STATS_KINDS.get(r.get("kind"), "")
-            status = strings.STATS_STATUS_NAMES.get(r.get("status"), "")
-            new = r.get("new")
-            item = QTreeWidgetItem([
-                r["title"], strings.STATS_PCT.format(pct=int(r["pct"])) if r.get("pct") is not None else "–",
-                strings.STATS_PCT.format(pct=int(r['lines'])) if r.get("lines") is not None else "–",
-                strings.STATS_NEW_PER.format(n=per_episode(new), unit=unit(r.get("kind"), short=True))
-                if new is not None else "–",
-                strings.STATS_HOURS_ABOUT.format(h=float(r.get("hours") or 0))])
-            item.setData(0, Qt.ItemDataRole.UserRole, r["key"])
-            item.setData(1, PCT_ROLE, r.get("pct"))
-            item.setData(0, SUB_ROLE, strings.STATS_ROW_SUB.format(kind=kind, status=status))
-            item.setToolTip(0, r["title"])
-            if new is not None:
-                item.setForeground(3, rows.c("ring" if new < 4 else ("ink" if new < 12 else "warn")))
-            self.table.addTopLevelItem(item)
-        self.table.blockSignals(False)
-        self.table.setVisible(bool(self.shown))
-        self.empty.setText(strings.STATS_NOTHING_MATCHES if self.rows else strings.STATS_NO_TITLES)
-        self.empty.setVisible(not self.shown)
-        keys = [r["key"] for r in self.shown]
-        self.detail.setVisible(bool(keys))
+        set_text(self.summary, plural(strings.STATS_MEDIA_SUMMARY, len(self.shown)).format(
+            n=len(self.shown), h=round(hours), pct=int(sum(pcts) / len(pcts))) if pcts else
+            plural(strings.STATS_MEDIA_SUMMARY_SHORT, len(self.shown)).format(n=len(self.shown), h=round(hours)))
+        more = max(0, len(self.shown) - IN_SIGHT)
+        self.set_fold(more)
+        rows_ = self.shown if self.opened else self.shown[:IN_SIGHT]       # the rest made only while the fold is open
+        keys = tuple(r["key"] for r in rows_)
+        if keys != self.filled:
+            self.filled = keys
+            self.table.blockSignals(True)
+            self.table.clear()
+            items = [self._item(r) for r in rows_]
+            self.table.addTopLevelItems(items)
+            self.table.blockSignals(False)
+        self._height(len(rows_))
+        show(self.table, self.shown)
+        set_text(self.empty, strings.STATS_NOTHING_MATCHES if self.rows else strings.STATS_NO_TITLES)
+        show(self.empty, not self.shown)
+        show(self.detail, keys)
         if keys:
             self.pick(self.picked if self.picked in keys else keys[0])
+
+    def _item(self, r):
+        kind = strings.STATS_KINDS.get(r.get("kind"), "")
+        status = strings.STATS_STATUS_NAMES.get(r.get("status"), "")
+        new = r.get("new")
+        item = QTreeWidgetItem([
+            r["title"], strings.STATS_PCT.format(pct=int(r["pct"])) if r.get("pct") is not None else "–",
+            strings.STATS_PCT.format(pct=int(r['lines'])) if r.get("lines") is not None else "–",
+            strings.STATS_NEW_PER.format(n=per_episode(new), unit=unit(r.get("kind"), short=True))
+            if new is not None else "–",
+            strings.STATS_HOURS_ABOUT.format(h=float(r.get("hours") or 0))])
+        item.setData(0, Qt.ItemDataRole.UserRole, r["key"])
+        item.setData(1, PCT_ROLE, r.get("pct"))
+        item.setData(0, SUB_ROLE, strings.STATS_ROW_SUB.format(kind=kind, status=status))
+        if r.get("ready"):
+            item.setData(3, SUB_ROLE, strings.STATS_READY_ROW.format(n=r["ready"]))
+        item.setToolTip(0, r["title"])
+        return item
+
+    def _height(self, count):
+        """The table as tall as its rows (opened: at most OPEN_MOST, the rest scrolled inside it)."""
+        row = size("stats-table-row")
+        if self.table.topLevelItemCount():
+            row = max(row, self.table.sizeHintForRow(0))
+        rows_ = min(count, OPEN_MOST) if self.opened else count
+        self.table.setFixedHeight(self.table.header().sizeHint().height() + rows_ * row + 2)
 
     def _show_detail(self):
         r = next((r for r in self.rows if r["key"] == self.picked), None)
@@ -317,20 +423,21 @@ class MediaSection(QWidget):
             return
         u = unit(r.get("kind"))
         units = u + "s"
-        self.d_status.setText(strings.STATS_STATUS_NAMES.get(r.get("status"), "").upper())
-        self.d_title.setText(r["title"])
-        self.d_sub.setText(strings.STATS_DETAIL_SUB.format(kind=strings.STATS_KINDS.get(r.get("kind"), ""),
-                                                           n=r.get("episodes") or 0,
-                                                           units=u if r.get("episodes") == 1 else units))
-        self.d_figs[0].setText(strings.STATS_PCT.format(pct=int(r["pct"])) if r.get("pct") is not None else "–")
-        self.d_figs[1].setText(n(r.get("cards") or 0))
-        self.d_figs[2].setText(strings.STATS_DETAIL_HOURS_VALUE.format(h=float(r.get("hours") or 0)))
+        set_text(self.d_title, r["title"])
+        set_text(self.d_sub, strings.STATS_DETAIL_SUB.format(kind=strings.STATS_KINDS.get(r.get("kind"), ""),
+                                                             n=r.get("episodes") or 0,
+                                                             units=u if r.get("episodes") == 1 else units))
+        self.d_figs.set_cells([
+            (strings.STATS_PCT.format(pct=int(r["pct"])) if r.get("pct") is not None else "–", strings.STATS_DETAIL_KNOWN),
+            (n(r.get("cards") or 0), strings.STATS_DETAIL_CARDS),
+            (strings.STATS_DETAIL_HOURS_VALUE.format(h=float(r.get("hours") or 0)), strings.STATS_DETAIL_HOURS)])
         eps = r.get("eps") or []
-        self.d_eps_head.setText(strings.STATS_DETAIL_EPS.format(unit=u).upper())
+        set_text(self.d_eps_head, strings.STATS_DETAIL_EPS.format(unit=u))
         self.d_bars.set_values(eps, u)
-        self.d_last.setText(str(len(eps)) if eps else "")
-        for x in (self.d_eps_head, self.d_bars, self.d_first, self.d_legend, self.d_last):
-            x.setVisible(bool(eps))
+        set_text(self.d_last, str(len(eps)) if eps else "")
+        for x in (self.d_eps_head, self.d_bars, self.d_first, self.d_last):
+            show(x, eps)
+        show(self.d_legend, eps and 0 in eps)
         ready = r.get("ready") or 0
         if r.get("status") == "finished":
             note = strings.STATS_NOTE_FINISHED
@@ -345,4 +452,4 @@ class MediaSection(QWidget):
             note = plural(strings.STATS_NOTE_GENTLEST, min(eps)).format(unit=u, n=n(min(eps)))
         else:
             note = strings.STATS_NOTE_NONE.format(unit=u)
-        self.d_note.setText(note)
+        set_text(self.d_note, note)

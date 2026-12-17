@@ -183,8 +183,12 @@ def test_with_no_store_the_reader_still_reads_the_known_words_and_the_rest_is_em
     with open(os.path.join(user_files_dir, "KnownWord.json"), "w", encoding="utf-8") as f:
         json.dump({"words": [{"dictForm": "夜市", "knownStatus": "KNOWN", "created": "2026-11-05T10:00:00"}]}, f)
     out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: None)
+    month, piyo, _today, history = out.pop("month"), out.pop("piyo"), out.pop("today"), out.pop("piyo_history")
     assert out == {"known": {"total": 1, "undated": 0, "months": [["2026-11", 1]]}, "made": stats.EMPTY,
-                   "hours": stats.EMPTY, "coverage": [], "store": False}
+                   "hours": stats.EMPTY, "coverage": [], "store": False,
+                   "current": {"pct": None, "titles": 0, "known": 0, "counted": 0}, "hours_finished": 0.0,
+                   "milestones": [], "piyo_keeping": True, "titles": [], "sweep": {"count": 0, "first": None}}
+    assert len(month) == 7 and (piyo is None or isinstance(piyo, dict)) and (history is None or "rounds" in history)
 
 
 def test_an_unreadable_known_file_is_an_empty_figure(tmp_path):
@@ -277,3 +281,262 @@ def test_one_source_failing_costs_only_its_own_figure(language, monkeypatch):
         patched.setattr(ls, "open_store", store_broken)
         out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: None)
     assert out["store"] is False and out["coverage"] == [] and out["made"] == stats.empty()
+
+
+# --- the Stats tab's Overview (the user's mock, 2026-12-17) ----------------------------------------------------------- #
+def _tiered(n, tier, **kw):
+    return dict(_item(n, **kw), tier=tier)
+
+
+def test_current_known_sums_the_current_tabs_items_and_counts_their_titles():
+    # Current is Now and Soon (`library_store.CURRENT`); a Finished title and one never Generated count for nothing
+    items = [_tiered(1, "now", work=1), _tiered(2, "soon", work=1), _tiered(3, "now", work=2),
+             _tiered(4, "graduated", work=3), _tiered(5, "now", work=4)]
+    last = {1: {"known": 90, "counted": 100}, 2: {"known": 40, "counted": 50}, 3: {"known": 70, "counted": 100},
+            4: {"known": 10, "counted": 10}}
+    assert stats.current_known(items, last) == {"pct": 80.0, "titles": 2, "known": 200, "counted": 250}
+
+
+def test_current_known_with_nothing_counted_has_no_percent():
+    assert stats.current_known([_tiered(1, "now")], {}) == {"pct": None, "titles": 0, "known": 0, "counted": 0}
+
+
+def test_finished_hours_are_the_watched_hours_of_finished_titles_only():
+    items = [_tiered(1, "graduated"), _tiered(2, "now"), _tiered(3, "graduated", watched=0)]
+    hours = {"Show/ep01.srt": 0.5, "Show/ep02.srt": 0.4, "Show/ep03.srt": 9.0}
+    assert stats.finished_hours(items, hours.get) == pytest.approx(0.5)
+
+
+def test_this_months_figure_is_the_newest_month_only_when_it_is_this_month():
+    made = {"total": 9, "undated": 0, "months": [["2026-11", 4], ["2026-12", 5]]}
+    assert stats.this_month(made, "2026-12") == 5
+    assert stats.this_month(made, "2027-01") == 0, "nothing made this month yet"
+    known = {"total": 120, "undated": 0, "months": [["2026-11", 100], ["2026-12", 120]]}
+    assert stats.this_month(known, "2026-12", running=True) == 20, "a running total: the month's gain"
+    first = {"total": 30, "undated": 10, "months": [["2026-12", 30]]}
+    assert stats.this_month(first, "2026-12", running=True) == 20, "its first month gains over what came undated"
+    assert stats.this_month(stats.empty(), "2026-12") == 0
+
+
+def test_milestones_are_the_first_month_the_known_words_reached_each_tier():
+    known = {"total": 2600, "undated": 300, "months": [["2026-01", 900], ["2026-02", 1000], ["2026-03", 1700],
+                                                        ["2026-04", 2600]]}
+    assert stats.milestones(known) == [["2026-02", 1000], ["2026-04", 2500]]
+    # a tier passed before the dates began has no month of its own: not on the road
+    assert stats.milestones({"total": 1200, "undated": 1100, "months": [["2026-05", 1200]]}) == []
+    assert stats.milestones(stats.empty()) == []
+
+
+def test_a_month_is_named_as_the_page_shows_it():
+    assert stats.month_name("2026-12") == "Dec 2026" and stats.month_name("2027-01") == "Jan 2027"
+    assert stats.month_name(None) == "" and stats.month_name("odd") == "odd"
+    assert stats.month_name("2026-00") == "2026-00" and stats.month_name("2026-13") == "2026-13"
+
+
+def test_current_known_is_never_rounded_up_to_all():
+    items = [_tiered(1, "now")]
+    assert stats.current_known(items, {1: {"known": 9996, "counted": 10000}})["pct"] < 100
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_reader_reads_current_and_finished_and_this_month(language):
+    store = migrated(language)
+    data_dir, user_files_dir = roots(language)
+    ids = [i for i, _tier in store.scheduled_ids()]
+    feed = {row["id"]: row for row in store.read_feed()["items"]}
+    a, b = ids[:2]
+    store.record_growth({feed[a]["rel_path"]: (90, 100, 5), feed[b]["rel_path"]: (45, 50, 2)})
+    store.close()
+
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: _Tokens({}))
+
+    assert feed[a]["tier"] in ("now", "soon") and feed[b]["tier"] in ("now", "soon")
+    assert out["current"] == {"pct": 90.0, "titles": 1, "known": 135, "counted": 150}
+    assert out["hours_finished"] == 0
+    assert out["milestones"] == [] and len(out["month"]) == 7 and out["month"][4] == "-"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_reader_reads_piyos_progress_only_while_rounds_are_kept(language, monkeypatch, tmp_path):
+    from app import practice_rounds
+    monkeypatch.setattr(practice_rounds, "progress", lambda lang, *a, **k: {"rounds": 3, "for": lang})
+    out = stats.read(language, str(tmp_path / "d"), str(tmp_path / "u"), settings={})
+    assert out["piyo"] == {"rounds": 3, "for": language} and out["piyo_keeping"] is True
+    out = stats.read(language, str(tmp_path / "d"), str(tmp_path / "u"),
+                     settings={practice_rounds.SETTING: False})
+    assert out["piyo"] is None and out["piyo_keeping"] is False, "rounds not kept: never read"
+
+    def broken(*_a, **_k):
+        raise OSError("locked")
+    monkeypatch.setattr(practice_rounds, "progress", broken)
+    out = stats.read(language, str(tmp_path / "d"), str(tmp_path / "u"), settings={})
+    assert out["piyo"] is None and out["piyo_keeping"] is True, "an unreadable round folder costs only Piyo's card"
+
+
+# --- the Stats tab's Media (the user's mock, 2026-12-17) ------------------------------------------------------------- #
+def _ep(n, tier, work, **kw):
+    it = dict(_tiered(n, tier, work=work), title=f"ep{n:02}", source_type="subtitle", graduated_at=None)
+    it.update(kw)
+    return it
+
+
+WORKS = {1: {"id": 1, "title": "夜市の味", "media_type": "anime"},
+         2: {"id": 2, "title": "星屑ステーション", "media_type": "movie"},
+         3: {"id": 3, "title": "旅の手帖", "media_type": None, "youtube_channel": "旅の手帖"}}
+
+
+def _media_fixture():
+    items = [_ep(1, "graduated", 1, watched=1, graduated_at="2026-11-02T10:00:00"),
+             _ep(2, "now", 1, watched=0), _ep(3, "soon", 1, watched=0),
+             _ep(4, "graduated", 2, watched=1, graduated_at="2026-12-01T10:00:00"),
+             _ep(5, "now", 3, watched=0, source_type="youtube"), _ep(6, "now", 3, watched=0, source_type="youtube"),
+             _ep(7, "arrivals", 4, watched=0)]
+    snaps = {1: {"known": 95, "counted": 100, "unknown": 5}, 2: {"known": 90, "counted": 100, "unknown": 12},
+             3: {"known": 80, "counted": 100, "unknown": 20}, 4: {"known": 99, "counted": 100, "unknown": 1},
+             5: {"known": 50, "counted": 100, "unknown": 40}, 6: {"known": 60, "counted": 100, "unknown": 30}}
+    numbers = {2: (90, 100, 0, (10, 7, 1)), 3: (80, 100, 6, (10, 5, 2)), 5: (50, 100, 40, (10, 1, 1)),
+               6: (60, 100, 30, None)}
+    hours = {"Show/ep01.srt": 0.4, "Show/ep04.srt": 1.8}
+    return items, snaps, numbers, hours, {1: 3, 2: 0, 4: 5, 5: 1}
+
+
+def test_media_has_a_row_a_title_with_what_the_tab_shows_of_it():
+    items, snaps, numbers, hours, cards = _media_fixture()
+    rows = {r["title"]: r for r in stats.titles(items, WORKS, snaps, numbers, hours.get, cards)}
+    assert set(rows) == {"夜市の味", "星屑ステーション", "旅の手帖"}, "New arrivals aren't titles yet"
+    show = rows["夜市の味"]
+    assert show["status"] == "current" and show["kind"] == "shows" and show["episodes"] == 3
+    assert show["pct"] == pytest.approx(265 / 300 * 100)
+    # the live *N new* where the window has it (the Current list's), else the last Generate's unknown words
+    assert show["eps"] == [5, 0, 6] and show["new"] == pytest.approx(11 / 3)
+    assert show["ready"] == 1, "an unwatched episode in Current with no new words"
+    assert show["lines"] == pytest.approx(12 / 20 * 100), "Known sentences summed where counted"
+    assert show["hours"] == pytest.approx(0.4) and show["cards"] == 3 and show["done"] is None
+    film = rows["星屑ステーション"]
+    assert film["status"] == "finished" and film["kind"] == "films" and film["done"] == "2026-12"
+    assert film["lines"] is None and film["hours"] == pytest.approx(1.8) and film["cards"] == 5
+    assert rows["旅の手帖"]["kind"] == "youtube", "no type set: the app's own guess from its files"
+
+
+def test_each_sort_has_its_own_order_and_a_title_with_no_figure_goes_last():
+    rows = [{"title": "A", "new": 9.0, "pct": 95.0, "hours": 1.0, "cards": 9, "done": "2026-10"},
+            {"title": "B", "new": 2.0, "pct": 80.0, "hours": 9.0, "cards": 1, "done": None},
+            {"title": "C", "new": None, "pct": 99.0, "hours": 3.0, "cards": 4, "done": "2026-12"},
+            {"title": "D", "new": 5.0, "pct": None, "hours": 0.0, "cards": 0, "done": "2026-11"}]
+    order = {k: [r["title"] for r in stats.sort_titles(rows, k)] for k in stats.SORTS}
+    assert order == {"easiest": ["B", "D", "A", "C"], "known": ["C", "A", "B", "D"],
+                     "hours": ["B", "C", "A", "D"], "cards": ["A", "C", "B", "D"], "recent": ["C", "D", "A", "B"]}
+    assert len({tuple(o) for o in order.values()}) == len(order), "no two sorts the same order"
+
+
+def test_the_filters_keep_a_status_and_a_kind():
+    rows = [{"title": "A", "status": "current", "kind": "shows"}, {"title": "B", "status": "finished", "kind": "films"},
+            {"title": "C", "status": "current", "kind": "youtube"}]
+    assert [r["title"] for r in stats.filter_titles(rows, "current", None)] == ["A", "C"]
+    assert [r["title"] for r in stats.filter_titles(rows, "all", "films")] == ["B"]
+    assert [r["title"] for r in stats.filter_titles(rows, "finished", "youtube")] == []
+    rows[2]["ready"] = 2
+    assert [r["title"] for r in stats.filter_titles(rows, "ready", None)] == ["C"], "Current's with a ready episode"
+
+
+def test_a_kind_is_grouped_as_the_tab_filters_it():
+    assert [stats.kind_of(t) for t in ("anime", "drama", "movie", "youtube", "podcast", "audiobook", "book",
+                                       "lightnovel", "manga", "text", "game", None)] == \
+        ["shows", "shows", "films", "youtube", "audio", "audio", "reading", "reading", "reading", "reading",
+         "other", "shows"]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_reader_reads_each_titles_row_with_the_windows_live_numbers(language):
+    store = migrated(language)
+    data_dir, user_files_dir = roots(language)
+    ids = [i for i, _tier in store.scheduled_ids()]
+    feed = {row["id"]: row for row in store.read_feed()["items"]}
+    a, b = ids[:2]
+    assert feed[a]["work_id"] == feed[b]["work_id"]
+    store.record_made(a, [("冒険", [501]), ("準備", [502])])
+    store.record_growth({feed[a]["rel_path"]: (90, 100, 5), feed[b]["rel_path"]: (45, 50, 2)})
+    assert store.made_by_item() == {a: 2}
+    store.close()
+
+    out = stats.read(language, data_dir, user_files_dir, settings={}, open_tokens=lambda: _Tokens({}),
+                     numbers={b: (45, 50, 0, (8, 6, 1))})
+
+    row = next(r for r in out["titles"] if r["key"] == f"w{feed[a]['work_id']}")
+    assert row["cards"] == 2 and row["status"] == "current" and row["pct"] == pytest.approx(90.0)
+    assert row["eps"][:2] == [5, 0] and row["ready"] >= 1 and row["lines"] == pytest.approx(75.0)
+
+
+# --- the Stats tab's Hours and Words & cards ---------------------------------------------------------------------- #
+def test_the_last_months_end_this_month_with_none_skipped():
+    made = {"total": 9, "undated": 0, "months": [["2026-10", 4], ["2026-12", 5]]}
+    assert stats.last_months(made, "2027-01", 4) == [["2026-10", 4], ["2026-11", 0], ["2026-12", 5], ["2027-01", 0]]
+    assert stats.last_months(stats.empty(), "2026-12", 2) == [["2026-11", 0], ["2026-12", 0]]
+
+
+def test_a_months_mean_lately_and_the_known_words_gained_a_month():
+    hours = {"total": 12, "undated": 0, "months": [["2026-09", 9], ["2026-10", 3], ["2026-11", 0], ["2026-12", 6]]}
+    assert stats.mean_lately(hours, "2026-12") == pytest.approx(3.0), "the last 3 months, a quiet one counted"
+    known = {"total": 400, "undated": 100, "months": [["2026-10", 160], ["2026-11", 250], ["2026-12", 400]]}
+    assert stats.mean_lately(known, "2026-12", running=True) == pytest.approx(100.0), "(400 - 100 undated) / 3"
+    assert stats.mean_lately(stats.empty(), "2026-12") == 0
+
+
+def test_the_top_titles_and_the_rest_summed():
+    rows = [{"title": t, "hours": h, "status": s} for t, h, s in
+            (("A", 1.0, "finished"), ("B", 5.0, "finished"), ("C", 9.0, "current"), ("D", 0.0, "finished"),
+             ("E", 2.0, "finished"))]
+    top, rest_n, rest = stats.top_titles(rows, "hours", "finished", 2)
+    assert [r["title"] for r in top] == ["B", "E"] and rest_n == 1 and rest == pytest.approx(1.0), "a 0 isn't listed"
+
+
+def test_hours_by_kind_most_first_none_left_out():
+    rows = [{"kind": "shows", "hours": 2.0}, {"kind": "reading", "hours": 5.0}, {"kind": "shows", "hours": 4.0},
+            {"kind": "films", "hours": 0.0}]
+    assert stats.by_kind(rows) == [["shows", 6.0], ["reading", 5.0]]
+
+
+def test_how_it_adds_up():
+    known = {"total": 1100, "undated": 0, "months": [["2026-10", 100], ["2026-12", 1100]]}
+    assert stats.adds_up(known, cards=50, hours=10.0) == {"cards_per_hour": 5.0, "words_per_hour": 100.0,
+                                                          "carded": pytest.approx(5.0)}
+    assert stats.adds_up(stats.empty(), cards=0, hours=0.0) == {"cards_per_hour": None, "words_per_hour": None,
+                                                                "carded": None}
+
+
+# --- the Stats tab's Piyo ---------------------------------------------------------------------------------------- #
+def test_piyos_mode_from_the_kinds_of_rounds_kept():
+    assert stats.piyo_mode(None) == "none" and stats.piyo_mode({"rounds": 0, "kinds": []}) == "none"
+    assert stats.piyo_mode({"rounds": 4, "kinds": ["cloze", "quiz"]}) == "light", "quick recognition only"
+    assert stats.piyo_mode({"rounds": 4, "kinds": ["cloze", "chat"]}) == "full"
+
+
+def test_the_calendar_is_five_weeks_from_a_monday_with_the_days_still_to_come_marked():
+    from datetime import date
+    cells = stats.calendar({"2026-12-03": 3, "2026-11-02": 1, "2026-11-01": 9}, date(2026, 12, 3))   # a Thursday
+    assert len(cells) == 35 and cells[0] == ["2026-11-02", 1, False], "the Monday four weeks before this one"
+    assert cells[31] == ["2026-12-03", 3, False] and cells[32] == ["2026-12-04", 0, True]
+
+
+def test_right_answers_a_week_by_kind_the_newest_four_weeks():
+    from datetime import date
+    accuracy = {"cloze": [{"week": "2026-W49", "right": 6, "of": 8}, {"week": "2026-W51", "right": 9, "of": 10}],
+                "chat": [{"week": "2026-W48", "right": 1, "of": 4}]}
+    assert stats.week_keys(date(2026, 12, 17)) == ["2026-W48", "2026-W49", "2026-W50", "2026-W51"]
+    assert stats.weekly(accuracy, date(2026, 12, 17)) == [["chat", [25.0, None, None, None]],
+                                                          ["cloze", [None, 75.0, None, 90.0]]]
+    # a skill's week: its kinds summed (cloze and quiz are both recognition)
+    accuracy["quiz"] = [{"week": "2026-W51", "right": 1, "of": 10}]
+    assert stats.skill_week(accuracy, "recognition", "2026-W51") == pytest.approx(50.0)
+    assert stats.skill_week(accuracy, "writing", "2026-W51") is None
+
+
+def test_a_clean_sweep_is_a_watched_episode_with_no_new_words_now():
+    items = [{"id": 1, "watched": 1, "watched_at": "2026-11-03 10:00:00"},
+             {"id": 2, "watched": 1, "watched_at": "2026-10-01 10:00:00"},
+             {"id": 3, "watched": 0, "watched_at": None},
+             {"id": 4, "watched": 1, "watched_at": None}]
+    snaps = {1: {"unknown": 0}, 2: {"unknown": 3}, 3: {"unknown": 0}, 4: {"unknown": 0}}
+    assert stats.sweep(items, snaps, {}) == {"count": 2, "first": "2026-11"}, "unwatched not counted; no date: none"
+    assert stats.sweep(items, snaps, {2: (10, 10, 0, None)}) == {"count": 3, "first": "2026-10"}, "live numbers first"
+    assert stats.sweep([], {}, {}) == {"count": 0, "first": None}

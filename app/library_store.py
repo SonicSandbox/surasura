@@ -7557,6 +7557,14 @@ class Store:
                 return []
             return [r[0] for r in self.conn.execute("SELECT made_at FROM made_words")]
 
+    def made_by_item(self):
+        """The Stats tab's cards per title (2026-12-17): {item id: the words Connect made a card for from it}, as
+        `made_dates` counts them. {} on a store without the table. One read; writes nothing."""
+        with self._reading():
+            if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'made_words'").fetchone():
+                return {}
+            return dict(self.conn.execute("SELECT item_id, COUNT(*) FROM made_words GROUP BY item_id"))
+
     def record_anki_changes(self, changes, by="connect"):     # P4.1 L2 (TF fix 10): `by`, the caller
         """The re-plan's record of the cards it changed for an item (05 §5.7, D14): [(item_id, action, [note ids],
         before, after)], one short write; *Put back* restores exactly these, never more. Returns the record ids.

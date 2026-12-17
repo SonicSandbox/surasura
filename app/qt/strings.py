@@ -83,7 +83,8 @@ WHATIF_CLOSE_NAME = "Close"
 FIN_IMPORT = "Add what you finished before…"
 FIN_IMPORT_TIP = "Add what you finished before Surasura. Its sentences can be your examples."
 FIN_IMPORT_FILES = ("Files…", "Choose subtitles, texts or books (EPUB) you finished")   # (HELP-1213: books too)
-FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished (it keeps its name)")
+FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished: videos stay where they are, and their "
+                                   "subtitles are found")   # (FINISHED-VIDEOS, PROVISIONAL words)
 FIN_IMPORT_PICK = "Add what you finished before"
 FIN_IMPORT_STOP = "Stop adding"
 FIN_IMPORT_STOP_TIP = "Stop adding: what was copied goes to the trash."
@@ -98,6 +99,11 @@ FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them
 # HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
 FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
 FIN_IMPORT_CANT = "Can't add {name}: {why}"
+# FINISHED-VIDEOS (PROVISIONAL words): a folder of videos is read where it is, into Finished; a video picked alone
+FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
+FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
+FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
+FIN_IMPORT_READING = "Reading {name} into Finished…"
 FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
 FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
                        "locked": "the book is locked by its shop (DRM)",
@@ -1756,6 +1762,11 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
+    # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
+    "undo_swap_row": ("Undo",
+                      "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
+    "undo_swap_all": ("Undo all", "Put every one back, each its own way (Surasura keeps a copy of each new card)"),
+    "leave_swap_all": ("Keep all", "Keep every new sentence and new card"),
     "open_logs": ("Open the logs folder",
     "Open the folder where Surasura keeps its logs, to look at them or send them"),
     "save_logs": ("Save logs to a file…", "Save the last week's logs into one zip file you can send"),
@@ -1951,6 +1962,10 @@ NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"  
 NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
 NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Flags)"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
+NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
+NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"
+NEEDS_SWAPS_PART_UNDONE = "Undone {n:,} of {total:,} · not undone: {why}"
+NEEDS_SWAPS_LEFT = "OK · every swap stays"
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"
 NEEDS_SHOWS_NOT_ADDED = "Nothing was added: your library can't be changed just now · try again in a moment"

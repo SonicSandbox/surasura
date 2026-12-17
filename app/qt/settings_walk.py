@@ -7,7 +7,8 @@ its own wizard (`first_run`), and the wizard's Anki Miner page and the sort's *C
   was left at, or None}`. No file yet: a profile whose setup is done (`onboarding_completed`, an upgrader too) shows all
   eight answered; one whose setup never finished starts at the first. Read on a worker after the page's first build
   turn (`SettingsPage.after_first_build`): until it lands, every stone shows answered, as S3 drew them. Written on a
-  worker; the newest write wins (`write`'s `seq`).
+  worker; the newest write wins (`write`'s `seq`); read and written under one lock (a read beside a write's replace
+  made it fail on Windows), another program holding the file a moment waited out (`REPLACE_WAITS`).
 - **`Walk`** (the page's, one): *▶ Walk it again* / *▶ Carry on* (`start`) shows one chapter, the route pinned over it
   (`WalkHead`: the stones small, names only, and ✕) where the search stood, and *n of 8 · ‹ Back · Next ›* under the
   chapter (`WalkFoot`, the chapter slab's last line; Next is the iris-filled button naming the next stop, *✓ Done* on
@@ -21,6 +22,7 @@ import itertools
 import json
 import os
 import threading
+import time
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer, Qt
@@ -35,8 +37,11 @@ from app.qt import settings_strings as S
 
 STATE_FILE = "settings_route.json"
 STATE_VERSION = 1
-_LOCK = threading.Lock()
+_LOCK = threading.Lock()        # the one writer, and every read in this process: a read holding the file open made
+#                                 the write's replace fail on Windows (PermissionError, the step lost; as needs.py)
 _WRITTEN = {}                   # path -> the newest `seq` written there (an older write landing late is dropped)
+REPLACE_WAITS = (0.01, 0.03, 0.1, 0.25)   # s: another program (a virus scan, a sync) reading the file as it is
+#                                            replaced — waited out, then the write fails as before
 _SEQ = itertools.count(1)
 
 
@@ -56,7 +61,7 @@ def _clean(data):
 def read(path=None):
     """(A worker.) The route's progress, or None when there is none yet (no file, unreadable, not ours)."""
     try:
-        with open(path or state_path(), encoding="utf-8") as f:
+        with _LOCK, open(path or state_path(), encoding="utf-8") as f:     # (never while `write` replaces it)
             data = json.load(f)
     except (OSError, ValueError):
         return None
@@ -78,7 +83,14 @@ def write(progress, seq=None, path=None):
             json.dump(dict(_clean(progress), version=STATE_VERSION), f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        for wait in REPLACE_WAITS + (None,):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
         if seq is not None:
             _WRITTEN[path] = seq
     return True

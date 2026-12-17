@@ -176,18 +176,18 @@ def finishes(row):
     return not is_mix(row)
 
 
-def show_finished(row, ep):
+def show_finished(row, ep, waiting=None):
     """LM11b G5 (GW-2 ⭐ A): marking `ep` leaves no episode of its show in a group unwatched while another show of the
     group still waits -> (the show's name, its episodes' ids in the group), else None. Never hato's mix; a run's last
     Done is the row's own finish (a group of one show is a run: the store's rule); episodes with no show to name (a
     first screen's cache from before) are offered nothing. Watched reads `view_rows.to_finish`'s files (L6.3, H-6): a
     book's waiting audiobook item never holds its show back, nor stands for another show still waiting; it goes with
-    its show's ids."""
+    its show's ids. `waiting`: the work ids with text still to watch after all the marks in this press."""
     if not row.group or not finishes(row) or ep.work_id is None or not ep.show:
         return None
-    text = view_rows.to_finish(row.episodes)
-    if any(not e.watched and e.id != ep.id for e in text if e.work_id == ep.work_id) or \
-            not any(not e.watched for e in text if e.work_id != ep.work_id):
+    if waiting is None:
+        waiting = {e.work_id for e in view_rows.to_finish(row.episodes) if not e.watched and e.id != ep.id}
+    if not waiting or ep.work_id in waiting:
         return None
     return ep.show, [e.id for e in row.episodes if e.work_id == ep.work_id]
 
@@ -228,8 +228,11 @@ def when_done(view, row, now=None, pending=False):
     eps = view_rows.to_finish(row.episodes)
     if not eps:
         return ("offer",)                            # an audiobook alone (H-7): nothing to finish it by
-    rows_ = [r for r in (view.rows if view is not None else ())
-             if getattr(r, "group", False) or not view_rows.heard_only(r.episodes)]
+    # Done runs on the GUI thread. Only this title's other rows can hold a part: check that before reading
+    # any episodes (heard_only reads a whole row). A group can hold this title under another show's work id.
+    rows_ = [r for r in (view.rows if view is not None else ()) if r.key != row.key
+             and (r.work_id == row.work_id or row.work_id in (getattr(r, "works", None) or ()))
+             and (getattr(r, "group", False) or not view_rows.heard_only(r.episodes))]
     first = split_first(rows_, row)
     if view is None or view.cached or row.work_id is None:
         return None if first else ("offer",)
@@ -245,8 +248,7 @@ def when_done(view, row, now=None, pending=False):
         return ("join", [target.piece_id] + mine, True, ids_of(row) + ids_of(target),
                 _range(target.media, [e.number for e in target.episodes], len(target.episodes)))
     tiles = [w for w in (getattr(view.goal, "works", None) or ()) if w.work_id == row.work_id]
-    if any(r.key != row.key and (r.work_id == row.work_id or row.work_id in (getattr(r, "works", None) or ()))
-           for r in rows_) or any(w.group for w in tiles):
+    if rows_ or any(w.group for w in tiles):
         return None                                  # an earlier part of it waits in Current, or in a group
     goal = [p for w in tiles for p in w.pieces if not p.heard]
     if goal:
@@ -3040,9 +3042,9 @@ class DragController(QObject):
             return
         shown = None
         if getattr(row, "group", False):             # LM11b G5: one show of a group all watched, the rest not yet —
+            waiting = {e.work_id for e in left}      # same files left after every mark, read once for the group
             for ep in reversed(eps):                 # asked as each show's last mark (the others marked before it)
-                shown = show_finished(row._replace(episodes=tuple(
-                    e._replace(watched=True) if e.id in marked and e.id != ep.id else e for e in row.episodes)), ep)
+                shown = show_finished(row, ep, waiting)
                 if shown is not None:
                     break
         if shown is not None:

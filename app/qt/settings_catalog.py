@@ -738,6 +738,10 @@ ROWS = (
     # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on
     _row("enable_youtube_preview", "tools", "toggle", ("enable_youtube_preview",), when=_YOUTUBE,
          door=("youtube-preview",)),
+    # YT3 (3.0.28, Sonic 12-13: on by default; PROVISIONAL words): a video with YouTube's automatic captions only waits
+    # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
+    # and the large model already there (never downloads one), so the switch alone is enough here
+    _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
     _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
     _row("jimaku", "tools", "status", when=_never),            # row 13: hidden until hato hands its key over

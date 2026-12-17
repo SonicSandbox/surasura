@@ -643,6 +643,10 @@ ROWS = {
     "enable_youtube_preview": ("YouTube preview", "Score a video against your words before you add it",
                                "Show 'Preview against library' and keep word counts ready.",
                                "youtube preview score a video"),
+    # YT3 (PROVISIONAL words): what it needs behind its ?, never a visible subtitle
+    "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
+                          "Needs the YouTube risk tick and Anki Miner’s large speech model.",
+                          "youtube automatic captions auto hear transcribe speech whisper anki miner"),
 
     # New arrivals
     "placing_rules": ("Where new arrivals go", "A show's next episode joins it; the rest wait in New arrivals.",
@@ -1218,6 +1222,7 @@ SOURCES_STOP_NAME = "Stop reading {path}"
 SOURCES_PICK_TITLE = "A folder for Surasura to read where it is"
 SOURCES_COUNT = "{n:,} episodes"
 SOURCES_COUNT_ONE = "1 episode"
+SOURCES_FINISHED = "✓ Finished · {count}"    # FINISHED-VIDEOS Q2 (PROVISIONAL): a folder read into Finished
 SOURCES_AWAY = "{count} · not reachable now"
 SOURCES_LISTING = "Looking at your folders…"
 SOURCES_NONE = "No folders yet: Surasura reads only what you add"

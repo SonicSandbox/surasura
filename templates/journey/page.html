@@ -663,10 +663,15 @@ function okEntry(q) {                                  // a stored press is repl
   const m = Array.isArray(q.body.marks) && q.body.marks[0];
   return !!m && typeof m.word === "string" && (m.mark === "" || !!RANK[m.mark]);
 }
+const BUSY_RETRY_MS = 5000, BUSY_RETRY_MAX = 60000;
+let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 let QUEUE = [], QN = 0;
 try { QUEUE = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { QUEUE = []; }
 QUEUE = (Array.isArray(QUEUE) ? QUEUE : []).filter(okEntry).map((q) => Object.assign(q, { id: ++QN, sent: false }));
-function saveQueue() { try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {} }
+function saveQueue() {                                // (an empty queue: the busy wait starts short again, however it emptied)
+  if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
+  try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {}
+}
 function enqueue(q) {                                  // a newer press on the same thing replaces the waiting one, never an older
   const cur = QUEUE.find((x) => x.tag === q.tag);
   if (cur && cur.id > q.id) return false;
@@ -674,6 +679,14 @@ function enqueue(q) {                                  // a newer press on the s
   QUEUE.push(q);
   saveQueue();
   return true;
+}
+/* a busy library (RR-5ZAX2G): the waiting queue is sent again by itself, on a timer that slows while it stays busy (as
+   the asks' look does) — never only at the next focus or press: an end card's mark kept ⧗ while he read on, and Connect,
+   mining only pre-studied episodes, waited on it. Hidden or not: the window reads the mark, not this page */
+function retryBusy() {
+  if (BUSY_T || !QUEUE.length) return;
+  BUSY_T = setTimeout(() => { BUSY_T = 0; flushQueue(); }, BUSY_WAIT);
+  BUSY_WAIT = Math.min(BUSY_RETRY_MAX, BUSY_WAIT * 2);
 }
 function dequeue(q) { const n = QUEUE.length; QUEUE = QUEUE.filter((x) => x !== q); if (QUEUE.length !== n) saveQueue(); return QUEUE.length !== n; }
 const queuedTag = (tag) => QUEUE.some((q) => q.tag === tag);
@@ -706,6 +719,7 @@ async function write(route, body, tag, done, slow) {
   if (a && (a.offline || a.kind === "closed" || a.kind === "busy" || a.kind === "not_yet")) {
     if (a.offline) setDoor(a.why === "unopened" ? "unopened" : "off");
     if (LAST.get(tag) === q.id) enqueue(q);           // a newer press (taken, or waiting) replaces it: never queued behind
+    if (a.kind === "busy") retryBusy();
     fin({ queued: true, kind: a.kind }); return;
   }
   try { fin({ refused: a ? (a.error || "Surasura couldn't take that.") : "No answer.", kind: a && a.kind }); }   // one waiting before still waits
@@ -731,7 +745,7 @@ async function flushQueue() {
   if (!live() || D.sending || !QUEUE.length) return;
   if (D.library && HEAD.library && D.library !== HEAD.library) return;     // another library's Surasura (D31)
   D.sending = true;
-  let sent = false, refused = false;
+  let sent = false, refused = false, busy = false;
   try {
     while (QUEUE.length && live()) {
       const first = QUEUE[0];
@@ -743,7 +757,7 @@ async function flushQueue() {
         : seen ? { id: first.body.id, keys: batch.flatMap((q) => q.body.keys) } : first.body);
       const keep = () => { for (const q of batch) q.sent = false; };
       if (a && a.offline) { keep(); setDoor("off"); break; }
-      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); break; }
+      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); busy = a.kind === "busy"; break; }
       if (a && !a.ok && a.kind === "not_yet") { keep(); D.notyet.add(first.route); continue; }   // kept: it goes once the route is built
       const out = new Set(batch);                     // by identity: a press made during the wait stays
       QUEUE = QUEUE.filter((q) => !out.has(q));
@@ -753,7 +767,11 @@ async function flushQueue() {
     }
     settleWaits();
     if (refused) await readState();                   // refused or stale: what the app has, drawn
-  } finally { D.sending = false; settleWaits(); saveQueue(); if (sent) { drawWord(); rail.update("all"); } else redrawMarks(); }
+  } finally {
+    D.sending = false; settleWaits(); saveQueue();
+    if (busy) retryBusy();
+    if (sent) { drawWord(); rail.update("all"); } else redrawMarks();
+  }
 }
 
 function setDoor(state) {
@@ -1312,9 +1330,19 @@ function moreHtml(w) {
   return (forms.length ? `<div class="mrow" data-open="forms">▸ Forms you'll meet <span class="c">${forms.length}</span></div>${S.open.forms ? `<div class="forms">${forms.map(esc).join("　")}</div>` : ""}` : "") +
     (chars.length && kj ? `<div class="mrow">▸ Kanji <span class="c">${chars.map((c) => `<span class="kj" data-kanji="${esc(c)}">${esc(c)}</span>`).join("")}</span></div>` : "");
 }
+/* the shown pane's dictionaries: asked for by the pane itself, however it came to be shown — the meaning key, a tab,
+   the Meanings setting, or a view that comes back with it shown — and drawn again as each arrives, once a blob; only
+   the ones its Meanings shows (English: never Yours; Yours only: never JMdict). Before the first word: none
+   (afterFirstWord asks at idle) */
+const WANT = new Set();
+function wantMeanings() {
+  const need = SET.meanings === "en" ? ["meanings"] : SET.meanings === "yours" ? ["yours"] : ["meanings", "yours"];
+  for (const b of need) if (!WANT.has(b)) { WANT.add(b); blob(b).then(() => drawDesk()); }
+}
 /* the meaning pane: its frame stays; only its two slots change, and only when their content does */
 function drawDesk() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
+  if (S.open.meaning && VIEW_OK) wantMeanings();
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
   setText($("b-meaning"), S.open.meaning ? "Hide" : "Show");
@@ -1801,7 +1829,7 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
-function toggleMeaning() { S.open.meaning = !S.open.meaning; if (S.open.meaning) Promise.all([blob("meanings"), blob("yours")]).then(() => drawDesk()); drawDesk(); saveSoon(); }
+function toggleMeaning() { S.open.meaning = !S.open.meaning; drawDesk(); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
 function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
@@ -1951,13 +1979,13 @@ function afterFirstWord() {
   setDoor(D.state);
   hello();                                             // §3.4: nothing is asked before the first word is drawn
   idle(() => { const n = nextEp(S.ep, 1, false); if (n >= 0) loadEp(n); });
-  idle(() => blob("meanings"));
+  idle(() => (S.open.meaning ? wantMeanings() : blob("meanings")));   // shown from the start (a view kept): its dictionaries now
   idle(() => blob("kanji").then(() => drawDesk()));
   window.addEventListener("focus", () => { if (D.state !== "unopened") hello(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };

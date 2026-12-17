@@ -177,7 +177,9 @@ from operator import itemgetter
 #    once.
 # v43 a Japanese row break cuts the tagger's reading (analyzer § A row break; KOTOBA-ROWBREAK, ENGINE_REVISION 68):
 #    a v42 row holds 焦 + るな for 焦るな␣階段 — users rebuild once.
-SCHEMA_VERSION = 43
+# v44 a `transcribed` transcript is machine-made (`analyzer.AUTO_CAPTIONS`, ENGINE_REVISION 70; Michi-YT3): a v43 row
+#    read its names as a person's — users rebuild once.
+SCHEMA_VERSION = 44
 
 # The form of each file's remembered share of the name tables' adjustments (meta names_adjust_files,
 # Store._names_adjust): a change here, or to how a share is computed, makes every file's share computed again.

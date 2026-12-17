@@ -3222,7 +3222,7 @@ def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
         row = swap.new_card_row(ledger, job["id"])  # AM-FIX: a new card beside its old one, which Anki Miner refuses
         done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), todo, attempt, ledger, row)             if row is not None else None
         if done is not None:
-            return done                     # None: mined as any card (Anki takes it, or render didn't find the word)
+            return done                     # None: mined as any card (Anki takes it: another note type, or gone)
     if not _alone(ledger, job["id"]):
         return steps.mine(lang, job, _part_read(steps, lang, job, picked), todo, attempt)
     got, out, refused = {}, None, []
@@ -6269,8 +6269,9 @@ class Steps:
         here instead: the word rendered on its line (`_swap_render`), then the note added beside the old card
         (`swap.add_new_card`: the old card's word side, the new line's sentence side, the job's tags) -> the batch's
         answer, the new note made (the job's other steps — Backfill's ふりがな, the record — run as for any card made);
-        None to mine it as any card: its old card gone or of another note type (Anki takes that one), the word not on
-        its line. No `render` (Anki Miner 3.5–3.10: its `mine` would refuse this card too) -> Needs SWAP_UPDATE_NEED,
+        None to mine it as any card: its old card gone or of another note type (Anki takes that one). A render that gave
+        no card it can add (Anki Miner's refusal or crash, the word not on its line, a note with no sentence or not its
+        files) is a batch in doubt (`_render_again`), never `mine`'s refused duplicate (SWAP-NEW-CARD). No `render` (Anki Miner 3.5–3.10: its `mine` would refuse this card too) -> Needs SWAP_UPDATE_NEED,
         the language's line said once (`swap.UPDATE_TO_SWAP`): the swap waits for the update, never mined to be
         refused; the next swap render answers fixes that line."""
         from app import anki_connect, locks
@@ -6290,13 +6291,13 @@ class Steps:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
-            return None
+            return _render_again(job, words, mapping)
         tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
                 runfile.FROM_AUDIO_TAG if picked.get("from_audio") else "")
         try:
             note = swap.add_new_card(anki, info, rendered, mapping, tags)
         except ValueError:
-            return None                             # render's note had no sentence or not its files: mined instead
+            return _render_again(job, words, mapping)   # render's note had no sentence or not its files: nothing added
         except sentence_audio.Reviewing:
             raise Wait(REVIEWING, True, "mining") from None
         except locks.Busy as e:
@@ -6532,8 +6533,9 @@ def _render_again(job, words, mapping):
     """SWAP-FALLBACK (the lead, 2026-12-14): an in-place swap's render that gave no card it can write -> the batch's
     answer in doubt, as a crashed `mine`'s: `_mine` reads it back by the job's tag (render sent nothing: none), counts
     a failure and renders again; a second failure fails the job (*Try again* renders it again, still in place). The
-    swap keeps its kind: a failed render is a retry, never a new card."""
-    log.info("Connect: job %s's in-place swap rendered no card: tried again", job.get("id"))
+    swap keeps its kind: a failed render is a retry, never a new card. SWAP-NEW-CARD (2026-12-17): the same for a
+    new card beside its old one (`Steps.swap_new_card`), never `mine`, which refuses it as the old card's duplicate."""
+    log.info("Connect: job %s's swap rendered no card: tried again", job.get("id"))
     return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
 
 

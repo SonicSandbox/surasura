@@ -293,6 +293,7 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         riders |= {catalog.SWAP_CHOSEN} if row.id == "swap_in_place" else set()      # FS-2: *Swap gives*' marker
         # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
         riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
+        riders |= {row.id + "_at"} if row.id in catalog.UKAI_SYNCED else set()      # UKAI-SYNC-2WAY: the change's time
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
         assert set(changes) <= set(row.keys) | riders, f"{row.id} wrote {sorted(changes)}"

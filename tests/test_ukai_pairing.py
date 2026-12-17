@@ -1,9 +1,11 @@
 """鵜 Ukai's pairing (app/services/ukai_pairing.py; Ukai SPEC §0 U4, §6 U-S1; the token's file adapted from #474):
-`POST /v1/pair` -> the window's Allow card with a 4-digit code -> `GET /v1/pair/<id>` hands the token over once.
+`POST /v1/pair` from one of Ukai's pinned ids -> the window's Allow card (no code since contract 7, UKAI-PAIR-1)
+-> `GET /v1/pair/<id>` hands the token over once; any other extension is refused before a card.
 
 What a wrong answer would cost a learner: a web page, another extension or a replayed request getting the token (and
 with it posting into their library or reading what waits to be recorded); a pairing nobody allowed; a *Not now* that
-pairs anyway; *Forget Ukai* that still lets the old token in until a restart; the token in settings.json (it ships in
+pairs anyway; another extension (not Ukai) getting as far as a card the learner might allow; *Forget Ukai* that
+still lets the old token in until a restart; the token in settings.json (it ships in
 the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and,
 until Ukai 1.0 ships with it, any of this switched on.
 
@@ -21,9 +23,19 @@ import pytest
 from app import door
 from app.services import ukai_pairing as up
 
-ID = "kbmfpngjjgdllneeigpgjifpgocmfgmb"
+ID = up.DEV_ID                                       # every unpacked Ukai's id (its manifest's "key")
 ORIGIN = "chrome-extension://" + ID
-OTHER = "chrome-extension://aapbdbdomjkkjkaonfhkkikfgjllcleb"
+OTHER_ID = "aapbdbdomjkkjkaonfhkkikfgjllcleb"        # a second Ukai: pinned as a store's id by the fixture
+OTHER = "chrome-extension://" + OTHER_ID
+FOREIGN = "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"   # an extension that isn't Ukai (or an older Ukai,
+                                                                  # its id from its folder)
+NOT_UKAI = up.NOT_UKAI
+# Ukai's manifest.json "key" (the public half; the private one is in the keystore, never a repo): Chrome's id is the
+# first 32 hex of sha256(its DER bytes), 0-f written a-p. Ukai's test/pack.test.js checks its manifest gives DEV_ID too.
+UKAI_KEY = ("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuso/7A6a2cRTdzRIxFpreoHSxx1SDevNahvjQ3g6o0C13H3pbTd4Bm21"
+            "o4H0v4AlaZXvh3nvoA2v/ARJHSFzUX82FHcOnDA8TaZEsVKXIZc7GwclaB1bT5G8gMJnQhAR6qTXSctI/cikqXnWj8R7LophYvhg"
+            "P5Q/LiZKFn3RUlSVhYENT7vOdmXZvQxP+NqlycWK55sWFVB+FJ8QerxCyWkUesL9XU2XHYjS+lFIPffKa1WJuoPsZvIMkzy/31Qx"
+            "7lEyE7sjeYHk5QiBSiS/4BV5TJzXEwySGoZUXnfqcgbV0tJy3RUG1onbkxSoofYdGqbG1HoLfR/5qZZCvVbNVwIDAQAB")
 
 
 class Clock:
@@ -47,6 +59,7 @@ def ukai(tmp_path, monkeypatch):
     window was asked to open; `clock` the pairing's."""
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    monkeypatch.setitem(up.STORE_IDS, OTHER_ID, "Edge Add-ons")
     asked, clock = [], Clock()
     pairing = up.Pairing(asked.append, where=str(tmp_path / "roaming" / up.FILE), clock=clock)
     echoed, errors = [], []
@@ -137,10 +150,10 @@ def test_once_on_the_window_hands_the_door_ukais_class_with_its_pairing(monkeypa
 @pytest.mark.parametrize("lang, name", [("ja", "phrases_sample.srt"), ("zh", "night_market.srt")])
 def test_it_pairs_in_one_allow_and_the_token_then_opens_the_paired_routes(ukai, test_resources_dir, lang, name):
     asked = _pair_asked(ukai)
-    assert set(asked) == {"ok", "pair", "code", "wait_s"} and len(asked["code"]) == 4 and asked["code"].isdigit()
+    assert set(asked) == {"ok", "pair", "wait_s"}, "no code to match: Surasura knows Ukai by its id"
     [card] = ukai.asked
-    assert (card.id, card.code, card.origin, card.ext_id, card.version) == (asked["pair"], asked["code"], ORIGIN, ID,
-                                                                             "1.0.0")
+    assert (card.id, card.origin, card.ext_id, card.store, card.version) == (asked["pair"], ORIGIN, ID, None, "1.0.0")
+    assert not hasattr(card, "code")
     assert _claim(ukai, asked["pair"]) == (200, {"ok": True, "state": "waiting"}), "no token before the Allow"
     assert ukai.pairing.answer(card.id, True) is True
     status, got = _claim(ukai, asked["pair"])
@@ -176,10 +189,10 @@ def test_a_guessed_or_malformed_id_gets_nothing(ukai):
 
 
 @pytest.mark.parametrize("origin", [None, "https://www.netflix.com", "null", "chrome-extension://",
-                                    "chrome-extension://KBMFPNGJJGDLLNEEIGPGJIFPGOCMFGMB",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgm",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb/",
-                                    "moz-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"])
+                                    "chrome-extension://" + up.DEV_ID.upper(),
+                                    "chrome-extension://" + up.DEV_ID[:-1],
+                                    "chrome-extension://" + up.DEV_ID + "/",
+                                    "moz-extension://" + up.DEV_ID])
 def test_only_an_extensions_own_origin_may_ask_to_pair(ukai, origin):
     status, got = _ask(ukai, "POST", "/v1/pair", {"version": "1.0.0"}, origin=origin)
     assert status == 403 and ukai.asked == [], origin
@@ -440,17 +453,74 @@ def test_two_ukais_asking_at_once_open_one_card(ukai):
 
 
 # --- the card's words ---------------------------------------------------------------------------------------------- #
-def test_a_store_id_is_named_and_any_other_id_gets_a_warning(ukai, monkeypatch):
+def test_the_card_names_where_ukai_came_from_and_shows_no_code(ukai):
     from app.qt import strings, ukai_allow
-    monkeypatch.setitem(up.STORE_IDS, ID, "Chrome Web Store")
     _pair_asked(ukai)
-    listed = ukai_allow.words(ukai.asked[-1])
-    assert "Chrome Web Store" in listed and ukai.asked[-1].code in listed and "⚠" not in listed
+    built = ukai_allow.words(ukai.asked[-1])
+    assert built == strings.UKAI_ALLOW_UNPACKED, "one line: loaded unpacked, its key is public: the caution"
     ukai.pairing.answer(ukai.asked[-1].id, False)
     _claim(ukai, ukai.asked[-1].id)
     _pair_asked(ukai, origin=OTHER)
-    unlisted = ukai_allow.words(ukai.asked[-1])
-    assert "⚠" in unlisted and OTHER.split("//")[1] in unlisted and strings.UKAI_ALLOW_REPLACES not in unlisted
+    listed = ukai_allow.words(ukai.asked[-1])
+    assert "Edge Add-ons" in listed and strings.UKAI_ALLOW_REPLACES not in listed and "⚠" not in listed
+    assert not any(ch.isdigit() for ch in built + listed), "no code anywhere on the card"
+    assert "⚠" in built, "anyone can load an extension unpacked with Ukai's public key: the card says so"
+
+
+# --- UKAI-PAIR-1: only Ukai's pinned ids ----------------------------------------------------------------------- #
+def test_ukais_manifest_key_gives_the_pinned_dev_id():
+    """Chrome's rule over this test's copy of Ukai's manifest key gives DEV_ID (Ukai's test/pack.test.js checks its
+    manifest's key gives the same id: a new key means both change)."""
+    import base64
+    import hashlib
+    digest = hashlib.sha256(base64.b64decode(UKAI_KEY)).hexdigest()[:32]
+    assert "".join(chr(ord("a") + int(h, 16)) for h in digest) == up.DEV_ID
+    assert up.ukai_ids()[up.DEV_ID] is None, "the card says: loaded unpacked, with its caution"
+
+
+def test_a_foreign_id_is_refused_before_any_card_and_blocks_nobody(ukai):
+    """Another extension (any 32 letters a-p but Ukai's) gets 403 with words, no card, no pairing waiting: Ukai can
+    still ask at once (no 409)."""
+    status, got = _ask(ukai, "POST", "/v1/pair", {"version": "1.0.0"}, origin=FOREIGN)
+    assert (status, got["kind"], got["why"]) == (403, "refused", NOT_UKAI) and "pair" not in got
+    assert ukai.asked == [] and ukai.pairing._pending is None and not ukai.file.exists()
+    assert _pair_asked(ukai)["pair"] and len(ukai.asked) == 1
+
+
+def test_a_pinned_store_id_pairs_in_one_allow_and_forget_cuts_it_off(ukai):
+    token = _paired(ukai, origin=OTHER)
+    assert ukai.asked[-1].store == "Edge Add-ons"
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token=token, origin=OTHER)[0] == 200
+    ukai.pairing.forget()
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token=token, origin=OTHER)[0] == 401
+
+
+def test_an_older_ukai_already_paired_keeps_working_until_forget_but_cant_pair_again(ukai):
+    """An older Ukai (no key: its id from its folder) the learner allowed with the code keeps its pairing (the lead's
+    call: valid until Forget); asking anew, it gets the 403 and its words."""
+    ukai.file.parent.mkdir(parents=True, exist_ok=True)
+    ukai.file.write_text(json.dumps({"origin": FOREIGN, "token": "o" * 32, "version": "0.2.0", "at": 1}),
+                         encoding="utf-8")
+    assert ukai.pairing.paired() == {"origin": FOREIGN, "version": "0.2.0"}
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token="o" * 32, origin=FOREIGN)[0] == 200
+    status, got = _ask(ukai, "POST", "/v1/pair", {"version": "0.2.0"}, origin=FOREIGN)
+    assert (status, got["why"]) == (403, NOT_UKAI) and ukai.asked == []
+    ukai.pairing.forget()
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token="o" * 32, origin=FOREIGN)[0] == 401
+    status, _got = _ask(ukai, "POST", "/v1/pair", {"version": "0.2.0"}, origin=FOREIGN)
+    assert status == 403, "after Forget it can't pair again"
+
+
+def test_the_keyed_ukai_replacing_an_older_pairing_takes_one_allow(ukai):
+    """Updating to the keyed Ukai changes its id: its old token is the older Ukai's, so it pairs once again."""
+    ukai.file.parent.mkdir(parents=True, exist_ok=True)
+    ukai.file.write_text(json.dumps({"origin": FOREIGN, "token": "o" * 32, "version": "0.2.0", "at": 1}),
+                         encoding="utf-8")
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token="o" * 32)[0] == 403, "the old token, the new id: refused"
+    token = _paired(ukai)
+    assert ukai.asked[-1].replaces is True and len(ukai.asked) == 1
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token="o" * 32, origin=FOREIGN)[0] == 401
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 3}, token=token)[0] == 200
 
 
 # --- UKAI-S2: what Settings' row reads, and the module's routes on the window's class ---------------------------- #

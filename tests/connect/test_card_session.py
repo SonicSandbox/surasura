@@ -149,3 +149,14 @@ def test_audio_only_requests(program, tmp_path, monkeypatch, supported):
         add_audio.cut(program, "ja", None, {1: lineup.Cue("a.mkv", "b.srt", 0, 1, "本")}, str(tmp_path),
                       audio_only=supported)
     assert jobs[0].get("audio_only") is (True if supported else None)
+
+
+@pytest.mark.parametrize("omit", [False, True])
+def test_export_omits_connection_only_on_request(program, tmp_path, monkeypatch, omit):
+    def capture(path, args, **kwargs):
+        assert ("--no-keys" in args) is omit
+        Path(args[args.index("--out") + 1]).write_text("{}", encoding="utf-8")
+        return {"ok": True}
+
+    monkeypatch.setattr(miner, "api", capture)
+    assert miner.settings_export(program, "ja", str(tmp_path / "settings.json"), no_keys=omit) == {}

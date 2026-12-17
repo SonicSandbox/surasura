@@ -1238,7 +1238,7 @@ def check(path, language, profile=None, *, mine_only=False):
     return _result(api(path, args))
 
 
-def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT):
+def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT, *, no_keys=False):
     """The export `--api settings-export` writes, read back and put in place at `out`. Row 56: Anki Miner writes it
     under a temporary name beside `out`, replaced in only once it is whole and read — an export ended mid-write (a
     press, a timeout, a crash) leaves the last whole one at `out`, never half of one, and its part is removed.
@@ -1246,6 +1246,8 @@ def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT):
     root, ext = os.path.splitext(out)
     part = f"{root}.{os.getpid()}.part{ext}"        # the extension kept: Anki Miner writes the JSON file it is named
     args = ["settings-export", "--language", language, "--out", part] + (["--profile", profile] if profile else [])
+    if no_keys:
+        args.append("--no-keys")
     try:
         _result(api(path, args, timeout=timeout))
         try:

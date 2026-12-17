@@ -100,6 +100,7 @@ body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .wrow { display:flex; align-items:center; gap:12px; margin:6px 0 0; flex-wrap:wrap; }
 .w { font:700 var(--wsz)/1.15 var(--f-ja); letter-spacing:.01em; }
 .zh .w { font-family:var(--f-zh); }
+.hp { font:600 12px var(--f-ui); color:var(--ink-dim); border:1px solid var(--line-hi); border-radius:99px; padding:2px 9px; white-space:nowrap; }
 .mk { font:600 15px var(--f-ui); } .mk.p { color:var(--m-p); } .mk.l { color:var(--m-l); } .mk.r { color:var(--m-r); }
 .ah { color:var(--ink-dim); font:500 17px var(--f-ui); }
 .anki { display:inline-grid; place-items:center; width:20px; height:20px; border:1.5px solid var(--ok); border-radius:4px; color:var(--ok); font:700 11px var(--f-ui); }
@@ -872,6 +873,10 @@ async function readState() {                              // true when an answer
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
     applyLook();
   }
+  if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
+    const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
+    if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
+  }
   if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
   return stateKey() !== was;
 }
@@ -1160,6 +1165,16 @@ function marksHtml(m) {
     (m & 4 ? `<span class="mk r" data-tip="文 A reading word: more in books than in speech">文</span>` : "");
 }
 const ankiHtml = (m) => m & 8 ? `<span class="anki" data-tip="It has a card in Anki">★</span>` : "";
+/* 順's unlocking word (§17; JOURNEY-STUDY-ORDER s2): a word 順 brings forward in Anki, to just before the card whose
+   sentence needs it — the head's helps at the render, the door's state answer after it (the app checks the plan);
+   none with no 順 (PROVISIONAL words) */
+let HELPS = HEAD.helps && typeof HEAD.helps === "object" ? HEAD.helps : {};
+function helpsHtml(w) {
+  const k = Object.prototype.hasOwnProperty.call(HELPS, w[0]) ? w[0] : w[1] && Object.prototype.hasOwnProperty.call(HELPS, w[1]) ? w[1] : null;
+  if (k == null) return "";
+  const t = String(HELPS[k]);
+  return `<span class="hp" data-tip="Early in Anki, for ${esc(t)}\n順 puts its card just before ${esc(t)}'s, whose sentence needs it">⇡ for <span class="jp" lang="${LANG}">${esc(t)}</span></span>`;
+}
 function hl(text, w) {
   const forms = [w[1], w[0], ...(w[4] || [])].filter(Boolean).sort((a, b) => b.length - a.length);
   for (const f of forms) { const i = text.indexOf(f); if (i >= 0) return esc(text.slice(0, i)) + "<b>" + esc(f) + "</b>" + esc(text.slice(i + f.length)); }
@@ -1255,7 +1270,7 @@ function linesPart(id, w, list) {
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
-  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}</div>
+  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
 ${readingPart(w)}${actsPart(w)}
 ${linesPart(id, w, list)}`;
 }

@@ -159,7 +159,8 @@ _SHOWS = {
 
 
 def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings="en", stamp="1763700000000",
-          library="lib-fixture", first_meeting=None, long_names=None, known_score=None, study_order=None):
+          library="lib-fixture", first_meeting=None, long_names=None, known_score=None, study_order=None,
+          helps=None):
     """SHAPE v1's parts for a library of `n_eps` episodes: {"head", "chunks", "meanings", "kanji", "yours", "stones"}.
     `long_names` ("ja" / "zh" / "en"): the first two shows get LONG_NAMES' titles (JOURNEY-NAMES)."""
     rng = random.Random(seed)
@@ -296,6 +297,7 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
                          **({} if known_score is None else {"known_score": known_score}),
                          **({} if study_order is None else {"study_order": study_order})),
+        **({} if helps is None else {"helps": helps}),
         "shows": shows, "eps": eps, "finished": finished, "orders": {"freq": freq},
         "chunks": [[c["w0"], len(c["w"])] for c in chunks],
         "dirs": ["file:///H:/Surasura-usage/tmp/journey-media"],     # (as the render writes it: no "/" at its end)

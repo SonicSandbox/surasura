@@ -80,7 +80,7 @@ CALL_SITES = {
     "modules/junban/backlog_shows.py": 1,
     "modules/junban/patterns_build.py": 1,
     "modules/junban/patterns_package.py": 1,
-    "modules/junban/undo.py": 1,
+    "modules/junban/undo.py": 2,                 # runs_folder · helpers_path (JOURNEY-STUDY-ORDER s2), both "connect"
     "modules/youtube_downloader/downloader_view.py": 1,
     "modules/youtube_downloader/ytdlp_manager.py": 1,
 }

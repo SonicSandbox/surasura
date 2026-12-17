@@ -474,7 +474,7 @@ STRINGS = {
                      "pictures inside it, which Surasura can't read yet",
     "arr_pictures": "subtitles drawn as pictures: not read yet",
     # … and no Anki Miner on this computer: a subtitle track inside the video can't be read
-    "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Anki & mining",
+    "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Tools",
     # Hon (H-6, H-7 PROVISIONAL): an audiobook — paired, one row of its book's title; alone, its own waiting item
     "with_audiobook": "🎧 With its audiobook",
     "tip_with_audiobook": "🎧 With its audiobook 「{title}」 — the book's cards get its audio once Anki Miner mines "

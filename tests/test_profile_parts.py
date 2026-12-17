@@ -44,6 +44,7 @@ CALL_SITES = {
     "app/locks.py": 8,
     "app/path_utils.py": 19,
     "app/profile_reset.py": 1,
+    "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
     "app/qt/single.py": 1,
     "app/replan_preview.py": 1,
@@ -58,6 +59,7 @@ CALL_SITES = {
     "app/services/chores.py": 1,
     "app/services/covers.py": 4,
     "app/services/covers_online.py": 6,
+    "app/services/tools_space.py": 2,    # S15: Tools' Space reads the covers' folder and the local root's drive (writes none)
     "app/services/first_run.py": 1,
     "app/services/generate.py": 1,
     "app/own_dicts.py": 1,            # JOURNEY-SPEED: the page's memo, journey/own-<lang>.json (PARTS: install, moves)
@@ -69,6 +71,7 @@ CALL_SITES = {
     "app/services/needs.py": 1,
     "app/services/settings_io.py": 1,
     "app/services/ukai_pairing.py": 1,  # UKAI-S1: 鵜 Ukai's pairing file (PARTS: roaming, stays)
+    "app/services/settings_examples.py": 1,   # S6: settings_examples_<lang>.json
     "app/telemetry.py": 3,
     "app/youtube_hold.py": 1,         # Yt-B: YouTube's hold, the persistent folder
     "app/token_index.py": 1,
@@ -118,12 +121,14 @@ def _writers():
     from app.cli import contract, events
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
-    from app.services import anki_miner_setup, guide, ukai_pairing
+    from app.services import anki_miner_setup, guide, settings_examples, ukai_pairing
+    from app.qt import settings_walk
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
         ("Needs you's seen list", needs.seen_path("zh"), False),
         ("settings import's record", settings_io.record_path(), False),
+        ("Settings' example lines", settings_examples._kept_path("ja"), False),
         ("Connect's ledger", ledger.path(), False),
         ("Connect's wake file", kick.wake_path(), False),
         ("the known-words signal", known_signal.record_path("ja"), False),
@@ -137,6 +142,7 @@ def _writers():
         ("the covers cache", os.path.join(path_utils.get_covers_cache_path(), "a.jpg"), False),
         ("the airing cache", airing.cache_path("ja"), False),
         ("the window's state", os.path.join(path_utils.get_local_data_path(), "window_state.json"), False),
+        ("the settings route's progress", settings_walk.state_path(), False),
         ("the feature guide's state", guide.state_path(), False),
         ("the one-window lock", os.path.join(path_utils.get_local_data_path(), "window-abc.lock"), False),
         ("the update's state", updater.update_state_path(), False),

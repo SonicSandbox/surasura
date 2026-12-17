@@ -1165,7 +1165,7 @@ def _progress(language):
         return None
 
 
-NO_PROGRESS = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so there "
+NO_PROGRESS = ("Keeping practice rounds is off in Surasura (Settings → Tools → Keep practice rounds), so there "
                "is no progress to show.")
 PROGRESS_READ = ("Read from the practice rounds kept in the last {days} days. patterns: the most frequent mistakes, "
                  "each with its newest example. accuracy: per kind and week, how many answers were right of how many "
@@ -1205,7 +1205,7 @@ def profile_tool(state, explain_in=None, level=None, interests=None, language=No
                         "Try again in a moment.")
 
 
-OFF = ("Keeping practice rounds is off in Surasura (Settings → Connections → Keep practice rounds), so nothing is saved "
+OFF = ("Keeping practice rounds is off in Surasura (Settings → Tools → Keep practice rounds), so nothing is saved "
        "and no saved round is read. The learner can turn it on there.")
 
 
@@ -1917,7 +1917,7 @@ def build(state=None, warm=True, serving=False, calls=None):
         each line). play: open it in the learner's player. open_folder: show its files. cancel: stop making it."""
         return _answered(listening_status_tool, state, round_id, play, cancel, open_folder, language or None)
 
-    @server.prompt(title=f"Practise with {NAME}", description=(
+    @server.prompt(title=f"Practice with {NAME}", description=(
         "Start a practice round, four words in this order: how many words (1-20), who's talking (friend, coworker, "
         "boss, customer, senpai, kohai, shopkeeper, teacher, child), what kind (chat, reading = a short story, quiz, "
         "produce = say words you know, recognize, cloze, write, workout = a warm-up, two drills and a task), from what "

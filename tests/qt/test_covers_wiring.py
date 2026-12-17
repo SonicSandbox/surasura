@@ -449,7 +449,7 @@ def test_remove_downloaded_covers_asks_the_windows_fetcher_on_a_worker_and_says_
     shell_.cover_fetcher = lambda: Fetcher()
     qcovers._online["asked"] = {1, 2}
     button = page.live.parts["remove_downloaded_covers"]["remove"]
-    assert button.toolTip() and page.row("remove_downloaded_covers").row.sub
+    assert button.toolTip() and page.row("remove_downloaded_covers").row.adv       # (S11: in Library's fold)
     button.click()
     assert wait_until(lambda: shell_.bar_line.lines[-1:] == [strings.COVERS_REMOVED], 5)
     assert removed == [False], "on a worker, never the window's thread"

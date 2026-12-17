@@ -73,10 +73,14 @@ def flow(qapp):
         services.shutdown(0.5)
 
 
+def _centre(choice, value):
+    """Where a person points at `choice`'s option `value`: its tile's middle (S7's tiles)."""
+    return choice.tiles[choice.values().index(value)].geometry().center()
+
+
 def _press(choice, value):
     """A mouse press on `choice`'s option `value`, where a person clicks it."""
-    at = choice.values().index(value)
-    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=choice._rects()[at].center().toPoint())
+    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=_centre(choice, value))
 
 
 def _hover(choice, value):
@@ -84,7 +88,7 @@ def _hover(choice, value):
     from PyQt6.QtCore import QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
     from PyQt6.QtWidgets import QApplication
-    pos = QPointF(choice._rects()[choice.values().index(value)].center())
+    pos = QPointF(_centre(choice, value))
     QApplication.sendEvent(choice, QMouseEvent(QEvent.Type.MouseMove, pos, QPointF(choice.mapToGlobal(pos)),
                                                Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
                                                Qt.KeyboardModifier.NoModifier))

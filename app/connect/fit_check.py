@@ -81,7 +81,7 @@ SOURCE = "source"               # a source folder's origin record's producer (li
 NO_TRACK = "no subtitle track"   # tsubasa's ERROR for a raw video: nothing inside it to time against (P0.2)
 TRUST_LABEL = "Trust my subtitles’ timing"                         # Settings → Anki & mining (settings_strings)
 NO_CHECKER = ("Nothing on this PC can check its timing (no tsubasa), so no cards yet. If your subtitles are synced, "
-              f"turn on {TRUST_LABEL} in Settings → Anki & mining.")
+              f"turn on {TRUST_LABEL} in Settings → Ahead.")
 SPOT_MATCHED, SPOT_NOT_MATCHED = "match", "no-match"      # `lineup.MATCHED` / `NOT_MATCHED`
 # tsubasa sure of the timing, but it changes part-way (two segments or more: a broadcast cut otherwise than the
 # subtitle's source) — one shift can't cut it: not timed, and the runner has tsubasa re-time the library copy itself
@@ -305,7 +305,7 @@ def fit(pairing, video, subtitle, tsubasa=None, run=None, timeout=TIMEOUT_S, tru
     if outcome in ("REFUSED", "ERROR"):
         return NOT_TIMED, "tsubasa", f"Not timed to its {_media(video)} ({outcome.lower()}), so no cards." + (
             f" tsubasa: {reason}" if isinstance(reason, str) and reason else "") + (
-            f" If your subtitles are synced, turn on {TRUST_LABEL} in Settings → Anki & mining." if raw else ""), 0.0
+            f" If your subtitles are synced, turn on {TRUST_LABEL} in Settings → Ahead." if raw else ""), 0.0
     return NOT_TIMED, "tsubasa", "tsubasa gave no answer, so no cards.", 0.0
 
 

@@ -1529,6 +1529,8 @@ class SpaceArea(QWidget):
         self.none.setObjectName("settingshint")
         self.none.setVisible(False)
         card.addWidget(self.none)
+        for hidden in (*self.lines.values(), self.install, self.none):
+            hidden.resize(0, 0)            # first shown inside the page's pass: no default 100 x 30 painted over the head
         box.addWidget(self.card)
         self.space = None
         self.voice_here = False                           # AI voice's tile shows (a Japanese library, its module here)

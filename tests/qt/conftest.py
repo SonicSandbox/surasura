@@ -160,10 +160,12 @@ def _space_not_measured(request, monkeypatch):
     if not HAVE_QT or getattr(request.module, "MEASURES_SPACE", False):
         return
     from app.qt import bridge
+    from app.services import tools_space
+    tools_space.forget()                          # (a kept measure would paint without asking a worker)
     real = bridge.run_in_worker
 
     def held(fn, *args, **kwargs):
-        if getattr(fn, "__module__", None) == "app.qt.settings_tools" and fn.__name__ == "measure_space":
+        if getattr(fn, "__module__", None) == "app.qt.settings_tools" and getattr(fn, "__name__", "") == "measure_space":
             return None
         return real(fn, *args, **kwargs)
     monkeypatch.setattr(bridge, "run_in_worker", held)

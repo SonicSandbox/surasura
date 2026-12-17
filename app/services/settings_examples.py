@@ -26,7 +26,7 @@ import os
 import re
 import threading
 
-VERSION = 1
+VERSION = 2                 # (2, S12: set phrases count as new; lines no picture shows skipped)
 SIZES = {"short": (8, 20), "medium": (14, 30), "long": (24, 60)}    # the length tiles (r7; Medium the default)
 # *What are you practising?*'s tiles and the kinds each draws its line from (`sentence_score.KINDS`); Balanced: any
 FOCUS = {"speaking": ("drama", "movie", "youtube", "podcast"), "reading": ("book", "lightnovel", "text"),
@@ -36,7 +36,8 @@ TRIES = 4                   # the candidates a picture's texts are read for (a w
 PLAN_FILE = "plan.json.gz"  # `analyzer.PLAN_FILE` (not imported: the analyzer is heavy; a test holds them equal)
 RUN_STAMP_FILE = "run_signature.txt"    # `analyzer.RUN_STAMP_FILE` (the same: a table of another run is not read)
 CARD_CHARS = 22             # the card line's pick: the length a line is nearest to (Medium's middle)
-CARD_LEAST = 8              # a card line or a practising line is at least this long (Short's low end)
+CARD_LEAST = 8              # a card line or a practicing line is at least this long (Short's low end)
+LINE_LEAST, LINE_MOST = CARD_LEAST, max(high for _low, high in SIZES.values())    # the lines any picture may show
 # A word worth lighting in a picture: two characters or more with a kanji / hanzi or katakana in them (a particle or a
 # lone kana is a word of the list too, but says nothing as an example) — such words are asked first, the rest after
 _WORDY = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u30a1-\u30fa]")
@@ -245,8 +246,9 @@ def _fresh_first(pool, fresh):
 
 def _lines(tab, top, places):
     """The top rows' lines -> [{row, place, src, number, chars, starts, others, other_rows}] — a line over *Never
-    longer than* left out; `others`: its co-words still new when its word is taught (the score's `known_at` over the
-    Generate's places), `other_rows`: their rows (a co-word that is no single row: counted, never lit)."""
+    longer than*, or one no picture shows (outside `LINE_LEAST`–`LINE_MOST`), left out; `others`: its co-words and set
+    phrases still new when its word is taught (the score's `known_at` over the Generate's places, and its
+    `new_phrase`), `other_rows`: the co-words' rows (a co-word that is no single row, or a phrase: counted, never lit)."""
     from app import sentence_score
     from app.sentence_table import OVER, _np
     np = _np()                          # (the one door: BLAS held to one thread)
@@ -259,17 +261,20 @@ def _lines(tab, top, places):
     known = sentence_score.known_at(formulas, placed)
     own = np.asarray(formulas[0], np.int64)
     out = []
-    for k, (cols, cow, _phr) in tab.blocks(top).items():
-        at = 0
+    for k, (cols, cow, phr) in tab.blocks(top).items():
+        at = pat = 0
         for i in range(len(cols["src"])):
-            n = int(cols["ncow"][i])
-            ids = cow[at:at + n]
-            at += n
-            if int(cols["marks"][i]) & OVER:
-                continue
+            n, m = int(cols["ncow"][i]), int(cols["nphr"][i])
+            ids, crowd = cow[at:at + n], phr[pat:pat + m]
+            at, pat = at + n, pat + m
+            chars = int(cols["chars"][i])
+            if int(cols["marks"][i]) & OVER or not LINE_LEAST <= chars <= LINE_MOST:
+                continue                # (S12, S6 #4: a line no picture shows costs no co-word work)
             new = [int(c) for c in ids if known[c] >= places[k] and own[c] != k]
+            # S12 (S6 #8): a set phrase not taught before the word is new too (the score's `new_phrase`)
+            phrases = sum(1 for c in crowd if int(c) != k and placed[int(c)] >= places[k])
             out.append({"row": k, "place": places[k], "src": int(cols["src"][i]), "number": int(cols["number"][i]),
-                        "chars": int(cols["chars"][i]), "starts": int(cols["starts"][i]), "others": len(new),
+                        "chars": chars, "starts": int(cols["starts"][i]), "others": len(new) + phrases,
                         "other_rows": [int(own[c]) for c in new if 0 <= own[c] < rows]})
     keys = tab.head["keys"]
     wordy = {k: _wordy(keys[k][0]) for k in top}
@@ -335,7 +340,7 @@ def _kinds(language, sources, srcs, read=None):
         return {}
     try:
         from app.connect import library
-        from app.connect.sentences import _kinds as kinds_of
+        from app.connect.sentences import _kinds as kinds_of, item_rows
         store = library.open_store(language, role="window")
     except Exception:
         return {}
@@ -347,16 +352,7 @@ def _kinds(language, sources, srcs, read=None):
             rel = str(sources[src][0])
             for form in (rel.replace("\\", "/"), rel.replace("/", "\\")):
                 rel_of[form] = src
-        asked = sorted(rel_of)
-        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, "
-                 "w.media_type, w.anilist_id, w.tmdb_id, i.ord, w.title FROM items i "
-                 "LEFT JOIN works w ON w.id = i.work_id")
-        rows = []
-        with store._reading():
-            for at in range(0, len(asked), 500):
-                batch = asked[at:at + 500]
-                rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
-                                           batch).fetchall()
+        rows = item_rows(store, [str(sources[src][0]) for src in srcs], titles=True)
         kind_of = kinds_of([row[:11] for row in rows])
         return {rel_of[row[1]]: (kind_of.get(row[4]), row[11]) for row in rows if row[1] in rel_of}
     except Exception as e:              # noqa: BLE001 — no kinds: Practising keeps its shipped lines

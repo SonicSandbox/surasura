@@ -38,6 +38,7 @@ CANT_HEAR = "  {n} video(s) came in with YouTube's automatic captions: Anki Mine
 NO_MINER = "no Anki Miner here that makes subtitles from audio"
 NO_MODEL = "Anki Miner has no speech model yet"
 SMALL = "Anki Miner's speech model is the small one"
+UNASKED = "Anki Miner couldn't be asked about its speech model"
 NO_ROOM = "there isn't room on the disk to download their sound"
 BUSY = "busy"                           # Anki Miner couldn't be asked now (its setup, a mine beside): asked again later
 KEPT = "  – kept YouTube's captions ({why}): {title}"
@@ -48,7 +49,7 @@ KEPT_FAILED = "Anki Miner couldn't hear it"
 RELEASED = "  {n} video(s) came in with YouTube's automatic captions: {why}."
 HEARING = "Hearing their words: {n} of {total} ({title})…"
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()       # the queue and the waiting folders: a download's `hold`, the worker, the start's sweep
 
 
 # --- The queue ---------------------------------------------------------------------------------------------------- #
@@ -64,9 +65,10 @@ def queue_path(language):
 
 def read(language):
     """The waiting videos, in the order they came: [{"id", "url", "title", "target", "origin", "n"}]. A file missing or
-    unreadable is none."""
+    unreadable is none. Read under `_LOCK`: never while `_write` replaces it (Windows refuses a replace over an open
+    file)."""
     try:
-        with open(queue_path(language), encoding="utf-8") as f:
+        with _LOCK, open(queue_path(language), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []
@@ -92,8 +94,10 @@ def _write(language, videos):
 
 
 def _drop(language, vid):
+    """A video's entry and its waiting folder gone together (a `hold` of the same video never between them)."""
     with _LOCK:
         _write(language, [v for v in read(language) if v["id"] != vid])
+        shutil.rmtree(os.path.join(folder(language), vid), ignore_errors=True)
 
 
 def waiting_ids(language):
@@ -115,12 +119,12 @@ def hold(language, info, text, payload, target, origin=PRESS):
     entry = {"id": vid, "url": info.get("webpage_url") or info.get("original_url") or "",
              "title": info.get("title") or vid, "target": os.path.abspath(target), "origin": origin}
     machine, side = _waiting_files(language, entry)
-    os.makedirs(os.path.dirname(machine), exist_ok=True)
-    with open(machine, "w", encoding="utf-8") as f:
-        f.write(text)
-    with open(side, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
-    with _LOCK:
+    with _LOCK:                                     # (its files and its entry at once: the start's sweep never between)
+        os.makedirs(os.path.dirname(machine), exist_ok=True)
+        with open(machine, "w", encoding="utf-8") as f:
+            f.write(text)
+        with open(side, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
         before = read(language)
         videos = [v for v in before if v["id"] != vid]
         entry["n"] = max([v.get("n", 0) for v in before] + [0]) + 1
@@ -142,20 +146,21 @@ def sweep(language):
     """(The window's start) Leftovers gone: a waiting folder no queue entry names, and in each waiting one its sound and
     Anki Miner's run folder (a quit or a crash mid-hearing). The machine transcripts stay. -> how many removed."""
     here = folder(language)
-    names = {os.path.basename(_waiting_files(language, v)[0]) for v in read(language)}
-    names |= {os.path.splitext(n)[0] + SIDECAR for n in names}
-    wanted = waiting_ids(language)
-    gone = 0
-    for vid in os.listdir(here) if os.path.isdir(here) else ():
-        path = os.path.join(here, vid)
-        if vid not in wanted:
-            shutil.rmtree(path, ignore_errors=True)
-            gone += 1
-            continue
-        for name in os.listdir(path) if os.path.isdir(path) else ():
-            if name not in names:
-                _remove(os.path.join(path, name))
+    with _LOCK:
+        names = {os.path.basename(_waiting_files(language, v)[0]) for v in read(language)}
+        names |= {os.path.splitext(n)[0] + SIDECAR for n in names}
+        wanted = waiting_ids(language)
+        gone = 0
+        for vid in os.listdir(here) if os.path.isdir(here) else ():
+            path = os.path.join(here, vid)
+            if vid not in wanted:
+                _remove(path)                       # (a folder no entry names, or the gate's settings export)
                 gone += 1
+                continue
+            for name in os.listdir(path) if os.path.isdir(path) else ():
+                if name not in names:
+                    _remove(os.path.join(path, name))
+                    gone += 1
     return gone
 
 
@@ -179,7 +184,7 @@ def _can_hear(settings, language, out, found=None):
         return None, None
     try:
         from app import no_subs
-        from app.connect import anki_miner, online
+        from app.connect import anki_miner, lineup, online
     except Exception:
         return None, NO_MINER
     miner = no_subs.can_make(settings)
@@ -187,23 +192,34 @@ def _can_hear(settings, language, out, found=None):
         return None, NO_MINER
     exe, profile = miner
 
+    asked = {}
+
     def export():
         try:
             os.makedirs(out, exist_ok=True)
             got = anki_miner.settings_export(exe, language, os.path.join(out, "settings-export.json"), profile)
+        except anki_miner.AnkiMinerError as e:
+            asked["busy"] = e.kind == "busy"        # (busy: asked again later, never "the small one")
+            return None
         except Exception:
             return None                             # (never guessed large: `listens_large`)
         model = (got.get("settings") or {}).get("asr_model") if isinstance(got, dict) else None
         found["model"] = model if isinstance(model, str) else None
         return got
-    asked = {}
 
     def ready():
-        asked["ready"] = no_subs.speech_ready(miner, language)
-        return asked["ready"]
+        # (Anki Miner's own check: `no_subs.speech_ready` reads every failure as busy — one that isn't (its program
+        # gone, crashed, quarantined) lets the videos in, never holds them for good)
+        try:
+            return anki_miner.speech_ready(exe, language, profile, lineup.folder(lineup.SPEECH))
+        except anki_miner.AnkiMinerError as e:
+            asked["busy" if e.kind == "busy" else "failed"] = True
+            raise
     said = online.can_hear(exe, language, profile, ready, export)
-    if said == online.CAPTIONS and "ready" in asked and asked["ready"] is None:
+    if said != online.TRANSCRIBE and asked.get("busy"):
         return None, BUSY
+    if said != online.TRANSCRIBE and asked.get("failed"):
+        return None, UNASKED
     if said == online.TRANSCRIBE:
         return miner, None
     return None, SMALL if said == online.NOT_LARGE else NO_MODEL
@@ -322,7 +338,11 @@ def run(language, settings, should_stop, on_placed, on_line=lambda _l: None, on_
             return LET_IN
         total = max(total, done + len(videos))
         on_progress(HEARING.format(n=done + 1, total=total, title=entry["title"]))
-        said = _hear_one(language, miner, entry, should_stop, on_placed, on_line, found.get("model"))
+        try:
+            said = _hear_one(language, miner, entry, should_stop, on_placed, on_line, found.get("model"))
+        except Exception as e:                      # (one video's failure lets it in: never holds the queue's head)
+            print(f"YouTube: hearing {entry['id']} failed: {e!r}")
+            said = _let_in(language, entry, KEPT_FAILED, on_placed, on_line)
         if said == STOPPED:
             return STOPPED
         if said == LET_IN:
@@ -346,6 +366,8 @@ def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=Non
     """One video: sound -> heard -> guard -> placed -> kept -> handed over -> tidied. -> "heard", "kept" (let in with its
     captions), STOPPED or LET_IN (every waiting video let in)."""
     here = os.path.join(folder(language), entry["id"])
+    if not os.path.isfile(_waiting_files(language, entry)[0]):     # (heard before a crash, or gone: nothing to hear)
+        return _let_in(language, entry, None, on_placed, on_line)
     try:
         try:
             sound = core.fetch_sound(entry["url"], here, language, entry["id"], should_stop=should_stop)
@@ -380,11 +402,13 @@ def _hear_one(language, miner, entry, should_stop, on_placed, on_line, model=Non
         target = entry["target"]
         _put(target, text, payload)
         for kept in (machine, side):                    # the machine text kept, dated, beside the heard words
-            path_utils.backup_to_trash(kept, move=True, into=os.path.dirname(target))
+            try:
+                path_utils.backup_to_trash(kept, move=True, into=os.path.dirname(target))
+            except OSError as e:                        # (not kept: the heard words are what counts)
+                print(f"YouTube: {os.path.basename(kept)}'s machine captions not kept: {e!r}")
         on_placed(target)
         _drop(language, entry["id"])
         on_line(HEARD_OK.format(name=os.path.basename(target)))
-        shutil.rmtree(here, ignore_errors=True)
         return "heard"
     finally:
         for name in os.listdir(here) if os.path.isdir(here) else ():   # the sound and the run folder: never kept
@@ -418,9 +442,16 @@ def _put(target, text, payload):
         if os.path.isfile(there):
             path_utils.backup_to_trash(there)
     temp = target + ".part"
-    with open(temp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(temp, target)
+    try:
+        with open(temp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(temp, target)
+    except BaseException:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
     if payload:
         try:
             with open(side, "w", encoding="utf-8") as f:
@@ -439,8 +470,9 @@ def _let_in(language, entry, why, on_placed, on_line):
     if text is not None:
         _put(entry["target"], text, _payload(side))
         on_placed(entry["target"])
+    elif os.path.isfile(entry["target"]):            # (heard and kept, then a crash before it was handed over)
+        on_placed(entry["target"])
     _drop(language, entry["id"])
-    shutil.rmtree(os.path.join(folder(language), entry["id"]), ignore_errors=True)
     if why:
         on_line(KEPT.format(why=why, title=entry["title"]))
     return "kept"

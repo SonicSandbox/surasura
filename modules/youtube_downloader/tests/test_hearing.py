@@ -129,15 +129,26 @@ def test_with_no_gate_or_one_not_wanted_the_video_comes_in_at_once(tmp_path, mon
 
 # --- The gate ----------------------------------------------------------------------------------------------------- #
 def _anki_miner(monkeypatch, miner=MINER, ready=True, model="large-v3"):
+    """`ready` / `model`: Anki Miner's answers — a str `ready` is the kind of the AnkiMinerError its check raises, a
+    `model` of "busy" the settings export's."""
     from app import no_subs
     from app.connect import anki_miner
     anki_miner._SPEECH.clear()
     asked = []
+
+    def speech_ready(exe, lang, profile, folder, *_a, **_k):
+        if isinstance(ready, str):
+            raise anki_miner.AnkiMinerError(ready, f"Anki Miner: {ready}")
+        return ready
+
+    def settings_export(exe, lang, out, profile=None, **_k):
+        asked.append(lang)
+        if model == "busy":
+            raise anki_miner.AnkiMinerError("busy", "Anki Miner: busy")
+        return {"settings": {"asr_model": model}}
     monkeypatch.setattr(no_subs, "can_make", lambda settings, path=None: miner)
-    monkeypatch.setattr(no_subs, "speech_ready", lambda m, lang: ready)
-    monkeypatch.setattr(anki_miner, "settings_export",
-                        lambda exe, lang, out, profile=None, **_k: asked.append(lang) or
-                        {"settings": {"asr_model": model}})
+    monkeypatch.setattr(anki_miner, "speech_ready", speech_ready)
+    monkeypatch.setattr(anki_miner, "settings_export", settings_export)
     monkeypatch.setattr(anki_miner, "setup", lambda *a, **k: pytest.fail("a model downloaded"), raising=False)
     return asked
 
@@ -151,7 +162,9 @@ ON = {"youtube_hear_auto": True, "youtube_risk_acknowledged": True}
     (ON, MINER, True, "small", "ja", False, hearing.SMALL),          # Japanese: large only (Connect's rule)
     (ON, MINER, True, "small", "zh", True, None),                   # Chinese: any model
     (ON, MINER, False, "large-v3", "ja", False, hearing.NO_MODEL),
-    (ON, MINER, None, "large-v3", "ja", True, None),                # busy now: held, the worker asks again
+    (ON, MINER, "busy", "large-v3", "ja", True, None),              # busy now: held, the worker asks again
+    (ON, MINER, True, "busy", "ja", True, None),                    # its export busy: held too, never "the small one"
+    (ON, MINER, "crashed", "large-v3", "ja", False, hearing.UNASKED),   # broken, not busy: let in, never held for good
     (ON, None, True, "large-v3", "ja", False, hearing.NO_MINER),
     ({**ON, "youtube_hear_auto": False}, MINER, True, "large-v3", "ja", False, None),     # switch off: said nowhere
     ({**ON, "youtube_risk_acknowledged": False}, MINER, True, "large-v3", "ja", False, None),
@@ -409,9 +422,94 @@ def test_sweep_clears_leftovers_and_keeps_the_waiting_text(tmp_path):
     os.makedirs(os.path.join(here, hearing.ANKI_MINER, "h1"))
     stray = os.path.join(hearing.folder("ja"), "StrayVideo1")
     os.makedirs(stray)
-    assert hearing.sweep("ja") == 3
-    assert not os.path.exists(stray) and sorted(os.listdir(here)) == sorted(
-        os.path.basename(p) for p in hearing._waiting_files("ja", entry))
+    export = os.path.join(hearing.folder("ja"), "settings-export.json")   # (the gate's: a file, not a folder)
+    open(export, "w", encoding="utf-8").write("{}")
+    assert hearing.sweep("ja") == 4
+    assert not os.path.exists(stray) and not os.path.exists(export)
+    assert sorted(os.listdir(here)) == sorted(os.path.basename(p) for p in hearing._waiting_files("ja", entry))
+
+
+# --- Review fixes (session 2): one video's trouble never holds the queue ------------------------------------------ #
+def test_an_error_hearing_one_video_lets_it_in_and_the_next_is_still_heard(tmp_path, monkeypatch):
+    # An unexpected error on the queue's head (here: its sound fetch raising something no rule names) used to end the
+    # worker with nothing said, and the same video failed first at every start: now it comes in with its captions.
+    _wanted(monkeypatch)
+    first = _hold(tmp_path)
+    second = _hold(tmp_path, vid="aBcDeFgHiJk", title="浅草の朝")
+    real = []
+
+    def fetch(url, here, language, video_id, should_stop=None, **_k):
+        if video_id == VID:
+            raise RuntimeError("yt-dlp's child couldn't start")
+        os.makedirs(here, exist_ok=True)
+        path = os.path.join(here, f"{video_id}.webm")
+        open(path, "wb").write(b"\x1aE\xdf\xa3" + b"\x00" * 64)
+        real.append(video_id)
+        return path
+    monkeypatch.setattr(core, "fetch_sound", fetch)
+    _fake_hearing(monkeypatch)
+    out, placed, lines = _run()
+    assert out == hearing.DONE and placed == [first["target"], second["target"]]
+    assert "(native auto)" in open(first["target"], encoding="utf-8").read().split("\n")[2], "its captions"
+    assert "(transcribed)" in open(second["target"], encoding="utf-8").read().split("\n")[2], "the next heard"
+    assert lines[0] == hearing.KEPT.format(why=hearing.KEPT_FAILED, title=first["title"]) and real == ["aBcDeFgHiJk"]
+    assert not hearing.read("ja")
+
+
+def test_a_video_heard_before_a_crash_is_handed_over_never_heard_again(tmp_path, monkeypatch):
+    # A quit or a power cut after the heard words were placed and the machine text kept, before the entry went: the
+    # next start finds no machine text — the heard file is handed over, nothing downloaded, the entry gone.
+    _wanted(monkeypatch)
+    entry = _hold(tmp_path)
+    machine, side = hearing._waiting_files("ja", entry)
+    os.makedirs(os.path.dirname(entry["target"]), exist_ok=True)
+    open(entry["target"], "w", encoding="utf-8").write(open(machine, encoding="utf-8").read())
+    os.remove(machine)
+    os.remove(side)
+    _fake_sound(monkeypatch, fail=AssertionError("sound fetched"))
+    out, placed, lines = _run()
+    assert out == hearing.DONE and placed == [entry["target"]] and lines == []
+    assert not hearing.read("ja") and not os.path.exists(os.path.dirname(machine))
+
+
+def test_a_machine_text_that_cant_be_kept_never_stops_the_heard_words(tmp_path, monkeypatch):
+    # The `.trash` copy is a keepsake: a file held open (antivirus) or a full second drive never undoes the heard words
+    # or leaves the video queued to be heard again.
+    _wanted(monkeypatch)
+    entry = _hold(tmp_path)
+    _fake_sound(monkeypatch)
+    _fake_hearing(monkeypatch)
+
+    def refused(path, move=False, into=None):
+        raise PermissionError(13, "in use", path)
+    monkeypatch.setattr(path_utils, "backup_to_trash", refused)
+    out, placed, _l = _run()
+    assert out == hearing.DONE and placed == [entry["target"]]
+    assert "(transcribed)" in open(entry["target"], encoding="utf-8").read().split("\n")[2]
+    assert not hearing.read("ja")
+
+
+def test_a_hold_and_the_worker_never_read_the_queue_mid_write(tmp_path, monkeypatch):
+    # Windows refuses a replace over a file another thread has open: the queue's reads take the same lock as its writes.
+    seen = []
+    real = hearing._write
+
+    def write(language, videos):
+        seen.append(hearing._LOCK._is_owned())
+        real(language, videos)
+    monkeypatch.setattr(hearing, "_write", write)
+    opened = []
+    real_open = open
+
+    def watch(path, *a, **k):
+        if str(path) == hearing.queue_path("ja"):
+            opened.append(hearing._LOCK._is_owned())
+        return real_open(path, *a, **k)
+    monkeypatch.setattr("builtins.open", watch)
+    _hold(tmp_path)
+    hearing.read("ja")
+    hearing._drop("ja", VID)
+    assert seen and all(seen) and opened and all(opened)
 
 
 # --- The run around it -------------------------------------------------------------------------------------------- #

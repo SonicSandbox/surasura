@@ -1531,3 +1531,146 @@ def test_a_fills_count_moves_the_bar_and_keeps_its_words_and_a_titles_bracket_is
     assert qt_window._COUNTED.match("[ok] 3 of 10 done [dQw4w9WgXcQ].txt") is None
     assert qt_window._WRITTEN.match("[ok] (Live) 歌枠 [dQw4w9WgXcQ].txt").group(1) == "(Live) 歌枠"
     assert qt_window._WRITTEN.match("[ok] (native auto) 朝ごはん [dQw4w9WgXcQ].txt").group(1) == "朝ごはん"
+
+
+# --- Michi-YT3: a machine-captioned video heard before it comes in (the window's half: `hear_waiting`) --------------- #
+HEARD_VID = "HeardVid001"
+
+
+@pytest.fixture
+def hearing_run(main, monkeypatch):
+    """A Download whose run holds one machine-captioned video (`hearing.Gate.hold`, as `_download_bucket` does), the
+    worker (`hearing.run`) faked to place each waiting video's words at its place, and the hand-over
+    (`windows.youtube_arrivals`) and the record's writes (`view.rest_update`) watched. `outcomes`: what each worker
+    run returns (DONE once they're gone); `hold`: an Event the next worker run waits on."""
+    from modules.youtube_downloader import hearing
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    box = {"runs": 0, "outcomes": [], "hold": None, "handed": [], "quiet": [], "records": [], "gates": []}
+    target = os.path.join(view.library_folder("ja"), "YouTube", "東京さんぽ",
+                          f"東京さんぽ - {names('ja')[2]} [{HEARD_VID}].txt")
+    box["target"] = target
+
+    def held(language=None):
+        info = {"id": HEARD_VID, "title": names("ja")[2], "webpage_url": f"https://www.youtube.com/watch?v={HEARD_VID}"}
+        return hearing.hold(language or "ja", info, f"{names('ja')[2]}\n\nCaptions: ja (native auto)\n\n\n{'-' * 60}\n"
+                            f"{names('ja')[3]}\n", {"video_id": HEARD_VID, "cues": []}, target)
+    box["held"] = held
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None, **_k):
+        box["gates"].append(hearing)
+        if hearing is not None:                     # (the gate as the real run asks it: wanted, then held)
+            hearing.held += 1
+            held()
+            log(f"  [waits] (hearing) {os.path.basename(target)}")
+    monkeypatch.setattr(core, "extract", extract)
+
+    def run(language, settings, should_stop, on_placed, on_line=None, on_progress=None, on_battery=None):
+        box["runs"] += 1
+        if box["hold"] is not None:
+            while not box["hold"].wait(0.02):
+                if should_stop():
+                    return hearing.STOPPED
+        if box["outcomes"]:
+            return box["outcomes"].pop(0)
+        for entry in hearing.read(language):
+            os.makedirs(os.path.dirname(entry["target"]), exist_ok=True)
+            with open(entry["target"], "w", encoding="utf-8") as f:
+                f.write(names("ja")[4])
+            on_placed(entry["target"])
+            hearing._drop(language, entry["id"])
+        return hearing.DONE
+    monkeypatch.setattr(hearing, "run", run)
+
+    def arrivals(shell, then=None, quiet=False):
+        def complete(paths):
+            box["handed"].append(list(paths))
+            box["quiet"].append(quiet)
+            then(len(paths), 0, 0)
+        return complete
+    monkeypatch.setattr(windows, "youtube_arrivals", arrivals)
+    real = view.rest_update
+
+    def rest_update(language, *a, **k):
+        box["records"].append((list(k.get("unrouted") or (a[2] if len(a) > 2 else ())),
+                               list(k.get("routed") or (a[3] if len(a) > 3 else ()))))
+        return real(language, *a, **k)
+    monkeypatch.setattr(view, "rest_update", rest_update)
+    return box
+
+
+def test_a_downloads_held_video_is_heard_in_the_background_recorded_then_handed_over_once(main, hearing_run):
+    """The flow a learner walks through: Download → the video waits to be heard (never handed over as it is) → the
+    run's end starts one automatic `transcribe` job → its heard file is recorded unrouted (a quit before the hand-over
+    still hands it over at the next start), handed to New arrivals once, quietly, then recorded routed."""
+    w = _start_download(main)
+    assert wait_until(lambda: w.running is None)
+    assert hearing_run["gates"] and hearing_run["gates"][0] is not None, "the Download asked with its gate"
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert wait_until(lambda: len(hearing_run["records"]) == 2, 5)
+    target = hearing_run["target"]
+    assert hearing_run["handed"] == [[target]] and hearing_run["quiet"] == [True]
+    assert hearing_run["records"] == [([target], []), ([], [target])], "unrouted first, then routed"
+    assert _rest("ja")["unrouted"] == []
+    assert hearing_run["runs"] == 1
+    assert wait_until(lambda: not qt_window._hearing(main), 3), "the job let go once it ended"
+
+
+def test_a_download_in_another_language_than_the_librarys_holds_nothing(main, hearing_run):
+    """Captions asked in another language than the library's would have their sound heard as the library's: no gate."""
+    w = _downloader(main, ack=True)
+    w.links.setPlainText(VIDEO)
+    w.caption.setCurrentIndex(w.caption.findData("English"))
+    w.download.click()
+    assert wait_until(lambda: w.running is None)
+    assert hearing_run["gates"] == [None]
+    QApplication.processEvents()
+    assert hearing_run["runs"] == 0 and not qt_window._hearing(main)
+
+
+@pytest.mark.parametrize("switches", [True, False])
+def test_each_start_hears_the_videos_left_waiting_whatever_the_switches(main, hearing_run, switches):
+    """A quit mid-hearing leaves the queue: the next start hears it (turned off meanwhile: `hearing.run` lets them in
+    with YouTube's captions) — its leftovers swept first, on a worker."""
+    from modules.youtube_downloader import hearing
+    main.services.settings.set({"enable_youtube_transcripts": switches, "youtube_risk_acknowledged": switches})
+    entry = hearing_run["held"]()
+    leftover = os.path.join(hearing.folder("ja"), entry["id"], f"{HEARD_VID}.webm")
+    open(leftover, "wb").close()
+    windows.resume_youtube(main)
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert not os.path.exists(leftover) and hearing_run["handed"] == [[hearing_run["target"]]]
+
+
+def test_a_start_with_nothing_waiting_starts_no_job(main, hearing_run):
+    windows.resume_youtube(main)
+    QTest.qWait(300)
+    assert hearing_run["runs"] == 0 and not any(j.kind == qt_window.HEAR_KIND for j in main.services.registry._jobs)
+
+
+def test_a_video_held_while_the_job_runs_is_heard_once_it_ends(main, hearing_run):
+    """Review (YT3 s2): a second ask while a job runs starts nothing at once — but is looked at when the job ends, so a
+    video held after the job's last look at its queue never waits for the next start."""
+    hearing_run["hold"] = threading.Event()
+    hearing_run["held"]()
+    qt_window.hear_waiting(main, "ja")
+    assert wait_until(lambda: hearing_run["runs"] == 1)
+    assert qt_window.hear_waiting(main, "ja") is qt_window._hearing(main)["ja"], "one job a language"
+    hearing_run["outcomes"] = ["done"]                  # (its last look found nothing: the new video came after)
+    hearing_run["hold"].set()
+    hearing_run["hold"] = None
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert hearing_run["runs"] == 2
+
+
+def test_a_busy_anki_miner_keeps_the_video_waiting_and_asks_again_later(main, hearing_run, monkeypatch):
+    """(The lead's ruling, 12-17) Anki Miner busy: the video stays held, the worker asked again HEAR_AGAIN_MS later."""
+    from modules.youtube_downloader import hearing
+    monkeypatch.setattr(qt_window, "HEAR_AGAIN_MS", 200)
+    hearing_run["outcomes"] = [hearing.BUSY]
+    hearing_run["held"]()
+    qt_window.hear_waiting(main, "ja")
+    assert wait_until(lambda: hearing_run["runs"] == 1)
+    QApplication.processEvents()
+    assert hearing_run["handed"] == [] and hearing.read("ja"), "held meanwhile"
+    assert wait_until(lambda: hearing_run["handed"], 10)
+    assert hearing_run["runs"] == 2 and not hearing.read("ja")

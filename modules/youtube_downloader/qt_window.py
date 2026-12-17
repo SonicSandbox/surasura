@@ -865,6 +865,11 @@ def _hearing(shell):
     return shell.__dict__.setdefault("_youtube_hearing", {})
 
 
+def _hearing_again(shell):
+    """The languages whose hearing was asked for while their job ran: looked at again when it ends."""
+    return shell.__dict__.setdefault("_youtube_hearing_again", set())
+
+
 def _on_battery():
     try:
         from app.connect import power
@@ -880,9 +885,10 @@ def hear_waiting(shell, language):
     transcript is recorded first (`view.rest_update(unrouted=)`: a quit before the hand-over still hands it over at the
     next start), then handed over as a run's (`windows.youtube_arrivals`). Anki Miner busy, or only a playlist's rest
     left on battery: looked at again HEAR_AGAIN_MS later. A job under way reads the queue before each video: a second
-    call while it runs starts nothing. -> the job, or None."""
+    call while it runs starts nothing but a look once it ends (a video held after its last read). -> the job, or None."""
     live = _hearing(shell).get(language)
     if live is not None:
+        _hearing_again(shell).add(language)
         return live
     try:
         from modules.youtube_downloader import hearing
@@ -944,10 +950,13 @@ def hear_waiting(shell, language):
                 pass
         if _hearing(shell).get(language) is job:
             _hearing(shell).pop(language, None)
+        asked = language in _hearing_again(shell)
+        _hearing_again(shell).discard(language)
         if stop.is_set():
             return                                          # (cancelled or the quit: it goes on at the next start)
-        if state["again"]:
-            hear_waiting(shell, language)                   # (after the learner's own job: the registry holds it)
+        if state["again"] or (asked and outcome in (hearing.DONE, hearing.LET_IN, None)):
+            hear_waiting(shell, language)                   # (after the learner's own job: the registry holds it; or
+            #                                                 a video held after the job's last look at the queue)
         elif outcome in (hearing.BUSY, hearing.CHARGER):
             timer = QTimer(shell)
             timer.setSingleShot(True)

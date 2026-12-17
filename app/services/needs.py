@@ -421,6 +421,10 @@ STRINGS = {
     # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
     "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
     # #817 (PROVISIONAL): "no new card", true for every reason a line names (Anki Miner's answer among them)
+    "swapped_many_title": "Swapped {n:,} words' sentences",                       # RR-G2HMMV (2): one card for many
+    "swapped_many_line": "「{word}」 · {how}",
+    "swapped_how": {"same": "same card", "new": "new card", "add_now": "Add now"},
+    "swapped_many_say": "Each row's Undo puts that one back; Undo all puts every one back. Keep all keeps them.",
     "swap_waits_title": "No new card for 「{word}」 yet.",
     "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
@@ -1775,10 +1779,12 @@ def _swap_entries(connect, seen, answered=frozenset()):
     other line yet (`swaps.waits`; its key names them, so a new one asks again)."""
     swaps = (connect or {}).get("swaps") or {}
     out = _swap_ask_entries(swaps, seen)              # SWAP-ASK: a decision first
-    for made in swaps.get("made") or ():
-        key = f"{SWAPPED}:{made['id']}:{made.get('at') or ''}"
-        if key in answered:
-            continue
+    made_left = [(f"{SWAPPED}:{m['id']}:{m.get('at') or ''}", m) for m in swaps.get("made") or ()]
+    made_left = [(key, m) for key, m in made_left if key not in answered]
+    if len(made_left) > 1:
+        out.append(_swaps_made_entry(made_left, seen))
+        made_left = []
+    for key, made in made_left:
         word = made.get("word") or ""
         if made.get("kind") == _swap().IN_PLACE:       # FS-2: the same card, its own Undo (the old sentence back)
             title, actions = STRINGS["swapped_same_title"].format(word=word), ("undo_swap_same", "leave_swap_same")
@@ -1810,6 +1816,30 @@ def _swap_entries(connect, seen, answered=frozenset()):
                              unseen=key not in seen, say=STRINGS["swap_waits_say"],
                              data={"words": [w.get("word") for w in waits]}))
     return out
+
+
+def _swaps_made_entry(made_left, seen):
+    """RR-G2HMMV (2; Sonic 2026-12-17): two or more swaps made are ONE card — *Swapped N words' sentences*, a row each
+    (「word」 · same card / new card / Add now) with its own Undo (`undo_swap_row`: the row's `number` is its swap),
+    *Undo all* (each undone its own way, `swap.act_undo`) and *Keep all* (each row's own key answered:
+    `answer_keys`, so none comes back as a card of its own). Its key names the swaps: one made later joins and
+    counts again. `made_left`: [(the swap's own card key, its record)], newest first."""
+    s = _swap()
+    lines = []
+    for key, made in made_left:
+        how = ("same" if made.get("kind") == s.IN_PLACE else
+               "add_now" if made.get("by") == s.BY_ADD_NOW else "new")
+        word = made.get("word") or ""
+        lines.append(NeedLine(key=key, text=STRINGS["swapped_many_line"].format(word=word, how=STRINGS["swapped_how"][how]),
+                              item_id=None, label=word, number=int(made["id"]), rel_path=None,
+                              actions=("undo_swap_row",)))
+    key = f"{SWAPPED}:many:" + ",".join(k for k, _m in made_left)
+    return Entry(key=key, kind=SWAPPED, title=STRINGS["swapped_many_title"].format(n=len(lines)), lines=tuple(lines),
+                 actions=("undo_swap_all", "leave_swap_all"), unseen=key not in seen, say=STRINGS["swapped_many_say"],
+                 data={"ids": [ln.number for ln in lines], "rows": [ln.key for ln in lines],
+                       "kinds": {ln.number: ("undo_swap_same" if m.get("kind") == s.IN_PLACE else
+                                             "undo_swap_deleted" if m.get("by") == s.BY_BAD_CARD else "undo_swap")
+                                 for ln, (_k, m) in zip(lines, made_left)}})
 
 
 def _swap_ask_entries(swaps, seen):
@@ -1859,6 +1889,8 @@ def answer_keys(thing):
         return list((thing.data or {}).get("left") or ()) or [thing.key]       # one per show it held
     if thing.kind == DELETED:
         return [deleted_line_key(n) for n in (thing.data or {}).get("notes") or ()]    # each card: never asked again
+    if thing.kind == SWAPPED and (thing.data or {}).get("rows"):
+        return list(thing.data["rows"])                 # RR-G2HMMV (2): *Keep all*, each swap's own key
     return [thing.key]
 
 

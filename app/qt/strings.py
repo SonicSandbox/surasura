@@ -1756,6 +1756,10 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
+    # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
+    "undo_swap_row": ("Undo", "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
+    "undo_swap_all": ("Undo all", "Put every one back, each its own way (Surasura keeps a copy of each new card)"),
+    "leave_swap_all": ("Keep all", "Keep every new sentence and new card"),
     "open_logs": ("Open the logs folder",
     "Open the folder where Surasura keeps its logs, to look at them or send them"),
     "save_logs": ("Save logs to a file…", "Save the last week's logs into one zip file you can send"),
@@ -1951,6 +1955,10 @@ NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"  
 NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
 NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Anki & mining)"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
+NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
+NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"
+NEEDS_SWAPS_PART_UNDONE = "Undone {n:,} of {total:,} · not undone: {why}"
+NEEDS_SWAPS_LEFT = "OK · every swap stays"
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"
 NEEDS_SHOWS_NOT_ADDED = "Nothing was added: your library can't be changed just now · try again in a moment"

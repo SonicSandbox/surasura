@@ -262,6 +262,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap", "leave_swap", "leave_swap_wait",                                 # Kantan-SL
            "undo_swap_same", "leave_swap_same",                                          # FS-2
            "undo_swap_deleted",                                                          # FS-2 2
+           "undo_swap_all", "leave_swap_all",                                            # RR-G2HMMV (2)
            "swap_ask_new", "swap_ask_same",                                              # SWAP-ASK
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
@@ -3090,6 +3091,46 @@ class NeedsYou(QObject):
             self.refresh()
         self._press(name, entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done,
                     busy=strings.UNDOING)
+
+    def _do_undo_swap_row(self, entry, line):
+        """RR-G2HMMV (2): one row of the many-swaps card — its own swap undone its own way (`swap.act_undo`: the
+        same card's old sentence back, or the new card out); the card stays for the rest (the next gather)."""
+        from app.connect import swap
+        lang, read_settings, swap_id, word = self.language, self.read_settings, line.number, line.label
+
+        def done(got):
+            got = got or {}
+            self._say(strings.NEEDS_SWAP_NOT_UNDONE.format(why=got["why"]) if got.get("why") else
+                      strings.NEEDS_SWAP_ROW_UNDONE.format(word=word))
+            self.refresh()
+        self._press("undo_swap_row", entry, lambda: swap.act_undo(read_settings() or {}, lang, swap_id), then=done,
+                    line=line, goes=False, busy=strings.UNDOING)
+
+    def _do_undo_swap_all(self, entry, _line):
+        """RR-G2HMMV (2): *Undo all* — each swap of the card undone its own way, one after another on the worker
+        (`swap.act_undo` each; one that can't be undone is said, the rest still go)."""
+        from app.connect import swap
+        lang, read_settings, ids = self.language, self.read_settings, list((entry.data or {}).get("ids") or ())
+
+        def undo_all():
+            settings = read_settings() or {}
+            whys = [w for w in ((swap.act_undo(settings, lang, i) or {}).get("why") for i in ids) if w]
+            return whys
+
+        def done(whys):
+            whys = whys or []
+            if whys:
+                self._stays("undo_swap_all", entry)
+                self._say(strings.NEEDS_SWAPS_PART_UNDONE.format(n=len(ids) - len(whys), total=len(ids), why=whys[0]))
+            else:
+                self._say(strings.NEEDS_SWAPS_UNDONE.format(n=len(ids)))
+            self.refresh()
+        self._press("undo_swap_all", entry, undo_all, then=done, busy=strings.UNDOING)
+
+    def _do_leave_swap_all(self, entry, _line):
+        """RR-G2HMMV (2): *Keep all* — each row's own key answered (`answer_keys`), so none comes back alone."""
+        self._clear("leave_swap_all", entry, service.answer, self.language, service.answer_keys(entry),
+                    said=strings.NEEDS_SWAPS_LEFT)
 
     def _do_leave_swap(self, entry, _line, left=strings.NEEDS_SWAP_LEFT):
         self._clear("leave_swap", entry, service.answer, self.language, service.answer_keys(entry), said=left)

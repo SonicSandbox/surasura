@@ -310,9 +310,45 @@ def test_the_spoiler_tiles_go_none_next_any_and_write_the_value_they_name(qapp, 
 
 
 def test_the_spoiler_strings_reach_as_far_as_each_tile_allows():
-    assert sent.spoil_states(3) == ["gem"] * 3 + ["dark"] * 6
-    assert sent.spoil_states(4) == ["gem"] * 3 + ["dim"] + ["dark"] * 5
-    assert sent.spoil_states(9) == ["gem"] * 3 + ["dim"] * 6
+    assert sent.spoil_states(3) == (["gem"] * 3 + ["dark"] * 6, 3)
+    assert sent.spoil_states(4) == (["gem"] * 3 + ["dim"] + ["dark"] * 5, 3)
+    assert sent.spoil_states(9) == (["gem"] * 3 + ["dim"] * 6, 3)
+
+
+def test_the_spoiler_stones_draw_the_learners_own_show_around_the_one_theyre_on():
+    """S12 (Sonic: the learner's real show): a 12-episode show on its 8th — nine stones around it (5 to 13 would run
+    past the end: the window ends at the show's last), the ring on the 8th; a 5-episode show on its 2nd — five stones;
+    *Any* reaches the show's end, never the sample's ninth."""
+    assert sent.spoil_states(3, (12, 7)) == (["gem"] * 4 + ["dark"] * 5, 4)
+    assert sent.spoil_states(4, (12, 7)) == (["gem"] * 4 + ["dim"] + ["dark"] * 4, 4)
+    assert sent.spoil_states(9, (12, 7)) == (["gem"] * 4 + ["dim"] * 5, 4)
+    assert sent.spoil_states(3, (5, 1)) == (["gem"] + ["dark"] * 4, 1)
+    assert sent.spoil_states(4, (5, 1)) == (["gem", "dim"] + ["dark"] * 3, 1)
+    assert sent.spoil_states(9, (5, 1)) == (["gem"] + ["dim"] * 4, 1)
+    assert sent.spoil_states(4, (30, 0)) == (["dim"] + ["dark"] * 8, 0)      # nothing watched yet: from the first
+
+
+def test_the_spoiler_show_is_currents_first_row_in_the_readers_view_else_the_sample(qapp):
+    """The stones read the view the library reader already holds (`reader.view()`, no read of their own): Current's
+    first row and its Up next; no reader, no view, a one-file row or a show watched to its end keep the sample's."""
+    from types import SimpleNamespace as NS
+    ep = lambda watched: NS(watched=watched)                         # noqa: E731
+
+    def page(rows, reader=True):
+        view = NS(rows=rows)
+        return NS(services=NS(library=NS(view=lambda: view) if reader else None))
+
+    show = NS(episodes=(ep(True),) * 3 + (ep(False),) * 9, next_index=3)
+    assert sent.spoil_show(page([show, NS(episodes=(ep(False),) * 2, next_index=0)])) == (12, 3)
+    assert sent.spoil_show(page([show], reader=False)) is None
+    assert sent.spoil_show(page([])) is None
+    assert sent.spoil_show(page([NS(episodes=(ep(False),), next_index=0)])) is None
+    assert sent.spoil_show(page([NS(episodes=(ep(True),) * 4, next_index=3)])) is None
+    assert sent.spoil_show(NS()) is None
+    tiles = sent._spoilers(catalog.ROW["spoilers"], "none", {}, page([show]))
+    stones = [s for s in tiles.findChildren(sent._Stones)]
+    assert len(stones) == 3 and all(len(s.states) == 9 and s.ring == 3 for s in stones)
+    assert stones[-1].states == ["gem"] * 3 + ["dim"] * 6
 
 
 @pytest.mark.parametrize("row_id, bad", [("spoilers", "sometimes"), ("connect_sentence_dial", 3),

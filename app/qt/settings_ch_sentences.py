@@ -12,7 +12,8 @@ Each chapter's picture is its value row's own control (`settings_page.CONTROLS`)
 - **Length** (`sentence_length`): Short 8–20 · Medium 14–30 · Long 24–60, each with a real line, and the band
   (0–80): drag an end and the length is *Your own*. One write per release (both ends and `sentence_length_chosen`,
   `settings_catalog.change`), never per move. *Never longer than* (`max_chars`) 80 · 150 · 300 stays apart.
-- **Spoilers** (`spoilers`): None · Next episode · Any, drawn on nine episodes (three watched).
+- **Spoilers** (`spoilers`): None · Next episode · Any, drawn on the show at the top of Current (S12; nine
+  sample episodes, three watched, without one).
 
 The lines are `settings_examples.examples(language)`'s (the learner's own after a Generate, shipped samples until
 then: a sample's tooltip says so), read once per page and language on a worker, when the first of these controls is
@@ -1004,9 +1005,31 @@ class _Cap(sc._Control):
 
 
 # --- Spoilers -------------------------------------------------------------------------------------------------------- #
-def spoil_states(reach):
-    """The nine episodes' stones for a tile reaching episode `reach` (three watched, the fourth the one you're on)."""
-    return ["gem" if i < WATCHED else "dim" if i < reach else "dark" for i in range(EPISODES)]
+def spoil_states(reach, show=None):
+    """(the stones, the ring) for a tile reaching `reach` of the sample's nine (three watched, the fourth the one you're
+    on). `show` (S12): the learner's own — (its episodes, the one you're on, as an index) — drawn instead, at most nine
+    stones around the one you're on: the same reach past it (None: watched only; Next: one more; Any: to its end)."""
+    episodes, here = show or (EPISODES, WATCHED)
+    last = episodes if reach >= EPISODES else min(episodes, here + reach - WATCHED)
+    start = max(0, min(here - WATCHED, episodes - EPISODES))
+    return (["gem" if i < here else "dim" if i < last else "dark" for i in range(start, min(episodes, start + EPISODES))],
+            here - start)
+
+
+def spoil_show(page):
+    """S12 (Sonic: the learner's real show, not the sample's): Current's first row in the library reader's newest view
+    (`library_reader.view`, as `settings_store.follow` reads it: no read of its own) — (its episodes, Up next's index);
+    None while there is none, or it has one episode, or every one is watched (the sample's nine then)."""
+    reader = getattr(getattr(page, "services", None), "library", None)
+    try:
+        view = reader.view() if reader is not None else None
+        row = view.rows[0] if view is not None and view.rows else None
+        eps = tuple(getattr(row, "episodes", None) or ())
+        if len(eps) < 2 or all(e.watched for e in eps):
+            return None
+        return len(eps), int(row.next_index)
+    except Exception:                      # noqa: BLE001 — a view of another shape: the sample's stones
+        return None
 
 
 def _spoilers(row, value, settings, page):
@@ -1015,8 +1038,9 @@ def _spoilers(row, value, settings, page):
     tips = catalog.S.OPTION_TIPS.get(row.id, {})        # *None*'s own hover: what ⏳ means (SPOILER-SAFE, 12-09)
     tiles = _Tiles([(v, name, line, tips.get(v)) for v, name, line, _r in T.SPOIL_TILES], value, tooltip=row.tip,
                    name=row.label)
+    show = spoil_show(page)
     for v, _n, _l, reach in T.SPOIL_TILES:
-        tiles.slot(v).layout().addWidget(_Stones(spoil_states(reach), WATCHED, tiles.slot(v)))
+        tiles.slot(v).layout().addWidget(_Stones(*spoil_states(reach, show), tiles.slot(v)))
     tiles._light()
     return tiles
 

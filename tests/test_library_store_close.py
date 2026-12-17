@@ -1238,6 +1238,7 @@ def test_a_connect_run_making_cards_starts_the_helper_at_most_once_a_spacing_and
     burst of its own, so each started the helper — a whole program and a whole copy, seven in six minutes. A trigger
     after this process started one waits out OUTSIDE_EXPORT_EVERY (still one burst, one export); exit exports the
     last state at once, as before."""
+    assert ls.OUTSIDE_EXPORT_EVERY == 300.0, "the shipped spacing: five minutes, one helper (seconds here)"
     _quick_idle(monkeypatch)
     monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 30.0)
     monkeypatch.setattr(ls, "_IDLE", {})

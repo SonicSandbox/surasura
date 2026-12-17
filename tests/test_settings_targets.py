@@ -197,9 +197,10 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         added = {r for r in ADDED if catalog._fold(query).strip() in _own_words(r, settings, language)}
         assert found - want - added - {"known_import"} - set(catalog.PICTURES) <= \
             {row.id for row in catalog.ROWS if row.section in named and not row.adv}, query
-        # a chapter found brings its picture (Q4), and only then
+        # a chapter found or named brings its picture (Q4), and only then (Card look named in the core: its picture
+        # alone, its rows Junban's)
         hit = {catalog.ROW[r].section for r in found if r not in catalog.PICTURES}
-        assert {catalog.ROW[r].section for r in found if r in catalog.PICTURES} <= hit, query
+        assert {catalog.ROW[r].section for r in found if r in catalog.PICTURES} <= hit | named, query
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

@@ -262,7 +262,8 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap", "leave_swap", "leave_swap_wait",                                 # Kantan-SL
            "undo_swap_same", "leave_swap_same",                                          # FS-2
            "undo_swap_deleted",                                                          # FS-2 2
-           "undo_swap_all", "leave_swap_all",                                            # RR-G2HMMV (2)
+           "undo_swap_all", "leave_swap_all", "undo_swap_row",                           # RR-G2HMMV (2): a row's
+           #                                     Undo is the card's answer too (A-5: never beside Undo all / Keep all)
            "swap_ask_new", "swap_ask_same",                                              # SWAP-ASK
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
@@ -3108,20 +3109,32 @@ class NeedsYou(QObject):
 
     def _do_undo_swap_all(self, entry, _line):
         """RR-G2HMMV (2): *Undo all* — each swap of the card undone its own way, one after another on the worker
-        (`swap.act_undo` each; one that can't be undone is said, the rest still go)."""
+        (`swap.act_undo` each; one that can't be undone is said, the rest still go; an error — a disk's, the
+        ledger's — stops the rest, and what went is still said)."""
         from app.connect import swap
         lang, read_settings, ids = self.language, self.read_settings, list((entry.data or {}).get("ids") or ())
 
         def undo_all():
-            settings = read_settings() or {}
-            whys = [w for w in ((swap.act_undo(settings, lang, i) or {}).get("why") for i in ids) if w]
-            return whys
+            settings, undone, why, error = read_settings() or {}, 0, None, None
+            for i in ids:
+                try:
+                    got = (swap.act_undo(settings, lang, i) or {}).get("why")
+                except Exception as e:      # (the rest would say the same)
+                    error = e
+                    break
+                undone += not got
+                why = why or got
+            return undone, why, error
 
-        def done(whys):
-            whys = whys or []
-            if whys:
+        def done(got):
+            undone, why, error = got
+            if error is not None:
+                from app.qt import applog
+                applog.log("needs", f"{type(error).__name__}: {error}")
+                why = why or str(error)
+            if undone < len(ids):
                 self._stays("undo_swap_all", entry)
-                self._say(strings.NEEDS_SWAPS_PART_UNDONE.format(n=len(ids) - len(whys), total=len(ids), why=whys[0]))
+                self._say(strings.NEEDS_SWAPS_PART_UNDONE.format(n=undone, total=len(ids), why=why))
             else:
                 self._say(strings.NEEDS_SWAPS_UNDONE.format(n=len(ids)))
             self.refresh()

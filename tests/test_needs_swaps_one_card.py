@@ -83,3 +83,21 @@ def test_a_row_answered_leaves_the_card_and_the_last_one_left_is_its_own_card_ag
     assert len(card.lines) == 2 and 67 not in card.data["ids"]
     alone, = _cards(made, answered=frozenset({singles[67], singles[68]}))
     assert alone.lines == () and alone.data["id"] == 69, "one left: today's card"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_row_undone_leaves_the_rest_seen_and_a_new_swap_counts_again(language, tmp_path, monkeypatch):
+    # review (G2HMMV): the card's key names its rows, so one row's Undo made a new key — counted as news on the tab
+    # though the learner had just pressed it. Seen is each row's: the page marks every row, a new row counts again
+    made = _made(language, 3)
+    card, = _cards(made)
+    marked = []
+    monkeypatch.setattr(service, "mark_seen", lambda lang, keys: marked.extend(keys) or len(keys))
+    service.mark_all_seen(language, [card])
+    assert set(card.data["rows"]) | {card.key} == set(marked)
+    seen = frozenset(marked)
+    singles = {m["id"]: f"{service.SWAPPED}:{m['id']}:{m['at']}" for m in made}
+    two, = _cards(made, answered=frozenset({singles[68]}), seen=seen)
+    assert len(two.lines) == 2 and not two.unseen, "a row gone is no news"
+    more, = _cards(made + _made(language, 4)[3:], seen=seen)
+    assert len(more.lines) == 4 and more.unseen, "a new swap is"

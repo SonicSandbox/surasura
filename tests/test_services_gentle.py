@@ -786,6 +786,30 @@ def test_an_answered_estimate_lets_go_while_the_next_one_waits_its_turn(monkeypa
         registry.quit(timeout=30)
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")   # (the error it ends on)
+def test_a_writer_that_dies_on_an_error_leaves_no_mark(monkeypatch):
+    # review (G2HMMV): an error the write's own except doesn't take (a request that can't be written) ended the
+    # writer with its mark on: every heavy job on a gentle PC held until the window closed
+    from app.services import arrivals as A
+    marks = []
+    monkeypatch.setattr(G, "working", lambda kind, on: marks.append(on))
+    real = A._written
+
+    def written(request):
+        if marks:
+            raise TypeError("a piece that isn't a path")
+        return real(request)
+    monkeypatch.setattr(A, "_written", written)
+    registry = jobs.JobRegistry()
+    client = A.ArrivalsWorker(registry, "ja", command=[sys.executable, "-c", _SLOW])
+    try:
+        client.estimate(JA)
+        assert _wait_for(lambda: marks == [True, False]), marks
+    finally:
+        client.stop()                   # (its input closed: the child ends; the writer is gone, its job left as was)
+        registry.quit(timeout=2)
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_store_still_to_build_is_built_before_the_boot_and_nothing_else_is(monkeypatch, tmp_path, language):
     # why (the bench): a library with no store yet showed its list only once the store was built — by the helper

@@ -114,11 +114,14 @@ def press(kind, on):
 
 
 def working(kind, on):
-    """A STEPWISE job says a step is in it (an estimate sent to the arrivals worker, until its answer): only then does it
-    hold the rest on a gentle PC. Nothing with no scheduler attached."""
+    """A STEPWISE job says a step is in it (an estimate sent to the arrivals worker, until its answer): only then does
+    it hold the rest on a gentle PC. Nothing with no scheduler attached. Never raises."""
     gentle = _current[0]
     if gentle is not None:
-        gentle.stepping(kind, on)
+        try:
+            gentle.stepping(kind, on)
+        except Exception:
+            pass
 
 
 def wait_turn(kind, stopped, sleep=None):

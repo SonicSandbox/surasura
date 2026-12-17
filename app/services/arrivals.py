@@ -203,46 +203,47 @@ class ArrivalsWorker:
                     marked[0] = False
                     gentle.working(kind, False)
         threading.Thread(target=self._read, args=(proc, done), name="arrivals-reader", daemon=True).start()
-        while not done.is_set():
-            try:
-                rid = self._outbox.get(timeout=0.2)
-            except queue.Empty:
-                rid = None
-            now = time.monotonic()
-            with self._lock:
-                entry = self._pending.get(rid) if rid is not None else None
-                waiting = [t for r, t in sent_at.items() if r in self._pending]
-            if waiting and now - min(waiting) > STUCK:
-                stuck = True                        # alive but answering nothing: ended, its requests answered
-                proc.kill()
-                break
-            answered()
-            if entry is None:
-                continue
-            if rid not in self._pressed:            # Haya-LD: the step between two estimates waits for its turn
-                # (a press's never does)
-                # it stops waiting only for a press still to send (sent first: this goes back behind it); a press
-                # already sent and waiting for its answer leaves it waiting its turn — never taken and put back again
-                # at once, which spun a core while you waited (train 53's intent keeper, F1)
-                unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
-                gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), done.wait)
-                if done.is_set() or unsent():
-                    self._outbox.put(rid)           # never sent: after the press that came (or for the next worker,
-                    if done.is_set():               # `_ended`)
-                        break
+        try:
+            while not done.is_set():
+                try:
+                    rid = self._outbox.get(timeout=0.2)
+                except queue.Empty:
+                    rid = None
+                now = time.monotonic()
+                with self._lock:
+                    entry = self._pending.get(rid) if rid is not None else None
+                    waiting = [t for r, t in sent_at.items() if r in self._pending]
+                if waiting and now - min(waiting) > STUCK:
+                    stuck = True                        # alive but answering nothing: ended, its requests answered
+                    proc.kill()
+                    break
+                answered()
+                if entry is None:
                     continue
-            sent.add(rid)                           # before writing: a worker that ends now is asked again after
-            sent_at[rid] = time.monotonic()         # (after its turn: a hold is no time the worker took to answer)
-            if not marked[0]:
-                marked[0] = True
-                gentle.working(kind, True)
-            try:
-                proc.stdin.write((json.dumps(_written(entry[0]), ensure_ascii=False) + "\n").encode("utf-8"))
-                proc.stdin.flush()
-            except (OSError, ValueError):
-                break                               # it is ending: what it held is settled below
-        if marked[0]:
-            gentle.working(kind, False)             # ended (or ending): nothing in it holds the rest
+                if rid not in self._pressed:        # Haya-LD: the step between two estimates waits for its turn
+                    # (a press's never does). It stops waiting only for a press still to send (sent first: this goes
+                    # back behind it); a press already sent and waiting for its answer leaves it waiting its turn —
+                    # never taken and put back again at once, which spun a core while you waited (found in train 53)
+                    unsent = lambda: any(r not in sent for r in tuple(self._pressed))   # noqa: E731
+                    gentle.wait_turn(kind, lambda: answered() or done.is_set() or job.cancelled or unsent(), done.wait)
+                    if done.is_set() or unsent():
+                        self._outbox.put(rid)           # never sent: after the press that came (or for the next worker,
+                        if done.is_set():               # `_ended`)
+                            break
+                        continue
+                sent.add(rid)                           # before writing: a worker that ends now is asked again after
+                sent_at[rid] = time.monotonic()         # (after its turn: a hold is no time the worker took to answer)
+                if not marked[0]:
+                    marked[0] = True
+                    gentle.working(kind, True)
+                try:
+                    proc.stdin.write((json.dumps(_written(entry[0]), ensure_ascii=False) + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                except (OSError, ValueError):
+                    break                               # it is ending: what it held is settled below
+        finally:
+            if marked[0]:
+                gentle.working(kind, False)         # ended (or ending, or an error): nothing in it holds the rest
         done.wait()
         _log_end(self.language, getattr(proc, "pid", None), time.monotonic() - began, proc.returncode, self._answered,
                  "stuck: stopped" if stuck else "the window ended it" if job.cancelled or self._closed else None)

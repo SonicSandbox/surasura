@@ -1830,16 +1830,14 @@ def _swaps_made_entry(made_left, seen):
         how = ("same" if made.get("kind") == s.IN_PLACE else
                "add_now" if made.get("by") == s.BY_ADD_NOW else "new")
         word = made.get("word") or ""
-        lines.append(NeedLine(key=key, text=STRINGS["swapped_many_line"].format(word=word, how=STRINGS["swapped_how"][how]),
-                              item_id=None, label=word, number=int(made["id"]), rel_path=None,
+        text = STRINGS["swapped_many_line"].format(word=word, how=STRINGS["swapped_how"][how])
+        lines.append(NeedLine(key=key, text=text, item_id=None, label=word, number=int(made["id"]), rel_path=None,
                               actions=("undo_swap_row",)))
     key = f"{SWAPPED}:many:" + ",".join(k for k, _m in made_left)
+    unseen = key not in seen and not all(k in seen for k, _m in made_left)    # a row gone (its Undo) is no news
     return Entry(key=key, kind=SWAPPED, title=STRINGS["swapped_many_title"].format(n=len(lines)), lines=tuple(lines),
-                 actions=("undo_swap_all", "leave_swap_all"), unseen=key not in seen, say=STRINGS["swapped_many_say"],
-                 data={"ids": [ln.number for ln in lines], "rows": [ln.key for ln in lines],
-                       "kinds": {ln.number: ("undo_swap_same" if m.get("kind") == s.IN_PLACE else
-                                             "undo_swap_deleted" if m.get("by") == s.BY_BAD_CARD else "undo_swap")
-                                 for ln, (_k, m) in zip(lines, made_left)}})
+                 actions=("undo_swap_all", "leave_swap_all"), unseen=unseen, say=STRINGS["swapped_many_say"],
+                 data={"ids": [ln.number for ln in lines], "rows": [ln.key for ln in lines]})
 
 
 def _swap_ask_entries(swaps, seen):
@@ -2163,7 +2161,8 @@ def keep_to_library(language, library):
 def mark_all_seen(language, entries_, connect_path=None):
     """Every unseen entry shown, marked seen where it lives: the store's here, Connect's through `status.mark_seen`
     (failures are the status service's own: `StatusService.mark_seen`). A worker's call -> (here, Connect's)."""
-    mine = [e.key for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")]
+    mine = [k for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")
+            for k in (e.key, *(((e.data or {}).get("rows") or ()) if e.kind == SWAPPED else ()))]   # (2): each row
     theirs = [i for e in entries_ if e.unseen and (e.data or {}).get("connect")
               for i in (e.data.get("need_ids") or (e.data["need_id"],))]      # SWAP-ASK: a folded card's every need
     n_connect = 0

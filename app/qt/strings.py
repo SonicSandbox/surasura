@@ -1757,7 +1757,8 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
     # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
-    "undo_swap_row": ("Undo", "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
+    "undo_swap_row": ("Undo",
+                      "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
     "undo_swap_all": ("Undo all", "Put every one back, each its own way (Surasura keeps a copy of each new card)"),
     "leave_swap_all": ("Keep all", "Keep every new sentence and new card"),
     "open_logs": ("Open the logs folder",

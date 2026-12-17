@@ -565,7 +565,10 @@ def _cut_book(settings, language):
         setup = _anki_miner_setup(settings, lang, run_dir, held=_HELD.setdefault(lang, {}))   # AM-START 2: the press's
         if setup is None:
             return {}
-        return add_audio.cut(anki_miner.find(settings), lang, setup[1], can, run_dir)
+        args = anki_miner.find(settings), lang, setup[1], can, run_dir
+        if "media-audio-only" in (setup[0].get("features") or ()):
+            return add_audio.cut(*args, audio_only=True)
+        return add_audio.cut(*args)
     return cut
 
 

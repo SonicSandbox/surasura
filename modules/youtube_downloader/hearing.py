@@ -228,12 +228,20 @@ def _can_hear(settings, language, out, found=None):
 def model_missing(settings, language):
     """YT3-ROW: the gate (`_can_hear`) asked about Anki Miner's speech model alone, the switch and the risk tick read as
     on (Settings dims *Hear auto-captions* by it; the stored values are never written) -> NO_MODEL (no Anki Miner that
-    makes subtitles from audio, or no speech model), SMALL (a `LARGE_ONLY` language's model is the small one), or None:
-    it hears, or it couldn't be asked now (busy, failed: never dimmed on a guess). Never downloads; its answers are
-    `speech_ready`'s and `can_make`'s own kept ones (a yes for the session, a no 15 min and across runs by stamps)."""
+    makes subtitles from audio, or no speech model), SMALL (a `LARGE_ONLY` language's model is the small one), UNASKED
+    (it couldn't be asked now: busy, failed — never dimmed on a guess) or None: it hears. Never downloads; its answers
+    are `speech_ready`'s and `can_make`'s own kept ones (a yes for the session, a no 15 min and across runs by stamps)."""
     asked = dict(settings or {}, **{SETTING: True, "youtube_risk_acknowledged": True})
-    _miner, why = _can_hear(asked, language, folder(language))
-    return SMALL if why == SMALL else NO_MODEL if why in (NO_MINER, NO_MODEL) else None
+    miner, why = _can_hear(asked, language, folder(language))
+    if miner is not None:
+        return None
+    if why == NO_MINER:             # (`can_make`'s None is also a look-up that failed — no answer, never kept)
+        from app import no_subs
+        from app.connect import anki_miner
+        exe = anki_miner.find(asked)
+        if exe and exe not in no_subs._MINERS:
+            return UNASKED
+    return why if why in (SMALL, UNASKED) else NO_MODEL if why in (NO_MINER, NO_MODEL) else UNASKED
 
 
 class Gate:

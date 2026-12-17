@@ -117,6 +117,61 @@ def test_the_model_installed_meanwhile_lights_the_row_at_settings_next_show(qapp
     page.close()
 
 
+def test_an_ask_that_could_not_reach_anki_miner_leaves_the_row_as_it_was(qapp, speech):
+    """Busy or failed (`SPEECH_UNASKED`): never a guess either way — dimmed stays dimmed, lit stays lit."""
+    page, _store = _page(speech, catalog.SPEECH["speech"])
+    _settle(page, True)
+    speech["answers"]["ja"] = settings_live.SPEECH_UNASKED
+    n = len(speech["asked"])
+    page.hide()
+    page.show()
+    assert wait_until(lambda: len(speech["asked"]) > n, 10)
+    QApplication.processEvents()
+    assert _dimmed(page) and page.rows[ROW].mark.toolTip() == S.QUIET["speech"]
+    page.hide()                                              # busy a moment ago: the next show doesn't ask again
+    page.show()
+    assert not wait_until(lambda: len(speech["asked"]) > n + 1, 0.3)
+    page.live._speech_unasked -= settings_live.SPEECH_AGAIN_S          # a minute on: asked again
+    speech["answers"]["ja"] = None
+    page.hide()
+    page.show()
+    _settle(page, False)
+    page.close()
+
+
+def test_shows_in_quick_succession_ask_anki_miner_once_at_a_time(qapp, speech, monkeypatch):
+    """Two checks side by side would find Anki Miner busy: a show while an ask is under way starts none; the
+    answer, once in, paints."""
+    from app.qt import bridge
+    page, _store = _page(speech, None)
+    held = []
+    monkeypatch.setattr(bridge, "run_in_worker", lambda fn, *a, then=None, failed=None, **k: held.append((fn, a, then)))
+    for _ in range(3):
+        page.hide()
+        page.show()
+    asks = [h for h in held if h[0] is settings_live.read_speech]
+    assert len(asks) == 1
+    fn, args, then = asks[0]
+    speech["answers"]["ja"] = catalog.SPEECH["speech"]
+    then(fn(*args))                                          # its answer lands: painted, the next show asks again
+    _settle(page, True)
+    page.hide()
+    page.show()
+    assert len([h for h in held if h[0] is settings_live.read_speech]) == 2
+    page.close()
+
+
+def test_a_switch_to_a_language_anki_miner_could_not_be_asked_about_lights_the_row(qapp, speech):
+    """The other language's dim is never carried over: no answer for this one is no guess — lit."""
+    page, _store = _page(speech, catalog.SPEECH["speech_large"])
+    _settle(page, True)
+    speech["answers"]["zh"] = settings_live.SPEECH_UNASKED
+    page.set_language("zh")
+    _settle(page, False)
+    assert page.rows[ROW].mark.toolTip() == S.ROWS[ROW][1]
+    page.close()
+
+
 def test_a_language_switch_asks_for_that_language(qapp, speech):
     page, _store = _page(speech, None)
     assert not _dimmed(page)

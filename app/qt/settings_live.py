@@ -179,14 +179,20 @@ def read_piyo(language):
 
 def read_speech(settings, language):
     """(A worker.) YT3-ROW: Anki Miner's speech model as YT3's gate finds it (`hearing.model_missing`: its own kept
-    answers, never a download) -> the page's ctx token that dims *Hear auto-captions* (`catalog.SPEECH`), or None (it
-    hears; the module absent; it couldn't be asked)."""
+    answers, never a download) -> the page's ctx token that dims *Hear auto-captions* (`catalog.SPEECH`), None (it
+    hears; the module absent), or SPEECH_UNASKED (it couldn't be asked now: the row stays as it was)."""
     try:
         from modules.youtube_downloader import hearing
     except ImportError:
         return None
     why = hearing.model_missing(settings, language)
+    if why == hearing.UNASKED:
+        return SPEECH_UNASKED
     return catalog.SPEECH["speech_large" if why == hearing.SMALL else "speech"] if why else None
+
+
+SPEECH_UNASKED = "speech:unasked"
+SPEECH_AGAIN_S = 60     # an ask that couldn't reach Anki Miner (busy mining) waits this long before the next show asks
 
 
 def read_tidies(language):
@@ -661,6 +667,8 @@ class Live(QObject):
         b.update_changed.connect(self._update_changed)
         page.installEventFilter(self)               # Kantan-B2: Piyo's last round read again as Settings shows
         self._speech = self._speech_asked = None    # YT3-ROW: (language, ctx token or None) once answered
+        self._speech_asking = False                 # (one ask at a time: two Anki Miner checks side by side say busy)
+        self._speech_unasked = None                 # (when the last ask couldn't reach it: `SPEECH_AGAIN_S`)
         page.looked.connect(self._paint_speech)     # (the look's ctx replaced: the kept answer put back, or asked)
         page.takes["text_size"] = self._text_size
         page.takes["app_motion"] = self._motion
@@ -974,15 +982,27 @@ class Live(QObject):
         (before it, the look's answer asks: `_paint_speech`). The stored switch is never written."""
         if "modules.youtube_downloader" not in self.page._ctx():
             return
-        language = self.page.language
-        self._speech_asked = language
+        language = self._speech_asked = self.page.language
+        if self._speech_asking:
+            return                                       # (the ask under way answers; another language's asks again)
+        if self._speech_unasked is not None and time.monotonic() - self._speech_unasked < SPEECH_AGAIN_S:
+            return                                       # (busy a moment ago: a show now would only find it busy)
+        self._speech_asking = True
         self._run(read_speech, settings_service.thaw(self._settings()), language,
-                  then=lambda token, lang=language: self._spoke(lang, token))
+                  then=lambda token, lang=language: self._spoke(lang, token),
+                  failed=lambda _info: self._spoke(language, SPEECH_UNASKED))
 
     def _spoke(self, language, token):
+        self._speech_asking = False
         if language != self.page.language:
-            return                                       # (another language's answer: its own read is on its way)
-        self._speech = (language, token)
+            self._read_speech()                          # the language moved meanwhile: asked for this one
+            return
+        self._speech_unasked = time.monotonic() if token == SPEECH_UNASKED else None
+        if token != SPEECH_UNASKED:
+            self._speech = (language, token)
+        elif self._speech is None or self._speech[0] != language:
+            self._speech = (language, None)              # couldn't be asked: this language's row as it was — lit,
+                                                         # never the other language's answer, never a guess
         self._paint_speech()
 
     def _paint_speech(self):

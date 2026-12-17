@@ -203,6 +203,21 @@ def test_every_module_app_loads_by_name_is_named_by_the_spec(tmp_path):
     assert not missing, f"app/ loads these by name and the spec doesn't name them in hiddenimports: {sorted(missing)}"
 
 
+
+def test_ukai_rides_in_the_program_and_an_install_clears_an_older_ones_files(tmp_path):
+    """UKAI-SETUP (3.0.28): Ukai ships inside Surasura (`vendor/ukai` + its record; *Set up Ukai* copies it to a folder
+    that stays put). The spec bundles the folder whole as `_internal/vendor`, the build counts it in the app's part
+    (it changes with Surasura), and Setup clears an older install's copy first, as it does the samples."""
+    main = _run_spec(tmp_path, None, None, root=PROJECT)[0]
+    vendor = [dest for src, dest in main["datas"] if os.path.normpath(src) == os.path.join(PROJECT, "vendor")]
+    assert vendor == ["vendor"]
+    assert os.path.isfile(os.path.join(PROJECT, "vendor", "ukai", "manifest.json"))
+    assert os.path.isfile(os.path.join(PROJECT, "vendor", "ukai.json"))
+    parts = package_app.load_build_config()["parts"]
+    assert package_app.part_of("_internal/vendor/ukai/manifest.json", parts) == "app"
+    assert 'Type: filesandordirs; Name: "{app}\\_internal\\vendor"' in _source(os.path.join(PROJECT, "packaging",
+                                                                                           "surasura.iss"))
+
 # --- UPX off everywhere (D15, E12) ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("spec", [SPEC, UPDATER_SPEC], ids=["Surasura.spec", "updater.spec"])

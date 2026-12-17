@@ -117,6 +117,9 @@ datas = [
     # Bundle sample content as a RESOURCE (get_resource('samples')) so 'Test with samples' can seed
     # it on demand. The program folder ships no library (S3.1 D15): the library's data/ tiers start empty.
     (os.path.join(project_root, 'samples'), 'samples'),
+    # 鵜 Ukai's learner build + its record (UKAI-SETUP, 3.0.28: scripts/vendor_ukai.py): *Set up Ukai* copies it to a
+    # folder that stays the same across updates (app/services/ukai_setup.py), the one the browser loads.
+    (os.path.join(project_root, 'vendor'), 'vendor'),
     (os.path.join(project_root, '.env'), '.')
 ]
 binaries = []

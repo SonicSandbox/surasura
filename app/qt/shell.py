@@ -5456,6 +5456,8 @@ def start_door(window):
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
                        extension=extension)
+            if door.ukai_on():                  # 鵜 Ukai's folder brought to this program's Ukai (UKAI-SETUP), after the door
+                refresh_ukai()
             if _door_quit.is_set():             # (the quit came while it started, and waited past its join)
                 door.stop()
         except Exception as e:
@@ -5465,6 +5467,20 @@ def start_door(window):
     _door_starting = threading.Thread(target=run, name="journey-door-start", daemon=True)
     _door_starting.start()
     return _door_starting
+
+
+def refresh_ukai():
+    """(The door's starting thread.) The folder the learner's browser loads Ukai from, brought to the Ukai inside this
+    Surasura (`ukai_setup.refresh`: only once set up; a checked swap, the old one kept whole on any failure). Never
+    raises; logged when it changed something or failed."""
+    try:
+        from app.services import ukai_setup
+        done = ukai_setup.refresh()
+    except Exception as e:
+        done = f"failed: {e!r}"
+    if done not in ("absent", "same"):
+        applog.log("shell", f"Ukai's folder: {done}")
+    return done
 
 
 def stop_door():

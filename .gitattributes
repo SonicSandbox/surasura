@@ -1,2 +1,4 @@
 # the logos ship exactly as their owners publish them (tests/qt/test_logos.py checks each sha256): never line-end converted
 app/assets/logos/** -text
+# Ukai inside (UKAI-SETUP): shipped byte for byte, as vendor/ukai.json records each file's sha256: never line-end converted
+vendor/** -text

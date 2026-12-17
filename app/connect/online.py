@@ -89,7 +89,7 @@ NOT_TICKED = ("Its video is downloaded to make its cards once you tick “I unde
 NO_YTDLP = ("yt-dlp isn't on this computer, so its video can't be downloaded: open YouTube… and choose "
             "⋯ → Update yt-dlp.")
 NO_ROOM = "There isn't room on the disk to download its video (about 3 GB free is needed)."
-NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Anki & mining."
+NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Tools."
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")
@@ -135,6 +135,9 @@ LARGE_ONLY = frozenset(("ja",))
 # … and `Steps.fetched_with`'s word for a video whose captions were kept for that (the model a small one, or not
 # known): fetched with CAPTIONS, never the no-model note
 NOT_LARGE = "not-large"
+# Michi-YT3: `Steps.fetched_with`'s word for a title heard at arrival (`of`'s `heard`): fetched with CAPTIONS, its
+# subtitle the heard words kept in its sidecar (`heard_srt`) — never transcribed again, no speech model needed
+HEARD_TEXT = "heard-text"
 # … said once (its own *Needs you* note, never a wait: the cards are made from YouTube's captions meanwhile;
 # PROVISIONAL words)
 CAPTIONS_KEPT_KIND = "online-captions"
@@ -188,9 +191,9 @@ def is_online(item):
 def of(language, item, pairing=None):
     """What a job needs of an online item -> {"site", "url" (or None: no link kept), "names": [the transcript's folder,
     its name], "captions": the kind its transcript's header names (`analyzer.caption_kind`: "manual", "native auto",
-    "auto-translated"), or None} — the names its cards' Source carries (`runfile.episode(names=)`), so 順's one
-    source-name rule ties them to the transcript as it ties any card to its file; None for any other item. Never
-    writes."""
+    "auto-translated"), or None, "heard": its words heard at arrival (Michi-YT3: its sidecar's `heard` block, `heard_srt`)}
+    — the names its cards' Source carries (`runfile.episode(names=)`), so 順's one source-name rule ties them to the
+    transcript as it ties any card to its file; None for any other item. Never writes."""
     if not is_online(item):
         return None
     from app.services import play
@@ -200,7 +203,45 @@ def of(language, item, pairing=None):
     site = item["source_type"]
     if site == "bilibili" and url and _site_of(url) == BILIBILI_COM:    # (BILIBILI s2: one source type, two sites)
         site = BILIBILI_COM
-    return {"site": site, "url": url, "names": [folder or name, name], "captions": _caption_kind(language, rel)}
+    return {"site": site, "url": url, "names": [folder or name, name], "captions": _caption_kind(language, rel),
+            "heard": site == "youtube" and _heard_cues(language, rel) is not None}
+
+
+def _heard_cues(language, rel):
+    """(Michi-YT3) The heard cues [[start ms, end ms, text]] a transcript's sidecar keeps (`hearing.py`'s `heard` block),
+    or None (no sidecar, no block, or one that isn't whole)."""
+    from app.path_utils import SIDECAR_SUFFIX, get_data_path
+    path = os.path.splitext(os.path.join(get_data_path(language), *rel.split("/")))[0] + SIDECAR_SUFFIX
+    try:
+        with open(path, encoding="utf-8") as f:
+            heard = (json.load(f) or {}).get("heard")
+    except (OSError, ValueError, AttributeError):
+        return None
+    cues = heard.get("cues") if isinstance(heard, dict) else None
+    if not isinstance(cues, list) or not cues or not all(
+            isinstance(c, list) and len(c) == 3 and isinstance(c[0], int) and isinstance(c[1], int)
+            and isinstance(c[2], str) and 0 <= c[0] <= c[1] for c in cues):
+        return None
+    return cues
+
+
+def _stamp(ms):
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def heard_srt(language, rel, job_id):
+    """(Michi-YT3) A heard title's subtitle: its sidecar's heard cues written as SubRip into the job's own folder
+    (`place`, gone with it) -> its path, or None (no whole `heard` block: YT2's path, as before)."""
+    cues = _heard_cues(language, rel)
+    if cues is None:
+        return None
+    here = place(job_id)
+    os.makedirs(here, exist_ok=True)
+    out = os.path.join(here, "heard.srt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        for n, (start, end, text) in enumerate(cues, 1):
+            f.write(f"{n}\n{_stamp(start)} --> {_stamp(end)}\n{text}\n\n")
+    return out
 
 
 def _site_of(url):
@@ -233,6 +274,27 @@ def subtitle_source(web):
     came from YouTube's own speech recognition (`HEARD`); else CAPTIONS (a person's captions, a machine translation —
     its audio in another language —, or a transcript that names none)."""
     return TRANSCRIBE if (web or {}).get("captions") in HEARD else CAPTIONS
+
+
+def can_hear(miner, language, profile, ready, export=None):
+    """Michi-YT3: the one hearing gate — Connect's fetch (`Steps._subtitle_source`) and the YouTube downloader's
+    arrival (`hearing.wanted`) both ask it, so the two never disagree. Can Anki Miner at `miner` hear `language` under
+    `profile` now? `ready()`: its speech-model check (True / False / None; Connect's run-kept one, the downloader's
+    `no_subs.speech_ready`) — one it has, never a download; `export()`: the profile's settings export (or None), read
+    only for a `LARGE_ONLY` language. -> TRANSCRIBE (it hears it), CAPTIONS (no speech model, or it couldn't be asked:
+    never a wait) or NOT_LARGE (a `LARGE_ONLY` language, its model not a large one: `anki_miner.listens_large`)."""
+    from app.connect import anki_miner
+    try:
+        heard = ready()
+    except anki_miner.AnkiMinerError as e:
+        log.info("Anki Miner's speech model couldn't be asked about (%s): YouTube's captions", e.message)
+        heard = False
+    if not heard:
+        return CAPTIONS
+    if language in LARGE_ONLY and not anki_miner.listens_large(miner, language, profile,
+                                                                export() if callable(export) else export):
+        return NOT_LARGE
+    return TRANSCRIBE
 
 
 def folder():

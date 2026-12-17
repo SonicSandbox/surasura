@@ -36,7 +36,8 @@ QUEUE_KEY = "surasura_door_queue_${LIB}"
 VIEW_KEY = "surasura_journey_view_${LIB}"
 # + "seen" (PRESTUDY-NEW, SPEC § 4): the words he stepped onto since this render, kept with its stamp so a page reopened
 # with Surasura closed draws no dot again on a word already sent — the page's own memory; the fact is the store's
-VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen"}
+VIEW_FIELDS = {"id", "name", "wi", "list", "focus", "filter", "order", "open", "seen",
+               "so", "st"}         # JOURNEY-STUDY-ORDER: the study order the view was saved under, and its render
 
 TIMING = re.compile(r"≤ [\d.,]+ ?(ms|s|MB)\b|long task|JS heap")
 
@@ -473,6 +474,22 @@ def test_the_old_pages_ignores_are_carried_once_and_only_those_surasura_lacks(tm
     fails = [(name, detail) for name, good, detail in res["out"] if not good]
     assert not fails, fails
     assert res["total"] >= 15                           # the group ran to its end
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_mark_answered_busy_is_sent_again_by_itself_on_a_slowing_timer(tmp_path, lang):
+    # RR-5ZAX2G (a 3.0.27 Send report): an end card's pre-studied mark met a busy library (the window's upkeep, a
+    # Generate) and waited ⧗ in the page's queue, sent again only at the next focus or press — so the window never
+    # showed the episode pre-studied and Connect, mining only pre-studied episodes, never mined it. The self-checks'
+    # `busy` group: a retry set at once, slower while still busy, the mark sent when the library is free, none left
+    import journey_page_run as runner
+    path = runner.page_file(str(tmp_path), lang, 2000)
+    res, errs = runner.run(path, "only=busy")
+    assert res and not errs, errs
+    fails = [(name, detail) for name, good, detail in res["out"] if not good]
+    assert not fails, fails
+    assert res["total"] >= 8                            # the group ran to its end
 
 
 @needs_edge

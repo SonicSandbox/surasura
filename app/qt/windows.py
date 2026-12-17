@@ -704,7 +704,10 @@ def youtube_arrivals(shell, then=None, quiet=False, mark=None, landed=None):
 def resume_youtube(shell):
     """(Alpha 8, at each start) The rest of a playlist setup began — or what a run stopped by a quit, an outage or a
     stall left — goes on in the background while the downloader is on (`enable_youtube_transcripts`) and its risk was
-    acknowledged; the module's record is looked for on a worker. Nothing without the module."""
+    acknowledged; the module's record is looked for on a worker. Nothing without the module. (Michi-YT3) And the videos
+    waiting to be heard go on (`hear_waiting`), whatever the switches: turned off meanwhile, they come in with
+    YouTube's captions."""
+    _resume_hearing(shell)
     try:
         settings = shell.services.settings.get()
         if not (settings.get("enable_youtube_transcripts") and settings.get("youtube_risk_acknowledged")):
@@ -724,6 +727,26 @@ def resume_youtube(shell):
             applog.log("windows", f"youtube rest at start: {e}")
     bridge.run_in_worker(_rest_waiting, language, then=waiting,
                          failed=lambda info: applog.log("windows", f"youtube rest at start: {info[0]}"))
+
+
+def _resume_hearing(shell):
+    try:
+        language = shell.services.settings.get().get("target_language") or "ja"
+        from modules.youtube_downloader import hearing_waiting
+    except Exception as e:                                # the module gone or broken: the app goes on
+        applog.log("windows", f"youtube hearing at start: {e}")
+        return
+
+    def waiting(found):
+        if not found:
+            return
+        try:
+            from modules.youtube_downloader import hear_waiting
+            hear_waiting(shell, language)
+        except Exception as e:
+            applog.log("windows", f"youtube hearing at start: {e}")
+    bridge.run_in_worker(hearing_waiting, language, then=waiting,
+                         failed=lambda info: applog.log("windows", f"youtube hearing at start: {info[0]}"))
 
 
 def _rest_waiting(language):
@@ -860,20 +883,27 @@ def _moves_doors(keys):
     return any(k == "target_language" or k.startswith("enable_") for k in keys)
 
 
-def _look():
-    """The optional modules no one has looked for yet, looked for on a worker (once per process)."""
+def look():
+    """The optional modules no one has looked for yet, looked for on a worker (once per process): asked by the window
+    once it is up (+ Add's doors, YT-DOOR) and by each window with doors of its own (`follow_doors`)."""
     wanted = sorted({op.module for op in OPENERS if op.module} - set(_FOUND) - _LOOKING)
     if wanted:
         _LOOKING.update(wanted)
-        bridge.run_in_worker(_look_for, wanted, then=_found,
-                             failed=lambda info: applog.log("windows", f"looking for the modules: {info[1]}"))
+        bridge.run_in_worker(_look_for, wanted, then=_found, failed=lambda info: look_failed(wanted, info))
+
+
+def look_failed(wanted, info):
+    """A look's worker failed: logged, and its modules no longer being looked for — the next asker (Settings, the Anki
+    window, setup) asks again (YT-DOOR: kept as looking, a door stayed hidden for the session)."""
+    applog.log("windows", f"looking for the modules: {info[1]}")
+    _LOOKING.difference_update(wanted)
 
 
 def follow_doors(widget):
     """(Row 3.) A window with doors of its own: `widget.refresh()` is called when the modules were looked for — the
     look started now if no one asked yet (the Settings tab's row may not exist)."""
     _ROWS.add(widget)
-    _look()
+    look()
 
 
 class _Doors(QWidget):
@@ -906,7 +936,7 @@ class _Doors(QWidget):
         heard = getattr(self.shell, "bridge", None)
         if heard is not None:
             heard.settings_written.connect(self._written)
-        _look()
+        look()
 
     def _written(self, keys):
         if _moves_doors(keys):

@@ -253,3 +253,23 @@ def test_an_overlays_edges_are_whole_device_rows_at_every_scale(qapp, dpr, heigh
     assert near(mid_x, last, "overlay-edge-bottom")
     assert near(mid_x, round(dpr), "overlay") and near(mid_x, last - round(dpr), "overlay")
     assert near(0, img.height() // 2, "overlay")                      # the face runs to the side: no side edge
+
+
+def test_the_settings_revamps_rules_are_in_every_sheet_and_follow_the_text_size(qapp):
+    """S1 (DESIGN-LANGUAGE § 2.3): the roomy page's words have their rules before any widget takes them (S3): a
+    chapter's question is 24 px at M and grows with L; the fold's ground is the theme's `settings-fold`; no rule spells
+    a colour of its own (every one comes from `theme.colours`)."""
+    sheets = {size: style.stylesheet("night", size) for size in theme.TEXT_SIZES}
+    pts = {}
+    for size, sheet in sheets.items():
+        rule = re.search(r"QLabel#settingsquestion \{[^}]*font-size: ([\d.]+)pt; font-weight: (\d+)", sheet)
+        assert rule, size
+        pts[size] = float(rule.group(1))
+        assert rule.group(2) == "600"
+        assert re.search(r"QWidget#settingsfold \{ background: " + re.escape(style.qss_colour(
+            theme.colours()["settings-fold"])), sheet)
+        for name in ("settingsrowname", "settingslistline", "settingstilename", "settingsfigure", "settingscount",
+                     "settingsact", "settingsfoldcount"):
+            assert f"#{name} " in sheet, name
+    assert pts["M"] / style.PT_PER_PX == pytest.approx(24, abs=0.2)
+    assert pts["L"] / pts["M"] == pytest.approx(1.3 / 1.15, rel=0.01)

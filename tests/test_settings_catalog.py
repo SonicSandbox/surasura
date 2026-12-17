@@ -85,15 +85,19 @@ def _switches_apart():
 
 def test_one_list_settings_switches_sit_together_or_the_one_place_rule_fails(monkeypatch):
     """AD-8: the rule above counts a list's switches as one place; split across sections, or with another row between
-    them, they are two places a person has to find — the check says so."""
+    them, they are two places a person has to find — the check says so. (S8 drew Backfill's four switches as one row
+    of chips, so no list has switches today: two are made here, from *Surasura adds*' own key.)"""
     assert _switches_apart() == {}
     rows = list(catalog.ROWS)
-    i = next(n for n, row in enumerate(rows) if row.id == "backfill_pitch")
-    moved = rows.pop(i)
-    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i + 1] + [moved] + rows[i + 1:]))      # a row between them
+    i = next(n for n, row in enumerate(rows) if row.id == catalog.CARD_ADDS)
+    one, two = (rows[i]._replace(id=f"backfill_{fill}", kind="toggle", keys=("junban_backfill_fills",),
+                                 options=(fill,)) for fill in ("patterns", "pitch"))
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one, two] + rows[i:]))
+    assert _switches_apart() == {}                                                       # side by side: one place
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one, rows[i], two] + rows[i + 1:]))   # a row between them
     assert "junban_backfill_fills" in _switches_apart()
-    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [moved._replace(section="junban")] + rows[i:]))
-    assert _switches_apart()["junban_backfill_fills"][-1] == ("backfill_pitch", "junban")
+    monkeypatch.setattr(catalog, "ROWS", tuple(rows[:i] + [one] + rows[i:] + [two._replace(section="tools")]))
+    assert _switches_apart()["junban_backfill_fills"][-1] == ("backfill_pitch", "tools")
 
 
 def _owner(key):
@@ -117,11 +121,11 @@ def test_every_installed_placed_setting_is_in_exactly_one_row_or_not_shown():
     assert not unfilled, f"rows the page leaves an empty slot for that nothing fills: {unfilled}"
 
 
-SLOT_KINDS = ("summary", "status", "custom", "action")      # the page's PLACEHOLDER_KINDS: an empty slot each
+SLOT_KINDS = ("status", "custom", "action")      # the page's PLACEHOLDER_KINDS: an empty slot each
 
 
 def _unfilled_slots():
-    """The intent keeper's B2: a summary / status / custom / action row is an empty slot on the page until its package
+    """The intent keeper's B2: a status / custom / action row is an empty slot on the page until its package
     fills it, and `reachable()` counts its keys either way — so each names its filler in `catalog.FILLED_BY`: a module
     whose source names the row (it asks `custom_row` / its tables for it), or "pending: <who>". -> {row id: why}."""
     found = {}
@@ -186,7 +190,7 @@ def test_without_the_optional_modules_every_core_setting_still_has_its_place_and
         module_keys = sorted(key for row in shown for key in row.keys + row.reaches if _owner(key))
         assert not module_keys, module_keys
         ids = [section.id for section in catalog.sections(settings, language, NOTHING)]
-        assert "junban" not in ids and "backfill" not in ids and "setup" in ids
+        assert "junban" not in ids and "backfill" not in ids and "know" in ids and "setup" not in ids   # (S3: the route)
 
 
 def test_the_catalogs_modules_are_the_ones_the_placement_rule_knows():
@@ -239,6 +243,8 @@ def _other(row, settings, language):
     if row.kind == "range":
         low, high = shown.values()
         return (low + 2, high + 3)
+    if row.id == catalog.CARD_ADDS:                     # S8: its value is the chips pressed
+        return [key for key in catalog.card_chips(language) if key not in shown]
     if row.kind == "tablets" and len(row.keys) > 1:
         return [key for key in row.keys if not shown[key]]
     if row.kind == "tablets":
@@ -285,6 +291,8 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         riders = {catalog.CHOSEN} if row.id == "known_from_anki" else set()
         riders |= {"junban_off_list"} if row.id in catalog.ASIDE_TICKS else set()     # Kyou-MO: the switch's pin
         riders |= {catalog.SWAP_CHOSEN} if row.id == "swap_in_place" else set()      # FS-2: *Swap gives*' marker
+        # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
+        riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
         riders |= {row.id + "_at"} if row.id in catalog.UKAI_SYNCED else set()      # UKAI-SYNC-2WAY: the change's time
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
@@ -327,7 +335,7 @@ def test_a_value_set_to_what_is_already_there_writes_nothing(language):
             shown = {"logic.selection.auto": shown["logic.selection.auto"]}
         elif row.kind == "range":
             shown = tuple(shown.values())
-        elif row.kind == "tablets" and len(row.keys) > 1:
+        elif row.kind == "tablets" and len(row.keys) > 1 and row.id != catalog.CARD_ADDS:
             shown = [key for key, on in shown.items() if on]
         elif row.id == "placing_rules":
             shown = dict(shown or {})
@@ -388,16 +396,24 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
         {"known_from_anki": ["suspended", "flag:3"], "known_from_anki_chosen": True}
     assert catalog.change(catalog.ROW["known_from_anki"], settings, "ja", [])[0] == \
         {"known_from_anki": [], "known_from_anki_chosen": True}
-    # Q31: a list's values as switches — one switch writes the whole list, its values in the switches' order
-    assert catalog.change(catalog.ROW["backfill_sentence"], settings, "ja", True)[0] == \
+    # S8: *Surasura adds* — the chips pressed write the fills in Backfill's order and the marks' switch, only what moved
+    adds = catalog.ROW[catalog.CARD_ADDS]
+    settings = dict(settings, junban_tag_markers=False)          # (the marks' default is on: set off here)
+    assert catalog.change(adds, settings, "ja", ["sentence", "patterns"])[0] == \
         {"junban_backfill_fills": ["patterns", "sentence"]}
-    assert catalog.change(catalog.ROW["backfill_patterns"], settings, "ja", False)[0] == {"junban_backfill_fills": []}
-    assert catalog.change(catalog.ROW["backfill_patterns"], settings, "ja", True) == ({}, None)      # already there
-    # a value the file holds that no switch names (hand-edited) is kept, never dropped
-    assert catalog.change(catalog.ROW["backfill_sentence"], {"junban_backfill_fills": ["patterns", "glossary"]}, "ja",
-                          True)[0] == {"junban_backfill_fills": ["patterns", "sentence", "glossary"]}
-    assert catalog.value(catalog.ROW["backfill_sentence"], {"junban_backfill_fills": ["sentence"]}, "ja") is True
-    assert catalog.value(catalog.ROW["backfill_patterns"], {"junban_backfill_fills": "patterns"}, "ja") is False
+    assert catalog.change(adds, settings, "ja", [])[0] == {"junban_backfill_fills": []}
+    assert catalog.change(adds, settings, "ja", ["patterns"]) == ({}, None)                        # already there
+    assert catalog.change(adds, settings, "ja", ["patterns", "marks"])[0] == {"junban_tag_markers": True}
+    # a value the file holds that no chip names (hand-edited) is kept, never dropped
+    assert catalog.change(adds, {"junban_backfill_fills": ["patterns", "glossary"], "junban_tag_markers": False}, "ja",
+                          ["patterns", "sentence"])[0] == {"junban_backfill_fills": ["patterns", "sentence", "glossary"]}
+    # a fill this language shows no chip for (Readings in a Chinese library) is kept as the file holds it
+    assert catalog.change(adds, {"junban_backfill_fills": ["furigana", "patterns"], "junban_tag_markers": False}, "zh",
+                          ["sentence"])[0] == \
+        {"junban_backfill_fills": ["sentence", "furigana"]}
+    assert catalog.value(adds, {"junban_backfill_fills": ["sentence"], "junban_tag_markers": True}, "ja") == \
+        ["sentence", "marks"]
+    assert catalog.value(adds, {"junban_backfill_fills": "patterns", "junban_tag_markers": False}, "ja") == []
     # IK-4: ✦ ⚖ 📖 are glyph tablets again, written in the marks' order
     assert catalog.change(catalog.ROW["junban_only_markers"], {}, "ja", ["reading", "star"])[0] == \
         {"junban_only_markers": ["star", "reading"]}
@@ -410,24 +426,23 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
 
 
 @WITH_MODULES
-def test_your_own_cards_is_one_choice_and_their_tag_sits_under_it_never_greyed():
+def test_your_own_cards_first_is_one_switch_and_their_tag_sits_under_it_never_greyed():
     """Q29: *Your own cards first* was a tag field and *Order all cards by the list* a toggle — the tag read as the
-    "first". Now one choice writes `junban_order_all` (First → False, In your list's order → True) and *Their tag* is
-    indented under it, shown under both choices (the tag keeps a card from being suspended either way)."""
+    "first". S12 (Sonic 2026-12-16): one switch, on, writing `junban_order_all` the other way round (On → False,
+    first; Off → True, in your list's order) and *Their tag* indented under it, shown either way (the tag keeps a card
+    from being suspended either way)."""
     row, tag = catalog.ROW["junban_order_all"], catalog.ROW["junban_own_tag"]
-    assert (row.kind, row.keys, row.options, row.group) == ("choice", ("junban_order_all",), (False, True), "in_anki")
+    assert (row.kind, row.keys, row.section) == ("toggle", ("junban_order_all",), "ahead")
     assert (tag.kind, tag.keys, tag.sub) == ("text", ("junban_own_tag",), True)
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("junban_own_tag") == ids.index("junban_order_all") + 1
-    labels = [label for _v, label, _l in catalog.options(row, {}, "ja")]
-    assert labels == ["First, in the order you made them", "In your list’s order"]
-    assert catalog.change(row, {}, "ja", True) == ({"junban_order_all": True}, None)
-    assert catalog.change(row, {"junban_order_all": True}, "ja", False) == ({"junban_order_all": False}, None)
-    assert catalog.change(row, {"junban_order_all": False}, "ja", False) == ({}, None)
+    assert catalog.change(row, {}, "ja", False) == ({"junban_order_all": True}, None)
+    assert catalog.change(row, {"junban_order_all": True}, "ja", True) == ({"junban_order_all": False}, None)
+    assert catalog.change(row, {"junban_order_all": False}, "ja", True) == ({}, None)
+    assert catalog.change(row, {}, "zh", True) == ({}, None)          # (unset reads first: the switch on already)
     for order_all in (False, True):
         shown = _shown({"connect_enabled": True, "junban_order_all": order_all}, "ja")
         assert {"junban_order_all", "junban_own_tag"} <= shown, order_all
-    assert all(S.OPTION_TIPS["junban_order_all"].get(v) for v in (False, True))     # each choice says what it does
     assert "suspended" in tag.tip and "suspended" in row.tip
     # IK-6: with *Tag the notes I move* filled in, a card of yours that moves is tagged — what never happens to it is
     # Junban's not-on-your-list marking
@@ -516,11 +531,13 @@ def test_no_multi_pick_reads_as_a_pick_one():
     and never veined (the control's rule, proven where the page draws them); several bool keys are a switch each; a
     list's switches each name one of its values."""
     tablets = [row for row in catalog.ROWS if row.kind == "tablets"]
-    assert all(len(row.keys) == 1 and row.options for row in tablets), [row.id for row in tablets]
-    assert {row.id for row in tablets} == {"known_from_anki", "junban_only_markers"}
-    member = [row for row in catalog.ROWS if catalog._member(row)]
-    assert {row.id for row in member} == {"backfill_patterns", "backfill_sentence", "backfill_furigana", "backfill_pitch"}
-    assert all(len(row.options) == 1 for row in member)
+    # S8: *Surasura adds* is the one tablets row over two keys (the fills' list and the marks' switch): its chips are
+    # the card's parts, the language's own (`card_chips`), so it has no fixed options
+    assert all(len(row.keys) == 1 and row.options for row in tablets if row.id != catalog.CARD_ADDS), \
+        [row.id for row in tablets]
+    assert {row.id for row in tablets} == {"known_from_anki", "junban_only_markers", catalog.CARD_ADDS}
+    assert catalog.ROW[catalog.CARD_ADDS].keys == ("junban_backfill_fills", "junban_tag_markers")
+    assert [row.id for row in catalog.ROWS if catalog._member(row)] == []     # (Backfill's four switches: chips now)
 
 
 def test_a_hand_picked_level_turns_automatic_off_in_the_same_change():
@@ -669,20 +686,36 @@ def _shown(settings, language, ctx=EVERYTHING):
     return {row.id for row in catalog.ROWS if catalog.visible(row, settings, language, ctx)}
 
 
-def test_check_for_updates_is_an_app_switch_on_by_default_and_update_automatically_sits_under_it():
-    """*Check for updates* (Settings → App; Sonic 2026-10-31): its own key, on by default; off hides *Update
-    automatically* (nothing is offered to update), which comes back with it."""
-    row = catalog.ROW["update_check_enabled"]
-    assert (row.section, row.kind, row.keys) == ("app", "toggle", ("update_check_enabled",))
+def test_updates_is_one_app_choice_over_the_check_and_update_automatically_both_ways():
+    """S11 (BUILD-PLAN § 5.2 call 13): *Updates* — Off · Tell me · One click — is one choice over *Check for updates*
+    and *Update automatically* (on by default: One click). Each choice reads back from the two keys and writes only the
+    key that moves; Off writes the check alone (no request at all: `update_check_on`), so *Update automatically* is
+    kept for the day it is back on. Reset never touches either (each sends a request or installs by itself)."""
+    row = catalog.ROW["updates"]
+    assert (row.section, row.kind, row.keys) == ("app", "choice", ("update_check_enabled", "auto_update_enabled"))
     assert settings_manager.DEFAULT_SETTINGS["update_check_enabled"] is True
-    assert catalog.change(row, {}, "ja", False) == ({"update_check_enabled": False}, None)
-    app = [r.id for r in catalog.rows("app")]
-    assert app.index("auto_update_enabled") == app.index("update_check_enabled") + 1
-    assert catalog.ROW["auto_update_enabled"].sub
+    assert settings_manager.DEFAULT_SETTINGS["auto_update_enabled"] is True
+    read = {(): "auto", (True, True): "auto", (True, False): "tell", (False, True): "off", (False, False): "off"}
+    for pair, choice in read.items():
+        settings = dict(zip(row.keys, pair))
+        assert catalog.control_value(row, settings, "ja") == choice, pair
+        assert catalog.control_value(row, freeze(settings), "zh") == choice, pair      # the service's frozen copy
+    assert catalog.change(row, {}, "ja", "off") == ({"update_check_enabled": False}, None)
+    assert catalog.change(row, {}, "ja", "tell") == ({"auto_update_enabled": False}, None)
+    assert catalog.change(row, {}, "ja", "auto") == ({}, None)                        # already so: nothing written
+    assert catalog.change(row, {"update_check_enabled": False, "auto_update_enabled": False}, "ja", "auto") == \
+        ({"update_check_enabled": True, "auto_update_enabled": True}, None)
+    assert catalog.change(row, {"update_check_enabled": False}, "ja", "tell") == \
+        ({"update_check_enabled": True, "auto_update_enabled": False}, None)
+    with pytest.raises(ValueError):
+        catalog.change(row, {}, "ja", "sometimes")
+    assert [label for _v, label, _l in catalog.options(row, {}, "ja")] == ["Off", "Tell me", "One click"]
+    assert not catalog.resets(row) and catalog.is_default(row, {}, "ja")
+    assert catalog.reset_changes([row], {"update_check_enabled": False}, "ja") == {}
+    for old in ("update_check_enabled", "auto_update_enabled"):     # an old target lands on the one choice
+        assert catalog.locate(old) == ("app", "updates")
     for language in ("ja", "zh"):
-        assert {"update_check_enabled", "auto_update_enabled"} <= _shown({}, language)
-        assert "auto_update_enabled" not in _shown({"update_check_enabled": False}, language)
-        assert "update_check_enabled" in _shown({"update_check_enabled": False}, language)
+        assert "updates" in _shown({"update_check_enabled": False}, language)
 
 
 def test_update_check_on_reads_only_a_saved_false_as_off():
@@ -716,8 +749,24 @@ def test_module_rows_hide_without_their_module():
         for row_id in row_ids:
             assert row_id not in without, row_id
             assert row_id in _shown({"enable_koe": True}, "ja"), row_id
-    check(("enable_junban", "junban_scope", "put_back", "backfill_patterns", "enable_youtube_transcripts",
-           "enable_youtube_preview", "setup_cards"))
+    check(("enable_junban", "junban_scope", "put_back", "card_adds", "enable_youtube_transcripts",
+           "enable_youtube_preview", "youtube_hear_auto"))
+
+
+@WITH_MODULES
+def test_hearing_a_machine_captioned_video_is_one_switch_in_youtubes_tools_panel_on_by_default():
+    """YT3: *Hear auto-captions* is the downloader's own switch — its row sits in Tools › YouTube beside the
+    downloader's two (never a chapter of its own), a toggle over the one key, on by default (Sonic 12-13), shown in
+    either language (both have machine captions); what it needs (the risk tick, the large model) is said behind its ?."""
+    from app.qt import settings_tools
+    row = catalog.ROW["youtube_hear_auto"]
+    assert (row.section, row.kind, row.keys, row.adv) == ("tools", "toggle", ("youtube_hear_auto",), False)
+    assert settings_tools.TOOL_OF["youtube_hear_auto"] == "youtube"
+    assert catalog.defaults()["youtube_hear_auto"] is True
+    for language in ("ja", "zh"):
+        assert "youtube_hear_auto" in _shown({}, language), language
+    label, help_, tip, _words = S.ROWS["youtube_hear_auto"]
+    assert label and help_ and "risk" in tip and "model" in tip
 
 
 def test_speech_shows_only_once_revealed_in_settings_json():
@@ -733,9 +782,12 @@ def test_junban_rows_follow_its_switch_but_put_anki_back_stays_and_backfill_leav
     off = _shown({"enable_junban": False}, "ja")
     assert {"enable_junban", "put_back"} <= off
     assert not {"junban_scope", "junban_order", "junban_door", "junban_chunk_size"} & off
-    ids = [section.id for section in catalog.sections({"enable_junban": False}, "ja", EVERYTHING)]
-    assert "junban" in ids and "backfill" not in ids
-    assert "backfill" in [section.id for section in catalog.sections({}, "ja", EVERYTHING)]
+    # S2: Backfill's rows are Card look's; with Junban off only the fold's Connect rows could show there
+    on = {row.id for row in catalog.rows("card")} & _shown({"enable_junban": True}, "ja")
+    assert {"card_adds", "junban_backfill_replace"} <= on
+    # S8: the card leaves with them (the chapter's stone lands on 順's switch); without the module it shows alone
+    assert not {row.id for row in catalog.rows("card")} & off
+    assert {row.id for row in catalog.rows("card")} & _shown({}, "ja", frozenset()) == {"card_picture"}
 
 
 def test_connects_rows_show_only_with_its_switch_on():
@@ -758,8 +810,9 @@ def test_the_coverage_number_shows_only_on_the_coverage_road():
 
 def test_the_known_words_road_starts_on_anki_with_decks_and_the_page_can_turn_it():
     decks = {"anki_sync_decks": {"ja": ["日本語::Mining"], "zh": []}}
+    # S5: *Start from a list* (known_import) is a head start beside Anki (r7): on either road
     anki_rows, import_rows = {"anki_decks", "anki_sync_auto", "anki_auto_generate"}, {"known_import"}
-    assert anki_rows <= _shown(decks, "ja") and not import_rows & _shown(decks, "ja")
+    assert anki_rows <= _shown(decks, "ja") and import_rows <= _shown(decks, "ja")
     assert import_rows <= _shown(decks, "zh") and not anki_rows & _shown(decks, "zh")
     turned = _shown(decks, "ja", EVERYTHING | {"road:import"})
     assert import_rows <= turned and not anki_rows & turned
@@ -768,7 +821,7 @@ def test_the_known_words_road_starts_on_anki_with_decks_and_the_page_can_turn_it
 
 
 def test_rows_waiting_for_their_owner_and_the_anki_label_without_decks_stay_hidden():
-    assert "set_up_again" in _shown({}, "ja")               # its owner landed (W3.5 part 3: `settings_store`)
+    assert "keep_watched" in _shown({}, "ja")               # its owner landed (W-1: `settings_store`)
     assert "anki_backlog_on_generate" not in _shown({}, "ja")
     assert "anki_backlog_on_generate" in _shown({"anki_sync_decks": {"zh": ["中文::挖矿"]}}, "ja")
 
@@ -779,10 +832,10 @@ def test_download_covers_is_a_connections_toggle_writing_only_its_key_and_remove
     under it — shown in both languages, the switch off or on (old covers can be removed). In Content since Fine-tune
     (Mado-EZA, EZ-4 §2.4: the covers read with the library)."""
     row, remove = catalog.ROW["covers_download"], catalog.ROW["remove_downloaded_covers"]
-    assert (row.section, row.kind, row.keys) == ("content", "toggle", ("covers_download",))
-    assert (remove.section, remove.kind, remove.keys, remove.sub) == ("content", "action", (), True)
-    ids = [r.id for r in catalog.ROWS]
-    assert ids.index("remove_downloaded_covers") == ids.index("covers_download") + 1
+    assert (row.section, row.kind, row.keys) == ("library", "toggle", ("covers_download",))
+    # S11 (BUILD-PLAN § 1.1): *Remove downloaded covers* in Library's fold, the switch in sight
+    assert (remove.section, remove.kind, remove.keys, remove.adv) == ("library", "action", (), True)
+    assert not row.adv
     for language in ("ja", "zh"):
         for on in (False, True):
             assert {"covers_download", "remove_downloaded_covers"} <= _shown({"covers_download": on}, language)
@@ -826,8 +879,8 @@ def test_zh_s_the_nadeshiko_lookup_rows_show_for_japanese_only():
 
 @WITH_MODULES
 def test_find_reads_japanese_and_full_width_letters():
-    assert "backfill_patterns" in catalog.find("パターン", {}, "ja", EVERYTHING)
-    assert "backfill_sentence" in catalog.find("例文", {}, "ja", EVERYTHING)
+    assert "card_adds" in catalog.find("パターン", {}, "ja", EVERYTHING)
+    assert "card_adds" in catalog.find("例文", {}, "ja", EVERYTHING)
     assert "phrase_rows" in catalog.find("腑に落ちる", {}, "ja", EVERYTHING)
     assert catalog.find("ＩＧＮＯＲＥ　ＮＡＭＥＳ", {}, "ja", EVERYTHING) == catalog.find("ignore names", {}, "ja",
                                                                                      EVERYTHING)
@@ -841,10 +894,11 @@ def test_an_empty_search_is_every_visible_row_and_a_miss_is_none():
 
 
 def test_reveal_targets_and_written_keys_find_their_rows():
-    assert catalog.locate("known") == ("known", None)
-    assert catalog.locate("mine_line") == ("anki", "mine_line")
-    assert catalog.locate("soon_line") == ("content", "soon_line")
-    assert catalog.locate("logic.names_kanji") == ("parsing", "names_kanji")
+    assert catalog.locate("know") == ("know", None)
+    assert catalog.locate("known") == ("know", None)                    # S2: a section id from before the chapters
+    assert catalog.locate("mine_line") == ("ahead", "mine_line")
+    assert catalog.locate("soon_line") == ("library", "soon_line")
+    assert catalog.locate("logic.names_kanji") == ("words", "names_kanji")
     assert catalog.locate("koe_voice") is None and "koe_voice" in catalog.NOT_SHOWN    # Speech's: no row (D15)
     assert catalog.locate("app_theme") is None
     assert catalog.rows_for(["logic.selection.auto"]) == ["level"]
@@ -854,6 +908,8 @@ def test_reveal_targets_and_written_keys_find_their_rows():
 def test_every_row_section_choice_and_door_has_its_words():
     """Tooltips on every button and toggle (D17); a help line is one line; the readout never says "% known" (S4)."""
     for row in catalog.ROWS:
+        if row.id in catalog.PICTURES:      # S2: a chapter's picture, hidden until its chapter file draws it
+            continue
         assert row.id in S.ROWS and row.tip, row.id
         assert "\n" not in row.label, row.id
         # Anki Miner's card alone: Sonic's two lines for Zero, broken before "He's" (2026-10-30)
@@ -1023,7 +1079,7 @@ def test_make_cards_for_me_waits_for_anki_miner_as_one_line_that_says_so():
     assert "connect_enabled" in on and "connect_needs_miner" not in on
     assert {"connect_every_word", "mine_line"} <= on                       # Connect's own rows follow its switch
     row = catalog.ROW["connect_needs_miner"]
-    assert row.section == "anki" and row.keys == () and row.label == "Cards made for you"
+    assert row.section == "ahead" and row.keys == () and row.label == "Cards made for you"
     assert row.help == S.CARDS_WHY and row.tip                       # what you get: behind its ? (Kantan-S2)
     assert catalog.help_line(row, {}, "ja") == S.NEEDS_MINER             # what it needs: its line, in sight
     assert "connect_needs_miner" in catalog.find("needs anki miner", {}, "ja", NO_MINER)   # the line in sight finds it
@@ -1075,8 +1131,8 @@ def test_what_counts_as_known_is_one_row_always_shown_and_red_or_green_is_never_
     Mado-LT (3.0.18): the row is the loop's ✓ Known move card, moved to Anki & mining (one home); the picks leave out
     the loop's two flags as they are now (red and green by default)."""
     row = catalog.ROW["known_from_anki"]
-    assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "tablets", ("known_from_anki",))
-    assert row.group == "loop" and "anki_sync_include_suspended" not in catalog.ROW
+    assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "tablets", ("known_from_anki",))
+    assert "anki_sync_include_suspended" not in catalog.ROW
     assert "known_from_anki" in _shown(CONNECT_ON, "ja") and "known_from_anki" in _shown({}, "ja")
     picks = [v for v, _label, _line in catalog.options(row, {}, "ja")]
     assert picks == ["suspended", "marked", "flag:2", "flag:4", "flag:5", "flag:6", "flag:7"]
@@ -1128,7 +1184,7 @@ def test_cards_for_every_new_word_is_one_switch_under_more_options_and_the_study
     Level decides, *Cards for every new word* (a switch under Connect's More options, counted in the cap) adds the
     rest; 順's *Order* is the list's *Study order*, in Settings › Level, shown with or without 順."""
     row = catalog.ROW["connect_every_word"]
-    assert (row.section, row.kind, row.adv, row.keys) == ("anki", "toggle", True, ("connect_every_word",))
+    assert (row.section, row.kind, row.adv, row.keys) == ("ahead", "toggle", True, ("connect_every_word",))
     assert "connect_every_word" in _shown(CONNECT_ON, "ja") and "connect_every_word" not in _shown({}, "ja")
     assert "Keep up to" in row.help and len(row.tip.split()) <= 12
     order = catalog.ROW["study_order"]
@@ -1142,7 +1198,7 @@ def test_videos_kept_elsewhere_is_an_extra_under_more_options_that_says_what_it_
     for videos kept elsewhere — under Anki & mining's *More options*, with Connect on. SETTINGS-PASS: *More video
     folders* read as the journey's search; named for what it holds, its ? says only card clips and pictures read it."""
     row = catalog.ROW["connect_video_folders"]
-    assert (row.section, row.adv, row.kind, row.label) == ("anki", True, "list", "Videos kept elsewhere")
+    assert (row.section, row.adv, row.kind, row.label) == ("ahead", True, "list", "Videos kept elsewhere")
     assert "sound and pictures" in row.help and "searched already" in row.help
     assert len(row.tip.split()) <= 12
     assert "connect_video_folders" in _shown(CONNECT_ON, "ja") and "connect_video_folders" not in _shown({}, "ja")
@@ -1162,33 +1218,36 @@ def test_the_moved_rows_are_found_by_search_under_their_old_and_new_words(query,
     assert row_id in catalog.find(query, CONNECT_ON, "ja", EVERYTHING)
 
 
-# SETTINGS-PASS (3.0.22; the parts' names PROVISIONAL): Anki & mining in four parts, each row once
-ANKI_PARTS = (("your_cards", ("anki_connection", "connect_enabled", "connect_needs_miner", "new_cards_a_day",
-                              "connect_sentence_dial")),
-              ("card_sound", ("ai_audio", "card_sound_add", "card_sound_remove_ai")),
-              ("loop", ("known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",     # SWAP-ASK
-                        "loop_ignore_flag")),
-              ("from_library", ("mine_line", "connect_prestudied_only", "connect_backlog_cap", "connect_tidy",
-                                "connect_remake", "connect_open_anki", "new_cards_from", "connect_send_grammar",
-                                "connect_zh_word_audio", "unmined_words")),
-              ("in_anki", ("junban_order_all", "junban_own_tag")))
+# S2 (the Settings revamp, BUILD-PLAN register § Left): each chapter's rows in sight — the rest in its fold
+IN_SIGHT = {
+    "know": ("anki_connection", "known_road", "anki_decks", "known_import"),
+    "level": ("level", "study_order"),
+    "words": ("ignore_names", "phrase_rows", "count_song_lyrics"),
+    "focus": ("sentence_sources",),
+    "line": ("connect_sentence_dial",),
+    "length": ("sentence_length", "max_chars"),
+    "spoil": ("spoilers", "keep_watched"),
+    "card": ("card_adds", "junban_backfill_replace", "junban_auto_backfill"),
+    # S10: Ahead's three starts are its picture; the line, Pre-studied's switch and the cap they write sit in the fold
+    "ahead": ("connect_enabled", "connect_needs_miner", "new_cards_a_day", "connect_open_anki"),
+    "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),
+    "library": ("library_folders", "new_episode", "finish_cards", "covers_download"),        # S11
+    "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
+    "app": ("text_size", "updates", "app_motion", "telemetry_enabled"),                       # S11: the 2 × 2
+}
 
 
-def test_anki_and_minings_rows_stand_in_four_parts_each_under_one_header_then_more_options():
-    """SETTINGS-PASS: what you get (*Your cards*, then *Card sound*), your moves in Anki (*While you review*), when and
-    how much is mined (*How mining runs*), *Cards already in Anki*; the rest under More options, *While cards are made*
-    and *Trust my subtitles' timing* among them. Each part's header is drawn by its first row alone (the page draws a
-    row's group above it): a header on a second row of a part draws the name twice (Card sound's did three times)."""
-    rows = catalog.rows("anki")
-    main = [r for r in rows if not r.adv]
-    assert [r.id for r in main] == [row_id for _group, ids in ANKI_PARTS for row_id in ids]
-    for group, ids in ANKI_PARTS:
-        assert [catalog.ROW[row_id].group for row_id in ids] == [group] + [None] * (len(ids) - 1), group
-        assert S.GROUPS[group]
-    assert [S.GROUPS[g] for g, _ids in ANKI_PARTS[:4]] == ["Your cards", "Card sound", "While you review",
-                                                           "How mining runs"]
-    assert all(r.adv for r in rows[len(main):]), "every main row first, then More options"
-    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= {r.id for r in rows if r.adv}
+def test_each_chapter_shows_the_rows_r7_draws_and_folds_the_rest():
+    """S2: a chapter is its question, one picture, a few rows in sight and the fold (DESIGN-LANGUAGE § 4). The rows in
+    sight are the design's (a row added in sight by mistake grows every learner's page); the fold takes the rest, *While
+    cards are made* and *Trust my subtitles' timing* among them; no group headers inside a chapter (the fold is its
+    only part)."""
+    for chapter, ids in IN_SIGHT.items():
+        rows = [r for r in catalog.rows(chapter) if r.id not in catalog.PICTURES]
+        assert tuple(r.id for r in rows if not r.adv) == ids, chapter
+        assert all(r.group is None for r in rows), chapter
+    assert {"connect_trust_timing", "connect_card_pace", "connect_video_folders"} <= \
+        {r.id for r in catalog.rows("ahead") if r.adv}
 
 
 # Junban's switch as its module's default sets it: `enable_junban`'s default lives only in modules/junban
@@ -1227,10 +1286,10 @@ def test_the_closed_doors_are_gone_and_the_links_block_holds_three_pages_each_in
     assert not gone & set(catalog.ROW)
     block = catalog.ROW["surasura"]
     assert (block.section, block.kind, block.options) == ("app", "links", ("github", "discord", "website"))
-    assert catalog.ROWS[-1] is block                                   # the App section's last block, its own
+    assert catalog.rows("app")[-1] is block                            # the App chapter's last block, its own
     assert {S.LINK_URLS[p] for p in block.options} == {S.STAR_URL, S.DISCORD_URL, S.WEBSITE_URL}
     assert all(label and tip for label, tip, _url in S.LINKS.values())
-    assert catalog.ROW["how_parsing_works"].section == "parsing"       # where it belongs, never in the block
+    assert catalog.ROW["how_parsing_works"].section == "words"         # where it belongs, never in the block
     assert catalog.ROW["enable_youtube_preview"].door == ("youtube-preview",)
     assert "extract" not in catalog.doors() and "youtube-downloader" not in catalog.doors()   # + Add has them
 
@@ -1293,18 +1352,17 @@ def test_the_three_move_cards_sit_together_in_anki_and_mining_known_swap_ignore(
     # is on (`read_known_signal`), so their cards show only then — Known's always (the plain sync reads it too)
     # (FS-2: Swap's own setting, *Swap gives*, is indented under its card — a sub row, inside the block; SWAP-ASK:
     # *Cards Surasura didn't make* under it)
-    ids = [r.id for r in catalog.ROWS]
-    at = ids.index("known_from_anki")
-    block = [rid for rid in ids[at:at + 5] if not catalog.ROW[rid].sub]
-    assert block == list(catalog.MOVE_ROWS) == ["known_from_anki", "loop_swap_flag", "loop_ignore_flag"]
-    assert ids[at:at + 5] == ["known_from_anki", "loop_swap_flag", "swap_in_place", "swap_not_ours",
-                              "loop_ignore_flag"]
-    for rid in catalog.MOVE_ROWS[1:]:
+    # S2: the three are the Flags chapter, in sight; *Swap gives* and *Cards Surasura didn't make* in its fold
+    ids = [r.id for r in catalog.rows("flags") if not r.adv and r.id not in catalog.PICTURES]
+    assert ids == list(catalog.MOVE_ROWS) == ["loop_swap_flag", "loop_ignore_flag", "known_from_anki"]    # S10: r7's
+    assert [r.id for r in catalog.rows("flags") if r.adv][:2] == ["swap_in_place", "swap_not_ours"]
+    for rid in catalog.MOVE_ROWS[:2]:
         row = catalog.ROW[rid]
-        assert (row.section, row.adv, row.kind, row.keys) == ("anki", False, "select", (rid,))
+        assert (row.section, row.adv, row.kind, row.keys) == ("flags", False, "select", (rid,))
         assert rid in _shown(CONNECT_ON, "ja") and rid not in _shown({}, "ja")
         assert len(row.tip.split()) <= 12 and row.help and rid in settings_placement.PLACED
-    assert [catalog.ROW[r].label for r in catalog.MOVE_ROWS] == ["✓ Known", "⇄ Swap", "✕ Ignore"]
+    assert [catalog.ROW[r].label for r in catalog.MOVE_ROWS] == \
+        ["⇄ Swap its sentence", "✕ Ignore the word", "✓ I know it"]        # S10: r7's words
     assert "delete freely" in catalog.ROW["loop_ignore_flag"].help
 
 
@@ -1312,8 +1370,9 @@ def test_a_moves_picks_never_offer_a_flag_another_move_holds():
     # why: one flag on a suspended card must mean one move (the reader's rule, `review_loop.move_flags`)
     settings = {"loop_ignore_flag": 7, "known_from_anki": ["suspended", "flag:2"]}
     picks = {r: [v for v, _l, _line in catalog.options(catalog.ROW[r], settings, "ja")] for r in catalog.MOVE_ROWS}
-    assert picks["loop_swap_flag"] == [1, 3, 4, 5, 6]                    # not Ignore's purple, not Known's orange
-    assert picks["loop_ignore_flag"] == [1, 4, 5, 6, 7]                  # not Swap's green, not Known's orange
+    # S10: the other move's flag is on offer — picking it swaps the two (`flag_swap`); Known's never is
+    assert picks["loop_swap_flag"] == [1, 3, 4, 5, 6, 7]                 # Ignore's purple a swap; not Known's orange
+    assert picks["loop_ignore_flag"] == [1, 3, 4, 5, 6, 7]               # Swap's green a swap; not Known's orange
     assert "flag:7" not in picks["known_from_anki"] and "flag:3" not in picks["known_from_anki"]
     assert "flag:1" in picks["known_from_anki"]                          # red is free once Ignore moved off it
     labels = S.OPTIONS["loop_swap_flag"]                                 # SWAP-GREEN: Swap's flag alone, suspend optional

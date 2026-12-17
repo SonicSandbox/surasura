@@ -1,0 +1,121 @@
+{
+ "length": {
+  "short": {
+   "text": "少年は首を傾げた。",
+   "word": [
+    5,
+    8
+   ],
+   "other": [],
+   "others": 0,
+   "title": "phrases_sample",
+   "episode": null,
+   "kind": null
+  },
+  "medium": {
+   "text": "次にお鍋にだしと醤油とみりんを入れて、火にかけます。",
+   "word": [
+    8,
+    10
+   ],
+   "other": [],
+   "others": 0,
+   "title": "auto_captions_punctuated",
+   "episode": null,
+   "kind": "youtube"
+  },
+  "long": {
+   "text": "そうすれば、もう針の山へ追い上げられる事もなくなれば、血の池に沈められる事もある筈はございません。",
+   "word": [
+    8,
+    9
+   ],
+   "other": [],
+   "others": 0,
+   "title": "蜘蛛の糸",
+   "episode": 1,
+   "kind": "book"
+  }
+ },
+ "line": {
+  "best": {
+   "text": "この地図、どこで手に入れたの？",
+   "word": [
+    2,
+    4
+   ],
+   "other": [],
+   "others": 0,
+   "title": "Hoshi Matsuri",
+   "episode": 3,
+   "kind": "anime"
+  },
+  "nearest": {
+   "text": "この地図によると、川沿いの道のほうが近いみたい。",
+   "word": [
+    2,
+    4
+   ],
+   "other": [
+    [
+     9,
+     12
+    ]
+   ],
+   "others": 1,
+   "title": "夜明けの旅団",
+   "episode": 1,
+   "kind": "anime"
+  }
+ },
+ "focus": {
+  "balanced": {
+   "text": "やっと気がついた。",
+   "word": [
+    3,
+    6
+   ],
+   "other": [],
+   "others": 0,
+   "title": "phrases_sample",
+   "episode": null,
+   "kind": null
+  },
+  "speaking": {
+   "text": "ごめん、ぼーっとしてて気がつかなかった。",
+   "word": [
+    11,
+    15
+   ],
+   "other": [],
+   "others": 0,
+   "title": "placed_episode",
+   "episode": null,
+   "kind": "drama"
+  },
+  "reading": {
+   "text": "ふと気がつくと、もう夜だった。",
+   "word": [
+    2,
+    6
+   ],
+   "other": [],
+   "others": 0,
+   "title": "phrases_sample",
+   "episode": null,
+   "kind": "book"
+  },
+  "anime": {
+   "text": "気がついたら、もう外は暗かった。",
+   "word": [
+    0,
+    4
+   ],
+   "other": [],
+   "others": 0,
+   "title": "placed_episode",
+   "episode": null,
+   "kind": "anime"
+  }
+ }
+}

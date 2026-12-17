@@ -90,6 +90,24 @@ def test_setups_look_again_starts_only_check_when_anki_miner_is_as_it_was(miner,
     assert again["anki_miner"] == first["anki_miner"]
 
 
+@pytest.mark.parametrize("supported", [False, True])
+def test_setup_export_only_omits_the_connection_when_supported(miner, tmp_path, monkeypatch, supported):
+    features = FEATURES_37 + (["settings-export-no-keys"] if supported else [])
+    miner.plan(app="3.7.0", features=features, export=dict(LAPIS_EXPORT, app_version="3.7.0"))
+    observed = []
+    original = anki_miner.api
+
+    def capture(path, args, **kwargs):
+        if args[0] == "settings-export":
+            observed.append("--no-keys" in args)
+        return original(path, args, **kwargs)
+
+    monkeypatch.setattr(anki_miner, "api", capture)
+    h.write_settings(target_language="ja", connect_anki_miner_path=miner.path)
+    assert verbs._anki_miner_setup(verbs.settings(), "ja", str(tmp_path / "job"))
+    assert observed == [supported]
+
+
 @pytest.mark.parametrize("lang", LANGS)
 def test_a_connect_run_after_setups_look_starts_only_its_export(miner, lang):
     # why: setup's look reads what a Connect run's first pick reads: kept by one, answered for the other

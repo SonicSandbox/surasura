@@ -26,7 +26,8 @@ asked for — `poke` — is never held), and nothing already running is stopped:
 again every BATTERY_EVERY_S): on a **gentle** PC (a laptop, a small or unplugged one) —
 - every background kind waits SETTLE_S more after the boot (its first paints' follow-ups);
 - and while another heavy job runs (`HEAVY`: a Generate, Connect making cards, the indexer, a re-order writing to
-  Anki, the sentence dictionary) — one heavy job at a time;
+  Anki, the sentence dictionary, New arrivals' estimates — while one is in the worker, `working`: Send report G2HMMV,
+  the indexer took 50.8 s beside them on a laptop) — one heavy job at a time;
 - an automatic Generate waits while Connect makes cards (`mine`: one batch's
   episode) — Connect's next step in turn waits while a Generate runs (`runner.Steps.blocked`, GENERATE_FIRST), so
   the Generate goes in at Connect's next step boundary;
@@ -55,7 +56,10 @@ from app.services import jobs as jobs_module
 
 BACKGROUND = frozenset({"indexer", "replan", "arrivals-ja", "arrivals-zh", "covers", "library-maintain",
                         "hato-update"})       # Hato-UP: hato's own daily update (`services.hato_update`)
-HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain"})
+HEAVY = frozenset({"generate", "mine", "indexer", "replan", "sentence-corpus", "library-maintain",
+                   "arrivals-ja", "arrivals-zh"})
+STEPWISE = frozenset({"arrivals-ja", "arrivals-zh"})   # heavy only while a step is in them (`working`): the arrivals
+#                                                       worker's job runs on through its idle minutes between estimates
 GENERATE = "generate"
 MINE = jobs_module.CONNECT_KIND
 
@@ -109,6 +113,17 @@ def press(kind, on):
         gentle.pressed(kind, on)
 
 
+def working(kind, on):
+    """A STEPWISE job says a step is in it (an estimate sent to the arrivals worker, until its answer): only then does
+    it hold the rest on a gentle PC. Nothing with no scheduler attached. Never raises."""
+    gentle = _current[0]
+    if gentle is not None:
+        try:
+            gentle.stepping(kind, on)
+        except Exception:
+            pass
+
+
 def wait_turn(kind, stopped, sleep=None):
     """Wait while `hold(kind)` names a reason and `stopped()` says no; `sleep(s)`: the caller's own (ended at its stop),
     default `time.sleep`. -> True when it waited."""
@@ -156,6 +171,7 @@ class Gentle:
         self._open = None               # the last state the rules read (a change reschedules)
         self._late = False              # the boot never told by START_HOLD_MAX_S (the watcher says so once)
         self._pressing = set()          # kinds a press waits on now (`press`): never held
+        self._stepping = set()          # the STEPWISE kinds with a step in them now (`working`)
         self._mark = None               # GEN-YIELD: GENERATE_WAITS while a Generate waits for Connect or runs
         self._mark_failed = False       # its take failed (said once, until one goes through)
 
@@ -189,6 +205,13 @@ class Gentle:
         with self._lock:
             (self._pressing.add if on else self._pressing.discard)(kind)
         if on:
+            self.registry.reschedule()
+
+    def stepping(self, kind, on):
+        """`working`'s: a step in `kind` or none; its end lets what it held go at once."""
+        with self._lock:
+            (self._stepping.add if on else self._stepping.discard)(kind)
+        if not on:
             self.registry.reschedule()
 
     def close(self):
@@ -232,12 +255,13 @@ class Gentle:
                 return None
             if not self._window_up(now, settle=True):
                 return WINDOW_FIRST                     # its settle (a gentle PC's)
-            return self._turn(kind, live, HEAVY)
+            return self._turn(kind, live, HEAVY, idle=STEPWISE - self._stepping)
 
     @staticmethod
-    def _turn(kind, live, heavy):
+    def _turn(kind, live, heavy, idle=()):
         for job in live:
-            if job.kind != kind and job.kind in heavy and job.state in (jobs_module.RUNNING, jobs_module.CANCELLING):
+            if job.kind != kind and job.kind in heavy and job.kind not in idle \
+                    and job.state in (jobs_module.RUNNING, jobs_module.CANCELLING):
                 return TURN.format(label=job.label)
         return None
 

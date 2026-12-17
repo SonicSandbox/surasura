@@ -121,11 +121,11 @@ def test_a_source_is_one_row_and_adding_it_again_turns_it_back_on(language):
         first = store.add_source(src)
         assert store.add_source(src + os.sep) == first                     # the same folder, written otherwise
         assert store.add_source(src.upper() if sys.platform == "win32" else src) == first
-        assert store.sources() == [{"id": first, "path": os.path.normpath(src), "on": True, "items": 0}]
+        assert store.sources() == [{"id": first, "path": os.path.normpath(src), "on": True, "items": 0, "placement": None}]
         assert store.stop_source(first) is not None                        # T6: a Change (its Undo reads it again)
         assert store.stop_source(first) is None                            # already off: nothing written
         assert store.sources() == []
-        assert store.sources(all=True) == [{"id": first, "path": os.path.normpath(src), "on": False, "items": 0}]
+        assert store.sources(all=True) == [{"id": first, "path": os.path.normpath(src), "on": False, "items": 0, "placement": None}]
         assert store.add_source(src) == first                              # back on, never a second row
         assert [s["on"] for s in store.sources(all=True)] == [True]
         rows = store.conn.execute("SELECT kind, placement, catalogue_only FROM roots WHERE id = ?", (first,)).fetchall()
@@ -878,11 +878,11 @@ def test_a_source_is_one_folder_whatever_its_spelling_for_the_refusals_and_for_a
         to_src = tmp_path / "to source"
         _junction(src, to_src)
         assert store.add_source(str(to_src)) == first                       # across a junction
-        assert store.sources() == [{"id": first, "path": os.path.normpath(src), "on": True, "items": 0}]
+        assert store.sources() == [{"id": first, "path": os.path.normpath(src), "on": True, "items": 0, "placement": None}]
         (tmp_path / "far").mkdir()
         new = store.add_source("\\\\?\\" + str(tmp_path / "far"))
         assert new != first and store.sources()[-1] == {"id": new, "path": str(tmp_path / "far"), "on": True,
-                                                        "items": 0}
+                                                        "items": 0, "placement": None}
         # each layer alone: the spelling read back...
         for how, spelled in spellings(src).items():
             assert ls.folder_path(spelled) == os.path.normpath(src), how

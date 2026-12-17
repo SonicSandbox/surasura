@@ -41,6 +41,8 @@ ALLOWED = {
                                                "record is written behind it",
     "settings_connect.py:MinerCard._answer": "instant: the ⭐ suggestion gives way to its link at once; its answer "
                                              "is written to star.json behind it",
+    "modules/junban/qt_fill_place.py:FillPlace._let_session_go": "instant: Back puts the options back at once; the "
+                                                                 "fill session's databases are closed behind it",
     # marked another way: the window's own status line names the wait (and its button waits) before the worker — the
     # scope's audit (§2) found these already reacting ("none")
     "anki_window.py:AnkiWindow.refresh_connection": "marked another way: ANKI_STATE_CHECKING painted on the state "

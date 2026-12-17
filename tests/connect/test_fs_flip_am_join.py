@@ -50,13 +50,14 @@ def test_an_in_place_swap_with_an_anki_miner_without_render_waits_for_the_update
     assert not any(op[0] == "add_note" for op in anki.log)
 
 
-def test_an_in_place_swap_whose_word_render_cant_find_still_falls_back_once(ledger, tmp_path, monkeypatch):
-    """Not the update case: Anki Miner has `render` but didn't find the word on that line — a new card instead, said
-    once, as FS-1 made it (AM-FIX's beside-the-old-card path then makes it)."""
+def test_an_in_place_swap_whose_word_render_cant_find_is_tried_again_never_a_new_card(ledger, tmp_path, monkeypatch):
+    """Not the update case: Anki Miner has `render` but didn't find the word on that line — before SWAP-FALLBACK a new
+    card instead; now a batch in doubt, tried again as any, the swap still in place (`test_swap_fallback.py`)."""
     anki = _card(Anki(), "ja")
     row = _in_place_swap(ledger, "ja", anki, monkeypatch, tmp_path)
     job = ledger.job_by_id(row["job_id"])
     steps = _steps(tmp_path, monkeypatch, anki, None)
-    assert steps.swap_in_place("ja", job, {"video": "a.mkv", "subtitle": "a.ass"}, _words("ja"), 1, ledger,
-                               swap.in_place_row(ledger, row["job_id"])) is None
-    assert swap._rows(ledger, "id = ?", (row["id"],))[-1]["kind"] == swap.NEW_CARD
+    done = steps.swap_in_place("ja", job, {"video": "a.mkv", "subtitle": "a.ass"}, _words("ja"), 1, ledger,
+                               swap.in_place_row(ledger, row["job_id"]))
+    assert done["doubt"] and done["outcomes"][0]["outcome"] == "uncertain"
+    assert swap._rows(ledger, "id = ?", (row["id"],))[-1]["kind"] == swap.IN_PLACE

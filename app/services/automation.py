@@ -499,6 +499,10 @@ class AutoGenerate:
         if wait > 0:
             self._arm(wait)             # only the limit is in the way: one alarm, replaced, never stacked
             return False
+        from app.services import journey
+        if journey.anki_reviewing(settings):
+            self._arm(journey.REVIEW_LOOK_S)    # REVIEW-LAG: you review in Anki — one Generate once you stop
+            return False
         self._last = now
         self.pending = False            # this run includes them (run_analyzer clears it as it starts)
         print("Anki brought in words you know now — generating in the background; the report is not opened.")

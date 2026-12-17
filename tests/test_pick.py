@@ -319,7 +319,10 @@ def test_a_written_out_line_is_chosen_over_a_kana_only_one(tmp_path):
 # --------------------------------------------------------------------------- #
 # The line
 # --------------------------------------------------------------------------- #
-def test_a_line_no_other_word_took_comes_first_unless_there_is_no_other(tmp_path):
+def test_a_line_no_other_word_took_comes_first_and_a_word_with_no_other_waits(tmp_path):
+    # CARDS-1213 (the learner's ruling, 2026-12-13): one card per line — it was a preference, and 「ギブアンドテイクだ」
+    # made three cards (ギブ, アンド, テイク) of one line. A word whose every line here is taken now waits for a line of
+    # its own (`line-taken`: said in the job's "left out", never a refusal)
     path = _srt(tmp_path, [(1, 3, "延長と貸し出し。"), (4, 6, "延長します。")])
     read, tokens = _read(path)
     listed = {("貸し出し", "カシダシ"): 0, ("延長", "エンチョウ"): 1}
@@ -328,8 +331,22 @@ def test_a_line_no_other_word_took_comes_first_unless_there_is_no_other(tmp_path
     assert words["延長"]["line_start"] == 4.0               # not the line 貸し出し took
     path = _srt(tmp_path, [(1, 3, "延長と貸し出し。")], "one-line.srt")
     read, tokens = _read(path)
-    words = _by_word(pick.pick(read, tokens, "ja", _known("と"), mode="list", listed=listed))
-    assert words["貸し出し"]["line_start"] == words["延長"]["line_start"] == 1.0     # no other: they share
+    got = pick.pick(read, tokens, "ja", _known("と"), mode="list", listed=listed)
+    assert list(_by_word(got)) == ["貸し出し"] and _by_word(got)["貸し出し"]["line_start"] == 1.0
+    assert [(w["word"], w["reason"], w["why"]) for w in got["not_offered"]] == [
+        ("延長", "line-taken", pick.REASONS["line-taken"])], "no other line: it waits, never shares"
+    everything = _by_word(pick.pick(read, tokens, "ja", _known("と"), mode="unknown"))
+    assert {"貸し出し", "延長"} <= set(everything), "*every new word* asked for each: they share (PROVISIONAL)"
+
+
+def test_a_line_another_words_card_holds_in_its_expansion_is_taken_too(tmp_path):
+    # the card of 小説 runs on into the next line (「この小説を」 → 「延長して読む。」): that line is its sentence too
+    path = _srt(tmp_path, [(1, 2, "この小説を"), (2, 3, "延長して読む。")])
+    read, tokens = _read(path)
+    listed = {("小説", "ショウセツ"): 0, ("延長", "エンチョウ"): 1}
+    got = pick.pick(read, tokens, "ja", _known("此の", "を", "為る", "て", "読む"), mode="list", listed=listed)
+    assert _by_word(got)["小説"]["line_expansion"] == [0, 1], "the setup: one card holds both lines"
+    assert "延長" not in _by_word(got) and got["not_offered"][0]["reason"] == "line-taken"
 
 
 def test_a_lines_other_new_words_are_counted_over_what_its_card_holds(tmp_path):

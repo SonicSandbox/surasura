@@ -16,7 +16,8 @@ from app.qt import screens, strings
 from app.qt import settings_strings as S
 from tests.qt.conftest import wait_until
 # (never the page tests' `_no_direct_save`: here the window's own settings service writes, as in use)
-from tests.qt.test_settings_page import _full_motion, _no_real_file_dialog, make_page, sp  # noqa: F401
+from tests.qt.test_settings_page import _full_motion, _no_real_file_dialog, sp  # noqa: F401
+from tests.qt.test_settings_page import make_page as _make_page
 from tests.qt.test_current import seeded  # noqa: F401  (the window over a seeded library)
 
 MPV = "C:\\Program Files\\mpv\\mpv.exe"
@@ -30,6 +31,15 @@ def _patch_dialog(monkeypatch, answer):
         return answer, filters
     monkeypatch.setattr(sp.QFileDialog, "getOpenFileName", dialog)
     return asked
+
+
+def make_page(*args, **kwargs):
+    """The page with Library's fold open (S2: *Videos open in* and *Books open in* are the fold's; *A finished
+    show's cards* is in sight)."""
+    page, store = _make_page(*args, **kwargs)
+    page.fold("library")
+    QApplication.processEvents()
+    return page, store
 
 
 def _choice(page, row_id):

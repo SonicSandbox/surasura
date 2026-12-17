@@ -153,3 +153,14 @@ def test_a_read_only_library_is_busy_and_a_refused_put_back_is_never_remembered_
     assert status == 503 and got["kind"] == "busy"
     assert _put_back(lib)[0] == 200, "a refused Put back is never remembered as queued"
     assert h.until(lambda: lib.store.item(item) is not None)
+
+
+def test_no_library_open_is_busy_before_anything_is_read():
+    """No writer (no library open in the window): 503 *busy*, Ukai says so and keeps the button."""
+    from types import SimpleNamespace
+
+    from app import door
+    route = youtube.put_back_route(lambda: None, landed=youtube.Landed())
+    with pytest.raises(door.RouteError) as raised:
+        route(SimpleNamespace(json=lambda limit=None: {"schema": 1, "video": VIDEO}))
+    assert raised.value.status == 503 and raised.value.kind == "busy"

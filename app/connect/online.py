@@ -161,9 +161,9 @@ _SAYS = (
     (re.compile(r"members[- ]only|join this channel|channel members", re.I), MEMBERS, False),
     (re.compile(r"live stream|is live|premieres? in|live event", re.I), LIVE, False),
     (re.compile(r"no (?:\w+ )?(?:captions|subtitles)|captions only|has no captions", re.I), NO_CAPTIONS, False),
-    (re.compile(r"HTTP Error 403", re.I), FORBIDDEN, False),     # (after the lasting reasons: trying again won't help)
     (re.compile(r"unavailable|removed|deleted|terminated|no longer available|does not exist|not available",
                 re.I), REMOVED, False),
+    (re.compile(r"HTTP Error 403", re.I), FORBIDDEN, False),     # (after the lasting reasons, before offline)
     (re.compile(r"getaddrinfo|network is unreachable|timed out|connection|resolve host|offline|errno 110|"
                 r"unable to download webpage", re.I), OFFLINE, True),
 )

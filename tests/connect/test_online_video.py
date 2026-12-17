@@ -806,9 +806,11 @@ def test_the_403_line_is_said_with_its_episodes_title_in_needs_you(steps, fake_m
     ("ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age. HTTP Error 403: Forbidden", online.AGE),
     ("ERROR: [youtube] dQw4w9WgXcQ: Private video. HTTP Error 403: Forbidden", online.PRIVATE),
     ("ERROR: unable to download webpage: HTTP Error 403: Forbidden", online.FORBIDDEN),
+    ("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. The uploader has not made this video available in your country. HTTP Error 403: "
+     "Forbidden", online.REMOVED),
     ("ERROR: unable to download video data: HTTP Error 404: Not Found", online.FAILED.format(
         why="ERROR: unable to download video data: HTTP Error 404: Not Found")),
-], ids=["age-first", "private-first", "403-not-offline", "404-unchanged"])
+], ids=["age-first", "private-first", "403-not-offline", "not-here-first", "404-unchanged"])
 def test_the_403_row_takes_its_place_among_the_others(message, words):
     # why: a video's own lasting reason still wins (age-restricted, private: trying again won't help); a 403 is never
     # read as offline ("unable to download webpage"); another HTTP error keeps the raw tail

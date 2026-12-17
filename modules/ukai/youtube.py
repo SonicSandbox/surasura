@@ -60,7 +60,7 @@ TICK = ("Surasura's YouTube downloader needs your OK first: open + Add → YouTu
 RISK_KEY = "youtube_risk_acknowledged"          # the downloader's own tick: one setting, also set from Ukai (v8)
 # Ukai ⚙'s line under that tick, what the OK is for there (UKAI-FOLLOW, Sonic 2026-12-17: a line of its own — the
 # tip's first line named bilibili.tv, which Ukai never sends; PROVISIONAL)
-RISK_NOTE = "▶ YouTube videos from Ukai wait until this is ticked"
+RISK_NOTE = "⏳ YouTube videos from Ukai wait for this tick"
 RUNNING = "These links are being downloaded already: their transcripts come into New arrivals as they're read."
 NO_LIBRARY = "No library is open in Surasura: send them again once one is."
 STARTED = "YouTube links from Ukai: downloading their transcripts ({n} links)…"

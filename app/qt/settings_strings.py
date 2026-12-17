@@ -834,7 +834,7 @@ OPTIONS = {
     "placing_rules": {"wait": "Wait here, in New arrivals", "top": "Top of Current", "after-show": "After its show",
                       "soon": "Soon", "goal": "Goal", "finished": "Finished"},
     "word_search_category": {"all": "All", "anime": "Anime", "liveaction": "Live action", "youtube": "YouTube"},
-    "text_size": {"S": "Small", "M": "Medium", "L": "Large"},
+    "text_size": {"S": "S", "M": "M", "L": "L"},                   # (r7: the full names in their tips, S12)
     # S12: short words, so the three fit half of App's grid at M (r7's half column)
     "app_motion": {"follow": "Windows", "full": "Full", "reduced": "Less"},
     "connect_card_pace": {"quiet": "Quiet", "auto": "Automatic", "fast": "Fast"},      # SETTINGS-PASS (PROVISIONAL)
@@ -843,6 +843,7 @@ OPTIONS = {
 OPTION_LINES = {}
 # An option's own tooltip (a choice's or a tablet's), where its label alone doesn't say it
 OPTION_TIPS = {
+    "text_size": {"S": "Small", "M": "Medium", "L": "Large"},
     "junban_only_markers": {"star": "High leverage: the words your journey stars",
                             "lopsided": "Lopsided: words that come almost entirely from one part of your library",
                             "reading": "Reading: words you'll read but essentially never hear"},

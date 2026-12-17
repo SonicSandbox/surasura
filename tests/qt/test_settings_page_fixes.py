@@ -709,3 +709,16 @@ def test_the_searchs_slash_key_is_a_small_inset_chip_not_the_fields_full_height(
     assert kbd.height() < search.height() * 0.75, (kbd.height(), search.height())
     assert abs(kbd.center().y() - search.rect().center().y()) <= 1
     search.deleteLater()
+
+
+@pytest.mark.parametrize("width", [1100, 1280])
+def test_text_size_says_s_m_l_beside_its_name_with_the_full_names_in_their_tips(qapp, width):
+    """S12 (r7): Text size's chips say S · M · L — Small · Medium · Large on their hover — so the row stands beside its
+    name in App's half column at 1100 and 1280 (with the full words it stacked, its control ~33 px under its name)."""
+    from tests.qt.test_settings_page import ALL_ON, make_page
+    page, _store = make_page(ALL_ON, "ja", size=(width, 2600))
+    view = page.row("text_size")
+    assert [(v, label, tip) for v, label, tip in view.controls[0]._options] == [
+        ("S", "S", "Small"), ("M", "M", "Medium"), ("L", "L", "Large")]
+    assert view.stacked is False and view.width() >= view.side_by_side()
+    page.close()

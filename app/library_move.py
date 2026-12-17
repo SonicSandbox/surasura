@@ -303,11 +303,13 @@ def _set_aside(path):
 
 
 def _keyed(library, lang):
-    """[(role, path)] of the files the local data folder keeps under this library's key for `lang`: the library store
-    and the kept text beside it (`token_index.kept_text_path`) — both named by the data folder's path."""
-    from app import token_index
+    """[(role, path)] of the files the local data folder keeps under this library's key for `lang`: the library store,
+    the kept text beside it (`token_index.kept_text_path`) and 鵜 Ukai's watch-time log
+    (`library_store.watch_log_path`) — all named by the data folder's path."""
+    from app import library_store, token_index
     data_dir = os.path.join(library, "data", lang)
-    return [("store", _store_db(library, lang)), ("kept_text", token_index.kept_text_path(lang, data_dir))]
+    return [("store", _store_db(library, lang)), ("kept_text", token_index.kept_text_path(lang, data_dir)),
+            ("watch_log", library_store.watch_log_path(lang, data_dir))]
 
 
 SIDECAR_SKIP = ("-wal", "-shm", "-journal", ".lock", ".wlock", ".part")

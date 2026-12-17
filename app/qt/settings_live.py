@@ -1365,6 +1365,9 @@ class Live(QObject):
             part["mark"].set_value(bool(paired), words)
         if part["forget"].isHidden() == bool(paired):
             part["forget"].setVisible(bool(paired))
+        told = getattr(self.page, "set_ukai_paired", None)     # its sub-rows: only while paired (UKAI-TIDY Q3)
+        if told is not None:
+            told(bool(paired))
 
     def forget_ukai(self):
         """*Forget Ukai*: the pairing let go on a worker (`Pairing.forget`: the next call from Ukai is refused at once);

@@ -142,10 +142,12 @@ def test_a_rendered_translation_is_the_new_cards_own(ledger, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("why", ["another note type", "deleted", "not on its line"])
-def test_a_swap_anki_would_take_or_render_cant_make_is_mined_as_before(ledger, why, tmp_path, monkeypatch):
+def test_a_swap_anki_would_take_is_mined_as_before_and_one_render_cant_make_is_rendered_again(ledger, why, tmp_path,
+                                                                                              monkeypatch):
     """Only the old card of Connect's own note type is the duplicate: a card of the learner's own note type, or one
-    deleted since (a *Bad card*'s), is mined — Anki takes it — and so is the word render didn't find on that line.
-    Nothing is added, stored or written; for another note type nothing is even rendered."""
+    deleted since (a *Bad card*'s), is mined — Anki takes it. The word render didn't find on that line is a batch in
+    doubt, rendered again (SWAP-NEW-CARD): `mine` would refuse it as the duplicate. Nothing is added, stored or
+    written; for another note type nothing is even rendered."""
     anki = _card(Anki(), "ja")
     row = _simple_swap(ledger, "ja", anki, monkeypatch)
     renders = []
@@ -155,8 +157,10 @@ def test_a_swap_anki_would_take_or_render_cant_make_is_mined_as_before(ledger, w
         anki.notes_[900]["modelName"] = "Japanese (recognition)"
     elif why == "deleted":
         del anki.notes_[900]
-    assert steps.swap_new_card("ja", ledger.job_by_id(row["job_id"]), {"video": "a.mkv", "subtitle": "a.ass"},
-                               _words("ja"), 1, ledger, row) is None
+    done = steps.swap_new_card("ja", ledger.job_by_id(row["job_id"]), {"video": "a.mkv", "subtitle": "a.ass"},
+                               _words("ja"), 1, ledger, row)
+    assert (done is None) == (why != "not on its line")
+    assert done is None or (done["doubt"] and done["outcomes"][0]["outcome"] == "uncertain")
     assert not any(op[0] in ("add_note", "store", "update", "delete_media") for op in anki.log)
     assert len(renders) == {"another note type": 0, "deleted": 0, "not on its line": 1}[why]
 
@@ -270,15 +274,16 @@ def test_while_you_review_nothing_is_stored_or_added(ledger, tmp_path, monkeypat
     assert not any(op[0] in ("add_note", "store") for op in anki.log)
 
 
-def test_render_without_a_sentence_or_its_files_is_mined_never_half_written(ledger, tmp_path, monkeypatch):
+def test_render_without_a_sentence_or_its_files_is_rendered_again_never_half_written(ledger, tmp_path, monkeypatch):
     anki = _card(Anki(), "ja")
     row = _simple_swap(ledger, "ja", anki, monkeypatch)
     rendered = _rendered(tmp_path, "ja")
     os.remove(rendered["files"][0])                                         # the clip render named isn't there
     steps = _steps(tmp_path, monkeypatch, anki, rendered)
     monkeypatch.setattr(steps, "_media_key", lambda lang, job: None)        # render's own names kept
-    assert steps.swap_new_card("ja", ledger.job_by_id(row["job_id"]), {"video": "a.mkv", "subtitle": "a.ass"},
-                               _words("ja"), 1, ledger, row) is None
+    done = steps.swap_new_card("ja", ledger.job_by_id(row["job_id"]), {"video": "a.mkv", "subtitle": "a.ass"},
+                               _words("ja"), 1, ledger, row)
+    assert done["doubt"] and done["outcomes"][0]["outcome"] == "uncertain"      # SWAP-NEW-CARD: never `mine`
     assert not any(op[0] in ("add_note", "store") for op in anki.log)
     with pytest.raises(ValueError):
         swap.add_new_card(anki, anki.notes_[900], {"fields": {"Sentence": ""}, "files": []}, MAPPING, ())

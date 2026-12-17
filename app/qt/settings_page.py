@@ -294,8 +294,8 @@ class Search(QWidget):
         self.kbd.setToolTip(S.SEARCH_KEY_TIP)
         row.addWidget(self.icon)
         row.addWidget(self.edit, 1)
-        row.addWidget(self.kbd)
-        self.setFocusProxy(self.edit)
+        row.addWidget(self.kbd, 0, Qt.AlignmentFlag.AlignVCenter)     # S12 (S3 #18): r7's small inset key, not
+        self.setFocusProxy(self.edit)                                  # the field's full height
         self.restyle()
 
     def restyle(self):

@@ -695,3 +695,17 @@ def test_swap_and_ignore_show_only_with_cards_made_for_you_and_known_always(qapp
     page._settle()
     assert page.rows["known_from_anki"].isVisibleTo(page)
     assert not page.rows["loop_swap_flag"].isVisibleTo(page) and not page.rows["loop_ignore_flag"].isVisibleTo(page)
+
+
+def test_the_searchs_slash_key_is_a_small_inset_chip_not_the_fields_full_height(qapp):
+    """S12 (S3 #18, r7's `.find kbd`): the `/` hint sits centred inside the search, its own height — it ran from the
+    field's top to its bottom."""
+    from PyQt6.QtWidgets import QApplication
+    search = sp.Search()
+    search.resize(520, search.height())
+    search.show()
+    QApplication.processEvents()
+    kbd = search.kbd.geometry()
+    assert kbd.height() < search.height() * 0.75, (kbd.height(), search.height())
+    assert abs(kbd.center().y() - search.rect().center().y()) <= 1
+    search.deleteLater()

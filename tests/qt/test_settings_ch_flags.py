@@ -243,6 +243,25 @@ def test_every_painted_word_goes_through_scrub(chapter_page, monkeypatch):
     assert any("Suspended" in t for t in seen) and any("suspended or not" in t for t in seen)
 
 
+def test_each_moves_name_stands_behind_its_glyph_box_and_the_glyph_is_said_once(chapter_page, monkeypatch):
+    """S12 (r7): ⇄ ✕ ✓ drawn as boxes before the three names, in their colours (the font's own glyphs were boxes);
+    the label drops its glyph (never twice) while the strings keep it, and the box paints it through scrub."""
+    from app import scrub
+    from app.qt import settings_strings as S
+    seen = []
+    real = scrub.shown
+    monkeypatch.setattr(scrub, "shown", lambda text: seen.append(text) or real(text))
+    page, _store = chapter_page()
+    for row_id, (glyph, colour) in sp.GLYPH_BOXES.items():
+        view = page.row(row_id)
+        assert view.glyph is not None and view.glyph.isVisibleTo(page), row_id
+        assert view.glyph.glyph == glyph and view.glyph.colour == colour
+        named = S.ROWS[row_id][0] if row_id in S.ROWS else ""
+        assert named.startswith(glyph) and not view.label.text().startswith(glyph), (row_id, view.label.text())
+        view.glyph.grab()
+        assert glyph in seen, row_id
+
+
 def test_a_list_in_a_moves_flag_never_crashes_the_build_or_a_refresh(chapter_page):
     # why (S12, the board's 12-16 note): a hand-edited list where one flag belongs crashed the page's refresh once;
     # the reader (`move_flags`) reads it as its default, and the page shows what the reader reads

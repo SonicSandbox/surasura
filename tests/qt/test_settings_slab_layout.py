@@ -148,6 +148,26 @@ def test_grid_lays_rows_two_to_a_line_in_catalog_order_at_960_and_one_column_at_
         slab.deleteLater()
 
 
+def test_a_short_name_in_a_half_column_stands_left_of_its_control_and_a_named_line_keeps_its_room(qapp):
+    """S12 (r7's App): in a half column *Motion* — a short name, its line behind its ? — needs only its own width
+    beside the control, so the name sits on its left (it stacked above at Medium before); *Updates* keeps its line in
+    sight (what it asks GitHub: `HELP_SHOWN`), so its words keep `settings-words-min`."""
+    slab, views = _slab("app", APP, picture=False)
+    try:
+        for view in views.values():
+            view.set_words(view.row.label, view.row.help)
+        _laid(slab, 960)
+        assert slab.main_split is True
+        motion = views["app_motion"]
+        assert motion.help.isHidden() and motion._words_least() < motion._words_min()
+        assert motion.stacked is False
+        assert motion.label.geometry().right() < motion.slot.geometry().left()
+        updates = views["updates"]
+        assert not updates.help.isHidden() and updates._words_least() == updates._words_min()
+    finally:
+        slab.deleteLater()
+
+
 def test_the_layout_follows_the_slabs_width_both_ways_without_being_asked(qapp):
     """The window narrowed and widened again: the slab's rows container's own resize stacks and splits it again — no
     pass over the page needed (a paused page resizes the slab with its layouts off)."""

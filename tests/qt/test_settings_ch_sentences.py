@@ -97,6 +97,47 @@ def test_the_practising_tiles_write_their_presets_lines_and_keep_the_tick(qapp, 
     page.close()
 
 
+def test_each_practicing_tile_carries_its_r7_mark_lit_only_with_its_tile(qapp, lines):
+    """S12 (r7): every Practicing tile draws its own mark over its name (`T.FOCUS_ICONS`) — bright on the chosen tile
+    and the one under the pointer, dim on the rest — and the brightness follows a choice and the pointer."""
+    page, _store = _page({"logic": {"sentence_sources": dict(catalog.SOURCE_PRESETS["real_speech"][0])}})
+    focus = _control(page, "sentence_sources")
+    presets = [v for v, _l, _k in sent.T.FOCUS_TILES]
+
+    def marks():
+        return [next(p for p in tile.slot.findChildren(sent._TileIcon) if p.parent() is tile.slot)
+                for tile in focus.tiles.tiles]
+
+    assert [m.icon for m in marks()] == [sent.T.FOCUS_ICONS[p] for p in presets]
+    assert all(not m.pixmap().isNull() for m in marks())
+    assert [m.bright for m in marks()] == [p == "real_speech" for p in presets]
+    focus.tiles._choose(presets.index("reading"))
+    assert [m.bright for m in marks()] == [p == "reading" for p in presets]
+    focus.tiles._hover = presets.index("anime")                 # the pointer over another tile: it brightens too
+    focus.tiles._light()
+    assert [m.bright for m in marks()] == [p in ("reading", "anime") for p in presets]
+    page.close()
+
+
+def test_the_tile_rows_stand_bare_with_their_chapter_and_keep_their_title_without_it(qapp, lines, monkeypatch):
+    """S12 (r7): a tile row whose chapter draws it (`catalog.UNTITLED`) shows no label, ? or line above its tiles —
+    the slab's question is its title; a page without the chapter's control keeps the row's title (never nameless)."""
+    from app.qt import settings_page as sp
+    page, _store = _page({})
+    for row_id in catalog.UNTITLED:
+        view = page.row(row_id)
+        assert view is not None and view.bare, row_id
+        assert not view.label.isVisibleTo(page) and not view.mark.isVisibleTo(page), row_id
+        assert view.controls and view.controls[0].isVisibleTo(page), row_id
+    page.close()
+    for row_id in catalog.UNTITLED:
+        monkeypatch.delitem(sp.CONTROLS, row_id, raising=False)
+    plain = sp.RowView(catalog.ROW["sentence_length"])
+    plain.set_words(S.ROWS["sentence_length"][0], "")
+    assert not plain.bare and plain.label.text() == S.ROWS["sentence_length"][0]
+    plain.deleteLater()
+
+
 def test_a_chip_press_makes_the_mix_your_own_and_lights_no_tile(qapp, lines):
     """A kind pressed: ▲ more, then ▼ less, then as the others — each press one write; no tile is lit while the
     lines are no preset's, and the line shown is Balanced's, *from anywhere*."""

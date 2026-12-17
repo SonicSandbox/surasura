@@ -487,8 +487,12 @@ def _one(store, language, miner, run_dir, v, stop, on_pct, beside, out):
         progress = anki_miner.read_progress(run_dir, run_id)
         if progress and progress.get("stages"):
             on_pct(percent(progress))
+    from app import locks
     try:
-        verdict = anki_miner.api(exe, ["transcribe", job_path], timeout=TRANSCRIBE_TIMEOUT, on_poll=poll)
+        with anki_miner.speech_turn("Making subtitles from the audio", stop):     # (Michi-YT3) one at a time
+            verdict = anki_miner.api(exe, ["transcribe", job_path], timeout=TRANSCRIBE_TIMEOUT, on_poll=poll)
+    except locks.Cancelled:
+        return "cancelled"
     except anki_miner.AnkiMinerError as e:
         log.warning("Anki Miner couldn't make a subtitle from %s's audio (asked again on the next press): %s",
                     v.video, e.message)

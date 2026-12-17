@@ -837,7 +837,7 @@ def restart_trash_clock(path):
             pass
 
 
-def backup_to_trash(path, move=False):
+def backup_to_trash(path, move=False, into=None):
     """Keep a dated copy of a user-data file in the `.trash` folder beside it, before it is replaced.
 
     `KnownWord.json` -> `.trash/KnownWord.<YYYYmmdd-HHMMSS>.json` (`-1`, `-2`, ... if that name is
@@ -851,14 +851,18 @@ def backup_to_trash(path, move=False):
     A copy is whole or absent: it is written under a short `.part` name of this writer's own, flushed to
     disk and checked, and only then renamed to its dated name. Written in place, a copy cut off part way
     (the store's helper ended by Stop and quit, a crash, a power cut) left a short file that looked like a
-    good backup; now it can leave only a `.part`, which nothing reads."""
+    good backup; now it can leave only a `.part`, which nothing reads.
+
+    `into` (YT3): the folder whose `.trash` keeps it, when that isn't the file's own (a heard video's machine
+    transcript waits in the local data folder; its copy sits beside the transcript that replaced it). With `move`, the
+    file is copied, checked and only then removed — the two folders may be on two drives, where a rename can't go."""
     if not os.path.isfile(path):
         return None
-    trash = os.path.join(os.path.dirname(path), ".trash")
+    trash = os.path.join(into if into is not None else os.path.dirname(path), ".trash")
     os.makedirs(trash, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(path))
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    if move:
+    if move and into is None:
         return _rename_dated(path, trash, stem, stamp, ext)
     import tempfile
     fd, part = tempfile.mkstemp(prefix=".", suffix=".part", dir=trash)
@@ -870,13 +874,16 @@ def backup_to_trash(path, move=False):
         with open(path, "rb") as a, open(part, "rb") as b:
             if a.read() != b.read():
                 raise OSError("the backup copy did not match the original")
-        return _rename_dated(part, trash, stem, stamp, ext)
+        kept = _rename_dated(part, trash, stem, stamp, ext)
     except BaseException:
         try:
             os.remove(part)
         except OSError:
             pass
         raise
+    if move:
+        os.remove(path)
+    return kept
 
 
 def _rename_dated(src, trash, stem, stamp, ext):

@@ -287,7 +287,8 @@ def test_online_of_reads_the_link_and_names_from_the_item(monkeypatch):
     monkeypatch.setattr(play, "online_link", lambda language, rel, record=None: (LINK, None))
     item = {"source_type": "youtube", "rel_path": "Processed/日本語の練習/会話 第1話 [dQw4w9WgXcQ].txt"}
     assert online.of("ja", item) == {"site": "youtube", "url": LINK,
-                                     "names": ["日本語の練習", "会話 第1話 [dQw4w9WgXcQ]"], "captions": None}
+                                     "names": ["日本語の練習", "会話 第1話 [dQw4w9WgXcQ]"], "captions": None,
+                                     "heard": False}
     assert online.of("ja", {"source_type": "subtitle", "rel_path": "Library/Show/01.srt"}) is None
     assert online.of("ja", {"source_type": "youtube", "rel_path": "会話 [dQw4w9WgXcQ].txt"})["names"] == \
         ["会話 [dQw4w9WgXcQ]", "会話 [dQw4w9WgXcQ]"]

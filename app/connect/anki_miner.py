@@ -1550,6 +1550,20 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
         return done
 
 
+SPEECH_LOCK = "speech"      # Michi-YT3: `locks.SHARED` — one speech-model run at a time on the computer
+
+
+def speech_turn(verb, should_stop=None):
+    """Michi-YT3: the `speech` lock around one speech-model run — the downloader's hearing, Connect's TRANSCRIBE fetch,
+    no-subs' *Make them from the audio* — so two never hear at once on the computer, whatever the install (large-v3
+    holds ~3 GB and every core it is given). Waited for; `should_stop()` true ends the wait (`locks.Cancelled`). A lock
+    folder this process can't open: no lock, the run goes. -> a context manager."""
+    from app import locks
+    if locks.unopenable(SPEECH_LOCK):
+        return contextlib.nullcontext()
+    return locks.take(SPEECH_LOCK, verb, wait=None, cancel=_Asked(should_stop) if should_stop is not None else None)
+
+
 class _Asked:
     """A job's `should_stop()` as the `threading.Event` `locks.take` waits on: set once Stop is pressed."""
 

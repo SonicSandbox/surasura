@@ -95,10 +95,13 @@ def test_never_past_the_downloaders_switch_or_its_risk_tick(run, monkeypatch):
         kind = "risk" if words == youtube.TICK else "refused"        # (v8: only the missing tick, offered in Ukai)
         assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": words, "kind": kind})
     held["settings"] = dict(ON)
+    real = sys.modules["modules.youtube_downloader"]
     monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)      # (the downloader's folder gone)
     assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": youtube.ABSENT, "kind": "refused"})
     held["settings"] = "not settings"                                          # (unreadable: no switch, no tick)
-    monkeypatch.delitem(sys.modules, "modules.youtube_downloader")
+    # (its folder back: the same module, never a fresh import — `refused` reads its words now, and a second copy
+    # would leave the next tests patching one copy while the window imports the other)
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader", real)
     assert _ask(d, _links(LINKS))[1]["why"] == youtube.OFF
     assert started == []
 

@@ -140,7 +140,7 @@ def page_settings(settings):
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
     out = {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
-           "known_score": known_score(settings)}
+           "known_score": known_score(settings), "study_order": study_order(settings)}
     from app.connect.sentences import ALLOWED, spoilers_of
     mode = spoilers_of(settings)
     if mode != ALLOWED:         # SPOILER-SAFE: a word with no line says it waits (C1); Allowed, no key: the page as before
@@ -155,6 +155,15 @@ def known_score(settings):
     from app.services.view_rows import SCORES
     value = (settings or {}).get("known_score")
     return value if value in SCORES else "words"
+
+
+def study_order(settings):
+    """JOURNEY-STUDY-ORDER: Settings' study order (`settings_manager.study_order`: "content" · "priority"), the order the
+    page opens on — By leverage is the priority list's rows across the journey (`orders.freq`), Junban's own order. In
+    the head at the render, never in the render signature: the door's state answer carries a later change, as
+    `known_score`'s."""
+    from app.settings_manager import study_order as _study_order
+    return _study_order(settings)
 
 
 def sentences_of(row, per_word):
@@ -1318,7 +1327,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
           pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
-    priority list's records (*Most frequent first*; None: no such order), `facts` `store_facts`' (None: no store),
+    priority list's records (*By leverage*: Junban's order across the journey; None: no such order), `facts` `store_facts`' (None: no store),
     `backlog` the Anki backlog's keys, `cards` their sentences (`card_sentences`: a carded word's 11th field, the
     number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),

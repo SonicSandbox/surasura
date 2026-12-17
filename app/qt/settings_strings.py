@@ -233,7 +233,6 @@ DOORS = {
     "koe": ("Speech settings…", "Set the API key, voice and delivery for spoken sentences"),
     "sentence-dictionary": ("Export", "Exports Surasura Corpus for Yomitan"),
     "frequency-lists": ("Add…", "Add or remove a frequency list"),
-    "stats": ("Open…", "Opens your stats: words known over time, cards made, hours watched, coverage by show"),
     "unmined-words": ("Words…", "Opens the words whose cards you deleted in Anki: Surasura never mines them again, "
                                 "unless you allow one"),
     "library-folders": ("Manage folders…", "Opens your folders: stop reading one, read a skipped one again, or look "
@@ -744,9 +743,6 @@ ROWS = {
                                    "source sentence dictionary"),
     "frequency_lists": ("Add a frequency list", "Shows its tier beside each word", "Add or remove a frequency list",
                         "add frequency list"),
-
-    "stats": ("Your stats", "Words known over time, cards made, hours watched, coverage by show",
-              "Open your stats", "stats statistics progress hours coverage known words cards made"),
 
     # App
     "text_size": ("Text size", "Applied when Surasura restarts: it offers to at once", "The window's text size",

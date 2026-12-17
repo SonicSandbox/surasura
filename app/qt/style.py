@@ -381,6 +381,10 @@ QPushButton#settingsnavitem {{ background: transparent; color: {t['nav-unlit']};
 QPushButton#settingsnavitem:hover {{ color: {t['nav-lit']}; border: 0; }}
 QPushButton#settingsnavitem:checked {{ background: {c['settings-nav-lit']}; color: {t['nav-lit']}; }}
 QPushButton#settingsnavitem:focus {{ border: 2px solid {c['accent']}; padding: {round(6 * f) - 2}px {round(9 * f) - 2}px; }}
+QPushButton#settingsnavitem[kind="stats"]:checked {{ color: {c['accent']}; border-left: 3px solid {c['accent']};
+  border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: {round(9 * f) - 3}px; }}
+QPushButton#settingsnavitem[kind="stats"]:checked:focus {{ border: 2px solid {c['accent']}; border-left: 3px solid {c['accent']};
+  padding: {round(6 * f) - 2}px {round(9 * f) - 2}px {round(6 * f) - 2}px {round(9 * f) - 3}px; }}
 QWidget#settingsfind {{ background: {c['cut']}; border: 0; border-top: 1px solid {c['cut-wall-top']};
   border-bottom: 1px solid {c['cut-wall-low']}; border-radius: {theme.RADII['button']}px; }}
 QLineEdit#settingssearch {{ background: transparent; color: {t['search']}; border: 0; padding: 0;
@@ -390,6 +394,49 @@ QLabel#settingskbd {{ color: {t['kbd']}; border: 1px solid {c['line-hi']}; borde
 QWidget#settingsslab {{ background: {c['slab']}; border: 0; border-top: 1px solid {c['line-hi']};
   border-bottom: 1px solid {c['groove']}; border-radius: {theme.RADII['r']}px; }}
 QWidget#settingsslab[tint="true"] {{ background: {c['settings-slab-tint']}; }}
+QWidget#statsbody {{ background: {c['content']}; }}
+QLabel#statseyebrow {{ color: {c['accent-2']}; {font('eyebrow')} letter-spacing: 0.12em; }}
+QLabel#achgroup {{ color: {c['ink-dim']}; {font('eyebrow')} letter-spacing: 0.12em; }}
+QLabel#achringvalue {{ color: {c['ink']}; {font('hero-title')} }}
+QLabel#achfigurevalue {{ color: {c['ink']}; {font('arrival-number')} }}
+QPushButton[kind="achfigure"] {{ background: transparent; border: 0; padding: 0; text-align: left; }}
+QPushButton[kind="achfigure"]:focus {{ border: 1px solid {c['ring']}; border-radius: 6px; }}
+QWidget#achcard {{ background: {c['raised']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+QLabel#achmark {{ border-radius: 19px; border: 1px dashed {c['line-hi']}; color: {c['ink-dim']}; {font('mini')} }}
+QLabel#achmark[tone="earned"] {{ border: 1px solid {c['accent-deep']}; background: {c['accent-wash']};
+    color: {c['accent']}; {font('body')} }}
+QLabel#achmark[tone="rare"] {{ border: 1px solid {c['accent-2']}; color: {c['accent-2']}; {font('body')} }}
+QLabel#achstate {{ color: {c['ink']}; {font('hero-sub')} }}
+QLabel#achstate[tone="earned"] {{ color: {c['ink-dim']}; }}
+QLabel#statshero {{ color: {c['ink']}; {font('hero-title')} }}
+QLabel#statsherosub, QLabel#statsnote {{ color: {c['ink-dim']}; {font('hero-sub')} }}
+QLabel#statsh2 {{ color: {c['ink']}; {font('panel-title')} }}
+QLabel#statscardlabel {{ color: {c['ink-dim']}; {font('row-sub')} }}
+QLabel#statscardvalue {{ color: {c['ink']}; {font('arrival-number')} }}
+QLabel#statscardsub {{ color: {c['ink-dim']}; {font('row-sub')} }}
+QLabel#statscardsub[tone="up"] {{ color: {c['ok']}; }}
+QPushButton[kind="statschip"] {{ background: {c['bg']}; color: {c['ink-dim']}; border: 1px solid {c['line']};
+  border-radius: 7px; min-height: {px(26)}; padding: 0 {px(10)}; {font('status-pill')} }}
+QPushButton[kind="statschip"]:hover {{ color: {c['ink']}; border-color: {c['accent']}; }}
+QPushButton[kind="statschip"]:checked {{ background: {c['accent-wash']}; color: {c['ink']}; border-color: {c['accent']}; }}
+QPushButton[kind="statschip"]:focus {{ border: 2px solid {c['accent']}; padding: 0 {round(10 * f) - 1}px; }}
+QTreeWidget#statstable {{ background: transparent; border: 0; color: {c['ink']}; {font('body')} font-weight: 400; }}
+QTreeWidget#statstable::item {{ padding: {px(6)} 0; border-bottom: 1px solid {c['line']}; }}
+QTreeWidget#statstable::item:selected {{ background: {c['accent-wash']}; color: {c['ink']}; }}
+QLabel#statscardvalue2 {{ color: {c['ink']}; {font('body')} }}
+QLabel#statsbadge {{ color: {c['ink']}; {font('body')} }}
+QLabel#statsbadge[tone="ready"] {{ color: {c['ring']}; }}
+QLabel#statspill {{ color: {c['ink-dim']}; border: 1px solid {c['line-hi']}; border-radius: 11px; padding: 3px 10px;
+    {font('hero-sub')} }}
+QLabel#statspill[tone="full"] {{ color: {c['ok']}; border-color: {c['ok']}; }}
+QLabel#statspill[tone="light"] {{ color: {c['warn']}; border-color: {c['warn']}; }}
+QLabel#statsweek {{ color: {c['ink-dim']}; {font('body')} }}
+QLabel#statsweek[tone="good"] {{ color: {c['ok']}; }}
+QLabel#statsweek[tone="plain"] {{ color: {c['ink']}; }}
+QLabel#statsweek[tone="low"] {{ color: {c['warn']}; }}
+QLabel#statsmini {{ color: {c['ink']}; {font('arrival-number')} }}
+QWidget#statswell {{ background: {c['bg']}; border-radius: {theme.RADII['button']}px; }}
+QLabel#statsstatus {{ color: {c['ink-dim']}; {font('footer')} font-weight: 400; }}
 QLabel#settingshead {{ color: {t['label']}; {font('settings-head')} }}
 QLabel#settingslabel {{ color: {t['label']}; {font('settings-label')} }}
 QLabel#settingssublabel {{ color: {t['sub-label']}; {font('settings-label')} font-weight: 500; }}

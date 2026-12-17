@@ -298,6 +298,9 @@ def test_the_bug_press_with_picture_mode_stays_quick(main, person):
 # Every `drawText` / `drawStaticText` in app/qt whose text isn't `scrub.shown(...)` itself, with why it can't draw a
 # name or a path (or where it was scrubbed first). A new painter fails here until it is one or the other.
 DRAWN = {
+    ("stats_page.py", "KnownChart.paintEvent", "_n(round(top * k / 3))"): "a count on the chart's axis",
+    ("stats_page.py", "KnownChart.paintEvent", "words"): "a milestone: a count of words (strings.STATS_CHART_MARK)",
+    ("stats_piyo.py", "SkillsChart.paintEvent", "name"): "a skill's name (strings.STATS_SKILL_NAMES)",
     ("frame.py", "KnownCorner.paintEvent", "number"): "a count",
     ("frame.py", "KnownCorner.paintEvent", "word"): "the word 'known'",
     ("needs.py", "paint_stone", "text"): "a count on its stone",

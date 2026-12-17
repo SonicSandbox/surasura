@@ -544,9 +544,6 @@ ROWS = (
     _row("sentence_dictionary_source", "export", "toggle", ("sentence_dictionary_source",), adv=True),
     _row("frequency_lists", "export", "door", adv=True, door=("frequency-lists",)),
 
-    # Sonic's feature 1 (2026-12-13): the Stats window, read only
-    _row("stats", "app", "door", door=("stats",)),
-
     # App (no theme picker: one theme in 3.0, RS-1)
     _row("text_size", "app", "choice", ("text_size",), options=("S", "M", "L")),
     _row("app_motion", "app", "choice", ("app_motion",), options=("follow", "full", "reduced")),

@@ -72,6 +72,29 @@ def test_the_door_answers_only_when_the_record_is_newer_than_the_page(undo):
     assert journey_door.READERS["helps"] == ("app.journey_render", "helps_door_state")
 
 
+@pytest.mark.parametrize("language,helps", [("ja", {"眼鏡": "散歩"}), ("zh", {"眼镜": "散步"})])
+def test_render_puts_the_marks_in_the_head_only_from_the_current_plans_record(undo, tmp_path, language, helps):
+    """The render itself (review finding 6): the head carries `helps` from a record made for the plan in results/ —
+    and none from a record made for another plan (a Generate since 順's last re-order), so a page never shows marks
+    for an order Anki no longer holds. Real lines: the bundled sample's (test_journey_render_shape)."""
+    import gzip
+    from unittest.mock import patch
+    from app import static_html_generator as shg
+    from tests.test_journey_render_shape import _rows, _stats
+    rows = _rows(language, 3)
+
+    def head(plan):
+        with gzip.open(os.path.join(str(tmp_path), journey_render.PLAN_FILE), "wb") as f:
+            f.write((json.dumps({"run_signature": "run-1", "order_free_signature": plan}) + "\n").encode("utf-8"))
+        with patch.object(shg, "RESULTS_DIR", str(tmp_path)), \
+                patch.object(shg, "PRIORITY_CSV", os.path.join(str(tmp_path), "priority_learning_list.csv")):
+            return journey_render.render(language, rows=rows, priority=rows, stats=_stats(3), settings={}).head
+
+    undo.save_helpers(language, helps, PLAN)
+    assert head(PLAN).get("helps") == helps
+    assert "helps" not in head("a-newer-plan")                              # another plan's record: no marks
+
+
 def test_the_plans_stamp_is_the_plan_files_header(tmp_path):
     import gzip
     assert journey_render.plan_run(str(tmp_path)) is None
@@ -149,3 +172,39 @@ def test_no_helps_in_the_head_no_marks_and_nothing_breaks(tmp_path):
         errs = e.errors()
     assert not errs, errs
     assert marks == 0
+
+
+@needs_edge
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_list_view_shows_and_clears_the_mark_after_a_door_change(tmp_path, lang):
+    """List view (review finding 7): the door's state answer redraws the list too — the pulled word's card gains
+    *⇡ for <word>*, the other cards none, and `{}` (a record from another plan) clears it."""
+    parts = fx.build(lang, 30)
+    pulled, _kept = _first_two_words(parts)
+    helped = "散歩" if lang == "ja" else "散步"
+    path = os.path.join(str(tmp_path), f"list-{lang}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fx.assemble(parts))
+    marks = ("Array.from(document.querySelectorAll('#stage .lc .hp'))"
+             ".map(h => [h.closest('.lc').textContent, h.textContent])")
+    door = ("window.__J_FAKE_DOOR = async (route) => route === 'state' ? { ok: true, at: Date.now(), "
+            "helps: { words: %s } } : { ok: false, kind: 'not_yet' }")
+    with Edge() as e:
+        e.open(_url(path), seconds=30)
+        e.evaluate("localStorage.clear()")
+        assert e.open(_url(path), seconds=30)
+        e.evaluate("window.__J.toggleList()")
+        cards = e.evaluate("document.querySelectorAll('#stage .lc').length")
+        before = e.evaluate(marks)
+        e.evaluate(door % json.dumps({pulled: helped}, ensure_ascii=False))
+        e.evaluate("window.__J.readState()")
+        shown = e.evaluate(marks)
+        e.evaluate(door % "{}")
+        e.evaluate("window.__J.readState()")
+        cleared = e.evaluate(marks)
+        errs = e.errors()
+    assert not errs, errs
+    assert cards >= 2 and before == [], (cards, before)
+    assert len(shown) == 1, shown                          # only the pulled word's card
+    assert pulled in shown[0][0] and shown[0][1] == f"⇡ for {helped}", shown
+    assert cleared == [], cleared

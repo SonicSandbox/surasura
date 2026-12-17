@@ -4807,6 +4807,13 @@ class ShellWindow(QMainWindow):
                 self._when_booted(self._warm_settings)         # SETTINGS-OPEN 2: Settings' first open made lighter
         else:
             self.scan_covers()
+        # YT-DOOR: the doors' modules looked for (+ Add's *YouTube or bilibili…* reads them). Only Settings, the Anki
+        # window and setup asked before: a start on another tab left the entry out until one of them was opened.
+        from app.qt import windows
+        if self._framed:
+            self._when_booted(windows.look)
+        else:
+            windows.look()
         self._start_looks()                                    # --- SRC W1b: the first look after start (full)
 
     def _warm_settings(self):

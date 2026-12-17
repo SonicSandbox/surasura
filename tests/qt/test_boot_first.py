@@ -203,3 +203,20 @@ def test_the_warm_does_nothing_once_settings_is_made(gated, monkeypatch):
     gated.win._warm_settings()
     assert ran == []
 
+
+
+def test_the_doors_modules_are_looked_for_once_the_window_booted(gated, monkeypatch):
+    # YT-DOOR: + Add's *YouTube or bilibili…* shows only once the window looked for its module; the window asks after
+    # its first frame, and in the app (a window with its duties) only once it booted, never beside the first view.
+    from app.qt import windows
+    asked = []
+    monkeypatch.setattr(windows, "look", lambda: asked.append(gated.services.boot.is_set()))
+    gated.services.library = _Reader(_view(loading=True))
+    gated.win.start_duties()
+    asked.clear()                                               # (a paint before the duties looked at once: no gate yet)
+    gated.win._frame_flushed()                                  # the first frame, as `main`'s window gets it
+    _settle()
+    assert asked == [], "looked for before the window booted"
+    gated.win.show_library(_view(loading=False))
+    assert wait_until(lambda: asked), "the window never looked for the doors' modules"
+    assert all(asked)

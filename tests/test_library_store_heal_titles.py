@@ -563,6 +563,32 @@ def test_a_keep_apart_carried_by_an_earlier_join_in_the_repair_still_holds(langu
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_the_repairs_undo_gives_a_carried_keep_apart_back_byte_for_byte(language):
+    """KEEP-APART: the same answer, carried to his `<show>` by the repair's join, goes back to hato's long-titled title
+    with the repair's one Undo — meta.kept_apart byte for byte as it was, never a pair left on his `<show>` (it would
+    keep `<show>` and `<show>!` apart for good, an answer he never gave about them)."""
+    store, data_dir = _empty(language)
+    src = _source_root()
+    w = names(language)
+    with store:
+        root = store.add_source(src)
+        his, ids = _id_and_cover(store, language, data_dir, root, src, w[81], f"{w[81]} {w[82]} {w[83]}")
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(ls.Store, "_same_show_folder", lambda self, fk, rel, cache=None, **_kw: None)
+            rels = _take(store, language, data_dir, root, src, {f"{w[81]}!": (3,)}, before_a8=False)
+        bang = _work_of(store, rels[f"{w[81]}!"][0])
+        assert store.keep_apart([ids, bang])
+        before = store.meta()["kept_apart"]
+        _unmark(store, ls.TITLES_HEALED)
+        change = store.heal_titles()
+        assert change is not None and ids not in _works(store)
+        assert json.loads(store.meta()["kept_apart"]) == [sorted([his, bang])], "carried to his title"
+        store.undo(change)
+        assert ids in _works(store)
+        assert store.meta()["kept_apart"] == before, "the Undo gives his answer back as it was"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_hatos_title_whose_show_another_title_holds_is_never_joined_beside_its_video(language, monkeypatch):
     """hato's drops stand as a title of their own, but the show their records name is another title's (its AniList id):
     the repair leaves them to the show's own rules, never joining them into the title beside their video."""

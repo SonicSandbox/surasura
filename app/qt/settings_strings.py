@@ -501,7 +501,7 @@ ROWS = {
                           "Backfill fills each card's empty SentenceFurigana from its sentence",
                           "furigana reading ruby fill ふりがな"),
     "backfill_pitch": ("Fill アクセント", "The word's pitch accent, when a card has none",
-                       "Backfill fills each card's empty PitchPosition: one word only, never a phrase or a name",
+                       "Backfill fills each card's empty PitchPosition: a phrase takes its first word's, a name none",
                        "pitch accent fill アクセント"),
     "junban_backfill_cards": ("Which cards", "The deck is chosen in Backfill’s window",
                               "All: every card except known new ones. New only: unstudied cards.",

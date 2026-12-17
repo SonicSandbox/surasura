@@ -1360,15 +1360,20 @@ def _anki_miner_setup(loaded, lang, run_dir, held=None):
             kept = None                 # read from Anki Miner, which writes the file itself
     if kept is not None:
         info, profile, mapping, export = kept
+        anki_miner.card_program(miner, info)
     else:
         name = loaded.get("connect_anki_miner_profile") or "Surasura"
         try:
             while True:
                 info, listed = looked or (anki_miner.version(miner), anki_miner.profiles(miner))
+                anki_miner.card_program(miner, info)
                 try:
                     profile = anki_miner.choose_profile(info, listed, name)    # 3.7: else your active one
                     os.makedirs(run_dir, exist_ok=True)
-                    export = anki_miner.settings_export(miner, lang, export_path, profile)
+                    if "settings-export-no-keys" in (info.get("features") or ()):
+                        export = anki_miner.settings_export(miner, lang, export_path, profile, no_keys=True)
+                    else:
+                        export = anki_miner.settings_export(miner, lang, export_path, profile)
                 except anki_miner.AnkiMinerError:
                     if looked is None:
                         raise

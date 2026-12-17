@@ -17,13 +17,6 @@ from app.qt import settings_strings as S
 MODULES = ("settings_strings", "settings_words_strings", "settings_sentences_strings", "settings_ch_cards_strings",
            "settings_ch_flags_strings", "settings_ch_shelf_strings", "settings_tools_strings")
 MOST_TIP_WORDS = 12
-# Tooltips still over 12 words at S12: each is the row's whole explanation today, and its shorter words are a words
-# call (Sonic's): listed for the lead, never added to. A row's tip shortened leaves this list (the test says so).
-LONG_TIPS = frozenset({
-    "level", "target_coverage", "zh_script", "paren_readings", "names_katakana", "names_kanji", "names_work_terms",
-    "names_zh_terms", "max_chars", "card_sound_add", "junban_write_frequency", "connect_enabled",
-    "connect_prestudied_only", "connect_backlog_cap", "connect_spot_every_episode", "connect_remake",
-    "unmined_words", "known_score", "sentence_dictionary", "put_back"})
 # A help on two lines on purpose: Anki Miner's credit line (its maker's own words, kept as written)
 TWO_LINES = frozenset({"anki_miner"})
 CODE_NAME = re.compile(r"`|\b[a-z]+(?:_[a-z0-9]+)+\b")       # a backtick, or a snake_case key (`junban_order_all`)
@@ -65,10 +58,8 @@ def _shown(row):
 
 
 def test_every_rows_tooltip_is_twelve_words_at_most():
-    over = {row.id: _words(row.tip) for row in catalog.ROWS if _words(row.tip) > MOST_TIP_WORDS}
-    assert set(over) <= LONG_TIPS, {k: v for k, v in over.items() if k not in LONG_TIPS}
-    # (the list only shrinks: a row shortened, or gone, leaves it)
-    assert LONG_TIPS <= set(over), sorted(LONG_TIPS - set(over))
+    over = {row.id: row.tip for row in catalog.ROWS if _words(row.tip) > MOST_TIP_WORDS}
+    assert not over, over
 
 
 def test_every_rows_question_mark_and_tooltip_is_one_line():

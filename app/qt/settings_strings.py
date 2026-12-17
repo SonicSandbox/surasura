@@ -356,8 +356,7 @@ ROWS = {
                         "new cards a day anki per day limit deck pace words per day"),
     "connect_enabled": ("Cards made for you",
                         "Anki Miner makes cards for episodes at the top of Current.",
-                        "Cards made for you: when you place an episode at the top of Current, Anki Miner makes its cards "
-                        "and Surasura orders them. Needs Anki and Anki Miner. Nothing placed before you turn it on",
+                        "Top of Current: Anki Miner makes an episode's cards, Surasura orders them",
                         "cards made for you connect make cards mine automatically anki miner"),
     # row 13 (laptop fixes): *Cards made for you* while Anki Miner isn't found (and Connect is off)
     # S1: what you get (the switch's own line) behind its ? (Kantan-S2); what it needs is its shown line
@@ -404,13 +403,13 @@ ROWS = {
                           "Opens Anki when you open Surasura, so phone reviews come in.",
                           "closed open anki start session"),
     "connect_backlog_cap": ("Keep up to", "new cards waiting in Anki, for this language. 0: no limit",
-                            "Stop making cards when this many new cards on your list wait. 0: no limit.",   # Kyou-SH (PROVISIONAL)
+                            "Stops making cards when this many new cards wait. 0: no limit",   # Kyou-SH (PROVISIONAL)
                             "cap backlog waiting keep up to limit"),
     # PRESTUDIED-MINE (3.0.20, PROVISIONAL): Connect waits for an episode's pre-studied mark in the journey
     "connect_prestudied_only": ("Mine only episodes I’ve pre-studied",
                                 "Surasura makes an episode’s cards only once you’ve gone through it in the journey "
                                 "and marked it pre-studied. Mine now still makes them.",
-                                "Waits to make an episode’s cards until you pre-study it in the journey.",
+                                "Makes an episode's cards only once you pre-study it in the journey",
                                 "pre-studied prestudied journey ready first only marked study before mine wait"),
     # Kyou-SH2 (PROVISIONAL): Tidy — by itself past 1.5 × the limit; this press past the limit
     "connect_tidy": ("Tidy waiting cards", "Past 1.5 × your limit, Surasura deletes the cards it made that you never "
@@ -422,7 +421,7 @@ ROWS = {
     # (a copy kept), then made again by Connect with the best sentence
     "connect_remake": ("Make my new cards again", "Deletes every card in Surasura's deck you never studied, then "
                                                   "Surasura makes them again with the best sentence. A copy is kept.",
-                       "Start your new cards clean: the studied ones stay; Put back… brings these back.",
+                       "Starts new cards clean; studied ones stay; Put back… brings these back",
                        "remake make again new cards clean start fresh delete unstudied backlog legacy old rebuild"),
     # a7 (DIAGNOSIS 5): an extra, under More options — the library's folders are always searched. SETTINGS-PASS
     # (PROVISIONAL words): named for what it holds — only card clips and pictures read it (`connect/videos.py`)
@@ -438,8 +437,8 @@ ROWS = {
                              "trust timing synced subtitles not timed tsubasa"),
     # Kantan-B2 (PROVISIONAL words)
     "unmined_words": ("Words it won't mine again", "Cards you deleted in Anki",
-                      "A card you delete in Anki is never made again by itself. These are its words: allow one again "
-                      "and the next episode that has it makes its card", "deleted cards words mine again allow "
+                      "Words of cards you deleted; allow one and its card comes back",
+                      "deleted cards words mine again allow "
                       "never made again record reset"),
     # Michi-T1 (Sonic 2026-11-17; PROVISIONAL: label and line for Sonic); its ? line says what it does and when
     # (POLISH-321, 3.0.21; one sentence: POLISH, 3.0.23; PROVISIONAL)
@@ -447,10 +446,7 @@ ROWS = {
                                    "Checks each episode’s audio against its subtitles before making its cards, not "
                                    "just one per release: slower, so turn it on when a release mixes dubs or "
                                    "languages.",
-                                   "Surasura listens to a few lines of one episode of each release while it mines, "
-                                   "and holds the release if its audio doesn’t say its subtitles’ lines (a dub, "
-                                   "another language). On: every episode is listened to before its cards are "
-                                   "made. Only with Anki Miner’s speech model on this PC",
+                                   "Listens to every episode's audio before its cards; needs the speech model",
                                    "audio check every episode dub language listen speech safe"),
     # Q29 / S12: one switch — your own cards first — and the tag that marks them under it
     "junban_order_all": ("Your own cards first",
@@ -507,11 +503,11 @@ ROWS = {
                             "Off: auto-reorder only moves cards. On: applies all saved options.",
                             "auto actions tag flag suspend"),
     "put_back": ("Put Anki back", "The way it was before Surasura first changed it",
-                 "Puts Anki's new cards back in the order they had before Surasura first changed them, and takes "
-                 "Surasura's tags, flags and suspensions off", "put back undo restore first touch"),
+                 "New cards back in their old order; Surasura's tags, flags, suspensions off",
+                 "put back undo restore first touch"),
     "junban_write_frequency": ("Write Surasura’s rank into a field", "Beside JPDB’s, never instead of it",
-                               "Writes the word's place in your list into the note, as one more entry in the frequency "
-                               "list. Nothing already there is removed", "frequency rank field write"),
+                               "Adds your list's rank to the note's frequencies; nothing there is removed",
+                               "frequency rank field write"),
     "junban_frequency_field": ("Field", "", "Which field holds it. Notes without that field are skipped.",
                                "frequency field"),
     "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
@@ -555,7 +551,7 @@ ROWS = {
                              "auto backfill automatic fill"),
 
     # Level
-    "level": ("Level", "", "Your level: your list holds the words at least as common as it",
+    "level": ("Level", "", "Your list holds words at least as common as this",
               "level difficulty band rarity automatic"),
     # Kantan-MO (PROVISIONAL words): the list's one study order — Connect, 順 and the journey read it
     "study_order": ("Study order", "The order your cards are made in, 順 sorts them by, and your journey opens on.",
@@ -568,11 +564,12 @@ ROWS = {
                  "jlpt"),
     # COVERAGE-SENT (Sonic 12-09, his 6; PROVISIONAL words): the name stays, its ? says what it counts
     "target_coverage": ("Coverage", "💬 Sentences with no new word, in %",
-                        "The share of your sentences to make clear: no new word left in them",
+                        "The share of your sentences to clear of new words",
                         "coverage percent target sentences known sentences no new word clear"),
     # WL-4 (PROVISIONAL): the list's own row under the choice — drawn by `settings_word_list`
     "word_list": ("Your word list", "Only the words on your list are picked: those in your library you don't know yet",
-                  "Your own list of words, for this language", "whitelist white list word list my list only these words import list tmw jlpt change remove"),
+                  "Your own list of words, for this language",
+                  "whitelist white list word list my list only these words import list tmw jlpt change remove"),
     "min_count": ("A word must appear at least", "", "Fewer appearances than this and a word is never listed",
                   "min count appear at least"),
     # HOURS-REAL (PROVISIONAL words): the "every N hours" counts each file at its own length, books at a reading speed
@@ -591,30 +588,30 @@ ROWS = {
 
     # Language & Parsing
     "zh_script": ("Script", "Chinese shown as each file writes it, or all in one script",
-                  "Read all Chinese content and known words in one script, so 学习 and 學習 count as one word. Your "
-                  "files are not changed", "script simplified traditional chinese"),
+                  "One script for Chinese: 学习 and 學習 count once; files untouched",
+                  "script simplified traditional chinese"),
     "paren_readings": ("Readings in parentheses",
                        "Kana in brackets after kanji is treated as ruby and left out.",
-                       "Drops a kanji's reading written after it in brackets, so it isn't counted twice. Katakana "
-                       "there is often a note, so it stays by default", "readings parentheses ruby kana book"),
+                       "A reading in brackets after kanji isn't counted twice. Katakana notes stay",
+                       "readings parentheses ruby kana book"),
     "names_katakana": ("Keep katakana names whole", "A katakana name no dictionary spells stays one word, not pieces",
-                       "A katakana name no dictionary lists stays one word: ミロ + ナイ → ミロナイ. Repeated sounds and "
-                       "laughter stay apart", "names katakana whole"),
+                       "An unlisted katakana name stays whole: ミロナイ. Repeats and laughter stay apart",
+                       "names katakana whole"),
     "names_recurring": ("Names the library keeps using",
                         "A katakana run you keep seeing as one is one word.",
                         "Katakana words used together all the time become one word.", "names recurring library"),
     "names_kanji": ("Kanji names (JMnedict)",
                     "A JMnedict name your library uses a lot is one word.",
-                    "A person's name cut into kanji is one word when JMnedict lists it and your library keeps using "
-                    "it: 奏 + 汰 → 奏汰. Takes effect at the next Generate", "names kanji jmnedict person"),
+                    "From the next Generate, often-used JMnedict names are one word: 奏汰",
+                    "names kanji jmnedict person"),
     "names_work_terms": ("A work’s own terms",
                          "A story's own kanji words, used together, become one word.",
-                         "Kanji words a story makes up — 斬魄刀, 写輪眼 — become one word when your library keeps "
-                         "using them together. A dictionary word never joins this way", "terms work story kanji"),
+                         "Made-up story words used together join: 斬魄刀, 写輪眼. Dictionary words never do",
+                         "terms work story kanji"),
     "names_zh_terms": ("A show’s own names and terms",
                        "Names and terms a show keeps using together become one word.",
-                       "Characters a show keeps using together — 阿兹克, 魔药 — become one word when your library keeps "
-                       "using them that way. A dictionary word never joins this way", "names terms show recurring"),
+                       "A show's own names and terms join: 阿兹克, 魔药. Never dictionary words",
+                       "names terms show recurring"),
     "ignore_names": ("Ignore names",
                      "Names leave your list and never count as new. Off: learn them.",
                      "On: names (田中, 克莱恩) are ignored, never counted as new. Next Generate.", "ignore names"),
@@ -674,7 +671,7 @@ ROWS = {
     "known_score": ("Each episode's score", "Known words: the share of its words you know. Known sentences: the share "
                                             "of its sentences where you know every word, a more accurate test of "
                                             "comprehension",
-                    "Which score your library and journey show; the other is on its hover",
+                    "The score your library and journey show; the other shows on hover",
                     "score known words sentences percent coverage follow understand lines"),   # COMPREHENSION-1
     "split_length": ("Split books into parts of", "EPUBs and Anki decks, when you extract them",
                      "The character limit for each part when a file is split", "split epub length extract add from"),
@@ -761,7 +758,7 @@ ROWS = {
                  "spoilers spoiler watched unwatched next episode none safe"),
     # LONGSENT-FIX B2 (approved, s7): a book's card waits for a shorter sentence — the short reminder of its reason
     "max_chars": ("Never longer than", "",
-                  "Longer sentences are never examples (a word's own is kept; a book's card waits for a shorter one)",
+                  "Longer sentences are never examples, except a word's own; book cards wait",
                   "hard cap max chars"),
     "sentence_sources": ("Sentences from", "Which kinds of content a card's sentence leans to. A clearer sentence "
                          "(fewer new words) still always wins.",
@@ -771,7 +768,7 @@ ROWS = {
     # Export
     "sentence_dictionary": ("Sentence dictionary for Yomitan",
                             "Up to eight of your own sentences beside every word you hover",
-                            "A Yomitan dictionary of the best sentences for every word in your library",
+                            "A Yomitan dictionary: the best sentences for every word in your library",
                             "yomitan corpus sentence dictionary"),
     "export_frequency_list": ("Frequency list", "Migaku · Yomitan · text",
                               "Export Surasura's frequency list for Migaku or Yomitan", "frequency list export"),
@@ -790,7 +787,8 @@ ROWS = {
                   "text size font bigger smaller read zoom restart"),
     "app_motion": ("Motion",
                    "Windows: as Windows’ Show animations is set. Less: nothing slides, rows jump into place, "
-                   "short fades stay", "How much the window moves", "motion animation reduced less follow windows slide "
+                   "short fades stay",
+                   "How much the window moves", "motion animation reduced less follow windows slide "
                    "fade"),
     "update_check_enabled": ("Check for updates", "Checks GitHub for a new version at start. Off: no request.",
                              "Check GitHub at start for a new Surasura or Anki Miner.",
@@ -813,7 +811,7 @@ ROWS = {
                  "ai audio voice tts beta irodori sentence card sound made ahead test pack"),
     "card_sound_add": ("Add sound", "Cards with no sentence audio get the sound of their own line, from your episode or "
                                     "its audiobook. Only empty fields are filled.",
-                       "Puts real sound on every card that can get it now; Undo takes it off again.",
+                       "Real sound on every card that can get it; Undo removes it",
                        "add sound audio sentence audio clip episode audiobook cards missing silent fill"),
     "card_sound_remove_ai": ("Remove all AI audio", "Takes the AI voice's clips off your cards. A copy of each is kept, "
                                                     "so Undo puts them back.",

@@ -285,25 +285,47 @@ def _text(cues, language):
     return "".join(parts), starts
 
 
-def _read(tokenizer, text, language, clues=None):
-    """[(sentence, (lemma, reading, surface, orth), node)] of `text`, as the tokenizer reads it; the node (Japanese)
-    found by reading the text once more through `join_affixes` and matching surfaces in order. `clues`: the file's own
-    name clues (Japanese), applied as the token store applies them."""
-    sentences = tokenizer.tokenize_sentences(text, clues=clues) if clues else tokenizer.tokenize_sentences(text)
-    read = [(sentence, token) for sentence, sentence_tokens in sentences for token in sentence_tokens]
-    if language != "ja":
-        return [(sentence, token, None) for sentence, token in read]
+_JAPANESE_SENTENCES = analyzer.JapaneseTokenizer.tokenize_sentences
+
+
+class _Nodes(list):
+    """The tokenizer's names= hook sees each line after joins and file-specific name clues."""
+
+    def read_line(self, words):
+        # A sound standing on its own is no token (analyzer § Sounds are no words).
+        self.extend(node for node in words if node.__class__ is not analyzer.SoundNode)
+        return ()                  # no name candidates to record in the token store
+
+
+def _reread_nodes(tokenizer, text, clues):
+    """Custom tokenizers need not accept the built-in tokenizer's names= hook."""
     joins = analyzer.affix_joins()
     work = None
     if clues:
         from app import names
         work = names.WorkNames(clues)
-    nodes = []
+    nodes = _Nodes()
     for line in text.split("\n"):
         words = analyzer.join_affixes(tokenizer.tagger(line), joins, library=tokenizer.library)
-        # a sound standing on its own is no token (analyzer § Sounds are no words): never a node a word is paired with
-        nodes.extend(node for node in (work.words(tokenizer, line, list(words), joins) if work is not None else words)
-                     if node.__class__ is not analyzer.SoundNode)
+        nodes.read_line(work.words(tokenizer, line, list(words), joins) if work is not None else words)
+    return nodes
+
+
+def _read(tokenizer, text, language, clues=None):
+    """[(sentence, (lemma, reading, surface, orth), node)] of `text`, as the tokenizer reads it. Keep the Japanese
+    grammar nodes during that same pass, then match surfaces in order as before."""
+    tokenize = tokenizer.tokenize_sentences
+    nodes = None
+    if language == "ja" and getattr(tokenize, "__func__", None) is _JAPANESE_SENTENCES:
+        nodes = _Nodes()
+        sentences = tokenize(text, names=nodes, clues=clues)
+    else:
+        sentences = tokenize(text, clues=clues) if clues else tokenize(text)
+    read = [(sentence, token) for sentence, sentence_tokens in sentences for token in sentence_tokens]
+    if language != "ja":
+        return [(sentence, token, None) for sentence, token in read]
+    if nodes is None:
+        nodes = _reread_nodes(tokenizer, text, clues)
     out, at = [], 0
     for sentence, token in read:
         node = None

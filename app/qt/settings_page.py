@@ -1613,7 +1613,14 @@ class SettingsPage(QWidget):
         wanted = sorted({op.module for op in windows.OPENERS if op.module} - set(windows._FOUND) - windows._LOOKING)
         windows._LOOKING.update(wanted)
         bridge.run_in_worker(_look_for, wanted, self._settings(), then=self._looked,
-                             failed=lambda info: applog.log("settings", f"looking for the modules: {info[1]}"))
+                             failed=lambda info: self._look_failed(wanted, info))
+
+    def _look_failed(self, wanted, info):
+        """The page's look failed (its tools, its lists): the doors' modules looked for again by the window's own look,
+        alone (YT-DOOR: kept as looking, + Add's YouTube entry stayed out for the session)."""
+        applog.log("settings", f"looking for the modules: {info[1]}")
+        windows._LOOKING.difference_update(wanted)
+        windows.look()
 
     def _looked(self, answer):
         if not _alive(self):

@@ -207,7 +207,7 @@ def plan(anki, steps, lang, epub, mapping):
     return out
 
 
-def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll=None, below=False):
+def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll=None, below=False, audio_only=False):
     """The clips of `can` ({note id: Cue}) -> {note id: clip path}: Anki Miner's `media`, CUT_LINES cues a call (S6), an
     episode per audio (or video: J-CLIP's one line, `clips.cut`) file, each cue once (two cards of one cue share its clip). Each answered line is matched back to
     its cue only when its `line_start` and its length are the cue's (within `anki_miner.LINE_TOLERANCE`: two cues of
@@ -242,6 +242,8 @@ def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll
                              "subtitle_file": os.path.abspath(sub),
                              "lines": [{"line_start": cue.start, "line_expansion": [0, 0]} for cue in cues]}
                             for run_id, (audio, sub, cues) in runs.items()]}
+        if audio_only:
+            job["audio_only"] = True
         if profile:
             job["profile"] = profile
         path = os.path.join(run_dir, f"media-{c}.json")
@@ -394,7 +396,7 @@ def _add(settings, language, book, confirm, anki, ledger):
         setup = _anki_miner_setup(settings, language, run_dir, held={})
         if setup is None:
             return {"language": language, "skipped": NO_MINER}
-        _version, profile, mapping = setup
+        info, profile, mapping = setup
         found = plan(anki, steps, language, book, mapping)
         counts = {"language": language, "book": found["title"], "can": len(found["can"]),
                   "unheard": len(found["unheard"]), "has_audio": len(found["has_audio"]), "gone": len(found["gone"])}
@@ -406,7 +408,8 @@ def _add(settings, language, book, confirm, anki, ledger):
             seen = sorted(set(found["has_audio"]) | set(found["unheard"]) | set(found["gone"]))
             return dict(counts, confirm=False, **({"looked": seen} if confirm else {}))
         troubles = []
-        clips = cut(anki_miner.find(settings), language, profile, found["can"], run_dir, troubles=troubles)
+        clips = cut(anki_miner.find(settings), language, profile, found["can"], run_dir, troubles=troubles,
+                    audio_only="media-audio-only" in (info.get("features") or ()))
         done = sa.fill(anki, ledger, clips, field=found["field"], tag=TAG, by=BY)
         if done["filled"]:
             from app.connect import undo as undoing

@@ -10,8 +10,9 @@ preview, the snapshot, Restore and the automatic step are shared.
 
 Five rules, each for a reason:
 
-* **One field per fill, through `updateNoteFields`, never a card value** (P1). A note type with no
-  field mapped to a fill is skipped, never given one (P3).
+* **One field per fill, through `updateNoteFields`, never a card value** (P1) — アクセント on a phrase also
+  fills an empty PitchCategories (`_phrase_category`). A note type with no field mapped to a fill is skipped,
+  never given one (P3).
 * **Empty fields only, unless the user ticks Replace** (D6, amended 2026-09-24). The snapshot keeps
   what was there, so Restore puts it back.
 * **A new card whose word the user already knows is skipped** — the cards 順 files as "known", by 順's
@@ -95,8 +96,8 @@ FILLS = (
     Fill("pitch", "アクセント", "The word's pitch accent, when the card has none.",
          ("PitchPosition", "pitchPositions"), ("ja",),
          ("アクセント — the word's pitch accent", (
-             ("One word only", "From the dictionary Surasura reads with. A phrase or a name is left empty.",
-              "分かり合う → 4   ·   あくまでも → (left empty)"),
+             ("A phrase: its first word's", "From the dictionary Surasura reads with. A name is left empty.",
+              "分かり合う → 4   ·   距離を置く → 距離's 1"),
              ("On the card", "The word's colour shows its accent.", "虐め → 0 (flat, blue)")))),
 )
 FILL_KEYS = tuple(fill.key for fill in FILLS)
@@ -348,6 +349,11 @@ class Session:
             return tuple(token[:2]) if token else word
         listed = self._list_key(word, sentence)
         if listed is not None:
+            run = self._lemmas(word or "") if self.language == "ja" and self._words is not None else ()
+            if len(run) > 1 and listed[0] == "".join(run):
+                # CARDS-1213: a set phrase's row is its lemmas joined (必要と為る, ヒツヨウトスル), a key no token of the
+                # store has (119 phrase cards got no 例文): the phrase is found as its run of lemmas, as by name
+                return word
             return listed
         tokens = self.tokenize(word or "") if self.tokenize else []
         bare = match.affixes_off(tokens, kana=bool(patterns._KANA_WORD.fullmatch(word or "")))   # お部屋: 部屋
@@ -422,7 +428,7 @@ class Session:
             return readings.sentence_furigana(sentence, tagger), None
         if fill.key == "pitch" and tagger is not None:
             from modules.junban import readings
-            return readings.pitch(note["word"], note.get("reading"), tagger)
+            return readings.pitch(note["word"], note.get("reading"), tagger, phrases=True)
         return "", "not available"
 
     def _sentence(self, note, field):
@@ -464,15 +470,23 @@ def list_index(path):
     Orth, Word, Forms, the kana fold, the one-character rule), each row's `(Word, Reading)` by rank, the key
     the token store holds that word under — what 例文 looks a card up by first — and each row's Orth, the
     spelling a card written so is that row's own by (`match.another_word`). `({}, [], [])` for a missing or
-    unreadable list — a card is then read on its own, as before."""
-    index = match.build_index(path, language="ja")
-    if not index.rank_of:
-        return {}, [], []
+    unreadable list — a card is then read on its own, as before.
+
+    ONE read gives both (CARDS-1213): the ranks and the rows from two opens of the file shifted every row when a list
+    was written in between — a Generate, or the redraw from the plan after every plain move — and a card took
+    another row's word (24 of a learner's phrase cards got another word's 例文)."""
+    words = []
+
+    def rows(handle):
+        for row in list_reader(handle):
+            words.append((str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip()))
+            yield row
     try:
         with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-            words = [(str(row.get("Word") or "").strip(), str(row.get("Reading") or "").strip())
-                     for row in list_reader(handle)]
+            index = match.build_index(rows=rows(handle), language="ja")
     except (OSError, UnicodeError, csv.Error):
+        return {}, [], []
+    if not index.rank_of:
         return {}, [], []
     return index.rank_of, words, index.orths
 
@@ -711,11 +725,32 @@ def plan(scope, session, settings, auto=False, status=None):
             else:
                 action = "replace" if before.strip() else "fill"
                 edits.setdefault(note["id"], {})[field] = {"before": before, "after": value}
+                if fill.key == "pitch":
+                    _phrase_category(session, note, edits[note["id"]])
         counts[action] += 1
         by_fill[fill.key][action] += 1
         rows.append((note["id"], note["word"], field or "", action, value, fill.key))
     return {"edits": edits, "rows": rows, "counts": dict(counts),
             "by_fill": {key: dict(tally) for key, tally in by_fill.items()}}
+
+
+def _phrase_category(session, note, changes):
+    """A phrase's pitch (CARDS-1213: its first content word's) comes with that word's own pattern in an EMPTY
+    PitchCategories: the card reads the field first, and the position alone, counted against the whole phrase's
+    morae, would colour 話が弾む's 話 (はなし, odaka) as nakadaka. One word: nothing — the card counts it right."""
+    tagger = getattr(session._words, "tagger", None)
+    names = {name.lower(): name for name in note["fields"]}
+    field = next((names[name.lower()] for name in ROMAJI_CATEGORIES if name.lower() in names), None)
+    if tagger is None or field is None or (note["fields"].get(field) or "").strip():
+        return
+    from modules.junban import readings
+    category = readings.phrase_category(note["word"], note.get("reading"), tagger)
+    if category:
+        changes[field] = {"before": note["fields"].get(field) or "", "after": category}
+
+
+# A pitch's pattern field (Lapis; Senren's lowercase): the card reads its romaji name
+ROMAJI_CATEGORIES = ("PitchCategories", "pitchCategories")
 
 
 # What the window calls each outcome — short, in the user's words. The lookup's own reasons come

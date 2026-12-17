@@ -448,6 +448,62 @@ def test_a_card_is_looked_up_where_junban_places_it_and_a_known_one_is_read_on_i
                                 "だいぶ": "もう<b>だいぶ</b>慣れてきた。"}
 
 
+def test_a_set_phrase_on_the_list_is_looked_up_as_its_run_of_lemmas_never_as_its_rows_key(tmp_path):
+    # CARDS-1213: a phrase on the list is its lemmas joined (必要と為る, ヒツヨウトスル) — the row a 必要とする card
+    # reaches by its Orth. Keyed so, the library pass asked for a token no line holds: 119 of a learner's phrase cards
+    # got no 例文. It is asked for by its run of lemmas, as a phrase not on the list is; a word row stays a token key.
+    folder = os.path.join(str(tmp_path), "results")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "progressive_learning_list.csv"), "w", encoding="utf-8-sig",
+              newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["Sequence", "Word", "Orth", "Forms", "Reading", "Score", "Occurrences (Global)"])
+        writer.writerows([(1, "必要と為る", "必要とする", "必要とし|必要とさ", "ヒツヨウトスル", 80, 15),
+                          (1, "葱", "葱", "", "ネギ", 84, 17)])
+    _known(tmp_path, ["無関係"])
+    found = {"必要とする": [(0, "この仕事には忍耐を必要とする。", "必要とする", 0)],
+             "必要と為る": [(0, "誰も持っていない行。", "必要と為る", 0)],
+             "葱": [(0, "葱を刻んでスープに入れた。", "葱", 0)]}
+    result, calls = _sentences([_ex(0, "必要とする", "ひつようとする"), _ex(1, "葱", "ねぎ")], found)
+    assert calls[0]["wanted"] == {("葱", "ネギ")}
+    assert calls[0]["phrases"] == {"必要とする": ("必要", "と", "為る")}
+    assert _written(result) == {"必要とする": "この仕事には忍耐を<b>必要とする</b>。",
+                                "葱": "<b>葱</b>を刻んでスープに入れた。"}
+
+
+def test_a_list_replaced_while_it_is_read_never_gives_a_card_another_rows_word(tmp_path):
+    # CARDS-1213 (b): the list was read twice — its ranks from one open (`match.build_index`), each row's (Word,
+    # Reading) from a second — and a list written in between (a Generate, or the redraw from the plan after every plain
+    # move, both replace the file whole) shifted every row: 24 of a learner's phrase cards got another word's 例文
+    # (必要とする 進み出る's, 今もなお 一般的's). Here the move's redraw lands between the reads: the card keeps its own row.
+    folder = os.path.join(str(tmp_path), "results")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "progressive_learning_list.csv")
+    head = ["Sequence", "Word", "Orth", "Forms", "Reading", "Score", "Occurrences (Global)"]
+    rows = [(1, "必要と為る", "必要とする", "必要とし|必要とさ", "ヒツヨウトスル", 80, 15),
+            (2, "進み出る", "進み出る", "進み出", "ススミデル", 70, 9)]
+
+    def write(order):
+        with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(head)
+            writer.writerows(order)
+    write(rows)
+    real = backfill.match.build_index
+
+    def build_then_moved(*args, **kwargs):
+        index = real(*args, **kwargs)
+        write(rows[::-1])                   # the move: 進み出る's episode now first
+        return index
+    _known(tmp_path, ["無関係"])
+    found = {"必要とする": [(0, "この仕事には忍耐を必要とする。", "必要とする", 0)],
+             "進み出る": [(0, "彼は一歩前に進み出た。", "進み出", 0)]}
+    with mock.patch.object(backfill.match, "build_index", side_effect=build_then_moved):
+        result, calls = _sentences([_ex(0, "必要とする", "ひつようとする")], found)
+    assert calls[0]["wanted"] == set()
+    assert _written(result) == {"必要とする": "この仕事には忍耐を<b>必要とする</b>。"}
+
+
 def test_a_card_the_dictionary_keeps_apart_is_looked_up_as_it_is_written(tmp_path):
     # The dictionary decides (the user, 2026-09-30): 心する 'take heed' and 一気に 'in one go' are words of their own
     # in JMdict, so each is found as its own run of words — never 心's or 一気's sentences; 揚げる 'deep-fry', which

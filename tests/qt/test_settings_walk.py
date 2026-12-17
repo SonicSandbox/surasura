@@ -66,6 +66,53 @@ def test_an_older_write_landing_after_a_newer_one_is_dropped(tmp_path):
     assert walk.read(path) == {"done": ["know", "level"], "at": "focus"}
 
 
+def test_a_read_beside_the_writes_never_loses_a_step(tmp_path):
+    # why: on Windows a replace fails while another handle has the file open (PermissionError) — the page's read on
+    # its worker beside a step's write (a walk begun before the read landed) lost that step; a reader polling the file
+    # lost about a quarter of 400 writes before reads and writes shared the writer's lock
+    import threading
+    path = str(tmp_path / walk.STATE_FILE)
+    assert walk.write({"done": [], "at": "know"}, path=path)
+    stop, reads = threading.Event(), []
+
+    def reader():
+        while not stop.is_set():
+            reads.append(walk.read(path))
+
+    t = threading.Thread(target=reader)
+    t.start()
+    try:
+        steps = list(catalog.ROUTE)
+        for i in range(400):
+            assert walk.write({"done": steps[:i % 8], "at": steps[i % 8]}, path=path)
+    finally:
+        stop.set()
+        t.join()
+    assert len(reads) > 10 and None not in reads         # (and every read saw a whole file)
+    assert walk.read(path) == {"done": steps[:399 % 8], "at": steps[399 % 8]}
+
+
+def test_another_program_holding_the_file_a_moment_is_waited_out(tmp_path, monkeypatch):
+    # why: a virus scan or a sync client reading the file as it is replaced refuses the replace for a moment
+    import os
+    path = str(tmp_path / walk.STATE_FILE)
+    real, refused = os.replace, []
+
+    def held(src, dst):
+        if len(refused) < 2:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    assert walk.write({"done": ["know"], "at": "level"}, seq=next(walk._SEQ), path=path)
+    assert len(refused) == 2 and walk.read(path) == {"done": ["know"], "at": "level"}
+    monkeypatch.setattr(os, "replace", lambda src, dst: (_ for _ in ()).throw(PermissionError(13, "Access is denied")))
+    with pytest.raises(PermissionError):                 # held for good: the write fails as before (its `failed` logs)
+        walk.write({"done": ["know", "level"], "at": "focus"}, seq=next(walk._SEQ), path=path)
+    assert walk.read(path) == {"done": ["know"], "at": "level"}          # the old file stands
+
+
 def test_an_upgrader_sees_all_eight_answered_and_a_newcomer_starts_at_the_first():
     steps = list(catalog.ROUTE)
     assert set(walk.states(None, {"onboarding_completed": True}).values()) == {"cut"}

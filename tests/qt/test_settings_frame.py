@@ -39,6 +39,20 @@ def test_the_route_is_eight_stones_in_its_order_each_saying_its_chapters_answer(
     assert page.route.isVisibleTo(page)
 
 
+def test_a_long_answer_never_widens_the_route_past_its_stones_least(qapp):
+    """A stone elides its answer to its width, so the route asks only its stones' least widths: before, a button's
+    own policy made each whole answer the least, and the eight answers at Large widened the page past its view."""
+    page, _store = make_page(ALL_ON, "ja")
+    least = page.route.layout().minimumSize().width()
+    for chapter, stone in page.route.stones.items():
+        stone.set_answer("14〜30字の文・ふつうの長さ、字幕と本と記事から" * 3, "cut")
+        stone.updateGeometry()
+    QApplication.processEvents()
+    assert page.route.layout().minimumSize().width() == least
+    assert least <= max(page.route.head.minimumSizeHint().width() + page.route.walk_button.minimumSizeHint().width(),
+                        sum(s.minimumSizeHint().width() for s in page.route.stones.values())) + 40
+
+
 def test_a_write_moves_only_its_stones_answer(qapp):
     """Spoilers' answer follows a value written from elsewhere; the other stones keep theirs (nothing else repainted)."""
     page, store = make_page(dict(ALL_ON, logic={"spoilers": "allowed"}), "ja")

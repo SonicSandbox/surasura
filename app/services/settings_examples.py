@@ -13,7 +13,7 @@ What it reads, on a miss only (`examples`):
   read-only query of the library store for those lines' titles and kinds · the texts of the few lines chosen
   (`token_index.Store.some_texts`: only those sentences decoded).
 Kept: `settings_examples_<lang>.json` in the local data folder (a few KB), keyed by the sentence table's and the plan
-file's stamps (path, time, size) — a new Generate makes it stale and it is made again the next time a chapter asks; a
+file's stamps (time, size) — a new Generate makes it stale and it is made again the next time a chapter asks; a
 hit is two `stat`s and one small JSON read. In memory: the last answer per language (`_HELD`). Never exported, never
 in settings.json.
 

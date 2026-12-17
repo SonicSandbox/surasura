@@ -184,6 +184,11 @@ class RouteStone(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(self.name)
+        # (it may shrink to its least, `minimumSizeHint`: its answer is elided to its width. A button's own policy
+        # made each stone's whole answer the least, and the eight answers widened the page past its view at Large)
+        policy = self.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(policy)
         self._describe()
 
     def _describe(self):

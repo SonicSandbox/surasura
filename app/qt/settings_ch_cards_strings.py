@@ -1,0 +1,68 @@
+"""Words of *How should your card look?* (the Settings revamp, S8 / S9; r7's chapter, DESIGN-LANGUAGE § 2.2).
+
+The chapter's own strings table (BUILD-PLAN § 5.2 #19): the rows' words (`ROWS`, laid over `settings_strings.ROWS`
+by the catalog, same shape: label, help, tip, search words), their options, and the picture's. A glyph and a few
+words (DESIGN-LANGUAGE § 2.4); the chips' names hold no Japanese, so they read in any language (Sonic, round 6).
+"""
+ROWS = {
+    # one row of chips: what Surasura adds (Backfill's fills and 順's marks)
+    "card_adds": ("Surasura adds", "",
+                  "Press one out and it leaves your cards.",
+                  "surasura adds patterns examples readings pitch marks 順 junban fill パターン 例文 ふりがな アクセント "
+                  "furigana accent example sentences backfill markers star lopsided ✦ tag "
+                  # (the five rows it took over: their words still find it)
+                  "card order re-order ✦ ⚖ 📖 marks on your cards sentences from your own content reading ruby sentencefurigana "
+                  "pitchposition how the word is used"),
+    "junban_backfill_replace": ("into", "",
+                                "Every field: you see the cards first; Restore puts them back.",
+                                "replace overwrite every field empty fields yours stay into backfill "
+                                "replace what's already in the field"),
+    "junban_auto_backfill": ("when", "",
+                             "By itself fills only empty fields of new cards.",
+                             "by itself when i press auto backfill automatic fill new cards when "
+                             "fill new cards by itself after each reorder unstudied"),
+}
+# The chips: key -> (glyph, name, tip). `marks` is 順's (`junban_tag_markers`), the rest Backfill's fills
+CHIPS = {
+    "patterns": ("〜", "Patterns", "How the word is used."),
+    "sentence": ("❝", "Examples", "Two more sentences from your library."),
+    "furigana": ("あ", "Readings", "The reading over the sentence's kanji."),
+    "pitch": ("⌐", "Pitch", "The word's pitch accent, as its colour."),
+    "marks": ("✦", "Marks", "High leverage · lopsided · reading, as tags."),
+}
+LOCKED_TIP = "Never written over: your card keeps its own."
+OPTIONS = {
+    "card_adds": {key: f"{glyph}  {name}" for key, (glyph, name, _tip) in CHIPS.items()},
+    "junban_backfill_replace": {False: "Empty fields", True: "Every field"},
+    "junban_auto_backfill": {True: "By itself", False: "When I press"},
+}
+OPTION_LINES = {
+    "junban_backfill_replace": {False: "yours stay", True: "replaces yours"},
+    "junban_auto_backfill": {True: "each new card", False: ""},
+}
+OPTION_TIPS = {
+    "card_adds": {key: tip for key, (_glyph, _name, tip) in CHIPS.items()},
+    "junban_backfill_replace": {False: "Only empty fields are filled.",
+                                True: "Shown to you first. Restore puts every card back."},
+    "junban_auto_backfill": {True: "By itself, Surasura only ever fills empty fields.",
+                             False: "Nothing is filled until you press Fill."},
+}
+AUTO_EMPTY_ONLY = "empty fields only"       # *By itself*'s line while *Every field* is chosen
+PRESS_FIRST = "you see it first"            # *When I press*'s line then
+
+# The picture
+SAMPLE = "sample"
+SAMPLE_TIP = "A sample card. Yours shows once Anki is open."
+ONE_OF_YOURS = "one of your cards"
+STEP = "{n} of {of}"
+PREVIOUS, NEXT = "‹", "›"
+PREVIOUS_TIP, NEXT_TIP = "A newer card", "An older card"
+IN_ANKI = "🃏  In Anki"
+IN_ANKI_TIP = "Open this card in Anki's browser."
+IN_ANKI_FAILED = "Anki didn't open the card: {why}"
+PATTERNS_LABEL = {"ja": "パターン", "zh": "搭配"}
+EXAMPLES_PILL = {"ja": "例文", "zh": "例句"}
+TRANSLATION_PILL = {"ja": "翻訳", "zh": "翻译"}
+HINT_LABEL = "ヒント"
+EMPTY_SLOT_TIP = "Empty on this card: Surasura fills it."
+CARD_NAME = "Your card"

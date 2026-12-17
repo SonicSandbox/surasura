@@ -300,7 +300,7 @@ def test_card_orders_switch_stands_in_sight_and_its_other_rows_wait_in_the_panel
     page.close()
 
 
-def test_the_folds_handle_shown_again_is_placed_once_at_its_own_height(qapp):
+def test_the_folds_handle_shown_again_is_placed_once_at_its_own_height(qapp, monkeypatch):
     """*Junban* off empties Card order's fold (its handle hidden, its place kept), on brings it back: the handle comes
     back at its own height, placed once in the page's pass. (S14 core 4/8: its foot was laid out at the foot's old height first,
     squeezing the handle, then grown by the panel: moved three times on a cold page.)"""
@@ -317,6 +317,10 @@ def test_the_folds_handle_shown_again_is_placed_once_at_its_own_height(qapp):
                 self.heights.append(obj.height())
             return False
 
+    from app.qt import windows
+    # (no window's door here: *Put back*'s row stands in the fold whatever Junban says once another file's windows
+    # were found — the fold must empty with Junban)
+    monkeypatch.setattr(windows, "available", lambda *_a, **_k: False)
     page, _store = make_page(ALL_ON, "ja")
     slab, panel = _open(page, "card_order")
     toggle = page.rows["enable_junban"].controls[0]

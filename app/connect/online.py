@@ -89,7 +89,7 @@ NOT_TICKED = ("Its video is downloaded to make its cards once you tick “I unde
 NO_YTDLP = ("yt-dlp isn't on this computer, so its video can't be downloaded: open YouTube… and choose "
             "⋯ → Update yt-dlp.")
 NO_ROOM = "There isn't room on the disk to download its video (about 3 GB free is needed)."
-NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Anki & mining."
+NO_FETCH = "This Anki Miner can't download videos: update it from Settings → Tools."
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")

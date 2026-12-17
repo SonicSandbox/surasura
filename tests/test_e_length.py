@@ -1,10 +1,10 @@
-"""E-LENGTH: *Length*'s default becomes 14–25 once the sentence table is on (plan_rules.SENTENCE_TABLE >= 1).
+"""E-LENGTH: *Length*'s default becomes 14–30 (Medium since the Settings revamp's S7; 14–25 before it) once the sentence table is on (plan_rules.SENTENCE_TABLE >= 1).
 
 The rule (the sentence choice's spec § 4.6): *Length* (logic.context min_chars / preferred_max_chars) is the length a
 learner likes best. At level 0 every saved settings.json reads exactly as today and the row shows 10–50. At level 1 and
-above the default is 14–25, and a learner who never changed Length moves to it: a first save wrote every default into
+above the default is 14–30, and a learner who never changed Length moves to it: a first save wrote every default into
 settings.json, so a saved pair of exactly 10 and 50 with no `sentence_length_chosen` mark is the old default, never a
-choice, and reads as 14–25. Any other pair is the learner's own and is kept; a 10–50 set from the Settings row once the
+choice, and reads as 14–30 (so does an unmarked 14–25, the default until S7). Any other pair is the learner's own and is kept; a 10–50 set from the Settings row once the
 table is on carries the mark and is kept too. The load reads so and never writes.
 
 What a wrong answer would cost: a learner's own Length silently replaced (their sentences change under them), or the
@@ -65,30 +65,30 @@ def _length(settings=None):
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_file_that_never_held_length_reads_the_default_of_its_level(level, language):
-    """No settings.json, and one that names only the language: 10–50 at level 0 (today), 14–25 at level 1 and 2."""
+    """No settings.json, and one that names only the language: 10–50 at level 0 (today), 14–30 (Medium) at level 1 and 2."""
     level(0)
     assert _length() == (10, 50)
     _write({"target_language": language})
     assert _length() == (10, 50)
     for n in (1, 2):
         level(n)
-        assert _length() == (14, 25)
+        assert _length() == (14, 30)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
-def test_an_unmarked_saved_10_50_moves_to_14_25_only_once_the_table_is_on(level, language):
-    """The old default saved by a first save, never a choice: today's at level 0, 14–25 from level 1."""
+def test_an_unmarked_saved_10_50_moves_to_14_30_only_once_the_table_is_on(level, language):
+    """The old default saved by a first save, never a choice: today's at level 0, 14–30 from level 1."""
     _write(_saved(language, 10, 50))
     level(0)
     assert _length() == (10, 50)
     level(1)
-    assert _length() == (14, 25)
+    assert _length() == (14, 30)
     assert settings_manager.load_settings()["logic"]["context"]["max_chars"] == 150      # *Never longer than* kept
 
 
-@pytest.mark.parametrize("pair", [(12, 40), (10, 40), (14, 50), (5, 80), (14, 25)])
+@pytest.mark.parametrize("pair", [(12, 40), (10, 40), (14, 50), (5, 80), (14, 26), (14, 30)])
 def test_a_learners_own_pair_is_kept_at_every_level(level, pair):
-    """Any pair but exactly 10 and 50 is the learner's (one end at the old default too): never moved."""
+    """Any pair but exactly an old default (10–50, 14–25) is the learner's (one end at one too): never moved."""
     _write(_saved("ja", *pair))
     for n in (0, 1, 2):
         level(n)
@@ -106,13 +106,13 @@ def test_one_end_held_reads_the_other_from_the_default(level):
     """A hand-edited file holding only the low end: it is kept, the high end is the level's default."""
     _write({"target_language": "ja", "logic": {"context": {"min_chars": 10}}})
     level(1)
-    assert _length() == (10, 25)
+    assert _length() == (10, 30)
     level(0)
     assert _length() == (10, 50)
 
 
 def test_one_end_held_never_reads_a_pair_upside_down(level):
-    """A held end past the default's (14–25 is narrower than 10–50: a held low end of 26–50 sat above the high end):
+    """A held end past the default's (14–30 is narrower than 10–50: a held low end of 26–50 sat above the high end):
     the default's end follows it. A value that isn't a number is left to today's readers, as before."""
     level(1)
     _write({"target_language": "ja", "logic": {"context": {"min_chars": 30}}})
@@ -120,7 +120,7 @@ def test_one_end_held_never_reads_a_pair_upside_down(level):
     _write({"target_language": "zh", "logic": {"context": {"preferred_max_chars": 12}}})
     assert _length() == (12, 12)
     _write({"target_language": "ja", "logic": {"context": {"min_chars": "30"}}})
-    assert _length() == ("30", 25)
+    assert _length() == ("30", 30)
 
 
 def test_the_load_writes_nothing(level):
@@ -134,10 +134,10 @@ def test_the_load_writes_nothing(level):
 
 
 def test_a_hand_edited_file_with_a_bom_and_crlf_reads_the_same(level):
-    """Notepad's BOM and CRLF: the old default still reads as 14–25 (path_utils.read_text), a learner's pair kept."""
+    """Notepad's BOM and CRLF: the old default still reads as 14–30 (path_utils.read_text), a learner's pair kept."""
     _write(_saved("ja", 10, 50), bom=True)
     level(1)
-    assert _length() == (14, 25)
+    assert _length() == (14, 30)
     _write(_saved("ja", 12, 40), bom=True)
     assert _length() == (12, 40)
 
@@ -150,7 +150,7 @@ def test_a_broken_context_or_file_never_raises(level):
     path = get_settings_path()
     with open(path, "w", encoding="utf-8") as f:
         f.write("{not json")
-    assert _length() == (14, 25)
+    assert _length() == (14, 30)
 
 
 def test_the_mark_is_placed_neither_and_export_import_carry_it():
@@ -165,12 +165,12 @@ def test_the_mark_is_placed_neither_and_export_import_carry_it():
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_the_row_shows_what_the_reader_uses(level, language):
-    """The Settings row reads the loaded settings: an unmarked 10–50 shows 14–25 at level 1, 10–50 at level 0."""
+    """The Settings row reads the loaded settings: an unmarked 10–50 shows 14–30 at level 1, 10–50 at level 0."""
     _write(_saved(language, 10, 50))
     level(0)
     assert catalog.value(ROW, freeze(settings_manager.load_settings()), language) == {LOW: 10, HIGH: 50}
     level(1)
-    assert catalog.value(ROW, freeze(settings_manager.load_settings()), language) == {LOW: 14, HIGH: 25}
+    assert catalog.value(ROW, freeze(settings_manager.load_settings()), language) == {LOW: 14, HIGH: 30}
 
 
 def test_the_row_writes_the_pair_and_the_mark_only_once_the_table_is_on(level):
@@ -179,8 +179,8 @@ def test_the_row_writes_the_pair_and_the_mark_only_once_the_table_is_on(level):
     _write(_saved("ja", 10, 50))
     level(1)
     shown = freeze(settings_manager.load_settings())
-    assert catalog.change(ROW, shown, "ja", (14, 25)) == ({}, None)
-    assert catalog.change(ROW, shown, "ja", (12, 25))[0] == {LOW: 12, HIGH: 25, "sentence_length_chosen": True}
+    assert catalog.change(ROW, shown, "ja", (14, 30)) == ({}, None)
+    assert catalog.change(ROW, shown, "ja", (12, 30))[0] == {LOW: 12, HIGH: 30, "sentence_length_chosen": True}
     assert catalog.change(ROW, shown, "ja", (10, 50))[0] == {LOW: 10, HIGH: 50, "sentence_length_chosen": True}
     level(0)
     shown = freeze(settings_manager.load_settings())
@@ -190,7 +190,7 @@ def test_the_row_writes_the_pair_and_the_mark_only_once_the_table_is_on(level):
 def test_the_fall_backs_read_the_one_default(level):
     """A settings dict without the pair: the run's args, a book's pick (surasura-cli) and 例文's range read the level's
     default from settings_manager, never their own 10 / 50."""
-    for n, (low, high) in ((0, (10, 50)), (1, (14, 25))):
+    for n, (low, high) in ((0, (10, 50)), (1, (14, 30))):
         level(n)
         args = run_args.analyzer_args({"target_language": "ja", "logic": {"context": {}}}, "ja")
         assert f"--context-min={low}" in args and f"--context-max={high}" in args
@@ -201,7 +201,7 @@ def test_the_fall_backs_read_the_one_default(level):
 
 @pytest.mark.parametrize("n, pair, line", [
     ("0", (10, 50), "Shorter or longer ones are still used, just later"),
-    ("1", (14, 25), "The sentence length you like best. Others are still used, a little later."),
+    ("1", (14, 30), "The sentence length you like best. Others are still used, a little later."),
 ])
 def test_a_child_process_takes_the_default_and_the_words_of_its_level(n, pair, line):
     """A Generate is a subprocess: SURASURA_SENTENCE_TABLE sets DEFAULT_SETTINGS (the changed dot's default) and the
@@ -217,3 +217,16 @@ def test_a_child_process_takes_the_default_and_the_words_of_its_level(n, pair, l
     first, second = out.stdout.strip().splitlines()[-2:]
     assert first == f"{pair[0]} {pair[1]} {pair}"          # the default, and the row's default (its changed dot)
     assert second == line
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_an_unmarked_saved_14_25_moves_to_medium_and_a_marked_one_is_kept(level, language):
+    """S7: 14–25 was the default until Medium (14–30) — saved by a first save, never a choice, it reads as Medium from
+    level 1; set from the Settings row (the mark), it is the learner's and kept. Level 0 reads the file as before."""
+    _write(_saved(language, 14, 25))
+    level(0)
+    assert _length() == (14, 25)
+    level(1)
+    assert _length() == (14, 30)
+    _write(_saved(language, 14, 25, sentence_length_chosen=True))
+    assert _length() == (14, 25)

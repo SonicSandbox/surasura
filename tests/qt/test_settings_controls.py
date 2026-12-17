@@ -183,6 +183,92 @@ def test_cards_choose_by_click_and_keyboard_and_their_vein_runs_down_the_left(cl
     assert got == ["i1", "unknown"]
 
 
+# --- choice tiles (S3: options drawn as what you'd get) ------------------------------------------------------------ #
+# Real lines for the drawing slots: a Japanese one (tests/Test Resources/ja/context_test.txt) and a Chinese one
+# (zh/night_market.srt), the sentence a learner would see in the tile.
+SPLIT = [("whole", "Whole sentence", "the line as it was said", "Whole sentence: the line as it was said"),
+         ("parts", "Word by word", "each word apart", "Word by word: each word apart"),
+         ("bare", "Bare", "", None)]
+JA_LINE, ZH_LINE = "彼は毎日冒険に出かけます。", "今天我们要去台北的夜市吃东西。"
+
+
+def tiles(value="whole", width=600):
+    from PyQt6.QtWidgets import QLabel
+    t = sc.ChoiceTiles(SPLIT, value=value, tooltip=TIP, name=NAME)
+    t.slot("whole").layout().addWidget(QLabel(JA_LINE))
+    t.slot("parts").layout().addWidget(QLabel(ZH_LINE))
+    return shown(t, width)
+
+
+def test_choice_tiles_load_without_a_signal_and_a_click_chooses_once(clock):
+    """A saved value shown at load is not a click (no write, no motion); a click on another tile says it once, the same
+    tile again says nothing."""
+    t = tiles()
+    got = spy(t)
+    t.set_value("parts")
+    assert t.value() == "parts" and got == [] and clock.active == []
+    click(t, t.tiles[0].geometry().center())
+    assert got == ["whole"] and t.value() == "whole"
+    click(t, t.tiles[0].geometry().center())
+    assert got == ["whole"]
+    assert t.toolTip() == TIP and t.accessibleName() == NAME and t.focusPolicy() == Qt.FocusPolicy.TabFocus
+
+
+def test_choice_tiles_arrows_move_and_space_or_enter_chooses(qapp):
+    t = tiles()
+    got = spy(t)
+    key(t, Qt.Key.Key_Right)
+    key(t, Qt.Key.Key_Right)
+    key(t, Qt.Key.Key_Right)                                # past the last: stays on it
+    assert got == []                                        # arrows only move
+    key(t, Qt.Key.Key_Space)
+    assert got == ["bare"]
+    key(t, Qt.Key.Key_Home)
+    key(t, Qt.Key.Key_Enter)
+    assert got == ["bare", "whole"]
+
+
+def test_the_vein_sits_under_the_chosen_tile_and_travels_to_a_new_one(clock):
+    t = tiles()
+    left, right = t.vein()
+    r0 = t.tiles[0].geometry()
+    assert r0.left() < left < right < r0.right()
+    click(t, t.tiles[1].geometry().center())
+    clock.advance(theme.SETTINGS_MOTION["vein-travel"])
+    left, right = t.vein()
+    r1 = t.tiles[1].geometry()
+    assert r1.left() < left < right < r1.right()             # under the new one, off the old one
+
+
+def test_a_hand_set_value_no_tile_holds_lights_none(qapp):
+    """settings.json edited by hand to a value no tile names: no tile is chosen, no vein, and a reader hears none."""
+    t = tiles(value="sideways")
+    assert t.value() is None and t.vein() is None
+    assert t.accessibleDescription() == sc.PICKED_NONE
+    assert all(tile.name.property("chosen") == "false" for tile in t.tiles)
+    t.set_value("parts")
+    assert t.tiles[1].name.property("chosen") == "true" and t.tiles[0].name.property("chosen") == "false"
+    t.set_value(None)
+    assert t.vein() is None
+
+
+def test_each_tile_carries_its_tip_and_a_reader_hears_the_chosen_ones_name(qapp):
+    t = tiles()
+    assert t._part_tip(t.tiles[1].geometry().center()) == SPLIT[1][3]
+    assert t._part_tip(t.tiles[2].geometry().center()) is None
+    assert t.accessibleDescription() == "Whole sentence"
+    assert not t.tiles[2].line.isVisibleTo(t) and t.tiles[0].line.isVisibleTo(t)    # no line: none drawn
+
+
+def test_a_tiles_slot_holds_a_real_japanese_and_chinese_line(qapp):
+    t = tiles()
+    from PyQt6.QtWidgets import QLabel
+    words = [w.text() for tile in t.tiles for w in tile.slot.findChildren(QLabel)]
+    assert words == [JA_LINE, ZH_LINE]
+    assert all(tile.width() > 0 for tile in t.tiles)
+    assert t.grab().width() == t.width()                    # paints with both scripts in place
+
+
 # --- on or off ------------------------------------------------------------------------------------------------------ #
 def test_a_toggle_loads_without_a_signal_or_motion_and_space_toggles(clock):
     t = shown(sc.Toggle())

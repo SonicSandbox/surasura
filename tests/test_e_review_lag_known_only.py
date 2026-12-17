@@ -45,12 +45,28 @@ def _learn(root, language, word):
         json.dump(data, f, ensure_ascii=False)
 
 
+_ARGV = r"""
+import json, sys
+from app import run_args, settings_manager
+print("ARGV", json.dumps(run_args.analyzer_args(settings_manager.load_settings(), sys.argv[1], opens=False)[1:]))
+"""
+
+
+def _window_generate(root, language):
+    """The case's library Generated as the window's keeper runs it (`run_args.analyzer_args(opens=False)`: the
+    arguments `known_only` reads the library against — a run with other arguments is another run, never held)."""
+    p = subprocess.run([sys.executable, "-c", _ARGV, language], cwd=cases.REPO, env=cases.child_env(root),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    argv = json.loads([line for line in p.stdout.splitlines() if line.startswith("ARGV ")][-1][5:])
+    cases.generate(root, f"rp2-{language}", argv=argv)
+
+
 @pytest.fixture(scope="module", params=["ja", "zh"])
 def generated(request, tmp_path_factory):
     language = request.param
     root = str(tmp_path_factory.mktemp(f"review-lag-known-{language}"))
     cases.build(root, f"rp2-{language}")
-    cases.generate(root, f"rp2-{language}")
+    _window_generate(root, language)
     return root, language
 
 

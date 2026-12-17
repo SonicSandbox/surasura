@@ -547,7 +547,7 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
             placed.add(key)
             files = [[f.get("audio_file"), f.get("subtitle_file"), f.get("status")] for f in state["files"]]
             stats = lineup.stamps([p for f in files for p in f[:2] if p])
-            stamp = json.dumps([files, stats], ensure_ascii=False)
+            stamp = json.dumps([files, stats, lineup.PLACE_RULE], ensure_ascii=False)     # (a new rule: placed again)
             here = {p for p, size, _t in stats if size is not None}     # the files there now
             kept = memo.get(key) if memo is not None else None
             fresh = isinstance(kept, dict) and kept.get("stamp") == stamp

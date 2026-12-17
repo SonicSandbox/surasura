@@ -1700,7 +1700,7 @@ RENDER = "render"                       # Z-10's verb (Anki Miner 3.11): a line'
 
 def render_line(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, attempt=1,
                 subtitle_offset=0.0, timeout=MINE_TIMEOUT, known=None, show=None, word_audio=True, workers=None,
-                reading=None):
+                reading=None, sentence_only=False):
     """FS-1 (the full Swap): Anki Miner's `render` of `words` (one swap's word, pick's shape) on their line — the same
     run file `mine_batch` sends (`runfile.episode` / `build`), the verb `render`: Anki Miner builds each word's note
     and copies its media into the run folder, and **sends nothing to Anki** (API.md, render; its source
@@ -1733,6 +1733,8 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
     data = runfile.build(run_dir, language, [episode], profile=profile,
                          run_config=runfile.config(mapping, info.get("app"), named, word_audio=word_audio,
                                                    workers=workers, quiet=reading is not None))
+    if sentence_only and runfile.SENTENCE_RENDER in named:
+        data["sentence_only"] = True
     run_path = runfile.write(os.path.join(run_dir, f"render-{attempt}.json"), data)
     verdict = api(path, [RENDER, run_path], timeout=timeout)
     run = next((r for r in verdict.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)

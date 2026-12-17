@@ -6179,7 +6179,7 @@ class Steps:
                                          known=setup[:2], show=(self.source(lang, job) or (None,))[0], word_audio=False,
                                          workers=power.pace_cuts(settings_manager.card_pace(now),
                                                                  own=power.profile_cuts(export)),
-                                         reading=picked.get("reading"))     # a book's or a text's line (SWAP-BOOK)
+                                         reading=picked.get("reading"), sentence_only=True)     # a book's or a text's line (SWAP-BOOK)
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
             if e.kind in ("no-reading", "no-audio"):    # another Anki Miner since the pick: the book (or a lined-up

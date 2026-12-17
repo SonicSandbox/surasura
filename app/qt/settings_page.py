@@ -457,7 +457,8 @@ class Slab(QWidget):
     def _picture_filled(self):
         if not _alive(self):
             return
-        pictures = [w for _i, w in self.main_items if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        pictures = [w for _i, w in self.main_items if not w.isHidden()        # (shown ones, as `flow_main` measures)
+                    and getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
         least = pictures[0].minimumSizeHint().width() if pictures else None
         if least != self.main_picture_least:
             self.main_flowed_width = None

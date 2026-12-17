@@ -259,10 +259,11 @@ def test_a_line_counts_its_new_set_phrases_and_skips_the_lines_no_picture_shows(
             return (np.array([0, 1, 2, 2]),)
 
         def blocks(self, top):
-            cols = {"src": np.array([0, 0, 1]), "number": np.array([1, 2, 3]), "chars": np.array([20, 70, 5]),
+            # (a skipped line first: its co-words and phrases are stepped over, never read as the next line's)
+            cols = {"src": np.array([0, 0, 1]), "number": np.array([2, 1, 3]), "chars": np.array([70, 20, 5]),
                     "starts": np.array([0, 0, 0]), "marks": np.array([0, 0, 0]), "ncow": np.array([1, 1, 0]),
-                    "nphr": np.array([3, 1, 0])}
-            return {0: (cols, np.array([2, 2]), np.array([0, 2, 1, 2]))}
+                    "nphr": np.array([1, 3, 0])}
+            return {0: (cols, np.array([1, 2]), np.array([2, 0, 2, 1]))}
 
     lines = E._lines(Tab(), [0], [3, 0, 7])
     assert [ln["number"] for ln in lines] == [1]                    # 70 and 5 characters: no picture shows them

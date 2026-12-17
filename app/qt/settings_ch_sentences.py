@@ -992,8 +992,9 @@ class _Cap(sc._Control):
 
     def set_value(self, value):
         value = self._clean(value)
-        if value == self._value and self.choice.value() == self._picked():
-            return                               # (the page's refresh after any write: nothing moved)
+        if value == self._value and self.choice.value() in (self._picked(), self.OWN):
+            return                               # (the page's refresh after any write: nothing moved — *Your own*
+            #                                      picked and nothing typed yet keeps its field open)
         self._value = value
         self.choice.set_value(self._picked())
         self.field.set_value(value)

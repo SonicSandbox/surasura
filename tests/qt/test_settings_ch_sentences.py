@@ -420,3 +420,16 @@ def test_a_language_switch_reads_the_new_languages_lines_and_hides_the_japanese_
     assert wait_until(lambda: length.lines["short"].text() == zh["length"]["short"]["text"], 10)
     assert focus.tick_row.isHidden()
     page.close()
+
+
+def test_your_own_picked_keeps_its_field_open_through_a_refresh_of_the_same_number(qapp):
+    """S12 review: *Your own* picked writes nothing until a number is typed — a page refresh with the same cap (another
+    key's write landing) never puts the preset back and closes the field under the learner."""
+    cap = sent._max_chars(catalog.ROW["max_chars"], 150, {}, None)
+    cap.choice.set_value("own")                         # (a press: the chips light it, then say so)
+    cap.choice.changed.emit("own")
+    assert cap.choice.value() == "own" and not cap.field.isHidden()
+    cap.set_value(150)
+    assert cap.choice.value() == "own" and not cap.field.isHidden()
+    cap.set_value(300)                                  # a real change still lands
+    assert cap.choice.value() == 300 and cap.field.isHidden()

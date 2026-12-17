@@ -141,6 +141,9 @@ PARTIAL_NEED = "audiobook-partial"
 MINE_FAILED = "Anki Miner stopped twice while making its cards"
 MINE_FAILED_SAY = ("{title}: Anki Miner stopped twice while making its cards. Try again makes the rest; the cards "
                    "it made are kept.")
+# … and a swap's (UKAI-FOLLOW item 4, PROVISIONAL words): one word's new sentence, never made — the swap asks another
+# episode's line by itself (`swap.look`); "Its" when the pick kept no word
+SWAP_FAILED_SAY = "{title}: ⇄ {whose} new sentence couldn't be made twice: another episode is tried next."
 # … and when its runs failed for some words alone (`ALONE`, below): which words, and Anki Miner's own words for why
 # (Anki's *cannot create note …* in the field; a clip ffmpeg couldn't cut reads the same way: review r3 N1). Michi-RM3:
 # its own *Needs you* kind (MINE_REFUSED: *Skip this word* beside *Try again*, `actions.skip_refused`); and when Anki's
@@ -3442,6 +3445,10 @@ def _fail_mining(steps, ledger, lang, job, record=True):
         say = MINE_REFUSED_SAY.format(title=title, words=named, why=said,
                                       hint=CLOZE_HINT if UNKNOWN_REASON in str(said) else "")
         kind = MINE_REFUSED
+    elif job.get("kind") == SWAP:     # one word's new sentence: its swap tries another episode next
+        first = next(iter((ledger.picked(job["id"]) or {}).get("words") or ()), None)
+        whose = f"{first['word']}'s" if first else "Its"
+        say, kind = SWAP_FAILED_SAY.format(title=title, whose=whose), "mine-failed"
     else:
         say, kind = MINE_FAILED_SAY.format(title=title), "mine-failed"
     _failed_need(ledger, lang, job, kind, say)

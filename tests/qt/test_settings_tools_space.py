@@ -18,8 +18,9 @@ from app.qt import settings_tools as st
 from app.qt import settings_tools_strings as T
 from app.services import tools_space
 from tests.qt.conftest import wait_until
-from tests.qt.test_settings_page import ALL_ON, make_page
+from tests.qt.test_settings_page import ALL_ON, every_door, make_page  # noqa: F401 (every_door: a fixture)
 
+MEASURES_SPACE = True        # (tests/qt/conftest.py holds every other file's measure: here each test sets its own)
 GB, MB = 1_000_000_000, 1_000_000
 FOUND = tools_space.Space({"ai_voice": tools_space.Size(int(4.9 * GB), 31_208),
                            "covers": tools_space.Size(512 * MB, 1204), "anki_miner": tools_space.Size(140 * MB, 2310),
@@ -368,6 +369,64 @@ def test_a_kept_measure_paints_after_the_pass_that_shows_space_never_inside_it(q
     assert slab.space.space is None, "not inside the pass"
     assert wait_until(lambda: slab.space.space is FOUND, 5)
     assert calls == []
+    page.close()
+
+
+@pytest.mark.parametrize("flipped", [True, False], ids=["as-its-switch-flips", "at-rest"])
+def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, every_door, monkeypatch, flipped):
+    # why: Space's sizes come on a worker's answer while the learner may be at a switch in an open panel above it. Its
+    # lines grew Space inside the page's pass, which (Space's boxes not watched) laid the page out again at the old
+    # body height: YouTube's door row, its switch just flipped, squeezed 62 -> 49 px and painted so for a turn, then
+    # sprang back, the shelf's tiles with it (L5f: in company only, as the real measure's timing fell). The answer has
+    # no AI voice in it (its size moves a foot the pass watches, which hid the bug) and is delivered by hand, in the
+    # same turn as the flip, the page scrolled to that row.
+    from PyQt6.QtCore import QEvent, QObject, QPoint
+    from app.qt import style
+    from tests.qt.test_settings_page import change
+    if style.current()[1] != "M":
+        style.apply(QApplication.instance(), "night", "M", "ja")
+    asks, real = [], st.bridge.run_in_worker
+
+    def held(fn, *a, then=None, failed=None, **k):
+        if fn is st.measure_space:
+            asks.append(then)
+            return None
+        return real(fn, *a, then=then, failed=failed, **k)
+    monkeypatch.setattr(st.bridge, "run_in_worker", held)
+    # (1400 wide: the column takes Space's head at the test platform's wide font metrics)
+    page, store = make_page(dict(ALL_ON, enable_youtube_preview=False), "ja", size=(1400, 500))
+    st.open_tool(page, "youtube")
+    for _ in range(3):
+        QApplication.processEvents()
+    slab, view = page.slabs["tools"], page.rows["enable_youtube_preview"]
+    assert len(asks) == 1 and slab.space.space is None
+    vp, bar = page.scroll.viewport(), page.scroll.verticalScrollBar()
+    bar.setValue(view.mapTo(page.body, QPoint(0, 0)).y() - vp.height() // 2)
+    QApplication.processEvents()
+    assert bar.maximum() > 0 and view.isVisibleTo(page)  # (no room below to take Space's growth: the case that moved)
+
+    def where():
+        return view.mapTo(vp, QPoint(0, 0)), view.size(), bar.value()
+    before, seen = where(), []
+
+    class Watch(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Paint):
+                seen.append(where())
+            return False
+    watch = Watch()
+    view.installEventFilter(watch)
+    if flipped:
+        change(view.controls[0], True)                    # its door shown (it keeps its room: the row never grows)
+        store.land()
+    found = tools_space.Space({"covers": FOUND.sizes["covers"], "hato": FOUND.sizes["hato"]}, FOUND.free, 0.4)
+    asks[0](found)
+    assert slab.space.space is found and _shown(slab) == ["covers", "hato"]
+    for _ in range(3):
+        QApplication.processEvents()
+        assert where() == before
+    assert all(w == before for w in seen), seen
+    view.removeEventFilter(watch)
     page.close()
 
 

@@ -828,6 +828,9 @@ class ToolsSlab(Slab):
         for thing, line in self.space.lines.items():
             line.action.clicked.connect(lambda _c=False, t=thing: self.space_press(t))
         self.space.install.action.clicked.connect(lambda _c=False: open_tool(self.page, "ai_voice"))
+        # its lines shown or hidden in the page's pass are the pass's to lay out, body first (unwatched, the pass laid
+        # the page out at the old body height: an open panel above squeezed and widened for a turn as a measure came)
+        self.inner_boxes += [self.space.layout(), self.space.card.layout(), self.space.box]
         page._column_insert(self.space, ([s.id for s in catalog.SECTIONS].index(section.id), 2))
         page.after_first_build(self._first_reads)
         self.restyle()

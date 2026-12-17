@@ -755,6 +755,13 @@ def library_key(data_dir):
     return hashlib.sha256(path_key(os.path.realpath(data_dir)).encode("utf-8")).hexdigest()[:16]
 
 
+def watch_log_path(language, data_dir):
+    """`watch_time_<lang>_<key>.db`: 鵜 Ukai's watch-time log (`modules/ukai/watch_log.py`), beside the library store
+    and keyed as it is, so *Move my library* carries it and *Start over* sets it aside with it. Only the path."""
+    db = library_db_path(language, data_dir)
+    return os.path.join(os.path.dirname(db), "watch_time_" + os.path.basename(db)[len("library_"):])
+
+
 def library_db_path(language, data_dir):
     """`library_<lang>_<key>.db`, one per install and language: the key comes from the data folder's
     real path, so a checkout and an installed copy never share a library, and a moved folder gets a
@@ -3946,6 +3953,33 @@ class Store:
         with self._reading():
             row = self.conn.execute("SELECT item_id FROM pairings WHERE content_key = ?", (content_key,)).fetchone()
         return row[0] if row else None
+
+    def acted_on(self, item_id, changed_in, content_key):
+        """Has a person done anything with this item since it landed at `changed_in` (by the record `content_key`,
+        鵜 Ukai's automatic add)? The ONE "acted on since" — the short watch asks it, and the writer asks it again
+        under its write lock before the automatic Remove (`Writer.remove(untouched=)`): a change he queued first
+        wins. True when it is gone, its `changed_in` moved (Undo's own rule: a move, a reorder, a tier, a group), or
+        anything of his is on it (hato's sync-drop rule): a pin, a watch mark, mining or *Mine them too*, pre-study
+        (marked or un-marked), an Anki link or the cards made from it (`cards_of`), a pairing but its own
+        (Connect's *Link…*), a placement he made after it landed."""
+        with self._reading():
+            cur = self.conn.execute("SELECT * FROM items WHERE id = ?", (item_id,))
+            row = cur.fetchone()
+            if row is None:
+                return True
+            row = dict(zip([d[0] for d in cur.description], row))
+            if row["changed_in"] != changed_in or row["pinned"] is not None or row["watched"] or \
+                    row["mined_at"] is not None or row.get("mine_asked") is not None or \
+                    row.get("prestudied_at") is not None or row.get("prestudied_by") is not None:
+                return True                     # (a pre-study un-marked keeps its 'off')
+            # (a placing rule's own placement in the add itself is logged explicit at the version it landed with:
+            # only a placement after it is his)
+            if any(self.conn.execute(sql, args).fetchone() for sql, args in (
+                    ("SELECT 1 FROM pairings WHERE item_id = ? AND content_key != ?", (item_id, content_key)),
+                    ("SELECT 1 FROM placement_log WHERE item_id = ? AND state_version > ? "
+                     "AND (explicit = 1 OR by = 'user')", (item_id, changed_in)))):
+                return True
+            return bool(self.cards_of([item_id]).get(item_id))
 
     def item_ids(self, rel_paths):
         """`[item_id(p) for p in rel_paths]` in one read a 500 (the re-plan's every file of its plan: one query a file
@@ -13013,10 +13047,12 @@ def _store_let_audiobook_back(self, key, was, out):
 REMOVED_DAYS = TRASH_DAYS        # a removed file's days in the trash (`path_utils`' purge: one number)
 
 
-def _store_removed_rows(self):
+def _store_removed_rows(self, glob=None, key=None):
     """(One read transaction.) The trash rows of his own Removes not put back -> [(trash_id, rel, trashed_path,
     removed_at, title, work_id, roots, keys)], newest first (`keys`: its originals' keys, as its exclusions hold
-    them). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
+    them); `glob`: only rows whose `rel_path` matches it (SQLite's GLOB: one video's file, read by 鵜 Ukai); `key`:
+    only rows whose item carried the pairing record `key` (鵜 Ukai's `netflix:<id>`: narrowed by SQLite's `instr` on
+    the row's saved state, then the record itself checked). His own: `why` None or "remove" (`remove`); a row written before `why` was kept is his when it left a
     `removed` exclusion for an original (only his Remove does: a book's part given up and an undone add leave none),
     else — a file from no folder read — by its removal's log entry while one is kept (`placement_log`, written while a
     reader is registered: removed by "user"), and never a row whose original lies under a folder he skipped (*Read
@@ -13024,8 +13060,11 @@ def _store_removed_rows(self):
     refuse it."""
     out = []
     with self._reading():
+        quoted = None if key is None else _dumps(key)
         rows = self.conn.execute("SELECT id, item_id, rel_path, trashed_path, removed_at, item_state FROM trash "
-                                 "WHERE restored_at IS NULL ORDER BY id DESC").fetchall()
+                                 "WHERE restored_at IS NULL AND (? IS NULL OR rel_path GLOB ?) "
+                                 "AND (? IS NULL OR instr(item_state, ?) > 0) ORDER BY id DESC",
+                                 (glob, glob, quoted, quoted)).fetchall()
         if not rows:
             return out
         works = dict(self.conn.execute("SELECT id, title FROM works"))
@@ -13034,6 +13073,9 @@ def _store_removed_rows(self):
         excluded = {r[0] for r in self.conn.execute("SELECT pattern FROM exclusions WHERE kind = 'removed'")}
         for trash_id, item_id, rel, trashed, removed_at, raw in rows:
             state = _json_dict(raw) or {}
+            if key is not None and not any(isinstance(p, (list, tuple)) and p and p[0] == key
+                                           for p in state.get("pairings") or ()):
+                continue
             keys = [k[len(SOURCE_KEY):] for k, _t, _a in state.get("pairings") or ()
                     if isinstance(k, str) and k.startswith(SOURCE_KEY)]
             if "why" in state:

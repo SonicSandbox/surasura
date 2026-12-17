@@ -152,6 +152,7 @@ JOURNALLED += ("start_over",)
 KEPT += ("placed",)
 KEPT += ("after",)                              # choice 1: a place after the sort screen's last Current pick
 KEPT += ("exact",)                              # Kura-EO 3.0.16: an exact move replays exact (never the show's order)
+KEPT += ("untouched",)                          # 鵜 Ukai's short watch: a replayed Remove asks `acted_on` again too
 JOURNALLED += ("set_seen_before",)              # SPOILER-SAFE (Q4): ⋯ *Seen it before* (a replay: the same; idempotent)
 # --- end W3.2 B
 PART = ".part"                  # a dropped file is copied under its name + this (no content name: no sync takes it up),
@@ -529,12 +530,18 @@ class Writer:
         words) → `failed`'s note, nothing written."""
         return self._put({"op": "link_video", "ids": [item_id], "path": os.fspath(video_path), "label": label})
 
-    def remove(self, ids, label=None):
+    def remove(self, ids, label=None, untouched=None):
         """*Remove…*: under the store's write lock (a busy store moves no file), each item's file to the data folder's
         trash (`library_store.trash_file`: its 30-day clock restarted), then `Store.remove` in the same transaction —
         the files back if anything fails. Undo puts the files back (never over a
-        file: a taken name comes back as `name_1.ext`, named in a note) and the rows where they stood."""
-        return self._put({"op": "remove", "ids": list(ids), "label": label, "at": _queued_at()})
+        file: a taken name comes back as `name_1.ext`, named in a note) and the rows where they stood.
+        `untouched` (鵜 Ukai's short watch, a Remove nobody pressed): [(item id, `changed_in` it landed with, its
+        record's key)] — under the lock, an item a person acted on since (`Store.acted_on`: a change queued ahead
+        of this one too, a replay's as well) is left out; none left → nothing removed, quietly."""
+        cmd = {"op": "remove", "ids": list(ids), "label": label, "at": _queued_at()}
+        if untouched:
+            cmd["untouched"] = [list(u) for u in untouched]
+        return self._put(cmd)
 
     def replace_book(self, old_ids, new_epub, old_epub, label=None):
         """Kura-AB5 (Sonic's yes): a new version *Replace* — `Store.replace_book` under the store's write lock, the old
@@ -664,7 +671,7 @@ class Writer:
         return self._put(cmd)
 
     # --- W3.2 B: a producer's files into New arrivals (RUNBOOK §1 *Routing*; Sonic's W3.2-2) ------------------- #
-    def register(self, paths, pairing, rules=None, label=None, done=None):
+    def register(self, paths, pairing, rules=None, label=None, done=None, landed=None):
         """`Store.register` for each content file of `paths` (files in the data folder; a folder: the content files
         under it, sorted), each with its pairing record — `pairing(path)` -> the record, read on the copier's thread
         (never the caller's: it may read the file), or one dict for every file. Each waits in New arrivals unless
@@ -673,11 +680,14 @@ class Writer:
         item it made, and the same record writes nothing). Never on the Undo stack: a download is no move of the
         user's (the tray's placing is). `done(waiting, placed, missed)` (the writer's thread, once it lands; not after a
         replay): how many wait in New arrivals, how many a rule placed and how many weren't added (gone since, outside
-        the data folder, a record refused; L1 S3). -> the command's number, or None when refused (read-only, E4)."""
+        the data folder, a record refused; L1 S3). `landed(record, item_id, changed_in)` (the writer's thread; never
+        after a replay; UKAI-YT-AUTO): told for each file that became a new item (never one whose record went on an
+        item already in: a twin), with its `changed_in` then — what Undo reads to know an added item untouched since
+        (`Store.undo_check`). -> the command's number, or None when refused (read-only, E4)."""
         if not self._writable():
             return None                             # E4: refused before anything is read
         cmd = {"op": "register", "ids": [], "paths": [os.fspath(p) for p in paths], "rules": dict(rules or {}),
-               "label": label, "done": done}
+               "label": label, "done": done, "landed": landed}
         with self._cond:
             if self._stop:
                 return None
@@ -759,6 +769,9 @@ class Writer:
                 self._call(self.after_commit, change, "register")
             item_id = store.item_id(lib.library_rel(store.data_dir, path))
             row = store.item(item_id) if item_id is not None else None
+            if row is not None and cmd.get("landed") is not None and not cmd.get("replay") and \
+                    item_id in (getattr(change, "added", None) or ()):
+                self._call(cmd["landed"], record, item_id, row["changed_in"])
             if row is not None:
                 if row["tier"] == "arrivals":
                     waiting += 1
@@ -1283,6 +1296,11 @@ class Writer:
                 # Kura-AB6: a *Replace* trashes only the parts the store replaces now (`replace_parts`, under this
                 # lock) — never a part read since ⋯ opened (Finished or ✓ Done: kept, its copy where it is)
                 ids = store.replace_parts(cmd["old_epub"])[0] if cmd.get("new_epub") else cmd["ids"]
+                if cmd.get("untouched"):            # 鵜 Ukai's short watch: anything he did since wins
+                    acted = {u[0] for u in cmd["untouched"] if store.acted_on(*u)}
+                    ids = cmd["ids"] = [i for i in ids if i not in acted]
+                    if not ids:
+                        return None
                 for item_id in ids:
                     row = store.item(item_id)
                     if row is None:

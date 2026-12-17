@@ -2703,10 +2703,9 @@ ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title m
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)
 UKAI_ALLOW_TITLE = "Allow 鵜 Ukai to send to Surasura?"
-UKAI_ALLOW_CODE = "Ukai's menu shows {code}. If it shows the same code, press Allow."
 UKAI_ALLOW_STORE = "Ukai from the {store}."
-UKAI_ALLOW_UNLISTED = ("⚠ This Ukai isn't one a store gave (its id: {ext_id}). Allow it only if you put it in "
-                       "your browser yourself.")
+UKAI_ALLOW_UNPACKED = ("⚠ Ukai loaded unpacked (Developer mode): allow it only if you loaded it yourself and just "
+                       "asked to pair it from Ukai's menu.")
 UKAI_ALLOW_REPLACES = "It takes the place of the Ukai paired now."
 UKAI_ALLOW_YES = "Allow"
 UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on this computer only\n"

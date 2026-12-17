@@ -55,7 +55,7 @@ from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
                              QLabel, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from app import scrub, theme
+from app import scrub, settings_manager, theme
 from app.qt import applog, bridge, logos, motion, style, windows
 from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
@@ -1274,6 +1274,7 @@ class SettingsPage(QWidget):
         self.language = language or self.store.get().get("target_language") or "ja"
         self._found = frozenset(found) if found is not None else None     # None: still being looked for
         self._road = None                     # the known-words road the user chose (page state, never a key)
+        self._ukai_paired = False             # Ukai paired, as its row read it (UKAI-TIDY Q3: its sub-rows' `when`)
         self._query = ""
         self._open = set()                    # the sections whose More options the user opened
         self.side = "settings"                # the switch's side shown: "settings" (the chapters) or "tools" (S3)
@@ -1593,7 +1594,16 @@ class SettingsPage(QWidget):
             ctx.add("looked")                 # row 13: a "needs <tool>" line waits for the look, never shown before it
         if self._road:
             ctx.add(self._road)
+        if self._ukai_paired:
+            ctx.add("ukai_paired")
         return frozenset(ctx)
+
+    def set_ukai_paired(self, on):
+        """Ukai paired or not, as its row reads it (`settings_live._ukai`): its four sub-rows show only while it is
+        (UKAI-TIDY Q3) — shown or hidden when it moved."""
+        if self._ukai_paired != bool(on):
+            self._ukai_paired = bool(on)
+            self._refresh_visibility()
 
     def set_found(self, token, on):
         """Row 13: a tool's gate seen again since the look (Anki Miner's card checked: `miner_found`) — the rows shown
@@ -2221,6 +2231,7 @@ class SettingsPage(QWidget):
 
     def _write(self, settings, changes):
         """`changes` to the service, and what such a write sets going."""
+        changes = settings_manager.ukai_stamped(settings, changes)      # UKAI-SYNC-2WAY: an Undo's time is now
         self.store.set(changes)
         if "known_score" in changes:                # COMPREHENSION-1: the rows and the journey repaint at once
             painted = getattr(self.shell, "score_changed", None)

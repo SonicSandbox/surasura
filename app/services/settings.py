@@ -155,12 +155,16 @@ class SettingsService:
         """The settings now (frozen): the file as last read, with every change not yet written laid over it. A copy in
         memory once the file was read (at construction, or by `reload()` on a worker)."""
         with self._lock:
-            if self._frozen is None:
-                base = copy.deepcopy(self._base) if self._base is not None else settings_manager.load_settings()
-                for key, (value, _seq) in self._pending.items():
-                    put(base, key, value)
-                self._frozen = freeze(base)
-            return self._frozen
+            return self._now()
+
+    def _now(self):
+        """(Holding `_lock`.) `get()`'s answer."""
+        if self._frozen is None:
+            base = copy.deepcopy(self._base) if self._base is not None else settings_manager.load_settings()
+            for key, (value, _seq) in self._pending.items():
+                put(base, key, value)
+            self._frozen = freeze(base)
+        return self._frozen
 
     def reload(self):
         """Read settings.json again (at start, or after another program changed it). Reads the file: a worker's."""
@@ -229,6 +233,25 @@ class SettingsService:
                     held.release()
             return
         self.writer.submit(self._build)
+
+    def set_if(self, decide):
+        """Compare and set in one step (UKAI-SYNC-2WAY: Ukai's change kept only when newer than the one held):
+        `decide(settings)` gets the settings now (frozen, pending changes included) and returns the changes to queue
+        ({} for none), and no other `set` comes between its read and the queue — a pick on the window meanwhile is
+        either seen by it or queued after it. `decide` must be quick and never call this service. -> the changes."""
+        with self._lock:
+            changes = dict(decide(self._now()) or {})
+            for key in changes:
+                if not isinstance(key, str) or not key or (("." in key) and not key.startswith("logic.")):
+                    raise ValueError(f"not a settings key: {key!r}")
+            if changes:
+                self._seq += 1
+                for key, value in changes.items():
+                    self._pending[key] = (_copy(value), self._seq)
+                self._frozen = None
+        if changes:
+            self.writer.submit(self._build)
+        return changes
 
     def flush(self, timeout=None):
         """Wait until every change so far is written and read back (a worker's call, never a window's thread). True

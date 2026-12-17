@@ -940,6 +940,8 @@ PARTS = (
     ("install", PROFILE_JOURNAL, "journal", STAYS, STAYS),
     ("install", PROFILE_JOURNAL + ".tmp", "journal", STAYS, STAYS),
     ("install", BACKUPS, "backups", STAYS, STAYS),
+    ("install", "ukai*", "ukai_folder", STAYS, STAYS),          # UKAI-SETUP: the folder the browser loads Ukai from
+                                                                 # (+ its record, lock, a swap's): the program's own
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files

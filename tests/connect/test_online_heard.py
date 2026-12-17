@@ -93,6 +93,19 @@ def test_a_heard_title_is_fetched_with_captions_and_mined_from_its_heard_words(s
     assert "check" not in fake_miner.commands(), "the speech model never asked about"
 
 
+@pytest.mark.parametrize("kind", ["transcribed", "native auto"])
+def test_a_heard_title_is_never_heard_again_with_a_large_model_there(steps, fake_miner, tmp_path, monkeypatch, kind):
+    """A large-v3 Anki Miner at mining: the heard block alone decides — fetched with captions, mined from the heard
+    words, never a second large-v3 run (whatever its header says: a heard block beside a header still naming YouTube's
+    own speech recognition is heard all the same)."""
+    item, rel = _heard_title(tmp_path, monkeypatch, "ja", kind=kind)
+    _store_names(steps, monkeypatch, rel)
+    fake_miner.plan(app="3.13.0", features=["fetch"], fetch={}, speech=HAS_MODEL)
+    _video, subtitle = steps.download("ja", JOB, online.of("ja", item))
+    assert _episode(fake_miner)["youtube_subtitle_source"] == "captions"
+    assert os.path.basename(subtitle) == "heard.srt" and steps.fetched_with == {"21": online.HEARD_TEXT}
+
+
 def test_a_heard_title_fixes_the_no_model_note_and_its_cards_are_tagged_from_audio(steps, fake_miner, tmp_path,
                                                                                   monkeypatch):
     item, rel = _heard_title(tmp_path, monkeypatch, "ja")

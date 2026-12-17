@@ -308,7 +308,8 @@ class JourneyKeeper:
         self._reviewing = reviewing
         self._lock = threading.Lock()
         self._full_at = None        # REVIEW-LAG: time.monotonic() the last full Generate finished (any asker's)
-        self._changes = False       # ... a change of the learner's (not a look) since the keeper last asked or found none
+        self._changes = False       # ... a change of the learner's (not a look) since the last ask or nothing owed
+        self._held = None           # ... time.monotonic() a hold began (its one log line), None while none
         self._timer = None
         self._armed = 0             # which arming the timer is: a timer already firing as it was cancelled is stale
         self._last_change = 0.0     # time.monotonic() of the last `changed`
@@ -433,6 +434,7 @@ class JourneyKeeper:
             run, self._run = self._run, None
         self.controller.unsubscribe(self._ended)
         self.controller.unsubscribe(self._state_changed)
+        self._released("the window closed")
         if run is not None and not run.done:
             self.controller.withdraw(run)
 
@@ -546,6 +548,7 @@ class JourneyKeeper:
             with self._lock:
                 if armed == self._armed:
                     self._wanted = False   # nothing will bring it: no reader waits on it
+            self._released("the background Generate is off", armed)
             return                          # the background Generate is switched off (D29)
         with self._lock:
             self._again = self._again or "settled"   # a run that starts meanwhile: the look after it, not now
@@ -567,6 +570,7 @@ class JourneyKeeper:
                     self.reasons = []
                     self._wanted = False   # current after all: nothing to catch up
                     self._changes = False
+            self._released("nothing owed now", armed)
             return
         with self._lock:
             render_only = self._render_only
@@ -578,13 +582,18 @@ class JourneyKeeper:
                     self.reasons = []
                     self._wanted = False
                     self._changes = False
+            self._released("nothing owed now", armed)
             return
         if moved is None and not render_only and not wanted:
-            wait = self._known_wait(settings)
+            wait, held = self._known_wait(settings)
             if wait > 0:
                 with self._lock:
-                    if not self._closed and armed == self._armed:
-                        self._arm(wait)     # REVIEW-LAG: new known words alone wait (a review, the 10-minute limit)
+                    if self._closed or armed != self._armed:
+                        return
+                    self._arm(wait)         # REVIEW-LAG: new known words alone wait (a review, the 10-minute limit)
+                    first, self._held = self._held is None, self._held or time.monotonic()
+                if first:                   # one line a hold (its looks say nothing): the next Send report shows it
+                    print(f"Journey ({self.language}): new known words held — {held}; one Generate after it")
                 return
         try:
             # A + F7: only the order or the pins moved — the engine serves the numbers, Anki and Connect already, and
@@ -594,13 +603,13 @@ class JourneyKeeper:
             print(f"Journey: the background Generate couldn't be asked for: {e}")
 
     def _known_wait(self, settings):
-        """(The timer's thread, a Generate about to be asked.) REVIEW-LAG: seconds a Generate owed only to new known
-        words waits — the rest of KNOWN_EVERY_S after the last full Generate finished, else REVIEW_LOOK_S while Anki's
-        reviewer is open — or 0: go now (a change of the learner's since the last ask, anything but the known words
-        moved, or it can't be told)."""
+        """(The timer's thread, a Generate about to be asked.) REVIEW-LAG: (seconds, why) a Generate owed only to new
+        known words waits — the rest of KNOWN_EVERY_S after the last full Generate finished, else REVIEW_LOOK_S while
+        Anki's reviewer is open — or (0, None): go now (a change of the learner's since the last ask, anything but the
+        known words moved, or it can't be told)."""
         with self._lock:
             if self._changes:
-                return 0.0
+                return 0.0, None
             full_at = self._full_at
         try:
             only = self._known_only() if self._known_only is not None else known_only(settings, self.language,
@@ -608,16 +617,27 @@ class JourneyKeeper:
         except Exception:
             only = False
         if not only:
-            return 0.0
+            return 0.0, None
         if full_at is not None:
             left = full_at + KNOWN_EVERY_S - time.monotonic()
             if left > 0.005:
-                return left
+                return left, (f"the last Generate finished {KNOWN_EVERY_S - left:.0f} s ago "
+                              f"(at most one in {KNOWN_EVERY_S:.0f} s)")
         reviewing = self._reviewing or anki_reviewing
         try:
-            return REVIEW_LOOK_S if reviewing(settings) else 0.0
+            return (REVIEW_LOOK_S, "you review in Anki") if reviewing(settings) else (0.0, None)
         except Exception:
-            return 0.0                      # can't be said: the Generate goes (fail open)
+            return 0.0, None                # can't be said: the Generate goes (fail open)
+
+    def _released(self, how, armed=None):
+        """REVIEW-LAG: a hold of new known words ends (`how`): its one line, once; nothing while none was held.
+        `armed`: the timer's arming that found it — a stale timer's (a newer one armed since) ends nothing."""
+        with self._lock:
+            if armed is not None and armed != self._armed:
+                return
+            held, self._held = self._held, None
+        if held is not None:
+            print(f"Journey ({self.language}): known words released after {time.monotonic() - held:.0f} s — {how}")
 
     def _ask(self, armed, redraw=False):
         settings = self._read_settings()
@@ -646,6 +666,7 @@ class JourneyKeeper:
         # in the bar's words)
         run = self.controller.request(self.language, settings=settings, argv=argv, quiet=True, settle=0,
                                       launcher=self._launcher, cause=cause)
+        self._released("the redraw asked" if redraw else "a Generate asked")
         with self._lock:
             self._wanted = False            # asked (after: a reader waiting on `catching_up` sees no gap)
             mine = run.quiet                # a user's request still settling keeps its place (`request`): not ours

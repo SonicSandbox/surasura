@@ -458,7 +458,10 @@ def _cached_known(lang, script, missed=None):
         suffix = reader.known_suffix()
         cached = reader.get_cached_known(signature, suffix)
         if cached is None and missed is not None:
-            missed.append(reader.known_terms(script, suffix))
+            try:
+                missed.append(reader.known_terms(script, suffix))
+            except Exception:           # a blob it can't read: the whole file is read, as before
+                pass
         return cached
     except sqlite3.Error:
         return None

@@ -238,3 +238,36 @@ def test_known_only_cant_tell_without_a_plan_and_says_false():
     """No plan file (a first run, results deleted): never held — the Generate goes as before."""
     assert J.known_only({}, "ja", os.path.join(h.root(), "none.json.gz")) is False
     assert J.known_only({}, "zh", os.path.join(h.root(), "none.json.gz")) is False
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_hold_writes_one_line_as_it_begins_and_one_as_it_ends_with_no_words_in_them(language, capsys):
+    """The next Send report shows the keeper held the known words and when it let them go: one line as a hold begins
+    (its looks every few seconds say nothing more) and one as it ends — and never the words themselves."""
+    reviewing = {"on": True}
+    keeper, controller, launches, state, end = _keeper(language, reviewing=lambda _s: reviewing["on"])
+    for word in range(6):
+        state["words"] = 2 + word
+        keeper.changed("start")
+        time.sleep(0.1)
+    time.sleep(LOOK * 3)                    # several looks of the hold
+    assert launches.count() == 0
+    reviewing["on"] = False
+    assert h.until(lambda: launches.count() == 1, seconds=5)
+    keeper.close()
+    out = capsys.readouterr().out
+    held = [line for line in out.splitlines() if "new known words held" in line]
+    released = [line for line in out.splitlines() if "known words released" in line]
+    assert len(held) == 1 and "you review in Anki" in held[0] and f"({language})" in held[0], out
+    assert len(released) == 1 and "a Generate asked" in released[0], out
+    assert out.index(held[0]) < out.index(released[0])
+
+
+def test_no_hold_writes_no_line(capsys):
+    """A Generate owed to anything but new known words goes at once and says nothing of a hold."""
+    keeper, controller, launches, state, end = _keeper(known=lambda: False, reviewing=lambda _s: True)
+    keeper.changed("start")
+    assert h.until(lambda: launches.count() == 1, seconds=5)
+    keeper.close()
+    out = capsys.readouterr().out
+    assert "known words held" not in out and "known words released" not in out, out

@@ -98,7 +98,7 @@ def place(sentence, form, found):
     if held is not None:
         return None if held[1] else book.found[held[0]]
     hold = lineup.clean(form) if form else ""
-    inside = [k for _a, _b, ks in near for k in ks] if whole else book.inside(want)
+    inside = [k for p in near for k in p[2]] if whole else book.inside(want)
     hits = [k for k in inside if not hold or hold in book.found[k].text]
     return book.found[hits[0]] if len(hits) == 1 else None
 

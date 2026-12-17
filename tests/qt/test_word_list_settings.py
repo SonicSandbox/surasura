@@ -158,10 +158,11 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     assert _greyed(page, "level") and _greyed(page, "min_count") and _greyed(page, "connect_every_word")
     assert page.row("min_count").help.text() == S.QUIET["list"]
     assert page.row("min_count").controls[0].value() == 3
-    # the readout, Your setup, the bar's chip and its menu all say the list picks, with its count
+    # the readout, the route's Level stone (S3: Your setup's line retired), the bar's chip and its menu all say the
+    # list picks (the readout, the chip and the menu with its count)
     learn = len(line.cells.learn)
     assert wait_until(lambda: page.row("level").help.text().startswith(S.READOUT_BY["list"].format(n=learn)), 10)
-    assert wait_until(lambda: page.row("setup_level").help.text() == S.SETUP_BY["list"].format(n=learn), 10)
+    assert wait_until(lambda: page.route.stones["level"].answer == S.OPTIONS["strategy"]["list"], 10)
     assert wait_until(lambda: w.d.level_text == strings.BAR_LEVEL_LIST, 10)
     assert strings.BAR_LEVEL_LIST_TIP.format(n=learn).split("\n")[0] in w.d.level_tip
     assert wait_until(lambda: w.d.pop.word_list == learn, 10)
@@ -211,13 +212,12 @@ def test_a_learner_chooses_their_word_list_reads_it_changes_it_and_removes_it(wo
     assert not page.row("word_list").isVisibleTo(page)
     assert _greyed(page, "level") and _lit(page, "min_count") and _lit(page, "connect_every_word")
     assert page.row("auto_max_words").help.text() == S.QUIET["coverage"]
-    assert wait_until(lambda: page.row("setup_level").help.text() == S.SETUP_BY["coverage"].format(n=80), 10)   # (COVERAGE-SENT: 80 % of sentences)
+    assert wait_until(lambda: page.route.stones["level"].answer == S.OPTIONS["strategy"]["coverage"], 10)
     picked = len(asked)
     _click_choice(page, "list")
     assert wait_until(lambda: _settings(w)["strategy_by_language"][language] == "list", 10)
     assert len(asked) == picked and wait_until(lambda: row.grid.isVisibleTo(page), 10)
-    # *Your setup*'s mining line is repainted from the worker's choice a moment after the settings write: wait for it
-    assert wait_until(lambda: page.row("setup_mining").help.text().startswith(S.SETUP_MINE_WORDS["list"]), 10)
+    assert wait_until(lambda: page.route.stones["level"].answer == S.OPTIONS["strategy"]["list"], 10)
 
     # 7. the list's file deleted outside the app, then a Generate ends: the row says so and offers *Choose a list…*,
     # the choice shows the level (what a run reads now), the rows it silenced are lit; the choice on file stays

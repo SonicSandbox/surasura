@@ -1527,16 +1527,21 @@ def _choice_keys():
 def settings_attaches():
     """The packages that fill Settings' slots, each with the rows whose slots it fills (`SettingsPage.attach_later`:
     run just before the first row of those rows' sections is built) -> [(attach, rows)], in this order: Connect's three
-    rows, the placing rules, the store's lines and *Set up again*, *Library folders* (SRC W1b), *Your settings* (a6),
+    rows, the placing rules, the store's lines, *Library folders* (SRC W1b), *Your settings* (a6),
     the AI voice's beta row (Iro-AA, when its module is here). A test runs each on a page and holds it to its rows."""
     from app.qt import settings_connect, settings_io, settings_rules, settings_sources, settings_store
-    from app.qt import settings_word_list
+    from app.qt import settings_ch_cards, settings_ch_flags, settings_ch_sentences, settings_ch_shelf, settings_ch_words, settings_word_list
     attaches = [(settings_connect.attach, ("connect_enabled", "anki_miner", "new_cards_a_day")),
                 (settings_rules.attach, (settings_rules.ROW_ID,)),
-                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from", "set_up_again")),
+                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from")),
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
                 (settings_io.attach, (settings_io.ROW_ID,)),
-                (settings_word_list.attach, (settings_word_list.ROW_ID,))]      # WL-4: *Your word list*
+                (settings_word_list.attach, (settings_word_list.ROW_ID,)),      # WL-4: *Your word list*
+                (settings_ch_shelf.attach, settings_ch_shelf.ROWS),             # S11: Your shelf's chapters
+                (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
+                (settings_ch_sentences.attach, settings_ch_sentences.ROWS),     # S7: *Your sentences*' chapters
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,)),   # S8: Card look
+                (settings_ch_flags.attach, (settings_ch_flags.PICTURE, settings_ch_flags.SWAP_ROW))]   # S10: Ahead, Flags
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))
@@ -2072,7 +2077,7 @@ class ShellWindow(QMainWindow):
 
     def mount_settings(self):
         """The Settings page in its tab (once): the page, then the rows other packages fill — Connect's three, the
-        placing rules, the store's two lines and *Set up again* (`settings_store`), … (`settings_attaches`) — each
+        placing rules, the store's two lines (`settings_store`), … (`settings_attaches`) — each
         attached just before the first row of its sections is built (`attach_later`). -> the page."""
         if self.settings_page is not None:
             return self.settings_page
@@ -2715,6 +2720,8 @@ class ShellWindow(QMainWindow):
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
         if self.anki_mark.set_waiting(getattr(snap, "backlog", None)):     # W31A-2: *Anki · N waiting*
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
+            if self.settings_page is not None:                             # S12: *Waiting at most*'s *N now*
+                self.settings_page.waiting_seen.emit(self.anki_mark.waiting)
         if self.duties is not None:
             self._paint_journey_dot()
         needs_page = self.page_widgets.get("needs")

@@ -975,7 +975,7 @@
       ok("› Only on hover: the source hidden but in its place", $$("#stage .ln").length === 1 || getComputedStyle($("#stage .ln:not(.sel) .src")).visibility === "hidden");
       J.setSetting("where_from", "icon"); await settle();
       r = await press(() => J.setSetting("pitch", "hidden"));
-      ok("Pitch and tones › Hidden until F", H.lang === "zh" ? !$(".rd .tones") : !$(".rd svg.pitch"));
+      ok("Pitch and tones › Hidden · press F", H.lang === "zh" ? !$(".rd .tones") : !$(".rd svg.pitch"));
       budget(ok, "a setting: pitch", r, ["word", "reading", "layer"]);
       J.closeLayer();                                  // the key is the page's, not the open sheet's
       key(keyName("pitch")); await settle();

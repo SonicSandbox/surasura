@@ -749,7 +749,23 @@ def test_module_rows_hide_without_their_module():
             assert row_id not in without, row_id
             assert row_id in _shown({"enable_koe": True}, "ja"), row_id
     check(("enable_junban", "junban_scope", "put_back", "card_adds", "enable_youtube_transcripts",
-           "enable_youtube_preview"))
+           "enable_youtube_preview", "youtube_hear_auto"))
+
+
+@WITH_MODULES
+def test_hearing_a_machine_captioned_video_is_one_switch_in_youtubes_tools_panel_on_by_default():
+    """YT3: *Hear auto-captions* is the downloader's own switch — its row sits in Tools › YouTube beside the
+    downloader's two (never a chapter of its own), a toggle over the one key, on by default (Sonic 12-13), shown in
+    either language (both have machine captions); what it needs (the risk tick, the large model) is said behind its ?."""
+    from app.qt import settings_tools
+    row = catalog.ROW["youtube_hear_auto"]
+    assert (row.section, row.kind, row.keys, row.adv) == ("tools", "toggle", ("youtube_hear_auto",), False)
+    assert settings_tools.TOOL_OF["youtube_hear_auto"] == "youtube"
+    assert catalog.defaults()["youtube_hear_auto"] is True
+    for language in ("ja", "zh"):
+        assert "youtube_hear_auto" in _shown({}, language), language
+    label, help_, tip, _words = S.ROWS["youtube_hear_auto"]
+    assert label and help_ and "risk" in tip and "model" in tip
 
 
 def test_speech_shows_only_once_revealed_in_settings_json():

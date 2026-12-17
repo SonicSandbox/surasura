@@ -643,6 +643,10 @@ ROWS = {
     "enable_youtube_preview": ("YouTube preview", "Score a video against your words before you add it",
                                "Show 'Preview against library' and keep word counts ready.",
                                "youtube preview score a video"),
+    # YT3 (PROVISIONAL words): what it needs behind its ?, never a visible subtitle
+    "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
+                          "Needs the YouTube risk tick and Anki Miner’s large speech model.",
+                          "youtube automatic captions auto hear transcribe speech whisper anki miner"),
 
     # New arrivals
     "placing_rules": ("Where new arrivals go", "A show's next episode joins it; the rest wait in New arrivals.",

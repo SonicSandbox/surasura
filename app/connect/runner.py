@@ -76,7 +76,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import path_utils, youtube_hold
+from app import locks, path_utils, youtube_hold
 from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
 from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
@@ -2041,8 +2041,10 @@ def _pick(steps, ledger, lang, job, record=True):
             if isinstance(w, dict) and w.get("reason") == "waiting"]
     if held:
         picked["held"] = held                       # PRESTUDY-NEW: looked at again when the job ends (`_held_seen`)
-    if isinstance(pairing, dict) and (pairing.get("verdict") == "transcribed" or (
-            pairing.get("producer") == "source" and steps.heard(lang, job))):
+    from app.connect import online
+    if (isinstance(pairing, dict) and (pairing.get("verdict") == "transcribed" or (
+            pairing.get("producer") == "source" and steps.heard(lang, job)))) or (
+            web is not None and web.get("fetched_with") == online.HEARD_TEXT):     # (Michi-YT3: heard at arrival)
         picked["from_audio"] = True                 # Michi-NS (Q5): its subtitle was made from its audio: tagged
         #                                             (Hato-SP: and one another tool made, by its name: `library.heard`)
     best = [w for w in best if not w.get("waits")]  # (SPOILER-SAFE: a waiting word is `left`'s alone)
@@ -2451,13 +2453,14 @@ def _download(steps, ledger, lang, job, web):
     from app.connect import online
     # Michi-YT2: the source this fetch asked for (`Steps.fetched_with`; none for a video kept from before)
     used = (getattr(steps, "fetched_with", None) or {}).pop(str(jid), None)
+    web["fetched_with"] = used                      # (Michi-YT3: a heard title's cards are tagged from-audio)
     if used == online.CAPTIONS and online.subtitle_source(web) == online.TRANSCRIBE:
         # machine captions taken, Anki Miner having no speech model: said once (standing), never a wait
         if ledger.need(lang, online.CAPTIONS_KEPT_KIND, online.CAPTIONS_KEPT, standing=True):
             log.info("Connect: a video's machine captions used (%s): Anki Miner has no speech model", lang)
     if got is not None:
-        kinds = (online.KIND,) + ((online.CAPTIONS_KEPT_KIND,) if used in (online.TRANSCRIBE, online.NOT_LARGE)
-                                  else ())
+        kinds = (online.KIND,) + ((online.CAPTIONS_KEPT_KIND,) if used in (online.TRANSCRIBE, online.NOT_LARGE,
+                                                                           online.HEARD_TEXT) else ())
         _fixed(ledger, lang, kinds=kinds)   # (made from its audio, or captions kept with a model there: the
         # note's cause, no speech model, gone)
     return got
@@ -4292,7 +4295,15 @@ class Steps:
             return None
         if "Z-8" not in anki_miner.features(setup[0]):
             raise Needs(online.KIND, online.NO_FETCH, standing=True)
-        source = self._subtitle_source(lang, web, miner, setup[1], job["id"])
+        heard = None
+        if web.get("heard") and str(job["id"]) not in getattr(self, "_not_heard", set()):
+            # (Michi-YT3) its words heard at arrival: the video fetched with YouTube's captions (ignored), its subtitle
+            # the heard words its sidecar keeps — never transcribed again; a block gone meanwhile: YT2's path
+            with _held():
+                with self._open(lang) as store:
+                    rel = str((store.item(job["item_id"]) or {}).get("rel_path") or "")
+            heard = online.heard_srt(lang, rel, job["id"]) if rel else None
+        source = online.CAPTIONS if heard else self._subtitle_source(lang, web, miner, setup[1], job["id"])
         staged = []
 
         def should_end():
@@ -4301,9 +4312,16 @@ class Steps:
                 return True
             return False
         try:
-            got = online.fetch(miner, setup[1], lang, job["id"], web["url"], on_progress=on_progress,
-                               should_end=should_end,
-                               source=online.CAPTIONS if source == online.NOT_LARGE else source)
+            # (Michi-YT3) a fetch that hears its video takes the computer's one speech-model turn first
+            turn = anki_miner.speech_turn("Connect's video", lambda: stopping.pressed() or should_end()) \
+                if source == online.TRANSCRIBE else contextlib.nullcontext()
+            try:
+                with turn:
+                    got = online.fetch(miner, setup[1], lang, job["id"], web["url"], on_progress=on_progress,
+                                       should_end=should_end,
+                                       source=online.CAPTIONS if source == online.NOT_LARGE else source)
+            except locks.Cancelled:
+                raise stopping.Stopped() from None
         except stopping.Stopped:
             if staged:
                 raise Wait(STOPPED_FOR_UPDATE, look=False) from None
@@ -4327,6 +4345,9 @@ class Steps:
         except anki_miner.AnkiMinerError as e:
             _drop_held(self._anki_miner_held(lang))
             raise _miner_wait_or_needs(e, self.url) from None
+        if heard:
+            got = (got[0], heard) if os.path.isfile(heard) else got     # (gone with a drop meanwhile: its captions)
+            source = online.HEARD_TEXT if got[1] == heard else online.CAPTIONS
         self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
         self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): source})
         return got
@@ -4396,18 +4417,11 @@ class Steps:
         refused = getattr(self, "_no_speech", {}).get(lang)
         if refused is not None and time.monotonic() - refused < anki_miner.SPEECH_NO_S:
             return online.CAPTIONS
-        try:
-            ready = _speech_ready(self, lang, miner, profile)
-        except anki_miner.AnkiMinerError as e:
-            log.info("Connect: Anki Miner's speech model couldn't be asked about (%s): YouTube's captions", e.message)
-            ready = False
-        if not ready:
-            return online.CAPTIONS
-        if lang in online.LARGE_ONLY:
+        def export():
             held = self._anki_miner_held(lang).get("set")
-            if not anki_miner.listens_large(miner, lang, profile, held[3] if held else None):
-                return online.NOT_LARGE
-        return source
+            return held[3] if held else None
+        # (Michi-YT3) the one gate, shared with the downloader's arrival: a speech model there, large for LARGE_ONLY
+        return online.can_hear(miner, lang, profile, lambda: _speech_ready(self, lang, miner, profile), export)
 
     def drop_browser(self, job):
         """Netflix / Disney+: the job's folder of Ukai's clips gone (`browser.drop`)."""

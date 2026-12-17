@@ -306,7 +306,10 @@ ENSURE_AUDIO_EXAMPLE = False
 # 69: a set phrase whose spelling writes an inner 無い as 〜き (亡き父, 亡き者, 完膚なきまで) is found only where the text
 #     writes 〜き too, with 亡 where the spelling has it — 僕じゃない父 and 穢れ無き者 are no 亡き父 / 亡き者 (KOTOBA-29,
 #     decision PHRASE-INNER-FORM; phrases.MATCHER_VERSION 9). No SCHEMA_VERSION: the token store counts phrases again.
-ENGINE_REVISION = 69
+# 70: a transcript whose header names its captions `transcribed` (a YouTube video's words heard by Anki Miner's speech
+#     model at arrival, Michi-YT3) is machine-made (`AUTO_CAPTIONS`): its names never teach the library a story's
+#     words — such files may exist already where #457's branch ran. SCHEMA_VERSION 44.
+ENGINE_REVISION = 70
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -4789,7 +4792,10 @@ _CAPTION_KIND_RE = re.compile(r'\(([^()]*)\)$')
 # The header's caption kinds that no person wrote, as the transcript downloader names them: YouTube's own speech
 # recognition, and its machine translation of another language's captions. The recognizer misspells a word the same
 # way every time, so its text never tells the library what a story's own words are (names.Record).
-AUTO_CAPTIONS = frozenset(("native auto", "auto-translated"))
+# "transcribed" (#457 by mattias, taken in by Michi-YT3): a video's words heard by Anki Miner's speech model at arrival
+# — machine-made too; never heard again: mining reuses its text
+TRANSCRIBED = "transcribed"
+AUTO_CAPTIONS = frozenset(("native auto", "auto-translated", TRANSCRIBED))
 
 # Markdown (CommonMark) marks structure and emphasis with ASCII punctuation — # headings, > quotes, - / 1. list
 # items, **strong** / *emphasis* / _emphasis_ (not inside a word), `code`, ~~strike~~, [text](url) links and
@@ -6900,6 +6906,7 @@ def settings_signature(settings, language):
         # library_frequency.json it used to switch on.)
         "hide_satoru", "enable_youtube_transcripts", "youtube_risk_acknowledged",
         "bilibili_cookies", "bilibili_risk_acknowledged",      # BILIBILI: the downloader's sign-in, never a run
+        "youtube_hear_auto",            # Michi-YT3: a video heard before it comes in — a run reads the files, not it
         "enable_youtube_preview", "enable_koe", "enable_junban", "enable_reels", "enable_irodori",
         # The app's own and the importers': telemetry, automatic updates, the welcome guide, the
         # EPUB importer's part size and how a book is split, the Content Manager's "Add Words on 'Graduate'". No run

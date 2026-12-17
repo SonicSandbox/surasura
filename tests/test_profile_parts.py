@@ -85,6 +85,7 @@ CALL_SITES = {
     "modules/junban/patterns_package.py": 1,
     "modules/junban/undo.py": 2,                 # runs_folder · helpers_path (JOURNEY-STUDY-ORDER s2), both "connect"
     "modules/youtube_downloader/downloader_view.py": 1,
+    "modules/youtube_downloader/hearing.py": 2,
     "modules/youtube_downloader/ytdlp_manager.py": 1,
 }
 _ROOT_CALL = re.compile(r"\b(get_local_data_path|get_persistent_user_data_path|persistent_root|local_data_root|"
@@ -180,7 +181,7 @@ def _writers():
         out.append((f"the {lang} library store", ls.library_db_path(lang, path_utils.get_data_path(lang)), False))
     try:
         from modules.junban import backlog_shows, patterns_build, undo
-        from modules.youtube_downloader import downloader_view, ytdlp_manager
+        from modules.youtube_downloader import downloader_view, hearing, ytdlp_manager
     except ImportError:                                  # a checkout without modules/
         return out
     out += [
@@ -188,6 +189,8 @@ def _writers():
         ("Junban's runs", undo.runs_folder("ja"), True),
         ("パターン", patterns_build.default_db_path("ja"), False),
         ("YouTube's rest", downloader_view.rest_path("ja"), False),
+        ("YouTube's videos waiting to be heard", hearing.folder("ja"), True),     # Michi-YT3: they go with the library
+        ("YouTube's hearing queue", hearing.queue_path("ja"), False),
         ("yt-dlp", ytdlp_manager._bin_dir(), True),
     ]
     return out

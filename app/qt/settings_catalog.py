@@ -248,6 +248,11 @@ def _off_list_set(settings):
 _CONNECT = _on("connect_enabled")
 _KOE = _all(_module("modules.koe"), lambda settings, language, ctx: "koe_revealed" in ctx)
 _YOUTUBE = _module("modules.youtube_downloader")
+# UKAI-TIDY Q3 / Q4 (Sonic's yes, 2026-12-17; visibility only): Ukai's sub-rows only while it is paired (the page's
+# "ukai_paired", `SettingsPage.set_ukai_paired`: before, nothing acts on them); the short watch only while Ukai's YouTube
+# add isn't Off here (it acts only on the videos Ukai added by itself)
+_UKAI_PAIRED = _all(_module("ukai_on"), _module("ukai_paired"))
+_UKAI_SHORT_WATCH = _all(_UKAI_PAIRED, lambda settings, language, ctx: value_of(settings, "ukai_youtube_add") != "off")
 # Row 13 (laptop fixes): a tool's rows wait until the page's look finds it. *Make cards for me* by the one answer the
 # wizard, *Needs you* and Anki Miner's card share (`services.tools_found.make_cards_shown`, B2-7): Anki Miner found, or
 # the switch on already (its way off; the switch's own value, `connect_enabled`); without Anki Miner and off, one line
@@ -505,13 +510,13 @@ ROWS = (
     # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY: the last change wins,
     # `modules/ukai/say.py`) — In Ukai (no say here yet), On, Off — and Y4's short watch, Surasura's own (0: never)
     _row("ukai_badge", "connect", "choice", ("ukai_badge",), options=("ukai", "on", "off"), sub=True,
-         when=_module("ukai_on")),
+         when=_UKAI_PAIRED),
     _row("ukai_auto_record", "connect", "choice", ("ukai_auto_record",), options=("ukai", "on", "off"), sub=True,
-         when=_module("ukai_on")),
+         when=_UKAI_PAIRED),
     _row("ukai_youtube_add", "connect", "choice", ("ukai_youtube_add",), options=("ukai", "on", "off"), sub=True,
-         when=_module("ukai_on")),
+         when=_UKAI_PAIRED),
     _row("ukai_short_watch_minutes", "connect", "number", ("ukai_short_watch_minutes",), sub=True, bounds=(0, 60),
-         when=_module("ukai_on")),
+         when=_UKAI_SHORT_WATCH),
     _row("jimaku", "connect", "status", when=_never),          # row 13: hidden until hato hands its key over
     _row("anilist", "connect", "status", when=_never),         # row 13: hidden until AniList's import is built
     # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*

@@ -275,8 +275,9 @@ def _downloader_here():
 
 def refused(values):
     """Why the links aren't taken (the 409's words), or None: the downloader is here, on and its risk tick given —
-    never past the tick."""
-    if not _downloader_here():
+    never past the tick. A downloader whose own words can't load (`risk_words`) reads as absent too: Ukai can't show
+    its tick, nor take it back, so it takes no links on it (UKAI-TIDY gates, R14)."""
+    if not _downloader_here() or risk_words() is None:
         return ABSENT
     if not values.get("enable_youtube_transcripts"):
         return OFF
@@ -394,10 +395,18 @@ def risk_words():
         return None
 
 
+def risk_note(tip):
+    """What the tick lets through, in the downloader's own words: its tip's first "•" line (Ukai's ⚙ page shows it
+    under the tick, Sonic 2026-12-17; PROVISIONAL) -> str, or None when the tip has none."""
+    lines = [line[1:].strip() for line in (tip or "").split("\n") if line.startswith("•")]
+    return lines[0] if lines else None
+
+
 def risk_routes(settings, change):
     """`GET` and `POST /v1/youtube/risk` (paired; UKAI-TIDY, CONTRACT.md v8) -> (get, post): the downloader's risk
     tick, Surasura's one setting (`youtube_risk_acknowledged`), read and set from Ukai — Ukai keeps no copy. Each
-    answers {"ticked", "words", "tip", "why"}: the tick, the downloader's own words for it (`risk_words`: one source),
+    answers {"ticked", "words", "tip", "note", "why"}: the tick, the downloader's own words for it (`risk_words`: one
+    source; `note`, its tip's line of what it lets through: `risk_note`),
     and why Surasura would still refuse YouTube links (`refused`'s words; None when it would take them: Ukai offers
     *Send* only then). The POST's body {"schema": 1, "ticked": true|false} sets it as the downloader's window does,
     compared and queued in one step (`change`: `SettingsService.set_if`). 409 without the downloader; 400 a body it
@@ -408,7 +417,8 @@ def risk_routes(settings, change):
         words = risk_words()
         if words is None:
             raise door.RouteError(ABSENT, "refused", 409)
-        return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "why": refused(held)}
+        return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "note": risk_note(words[1]),
+                "why": refused(held)}
 
     def get(_call):
         return answer(settings())

@@ -102,7 +102,8 @@ def test_ukai_reads_the_tick_with_the_downloaders_own_words_and_why_send_would_b
     words while a send would still be refused, so Ukai offers *Send* only when it would be taken."""
     status, got = _ask(door_, "GET", "/v1/youtube/risk")
     assert status == 200
-    assert got == {"ok": True, "ticked": False, "words": qt_strings.RISK, "tip": qt_strings.RISK_TIP, "why": youtube.TICK}
+    assert got == {"ok": True, "ticked": False, "words": qt_strings.RISK, "tip": qt_strings.RISK_TIP,
+                   "note": youtube.risk_note(qt_strings.RISK_TIP), "why": youtube.TICK}
     door_.settings["enable_youtube_transcripts"] = False                  # the switch off: the tick alone won't do
     assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] == youtube.OFF
     door_.settings.update(enable_youtube_transcripts=True, youtube_risk_acknowledged=True)
@@ -167,6 +168,27 @@ def test_without_the_downloader_there_is_no_tick_to_give(door_, monkeypatch):
     for status, got in (_ask(door_, "GET", "/v1/youtube/risk"), _tick(door_, True)):
         assert (status, got["kind"], got["why"]) == (409, "refused", youtube.ABSENT)
     assert door_.writes == []
+
+
+def test_the_note_under_ukais_tick_is_the_downloaders_own_line_of_what_it_lets_through(door_):
+    """Ukai's ⚙ page shows one line of what the OK is for (Sonic, 2026-12-17): the tip's first "•" line, never
+    Ukai's own wording — so an edit of the downloader's tip moves it too."""
+    got = _ask(door_, "GET", "/v1/youtube/risk")[1]
+    first = next(line for line in qt_strings.RISK_TIP.split("\n") if line.startswith("•"))
+    assert got["note"] == first[1:].strip() and got["note"] in qt_strings.RISK_TIP
+    assert "YouTube" in got["note"]
+    assert youtube.risk_note("no bullet here") is None and youtube.risk_note(None) is None
+
+
+def test_a_downloader_whose_words_cant_load_takes_no_links_from_ukai(door_, monkeypatch):
+    """Its folder there but its own words broken (the tick then can't be shown, nor taken back, from Ukai): the
+    downloader reads as absent everywhere Ukai asks — its links refused too, never taken on a tick Ukai can't show."""
+    door_.settings["youtube_risk_acknowledged"] = True
+    monkeypatch.setattr(youtube, "risk_words", lambda: None)
+    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]})
+    assert (status, got["kind"], got["why"]) == (409, "refused", youtube.ABSENT)
+    assert _ask(door_, "GET", "/v1/youtube/risk")[0] == 409
+    assert door_.started == [] and door_.writes == []
 
 
 def test_with_no_window_to_keep_it_a_tick_is_busy_and_the_read_still_answers():

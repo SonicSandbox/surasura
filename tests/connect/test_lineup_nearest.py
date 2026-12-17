@@ -171,6 +171,9 @@ def test_the_same_line_said_twice_whole_plays_the_first_and_a_part_said_twice_no
     assert lineup.span(line, found) is None                       # (cue 1's tail is in another file: a tie)
     found = _book_of(name, "まったく関係のない文章です")
     assert lineup.span(line, found) == ("a.m4b", 0.0, 0.9)        # one place says part of it: as before
+    twice = name + "ああ" + name + tail                              # the name twice in the line: its cue is
+    found = _book_of("まったく関係のない文章です", "ああ", name, tail, "全然別の話をしよう", name)   # the second
+    assert lineup.span(twice, found) == ("a.m4b", 2.0, 2.9)       # (where its neighbours go on with the line)
 
 
 def test_of_two_places_saying_the_line_whole_the_first_in_the_book_answers_its_own_cue_or_its_cues():

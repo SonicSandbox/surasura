@@ -135,5 +135,17 @@ def test_only_capable_mining_preflight_skips_optional_inventory(monkeypatch):
     assert calls == [("miner", args + ["--mine-only"])] * 2 + [
         ("miner", args), ("older", args), ("single", args + ["--mine-only"]), ("miner", args + ["--mine-only"])]
 
+@pytest.mark.parametrize("supported", [False, True])
+def test_audio_only_requests(program, tmp_path, monkeypatch, supported):
+    from app.connect import add_audio, lineup
+    jobs = []
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows protected media")
+    def capture(path, args, **kwargs):
+        jobs.append(json.loads(Path(args[1]).read_text(encoding="utf-8")))
+        return {"ok": True, "runs": []}
+
+    monkeypatch.setattr(miner, "api", capture)
+    with pytest.raises(miner.AnkiMinerError, match="no answer"):
+        add_audio.cut(program, "ja", None, {1: lineup.Cue("a.mkv", "b.srt", 0, 1, "本")}, str(tmp_path),
+                      audio_only=supported)
+    assert jobs[0].get("audio_only") is (True if supported else None)

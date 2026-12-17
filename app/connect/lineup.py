@@ -586,12 +586,58 @@ def span(line_text, found):
     cue = book.found[k]
     if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
         return cue.audio, cue.start, cue.end
-    last = cue
+    m = k
     for nxt in _run(book, k, want)[1:]:
         if nxt.audio != cue.audio:
             break
-        last = nxt
-    return cue.audio, cue.start, last.end
+        m += 1
+    if SHARED_CUE != "estimate":
+        return cue.audio, cue.start, book.found[m].end
+    said = "".join(c.text for c in book.found[k:m + 1])
+    at = want.find(said)
+    if at < 0:                                  # (the run's cues not one stretch of the line: no edge to read)
+        return cue.audio, cue.start, book.found[m].end
+    return (cue.audio, _head(book, k, want[:at], cue.start),
+            _tail(book, m, want[at + len(said):], book.found[m].end))
+
+
+# A shared cue (open: to be picked by ear) — a line whose first (last) words are not in its run of long cues: "today"
+# plays the run alone (those words lost); "estimate" (variant b, never the default until it is picked) first joins the line's short cues beside the run whole (their own times), then starts a head said at the end
+# of a cue shared with the sentence before where its letters fall in that cue, SHARED_LEAD early, never before the
+# cue's start (a tail at the start of a shared next cue: the same, late, never past its end). A module switch, no
+# setting.
+SHARED_CUE = "today"
+SHARED_LEAD = 0.3
+
+
+def _head(book, k, head, start):
+    """`span`'s start for a line whose clean `head` comes before its run (from cue `k`): the cues before, in the same
+    audio file, that are the head's last letters whole, then one that ends with what is left (by its letters)."""
+    j, audio = k - 1, book.found[k].audio
+    while head and j >= 0 and book.found[j].audio == audio and book.found[j].text:
+        c = book.found[j]
+        if head.endswith(c.text):
+            head, start, j = head[:-len(c.text)], c.start, j - 1
+            continue
+        if c.text.endswith(head):
+            share = (len(c.text) - len(head)) / len(c.text)
+            return max(c.start, c.start + (c.end - c.start) * share - SHARED_LEAD)
+        break
+    return start
+
+
+def _tail(book, m, tail, end):
+    """`span`'s end for a line whose clean `tail` comes after its run (to cue `m`): `_head`'s look the other way."""
+    j, audio = m + 1, book.found[m].audio
+    while tail and j < len(book.found) and book.found[j].audio == audio and book.found[j].text:
+        c = book.found[j]
+        if tail.startswith(c.text):
+            tail, end, j = tail[len(c.text):], c.end, j + 1
+            continue
+        if c.text.startswith(tail):
+            return min(c.end, c.start + (c.end - c.start) * len(tail) / len(c.text) + SHARED_LEAD)
+        break
+    return end
 
 
 # Kyou-PB: what a paired book's usable line-up says, by `place`'s own rule for a line — its cues' clean texts (`lines`:

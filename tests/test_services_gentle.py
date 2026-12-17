@@ -152,6 +152,41 @@ def test_on_a_gentle_pc_one_heavy_job_at_a_time_new_arrivals_last(arrivals):
     assert estimates.state == jobs.RUNNING and started, "the heavier job's end starts the next at once"
 
 
+@pytest.mark.parametrize("arrivals", ["arrivals-ja", "arrivals-zh"])
+def test_on_a_gentle_pc_an_estimate_in_the_worker_holds_the_rest_and_an_idle_worker_holds_nothing(arrivals):
+    # why (Send report G2HMMV, record 3): on a gentle laptop the indexer (50.8 s, usually 3-11 s), the store's helper
+    # and a Generate ran beside New arrivals' estimates — one heavy job at a time held nothing for them. The worker's
+    # job stays running between estimates (until its idle minutes end it), so only an estimate in it counts
+    w = _World(gentle=True)
+    w.g.ready()
+    w.later(G.SETTLE_S + 1)
+    estimates, _ = w.submit(arrivals, label="Counting new arrivals")
+    assert estimates.state == jobs.RUNNING
+    assert G.hold("indexer") is None, "a worker with no estimate in it holds nothing"
+    G.working(arrivals, True)
+    turn = G.TURN.format(label="Counting new arrivals")
+    assert G.hold("indexer") == G.hold("library-maintain") == G.hold("covers") == turn
+    indexer, started = w.submit("indexer", label="Indexing")
+    assert (indexer.state, indexer.reason) == (jobs.WAITING, turn) and not started
+    G.working(arrivals, False)
+    assert indexer.state == jobs.RUNNING and started, "the estimate's answer starts the next at once"
+    assert G.hold(arrivals) == G.TURN.format(label="Indexing"), "and the next estimate waits for it in turn"
+
+
+def test_on_a_strong_pc_an_estimate_in_the_worker_holds_nothing():
+    w = _World(gentle=False)
+    w.g.ready()
+    w.later(G.SETTLE_S + 1)
+    w.submit("arrivals-ja", label="Counting new arrivals")
+    G.working("arrivals-ja", True)
+    assert G.hold("indexer") is None and G.hold("library-maintain") is None
+
+
+def test_working_with_no_scheduler_attached_does_nothing():
+    G.working("arrivals-ja", True)
+    assert G.hold("indexer") is None
+
+
 def test_on_a_gentle_pc_the_rest_waits_while_connect_makes_cards_or_a_reorder_writes():
     w = _World(gentle=True)
     w.g.ready()
@@ -688,6 +723,67 @@ def test_a_hold_that_ends_by_itself_is_no_time_the_worker_took_to_answer(monkeyp
         client.stop()
         registry.quit(timeout=30)
     assert not any("stuck" in line for line in logged), logged
+
+
+@pytest.mark.parametrize("language, path", [("ja", JA), ("zh", ZH)])
+def test_the_worker_says_an_estimate_is_in_it_from_its_send_to_its_answer(monkeypatch, language, path):
+    # why (Send report G2HMMV, record 3): the mark is what holds the indexer on a gentle PC — on for the whole
+    # worker's life it would hold the indexer for its idle minutes too; never off, forever
+    import queue
+    from app.services import arrivals as A
+    marks = []
+    monkeypatch.setattr(G, "working", lambda kind, on: marks.append((kind, on)))
+    registry = jobs.JobRegistry()
+    client = A.ArrivalsWorker(registry, language, command=[sys.executable, "-c", _SLOW])
+    kind = A.kind_of(language)
+    got = queue.Queue()
+    try:
+        client.estimate(path, callback=got.put)
+        assert _wait_for(lambda: marks == [(kind, True)]), marks
+        assert got.get(timeout=15)["op"] == "estimate"
+        assert _wait_for(lambda: marks == [(kind, True), (kind, False)]), "off once its answer came"
+        job = registry.live(kind)
+        assert job and job[0].state == jobs.RUNNING, "the worker still runs, idle: its job holds nothing now"
+        client.estimate(path, callback=got.put)
+        client.estimate(path, callback=got.put)
+        got.get(timeout=15)
+        got.get(timeout=15)
+        assert _wait_for(lambda: marks[-1] == (kind, False))
+        assert marks[2:] == [(kind, True), (kind, False)], f"two estimates in a row are one spell: {marks}"
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
+    assert marks[-1] == (kind, False), "a worker that ended leaves no mark"
+
+
+def test_an_answered_estimate_lets_go_while_the_next_one_waits_its_turn(monkeypatch):
+    # why (G2HMMV's own read): the next estimate waits its turn inside the writer's loop; a mark left on there held the
+    # indexer for nothing — and a Japanese and a Chinese worker, each waiting for the other's mark, never went on
+    import queue
+    from app.services import arrivals as A
+    marks = []
+    monkeypatch.setattr(G, "working", lambda kind, on: marks.append(on))
+    monkeypatch.setattr(G, "STEP_LOOK_S", 0.05)
+    held = {"now": None}
+    monkeypatch.setattr(G, "hold", lambda kind: held["now"])
+    registry = jobs.JobRegistry()
+    client = A.ArrivalsWorker(registry, "zh", command=[sys.executable, "-c", _SLOW])
+    got = queue.Queue()
+    try:
+        client.estimate(ZH, callback=got.put)
+        assert _wait_for(lambda: marks == [True])
+        held["now"] = G.TURN.format(label="Indexing")
+        client.estimate(ZH, callback=got.put)
+        assert got.get(timeout=15)["op"] == "estimate"
+        assert _wait_for(lambda: marks == [True, False]), f"the second still held, the first's mark gone: {marks}"
+        with pytest.raises(queue.Empty):
+            got.get(timeout=0.3)
+        held["now"] = None
+        assert got.get(timeout=15)["op"] == "estimate"
+        assert _wait_for(lambda: marks == [True, False, True, False]), marks
+    finally:
+        client.stop()
+        registry.quit(timeout=30)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

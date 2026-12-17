@@ -10990,8 +10990,9 @@ def _outside_idle(language, data_dir, user_files_dir, key, at_exit=False):
         if due:
             from app.path_utils import get_data_path
             if os.path.normcase(os.path.abspath(get_data_path(language))) == os.path.normcase(os.path.abspath(data_dir)):
-                spawn_maintain(language)         # the helper finds its folders by language (the one install's)
-                _IDLE_SPAWNED[key] = time.monotonic()
+                if spawn_maintain(language) is not None:     # the helper finds its folders by language (the one
+                    _IDLE_SPAWNED[key] = time.monotonic()    # install's); none started (an update staged, one at
+                                                             # work already): the next commit asks again soon
             else:
                 _log(key, "idle trigger: the language's data folder is another one now; the copy waits for the "
                           "next open or write")

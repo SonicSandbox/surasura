@@ -324,6 +324,11 @@ def _idle_key(store):
     return os.path.normcase(os.path.abspath(store.db_path))
 
 
+def _started(calls):
+    """`spawn_maintain` recording its call as `store_helper_spawns` does, and saying a helper started."""
+    return lambda language, *extra: calls.append((language,) + extra) or True
+
+
 def _quick_idle(monkeypatch):
     """The idle trigger on, with a short wait (0.2 s, well under the 5 s bounds the tests poll with)."""
     monkeypatch.delenv("SURASURA_NO_IDLE_EXPORT")
@@ -1237,6 +1242,7 @@ def test_a_connect_run_making_cards_starts_the_helper_at_most_once_a_spacing_and
     monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 30.0)
     monkeypatch.setattr(ls, "_IDLE", {})
     monkeypatch.setattr(ls, "_IDLE_SPAWNED", {})
+    monkeypatch.setattr(ls, "spawn_maintain", _started(store_helper_spawns))         # a helper started each time
     data_dir, user_files_dir = roots(language)
     migrated(language).close()
     store_helper_spawns.clear()
@@ -1264,6 +1270,7 @@ def test_a_card_made_after_the_spacing_starts_the_helper_after_the_short_wait_ag
     monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 0.3)
     monkeypatch.setattr(ls, "_IDLE", {})
     monkeypatch.setattr(ls, "_IDLE_SPAWNED", {})
+    monkeypatch.setattr(ls, "spawn_maintain", _started(store_helper_spawns))         # a helper started each time
     data_dir, user_files_dir = roots(language)
     migrated(language).close()
     store_helper_spawns.clear()
@@ -1276,6 +1283,29 @@ def test_a_card_made_after_the_spacing_starts_the_helper_after_the_short_wait_ag
         connect.receipt(second, "2026-12-16T11:05:00Z")
         assert ls._IDLE[_idle_key(connect)][0].interval == pytest.approx(0.2)
         assert _until(lambda: len(store_helper_spawns) == 2), "past the spacing a card is exported as before"
+    finally:
+        connect.close()
+        ls._outside_idle_now()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_trigger_that_started_no_helper_never_holds_the_next_card_back(language, store_helper_spawns, monkeypatch):
+    # why (review, time): an update staged or a helper already at work starts none (`spawn_maintain` -> None); the
+    # spacing counts only a helper started, so the next card's commit asks again after the short wait
+    _quick_idle(monkeypatch)
+    monkeypatch.setattr(ls, "OUTSIDE_EXPORT_EVERY", 30.0)
+    monkeypatch.setattr(ls, "_IDLE", {})
+    monkeypatch.setattr(ls, "_IDLE_SPAWNED", {})
+    data_dir, user_files_dir = roots(language)
+    migrated(language).close()
+    store_helper_spawns.clear()
+    connect = ls.open_store(language, data_dir, user_files_dir, role="connect")
+    try:
+        first, second = connect.ids("now")[:2]
+        connect.receipt(first, "2026-12-16T11:00:00Z")
+        assert _until(lambda: store_helper_spawns), "the trigger asked for the helper"
+        connect.receipt(second, "2026-12-16T11:00:30Z")
+        assert ls._IDLE[_idle_key(connect)][0].interval == pytest.approx(0.2)
     finally:
         connect.close()
         ls._outside_idle_now()

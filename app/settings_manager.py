@@ -222,6 +222,20 @@ DEFAULT_SETTINGS = {
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
+    # 鵜 Ukai's options Surasura can decide (UKAI-YT-AUTO; Settings → Connections, Ukai's rows; PROVISIONAL): "ukai" =
+    # Ukai's own box decides (hello says null), "on" / "off" = Surasura's say (hello's true / false). *Record by
+    # itself* (`auto_record`) and *Add YouTube videos I open* (`youtube_add`, Y6: off by default, Ukai's own box off
+    # too). Never in a signature.
+    "ukai_auto_record": "ukai",
+    "ukai_youtube_add": "ukai",
+    # UKAI-SYNC-2WAY: *% on the icon* (Ukai's `badge`, on in Ukai by default) the same way, and each option's last
+    # change time (ms since 1970; 0 = not changed since v6), written by its Settings row or Ukai's post: the newer
+    # change wins on either side (`modules/ukai/say.py`). Never in a signature.
+    "ukai_badge": "ukai",
+    "ukai_auto_record_at": 0, "ukai_youtube_add_at": 0, "ukai_badge_at": 0,
+    # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
+    # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
+    "ukai_short_watch_minutes": 2,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",
@@ -902,6 +916,26 @@ class SettingsWriter:
                     self.on_saved(settings)
                 except Exception:
                     pass
+
+
+# UKAI-SYNC-2WAY: Ukai's three options are kept the same in Ukai (`modules/ukai/say.py`, the newer change winning), so
+# every change of one in Surasura writes its time beside it (`<key>_at`): a Settings row's pick, its Undo, *Reset
+# section*, an import.
+UKAI_SYNCED = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add")
+
+
+def ukai_stamped(before, changes):
+    """`changes` (a new dict) with the time of the change (ms since 1970) beside each of Ukai's options in it whose
+    value differs from `before`'s — never at or below the time `before` holds, so a clock set back still makes the
+    newer change. A time already in `changes` for such an option is replaced: an Undo's is the old one."""
+    out = dict(changes)
+    now = int(time.time() * 1000)
+    for key in UKAI_SYNCED:
+        if key in out and out[key] != before.get(key):
+            held = before.get(key + "_at")
+            held = held if isinstance(held, int) and not isinstance(held, bool) else 0
+            out[key + "_at"] = max(now, held + 1)
+    return out
 
 
 def automation(settings) -> bool:

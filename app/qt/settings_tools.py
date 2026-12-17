@@ -46,7 +46,8 @@ from app.services.tools_shelf import APPS, AWAY, HERE, NEEDS, SMALL
 ROWS_OF = {
     "anki_miner": ("anki_miner", "connect_anki_miner_profile"),
     "hato": ("hato", "jimaku"),
-    "ukai": ("ukai",) + tuple(T.UKAI_ROWS),       # Ukai's three: placed once UKAI-SYNC-2WAY's rows are in `tools`
+    # Ukai's three under → UKAI (`PLACE_OF`), then the short watch, Surasura's own (train 146: the Ukai stack's rows)
+    "ukai": ("ukai",) + tuple(T.UKAI_ROWS) + ("ukai_short_watch_minutes",),
     "piyo": ("practice_ai", "practice_keep_rounds"),
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),

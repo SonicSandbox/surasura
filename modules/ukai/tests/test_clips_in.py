@@ -198,7 +198,7 @@ def test_hello_says_ukai_can_send_clips(ukai_door):
     d, _p = ukai_door
     status, got = _ask(d, "GET", "/v1/hello", token=None)
     # (contract v2 is the clips; with U-S3's YouTube links also here it is v3 = v2 + the links: train 97's join)
-    assert status == 200 and got["contract"] == ukai.CONTRACT == 3
+    assert status == 200 and got["contract"] == ukai.CONTRACT >= 3          # (v4 holds v3)
 
 
 # --- end to end: Connect's job, Ukai's round, the cards ---------------------------------------------------------- #

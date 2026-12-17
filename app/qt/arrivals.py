@@ -155,6 +155,16 @@ def answer_number(answer, chained):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def answer_share(answer):
+    """An estimate's (known, counted, known sentences): the % known `arrivals.estimate` worked out with its N new
+    (known tokens ÷ counted tokens, the plan's own figures for a file) — (None, None, None) when it has none."""
+    known, counted, ks = answer.get("known"), answer.get("counted"), answer.get("ks")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (known, counted)) or counted <= 0:     # (no %)
+        return None, None, None
+    ks = tuple(ks) if isinstance(ks, (list, tuple)) and len(ks) == 3 else None
+    return known, counted, ks
+
+
 # --- the numbers ---------------------------------------------------------------------------------------------------- #
 FILL_FROM = 400              # IK-6: more rows than this to make at once and the tray fills in steps (a screen first)
 FIRST_ROWS = 60             # ... the rows the press's own frame makes (a screen and more)
@@ -200,7 +210,10 @@ class ArrivalNumbers:
     `recheck()` (the tray opening): the known words' file and the plan's version read again; when either moved, every
     shown file is asked again (the worker keeps its own answers: an unchanged file is answered from its cache).
     `run(fn)`: how a task leaves the window's thread (a test's). `client` / `language` may be callables, read at each
-    ask (N3: the window's own, as they stand)."""
+    ask (N3: the window's own, as they stand). `figures(item_id)` (any thread; 鵜 Ukai's episode line,
+    UKAI-YT-AUTO-5): the same answer's % known beside its N new — kept with it, never asked again; asked by Ukai after
+    a Generate or a known-words change, it runs `recheck()` itself (the shown files asked again in the background, the
+    tray's numbers refreshed with them, as its opening would)."""
 
     def __init__(self, client, language, on_change=None, data_path=None, known_file=None, plan_token=None,
                  run=None, every=HAND_EVERY, later=None, clock=None):
@@ -216,6 +229,9 @@ class ArrivalNumbers:
         self._token = None                  # (plan version, known words' signature) the asks were made under
         self._sig = None                    # (plan signature, known words' signature) of the newest answer
         self.kept = {}                      # (item_id, plan signature, known signature) -> N new
+        self.shares = {}                    # ... -> (known, counted, known sentences): the same answer's % (`figures`)
+        self._since = set()                 # item ids answered (or failed) under the asks' current token (`figures`)
+        self._failed = set()                # ... whose answer failed: the tray's dash
         self._arrivals = ()
         self.requests = 0                   # estimates asked (tests)
         self.answers = 0                    # ... and answered with a number
@@ -261,6 +277,9 @@ class ArrivalNumbers:
         self._token = None
         self._sig = None
         self.kept = {}
+        self.shares = {}
+        self._since = set()
+        self._failed = set()
         self._current = {}
         self._handed = None
         self._handed_at = None
@@ -304,6 +323,7 @@ class ArrivalNumbers:
                 if self._token is not None:
                     self._asked = set()          # the plan or the known words moved: every file asked again
                 self._token = token
+                self._since = set()              # (`figures`: nothing answered under it yet)
             elif check and not force:
                 return
             if force:
@@ -330,16 +350,26 @@ class ArrivalNumbers:
 
     def _answer(self, item_id, chained, known, answer, language=None):
         n = answer_number(answer, chained)
-        if n is None:
-            return                                  # a failure shows nothing (never an error)
         now = self.language
+        if n is None:                               # a failure shows nothing (never an error)
+            if language is None or language == now:
+                with self._lock:
+                    self._language_locked(now)
+                    if self._token is None or known == self._token[1]:
+                        self._failed.add(item_id)   # (`figures`: answered, no figure — never "counting" for ever)
+                        self._since.add(item_id)
+            return
         if language is not None and language != now:
             return                                  # W3.2 H: asked before a switch — another library's item ids
         sig = (answer.get("plan"), known)
         with self._lock:
             self._language_locked(now)
             self.kept[(item_id, sig[0], sig[1])] = n
-            if sig != self._sig:                    # a new plan or known words (rare): its answers gathered once
+            self.shares[(item_id, sig[0], sig[1])] = answer_share(answer)
+            self._failed.discard(item_id)
+            if self._token is None or known == self._token[1]:
+                self._since.add(item_id)            # (an answer to an ask made before the known words moved: not)
+            if sig != self._sig:                   # a new plan or known words (rare): its answers gathered once
                 self._sig = sig
                 self._current = {i: v for (i, p, k), v in self.kept.items() if (p, k) == sig}
             else:
@@ -385,6 +415,38 @@ class ArrivalNumbers:
     def estimates(self):
         with self._lock:
             return self.estimates_locked()
+
+    def figures(self, item_id):
+        """(Any thread.) An arrival's estimate as the numbers' table holds a row — (known, counted, N new, known
+        sentences) — the N new the one the tray shows; (0, 0, N new, None) when it counted no token (no %), (0, 0,
+        None, None) when its answer failed (the tray's dash); None while its answer hasn't come under the plan and the
+        known words as they stand (another language's, or one asked before a Generate or a known-words change: then the
+        shown files are asked again, `recheck` — as the tray does when it opens, the worker's cache answering what
+        didn't move). Nothing counted here: the plan's key and the known words' file looked at (one stat)."""
+        with self._lock:
+            if self._lang != self.language:
+                return None                 # (switched: the new library's view asks its own first, `want`)
+        try:
+            token = self._read_token()
+        except Exception:
+            token = None
+        with self._lock:
+            moved = token != self._token
+            if not moved:
+                if self._lang != self.language or item_id not in self._since:
+                    return None
+                if item_id in self._failed:
+                    return 0, 0, None, None
+                n = self._current.get(item_id)
+                share = self.shares.get((item_id,) + self._sig) if self._sig is not None else None
+        if moved:
+            self.recheck()
+            return None
+        if n is None or share is None:
+            return None
+        if share[1] is None:
+            return 0, 0, n, None
+        return share[0], share[1], n, share[2]
 
 
 # --- the inset ------------------------------------------------------------------------------------------------------- #

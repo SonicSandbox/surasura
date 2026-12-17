@@ -51,7 +51,7 @@ ROWS_OF = {
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
     "ai_voice": ("ai_audio",),
-    "youtube": ("enable_youtube_transcripts", "enable_youtube_preview"),
+    "youtube": ("enable_youtube_transcripts", "enable_youtube_preview", "youtube_hear_auto"),
 }
 TOOL_OF = {row_id: tool for tool, rows in ROWS_OF.items() for row_id in rows}
 # S14: where a row stands in its panel (r2) — in the picture, under the stones (the rows that show the tool's state),

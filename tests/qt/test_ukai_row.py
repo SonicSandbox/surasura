@@ -220,3 +220,48 @@ def test_the_row_says_how_many_lines_wait_for_ukai_to_record(qapp, fakes, tmp_pa
     page, _shell = _make(fakes, tmp_path, pairing)
     assert wait_until(lambda: _mark(page).words() == words), _mark(page).words()
     page.close()
+
+
+# UKAI-TIDY Q3 / Q4 (Sonic's yes, 2026-12-17): Ukai's four sub-rows only while it is paired (before, nothing acts on
+# them); ⏱ *Watched less than* only while *Add YouTube videos I open* isn't Off here (it acts only on Ukai's own adds)
+SUBROWS = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add", "ukai_short_watch_minutes")
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_ukais_sub_rows_wait_for_the_pairing_and_the_short_watch_for_the_youtube_add(language):
+    def shown(row_id, settings, ctx):
+        return catalog.visible(catalog.ROW[row_id], settings, language, frozenset(ctx))
+    assert not any(shown(r, {}, ON) for r in SUBROWS), "not paired: none of the four"
+    paired = ON | {"ukai_paired"}
+    assert all(shown(r, {}, paired) for r in SUBROWS), "paired: all four (the add's default is In Ukai)"
+    assert not any(shown(r, {}, EVERYTHING | {"ukai_paired"}) for r in SUBROWS), "Ukai's class off: never"
+    for add, short in (("ukai", True), ("on", True), ("off", False)):
+        assert shown("ukai_short_watch_minutes", {"ukai_youtube_add": add}, paired) is short, add
+        assert shown("ukai_youtube_add", {"ukai_youtube_add": add}, paired), "the add's own row stays"
+
+
+def _row_shown(page, row_id):
+    view = page.row(row_id)
+    return view is not None and not view.isHidden()
+
+
+def test_on_the_page_the_sub_rows_come_with_the_pairing_and_go_with_forget(qapp, fakes, tmp_path):
+    """Through the row's own read (`settings_live._ukai` → `set_ukai_paired`): paired, the four show; *Forget Ukai*,
+    they go at once — the row's *not paired* and its ? stay."""
+    pairing = up.Pairing(None, where=str(_paired_file(tmp_path)))
+    page, shell = _make(fakes, tmp_path, pairing)
+    pairing._changed = shell.bridge.ukai_changed
+    assert wait_until(lambda: all(_row_shown(page, r) for r in SUBROWS))
+    _forget(page).click()
+    assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
+    assert wait_until(lambda: not any(_row_shown(page, r) for r in SUBROWS))
+    assert _row_shown(page, "ukai")
+    page.close()
+
+
+def test_not_paired_the_page_shows_ukais_row_alone(qapp, fakes, tmp_path):
+    page, _shell = _make(fakes, tmp_path, up.Pairing(None, where=str(tmp_path / "roaming" / up.FILE)))
+    assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
+    QApplication.processEvents()
+    assert _row_shown(page, "ukai") and not any(_row_shown(page, r) for r in SUBROWS)
+    page.close()

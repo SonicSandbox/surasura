@@ -446,7 +446,11 @@ def test_ukais_rows_once_in_the_catalog_stand_under_its_sign(qapp):
     QApplication.processEvents()
     sign = panel.extra[0]
     assert page._y_in_body(sign) < page._y_in_body(landed)
-    assert slab.named("Record by itself")                          # a waiting row's name finds Ukai
+    if "ukai_auto_record" in sp.catalog.ROW:     # train 146: the rows landed (the Ukai stack) — the catalog finds it
+        assert not slab.ukai_waiting                                 # while paired, as the page shows it
+        assert "ukai_auto_record" in sp.catalog.find("Record by itself", {}, "ja", {"ukai_on", "ukai_paired"})
+    else:
+        assert slab.named("Record by itself")                      # a waiting row's name finds Ukai
     page.close()
 
 

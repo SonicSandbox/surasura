@@ -71,6 +71,7 @@ PER_LANGUAGE = ("connect_backlog_cap", "connect_video_folders", "strategy_by_lan
 BY_LANGUAGE = {"strategy_by_language": "strategy", "sentence_target_by_language": "sentence_target"}
 CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside its pick (`change`)
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
+UKAI_SYNCED = settings_manager.UKAI_SYNCED           # UKAI-SYNC-2WAY: `<key>_at` beside a pick (`change`)
 
 # S2 (the Settings revamp, BUILD-PLAN § 2; DESIGN-LANGUAGE): four acts over 13 chapters, in r7's order — each chapter a
 # question, its picture, a few rows and the fold. App sits in the shelf's act, as r7's list. S3 (the frame): the setup
@@ -303,6 +304,11 @@ def _off_list_set(settings):
 _CONNECT = _on("connect_enabled")
 _KOE = _all(_module("modules.koe"), lambda settings, language, ctx: "koe_revealed" in ctx)
 _YOUTUBE = _module("modules.youtube_downloader")
+# UKAI-TIDY Q3 / Q4 (Sonic's yes, 2026-12-17; visibility only): Ukai's sub-rows only while it is paired (the page's
+# "ukai_paired", `SettingsPage.set_ukai_paired`: before, nothing acts on them); the short watch only while Ukai's YouTube
+# add isn't Off here (it acts only on the videos Ukai added by itself)
+_UKAI_PAIRED = _all(_module("ukai_on"), _module("ukai_paired"))
+_UKAI_SHORT_WATCH = _all(_UKAI_PAIRED, lambda settings, language, ctx: value_of(settings, "ukai_youtube_add") != "off")
 # Row 13 (laptop fixes): a tool's rows wait until the page's look finds it. *Make cards for me* by the one answer the
 # wizard, *Needs you* and Anki Miner's card share (`services.tools_found.make_cards_shown`, B2-7): Anki Miner found, or
 # the switch on already (its way off; the switch's own value, `connect_enabled`); without Anki Miner and off, one line
@@ -744,6 +750,17 @@ ROWS = (
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
     _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
+    # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY: the last change wins,
+    # `modules/ukai/say.py`) — In Ukai (no say here yet), On, Off — and Y4's short watch, Surasura's own (0: never).
+    # Train 146: in Ukai's panel (`settings_tools.ROWS_OF`; the revamp's seam), the three under → UKAI
+    _row("ukai_badge", "tools", "choice", ("ukai_badge",), options=("ukai", "on", "off"), sub=True,
+         when=_UKAI_PAIRED),
+    _row("ukai_auto_record", "tools", "choice", ("ukai_auto_record",), options=("ukai", "on", "off"), sub=True,
+         when=_UKAI_PAIRED),
+    _row("ukai_youtube_add", "tools", "choice", ("ukai_youtube_add",), options=("ukai", "on", "off"), sub=True,
+         when=_UKAI_PAIRED),
+    _row("ukai_short_watch_minutes", "tools", "number", ("ukai_short_watch_minutes",), sub=True, bounds=(0, 60),
+         when=_UKAI_SHORT_WATCH),
     _row("jimaku", "tools", "status", when=_never),            # row 13: hidden until hato hands its key over
     _row("anilist", "tools", "status", when=_never),           # row 13: hidden until AniList's import is built
     _row("more_from_houseki", "tools", "status", when=_never),     # row 13: hidden until a tool is listed there
@@ -782,6 +799,9 @@ NOT_SHOWN = {
     "anki_sync_include_suspended": "retired (Kotoba-WS2): folded into *Count as known in Anki*, read once on load",
     "hints_seen": "state: the one-time hints shown, each per library (W-1's first watched mark)",
     "swap_in_place_chosen": "state: written beside *Swap gives*'s pick (FS-2), so the default's flip reaches the rest",
+    "ukai_badge_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
+    "ukai_auto_record_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
+    "ukai_youtube_add_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",
@@ -1251,6 +1271,8 @@ def change(row, settings, language, new):
         # Kantan-B3: a pick, never read as an old default again — written on every pick, even when the loaded settings
         # already say True: the old switch's fold sets it in memory only (Kotoba-WS2F, the keeper's F1)
         out[CHOSEN] = True
+    if row.id in UKAI_SYNCED and out:              # UKAI-SYNC-2WAY: its change time beside it, the newer side wins
+        out = settings_manager.ukai_stamped(settings, out)
     if row.id == "swap_in_place" and out:          # FS-2: a pick, never a first save's old default (`load_settings`)
         out[SWAP_CHOSEN] = True
     if row.id == "sentence_length" and out and plan_rules.SENTENCE_TABLE >= 1:

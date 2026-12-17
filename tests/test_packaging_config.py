@@ -223,7 +223,7 @@ def test_ukais_half_is_named_whole_by_the_spec_when_its_folder_is_here(tmp_path)
     """UKAI-SETUP (3.0.28): the door listens for Ukai once the learner chose it, and finds Ukai's half by name
     (`door.ukai_on`: find_spec("modules.ukai")); the window reaches it only from inside functions. So the spec names
     every module of `modules/ukai` (never its tests) when the build config bundles it and the folder is here — or the
-    built door would never listen. A tree without the folder (the public one) leaves it out, as it does Koe."""
+    built door would never listen. A tree without the folder leaves it out, as it does Koe."""
     main, cli, _tsubasa = _run_spec(tmp_path, None, None, root=PROJECT)
     here = os.path.join(PROJECT, "modules", "ukai")
     if os.path.isdir(here):

@@ -106,7 +106,7 @@ if not enable_irodori:
     print("BUILD CONFIG: Irodori module off or not present - excluding")
     excluded_modules.append('modules.irodori')
 
-# 鵜 Ukai's half (`modules/ukai`, private; UKAI-SETUP 3.0.28): the door's paired routes for the browser extension. Bundled
+# 鵜 Ukai's half (`modules/ukai`, public since 3.0; UKAI-SETUP 3.0.28): the door's paired routes for the browser extension. Bundled
 # when the build config names it and its folder is there; the door looks for it by name (`door.ukai_on`: find_spec).
 ukai_dir = os.path.join(project_root, 'modules', 'ukai')
 enable_ukai = enable_ukai and os.path.isdir(ukai_dir)

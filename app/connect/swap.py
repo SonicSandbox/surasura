@@ -86,6 +86,9 @@ NOT_MADE = "That swap's card isn't made yet."
 KEPT = "The new card stays: you've studied or changed it."
 # FS-1 (the full Swap, 3.1; SCOPE.md § 8, Sonic 2026-11-23): a swap's kind, decided when its job is made (`_kind_of`)
 IN_PLACE, NEW_CARD = "in place", "new card"
+# SWAP-FALLBACK (the lead, 2026-12-14): `write_in_place`'s answer when render's note can't be written (no sentence, a
+# clip it didn't hand over) — a failed render, tried again as any batch, never a new card (never a row's kind)
+RENDER_AGAIN = "render again"
 SETTING = "swap_in_place"       # settings.json: True = *Same card, new sentence*; False = *A new card* (True the default since 3.0.18)
 MARK = "（前の文）"               # before a kept translation of the old line, until Piyo writes the new one's (decision 2)
 CHANGED = "This card changed since the swap: nothing was undone."
@@ -1147,7 +1150,8 @@ def add_new_card(anki, info, rendered, mapping, tags):
 
 
 def fall_back(ledger, row, why):
-    """An in-place swap that can't rewrite its card makes a new card instead, said once (`why`: decisions 5, 6, 12)."""
+    """An in-place swap that can't rewrite its card makes a new card instead, said once (`why`: decisions 5, 6, 12, the
+    word or note type; none when the card is gone) — never for a failed render (SWAP-FALLBACK: that is tried again, `runner.Steps.swap_in_place`)."""
     _set(ledger, row["id"], kind=NEW_CARD, kind_why=why)
 
 
@@ -1226,8 +1230,9 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     """The in-place swap's one write (the field writer's replace mode, `sentence_audio.replace`): the old card's
     sentence side rewritten from `render`'s note (`rendered` {"fields", "files"}), only while each field still holds
     what was read here, its old media kept in `keep_dir` first, tagged `SWAP_TAG` -> (IN_PLACE, the note id), or
-    (NEW_CARD, why) when the card can't be rewritten (gone, its sentence changed by hand since the look), or (None,
-    NOT_APPLIED) when Anki didn't keep the write (the note open in its editor: tried again). `learned`: the card's
+    (NEW_CARD, why) when the card can't be rewritten (gone, its sentence changed by hand since the look), (None,
+    NOT_APPLIED) when Anki didn't keep the write (the note open in its editor: tried again), or (RENDER_AGAIN, None)
+    when render's note can't be written (no sentence, a clip it didn't hand over: rendered again). `learned`: the card's
     first-episode tag (`first_met_tag`), put on with the write at its first in-place swap only (a card made before
     TAGS-118), and taken off by that swap's Undo (the writer's record holds it). `sentence` (TAGS-118): the sentence
     tag of the episode the new line is cut from (`runfile.card_tags`), put on with the write, every other sentence tag
@@ -1257,7 +1262,7 @@ def write_in_place(anki, ledger, row, rendered, mapping, keep_dir, learned=None,
     files.update(rendered.get("named") or {})          # the line's names (`media_names.by_line`): what is stored
     named = [m for v in new.values() for m in sentence_audio.media_in(v)]
     if not str(new.get(mapping.fields.get("sentence")) or "").strip() or             any(m not in files or not os.path.isfile(files[m]) for m in named):
-        return NEW_CARD, None                   # render gave no sentence, or a clip it didn't hand over: never written
+        return RENDER_AGAIN, None               # render gave no sentence, or a clip it didn't hand over: never written
     media = {m: files[m] for m in named}
     first = (learned,) if learned and _first_in_place(ledger, row, info) else ()
     first += (sentence,) if sentence else ()

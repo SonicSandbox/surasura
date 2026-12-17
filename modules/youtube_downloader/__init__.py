@@ -22,6 +22,10 @@ SETTINGS_DEFAULTS = {
     # from, or a cookies.txt file's place ("" = none chosen) — never a cookie or a password; and its own tick
     "bilibili_cookies": "",
     "bilibili_risk_acknowledged": False,
+    # (Michi-YT3, Sonic 2026-12-13: on by default) a YouTube video whose only captions are YouTube's automatic ones is
+    # heard by Anki Miner's speech model before it comes in — only with the risk tick and a speech model Anki Miner
+    # already has (for Japanese a large one); never downloads a model
+    "youtube_hear_auto": True,
 }
 
 
@@ -96,6 +100,18 @@ def fetch_links(shell, urls, language, said, ended):
 
 
 from modules.youtube_downloader.qt_strings import STOPPED  # noqa: E402  (3.0, alpha 8: a run's stop line, words only)
+
+
+def hear_waiting(shell, language):
+    """(Michi-YT3) The videos waiting to be heard, heard in the background (`qt_window.hear_waiting`). -> the job."""
+    from modules.youtube_downloader import qt_window
+    return qt_window.hear_waiting(shell, language)
+
+
+def hearing_waiting(language):
+    """(Michi-YT3, a worker at the window's start) Leftovers swept; are videos waiting to be heard?"""
+    from modules.youtube_downloader import qt_window
+    return qt_window.hearing_waiting(language)
 
 
 def playlist_link(url):

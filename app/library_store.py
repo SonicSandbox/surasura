@@ -445,6 +445,8 @@ BILIBILI_FOLDER = "Bilibili"       # (BILIBILI, 3.0.27; Sonic's B5) the download
 ONLINE_FOLDERS = (YOUTUBE_FOLDER, BILIBILI_FOLDER)      # the downloader's own folders, each `<channel>/…` below it
 WALK_FOLDERS = tuple(TIERS[t][1] for t in ANALYSED) + (CONTENT_FOLDER,)   # what the disk sync walks and watches
 SOURCE_PRODUCER = "source"       # an origin record's producer, and the placement log's name for a scan's take-in
+FINISHED_PLACEMENT = "finished"  # FINISHED-VIDEOS: `roots.placement` of a folder added through Finished's button (D16's
+#                                  reserved column): every new item it takes in lands in Finished, dated *Earlier*
 SOURCE_KEY = "src:"              # an origin row's `pairings.content_key`: "src:" + path_key(<absolute origin>) (B1)
 # An origin record's fields Connect never reads (`pairing_of` strips them, so none moves its pairing version): the
 # original's stats a re-copy rewrites (`update_origin`), and D5's mark (`moved_to`, written by `take_in`'s `moved_from`)
@@ -534,6 +536,8 @@ BAK_KEEP = 10                    # the store's own .bak files kept (R-5)
 OUTSIDE_ROLES = ("connect",)     # a writer with no window of its own and a life long enough to batch (§6.12)
 OUTSIDE_IDLE_WAIT = 1.0          # its checkpoint waits this long for the write lock (a writer then has it: skipped)
 OUTSIDE_IDLE_S = 2.0             # its copy trigger fires this long after its last commit (a burst, one export)
+OUTSIDE_EXPORT_EVERY = 300.0     # RR-G2HMMV (3): and its helper at most this often (a card every ~30 s was a program
+                                 # start and a whole copy each); the last state at its exit (`_outside_idle_now`)
 TWIN_HASHES = 8                  # hato's file is checked by its bytes against this many items of its size at most (F12)
 HELD_DROPS = "held_drops"        # meta: hato's drops a paused New arrivals kept waiting (Kantan-G; JSON ids, oldest first)
 
@@ -3324,7 +3328,7 @@ class Store:
                 meta = self._meta()
                 if meta.get(SHOWS_JOINED):
                     return gone
-                apart = {tuple(p) for p in json.loads(meta.get("kept_apart") or "[]")}
+                apart = {tuple(sorted(p)) for p in json.loads(meta.get("kept_apart") or "[]")}
                 change = self._change(cmd, "join_same_shows")
                 for key, ids in todo[start:start + JOIN_BATCH]:
                     members = [(w, t) for w, t, fk in self.conn.execute(    # as they are now (renamed, merged, gone)
@@ -3338,7 +3342,7 @@ class Store:
                     keep = max(members, key=lambda m: (len(unicodedata.normalize("NFKC", m[1] or "")), -m[0]))[0]
                     others = [w for w in ids if w != keep]
                     if self._merge_into(cmd, change, keep, others, users_first=True):
-                        self._carry_apart(keep, others)
+                        apart = self._carry_apart(keep, others, change)     # (his answers as they are now)
                         gone += others
                 if start + JOIN_BATCH >= len(todo):
                     self._set_meta({SHOWS_JOINED: 1})
@@ -3401,7 +3405,7 @@ class Store:
                     if mine:
                         self._set_work_fields(cmd, change, wid, mine)
                     if self._merge_into(cmd, change, keep, [wid], users_first=True):
-                        self._carry_apart(keep, [wid])
+                        apart = self._carry_apart(keep, [wid], change)      # (his answers as they are now)
                         titles = json.loads(self._work_row(keep)["titles"] or "[]")
                         kept = [t for t in titles if path_key(t) != w["folder_key"]]
                         if kept != titles:
@@ -3574,7 +3578,7 @@ class Store:
                                              _media_family(self.media_type(keep)[0]) !=
                                              _media_family(self.media_type(wid)[0])):
                     self._merge_into(cmd, change, keep, [wid], users_first=True)
-                    self._carry_apart(keep, [wid])
+                    apart = self._carry_apart(keep, [wid], change)          # (his answers as they are now)
                     k = self._work_row(keep)
                     fields = {"titles": _dumps([t for t in json.loads(k["titles"] or "[]")
                                                 if not path_key(t).startswith(old)])}      # the path name goes
@@ -3640,7 +3644,7 @@ class Store:
                     change = self._change(cmd, "join_hato_by_video")
                     change.works = {"rows": [], "items": [], "fields": [], "created": []}
                 self._merge_into(cmd, change, keep, [wid], users_first=True)
-                self._carry_apart(keep, [wid])
+                apart = self._carry_apart(keep, [wid], change)              # (his answers as they are now)
                 self._set_work_fields(cmd, change, keep, {"titles": k["titles"], "folder_key": k["folder_key"]})
             return change
 
@@ -3727,7 +3731,7 @@ class Store:
                         _media_family(self.media_type(keep)[0]) != _media_family(self.media_type(other)[0]):
                     return False
                 if self._merge_into(cmd, change, keep, [other], users_first=True):
-                    self._carry_apart(keep, [other])
+                    self._carry_apart(keep, [other], change)
                     return True
                 return False
 
@@ -3891,15 +3895,43 @@ class Store:
                                  f"AND i.work_id IN ({marks}) GROUP BY p.id HAVING COUNT(DISTINCT i.work_id) > 1 "
                                  f"LIMIT 1", list(work_ids)).fetchone() is not None
 
-    def _carry_apart(self, keep_id, other_ids):
+    def _carry_apart(self, keep_id, other_ids, change=None):
         """The user's *Keep apart* answers about titles joined into `keep_id` are answers about it now (a pair inside
-        the join goes)."""
-        pairs = json.loads(self._meta().get("kept_apart") or "[]")
+        the join goes). `change`: the join's — the list before and after go in `works["apart"]`, so its Undo gives the
+        answers back (KEEP-APART, `_undo_apart`). -> the pairs now ({(a, b)}, a < b): a pass of joins reads them again
+        after each carry, never the set it read before it."""
+        before = self._meta().get("kept_apart") or "[]"
+        pairs = json.loads(before)
         gone = set(other_ids)
         moved = [sorted({keep_id if w in gone else w for w in p}) for p in pairs]
         kept = [p for n, p in enumerate(moved) if len(p) == 2 and p not in moved[:n]]
         if kept != pairs:
-            self._set_meta({"kept_apart": _dumps(kept)})
+            after = _dumps(kept)
+            self._set_meta({"kept_apart": after})
+            if change is not None and change.works is not None:
+                change.works.setdefault("apart", []).append((before, after))
+        return {tuple(p) for p in kept}
+
+    def _undo_apart(self, works):
+        """KEEP-APART: the *Keep apart* answers a join carried (`_carry_apart`, `works["apart"]`), back by the value check
+        (§6.11): the list as it was, byte for byte, while it still reads what the join wrote; else pair by pair — each
+        pair the join wrote that is still there goes, each it took out comes back — and an answer given since stays."""
+        noted = works.get("apart") or ()
+        if not noted:
+            return
+        now = text = self._meta().get("kept_apart") or "[]"
+        for before, after in reversed(noted):
+            if text == after:
+                text = before
+                continue
+            old, new = json.loads(before), json.loads(after)
+            pairs = [p for p in json.loads(text) if p in old or p not in new]
+            for p in old:
+                if p not in new and p not in pairs:
+                    pairs.append(p)             # (each once: a pair written twice by hand comes back once)
+            text = _dumps(pairs)
+        if text != now:
+            self._set_meta({"kept_apart": text})
 
     def place_of(self, item_id):
         """(tier, 1-based position in it) of an item, read at once; (None, None) when it's gone."""
@@ -5612,7 +5644,7 @@ class Store:
             change = self._change(cmd, "merge_works")
             if not self._merge_into(cmd, change, keep_id, list(dict.fromkeys(other_ids))):
                 return None
-            self._drop_apart(keep_id, other_ids)
+            self._drop_apart([o for o in other_ids if o != keep_id], change)
             return change
 
     def split_work(self, item_ids, title):
@@ -5679,6 +5711,7 @@ class Store:
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
         self._undo_groups(works)
+        self._undo_apart(works)
         cmd.touch()
         return out, skipped
 
@@ -5714,12 +5747,18 @@ class Store:
             self._set_meta({"kept_apart": _dumps(pairs + new), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
         return True
 
-    def _drop_apart(self, keep_id, other_ids):
-        pairs = json.loads(self._meta().get("kept_apart") or "[]")
-        gone = set(other_ids)
+    def _drop_apart(self, gone_ids, change):
+        """*Same title as …* / *Same show as…*: the user's *Keep apart* answers naming a title merged away go (the
+        kept title's own stay). The list before and after go in the merge's `change.works["apart"]`, so its Undo gives
+        them back (KEEP-APART s2, `_undo_apart`, as `_carry_apart`)."""
+        before = self._meta().get("kept_apart") or "[]"
+        pairs = json.loads(before)
+        gone = set(gone_ids)
         kept = [p for p in pairs if not gone & set(p)]
         if kept != pairs:
-            self._set_meta({"kept_apart": _dumps(kept)})
+            after = _dumps(kept)
+            self._set_meta({"kept_apart": after})
+            change.works.setdefault("apart", []).append((before, after))
 
     def same_titles(self):
         """*Same title?* (05 §5.3, G2.2-6): groups of works whose folded titles are one show (a8: `show_key`, so `Show`
@@ -6421,8 +6460,9 @@ class Store:
             if apart:
                 raise ValueError(apart)
             merged = self._change(cmd, "merge_works")
-            self._merge_into(cmd, merged, keep, [w for w in works if w != keep])
-            self._drop_apart(keep, works)
+            gone = [w for w in works if w != keep]
+            if self._merge_into(cmd, merged, keep, gone):
+                self._drop_apart(gone, merged)                   # (the kept title's own answers stay: KEEP-APART s2)
         change = self._change(cmd, "join")
         target, created, carved = parts[0][0], [], []
         if not parts[0][2]:                                     # LM11: the first is rows taken out of their piece
@@ -8661,6 +8701,8 @@ class Store:
                 out, skipped = self._undo_finish(cmd, change)
             elif kind == "import_finished":
                 out, skipped = self._undo_import(cmd, change, trashed_paths)
+            elif kind == "read_finished":                            # FINISHED-VIDEOS E8: a finished folder's read
+                out, skipped = self._undo_read_finished(cmd, change, trashed_paths)
             elif getattr(change, "options", None):
                 out, skipped = self._undo_options(cmd, change)
             elif kind == "stop_source":
@@ -10918,6 +10960,7 @@ _IDLE_GUARD = threading.Lock()
 _IDLE_AT_EXIT = []               # [True] once the exit hook is registered
 _IDLE_RUNNING = set()            # timer threads running a trigger now: the exit hook waits for them
 _IDLE_QUIET = threading.local()  # set while a trigger runs on this thread: its own open's write arms no other
+_IDLE_SPAWNED = {}               # db key -> when this process's trigger last started the helper (OUTSIDE_EXPORT_EVERY)
 
 
 def _outside_wrote(store):
@@ -10925,7 +10968,9 @@ def _outside_wrote(store):
         return
     key = os.path.normcase(os.path.abspath(store.db_path))
     args = (store.language, store.data_dir, store.user_files_dir, key)
-    timer = threading.Timer(OUTSIDE_IDLE_S, _outside_idle, args)
+    spawned = _IDLE_SPAWNED.get(key)
+    wait = OUTSIDE_IDLE_S if spawned is None else max(OUTSIDE_IDLE_S, spawned + OUTSIDE_EXPORT_EVERY - time.monotonic())
+    timer = threading.Timer(wait, _outside_idle, args)
     timer.daemon = True
     with _IDLE_GUARD:
         pending = _IDLE.pop(key, None)
@@ -10983,7 +11028,9 @@ def _outside_idle(language, data_dir, user_files_dir, key, at_exit=False):
         if due:
             from app.path_utils import get_data_path
             if os.path.normcase(os.path.abspath(get_data_path(language))) == os.path.normcase(os.path.abspath(data_dir)):
-                spawn_maintain(language)         # the helper finds its folders by language (the one install's)
+                if spawn_maintain(language) is not None:     # the helper finds its folders by language (the one
+                    _IDLE_SPAWNED[key] = time.monotonic()    # install's); none started (an update staged, one at
+                                                             # work already): the next commit asks again soon
             else:
                 _log(key, "idle trigger: the language's data folder is another one now; the copy waits for the "
                           "next open or write")
@@ -11885,6 +11932,31 @@ def read_state(language, data_dir):
     return (got["store_id"], got["epoch"], got["state_version"]) if len(got) == 3 else None
 
 
+def read_downloaded_covers(language, data_dir):
+    """Tools' Space (S15): the cache's file names *Remove downloaded covers* would delete for this library — the
+    fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows), less a name a locked cover still
+    holds (the writer's `forget_covers` keeps it) -> [name]; [] with no store (no cover recorded); None when the store
+    can't be read now (damaged, busy, an I/O error). A `mode=ro` look: never built, never waits."""
+    db_path = library_db_path(language, data_dir)
+    if not os.path.exists(db_path):
+        return []
+    if os.path.exists(damaged_marker(db_path)):
+        return None
+    import pathlib
+    try:
+        conn = sqlite3.connect(pathlib.Path(db_path).as_uri() + "?mode=ro", uri=True, timeout=0.5)
+        try:
+            named, kept = set(), set()
+            for path, locked in conn.execute("SELECT cover_path, cover_locked FROM works WHERE cover_path LIKE "
+                                             "'cache:%'"):
+                (kept if locked else named).add(path[len("cache:"):])
+            return sorted(named - kept)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+
+
 UNREAD = "unread"       # `read_watched_marks`: a store there, its marks not readable at this moment
 
 
@@ -12379,10 +12451,15 @@ def _store_not_a_source(self, path):
     return None
 
 
-def _store_add_source(self, path):
+def _store_add_source(self, path, placement=None):
     """A folder Surasura reads where it is (SRC-10) -> its root id. Refused with `NotASource` (its `reason` for the
     window) before anything is written (`_not_a_source`). The same folder again, however written, is its row — turned
-    back on when it was stopped, so it is never copied in a second time."""
+    back on when it was stopped, so it is never copied in a second time. `placement` (FINISHED-VIDEOS):
+    `FINISHED_PLACEMENT` for Finished's *Add what you finished before…* — written in the same INSERT as the root, so a
+    crash never leaves a plain source that would send its videos to New arrivals; a folder already a row keeps its
+    own placement (a source read before never starts sending its new episodes to Finished)."""
+    if placement not in (None, FINISHED_PLACEMENT):
+        raise ValueError(f"unknown placement {placement!r}")
     reason = self._not_a_source(path)
     if reason:
         raise NotASource(reason)
@@ -12395,19 +12472,112 @@ def _store_add_source(self, path):
     with self._writing():
         rows = self.conn.execute(sql).fetchall()
         same = [r for r in rows if r[1] and path_key(folder_path(r[1])) == key] or [r for r in rows if r[0] in alike]
+        _finished_overlap(self.conn, key, same, placement)  # FINISHED-VIDEOS E4 / E5 + F1: never two roots, one file
         for root_id, _held, kind in same[:1]:       # its row, its path as first written: its origins' keys stay
             if kind != "source":
                 self.conn.execute("UPDATE roots SET kind = 'source' WHERE id = ?", (root_id,))
                 self._copy_dirty()
             return root_id
         root_id = self.conn.execute("INSERT INTO roots (kind, path, placement, catalogue_only, created_at) "
-                                    "VALUES ('source', ?, NULL, 0, ?)", (norm, _now())).lastrowid
+                                    "VALUES ('source', ?, ?, 0, ?)", (norm, placement, _now())).lastrowid
         self._copy_dirty()
     return root_id
 
 
+def _finished_overlap(conn, key, same, placement):
+    """FINISHED-VIDEOS E4 / E5 (PROVISIONAL words): a folder added with a placement that is a folder read already
+    without it, inside one, or holding one, is refused with `NotASource` — two roots taking the same new file must never
+    decide between New arrivals and Finished, and a source read before never starts sending its episodes to Finished.
+    F1, the other way round: a plain add of a finished folder, of one inside it or of one holding it, is refused too
+    (its Undo takes what was added under it since its read: never a plain source's episodes). Two plain folders, one
+    inside the other, still nest (item 8b)."""
+    placed = dict(conn.execute("SELECT id, placement FROM roots"))
+    if placement is None and FINISHED_PLACEMENT not in placed.values():
+        return                                       # (no finished folder: a plain add as before, one small read)
+    inside, holds = ((SOURCE_READ_ALREADY, SOURCE_HOLDS_ONE) if placement is not None else
+                     (SOURCE_IN_FINISHED, SOURCE_HOLDS_FINISHED))
+    if any(placed.get(r[0]) != placement for r in same):
+        raise NotASource(inside)
+    if same:
+        return
+    for _id, path, _kind in conn.execute("SELECT id, path, kind FROM roots WHERE kind IN ('source', 'source-off')"):
+        other = path_key(folder_path(path)).rstrip("/") + "/" if path else None
+        if other is None or (placement is None and placed.get(_id) is None):
+            continue
+        if key.rstrip("/").startswith(other) or key.rstrip("/") + "/" == other:
+            raise NotASource(inside)
+        if other.startswith(key.rstrip("/") + "/"):
+            raise NotASource(holds)
+
+
+SOURCE_READ_ALREADY = "Surasura reads that folder already: finish its shows from their rows"
+SOURCE_HOLDS_ONE = "That folder holds one Surasura reads already: choose the finished folder inside it"
+SOURCE_IN_FINISHED = "Surasura reads that folder into Finished already"           # F1 (PROVISIONAL words)
+SOURCE_HOLDS_FINISHED = "That folder holds one Surasura reads into Finished: choose a folder beside it"
+
+
+def _store_finished_change(self, root_id, was, since):
+    """FINISHED-VIDEOS E8: the change a finished folder's read hands its toast (kind `read_finished`; its Undo and
+    *Stop adding* take the read back whole, `_undo_read_finished`): the root, its row's kind before the add (None: the
+    add made it; 'source-off': a stopped one turned back on; 'source': read already) and when the add began (`_now()`
+    taken before `add_source`). Nothing written."""
+    meta = self.meta()
+    change = Change("read_finished", meta["epoch"], meta["state_version"])
+    change.roots = [(root_id, was, "source")]
+    change.since = since
+    return change
+
+
+def _store_finished_items(self, change):
+    """FINISHED-VIDEOS E8: {item id: rel_path} of what a finished folder's read took in (`finished_change`) — read
+    before the writer moves their copies to the trash."""
+    with self._reading():
+        return _finished_ids(self.conn, change.roots[0][0], change.since)
+
+
+def _finished_ids(conn, root_id, since):
+    """Every live item with a live origin under the root's folder that this root recorded (`root`, F1: never another
+    root's), added at or after `since` (one filled since, by a track or hato, is the same item: in place) — one
+    key-range read of `pairings`. A row taken in from that folder before the read (+ Add's copy, an earlier read) is
+    never one of them."""
+    row = conn.execute("SELECT path FROM roots WHERE id = ?", (root_id,)).fetchone()
+    if row is None or not row[0]:
+        return {}
+    lo, hi = _folder_prefix(row[0])
+    return dict(conn.execute(f"SELECT DISTINCT i.id, i.rel_path FROM pairings p JOIN items i ON i.id = p.item_id "
+                             f"WHERE p.content_key >= ? AND p.content_key < ? AND {_LIVE_ORIGIN} AND i.added_at >= ? "
+                             f"AND (CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.root') END) = ? "
+                             f"ORDER BY i.id", (lo, hi, since, root_id)))
+
+
+def _store_undo_read_finished(self, cmd, change, trashed_paths):
+    """FINISHED-VIDEOS E8, inside `undo`'s write: the read's items out as an Add's undo WITHOUT a keep-out
+    (`_remove_as(exclude=False)`: the folder added again takes them in again; `trashed_paths`: the copies the window's
+    writer moved to the trash), then its root — dropped when the add made it (stopped instead while an exclusion,
+    a skipped folder inside it, still names it), stopped again when it was stopped before, left read when it was read
+    already. `change.ids` (F3, the writer's: the items whose copies it trashed): exactly those, still the read's — one
+    a look took in meanwhile stays, and the root is then stopped rather than dropped. -> (the undo's change, [])."""
+    root_id, was, _kind = change.roots[0]
+    live = _finished_ids(self.conn, root_id, change.since)
+    asked = getattr(change, "ids", None)
+    ids = [i for i in (live if asked is None else asked) if i in live]
+    out = (self._remove_as(ids, trashed_paths, 1, exclude=False) if ids else None) or self._change(cmd, "undo")
+    gone = 0
+    if was is None and set(live) <= set(ids) and not self.conn.execute(
+            "SELECT 1 FROM exclusions WHERE root_id = ? LIMIT 1", (root_id,)).fetchone():
+        gone = self.conn.execute("DELETE FROM roots WHERE id = ? AND kind IN ('source', 'source-off')",
+                                 (root_id,)).rowcount
+    elif was != "source":
+        gone = self.conn.execute("UPDATE roots SET kind = 'source-off' WHERE id = ? AND kind = 'source'",
+                                 (root_id,)).rowcount
+    if gone:
+        self._copy_dirty()
+        out.roots = [(root_id, "source", was)]
+    return out, []
+
+
 def _store_sources(self, all=False, counts=True):
-    """[{id, path, on, items}] of the sources being read (`all`: the stopped ones too), in the order added; `items` =
+    """[{id, path, on, items, placement}] of the sources being read (`all`: the stopped ones too), in the order added; `items` =
     the live items with an origin under its folder, whichever source recorded it (the offline line's count: *its 412
     episodes are kept*; item 8b: a show's folder added inside a folder read before counts the episodes that one took
     in) — by the origin keys' path, `/`-ended (`…\\Show` never counts `…\\Show S2`); an origin whose original
@@ -12419,16 +12589,16 @@ def _store_sources(self, all=False, counts=True):
     kinds = ("source", "source-off") if all else ("source",)
     out = []
     with self._reading():
-        rows = self.conn.execute(f"SELECT id, path, kind FROM roots WHERE kind IN ({','.join('?' * len(kinds))}) "
-                                 "ORDER BY id", kinds).fetchall()
-        for i, p, k in rows:
+        rows = self.conn.execute(f"SELECT id, path, kind, placement FROM roots WHERE kind IN "
+                                 f"({','.join('?' * len(kinds))}) ORDER BY id", kinds).fetchall()
+        for i, p, k, placed in rows:
             held = 0
             if counts and p:
                 prefix = SOURCE_KEY + path_key(os.path.abspath(p)).rstrip("/") + "/"
                 held = self.conn.execute(f"SELECT COUNT(DISTINCT p.item_id) FROM pairings p WHERE p.content_key >= ? "
                                          f"AND p.content_key < ? AND NOT {_VERSION_ROW} AND NOT {_MOVED_ROW}",
                                          (prefix, prefix[:-1] + "0")).fetchone()[0]
-            out.append({"id": i, "path": p, "on": k == "source", "items": held})
+            out.append({"id": i, "path": p, "on": k == "source", "items": held, "placement": placed})
     return out
 
 
@@ -13449,9 +13619,10 @@ def _store_take_in(self, root_id, found, first=False, rules=None):
                                          _natural(os.path.basename(str(f.get("rel") or f["origin"])))))
     nested = self._depth > 0          # inside an outer write (P1): its rollback would leave the waiting videos' copy wrong
     with self._command("take_in", SOURCE_PRODUCER) as cmd:
-        row = self.conn.execute("SELECT kind FROM roots WHERE id = ?", (root_id,)).fetchone()
+        row = self.conn.execute("SELECT kind, placement FROM roots WHERE id = ?", (root_id,)).fetchone()
         if row is None or row[0] != "source":
             raise NotASource("That folder isn't being read any more.")
+        finished = row[1] == FINISHED_PLACEMENT      # FINISHED-VIDEOS: its every new item lands in Finished
         change = self._change(cmd, "take_in")
         change.attached, change.placed, change.recorded = [], {}, {}    # recorded: {origin: item_id}
         change.skipped = {"known": [], "excluded": [], "gone": []}
@@ -13536,7 +13707,8 @@ def _store_take_in(self, root_id, found, first=False, rules=None):
                     item_id = by_bytes[same]
                     spare[p[1]] = p[2]
                 elif held is None and gap is None:
-                    item_id = self._take_new(cmd, change, p, key, record, f, first, rules, works, episodes, runs)
+                    item_id = self._take_new(cmd, change, p, key, record, f, first, rules, works, episodes, runs,
+                                             finished=finished)
                     change.recorded[origin] = item_id
                     by_bytes.setdefault(same, item_id)
                     for k in _video_keys(f):                 # H9: the same video later in this batch finds it
@@ -13649,11 +13821,14 @@ def _store_write_origin(self, key, item_id, record):
                       (key, item_id, json.dumps(record, sort_keys=True, ensure_ascii=False), _now()))
 
 
-def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, works, episodes=None, runs=None):
+def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, works, episodes=None, runs=None,
+                    finished=False):
     """One new item of `take_in`: its title (the folder's — `Library/<show>` and a 2.x `HighPriority/<show>` are one —
     else the record's show, else a new one), its place (`_source_spot`), its origin record, its events. A video with
     no text copy (K5: its `rel` the video's name, no file made) is 'waiting': in New arrivals even on setup's scan,
-    never placed by a rule, never counted."""
+    never placed by a rule, never counted. `finished` (FINISHED-VIDEOS, a root added through Finished's button):
+    Finished's end for every new item, waiting or not, dated *Earlier* (`graduated_at` NULL) and logged `finished`, as
+    `import_finished` does — before an audiobook's book, a show's run and the placing rule."""
     rel = prepared[1]
     audio = record.get("audiobook") if isinstance(record.get("audiobook"), dict) else None
     waiting = (record.get("video_path") is not None or audio is not None) and not is_content_name(rel)
@@ -13676,7 +13851,10 @@ def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, w
     if first == SORT and _tier_2x(record.get("origin")) in CURRENT:
         first = True                                 # K8: a 2.x library's NOW / Soon folder keeps Current, unsorted
     runs = runs if first and first != SORT and not waiting else None
-    if joined:
+    if finished:                                     # FINISHED-VIDEOS: the learner said it is finished (Q6: *Earlier*)
+        tier, where = "graduated", ("end",)
+        runs = None
+    elif joined:
         tier, where = joined[1], ("after", joined[2])
     elif first and not waiting and _tier_2x(record.get("origin")) in ("goal", "graduated"):
         # K8: a 2.x library's Goal folder read as his library's folder; a7: its Graduated one lands in Finished (Sonic
@@ -13698,7 +13876,9 @@ def _store_take_new(self, cmd, change, prepared, key, record, f, first, rules, w
         _run_insert(runs[work], (item_id, tier, None, rel), where)
     cmd.touch(() if joined else {tier}, availability=prepared[4][2] == "missing")   # (a waiting row moves no count)
     change.added.append(item_id)
-    if first:
+    if finished:
+        cmd.event(item_id, "finished", 1)            # (the import's event: never placed by a rule, never mined)
+    elif first:
         cmd.quiet.add(item_id)                       # S1: setup's scan logs nothing (a back-fill's rule)
     else:
         cmd.event(item_id, "placed", 0)              # SRC-2: silent, the source's, never explicit
@@ -15645,6 +15825,9 @@ Store._not_a_source = _store_not_a_source
 Store.add_source = _store_add_source
 Store.sources = _store_sources
 Store.stop_source = _store_stop_source
+Store.finished_change = _store_finished_change
+Store.finished_items = _store_finished_items
+Store._undo_read_finished = _store_undo_read_finished
 Store.join_moved = _store_join_moved
 Store.source_detail = _store_source_detail
 Store.origins = _store_origins

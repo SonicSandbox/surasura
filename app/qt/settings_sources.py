@@ -77,9 +77,12 @@ def open_window(shell):
 
 
 def count_words(source):
-    """A folder's line: *412 episodes*, and *not reachable now* when the last look couldn't reach it."""
+    """A folder's line: *412 episodes*, and *not reachable now* when the last look couldn't reach it; a folder added
+    through Finished's button (FINISHED-VIDEOS Q2, PROVISIONAL): *✓ Finished · 12 episodes*."""
     n = source.get("items") or 0
     words = S.SOURCES_COUNT_ONE if n == 1 else S.SOURCES_COUNT.format(n=n)
+    if source.get("placement") == "finished":
+        words = S.SOURCES_FINISHED.format(count=words)
     return S.SOURCES_AWAY.format(count=words) if source.get("reachable") is False else words
 
 

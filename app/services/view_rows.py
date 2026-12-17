@@ -474,7 +474,7 @@ STRINGS = {
                      "pictures inside it, which Surasura can't read yet",
     "arr_pictures": "subtitles drawn as pictures: not read yet",
     # … and no Anki Miner on this computer: a subtitle track inside the video can't be read
-    "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Anki & mining",
+    "no_miner_tracks": "A subtitle track inside the {word} is read once Anki Miner is installed: Settings → Tools",
     # Hon (H-6, H-7 PROVISIONAL): an audiobook — paired, one row of its book's title; alone, its own waiting item
     "with_audiobook": "🎧 With its audiobook",
     "tip_with_audiobook": "🎧 With its audiobook 「{title}」 — the book's cards get its audio once Anki Miner mines "
@@ -2005,6 +2005,15 @@ def _pn_sig(pn, piece):
     return sig if any(sig) else None
 
 
+def _fin_waiting(row):
+    """FINISHED-VIDEOS E10 (PROVISIONAL): a Finished row whose episodes wait for their subtitle says so on its line in
+    Current's words (*Ep 1–3 · No subtitles yet · 2*) — Finished's own status shows only *Mining…* / ✓ N."""
+    n = sum(1 for e in row.episodes if getattr(e, "waiting", False))
+    if not n:
+        return row
+    return row._replace(line=f"{row.line} · " + (STRINGS["no_subs"] if n == 1 else STRINGS["no_subs_n"].format(n=n)))
+
+
 def _finished_elsewhere(elsewhere, fin_items):
     """Finished's ✓ answers (Michi-CK2): its files' and its rows' — the section is kept whole while they read the same
     (another tier's answer moving never builds it again)."""
@@ -2883,8 +2892,8 @@ def build(items, works, options, numbers=None, cards=None, mining=(), language="
         fin_rows = []
         for p in fin_pieces:
             pause()                                 # (Up next 3: as Current's rows)
-            fin_rows.append(_cached_row(cache, 0, "graduated", p, works, numbers, cards, mining, (), line_n, True,
-                                        guessed, False, feed_items, elsewhere=elsewhere))
+            fin_rows.append(_fin_waiting(_cached_row(cache, 0, "graduated", p, works, numbers, cards, mining, (), line_n,
+                                                     True, guessed, False, feed_items, elsewhere=elsewhere)))
         stamp_of = {}
         for p in fin_pieces:
             key = f"p{p[0]['piece_id']}" if p[0].get("piece_id") is not None else f"i{p[0]['id']}"

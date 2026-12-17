@@ -125,6 +125,9 @@ REASONS = {
     # LONGSENT-FIX B2 (Sonic, 12-11; his words, s7): a book's word with no sentence here within *Never longer than*
     # — held, never a refusal: nothing is kept of it, and a later file with a shorter sentence sends it
     "too-long": "All sentences in this file exceed your limit. This word waits for a shorter sentence.",
+    # CARDS-1213 (the learner's ruling, 2026-12-13: one card per line): every line it is said in here is already
+    # another word's card — held, never a refusal: a later file with a line of its own sends it
+    "line-taken": "said here only in lines another word's card already has",
 }
 
 
@@ -723,9 +726,15 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     order goes before `length`'s preferences and `fits` here (a book's *Never longer than* alone before it). The score chooses the line and the cut refuses what it can't make (SPEC § 11, overlap 78): of the lines its
     refusals leave (sung, inside tsubasa's undetermined spans, Swap's old card's), the score's first it holds whose
     card fits the 8 s cap uncut (`CAP_MS`), else its first (SPEC §§ 11-12) — its line, or one inside the other (Swap's
-    `same_line`), the same line first — after a book's *Never longer than* and "a line no other word took" only (no
-    two cards share a sentence: PROVISIONAL); none of them there, or a word the score holds no line of, and its own
-    rule below, as today."""
+    `same_line`), the same line first — after a book's *Never longer than* only; none of them there, or a word the
+    score holds no line of, and its own rule below, as today.
+
+    One card per line (CARDS-1213, the learner's ruling 2026-12-13; it was a preference): a line a card of this pick
+    already holds — its own or its expansion — is never another word's sentence. A word whose every line here is
+    taken waits (`line-taken`: ギブ, アンド and テイク were three cards of 「ギブアンドテイクだ」); a word whose free
+    lines are all past *Never longer than* waits as `too-long`, never taking the shorter taken one. A Swap's word is
+    the pick's only word: nothing is taken before it. *Every new word* (`unknown`) asked for each word of the line:
+    there it stays a preference (PROVISIONAL)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -938,6 +947,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "only-line"
         own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
         usable = ([o for o in other if wanted(o)] or other) if wanted else other
+        # CARDS-1213: one card per line — but *every new word* (`unknown`) asked for each word: a preference there
+        free = [o for o in usable if o.cue not in taken] if mode != "unknown" else usable
+        if reason is None and usable and not free:
+            reason = "line-taken"
+        usable = free
         if reason is None and not own_line and all(length(o.cue)[0] for o in usable):
             reason = "too-long"     # LONGSENT-FIX B2: no sentence here within *Never longer than*: it waits
         if reason is not None:

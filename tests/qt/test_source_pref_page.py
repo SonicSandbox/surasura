@@ -3,7 +3,7 @@ other word PROVISIONAL): a line per kind of content with ▲ — ▼, the preset
 from the lines: *Custom* only then), *Spoken words count double* (Japanese only, greyed while every line is Normal).
 
 What a wrong answer would cost: a preset that stores itself and then disagrees with the lines; a Custom a learner can
-pick; a line's dot that never shows which lines a preset moved; a save with no way back; a Chinese preset turning off
+pick; a line that never shows what a preset moved it to; a save with no way back; a Chinese preset turning off
 the Japanese tick; a hand-edited file breaking the page. In Japanese and Chinese; the settings service is the page
 tests' recorder, so nothing touches a real settings.json.
 """
@@ -24,14 +24,14 @@ def _row(page):
     return view, view.controls[0]
 
 
-def test_the_row_sits_in_sentences_more_options_and_reads_all_normal_by_default():
+def test_the_row_is_the_practising_chapter_in_sight_and_reads_all_normal_by_default():
+    # S2: *Sentences from* is *What are you practising?* — the chapter's one row, in sight (was Sentences' fold)
     row = catalog.ROW["sentence_sources"]
-    assert (row.section, row.kind, row.adv, row.keys) == ("sentences", "levels", True, (LINES, TICK))
-    order = [r.id for r in catalog.rows("sentences")]
-    assert order.index("sentence_sources") == order.index("max_chars") + 1
+    assert (row.section, row.kind, row.adv, row.keys) == ("focus", "levels", False, (LINES, TICK))
+    assert [r.id for r in catalog.rows("focus") if r.id not in catalog.PICTURES] == ["sentence_sources"]
     for language in ("ja", "zh"):
         assert catalog.is_default(row, catalog.defaults(), language)
-        assert catalog.words_of(row, catalog.defaults(), language) == "All normal"
+        assert catalog.words_of(row, catalog.defaults(), language) == "Balanced"                 # S7: r7's tile names
 
 
 @pytest.mark.parametrize("held, lit", [
@@ -61,12 +61,13 @@ def test_a_change_saves_only_the_lines_not_normal_in_their_order():
 
 @pytest.mark.parametrize("held, language, changed", [
     ({LINES: REAL}, "ja", True), ({LINES: REAL}, "zh", True),
-    ({LINES: {}, TICK: True}, "ja", False),             # the tick beside no line changes nothing: no dot
+    ({LINES: {}, TICK: True}, "ja", False),             # the tick beside no line changes nothing: still default
     ({LINES: {}, TICK: True}, "zh", False),             # (Chinese never reads the tick)
     ({LINES: {"anime": "normal"}}, "ja", False),        # a hand edit that selects nothing
 ])
-def test_the_rows_changed_dot_follows_the_lines_that_select(held, language, changed):
-    # why: the dot says "this differs from the default"; it must agree with the lit preset (All normal = no dot)
+def test_the_row_differs_from_its_default_only_by_the_lines_that_select(held, language, changed):
+    # why: *Reset this chapter* resets only what differs from the default (S3: the row's dot is retired); it must
+    # agree with the lit preset (All normal = default)
     row = catalog.ROW["sentence_sources"]
     settings = {"logic": {key.split(".", 1)[1]: v for key, v in held.items()}}
     assert catalog.is_default(row, settings, language) is not changed
@@ -85,8 +86,8 @@ def test_choosing_a_preset_sets_every_line_in_one_save_with_undo_and_a_hand_chan
     message, undo = page.last_toast
     assert message == S.SAVED and undo is not None
     store.land()
-    moved = {k for k, dot in levels.dots.items() if not dot.isHidden()}
-    assert moved == set(REAL), "each moved line carries its dot"
+    moved = {k for k, line in levels.lines.items() if line.value() != "normal"}
+    assert moved == set(REAL), "each moved line shows where it moved (S3: no per-line dot)"
     assert levels.lines["movie"].value() == "more" and levels.lines["anime"].value() == "less"
     assert levels.presets.value() == "real_speech" and levels.tick.isEnabled() is True
     # a hand change: Drama back to Normal — Custom lights, an option only now
@@ -96,9 +97,9 @@ def test_choosing_a_preset_sets_every_line_in_one_save_with_undo_and_a_hand_chan
     store.land()
     assert levels.presets.value() == "custom" and "custom" in levels.presets.values()
     assert catalog.words_of(view.row, store.file, language) == "Custom"
-    # a line's dot puts that line back
+    # a line put back to Normal by hand (S3: no per-line dot) — only that line leaves the file
     store.calls.clear()
-    levels.dots["anime"].click()
+    levels.lines["anime"]._choose(1)
     assert store.calls == [({LINES: {"movie": "more", "youtube": "more", "podcast": "more"}}, None)]
     store.land()
     # Undo of the preset's save, then choosing it again: the lit preset follows, Custom gone

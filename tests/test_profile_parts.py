@@ -44,6 +44,7 @@ CALL_SITES = {
     "app/locks.py": 8,
     "app/path_utils.py": 19,
     "app/profile_reset.py": 1,
+    "app/qt/settings_walk.py": 1,     # S4: the route's progress (settings_route.json)
     "app/qt/shell.py": 1,
     "app/qt/single.py": 1,
     "app/replan_preview.py": 1,
@@ -58,6 +59,7 @@ CALL_SITES = {
     "app/services/chores.py": 1,
     "app/services/covers.py": 4,
     "app/services/covers_online.py": 6,
+    "app/services/tools_space.py": 2,    # S15: Tools' Space reads the covers' folder and the local root's drive (writes none)
     "app/services/first_run.py": 1,
     "app/services/generate.py": 1,
     "app/own_dicts.py": 1,            # JOURNEY-SPEED: the page's memo, journey/own-<lang>.json (PARTS: install, moves)
@@ -69,6 +71,7 @@ CALL_SITES = {
     "app/services/needs.py": 1,
     "app/services/settings_io.py": 1,
     "app/services/ukai_pairing.py": 1,  # UKAI-S1: 鵜 Ukai's pairing file (PARTS: roaming, stays)
+    "app/services/settings_examples.py": 1,   # S6: settings_examples_<lang>.json
     "app/telemetry.py": 3,
     "app/youtube_hold.py": 1,         # Yt-B: YouTube's hold, the persistent folder
     "app/token_index.py": 1,
@@ -80,8 +83,9 @@ CALL_SITES = {
     "modules/junban/backlog_shows.py": 1,
     "modules/junban/patterns_build.py": 1,
     "modules/junban/patterns_package.py": 1,
-    "modules/junban/undo.py": 1,
+    "modules/junban/undo.py": 2,                 # runs_folder · helpers_path (JOURNEY-STUDY-ORDER s2), both "connect"
     "modules/youtube_downloader/downloader_view.py": 1,
+    "modules/youtube_downloader/hearing.py": 2,
     "modules/youtube_downloader/ytdlp_manager.py": 1,
 }
 _ROOT_CALL = re.compile(r"\b(get_local_data_path|get_persistent_user_data_path|persistent_root|local_data_root|"
@@ -118,12 +122,14 @@ def _writers():
     from app.cli import contract, events
     from app.connect import anki_miner, kick, known_signal, ledger, lineup
     from app.services import airing, first_run, library_reader, moves, needs, settings_io
-    from app.services import anki_miner_setup, guide, ukai_pairing
+    from app.services import anki_miner_setup, guide, settings_examples, ukai_pairing
+    from app.qt import settings_walk
     out = [
         ("the window's reader cache", library_reader.cache_path("ja"), False),
         ("the window's pending moves", moves.journal_path("ja"), False),
         ("Needs you's seen list", needs.seen_path("zh"), False),
         ("settings import's record", settings_io.record_path(), False),
+        ("Settings' example lines", settings_examples._kept_path("ja"), False),
         ("Connect's ledger", ledger.path(), False),
         ("Connect's wake file", kick.wake_path(), False),
         ("the known-words signal", known_signal.record_path("ja"), False),
@@ -137,6 +143,7 @@ def _writers():
         ("the covers cache", os.path.join(path_utils.get_covers_cache_path(), "a.jpg"), False),
         ("the airing cache", airing.cache_path("ja"), False),
         ("the window's state", os.path.join(path_utils.get_local_data_path(), "window_state.json"), False),
+        ("the settings route's progress", settings_walk.state_path(), False),
         ("the feature guide's state", guide.state_path(), False),
         ("the one-window lock", os.path.join(path_utils.get_local_data_path(), "window-abc.lock"), False),
         ("the update's state", updater.update_state_path(), False),
@@ -174,7 +181,7 @@ def _writers():
         out.append((f"the {lang} library store", ls.library_db_path(lang, path_utils.get_data_path(lang)), False))
     try:
         from modules.junban import backlog_shows, patterns_build, undo
-        from modules.youtube_downloader import downloader_view, ytdlp_manager
+        from modules.youtube_downloader import downloader_view, hearing, ytdlp_manager
     except ImportError:                                  # a checkout without modules/
         return out
     out += [
@@ -182,6 +189,8 @@ def _writers():
         ("Junban's runs", undo.runs_folder("ja"), True),
         ("パターン", patterns_build.default_db_path("ja"), False),
         ("YouTube's rest", downloader_view.rest_path("ja"), False),
+        ("YouTube's videos waiting to be heard", hearing.folder("ja"), True),     # Michi-YT3: they go with the library
+        ("YouTube's hearing queue", hearing.queue_path("ja"), False),
         ("yt-dlp", ytdlp_manager._bin_dir(), True),
     ]
     return out

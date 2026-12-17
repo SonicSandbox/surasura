@@ -31,17 +31,22 @@ from tests.qt.test_needs_you import _stones_sheet, button, closed, world  # noqa
 WORD, SAME_WORD, WAIT_WORDS = "やたら", "相変わらず", ("手間", "一向に")
 
 
-def _swaps():
-    """Connect's record as #8780YB's picture showed it: a swap that made a new card, an in-place one, and two swapped
+MADE = {41: {"id": 41, "word": WORD, "at": "2026-12-07T09:10:00Z"},
+        42: {"id": 42, "word": SAME_WORD, "at": "2026-12-07T09:11:00Z", "kind": "in place"}}
+MADE_OF = {WORD: (41,), SAME_WORD: (42,), None: (41,)}
+
+
+def _swaps(made=(41,)):
+    """Connect's record as #8780YB's picture showed it: a swap that made a new card or an in-place one (`made`: one
+    alone has its own card — two or more are one card since G2HMMV, `test_needs_swaps_one_card`), and two swapped
     words with no other line yet."""
-    return {"made": [{"id": 41, "word": WORD, "at": "2026-12-07T09:10:00Z"},
-                     {"id": 42, "word": SAME_WORD, "at": "2026-12-07T09:11:00Z", "kind": "in place"}],
+    return {"made": [dict(MADE[i]) for i in made],
             "waits": [{"id": 43, "word": WAIT_WORDS[0], "why": "one line"},
                       {"id": 44, "word": WAIT_WORDS[1], "why": "one line"}]}
 
 
-def _connect():
-    return {"jobs": [], "gaps": [], "swaps": _swaps(),
+def _connect(made=(41,)):
+    return {"jobs": [], "gaps": [], "swaps": _swaps(made),
             "needs": [{"id": 12, "kind": "not-timed", "say": "海辺の図書室 Ep 3 isn't timed to its video", "item": 3,
                        "seen_at": None, "at": "2026-12-07T09:00:00Z"}]}
 
@@ -103,7 +108,7 @@ def test_ok_takes_its_card_off_in_the_press_frame_while_the_write_and_the_gather
                                                                                          word, action, left):
     # #8780YB: *OK* on a swap's card — the seen file's write held (a busy disk, a virus scan) and the gather held (a
     # Connect run): the card is gone, its line in the bar, before click() even returns; the answer is still kept
-    connect = _connect()
+    connect = _connect(MADE_OF[word])
     seed, win, writer, ny = world(connect=connect)
     win.show_tab("needs")
     key = _swap_key(ny, kind, word)
@@ -174,7 +179,7 @@ def test_an_ok_whose_write_fails_puts_its_card_back_and_says_why(world, monkeypa
 def test_undo_turns_at_the_press_says_undoing_and_its_card_goes_as_the_undo_answers_not_after_the_gather(
         world, monkeypatch, kind, word, action, undone):
     from app.connect import swap
-    connect = _connect()
+    connect = _connect(MADE_OF[word])
     seed, win, writer, ny = world(connect=connect)
     win.show_tab("needs")
     key = _swap_key(ny, kind, word)

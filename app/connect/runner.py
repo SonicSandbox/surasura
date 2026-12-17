@@ -76,8 +76,8 @@ import threading
 import time
 from types import SimpleNamespace
 
-from app import path_utils, youtube_hold
-from app.connect import browser, fit_check, inbox, level, stopping
+from app import locks, path_utils, youtube_hold
+from app.connect import anki_miner, browser, fit_check, inbox, level, stopping
 from app.connect.lineup import SPEECH_ASK, SPEECH_FAILED     # Stage B: the speech model's question
 from app.connect.ledger import (ASKED, BEFORE_MINING, FINISHED, IN_FLIGHT, LEVEL, OPEN, PREPARE_KINDS, SHOW,
                                 STOPPED_REASON, SWAP, Ledger)
@@ -932,6 +932,7 @@ def _waiting_all(ledger, lang, parked, out, reason, look, tried=()):
     return look
 
 
+@anki_miner.card_session()
 def _language(steps, ledger, lang, prepared, parked, out):
     """Every open job of one language, once -> True when one waits on something outside Connect (look again). The top
     20 and the inbox are read again before each job (adversary P2.4-A #2): an episode moved out mid-burst is dropped,
@@ -2040,8 +2041,10 @@ def _pick(steps, ledger, lang, job, record=True):
             if isinstance(w, dict) and w.get("reason") == "waiting"]
     if held:
         picked["held"] = held                       # PRESTUDY-NEW: looked at again when the job ends (`_held_seen`)
-    if isinstance(pairing, dict) and (pairing.get("verdict") == "transcribed" or (
-            pairing.get("producer") == "source" and steps.heard(lang, job))):
+    from app.connect import online
+    if (isinstance(pairing, dict) and (pairing.get("verdict") == "transcribed" or (
+            pairing.get("producer") == "source" and steps.heard(lang, job)))) or (
+            web is not None and web.get("fetched_with") == online.HEARD_TEXT):     # (Michi-YT3: heard at arrival)
         picked["from_audio"] = True                 # Michi-NS (Q5): its subtitle was made from its audio: tagged
         #                                             (Hato-SP: and one another tool made, by its name: `library.heard`)
     best = [w for w in best if not w.get("waits")]  # (SPOILER-SAFE: a waiting word is `left`'s alone)
@@ -2450,13 +2453,14 @@ def _download(steps, ledger, lang, job, web):
     from app.connect import online
     # Michi-YT2: the source this fetch asked for (`Steps.fetched_with`; none for a video kept from before)
     used = (getattr(steps, "fetched_with", None) or {}).pop(str(jid), None)
+    web["fetched_with"] = used                      # (Michi-YT3: a heard title's cards are tagged from-audio)
     if used == online.CAPTIONS and online.subtitle_source(web) == online.TRANSCRIBE:
         # machine captions taken, Anki Miner having no speech model: said once (standing), never a wait
         if ledger.need(lang, online.CAPTIONS_KEPT_KIND, online.CAPTIONS_KEPT, standing=True):
             log.info("Connect: a video's machine captions used (%s): Anki Miner has no speech model", lang)
     if got is not None:
-        kinds = (online.KIND,) + ((online.CAPTIONS_KEPT_KIND,) if used in (online.TRANSCRIBE, online.NOT_LARGE)
-                                  else ())
+        kinds = (online.KIND,) + ((online.CAPTIONS_KEPT_KIND,) if used in (online.TRANSCRIBE, online.NOT_LARGE,
+                                                                           online.HEARD_TEXT) else ())
         _fixed(ledger, lang, kinds=kinds)   # (made from its audio, or captions kept with a model there: the
         # note's cause, no speech model, gone)
     return got
@@ -3214,7 +3218,7 @@ def _mine_batch(steps, ledger, lang, job, picked, todo, attempt):
         row = swap.new_card_row(ledger, job["id"])  # AM-FIX: a new card beside its old one, which Anki Miner refuses
         done = steps.swap_new_card(lang, job, _part_read(steps, lang, job, picked), todo, attempt, ledger, row)             if row is not None else None
         if done is not None:
-            return done                     # None: mined as any card (Anki takes it, or render didn't find the word)
+            return done                     # None: mined as any card (Anki takes it: another note type, or gone)
     if not _alone(ledger, job["id"]):
         return steps.mine(lang, job, _part_read(steps, lang, job, picked), todo, attempt)
     got, out, refused = {}, None, []
@@ -4291,7 +4295,15 @@ class Steps:
             return None
         if "Z-8" not in anki_miner.features(setup[0]):
             raise Needs(online.KIND, online.NO_FETCH, standing=True)
-        source = self._subtitle_source(lang, web, miner, setup[1], job["id"])
+        heard = None
+        if web.get("heard") and str(job["id"]) not in getattr(self, "_not_heard", set()):
+            # (Michi-YT3) its words heard at arrival: the video fetched with YouTube's captions (ignored), its subtitle
+            # the heard words its sidecar keeps — never transcribed again; a block gone meanwhile: YT2's path
+            with _held():
+                with self._open(lang) as store:
+                    rel = str((store.item(job["item_id"]) or {}).get("rel_path") or "")
+            heard = online.heard_srt(lang, rel, job["id"]) if rel else None
+        source = online.CAPTIONS if heard else self._subtitle_source(lang, web, miner, setup[1], job["id"])
         staged = []
 
         def should_end():
@@ -4300,9 +4312,16 @@ class Steps:
                 return True
             return False
         try:
-            got = online.fetch(miner, setup[1], lang, job["id"], web["url"], on_progress=on_progress,
-                               should_end=should_end,
-                               source=online.CAPTIONS if source == online.NOT_LARGE else source)
+            # (Michi-YT3) a fetch that hears its video takes the computer's one speech-model turn first
+            turn = anki_miner.speech_turn("Connect's video", lambda: stopping.pressed() or should_end()) \
+                if source == online.TRANSCRIBE else contextlib.nullcontext()
+            try:
+                with turn:
+                    got = online.fetch(miner, setup[1], lang, job["id"], web["url"], on_progress=on_progress,
+                                       should_end=should_end,
+                                       source=online.CAPTIONS if source == online.NOT_LARGE else source)
+            except locks.Cancelled:
+                raise stopping.Stopped() from None
         except stopping.Stopped:
             if staged:
                 raise Wait(STOPPED_FOR_UPDATE, look=False) from None
@@ -4326,6 +4345,9 @@ class Steps:
         except anki_miner.AnkiMinerError as e:
             _drop_held(self._anki_miner_held(lang))
             raise _miner_wait_or_needs(e, self.url) from None
+        if heard:
+            got = (got[0], heard) if os.path.isfile(heard) else got     # (gone with a drop meanwhile: its captions)
+            source = online.HEARD_TEXT if got[1] == heard else online.CAPTIONS
         self._fetched = dict(getattr(self, "_fetched", {}), **{str(job["id"]): got})
         self.fetched_with = dict(getattr(self, "fetched_with", {}), **{str(job["id"]): source})
         return got
@@ -4395,18 +4417,11 @@ class Steps:
         refused = getattr(self, "_no_speech", {}).get(lang)
         if refused is not None and time.monotonic() - refused < anki_miner.SPEECH_NO_S:
             return online.CAPTIONS
-        try:
-            ready = _speech_ready(self, lang, miner, profile)
-        except anki_miner.AnkiMinerError as e:
-            log.info("Connect: Anki Miner's speech model couldn't be asked about (%s): YouTube's captions", e.message)
-            ready = False
-        if not ready:
-            return online.CAPTIONS
-        if lang in online.LARGE_ONLY:
+        def export():
             held = self._anki_miner_held(lang).get("set")
-            if not anki_miner.listens_large(miner, lang, profile, held[3] if held else None):
-                return online.NOT_LARGE
-        return source
+            return held[3] if held else None
+        # (Michi-YT3) the one gate, shared with the downloader's arrival: a speech model there, large for LARGE_ONLY
+        return online.can_hear(miner, lang, profile, lambda: _speech_ready(self, lang, miner, profile), export)
 
     def drop_browser(self, job):
         """Netflix / Disney+: the job's folder of Ukai's clips gone (`browser.drop`)."""
@@ -4658,6 +4673,7 @@ class Steps:
         updating your list*."""
         from app.cli import verbs
         from app.cli.contract import CliError
+        anki_miner.retire_worker()
         _updating(ledger, ns.lang, True)
         try:
             return verbs.generate(ns)
@@ -6177,7 +6193,7 @@ class Steps:
                                          known=setup[:2], show=(self.source(lang, job) or (None,))[0], word_audio=False,
                                          workers=power.pace_cuts(settings_manager.card_pace(now),
                                                                  own=power.profile_cuts(export)),
-                                         reading=picked.get("reading"))     # a book's or a text's line (SWAP-BOOK)
+                                         reading=picked.get("reading"), sentence_only=True)     # a book's or a text's line (SWAP-BOOK)
         except anki_miner.AnkiMinerError as e:
             _drop_held(held)
             if e.kind in ("no-reading", "no-audio"):    # another Anki Miner since the pick: the book (or a lined-up
@@ -6185,6 +6201,8 @@ class Steps:
                 connect_setup.note_anki_miner(e.verdict)
                 raise Skip(BOOKS_WAIT if e.kind == "no-reading" else AUDIO_WAIT) from None
             if e.kind in ("no-render", "refused", "failed", "crashed", "timeout", "unreadable"):
+                if e.kind != "no-render":
+                    log.info("Connect: job %s's swap render gave no card (%s): %s", job.get("id"), e.kind, e.message)
                 return None, None, swap.NO_RENDER if e.kind == "no-render" else None
             raise _miner_wait_or_needs(e, self.url) from None
         word = words[0] if words else None
@@ -6204,8 +6222,10 @@ class Steps:
         """FS-1 (the full Swap): the swap's word rendered on its line (`_swap_render`: nothing sent to Anki)
         and its old card's sentence side rewritten in place (`swap.write_in_place`, the one field writer's replace
         mode) -> the batch's answer, the old card's note made (the job's other steps — the media named by the line,
-        Backfill's ふりがな, the record — run as for any card); None when it can't be (no `render`, Anki Miner's refusal
-        of the line, the card gone or changed by hand since): the swap makes a new card instead, said once."""
+        Backfill's ふりがな, the record — run as for any card); None when it can't be (the card gone, its word or
+        sentence changed by hand since, its note type): the swap makes a new card instead, said once. A render that
+        gave no card (Anki Miner's refusal or crash, the word not found on the line, a note it can't write) is a batch
+        in doubt (`_render_again`): tried again as any, a second failure the job's (SWAP-FALLBACK), never a new card."""
         from app.connect import swap
         ready = self._swap_setup(lang, job)
         mapping = ready[3][2]
@@ -6214,8 +6234,7 @@ class Steps:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)    # it waits, then keeps the same card
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
-            swap.fall_back(ledger, row, why)    # a new card instead
-            return None
+            return _render_again(job, words, mapping)
         from app import anki_connect, locks
         from app.connect import runfile, sentence_audio
         first = swap.first_met_tag(ledger, row["old_note"], lambda: self._open(lang))     # decision 15, TAGS-118
@@ -6231,6 +6250,8 @@ class Steps:
             raise _anki_wait(self.url, "mining", e) from None
         if kind is None:
             raise Wait(said, True, "mining")        # the card open in Anki's editor: the same line once it is closed
+        if kind == swap.RENDER_AGAIN:
+            return _render_again(job, words, mapping)
         if kind == swap.NEW_CARD:
             swap.fall_back(ledger, row, said)
             return None
@@ -6244,8 +6265,9 @@ class Steps:
         here instead: the word rendered on its line (`_swap_render`), then the note added beside the old card
         (`swap.add_new_card`: the old card's word side, the new line's sentence side, the job's tags) -> the batch's
         answer, the new note made (the job's other steps — Backfill's ふりがな, the record — run as for any card made);
-        None to mine it as any card: its old card gone or of another note type (Anki takes that one), the word not on
-        its line. No `render` (Anki Miner 3.5–3.10: its `mine` would refuse this card too) -> Needs SWAP_UPDATE_NEED,
+        None to mine it as any card: its old card gone or of another note type (Anki takes that one). A render that gave
+        no card it can add (Anki Miner's refusal or crash, the word not on its line, a note with no sentence or not its
+        files) is a batch in doubt (`_render_again`), never `mine`'s refused duplicate (SWAP-NEW-CARD). No `render` (Anki Miner 3.5–3.10: its `mine` would refuse this card too) -> Needs SWAP_UPDATE_NEED,
         the language's line said once (`swap.UPDATE_TO_SWAP`): the swap waits for the update, never mined to be
         refused; the next swap render answers fixes that line."""
         from app import anki_connect, locks
@@ -6265,13 +6287,13 @@ class Steps:
             raise Needs(SWAP_UPDATE_NEED, swap.UPDATE_TO_SWAP, standing=True)
         _fixed(ledger, lang, kinds=(SWAP_UPDATE_NEED,))     # render answered: Anki Miner was updated
         if rendered is None:
-            return None
+            return _render_again(job, words, mapping)
         tags = (runfile.job_tag(_tag(job)), *runfile.card_tags(*(self.source(lang, job) or (None,))),
                 runfile.FROM_AUDIO_TAG if picked.get("from_audio") else "")
         try:
             note = swap.add_new_card(anki, info, rendered, mapping, tags)
         except ValueError:
-            return None                             # render's note had no sentence or not its files: mined instead
+            return _render_again(job, words, mapping)   # render's note had no sentence or not its files: nothing added
         except sentence_audio.Reviewing:
             raise Wait(REVIEWING, True, "mining") from None
         except locks.Busy as e:
@@ -6501,6 +6523,16 @@ def _shown(source):
 def _unsure(word):
     return {"word": word["word"], "reading": word["reading"], "outcome": "uncertain", "note_id": None,
             "line_start": word.get("line_start")}
+
+
+def _render_again(job, words, mapping):
+    """SWAP-FALLBACK (the lead, 2026-12-14): an in-place swap's render that gave no card it can write -> the batch's
+    answer in doubt, as a crashed `mine`'s: `_mine` reads it back by the job's tag (render sent nothing: none), counts
+    a failure and renders again; a second failure fails the job (*Try again* renders it again, still in place). The
+    swap keeps its kind: a failed render is a retry, never a new card. SWAP-NEW-CARD (2026-12-17): the same for a
+    new card beside its old one (`Steps.swap_new_card`), never `mine`, which refuses it as the old card's duplicate."""
+    log.info("Connect: job %s's swap rendered no card: tried again", job.get("id"))
+    return {"outcomes": [_unsure(w) for w in words], "app": None, "doubt": True, "deck": getattr(mapping, "deck", None)}
 
 
 def anki_wait(reason):

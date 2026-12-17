@@ -235,3 +235,42 @@ def test_a_name_taken_between_the_look_and_the_rename_steps_to_the_next(tmp_path
     second = path_utils.backup_to_trash(path)
     assert second == first[:-len(".json")] + "-1.json"
     assert open(first, "rb").read() == open(second, "rb").read() == open(path, "rb").read()
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_into_keeps_the_copy_in_another_folders_trash_and_move_takes_the_file_away(tmp_path, monkeypatch, language):
+    """YT3: a heard video's machine transcript waits in the local data folder, so the folder whose `.trash` keeps its
+    copy is the one its heard words land in (`into=`), not its own. The move must work across drives too (the local
+    data folder on C:, the library on another): a rename there fails, so it copies, checks and only then removes —
+    simulated by a rename that refuses (as Windows does across drives, WinError 17)."""
+    import pathlib
+    source = pathlib.Path(_known_words(tmp_path, language))
+    original = source.read_bytes()
+    place = tmp_path / "data" / language / "YouTube" / "チャンネル"
+    place.mkdir(parents=True)
+
+    real = _RENAME
+
+    def across_drives(src, dst):
+        if os.path.dirname(os.path.abspath(src)) != os.path.dirname(os.path.abspath(dst)):
+            raise OSError(17, "The system cannot move the file to a different disk drive")
+        return real(src, dst)
+    monkeypatch.setattr(os, "rename", across_drives)
+    monkeypatch.setattr(os, "replace", across_drives)
+    kept = path_utils.backup_to_trash(str(source), move=True, into=str(place))
+    assert os.path.dirname(kept) == str(place / ".trash")
+    assert re.fullmatch(r"KnownWord\.\d{8}-\d{6}\.json", os.path.basename(kept))
+    with open(kept, "rb") as f:
+        assert f.read() == original, "byte-equal"
+    assert not source.exists(), "moved: the waiting file is gone"
+    assert not (source.parent / ".trash").exists(), "nothing in its own folder's trash"
+
+
+def test_into_without_move_copies_and_leaves_the_file(tmp_path):
+    """`into=` alone: a copy in that folder's `.trash`, the file where it was."""
+    import pathlib
+    source = pathlib.Path(_known_words(tmp_path, "ja"))
+    place = tmp_path / "elsewhere"
+    place.mkdir()
+    kept = path_utils.backup_to_trash(str(source), into=str(place))
+    assert os.path.dirname(kept) == str(place / ".trash") and source.exists()

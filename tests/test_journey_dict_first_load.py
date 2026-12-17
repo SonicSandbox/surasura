@@ -33,7 +33,7 @@ def _press(e, key):
 
 
 @needs_edge
-@pytest.mark.parametrize("lang,meanings", [("ja", "en"), ("zh", "en"), ("ja", "yours_en"), ("zh", "yours_en")])
+@pytest.mark.parametrize("lang,meanings", [("ja", "en"), ("zh", "en"), ("ja", "yours_en"), ("zh", "yours_en"), ("ja", "yours")])
 def test_the_meaning_left_shown_fills_on_the_next_open_without_hiding_and_showing_it(tmp_path, lang, meanings):
     from journey_page_edge import Edge
     path = os.path.join(str(tmp_path), f"dict-{lang}-{meanings}.html")

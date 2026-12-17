@@ -132,6 +132,7 @@ _WORDS = "app.qt.settings_ch_words"
 _SENTENCES = "app.qt.settings_ch_sentences"     # (S7's pictures are their rows' own controls: the rows stay hidden)
 FILLED_BY = {
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
+    "ukai_setup": _LIVE,                        # UKAI-SETUP: Ukai inside Surasura, its buttons + steps
     "connect_needs_miner": _LIVE,               # row 13
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
     "logs": _LIVE, "data_credits": _LIVE, "version": _LIVE,
@@ -750,6 +751,8 @@ ROWS = (
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
     _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
+    # UKAI-SETUP (3.0.28): Ukai ships inside Surasura — its browser buttons, its folder, the steps behind its ?
+    _row("ukai_setup", "tools", "custom", when=_module("ukai_on")),
     # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY: the last change wins,
     # `modules/ukai/say.py`) — In Ukai (no say here yet), On, Off — and Y4's short watch, Surasura's own (0: never).
     # Train 146: in Ukai's panel (`settings_tools.ROWS_OF`; the revamp's seam), the three under → UKAI

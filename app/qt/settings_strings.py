@@ -40,6 +40,23 @@ FORGET_UKAI = "Forget Ukai"
 FORGET_UKAI_TIP = "Ukai stops sending to Surasura at once\n• Pair it again from Ukai's menu"
 UKAI_FORGOTTEN = "Ukai is forgotten: pair it again from its menu"
 UKAI_FORGET_STUCK = "Ukai is forgotten until Surasura closes: its pairing file couldn't be removed ({why})"
+# 鵜 Ukai inside Surasura (UKAI-SETUP, 3.0.28; PROVISIONAL): one button per browser found, and Ukai's folder. No program
+# can open a browser's extensions page for it (both drop chrome:// / edge:// from their command line), so a browser's
+# press starts it and copies the page's address; the steps and a picture of the page behind the row's ?
+UKAI_BROWSERS = {"chrome": "Chrome", "edge": "Edge"}
+UKAI_BROWSER_TIP = "Opens {browser} and copies {page}\n• Paste it in the address bar"
+UKAI_FOLDER = "⎘ Folder"
+UKAI_FOLDER_TIP = "Shows Ukai's folder and copies where it is\n• Paste it after Load unpacked"
+UKAI_PAGE_COPIED = "Copied {page}: paste it in {browser}'s address bar (Ctrl+V), then Enter"
+UKAI_FOLDER_COPIED = "Copied Ukai's folder: in Load unpacked, paste it (Ctrl+V), then Select Folder"
+UKAI_SETUP_FAILED = "Ukai couldn't be set up: {why}"
+UKAI_STEPS_HEAD = "Into {browser}, once:"
+UKAI_STEPS = ("Paste <b>{page}</b> in the address bar",
+              "Turn on <b>Developer mode</b>, press <b>Load unpacked</b>",
+              "Paste Ukai's folder (⎘ Folder), then <b>Select Folder</b>",
+              "🧩 → 📌 pin 鵜 Ukai")
+UKAI_STEPS_NO_BROWSER = "Needs Chrome or Edge."
+UKAI_STEPS_AFTER = "After a Surasura update: restart the browser."
 HATO_CONNECTED = "hato {version} is connected"
 HATO_CONNECTED_PLAIN = "hato is connected"
 HATO_NOT_CONNECTED = {                       # `tools_found.open_hato` / `hato_seen`'s why -> the bar's words
@@ -664,6 +681,9 @@ ROWS = {
              "Sends the Netflix and Disney+ subtitles you watch to your library",
              "Whether Ukai, Surasura's browser extension, is paired: pair it from Ukai's menu",
              "ukai browser extension netflix disney houseki suite subtitles pair forget"),
+    "ukai_setup": ("🧩 Add Ukai to your browser", "{steps}",      # UKAI-SETUP (3.0.28; PROVISIONAL): its ? the steps
+                   "Ukai comes with Surasura: put it in Chrome or Edge",
+                   "ukai set up install add browser chrome edge extension load unpacked developer mode folder"),
     # UKAI-YT-AUTO (PROVISIONAL): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY), and the short watch (Y4)
     "ukai_badge": ("% on Ukai's icon",
                    "On a Netflix, Disney+ or YouTube video in your library: how much of it you know. "

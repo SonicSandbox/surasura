@@ -41,7 +41,7 @@ import time
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
+from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
 
 from app import ankiconnect_addon, settings_manager, theme
 from app.qt import addon_steps, applog, bridge, confirm, motion, shadow, strings, style, windows
@@ -587,6 +587,30 @@ LEVEL_AFTER_MS = 500    # BRIDGE-2: the level read this long after the first new
 
 
 # --- the live rows ------------------------------------------------------------------------------------------------- #
+def ukai_steps(found):
+    """*Add Ukai to your browser*'s ? (UKAI-SETUP): the steps for the first browser found (`found`: its ids, Chrome
+    first), a picture of its extensions page (Developer mode → Load unpacked, `app/assets/ukai_setup/`) and what to do
+    after an update; no browser: the steps for Chrome, said to need Chrome or Edge."""
+    from PyQt6.QtCore import QUrl
+    from app import path_utils
+    from app.services import ukai_setup
+    browser = found[0] if found else "chrome"
+    picture = path_utils.get_resource(os.path.join("app", "assets", "ukai_setup", f"{browser}.png"))
+    head = S.UKAI_STEPS_HEAD.format(browser=S.UKAI_BROWSERS[browser]) if found else S.UKAI_STEPS_NO_BROWSER
+    steps = [line.format(page=ukai_setup.PAGES[browser]) for line in S.UKAI_STEPS]
+    out = [f"<p style='margin:0'><b>{html.escape(head)}</b></p>",
+           f"<p style='margin:4px 0 0 0'>1. {steps[0]}</p>", f"<p style='margin:2px 0 0 0'>2. {steps[1]}</p>"]
+    if os.path.isfile(picture):
+        url = QUrl.fromLocalFile(picture).toString()
+        out.append(f"<p style='margin:4px 0'><img src='{url}' width='{UKAI_PICTURE_W}'></p>")
+    out += [f"<p style='margin:2px 0 0 0'>{n}. {line}</p>" for n, line in enumerate(steps[2:], 3)]
+    out.append(f"<p style='margin:6px 0 0 0'>{html.escape(S.UKAI_STEPS_AFTER)}</p>")
+    return "".join(out)
+
+
+UKAI_PICTURE_W = 260            # the ?'s picture: inside the bubble's 300 px (its files are drawn at twice this)
+
+
 def _ukai_waits():
     """(A worker.) How many lines wait for Ukai to record (`connect.browser.waiting_lines`: one listing, one file a
     waiting job); 0 when none can be read."""
@@ -785,6 +809,24 @@ class Live(QObject):
                 signal.connect(slot)
                 self.destroyed.connect(lambda _o=None: _let_go(signal, slot))  # (the window's bridge outlives a page)
             self._read_ukai()
+        elif row_id == "ukai_setup":                    # 鵜 Ukai inside Surasura (UKAI-SETUP): a browser's button, the folder
+            from app.services import ukai_setup
+            slot = self._slot(row_id).layout()
+            parts = {}
+            for browser, name in S.UKAI_BROWSERS.items():
+                door = qpress.room(sc.Door(name, tooltip=S.UKAI_BROWSER_TIP.format(browser=name,
+                                                                                  page=ukai_setup.PAGES[browser]),
+                                           name=f"{S.ROWS[row_id][0]}: {name}"))
+                door.clicked.connect(lambda _c=False, b=browser: self.ukai_browser(b))
+                door.setVisible(False)                  # until the look finds that browser here
+                slot.addWidget(door)
+                parts[browser] = door
+            folder = qpress.room(sc.Door(S.UKAI_FOLDER, tooltip=S.UKAI_FOLDER_TIP,
+                                         name=f"{S.ROWS[row_id][0]}: {S.UKAI_FOLDER}"))
+            folder.clicked.connect(lambda _c=False: self.ukai_folder())
+            slot.addWidget(folder)
+            self.parts[row_id] = {**parts, "folder": folder, "found": []}
+            self._run(ukai_setup.browsers, then=self._ukai_browsers)
         elif row_id in COMING:
             hint = QLabel(COMING[row_id])
             hint.setObjectName("settingshint")
@@ -1313,6 +1355,46 @@ class Live(QObject):
             return
         self._press("ukai", "forget", pairing.forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
                     failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[1]), "ukai"))
+
+    def _ukai_browsers(self, found):
+        """The browsers the look found: their buttons shown, the steps behind the row's ? for the first."""
+        part = self.parts.get("ukai_setup")
+        if part is None:
+            return
+        part["found"] = list(found)
+        here = {browser for browser, _program in found}
+        for browser in S.UKAI_BROWSERS:
+            if part[browser].isHidden() == (browser in here):
+                part[browser].setVisible(browser in here)
+        view = self.page.row("ukai_setup")
+        if view is not None:
+            view.set_words(view.label.text(), ukai_steps([b for b, _p in found]))
+
+    def ukai_browser(self, browser):
+        """A browser's button: Ukai's folder made ready and the browser started on a worker (`ukai_setup.open_browser`);
+        its extensions page's address copied (no program can open that page for it) and the bar says paste it."""
+        from app.services import ukai_setup
+        part = self.parts.get("ukai_setup") or {}
+        name = S.UKAI_BROWSERS[browser]
+
+        def started(got):
+            QApplication.clipboard().setText(got[1])
+            self.say(S.UKAI_PAGE_COPIED.format(page=got[1], browser=name), "ukai_setup")
+        self._press("ukai_setup", browser, ukai_setup.open_browser, browser, part.get("found"), then=started,
+                    failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
+                    key=f"settings:ukai_setup:{browser}")
+
+    def ukai_folder(self):
+        """*⎘ Folder*: Ukai's folder made ready and shown in Explorer on a worker (`ukai_setup.open_folder`); its path
+        copied for *Load unpacked*."""
+        from app.services import ukai_setup
+
+        def shown(path):
+            QApplication.clipboard().setText(path)
+            self.say(S.UKAI_FOLDER_COPIED, "ukai_setup")
+        self._press("ukai_setup", "folder", ukai_setup.open_folder, then=shown,
+                    failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
+                    key="settings:ukai_setup:folder")
 
     def find_hato(self):
         """*Find hato…*: hato's folder picked (the system's dialog; never while a press of it is live), `open_hato` on a

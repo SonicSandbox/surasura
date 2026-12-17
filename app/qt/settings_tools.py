@@ -47,7 +47,8 @@ ROWS_OF = {
     "anki_miner": ("anki_miner", "connect_anki_miner_profile"),
     "hato": ("hato", "jimaku"),
     # Ukai's three under → UKAI (`PLACE_OF`), then the short watch, Surasura's own (train 146: the Ukai stack's rows)
-    "ukai": ("ukai",) + tuple(T.UKAI_ROWS) + ("ukai_short_watch_minutes",),
+    # UKAI-SETUP: *Add Ukai to your browser* first, as its stones go (In Chrome → Pair → Lines arrive)
+    "ukai": ("ukai_setup", "ukai") + tuple(T.UKAI_ROWS) + ("ukai_short_watch_minutes",),
     "piyo": ("practice_ai", "practice_keep_rounds"),
     "card_order": ("enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
                    "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back"),
@@ -57,7 +58,7 @@ ROWS_OF = {
 TOOL_OF = {row_id: tool for tool, rows in ROWS_OF.items() for row_id in rows}
 # S14: where a row stands in its panel (r2) — in the picture, under the stones (the rows that show the tool's state),
 # in the fold (⁂ N: Card order's rows under its switch), in AI voice's *On your cards*; any other: the rows
-PLACE_OF = {"anki_miner": "picture", "hato": "picture", "ukai": "picture", "ai_audio": "cards",
+PLACE_OF = {"anki_miner": "picture", "hato": "picture", "ukai": "picture", "ukai_setup": "picture", "ai_audio": "cards",
             **{row_id: "fold" for row_id in ROWS_OF["card_order"][1:]},
             **{row_id: "reach" for row_id in T.UKAI_ROWS}}
 UNSHOWN = ("anilist", "more_from_houseki")       # the chapter's rows no tool holds (hidden until they exist)

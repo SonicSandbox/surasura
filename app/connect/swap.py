@@ -464,12 +464,12 @@ def _queue_made(language, ref, note):
 # --------------------------------------------------------------------------- #
 # The line (the one seam until Kantan-SD's picker)
 # --------------------------------------------------------------------------- #
-def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading=None):
+def choose_line(language, word, avoid=(), reachable=None, skip_items=(), reading=None, used=None):
     """The word's other line -> (item id, line text), or None: **only the one picker's** (Kantan-SD's
     `sentences.choose`, over Generate's list, the one source of a word's sentences) — never one `sentences.same_line` finds in
     `avoid`, never an item of `skip_items`, only one `reachable(item id)` says Connect can cut. Swap has no ranking or
     search of its own: no picker yet, or nothing it offers, is None (the swap waits, as for a word with one line)."""
-    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable)
+    return _chosen(language, {(word, reading or "")}, avoid, None, set(skip_items or ()), reachable, used)
 
 
 def _picker():
@@ -478,7 +478,7 @@ def _picker():
     return sentences
 
 
-def _chosen(language, keys, avoid, files, bad, reachable):
+def _chosen(language, keys, avoid, files, bad, reachable, used=None):
     """The picker's best line for the word -> (item id, text), or None (no picker, nothing it can offer, an error)."""
     picker = _picker()
     if picker is None:
@@ -492,10 +492,15 @@ def _chosen(language, keys, avoid, files, bad, reachable):
         runs = {}
     # The score's line first, one asked (every line returned is read); one it can't use (a file outside the library:
     # no item) -> asked again for the picker's TOP, as before. Today's path answers whole the first time
+    # ONE-LINE (Sonic, 2026-12-17): never a line another card of Connect's holds (`ledger.used_lines`: read here once,
+    # or handed in by a caller asking for many words)
+    if used is None:
+        from app.connect import ledger as ledger_mod
+        used = ledger_mod.used_lines(language)
     for top in (1, sentences.TOP):
         try:
             ranked = picker.choose(language, sorted(keys), never={k: set(avoid) for k in keys}, files=files,
-                                   reach=reach, top=top, **({"runs": runs} if runs else {}))
+                                   reach=reach, top=top, used=used, **({"runs": runs} if runs else {}))
         except Exception:
             log.info("Swap: the sentence picker didn't answer for a word; the swap waits", exc_info=True)
             return None

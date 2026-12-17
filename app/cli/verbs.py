@@ -1585,6 +1585,15 @@ def pick(args):
     if "view" not in kept:
         kept["view"] = (analyzer.LearningView(*_counted(lang), known=is_known), sentences.young_weights(lang))
     view, young = kept["view"]
+    # ONE-LINE (Sonic, 2026-12-17): the lines Connect's cards hold now, read once a job (the ledger's one query), and
+    # this job's own picks as it picks ({line: its word}) — so `_borrow`'s picks in other episodes never give another
+    # word a line it took (the word asked there may say its own line again)
+    if "used" not in kept:
+        from app.connect import ledger as ledger_mod
+        given = getattr(args, "used", None)         # (never on the command line)
+        kept["used"], kept["mine"] = frozenset(ledger_mod.used_lines(lang) if given is None else given), {}
+    asked = {tuple(key) for key in only or ()}
+    used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
                           allowed=allowed,
                           readable=view.readable if lang == "ja" else None,
@@ -1601,10 +1610,12 @@ def pick(args):
                           # (its old card's lines join `never`)
                           young=young, never=getattr(args, "never", None), swap=swap,
                           # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
-                          waiting=getattr(args, "waiting", None),
+                          waiting=getattr(args, "waiting", None), used=used,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))
+    kept["mine"].update((sentences.norm_line(w["line_text"]), (w["word"], w["reading"])) for w in chosen["words"]
+                        if w.get("line_text"))
     out.update(chosen, cards_from=source)
     if setup is not None:
         info, profile, mapping = setup

@@ -52,6 +52,22 @@ def _by_word(chosen):
     return {w["word"]: w for w in chosen["words"]}
 
 
+def _every_word(read, tokens, language, is_known, **kw):
+    """*Every new word*'s pick, each word that waits for a line of its own (`line-taken`: one card a line, ONE-LINE)
+    then asked alone, as its own job would pick it — for the tests of what each word's entry says, not of the line."""
+    got = pick.pick(read, tokens, language, is_known, mode="unknown", **kw)
+    words = list(got["words"])
+    for n in got["not_offered"]:
+        if n["reason"] == "line-taken":
+            words += pick.pick(read, tokens, language, is_known, mode="unknown", allowed={(n["word"], n["reading"])},
+                               **kw)["words"]
+    return {"words": words, "not_offered": [n for n in got["not_offered"] if n["reason"] != "line-taken"]}
+
+
+def _left_reasons(chosen):
+    return {w["word"]: w["reason"] for w in chosen["not_offered"]}
+
+
 # --------------------------------------------------------------------------- #
 # Which words
 # --------------------------------------------------------------------------- #
@@ -66,7 +82,7 @@ def test_list_mode_sends_only_the_lists_words_in_the_lists_order():
 
 def test_unknown_mode_sends_every_word_not_known_and_never_a_known_one():
     read, tokens = _read(EPISODE)
-    chosen = pick.pick(read, tokens, "ja", _known("用紙", "延長", "です"), mode="unknown")
+    chosen = _every_word(read, tokens, "ja", _known("用紙", "延長", "です"))
     words = _by_word(chosen)
     assert "図書カード" in words and "小説" in words
     assert not {"用紙", "延長", "です"} & set(words)
@@ -149,7 +165,7 @@ def test_a_one_kanji_piece_is_never_offered():
 def test_chinese_words_go_as_written_with_no_second_entry():
     read = cues.read(NIGHT_MARKET, "zh")
     tokens = cues.tokens(read, "zh", script="s")
-    chosen = pick.pick(read, tokens, "zh", _known("我", "的", "是"), mode="unknown")
+    chosen = _every_word(read, tokens, "zh", _known("我", "的", "是"))
     words = _by_word(chosen)
     assert "夜市" in words and words["夜市"]["sent"] == ["夜市"] and words["夜市"]["predicted_class"] is None
 
@@ -165,7 +181,7 @@ def test_no_cues_no_words():
 # --------------------------------------------------------------------------- #
 def test_a_verb_goes_by_its_dictionary_form_as_written_anything_else_exactly_as_written():
     read, tokens = _read(EPISODE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     assert words["借りる"]["sent"] == ["借りる"]                   # 借り(たい) -> its dictionary form
     assert words["下さる"]["sent"] == ["くださる", "下さる"]        # written in kana: its Word goes too
     assert words["図書カード"]["sent"] == ["図書カード"]           # a joined word, whole (IS-R2)
@@ -175,13 +191,13 @@ def test_the_card_fronts_reading_is_said_as_its_line_says_it_in_hiragana():
     # P1.3-AM37: Anki Miner 3.7 takes a word's `reading` as the card's own (it picks the dictionary entry), so it is
     # the occurrence's dictionary-form kana as Anki Miner reads a front itself, never the row's lemma reading
     read, tokens = _read(SAMPLE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     said = words["矢張り"]                                               # the file says やっぱり
     assert said["reading"] == "ヤハリ" and said["front_reading"] == said["surface"] != "やはり"
     assert words["反応"]["front_reading"] == "はんのう"
     assert words["家庭教師"]["front_reading"] == "かていきょうし"         # a joined word: the join's reading
     read, tokens = _read(EPISODE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     assert words["借りる"]["front_reading"] == "かりる"                   # 借り(たい): its dictionary form's
     assert words["下さる"]["front_reading"] == "くださる" and words["下さる"]["surface"].startswith("くださ")
 
@@ -192,8 +208,8 @@ def test_a_form_anki_miner_folds_goes_by_its_lemma(tmp_path):
     path = _srt(tmp_path, [(1, 3, "明日は行けるよ。"), (4, 6, "やっと辿り着けた。"), (7, 9, "ここから海が見れる。"),
                            (10, 12, "美しき花よ。")])
     read, tokens = _read(path)
-    words = _by_word(pick.pick(read, tokens, "ja", _known("明日", "は", "よ", "やっと", "た", "此処", "から", "海", "が",
-                                                          "花"), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known("明日", "は", "よ", "やっと", "た", "此処", "から", "海", "が",
+                                                          "花")))
     for word, reading in (("行く", "いく"), ("辿り着く", "たどりつく"), ("見る", "みる"), ("美しい", "うつくしい")):
         assert words[word]["sent"] == [word] and words[word]["front_reading"] == reading, words[word]
     assert words["行く"]["surface"] == "行ける"                     # the line's own spelling, for Anki Miner's search
@@ -267,7 +283,7 @@ def test_mining_every_new_word_of_a_scene_makes_no_card_for_its_sighs_laughs_and
     if loaded is None:
         pytest.skip("no phrase data in this build")
     read, tokens = _read(UTTERANCES)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown", phrase_set=loaded))
+    words = _by_word(_every_word(read, tokens, "ja", _known(), phrase_set=loaded))
     assert not {"ほっ", "なあ", "えへ", "ふふ", "あはは", "えっ", "えーと", "あの"} & set(words)
     assert {"良い", "なんで", "有り難う", "内緒", "件", "うん", "ええ", "はい", "ねえ", "くそ", "ほっと", "成る"} <= set(words)
     assert words["どきどき"]["front_reading"] == "どきどき"
@@ -335,8 +351,10 @@ def test_a_line_no_other_word_took_comes_first_and_a_word_with_no_other_waits(tm
     assert list(_by_word(got)) == ["貸し出し"] and _by_word(got)["貸し出し"]["line_start"] == 1.0
     assert [(w["word"], w["reason"], w["why"]) for w in got["not_offered"]] == [
         ("延長", "line-taken", pick.REASONS["line-taken"])], "no other line: it waits, never shares"
-    everything = _by_word(pick.pick(read, tokens, "ja", _known("と"), mode="unknown"))
-    assert {"貸し出し", "延長"} <= set(everything), "*every new word* asked for each: they share (PROVISIONAL)"
+    everything = pick.pick(read, tokens, "ja", _known("と"), mode="unknown")
+    assert len(everything["words"]) == 1 and everything["words"][0]["line_start"] == 1.0, \
+        "*every new word* too (ONE-LINE, Sonic 2026-12-17: it was a preference there)"
+    assert [(n["reason"]) for n in everything["not_offered"]] == ["line-taken"]
 
 
 def test_a_line_another_words_card_holds_in_its_expansion_is_taken_too(tmp_path):
@@ -364,16 +382,16 @@ def test_a_word_read_through_known_words_and_an_ignored_name_are_no_new_words(tm
     path = _srt(tmp_path, [(1, 3, "上杉さんの図書館。")])
     read, tokens = _read(path)
     known = _known("さん", "の")
-    plain = _by_word(pick.pick(read, tokens, "ja", known, mode="unknown"))
+    plain = _by_word(_every_word(read, tokens, "ja", known))
     assert plain["図書館"]["other_new"] >= 1                     # the name is a new word in the line
-    names_off = _by_word(pick.pick(read, tokens, "ja", known, mode="unknown", ignore_names=True,
+    names_off = _by_word(_every_word(read, tokens, "ja", known, ignore_names=True,
                                    readable=lambda key: key[0] == "図書館"))
     assert names_off["図書館"]["other_new"] == 0
 
 
 def test_line_expansion_takes_the_lines_a_sentence_runs_across():
     read, tokens = _read(EPISODE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     assert words["小説"]["line_expansion"] == [0, 1]        # …読んでから→ runs into また返しに来ます。
     assert words["返し"]["line_expansion"] == [1, 0]
     assert words["延長"]["line_expansion"] == [0, 0]        # a finished line on its own
@@ -397,7 +415,7 @@ def test_a_line_is_finished_by_its_last_mark(text, done):
 
 def test_each_word_says_its_lines_start_and_end_in_seconds():
     read, tokens = _read(EPISODE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     assert (words["延長"]["line_start"], words["延長"]["line_end"]) == (116.4, 120.8)
 
 
@@ -420,7 +438,7 @@ def test_a_set_phrase_on_the_list_goes_by_its_own_words_never_its_lemmas():
 
 def test_the_predicted_class_says_why_anki_miner_may_miss_a_word():
     read, tokens = _read(SAMPLE)
-    words = _by_word(pick.pick(read, tokens, "ja", _known(), mode="unknown"))
+    words = _by_word(_every_word(read, tokens, "ja", _known()))
     assert words["から"]["predicted_class"] == "IS-P9"               # grammar (a one-character one, だ, is never offered)
     assert words["ハヤカワ"]["predicted_class"] == "IS-P2"           # a name
     assert words["家庭教師"]["predicted_class"] == "IS-P5"           # a word only Surasura joins

@@ -2141,9 +2141,13 @@ def _best(steps, ledger, lang, job, words, here):
         own = job["item_id"]
         mines = getattr(steps, "mines", None)
         # (one line a word: the score's first and the mined episode's own are all it reads — the score's path)
+        # (ONE-LINE: never a line another card holds — a line this job's pick took is refused by `_borrow`'s pick, which
+        # shares its pick context: the word keeps its own line; each word's own line stays the one Best compares with)
+        used = ledger.used_lines(lang)
         found = sentences.choose(lang, [(w["word"], w["reading"]) for w in words], here=here, dial=sentences.BEST,
                                  reach=lambda item_id: item_id != own and steps.video(lang, {"item_id": item_id})
-                                 is not None, books=bool(mines is not None and mines(lang, "books")), top=1)
+                                 is not None, books=bool(mines is not None and mines(lang, "books")), top=1,
+                                 used=used)
     except Exception as e:      # never the mining's fault: the episode's own lines, as Nearest (an unwatched one: wait)
         log.info("Connect: Best sentences not read (%s): %s", lang, e)
         return _all_wait(words) if spoiled else (words, [])

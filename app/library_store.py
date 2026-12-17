@@ -536,6 +536,8 @@ BAK_KEEP = 10                    # the store's own .bak files kept (R-5)
 OUTSIDE_ROLES = ("connect",)     # a writer with no window of its own and a life long enough to batch (§6.12)
 OUTSIDE_IDLE_WAIT = 1.0          # its checkpoint waits this long for the write lock (a writer then has it: skipped)
 OUTSIDE_IDLE_S = 2.0             # its copy trigger fires this long after its last commit (a burst, one export)
+OUTSIDE_EXPORT_EVERY = 300.0     # RR-G2HMMV (3): and its helper at most this often (a card every ~30 s was a program
+                                 # start and a whole copy each); the last state at its exit (`_outside_idle_now`)
 TWIN_HASHES = 8                  # hato's file is checked by its bytes against this many items of its size at most (F12)
 HELD_DROPS = "held_drops"        # meta: hato's drops a paused New arrivals kept waiting (Kantan-G; JSON ids, oldest first)
 
@@ -10924,6 +10926,7 @@ _IDLE_GUARD = threading.Lock()
 _IDLE_AT_EXIT = []               # [True] once the exit hook is registered
 _IDLE_RUNNING = set()            # timer threads running a trigger now: the exit hook waits for them
 _IDLE_QUIET = threading.local()  # set while a trigger runs on this thread: its own open's write arms no other
+_IDLE_SPAWNED = {}               # db key -> when this process's trigger last started the helper (OUTSIDE_EXPORT_EVERY)
 
 
 def _outside_wrote(store):
@@ -10931,7 +10934,9 @@ def _outside_wrote(store):
         return
     key = os.path.normcase(os.path.abspath(store.db_path))
     args = (store.language, store.data_dir, store.user_files_dir, key)
-    timer = threading.Timer(OUTSIDE_IDLE_S, _outside_idle, args)
+    spawned = _IDLE_SPAWNED.get(key)
+    wait = OUTSIDE_IDLE_S if spawned is None else max(OUTSIDE_IDLE_S, spawned + OUTSIDE_EXPORT_EVERY - time.monotonic())
+    timer = threading.Timer(wait, _outside_idle, args)
     timer.daemon = True
     with _IDLE_GUARD:
         pending = _IDLE.pop(key, None)
@@ -10989,7 +10994,9 @@ def _outside_idle(language, data_dir, user_files_dir, key, at_exit=False):
         if due:
             from app.path_utils import get_data_path
             if os.path.normcase(os.path.abspath(get_data_path(language))) == os.path.normcase(os.path.abspath(data_dir)):
-                spawn_maintain(language)         # the helper finds its folders by language (the one install's)
+                if spawn_maintain(language) is not None:     # the helper finds its folders by language (the one
+                    _IDLE_SPAWNED[key] = time.monotonic()    # install's); none started (an update staged, one at
+                                                             # work already): the next commit asks again soon
             else:
                 _log(key, "idle trigger: the language's data folder is another one now; the copy waits for the "
                           "next open or write")

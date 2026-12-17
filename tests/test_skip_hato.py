@@ -255,9 +255,10 @@ def test_ignore_never_offers_a_folder_whose_skip_would_take_another_titles_hato_
     with store:
         root = store.add_source(src)
         _look(store, language, root, first=True)
-        (item_a,) = _ids(store)
+        item_a, item_b = _ids(store)            # FINISHED-VIDEOS Q5: B's video, no text's, waits as its own row
         path, record = _hato_drop(data_dir, language, video_b, 3)
-        item_b = store.register(path, record).added[0]
+        assert store.register(path, record).added == []                 # hato's subtitle fills that row: no second
+        assert store.conn.execute("SELECT availability FROM items WHERE id = ?", (item_b,)).fetchone()[0] == "available"
         assert sorted(store.items_under(inside)) == sorted([item_a, item_b])
         assert ls.folder_path(inside) not in [ls.folder_path(f) for f in store.skip_choices([item_a], own=True)]
         assert ls.folder_path(inside) in [ls.folder_path(f) for f in store.skip_choices([item_a, item_b], own=True)]

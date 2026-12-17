@@ -309,7 +309,7 @@ def test_a_records_ids_make_one_title_of_two_works(language):
 def test_generate_is_byte_identical_after_the_upgrade(language):
     """Q2-4 and K3 (08 §8.1 #1): the upgraded store hands Generate the same list as the file it came from — the same
     words, counts, scores and weights, byte for byte — so nobody's list changes at the switch."""
-    from tests.test_library_store_readers import _clear_results, _library, _outputs, _run
+    from tests.test_library_store_readers import _clear_results, _library, _outputs, _run, _same_places
     from app import analyzer
     from unittest.mock import patch
     env = {"root": os.environ["SURASURA_TEST_ROOT"], "results": os.path.join(os.environ["SURASURA_TEST_ROOT"], "results")}
@@ -322,7 +322,8 @@ def test_generate_is_byte_identical_after_the_upgrade(language):
     store = _upgrade(language)
     store.close()
     _clear_results(env)
-    _run(env, language)
+    with _same_places():                                        # the list, not the store's dates (_same_places)
+        _run(env, language)
     assert analyzer.read_library_schedule(language)[0] is not None, "the list came from the upgraded store"
     assert _outputs(env) == before
 

@@ -474,7 +474,7 @@ def test_a_set_phrase_on_the_list_is_looked_up_as_its_run_of_lemmas_never_as_its
 def test_a_list_replaced_while_it_is_read_never_gives_a_card_another_rows_word(tmp_path):
     # CARDS-1213 (b): the list was read twice — its ranks from one open (`match.build_index`), each row's (Word,
     # Reading) from a second — and a list written in between (a Generate, or the redraw from the plan after every plain
-    # move, F7: both replace the file whole) shifted every row: 24 of a learner's phrase cards got another word's 例文
+    # move, both replace the file whole) shifted every row: 24 of a learner's phrase cards got another word's 例文
     # (必要とする 進み出る's, 今もなお 一般的's). Here the move's redraw lands between the reads: the card keeps its own row.
     folder = os.path.join(str(tmp_path), "results")
     os.makedirs(folder, exist_ok=True)

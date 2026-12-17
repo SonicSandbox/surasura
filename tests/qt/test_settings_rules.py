@@ -60,6 +60,7 @@ def seen(monkeypatch):
 def rules_page(data=None, size=(1100, 700)):
     page, store = make_page(data or {}, "ja", found=EVERYTHING, size=size)
     rows = sr.attach(page)
+    page.fold("library")                        # (S11: the editor is Library's fold's, under *A new episode*)
     QApplication.processEvents()
     return page, store, rows
 
@@ -319,8 +320,9 @@ def test_a_line_added_or_taken_away_never_moves_the_page(qapp, seen):
     pick(rows, "bilibili", "wait")
     QApplication.processEvents()
     assert _y(page, view) == y0
-    # the reader below the row (Connections in view): another window's rules grow the row above, the reader stays
-    below = page.rows["anki_miner"]
+    # the reader below the row (Journey page in view; S3: Connections' rows are Tools', on their own screen): another
+    # window's rules grow the row above, the reader stays
+    below = page.rows["journey_word_size"]
     bar.setValue(below.mapTo(page.body, QPoint(0, 0)).y() - 40)
     QApplication.processEvents()
     assert _y(page, view) + view.height() < 0 or _y(page, view) < _y(page, below)

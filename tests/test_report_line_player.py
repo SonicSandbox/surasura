@@ -624,7 +624,7 @@ def test_the_switch_is_one_settings_row_on_by_default_with_its_words_in_one_plac
     from app.settings_placement import PLACED
     assert settings_manager.DEFAULT_SETTINGS["line_player"] is True
     [row] = [r for r in catalog.ROWS if r.id == "line_player"]
-    assert (row.section, row.kind, row.keys, row.adv) == ("reading", "toggle", ("line_player",), False)
+    assert (row.section, row.kind, row.keys, row.adv) == ("journey", "toggle", ("line_player",), True)   # S2: the fold
     label, help_, _tip, _words = S.ROWS["line_player"]
     assert label == "Play a line's own audio" and help_ and "\n" not in help_
     assert "line_player" in catalog.find("loop", {}, "ja") and "line_player" in catalog.find("own audio", {}, "zh")

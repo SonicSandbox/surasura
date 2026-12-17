@@ -473,7 +473,7 @@ def list_index(path):
     unreadable list — a card is then read on its own, as before.
 
     ONE read gives both (CARDS-1213): the ranks and the rows from two opens of the file shifted every row when a list
-    was written in between — a Generate, or the redraw from the plan after every plain move (F7) — and a card took
+    was written in between — a Generate, or the redraw from the plan after every plain move — and a card took
     another row's word (24 of a learner's phrase cards got another word's 例文)."""
     words = []
 

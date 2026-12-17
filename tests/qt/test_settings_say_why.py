@@ -42,7 +42,7 @@ def test_card_look_says_why_and_the_old_sections_names_and_tags_are_kept_for_sea
 
 
 def test_the_rows_say_their_plain_name_first_with_the_tools_name_small():
-    assert S.ROWS["practice_ai"][0] == "Practise with your AI" and S.ROW_TAGS["practice_ai"] == S.PRACTICE_NAME
+    assert S.ROWS["practice_ai"][0] == "Practice with your AI" and S.ROW_TAGS["practice_ai"] == S.PRACTICE_NAME
     assert S.ROWS["hato"][0] == "Subtitles for videos without them" and S.ROW_TAGS["hato"] == "hato"
     # Cards made for you is already its plain name (Kantan-B2's one name): no tag
     assert "connect_enabled" not in S.ROW_TAGS and "connect_needs_miner" not in S.ROW_TAGS

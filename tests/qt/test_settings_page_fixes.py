@@ -194,8 +194,9 @@ def test_at_text_size_large_no_control_runs_past_the_page_and_narrow_rows_stack(
         if view.isVisibleTo(page) and view.stacked is False:
             # (a9.1: the label is as wide as its words, its ? after them — the words' room is up to the control)
             room = view.slot.geometry().left() - view.label.geometry().left()
-            assert room >= view._words_min() - 1, view.row.id
-            assert view.label.width() >= min(view.label.maximumWidth(), view._words_min()) - 1, view.row.id
+            # (S12: a short name with no line in sight needs only its own width: `_words_least`)
+            assert room >= view._words_least() - 1, view.row.id
+            assert view.label.width() >= min(view.label.maximumWidth(), view._words_least()) - 1, view.row.id
     assert store.calls == []
 
 
@@ -439,20 +440,31 @@ def _written(store, control, new):
     return [changes for changes, _update in store.calls[before:]]
 
 
-@pytest.mark.parametrize("chosen, written", [(True, {"junban_order_all": True}), (False, {"junban_order_all": False})])
-def test_your_own_cards_choice_writes_order_all_and_their_tag_stays_open_under_it(qapp, chosen, written):
-    """Q29: *First, in the order you made them* writes False, *In your list's order* True — through the service only;
-    *Their tag* is indented under it and never greyed, under either choice, and writes its own key."""
-    page, store = make_page(dict(ALL_ON, junban_order_all=not chosen, junban_own_tag="immersion"), "ja")
+@pytest.mark.parametrize("on, written", [(True, {"junban_order_all": False}), (False, {"junban_order_all": True})])
+def test_your_own_cards_first_is_one_switch_and_their_tag_stays_open_under_it(qapp, on, written):
+    """Q29 / S12 (Sonic 2026-12-16): *Your own cards first* is one switch — On writes False (first, in the order you
+    made them: what Junban reads as not "in your list's order"), Off writes True — through the service only; *Their
+    tag* is indented under it and never greyed, either way, and writes its own key."""
+    page, store = make_page(dict(ALL_ON, junban_order_all=on, junban_own_tag="immersion"), "ja")
     page.fold("ahead")                                    # (S2: the pair is Ahead's fold's)
     view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
-    choice = view.controls[0]
-    assert isinstance(choice, sc.Select) and [v for v, _l, _t in choice._options] == [False, True]    # (a list)
-    assert choice.toolTip() and tag.controls[0].toolTip()
-    assert _written(store, choice, chosen) == [written]
+    switch = view.controls[0]
+    assert isinstance(switch, sc.Toggle) and switch.value() is (not on)    # (the file's True reads Off)
+    assert switch.toolTip() and tag.controls[0].toolTip()
+    assert _written(store, switch, on) == [written]
     store.land()
     assert tag.row.sub and tag.isVisibleTo(page) and tag.controls[0].isEnabled()
     assert _written(store, tag.controls[0], "immersion 日本語") == [{"junban_own_tag": "immersion 日本語"}]
+
+
+def test_your_own_cards_first_reads_on_by_default_and_a_hand_edit_that_isnt_true_reads_on(qapp):
+    """S12: the default (False, unset, or a hand-edited non-bool) is first — the switch On, as Junban reads only True
+    as "in your list's order"; a file with nothing set shows it unchanged from its default."""
+    row = catalog.ROW["junban_order_all"]
+    for held in ({}, {"junban_order_all": False}, {"junban_order_all": "yes"}):
+        assert catalog.value(row, dict(ALL_ON, **held), "ja") is True
+    assert catalog.value(row, dict(ALL_ON, junban_order_all=True), "zh") is False
+    assert catalog.is_default(row, dict(ALL_ON), "ja")
 
 
 def test_phrases_is_a_switch_hidden_for_chinese_and_i_plus_one_first_is_gone(qapp):

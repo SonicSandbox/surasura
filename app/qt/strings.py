@@ -2567,7 +2567,7 @@ PATH_STEPS = {           # id -> (title, the line behind its ?)
     "audiobook": ("Line up a book with its audiobook",
     "Its cards get the narrator's voice: the book's ⋯ → Its audiobook…"),
     "hato": ("Get subtitles for a video that has none", "hato finds them, on your yes."),
-    "piyo": ("Practise your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
+    "piyo": ("Practice your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
 }
 # each step's own press (§0.2: it does the step, from the card or the panel) -> (words, its hover)
 PATH_PRESS = {

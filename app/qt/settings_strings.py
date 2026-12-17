@@ -112,7 +112,7 @@ SWITCH_TOOLS_TIP = "Your tools: Anki Miner, hato, Piyo and the rest"
 SWITCH_NAME = "Settings or Tools"
 # the setup route on top (r7): eight stones, each a chapter's short name and its answer; a press goes there
 ROUTE_HEAD = "Your setup"
-ROUTE_NAMES = {"know": "Anki", "level": "Level", "focus": "Practising", "length": "Length", "spoil": "Spoilers",
+ROUTE_NAMES = {"know": "Anki", "level": "Level", "focus": "Practicing", "length": "Length", "spoil": "Spoilers",
                "card": "Card", "ahead": "Ahead", "library": "Shelf"}
 ROUTE_STONE_TIP = "{name}: {answer}\n• Go to {section}"
 ROUTE_STONE_SAID = "{answer} · {state}"
@@ -173,13 +173,13 @@ TOGGLE_STATE = {True: "On", False: "Off"}        # a switch's state, for screen 
 
 # --- the chapters (S2, the Settings revamp: r7's names and questions, ratified 2026-12-15) ------------------------- #
 SECTIONS = {
-    "know": "Known words", "level": "Level", "words": "One word", "focus": "Practising",
+    "know": "Known words", "level": "Level", "words": "One word", "focus": "Practicing",
     "line": "Card line", "length": "Length", "spoil": "Spoilers", "card": "Card look", "ahead": "Ahead",
     "flags": "Flags", "library": "Library", "journey": "Journey page", "app": "App", "tools": "Tools",
 }
 QUESTIONS = {
     "know": "Where are the words you already know?", "level": "How rare is too rare?",
-    "words": "What counts as one word?", "focus": "What are you practising?",
+    "words": "What counts as one word?", "focus": "What are you practicing?",
     "line": "Which line goes on your card?", "length": "Which length do you like most?",
     "spoil": "Spoilers on your cards?", "card": "How should your card look?",
     "ahead": "How far ahead should cards be ready?", "flags": "In Anki, how do you tell Surasura?",
@@ -191,8 +191,8 @@ ANSWERS = {
     "card": "{n} added · {when}", "card_short": "{n} added", "card_auto": "by itself", "card_press": "on a press",
     "ahead": {"small": "3 episodes", "full": "20 episodes", "prestudied": "Pre-studied"}, "ahead_cap": "{n} waiting",
     "library": "{n} folders", "library_one": "1 folder", "journey": "{size} · pitch {pitch}", "app": "Text {size}",
-    # Level with *Automatic* on: the saved band (PROVISIONAL, waiting on a ruling; the other way is "Auto · {band}")
-    "level_auto": "{band}",
+    # Level with *Automatic* on (Sonic 2026-12-16): *Auto · Rare*
+    "level_auto": "Auto · {band}",
 }
 # The list's act heads (S2's acts), *↺ Reset this chapter* — the fold's last line (S3; the changed mark ruled B: no
 # per-row mark, Sonic 2026-12-15; never usage counts, updates, automation, the language or folders) — and the toast a
@@ -220,7 +220,7 @@ SOURCE_PRESETS = {"all_normal": "Balanced", "real_speech": "Speaking", "reading"
 SOURCE_PRESET_TIPS = {
     "all_normal": "Balanced: every kind of content as the others",
     "real_speech": "Speaking: movies, drama, YouTube and podcasts more · anime less",
-    "reading": "Reading: books, light novels and texts more · the rest normal",
+    "reading": "Books and texts: the written style, for reading and writing",     # Sonic 2026-12-16
     "anime": "Anime: anime more · the rest normal",
     "spoken": "Spoken words: Speaking, and spoken words count double",
     "custom": "Custom: the lines as you set them",
@@ -452,12 +452,11 @@ ROWS = {
                                    "another language). On: every episode is listened to before its cards are "
                                    "made. Only with Anki Miner’s speech model on this PC",
                                    "audio check every episode dub language listen speech safe"),
-    # Q29: one choice — where your own cards go — and the tag that marks them under it
-    "junban_order_all": ("Your own cards", "Your own cards: never marked or suspended as not on your list.",
-                         "First: the cards you made yourself go ahead of the cards made for you, in the order "
-                         "you made them. In your list's order: they go among the cards made for you, by your list. Either way they "
-                         "are never marked or suspended as not on your list", "own cards first order all list manual "
-                         "yomitan"),
+    # Q29 / S12: one switch — your own cards first — and the tag that marks them under it
+    "junban_order_all": ("Your own cards first", "Yours go first; never marked or suspended as not on your list",
+                         "On: the cards you made yourself go ahead of the cards made for you, in the order you made "
+                         "them. Off: they go among them, by your list. Either way they are never marked or suspended "
+                         "as not on your list", "own cards first order all list manual yomitan"),
     "junban_own_tag": ("Their tag", "Every card carrying it is yours too, whenever you made it",
                        "Your own cards' tag: never suspended. Empty: after the first auto card.",
                        "own cards tag immersion manual yomitan"),
@@ -703,7 +702,7 @@ ROWS = {
              "Sends the Netflix and Disney+ subtitles you watch to your library",
              "Whether Ukai, Surasura's browser extension, is paired: pair it from Ukai's menu",
              "ukai browser extension netflix disney houseki suite subtitles pair forget"),
-    "practice_ai": ("Practise with your AI",
+    "practice_ai": ("Practice with your AI",
                     "Your AI quizzes you. What it's told goes to that AI's company.",
                     "Copy the setup, paste it to your AI. Try a short story.",
                     "piyo ぴよ practice practise ai claude codex desktop mcp chat tutor copy setup"),
@@ -789,8 +788,9 @@ ROWS = {
     "text_size": ("Text size", "Applied when Surasura restarts: it offers to at once", "The window's text size",
                   "text size font bigger smaller read zoom restart"),
     "app_motion": ("Motion",
-                   "Follow Windows: as Windows’ Show animations is set. Reduced: nothing slides, rows jump into place, "
-                   "short fades stay", "How much the window moves", "motion animation reduced slide fade"),
+                   "Windows: as Windows’ Show animations is set. Less: nothing slides, rows jump into place, "
+                   "short fades stay", "How much the window moves", "motion animation reduced less follow windows slide "
+                   "fade"),
     "update_check_enabled": ("Check for updates", "Checks GitHub for a new version at start. Off: no request.",
                              "Check GitHub at start for a new Surasura or Anki Miner.",
                              "update check updates new version github offline privacy network"),
@@ -861,7 +861,6 @@ OPTIONS = {
     "surasura": {name: label for name, (label, _tip, _url) in LINKS.items()},      # its buttons (searched as choices)
     "known_road": {"anki": "Anki", "import": "Import a list"},
     "connect_open_anki": {False: "Wait for me", True: "Open Anki for me"},
-    "junban_order_all": {False: "First, in the order you made them", True: "In your list’s order"},
     "known_from_anki": {"suspended": "Suspended", "marked": "Marked", "flag:1": "Flag 1 (Red)",
                         "flag:2": "Flag 2 (Orange)", "flag:3": "Flag 3 (Green)", "flag:4": "Flag 4 (Blue)",
                         "flag:5": "Flag 5 (Pink)", "flag:6": "Flag 6 (Turquoise)", "flag:7": "Flag 7 (Purple)"},
@@ -897,7 +896,8 @@ OPTIONS = {
     "source_display": {"off": "Hidden", "icon": "Icon", "filename": "File name", "full": "Icon + file name"},
     "word_search_category": {"all": "All", "anime": "Anime", "liveaction": "Live action", "youtube": "YouTube"},
     "text_size": {"S": "Small", "M": "Medium", "L": "Large"},
-    "app_motion": {"follow": "Follow Windows", "full": "Full", "reduced": "Reduced"},
+    # S12: short words, so the three fit half of App's grid at M (r7's half column)
+    "app_motion": {"follow": "Windows", "full": "Full", "reduced": "Less"},
     "connect_card_pace": {"quiet": "Quiet", "auto": "Automatic", "fast": "Fast"},      # SETTINGS-PASS (PROVISIONAL)
 }
 # The line under each choice card (Connect's own words, P3.1)
@@ -915,8 +915,6 @@ OPTION_TIPS = {
     "swap_not_ours": {"ask": "Needs you asks at each one: same card or a new card.",                   # SWAP-ASK
                       "same": "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       "new": "A new card from the better sentence; the old one leaves your reviews."},
-    "junban_order_all": {False: "Your own cards go ahead of the made-for-you cards.",
-                         True: "Your own cards go among the made-for-you cards, in list order."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",

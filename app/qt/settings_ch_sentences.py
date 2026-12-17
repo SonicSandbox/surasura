@@ -1,8 +1,8 @@
-"""The *Your sentences* chapters' own drawing (the Settings revamp, S7; r7's Practising, Card line, Length, Spoilers).
+"""The *Your sentences* chapters' own drawing (the Settings revamp, S7; r7's Practicing, Card line, Length, Spoilers).
 
 Each chapter's picture is its value row's own control (`settings_page.CONTROLS`), so the picture rows stay hidden
 (`HIDDEN`: they are this file's slots, so `attach` runs — and registers the controls — before those sections build):
-- **Practising** (`sentence_sources`): four tiles (Balanced · Speaking · Reading · Anime: the presets they write,
+- **Practicing** (`sentence_sources`): four tiles (Balanced · Speaking · Reading · Anime: the presets they write,
   `settings_catalog.SOURCE_PRESETS`), the kinds as chips (a press: ▲ more → ▼ less → as the others; the mix is then
   your own and no tile is lit), a real line from the lit tile's kind, *Spoken words count double* (Japanese only) and
   *Say them out loud* → Piyo's row, shown only once Piyo has kept a round (`practice_rounds.last_round`).
@@ -251,6 +251,27 @@ class _Tiles(sc.ChoiceTiles):
                     part.light(i in (self._index, self._hover))
 
 
+class _TileIcon(QLabel):
+    """A tile's drawn mark (`settings_page.ICONS`): its tile's ink — bright chosen or under the pointer, else dim."""
+
+    def __init__(self, icon, parent=None):
+        super().__init__(parent)
+        self.icon, self.bright = icon, False
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._draw()
+
+    def _draw(self):
+        self.setPixmap(settings_page.icon_pixmap(self.icon, "ink" if self.bright else "ink-dim", "settings-tile-icon"))
+
+    def light(self, bright):
+        if bright != self.bright:
+            self.bright = bright
+            self._draw()
+
+    def restyle(self):
+        self._draw()
+
+
 def _box(parent):
     box = QFrame(parent)
     box.setObjectName("s7box")
@@ -270,7 +291,7 @@ def _sample_tip(widget, line):
     widget.setToolTip(T.SAMPLE_TIP if (line or {}).get("sample") else "")
 
 
-# --- Practising ------------------------------------------------------------------------------------------------------ #
+# --- Practicing ------------------------------------------------------------------------------------------------------ #
 class _Chip(QWidget):
     """One kind as a chip: its name and ▲ / ▼ (none: as the others). Pressed by its `_Chips`."""
 
@@ -422,7 +443,7 @@ def _kind_name(kind):
 
 
 class PractisingControl(sc._Control):
-    """*What are you practising?*: the tiles, the chips, the line, the tick and Piyo. Its value is the row's
+    """*What are you practicing?*: the tiles, the chips, the line, the tick and Piyo. Its value is the row's
     ({lines key: {kind: level}, tick key: bool}); a tile writes its preset's lines and keeps the tick."""
 
     def __init__(self, value, page, tooltip=None, name=None, parent=None):
@@ -440,6 +461,11 @@ class PractisingControl(sc._Control):
         self.tiles = _Tiles([(preset, label, "", S.SOURCE_PRESET_TIPS.get(preset))
                              for preset, label, _key in T.FOCUS_TILES], self._lit(), tooltip=T.FOCUS_TIP,
                             name=name, parent=self)
+        for preset, _label, _key in T.FOCUS_TILES:       # S12: r7's mark over each tile's name
+            tile = self.tiles.tiles[self.tiles._find(preset)]
+            tile.slot.layout().addWidget(_TileIcon(T.FOCUS_ICONS[preset], tile.slot), 0, Qt.AlignmentFlag.AlignHCenter)
+            tile.name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.tiles._light()
         self.tiles.changed.connect(self._tile)
         self.chips = _Chips([(kind, _kind_name(kind)) for kind in T.CHIP_ORDER if kind in catalog.source_kinds()],
                             self)

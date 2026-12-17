@@ -21,7 +21,7 @@ TOOLS = {
     "anki_miner": ("Anki Miner", "", "Makes your cards"),
     "hato": ("hato", "鳩", "Finds missing subtitles"),
     "ukai": ("Ukai", "鵜飼", "Netflix · Disney+ lines"),
-    "piyo": ("Piyo", "ぴよ", "Practise with your AI"),
+    "piyo": ("Piyo", "ぴよ", "Practice with your AI"),
     "card_order": ("Card order", "", "New cards, your order"),
     "backfill": ("Backfill", "", "Fills your cards"),
     "ai_voice": ("AI voice", "", "Voices silent cards"),

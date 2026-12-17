@@ -378,18 +378,34 @@ class JourneyWord(QWidget):
         if where != "hover":
             name = sample["source"] if where == "icon_name" else ""
             p.setFont(small)
-            mark = 9 * f
+            mark = 14 * f
             text_w = sm.horizontalAdvance(scrub.shown(name)) + (6 * f if name else 0)
             mx = (box.width() - mark - text_w) / 2
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(style.qcolor(c["ink-faint"]))
-            p.drawRoundedRect(QRectF(mx, y + (sm.height() - mark) / 2, mark, mark), 2 * f, 2 * f)
+            _tv_mark(p, QRectF(mx, y + (sm.height() - mark) / 2, mark, mark), style.qcolor(theme.GEM[SAMPLE_GEM][1]))
             if name:
                 p.setPen(style.qcolor(c["ink-dim"]))
                 p.drawText(QRectF(mx + mark + 6 * f, y, text_w + 2, sm.height()), Qt.AlignmentFlag.AlignLeft,
                            scrub.shown(name))
         self.bottom = y + sm.height()
         p.end()
+
+
+# S12 (Sonic 2026-12-16): the sample's line shows the real source icon — the journey's own mark for its kind (both
+# samples are shows: `templates/journey/page.html` KIND_PATH tv, in its kind's gem, KIND_GEM's sapphire)
+SAMPLE_GEM = "sapphire"
+
+
+def _tv_mark(p, rect, colour):
+    """The journey's *tv* mark (its 16-unit path: a screen 12 x 8 at (2, 3.5), r 1.5, and its stand) in `rect`."""
+    u = rect.width() / 16
+    p.save()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    pen = QPen(colour, max(1.0, 1.5 * u))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    p.drawRoundedRect(QRectF(rect.x() + 2 * u, rect.y() + 3.5 * u, 12 * u, 8 * u), 1.5 * u, 1.5 * u)
+    p.drawLine(QPointF(rect.x() + 6 * u, rect.y() + 14 * u), QPointF(rect.x() + 10 * u, rect.y() + 14 * u))
+    p.restore()
 
 
 # --- the chapters ---------------------------------------------------------------------------------------------- #

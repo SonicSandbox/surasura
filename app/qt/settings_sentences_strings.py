@@ -1,10 +1,11 @@
-"""The *Your sentences* chapters' own words (the Settings revamp S7; r7's Practising, Card line, Length, Spoilers).
+"""The *Your sentences* chapters' own words (the Settings revamp S7; r7's Practicing, Card line, Length, Spoilers).
 The rows' names, tips and option labels stay in `settings_strings` (search, export and the route read them there)."""
 
-# --- Practising ------------------------------------------------------------------------------------------------------ #
+# --- Practicing ------------------------------------------------------------------------------------------------------ #
 # the four tiles: (the preset each writes, `settings_catalog.SOURCE_PRESETS`; its name; the examples' key)
 FOCUS_TILES = (("all_normal", "Balanced", "balanced"), ("real_speech", "Speaking", "speaking"),
                ("reading", "Reading", "reading"), ("anime", "Anime", "anime"))
+FOCUS_ICONS = {"all_normal": "scale", "real_speech": "k-drama", "reading": "k-book", "anime": "k-anime"}   # r7's marks
 FOCUS_TIP = "It only tips close calls. Press a kind: ▲ more of it, ▼ less."
 # the kinds as chips, in r7's order (the score's `KINDS`; *Video* = a video of no kind)
 CHIP_ORDER = ("drama", "movie", "youtube", "podcast", "audiobook", "anime", "book", "lightnovel", "manga", "game",
@@ -19,7 +20,7 @@ FROM = {"anime": "from an anime", "drama": "from a drama", "movie": "from a film
         "video": "from a video"}
 SAY_OUT_LOUD = "Say them out loud"
 PIYO = "Piyo…"
-PIYO_TIP = "Practise your sentences out loud with Piyo, in your AI app"
+PIYO_TIP = "Practice your sentences out loud with Piyo, in your AI app"
 
 # --- Card line ------------------------------------------------------------------------------------------------------- #
 LINE_TILES = (("best", "Best"), ("nearest", "Nearest"))

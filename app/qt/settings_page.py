@@ -118,6 +118,15 @@ ICONS = {
     "app": (1.4, '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 5.5h12"/>'
                  '<circle cx="4" cy="4" r=".5" fill="currentColor"/><circle cx="5.6" cy="4" r=".5" fill="currentColor"/>'),
     "search": (1.6, '<circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/>'),
+    # S12: *What are you practicing?*'s four tiles (r7's: the scale, and the kinds' drama · book · anime marks)
+    "scale": (1.15, '<path d="M8 2.5v11M5 13.5h6M3 4.8h10M3 4.8L1.5 9a1.7 1.7 0 0 0 3 0zM13 4.8L11.5 9a1.7 1.7 0 0 0 3 0z"/>'),
+    "k-drama": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<circle cx="8" cy="6.4" r="1.35"/><path d="M5.5 10.6c.5-1.25 1.35-1.9 2.5-1.9s2 .65 2.5 1.9"/>'),
+    "k-book": (1.15, '<path d="M3 3.1a1.3 1.3 0 0 1 1.3-1.3h8.4v10.4H4.3A1.3 1.3 0 0 0 3 13.5z"/>'
+                     '<path d="M3 13.5a1.3 1.3 0 0 0 1.3 1.3h8.4v-2.6"/>'),
+    "k-anime": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<path d="M8 5.2l.75 1.55 1.7.22-1.25 1.17.32 1.68L8 9l-1.52.82.32-1.68-1.25-1.17 1.7-.22z"'
+                      ' fill="currentColor" stroke="none"/>'),
     "chev": (1.8, '<path d="M6 3.5L10.5 8 6 12.5"/>'),
     "chev-open": (1.8, '<path d="M3.5 6L8 10.5 12.5 6"/>'),
 }
@@ -727,6 +736,9 @@ class RowView(QWidget):
         self.doors = {}                       # opener name -> Door
         self.links = {}                       # a `links` block's page name -> its button (a9.1)
         self.stacked = None                   # the words above the control (True) or beside it (False)
+        # its slot alone, no label, ? or line: a chapter's picture (S5), or tiles that are its chapter's picture when
+        # the chapter's own control draws them (S12, `catalog.UNTITLED`; a page without the chapter keeps its title)
+        self.bare = row.id in catalog.PICTURES or row.id in catalog.UNTITLED and row.id in CONTROLS
         self.label = Words(self)
         self.label.setObjectName("settingssublabel" if row.sub else "settingslabel")
         self.label.setWordWrap(True)
@@ -749,7 +761,7 @@ class RowView(QWidget):
         slot = QHBoxLayout(self.slot)
         slot.setContentsMargins(0, 0, 0, 0)
         self.aside = self.words = None
-        if row.kind in TITLE_ASIDE:            # the level; *Sentences from*'s presets beside its title, its lines under
+        if row.kind in TITLE_ASIDE and not self.bare:   # the level; a "levels" row's presets beside its title
             line = QVBoxLayout(self)
             top = QHBoxLayout()
             top.addLayout(self.title, 1)
@@ -760,8 +772,8 @@ class RowView(QWidget):
             line.addWidget(self.slot)
             line.addWidget(self.help)
             self.stacked = True
-        elif row.id in catalog.PICTURES:      # a chapter's picture (S5): its slot alone across the row — the slab's
-            line = QVBoxLayout(self)          # question is its title, so no label, ? or help (`set_words`)
+        elif self.bare:                       # a chapter's picture (S5) or its tiles (S12): its slot alone across the
+            line = QVBoxLayout(self)          # row — the slab's question is its title, so no label, ? or help
             self.words = QVBoxLayout()        # (never laid out)
             line.addWidget(self.slot)
             self.stacked = True
@@ -803,7 +815,19 @@ class RowView(QWidget):
         # a custom slot that narrows further once stacked says what it needs beside the words (`slot_needs`)
         needs = next((w.slot_needs for w in self.slot.children() if getattr(w, "slot_needs", None)), None)
         slot = needs() if needs is not None else self.slot.minimumSizeHint().width()
-        return m.left() + m.right() + self._words_min() + self.layout().spacing() + slot
+        return m.left() + m.right() + self._words_least() + self.layout().spacing() + slot
+
+    def _words_least(self):
+        """The words' least width beside the control: `settings-words-min`, or less for a short name with no line in
+        sight (S12: r7's half columns put *Motion*, *Updates* on the left of their controls) — its name, tool tag and ?
+        on one line."""
+        least = self._words_min()
+        if not self.help.isHidden() or not self.label.text():
+            return least
+        title = [w for w in (self.tag, self.mark) if not w.isHidden()]
+        one_line = (self.label.maximumWidth() + sum(w.sizeHint().width() for w in title)
+                    + self.title.spacing() * len(title))
+        return min(least, one_line)
 
     def minimumSizeHint(self):
         """As narrow as the stacked row: the page never cuts a control at its right edge, it stacks the row (B4); a
@@ -815,7 +839,7 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        words = 0 if self.row.id in catalog.PICTURES else self._words_min() // 2    # (a picture shows no words)
+        words = 0 if self.bare else self._words_min() // 2    # (a picture shows no words)
         return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
@@ -824,7 +848,7 @@ class RowView(QWidget):
         if self.row.kind == "links":
             self._arrange_links(self.width() if width is None else width)
             return
-        if self.row.kind in TITLE_ASIDE:
+        if self.aside is not None:
             self._arrange_aside(self.width() if width is None else width)
             return
         if self.row.id in _STACKED:
@@ -837,7 +861,7 @@ class RowView(QWidget):
         line = self.layout()
         line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         line.setAlignment(self.slot, self._slot_align(stacked))
-        least = 0 if stacked else self._words_min()
+        least = 0 if stacked else self._words_least()
         self._least = least
         self.help.setMinimumWidth(least)
         self._fit_title()
@@ -898,7 +922,7 @@ class RowView(QWidget):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
         too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
         chapter's picture shows none of them (its question is the slab's title)."""
-        if self.row.id in catalog.PICTURES:
+        if self.bare:
             label, help_ = "", ""
         self.label.setText(label)
         self.label.setVisible(bool(label))
@@ -1854,7 +1878,8 @@ class SettingsPage(QWidget):
         view.controls.append(control)
         view.slot.layout().addWidget(control)
         if kind == "levels":                     # *Sentences from*: the presets and the tick beside its title
-            view.aside.addWidget(control.head)
+            if view.aside is not None:       # (none on a bare row: S12's *Sentences from*)
+                view.aside.addWidget(control.head)
         if row.id in catalog.PROGRAM_ROWS:       # *Videos open in* / *Books open in*: the program's picker
             self._program_controls(view, row, control, settings)
         if kind == "slider":                     # *Automatic* beside the slider: the row's other key

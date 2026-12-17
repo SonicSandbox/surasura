@@ -718,6 +718,7 @@ TYPE.update({
 LETTER_SPACING_EM.update({"settings-head": 0.1})
 SIZES.update({
     "settings-nav-icon": 15, "settings-head-icon": 16, "settings-search-icon": 14, "settings-more-icon": 12,
+    "settings-tile-icon": 24,               # S12: a choice tile's drawn mark (Practicing's four, r7)
     # a row's words never narrower than this beside its control; narrower, they stand above it (FX-page B4 / S7)
     "settings-words-min": 200,
     # Fine-tune (Mado-EZA): a changed row's dot, drawn in the row's left margin, and the room a press of it takes

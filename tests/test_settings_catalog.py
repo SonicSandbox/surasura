@@ -425,24 +425,23 @@ def test_tablets_write_a_list_in_the_settings_order_or_only_the_bool_keys_that_f
 
 
 @WITH_MODULES
-def test_your_own_cards_is_one_choice_and_their_tag_sits_under_it_never_greyed():
+def test_your_own_cards_first_is_one_switch_and_their_tag_sits_under_it_never_greyed():
     """Q29: *Your own cards first* was a tag field and *Order all cards by the list* a toggle — the tag read as the
-    "first". Now one choice writes `junban_order_all` (First → False, In your list's order → True) and *Their tag* is
-    indented under it, shown under both choices (the tag keeps a card from being suspended either way)."""
+    "first". S12 (Sonic 2026-12-16): one switch, on, writing `junban_order_all` the other way round (On → False,
+    first; Off → True, in your list's order) and *Their tag* indented under it, shown either way (the tag keeps a card
+    from being suspended either way)."""
     row, tag = catalog.ROW["junban_order_all"], catalog.ROW["junban_own_tag"]
-    assert (row.kind, row.keys, row.options, row.section) == ("select", ("junban_order_all",), (False, True), "ahead")
+    assert (row.kind, row.keys, row.section) == ("toggle", ("junban_order_all",), "ahead")
     assert (tag.kind, tag.keys, tag.sub) == ("text", ("junban_own_tag",), True)
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("junban_own_tag") == ids.index("junban_order_all") + 1
-    labels = [label for _v, label, _l in catalog.options(row, {}, "ja")]
-    assert labels == ["First, in the order you made them", "In your list’s order"]
-    assert catalog.change(row, {}, "ja", True) == ({"junban_order_all": True}, None)
-    assert catalog.change(row, {"junban_order_all": True}, "ja", False) == ({"junban_order_all": False}, None)
-    assert catalog.change(row, {"junban_order_all": False}, "ja", False) == ({}, None)
+    assert catalog.change(row, {}, "ja", False) == ({"junban_order_all": True}, None)
+    assert catalog.change(row, {"junban_order_all": True}, "ja", True) == ({"junban_order_all": False}, None)
+    assert catalog.change(row, {"junban_order_all": False}, "ja", True) == ({}, None)
+    assert catalog.change(row, {}, "zh", True) == ({}, None)          # (unset reads first: the switch on already)
     for order_all in (False, True):
         shown = _shown({"connect_enabled": True, "junban_order_all": order_all}, "ja")
         assert {"junban_order_all", "junban_own_tag"} <= shown, order_all
-    assert all(S.OPTION_TIPS["junban_order_all"].get(v) for v in (False, True))     # each choice says what it does
     assert "suspended" in tag.tip and "suspended" in row.tip
     # IK-6: with *Tag the notes I move* filled in, a card of yours that moves is tagged — what never happens to it is
     # Junban's not-on-your-list marking

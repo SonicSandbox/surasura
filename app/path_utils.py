@@ -960,6 +960,7 @@ PARTS = (
     ("install", "irodori-queue-*.json", "ai_audio_queue", MOVES, STAYS),     # Iro-AA: the book cards waiting for AI audio
     ("install", "irodori-runs-*.json", "ai_audio_runs", MOVES, STAYS),       # ... each run's Undo (with Connect's ledger)
     ("install", "irodori-heard", "ai_audio_listen", STAYS, STAYS),   # Iro-P: one listen-back's clips for Anki Miner, removed after
+    ("install", "youtube", "youtube_hearing", MOVES, STAYS),     # Michi-YT3: machine-captioned videos waiting to be heard
     ("roaming", "settings.json", "settings", MOVES, STAYS),      # installed: here; portable: in the library folder
     ("roaming", "telemetry_id.json", "telemetry_id", STAYS, STAYS),     # P7: one install counts once
     ("roaming", "telemetry_url.json", "telemetry_url", STAYS, STAYS),   # stays with the id
@@ -974,6 +975,7 @@ PARTS = (
     ("roaming", "report_sent", "reports", MOVES, STAYS),         # the sent zips, kept 90 days
     ("roaming", "report_send.json", "report_send", MOVES, STAYS),    # the Discord name and sender code: as settings
     ("roaming", "youtube_rest_*.json", "youtube_rest", MOVES, STAYS),
+    ("roaming", "youtube_hearing_*.json*", "youtube_hearing", MOVES, STAYS),   # ... their queue, in order
     ("roaming", "youtube_hold.json*", "youtube_hold", STAYS, STAYS),    # Yt-B: YouTube's answer to this computer
     ("roaming", "ukai_keystore.json*", "ukai_pairing", STAYS, STAYS),   # UKAI-S1: 鵜 Ukai's pairing (its token)
     ("local", "library.json", "library_note", STAYS, STAYS),     # P8: the installer's and the start gate's notes

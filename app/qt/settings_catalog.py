@@ -8,13 +8,13 @@ says and hands every change on through `change()`; it decides nothing.
   ones a door row's window holds (decks, fields, the deck pickers, Speech's tunables, Backfill's note types — reached
   there, shown here, never written here: 🧭 call 3; a `PROGRAM_ROWS` row's program, its own picker's); `adv` under
   *More options*; `group` a group name above it; `sub` indented under the row above; `when(settings, language, ctx)`
-  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` the section a
-  summary's *Change ›* goes to.
+  whether it shows; `door` the opener names (`app/qt/windows.OPENERS`) its buttons open; `target` unused (the
+  summary it pointed went with S3's route).
 - **Kinds:** `toggle` (a bool key; with `options` one value of a list key, Q31) · `choice` (one of a few) · `cards`
   (choice cards, a line under each) · `tablets` (a list value's picks, each lit one ticked — never the vein a choice
   draws under its one, so no multi-pick reads as a pick-one: Q31; picks a word each says better are switches, a row
   each) · `list` (a list value: its items + the empty bed) · `slider` (the level) · `number` · `range` (two numbers) ·
-  `text` · `select` (a long one-of) · `door` · `status` · `summary` (Your setup) · `link` · `links` (a block of its
+  `text` · `select` (a long one-of) · `door` · `status` · `link` · `links` (a block of its
   own: its title, then a button per page in `options` across its width, a9.1) · `action` (an export, P11) ·
   `custom` (a row its own package draws: Connect's switch, the store lines, the placing rules, Anki Miner's card, the
   credits…).
@@ -34,6 +34,7 @@ says and hands every change on through `change()`; it decides nothing.
 import copy
 import importlib.util
 import os
+import re
 import unicodedata
 from collections import namedtuple
 from collections.abc import Mapping
@@ -41,8 +42,21 @@ from collections.abc import Mapping
 from app import plan_rules, settings_manager
 from app.connect import settings_values
 from app.connect import known_signal, review_loop
+from app.qt import settings_ch_cards_strings as CARD_S
+from app.qt import settings_ch_flags_strings as FLAG_S
 from app.qt import settings_strings as S
+from app.qt import settings_ch_shelf_strings as SHELF
+from app.qt import settings_words_strings as WORDS_S
+from app.services import journey_settings as J
 from app.services import tools_found
+
+# S5: the *Your words* chapters' own strings laid over the shared table (BUILD-PLAN § 5.2 #19)
+S.ROWS.update(WORDS_S.ROWS)
+# S8: a chapter's own strings table laid over the shared one (BUILD-PLAN § 5.2 #19): Card look's rows' words; S10:
+# Ahead's and Flags'
+for _table, _own in ((S.ROWS, CARD_S.ROWS), (S.OPTIONS, CARD_S.OPTIONS), (S.OPTION_LINES, CARD_S.OPTION_LINES),
+                     (S.OPTION_TIPS, CARD_S.OPTION_TIPS), (S.ROWS, FLAG_S.ROWS)):
+    _table.update(_own)
 
 Section = namedtuple("Section", "id icon name")
 Row = namedtuple("Row",
@@ -58,19 +72,46 @@ BY_LANGUAGE = {"strategy_by_language": "strategy", "sentence_target_by_language"
 CHOSEN = "known_from_anki_chosen"                    # Kantan-B3: written beside its pick (`change`)
 SWAP_CHOSEN = "swap_in_place_chosen"                 # FS-2: written beside *Swap gives*' pick (`change`)
 
-# Fine-tune's three heads (Mado-EZA: EZ-4, SPEC-r2 §0.5; PROVISIONAL): the sections under Cards · Library · App, in the
-# page's order — Your setup above them all (Essentials takes it later); Connections under App until Tools takes it
-HEADS = (
-    ("cards", ("known", "anki", "junban", "backfill", "sentences", "level")),
-    ("library", ("content", "arrivals", "parsing", "reading", "export")),
-    ("app", ("connect", "app")),
+# S2 (the Settings revamp, BUILD-PLAN § 2; DESIGN-LANGUAGE): four acts over 13 chapters, in r7's order — each chapter a
+# question, its picture, a few rows and the fold. App sits in the shelf's act, as r7's list. S3 (the frame): the setup
+# route on top takes ★ Your setup's place (its five summaries retired), and Tools is last, in no act: its own screen
+# behind the *Settings · Tools* switch
+ACTS = (
+    ("words", ("know", "level", "words")),
+    ("sentences", ("focus", "line", "length", "spoil")),
+    ("cards", ("card", "ahead", "flags")),
+    ("shelf", ("library", "journey", "app")),
 )
+CHAPTERS = tuple(chapter for _act, chapters in ACTS for chapter in chapters)
+ROUTE = ("know", "level", "focus", "length", "spoil", "card", "ahead", "library")    # the setup route's eight, in order
+HEADS = ACTS
 HEAD_OF = {section: head for head, sections in HEADS for section in sections}
-_ICONS = {"setup": "star", "known": "words", "anki": "anki", "junban": "order", "backfill": "fill", "level": "level",
-          "parsing": "text", "content": "content", "arrivals": "inbox", "connect": "link", "reading": "reading",
-          "sentences": "sentence", "export": "export", "app": "app"}
-SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_])
-                 for id_ in ("setup",) + tuple(s for _head, sections in HEADS for s in sections))
+_ICONS = {"know": "words", "level": "level", "words": "text", "focus": "sentence", "line": "sentence",
+          "length": "sentence", "spoil": "reading", "card": "fill", "ahead": "anki", "flags": "order",
+          "library": "content", "journey": "reading", "app": "app", "tools": "link"}
+SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_]) for id_ in CHAPTERS + ("tools",))
+# Every section id before S2 -> the chapter that holds its rows now (`locate`: an old `open_setting` / `settings:`
+# target still lands; the targets test walks every caller). A section split over chapters goes where most of its rows went
+SECTION_MOVED = {"known": "know", "anki": "ahead", "junban": "tools", "backfill": "card", "parsing": "words",
+                 "content": "library", "arrivals": "library", "connect": "tools", "reading": "journey",
+                 "sentences": "focus", "export": "app", "setup": "know"}
+# S3: ★ Your setup's five summaries (retired: the route says it) -> the setting each one's *Change ›* went to
+ROW_MOVED = {"setup_known": "know", "setup_anki": "ahead", "setup_mining": "ahead", "setup_level": "level",
+             "setup_cards": "enable_junban",
+             # S11: *Check for updates* + *Update automatically* -> one choice, *Updates*
+             "update_check_enabled": "updates", "auto_update_enabled": "updates",
+             # S8: Backfill's four fills and 順's marks are one row of chips now (*Surasura adds*)
+             "backfill_patterns": "card_adds", "backfill_sentence": "card_adds", "backfill_furigana": "card_adds",
+             "backfill_pitch": "card_adds", "junban_tag_markers": "card_adds",
+             "set_up_again": "know"}       # S4: *Set up again* retired — *Walk it again* on the route, over Known words
+# The old sections whose name and tag still find their rows (S1: 順 Junban / Backfill; `find`): row id -> that section
+WAS_IN = {**{id_: "junban" for id_ in (
+              "enable_junban", "junban_scope", "junban_phrases", "junban_off_list", "junban_later_flag",
+              "junban_later_suspend", "junban_auto_reorder", "junban_auto_actions", "put_back",
+              "junban_write_frequency", "junban_frequency_field", "junban_write_freqsort", "junban_tag",
+              "junban_only_markers")},
+          **{id_: "backfill" for id_ in (
+              "card_adds", "junban_backfill_cards", "junban_backfill_replace", "junban_auto_backfill")}}
 
 # Doors no `OPENERS` entry held when this was written, and who brings each (the intent keeper's S8: none pending at
 # release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
@@ -85,8 +126,10 @@ PENDING_OPENERS = {
 # row with nothing to click — the test fails on one missing here). PL's logos sit beside the words, never in a slot.
 _LIVE, _CONNECT_ROWS, _RULES = "app.qt.settings_live", "app.qt.settings_connect", "app.qt.settings_rules"
 _STORE = "app.qt.settings_store"
+_SHELF = "app.qt.settings_ch_shelf"
+_WORDS = "app.qt.settings_ch_words"
+_SENTENCES = "app.qt.settings_ch_sentences"     # (S7's pictures are their rows' own controls: the rows stay hidden)
 FILLED_BY = {
-    "setup_known": _LIVE, "setup_anki": _LIVE, "setup_mining": _LIVE, "setup_level": _LIVE, "setup_cards": _LIVE,
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
     "connect_needs_miner": _LIVE,               # row 13
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
@@ -95,7 +138,7 @@ FILLED_BY = {
     "placing_rules": _RULES,
     "library_folders": "app.qt.settings_sources",          # --- SRC W1b: the folders read where they are
     "fresh_library": "app.qt.settings_sources",            # --- K7: *Sort again or start over…*
-    "mine_line": _STORE, "soon_line": _STORE, "set_up_again": _STORE,
+    "mine_line": _STORE, "soon_line": _STORE,
     "settings_file": "app.qt.settings_io",                 # --- a6: *Export settings…* · *Import settings…*
     "keep_watched": _STORE,                     # --- W-1: the library's *Keep studying watched episodes*
     "new_cards_from": _STORE,                   # --- Kyou-A: the library's *Learn two shows at once* (Mado-PZ2)
@@ -107,6 +150,13 @@ FILLED_BY = {
     "card_sound_add": _LIVE,                    # --- AUDIO-FILL: *Add sound* (+ its count)
     "card_sound_remove_ai": _LIVE,              # --- AUDIO-FILL: *Remove all AI audio…*
     "word_list": "app.qt.settings_word_list",   # --- WL-4: *Your word list* (its name, Change / Remove, its numbers)
+    # S2: each chapter's picture, drawn by its chapter file (BUILD-PLAN § 2, § 6)
+    "know_picture": _WORDS, "level_picture": _WORDS, "words_picture": _WORDS,      # S5 (level's: hidden, its control)
+    "focus_picture": _SENTENCES, "line_picture": _SENTENCES, "length_picture": _SENTENCES,
+    "spoil_picture": _SENTENCES, "card_picture": "app.qt.settings_ch_cards", "ahead_picture": "app.qt.settings_ch_flags",
+    "flags_picture": "pending: none — r7 draws no picture here, so it stays hidden (S10, L3)",
+    "library_picture": _SHELF, "journey_picture": _SHELF, "app_picture": _SHELF,      # S11 (L4): Your shelf
+    "new_episode": _SHELF,                      # S11: *A new episode*, over the placing rules' two defaults
 }
 
 
@@ -210,6 +260,12 @@ _JUNBAN = _module("modules.junban")
 _JUNBAN_ON = _all(_JUNBAN, _on("enable_junban"))
 
 
+def _card_shows(settings, language, ctx):
+    """S8: Card look's card — with 順 Junban on, or without its module (his card as it is, nothing to press). With the
+    module here and switched off it hides, so the chapter's stone still lands on 順's switch (716d6ffc)."""
+    return "modules.junban" not in ctx or _JUNBAN_ON(settings, language, ctx)
+
+
 def _first_applies(settings, language, ctx):
     """Q31: whether *Idioms and set phrases* takes part in Junban's reorder — Junban's own rule
     (`reposition.first_applies`, the one its run asks: Japanese, no *Only words marked*
@@ -256,9 +312,20 @@ def _connect_switch(settings, language, ctx):
     return tools_found.make_cards_shown(level, _CONNECT(settings, language, ctx))
 
 
-def _update_check(settings, language, ctx):
-    """*Update automatically* shows under *Check for updates* while it is on — the one rule the check obeys."""
-    return settings_manager.update_check_on(settings)
+# S11: *Updates*, one choice over two keys — the check (`settings_manager.update_check_on`: off sends no request) and
+# *Update automatically* under it. Off writes the check alone (the other is kept for the day it is back on)
+UPDATES = {"off": {"update_check_enabled": False},
+           "tell": {"update_check_enabled": True, "auto_update_enabled": False},
+           "auto": {"update_check_enabled": True, "auto_update_enabled": True}}
+
+
+def updates_choice(settings):
+    """*Updates* as the check reads it: "off" while the check is off, else "auto" or "tell" by *Update automatically*
+    (its default on, as `services.updates` reads it)."""
+    if not settings_manager.update_check_on(settings):
+        return "off"
+    auto = settings.get("auto_update_enabled", True) if hasattr(settings, "get") else True
+    return "auto" if auto is not False else "tell"
 
 
 def _needs_miner(settings, language, ctx):
@@ -267,7 +334,10 @@ def _needs_miner(settings, language, ctx):
 
 # --- the review loop's moves (Mado-LT) ------------------------------------------------------------------------------ #
 MOVE_FLAGS = tuple(range(1, 8))             # Anki's flags 1 … 7 (red, orange, green, blue, pink, turquoise, purple)
-MOVE_ROWS = ("known_from_anki", "loop_swap_flag", "loop_ignore_flag")     # the three move cards, in order
+# S12: switches whose On writes their key's False — *Your own cards first* over `junban_order_all` (Junban reads only
+# True as "in your list's order", `modules/junban/connect.py`)
+FLIPPED = frozenset({"junban_order_all"})
+MOVE_ROWS = ("loop_swap_flag", "loop_ignore_flag", "known_from_anki")     # the three move cards, in order (S10: r7's)
 
 
 def taken_flags(row, settings):
@@ -277,8 +347,33 @@ def taken_flags(row, settings):
     known = set(known_signal.terms(settings))
     if row.id == "known_from_anki":
         return {f"flag:{n}" for n in flags.values()}
-    other = flags[review_loop.IGNORE if row.id == "loop_swap_flag" else review_loop.SWAP]
-    return {other} | {int(t[5:]) for t in known if t.startswith("flag:")}
+    return {int(t[5:]) for t in known if t.startswith("flag:")}
+
+
+def flag_swap(row, settings, new):
+    """S10: Swap's or Ignore's pick of `new` -> the changes to write: the move's flag, and — `new` being the other
+    move's (as the reader reads it, or as the file holds it) — the other move takes this one's flag (one job per flag,
+    `review_loop.move_flags`; never shared). Only what moves is written ({} for this move's own flag). ValueError for
+    a flag *I know it* holds, or not one of Anki's seven."""
+    if row.id not in FLAG_KEYS_OF:
+        raise ValueError(f"not a move's flag: {row.id}")
+    if isinstance(new, bool) or new not in MOVE_FLAGS or new in taken_flags(row, settings):
+        raise ValueError(f"not a choice of {row.id}: {new!r}")
+    flags = review_loop.move_flags(settings)
+    mine, other = FLAG_KEYS_OF[row.id]
+    keys = review_loop.FLAG_KEYS
+    out = {}
+    if value_of(settings, keys[mine]) != new:
+        out[keys[mine]] = new
+    # the other's written too when it takes this one's flag — or when the file says other than the reader reads (a
+    # hand-edited clash or non-flag): the move the learner didn't touch keeps the flag it acted on
+    if flags[other] == new or value_of(settings, keys[other]) != flags[other]:
+        out[keys[other]] = flags[other] if flags[other] != new else flags[mine]    # (the reader's two differ)
+    return out
+
+
+FLAG_KEYS_OF = {"loop_swap_flag": (review_loop.SWAP, review_loop.IGNORE),
+                "loop_ignore_flag": (review_loop.IGNORE, review_loop.SWAP)}
 
 
 # --- the rows ------------------------------------------------------------------------------------------------------ #
@@ -289,280 +384,383 @@ def _row(id_, section, kind, keys=(), options=None, adv=False, group=None, sub=F
                tuple(reaches), target, bounds)
 
 
+def _drawn(settings, language, ctx):
+    return True
+
+
+def _picture(chapter, when=_never):
+    """A chapter's picture (S2): the first row of its block, a slot its chapter file fills (`FILLED_BY`). Hidden until
+    that file lands and gives it a `when` (`_drawn`: always); it holds no setting."""
+    return Row(f"{chapter}_picture", chapter, "custom", (), S.QUESTIONS.get(chapter, S.SECTIONS[chapter]), "", "", "",
+               None, False, None, False, when, (), (), None, None)
+
+
+def _shows(row):
+    """A chapter's picture shown (its chapter file has landed and fills it)."""
+    return row._replace(when=None)
+
+
+PICTURES = tuple(f"{chapter}_picture" for chapter in CHAPTERS)
+
+# --- Card look's chips (S8): Backfill's fills and 順's marks as one row, its value the chips pressed in ---------------- #
+CARD_ADDS = "card_adds"
+FILLS_KEY, MARKS_KEY = "junban_backfill_fills", "junban_tag_markers"
+MARKS = "marks"
+
+
+def card_chips(language):
+    """The chips a library in `language` shows, in r7's order: Backfill's fills that work in it (`backfill.FILLS`:
+    Chinese has Patterns and Examples), then Marks. () without the module."""
+    try:
+        from modules.junban import backfill
+    except ImportError:
+        return ()
+    return tuple(fill.key for fill in backfill.FILLS if language in fill.languages) + (MARKS,)
+
+
+def _card_picks(settings, language):
+    held = _held(settings, FILLS_KEY, language)
+    shown = card_chips(language)
+    return [key for key in shown if key in held or (key == MARKS and value_of(settings, MARKS_KEY) is True)]
+
+
+def _card_writes(settings, language, picks):
+    """{fills: the list, marks: bool} for the chips `picks`: a fill this language doesn't show (Readings in a Chinese
+    library) or a hand-edited one is kept as the file holds it."""
+    picks, shown = set(picks or ()), card_chips(language)
+    held = _held(settings, FILLS_KEY, language)
+    try:
+        from modules.junban import backfill
+        order = list(backfill.FILL_KEYS)
+    except ImportError:
+        order = []
+    kept = [key for key in held if key not in shown]
+    fills = [key for key in order if (key in picks and key in shown) or key in kept] + \
+        [key for key in kept if key not in order]
+    return {FILLS_KEY: fills, MARKS_KEY: MARKS in picks}
+
+
+def _chapter_words(*tables):
+    """S11 (BUILD-PLAN § 5.2 call 19): a chapter file's own strings table laid over `settings_strings`' (its `ROWS`,
+    `OPTIONS`, `OPTION_TIPS`), so every reader of a row's words reads them where it always did."""
+    for table in tables:
+        for name in ("ROWS", "OPTIONS", "OPTION_TIPS"):
+            getattr(S, name).update(getattr(table, name, {}))
+
+
+_chapter_words(SHELF)
+
+
 ROWS = (
-    # Your setup: five live summaries (P4), each *Change ›* to its section
-    _row("setup_known", "setup", "summary", target="known"),
-    _row("setup_anki", "setup", "summary", target="anki"),
-    _row("setup_mining", "setup", "summary", target="anki"),
-    _row("setup_level", "setup", "summary", target="level"),
-    _row("setup_cards", "setup", "summary", target="junban", when=_JUNBAN),
-
-    # Known words: one road, its rows under it
-    _row("known_road", "known", "choice", options=("anki", "import")),
-    _row("anki_decks", "known", "door", sub=True, when=_road("anki"), door=("anki",),
+    # S2 (the Settings revamp, BUILD-PLAN § 2): one block per chapter, in the r7 order — a chapter's slice edits only its
+    # own block. In each: its picture (empty until its chapter file lands), the rows in sight, then the fold (`adv`).
+    # ── know: *Where are the words you already know?* ────────────────────────────────────────────────────────────── #
+    _picture("know", _drawn),
+    _row("anki_connection", "know", "status"),
+    # one road, its rows under it
+    _row("known_road", "know", "choice", options=("anki", "import")),
+    _row("anki_decks", "know", "door", sub=True, when=_road("anki"), door=("anki",),
          reaches=("anki_sync_decks", "anki_sync_fields")),
-    _row("anki_sync_auto", "known", "toggle", ("anki_sync_auto",), sub=True, when=_road("anki")),
-    _row("anki_auto_generate", "known", "toggle", ("anki_auto_generate",), sub=True, when=_road("anki")),
-    _row("known_import", "known", "door", sub=True, when=_road("import"), door=("migaku", "jiten", "apkg_known")),
-    _row("words_to_leave_out", "known", "door", door=("word-lists",)),
+    # S5: *Start from a list* — a head start beside Anki (r7), on either road
+    _row("known_import", "know", "door", sub=True, door=("migaku", "jiten", "apkg_known")),
+    _row("anki_sync_auto", "know", "toggle", ("anki_sync_auto",), adv=True, when=_road("anki")),
+    _row("anki_auto_generate", "know", "toggle", ("anki_auto_generate",), adv=True, when=_road("anki")),
+    _row("words_to_leave_out", "know", "door", adv=True, door=("word-lists",)),
 
-    # Anki & mining (SETTINGS-PASS, 3.0.22; the sub-groups' names PROVISIONAL): *Your cards* (what you get), *While you
-    # review* (your moves in Anki), *How mining runs* (when and how much), *Cards already in Anki*, then More options
-    _row("anki_connection", "anki", "status", group="your_cards"),
-    _row("connect_enabled", "anki", "custom", ("connect_enabled",), when=_connect_switch),  # P5: Connect's switch
-    _row("connect_needs_miner", "anki", "status", when=_needs_miner),                        # row 13: until it's found
-    _row("new_cards_a_day", "anki", "custom", ("words_per_day",), bounds=(0, None)),       # P9: Anki's own value
-    # Kantan-SD (the mining model's sentence dial; PROVISIONAL words): which sentence each card is cut from
-    _row("connect_sentence_dial", "anki", "choice", ("connect_sentence_dial",), options=("best", "nearest"),
-         when=_CONNECT),
-    # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row moved here from App › Beta,
-    # still BETA: its switch, the setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove*
-    # (`modules.irodori.qt_settings`); a Japanese library only (the voice reads Japanese). Its slot is made whatever the
-    # module, so its header stands over the two rows under it too: one *Card sound* (SETTINGS-PASS: a header on each
-    # of the three drew it three times)
-    _row("ai_audio", "anki", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"), group="card_sound",
-         when=_all(_module("modules.irodori"), _ja)),
-    # AUDIO-FILL (3.0.21, Sonic § 106 decisions 9 + 10; PROVISIONAL words): *Add sound* — real sound on every card
-    # that can get it now, its count beside it (`card_sound.counted`) — and *Remove all AI audio…* (count first, then
-    # the sheet; a copy kept, Undo in the toast). Real sound needs no AI voice: both languages; the AI's row, Japanese
-    _row("card_sound_add", "anki", "custom", when=_CONNECT),
-    _row("card_sound_remove_ai", "anki", "custom", when=_all(_CONNECT, _ja)),
-    # Mado-LT (3.0.18; WL mock 04, PROVISIONAL words): *While you review* — the three moves, one formula each: the move
-    # = what you do to its card in Anki. Known is *Count as known in Anki* (Kotoba-WS2: *Count suspended cards as known*
-    # folded in; one key, always shown — with Make cards for me and Automation on, Connect's signal reads every card in
-    # the picked states, off the known-words sync reads the studied ones, `anki_sync.counted_suspended`), moved here
-    # from Known words' More options (one home). Swap and Ignore: a suspended card's flag, read only while Connect is
-    # on (`anki_sync.read_known_signal`); a flag one move holds is never another's pick (`options`), and the reader
-    # decides what a clash means (`review_loop.move_flags`)
-    _row("known_from_anki", "anki", "tablets", ("known_from_anki",), group="loop",
-         options=tuple(term for term, _label in settings_values.KNOWN)),
-    # Mado-LT 4: a list, not three side by side — its longest words, and a held fourth (順's *5 minutes after*), set
-    # side by side at Large text were wider than a small window's page: opening the fold widened the page past its
-    # view (its right edge cut off) and laid and painted it all again
-    _row("loop_swap_flag", "anki", "select", ("loop_swap_flag",), options=MOVE_FLAGS, when=_CONNECT),
-    # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md),
-    # under its flag: *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
-    _row("swap_in_place", "anki", "choice", ("swap_in_place",), options=(True, False), sub=True, when=_CONNECT),
-    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): what Swap gives a card Surasura didn't make —
-    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
-    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
-    _row("swap_not_ours", "anki", "choice", ("swap_not_ours",), options=("ask", "same", "new"), sub=True,
-         when=_all(_CONNECT, _on("swap_in_place"))),
-    _row("loop_ignore_flag", "anki", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
-    _row("mine_line", "anki", "custom", when=_CONNECT, group="from_library"),               # P6: the store's line
-    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
-    # (above *Keep up to*: Tidy and REMAKE stay that row's sub-rows)
-    _row("connect_prestudied_only", "anki", "toggle", ("connect_prestudied_only",), when=_CONNECT),
-    _row("connect_backlog_cap", "anki", "number", ("connect_backlog_cap",), when=_CONNECT, bounds=(0, 5000)),
-    _row("connect_tidy", "anki", "action", sub=True, when=_CONNECT),        # Kyou-SH2: *Tidy now* (PROVISIONAL)
-    _row("connect_remake", "anki", "action", sub=True, when=_CONNECT),      # REMAKE: *Make my new cards again…*
-    _row("connect_open_anki", "anki", "choice", ("connect_open_anki",), options=(False, True), when=_CONNECT),
-    _row("new_cards_from", "anki", "custom"),          # Kyou-A: the library's option, a switch the store draws
-    _row("connect_send_grammar", "anki", "toggle", ("connect_send_grammar",), when=_CONNECT),
-    # Zh-C (CLAUDE.md §1): Chinese cards' word audio — the word sent to Google — only while this is on
-    _row("connect_zh_word_audio", "anki", "toggle", ("connect_zh_word_audio",), when=_all(_CONNECT, _zh)),
-    # Kantan-B2 (PROVISIONAL): the words whose cards you deleted in Anki, never made again — each with *Allow again*
-    _row("unmined_words", "anki", "door", when=_CONNECT, door=("unmined-words",)),
-    # Q29: *Your own cards* — first, or in the list's order — and, under it, the tag that marks them (it keeps them
-    # from being suspended under either choice, so it is never greyed)
-    _row("junban_order_all", "anki", "choice", ("junban_order_all",), options=(False, True), group="in_anki",
-         when=_all(_CONNECT, _JUNBAN)),
-    _row("junban_own_tag", "anki", "text", ("junban_own_tag",), sub=True, when=_all(_CONNECT, _JUNBAN)),
-    _row("connect_trust_timing", "anki", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),
-    # Michi-T1 (Sonic 2026-11-17; PROVISIONAL words): every episode's audio heard before its cards, under More options
-    _row("connect_spot_every_episode", "anki", "toggle", ("connect_spot_every_episode",), adv=True, when=_CONNECT),
-    # Kantan-MO (the mining model, PROVISIONAL words): your level decides which words get cards; this makes cards for
-    # every new word of an episode, past your level too (they count toward *Keep up to*) — *Words to make cards from*
-    # retired
-    _row("connect_every_word", "anki", "toggle", ("connect_every_word",), adv=True, when=_CONNECT),
-    # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
-    # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
-    _row("connect_card_pace", "anki", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
-         when=_CONNECT),
-    _row("anki_sync_delay_min", "anki", "select", ("anki_sync_delay_min",), adv=True, group="anki"),
-    _row("automation", "anki", "toggle", ("logic.automation",), adv=True),
-    _row("journey_settle_s", "anki", "number", ("journey_settle_s",), adv=True, bounds=(0, None)),
-    _row("journey_settle_battery_s", "anki", "number", ("journey_settle_battery_s",), adv=True, bounds=(0, None)),
-    _row("connect_anki_miner_profile", "anki", "text", ("connect_anki_miner_profile",), adv=True, when=_CONNECT),
-    # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
-    # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
-    _row("connect_video_folders", "anki", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
-    _row("anki_connect_url", "anki", "text", ("anki_connect_url",), adv=True),
-
-    # Junban (with modules/junban; its rows follow the switch, Put Anki back stays: N3)
-    _row("enable_junban", "junban", "toggle", ("enable_junban",), when=_JUNBAN),
-    # a9.1: Junban's window has one door, here (it held *Preview order* on a row of its own too)
-    _row("junban_scope", "junban", "choice", ("junban_scope",), options=("deck", "all"), when=_JUNBAN_ON,
-         door=("junban",), reaches=("junban_deck", "junban_word_fields")),
-    # Q31 (Japanese only); the unlocking word first is no switch since the mining model (Kyou-MO: always)
-    _row("junban_phrases", "junban", "toggle", ("junban_phrases",), when=_JUNBAN_FIRST),
-    # Kyou-MO (F24, PROVISIONAL words): one switch for your own cards not on the list — Leave · At the back · Set
-    # aside (Surasura's are never set aside); under Set aside, what it does beside its tag
-    _row("junban_off_list", "junban", "choice", ("junban_off_list",), options=("leave", "back", "aside"),
-         group="not_on_list", when=_JUNBAN_ON),
-    _row("junban_later_flag", "junban", "toggle", ("junban_later_flag",), sub=True, when=_all(_JUNBAN_ON, _aside)),
-    _row("junban_later_suspend", "junban", "toggle", ("junban_later_suspend",), sub=True,
-         when=_all(_JUNBAN_ON, _aside)),
-    _row("junban_auto_reorder", "junban", "toggle", ("junban_auto_reorder",), when=_JUNBAN_ON),
-    _row("junban_auto_actions", "junban", "toggle", ("junban_auto_actions",), when=_JUNBAN_ON),
-    _row("put_back", "junban", "door", when=_JUNBAN, door=("put-back",)),
-    _row("junban_write_frequency", "junban", "toggle", ("junban_write_frequency",), adv=True, when=_JUNBAN_ON),
-    _row("junban_frequency_field", "junban", "text", ("junban_frequency_field",), adv=True, sub=True,
-         when=_JUNBAN_ON),
-    _row("junban_write_freqsort", "junban", "toggle", ("junban_write_freqsort",), adv=True, when=_JUNBAN_ON),
-    _row("junban_tag", "junban", "text", ("junban_tag",), adv=True, when=_JUNBAN_ON),
-    _row("junban_tag_markers", "junban", "toggle", ("junban_tag_markers",), adv=True, when=_JUNBAN_ON),
-    # IK-4: ✦ ⚖ 📖 as glyph tablets, each picked one ticked (Q31's rule: never a choice's vein)
-    _row("junban_only_markers", "junban", "tablets", ("junban_only_markers",), options=("star", "lopsided", "reading"),
-         adv=True, when=_JUNBAN_ON),
-    _row("junban_chunk_size", "junban", "number", ("junban_chunk_size",), adv=True, when=_JUNBAN_ON, bounds=(1, None)),
-
-    # Backfill (with modules/junban; hides with Junban's switch, as in 2.4: N3)
-    _row("backfill_patterns", "backfill", "toggle", ("junban_backfill_fills",), options=("patterns",),
-         when=_JUNBAN_ON),
-    _row("backfill_sentence", "backfill", "toggle", ("junban_backfill_fills",), options=("sentence",),
-         when=_JUNBAN_ON),
-    _row("backfill_furigana", "backfill", "toggle", ("junban_backfill_fills",), options=("furigana",),
-         when=_JUNBAN_ON),
-    _row("backfill_pitch", "backfill", "toggle", ("junban_backfill_fills",), options=("pitch",),
-         when=_JUNBAN_ON),
-    # a9.1: Backfill's window has one door, here (it had three: the deck, Preview, the fields)
-    _row("junban_backfill_cards", "backfill", "choice", ("junban_backfill_cards",), options=("all", "new"),
-         when=_JUNBAN_ON, door=("backfill",),
-         reaches=("junban_backfill_deck", "junban_backfill_fields", "junban_backfill_note_languages")),
-    _row("junban_backfill_replace", "backfill", "toggle", ("junban_backfill_replace",), when=_JUNBAN_ON),
-    _row("junban_auto_backfill", "backfill", "toggle", ("junban_auto_backfill",), when=_JUNBAN_ON),
-
-    # Level (New words a day went to Anki & mining's *New cards a day*: G1.2-5)
+    # ── level: *How rare is too rare?* (New words a day went to *New cards a day*: G1.2-5) ─────────────────────────── #
+    _picture("level"),
     _row("level", "level", "slider", ("logic.selection.band", "logic.selection.auto")),
     # Kantan-MO (ROLES.md: the list's): one study order for Connect, 順 and the journey (順's *Order* moved here)
     _row("study_order", "level", "choice", ("study_order",), options=("content", "priority")),
     # WL-4 (WHITELIST § 3.1, Q7): *Choose words by* Level · Coverage % · Word list, each language its own; one sub-row
     # shows for the choice — Coverage %'s target, or the list's own row (drawn by `settings_word_list`)
-    _row("strategy", "level", "choice", ("strategy_by_language",), options=settings_manager.STRATEGIES),
+    _row("strategy", "level", "choice", ("strategy_by_language",), options=settings_manager.STRATEGIES, adv=True),
     # COVERAGE-SENT: the share of sentences with no new word (the row keeps its id: its strings, its reveal)
-    _row("target_coverage", "level", "number", ("sentence_target_by_language",), sub=True, when=_coverage,
+    _row("target_coverage", "level", "number", ("sentence_target_by_language",), adv=True, sub=True, when=_coverage,
          bounds=(1, 100)),
-    _row("word_list", "level", "custom", sub=True, when=_list),
+    _row("word_list", "level", "custom", adv=True, sub=True, when=_list),
     _row("min_count", "level", "number", ("logic.selection.min_count",), adv=True, bounds=(1, None)),
     # HOURS-REAL (PROVISIONAL words): books count at the learner's reading speed in the readout's hours
     _row("chars_per_minute", "level", "number", ("logic.selection.chars_per_minute",), adv=True, bounds=(30, 3000)),
     _row("minutes_per_file", "level", "number", ("logic.selection.minutes_per_file",), adv=True, bounds=(1, None)),
     _row("auto_max_words", "level", "number", ("logic.selection.auto_max_words",), adv=True, bounds=(1, None)),
 
-    # Language & Parsing (05 §5.7): the script and a show's own names for Chinese, Ignore names and the songs for
-    # both, the rest Japanese only
-    _row("zh_script", "parsing", "choice", ("zh_script",), options=("asis", "s", "t"), when=_zh),
-    _row("paren_readings", "parsing", "choice", ("logic.paren_readings",), options=("hiragana", "any", "off"),
+    # ── words: *What counts as one word?* (05 §5.7: the script and a show's own names for Chinese, Ignore names and
+    # the songs for both, the rest Japanese only) ──────────────────────────────────────────────────────────────────── #
+    _picture("words", _drawn),
+    _row("ignore_names", "words", "toggle", ("logic.ignore_names",)),         # both languages
+    _row("phrase_rows", "words", "toggle", ("logic.phrase_rows",), when=_ja),
+    _row("count_song_lyrics", "words", "toggle", ("logic.count_song_lyrics",)),         # Kotoba-OP: both languages
+    _row("zh_script", "words", "choice", ("zh_script",), options=("asis", "s", "t"), adv=True, when=_zh),
+    _row("paren_readings", "words", "choice", ("logic.paren_readings",), options=("hiragana", "any", "off"), adv=True,
          when=_ja),
-    _row("names_katakana", "parsing", "toggle", ("logic.names_katakana",), group="names", when=_ja),
-    _row("names_recurring", "parsing", "toggle", ("logic.names_recurring",), when=_ja),
-    _row("names_kanji", "parsing", "toggle", ("logic.names_kanji",), when=_ja),
-    _row("names_work_terms", "parsing", "toggle", ("logic.names_work_terms",), when=_ja),
-    _row("names_zh_terms", "parsing", "toggle", ("logic.names_zh_terms",), group="names", when=_zh),   # NAMES-ZH-1
-    _row("ignore_names", "parsing", "toggle", ("logic.ignore_names",)),       # both languages since NAMES-ZH-1
-    _row("phrases_and_titles", "parsing", "toggle", ("logic.phrases_and_titles",), group="words_phrases", when=_ja),
-    _row("pronoun_bases", "parsing", "toggle", ("logic.pronoun_bases",), when=_ja),
-    _row("phrase_rows", "parsing", "toggle", ("logic.phrase_rows",), when=_ja),
-    _row("exclude_single", "parsing", "toggle", ("exclude_single",), when=_ja),
-    _row("count_song_lyrics", "parsing", "toggle", ("logic.count_song_lyrics",)),       # Kotoba-OP: both languages
-    _row("how_parsing_works", "parsing", "link"),
+    _row("names_katakana", "words", "toggle", ("logic.names_katakana",), adv=True, when=_ja),
+    _row("names_recurring", "words", "toggle", ("logic.names_recurring",), adv=True, when=_ja),
+    _row("names_kanji", "words", "toggle", ("logic.names_kanji",), adv=True, when=_ja),
+    _row("names_work_terms", "words", "toggle", ("logic.names_work_terms",), adv=True, when=_ja),
+    _row("names_zh_terms", "words", "toggle", ("logic.names_zh_terms",), adv=True, when=_zh),
+    _row("phrases_and_titles", "words", "toggle", ("logic.phrases_and_titles",), adv=True, when=_ja),
+    _row("pronoun_bases", "words", "toggle", ("logic.pronoun_bases",), adv=True, when=_ja),
+    _row("exclude_single", "words", "toggle", ("exclude_single",), adv=True, when=_ja),
+    _row("how_parsing_works", "words", "link", adv=True),
 
-    # Content
-    _row("target_language", "content", "choice", ("target_language",), options=LANGUAGES),
-    _row("soon_line", "content", "custom"),                                                 # P6: the store's line
-    _row("keep_watched", "content", "custom"),                     # W-1: the library's option, a toggle the store draws
-    # SRC W1b: the store's sources, read where they are; row 32: a summary here, the folders in their own window
-    _row("library_folders", "content", "custom", door=("library-folders",)),
-    _row("fresh_library", "content", "custom"),                       # K7: the library set aside, the folders read again
-    # Sonic 2026-11-05 (the mock's rows): what ▶ opens a file with, what finishing does to its cards — each its name
-    # on one line, its choices under it (`STACKED`); the program kept beside the choice (`PROGRAM_ROWS`)
-    _row("open_video", "content", "choice", ("open_video",), options=("default", "program"),
-         reaches=("open_video_program",)),
-    _row("open_book", "content", "choice", ("open_book",), options=("default", "program"),
-         reaches=("open_book_program",)),
-    _row("finish_cards", "content", "choice", ("finish_cards",), options=settings_manager.FINISH_CARDS),
-    _row("split_books_by", "content", "choice", ("split_books_by",), options=("chapters", "even")),
-    _row("split_length", "content", "number", ("split_length",), bounds=(1, None)),
-    _row("known_score", "content", "choice", ("known_score",), options=("words", "sentences")),   # COMPREHENSION-1
-    _row("use_every_core", "content", "toggle", ("use_every_core",), adv=True),      # K5 C4: big first reads
-    _row("enable_youtube_transcripts", "content", "toggle", ("enable_youtube_transcripts",), when=_YOUTUBE),
-    # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on
-    _row("enable_youtube_preview", "content", "toggle", ("enable_youtube_preview",), when=_YOUTUBE,
-         door=("youtube-preview",)),
-
-    # New arrivals: one line per source, merged per key with the defaults (D30, RD-S16; a default's Wait is kept)
-    _row("placing_rules", "arrivals", "custom", ("placing_rules",),
-         options=("wait", "top", "after-show", "soon", "goal", "finished")),
-
-    # Connections (docked)
-    _row("anki_miner", "connect", "custom", ("connect_anki_miner_path",)),                   # P8: Anki Miner's card
-    _row("practice_ai", "connect", "custom"),                  # A6 (H9): Copy, per AI app, for the practice server
-    _row("practice_keep_rounds", "connect", "toggle", ("practice_keep_rounds",), sub=True),   # A6: saved rounds
-    _row("hato", "connect", "status", group="houseki"),
-    _row("ukai", "connect", "status", when=_module("ukai_on")),     # UKAI-S2: off until Ukai 1.0; under hato's name
-    _row("jimaku", "connect", "status", when=_never),          # row 13: hidden until hato hands its key over
-    _row("anilist", "connect", "status", when=_never),         # row 13: hidden until AniList's import is built
-    # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*
-    _row("covers_download", "content", "toggle", ("covers_download",)),      # (EZ-4 §2.4: read with Content)
-    _row("remove_downloaded_covers", "content", "action", sub=True),
-    # --- end W3.2 L3
-    _row("more_from_houseki", "connect", "status", when=_never),   # row 13: hidden until a tool is listed there
-
-    # Journey
-    _row("theme", "reading", "select", ("theme",),
-         options=("Default (Dark)", "Dark Flow", "Midnight (Vibrant)", "Modern Light")),
-    _row("open_app_mode", "reading", "toggle", ("open_app_mode",)),
-    _row("source_display", "reading", "choice", ("source_display",), options=("off", "icon", "filename", "full")),
-    _row("word_search_enabled", "reading", "toggle", ("word_search_enabled",), when=_ja),   # Nadeshiko: Japanese
-    _row("anki_backlog_on_generate", "reading", "toggle", ("anki_backlog_on_generate",), when=_anki_set_up),
-    _row("line_player", "reading", "toggle", ("line_player",)),            # the journey's line player
-    _row("word_search_category", "reading", "choice", ("word_search_category",),
-         options=("all", "anime", "liveaction", "youtube"), adv=True, when=_ja),
-    _row("enable_koe", "reading", "toggle", ("enable_koe",), adv=True, when=_KOE),
-    _row("koe_door", "reading", "door", adv=True, sub=True, when=_KOE, door=("koe",),
-         reaches=("koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap")),
-
-    # Sentences
-    _row("sentence_length", "sentences", "range", ("logic.context.min_chars", "logic.context.preferred_max_chars"),
-         bounds=(0, None)),
-    _row("max_contexts", "sentences", "number", ("logic.context.max_contexts",), bounds=(1, 10)),
-    _row("ensure_audio_example", "sentences", "toggle", ("ensure_audio_example",)),
-    # SPOILER-SAFE (Sonic 2026-12-08): *Spoilers* — how far past what you've watched a chosen sentence may come from
-    _row("spoilers", "sentences", "choice", ("logic.spoilers",), options=("allowed", "next", "none")),
-    _row("max_chars", "sentences", "number", ("logic.context.max_chars",), adv=True, bounds=(1, None)),
+    # ── focus: *What are you practicing?* ─────────────────────────────────────────────────────────────────────────── #
+    _picture("focus"),
     # SOURCE-PREF: *Sentences from*, a line per kind of content and the presets (`SOURCE_PRESETS`), with *Spoken words
     # count double* (Japanese only) — one row, its two keys
-    _row("sentence_sources", "sentences", "levels", ("logic.sentence_sources", "logic.sentence_sources_spoken"),
+    _row("sentence_sources", "focus", "levels", ("logic.sentence_sources", "logic.sentence_sources_spoken")),
+
+    # ── line: *Which line goes on your card?* ─────────────────────────────────────────────────────────────────────── #
+    _picture("line"),
+    # Kantan-SD (the mining model's sentence dial; PROVISIONAL words): which sentence each card is cut from
+    _row("connect_sentence_dial", "line", "choice", ("connect_sentence_dial",), options=("best", "nearest"),
+         when=_CONNECT),
+    # J-SET: *Up to* is *Sentences per word* (the old `max_contexts` row's key, 1–10 or All: table Q3, Q8)
+    _row("sentences_per_word", "line", "select", (J.SENTENCES,), options=J.SENTENCE_CHOICES, adv=True),
+    _row("ensure_audio_example", "line", "toggle", ("ensure_audio_example",), adv=True),
+
+    # ── length: *Which length do you like most?* ──────────────────────────────────────────────────────────────────── #
+    _picture("length"),
+    _row("sentence_length", "length", "range", ("logic.context.min_chars", "logic.context.preferred_max_chars"),
+         bounds=(0, None)),
+    _row("max_chars", "length", "number", ("logic.context.max_chars",), bounds=(20, None)),     # (Short's top: S12)
+
+    # ── spoil: *Spoilers on your cards?* ──────────────────────────────────────────────────────────────────────────── #
+    _picture("spoil"),
+    # SPOILER-SAFE (Sonic 2026-12-08): *Spoilers* — how far past what you've watched a chosen sentence may come from
+    _row("spoilers", "spoil", "choice", ("logic.spoilers",), options=("allowed", "next", "none")),
+    _row("keep_watched", "spoil", "custom"),                       # W-1: the library's option, a toggle the store draws
+
+    # ── card: *How should your card look?* (Backfill, with modules/junban; hides with Junban's switch, as in 2.4: N3) ─ #
+    # S8 (r7; DESIGN-LANGUAGE § 2.2): one card — his newest, or the sample — drawn by `settings_ch_cards`, shown with 順
+    # on or without its module (`_card_shows`); *Surasura adds* as chips; *into* and *when* as two tiles each
+    _picture("card")._replace(when=_card_shows),
+    _row(CARD_ADDS, "card", "tablets", (FILLS_KEY, MARKS_KEY), when=_JUNBAN_ON),
+    _row("junban_backfill_replace", "card", "choice", ("junban_backfill_replace",), options=(False, True),
+         when=_JUNBAN_ON),
+    _row("junban_auto_backfill", "card", "choice", ("junban_auto_backfill",), options=(True, False), when=_JUNBAN_ON),
+    # a9.1: Backfill's window has one door, here (it had three: the deck, Preview, the fields)
+    _row("junban_backfill_cards", "card", "choice", ("junban_backfill_cards",), options=("all", "new"), adv=True,
+         when=_JUNBAN_ON, door=("backfill",),
+         reaches=("junban_backfill_deck", "junban_backfill_fields", "junban_backfill_note_languages")),
+    _row("connect_send_grammar", "card", "toggle", ("connect_send_grammar",), adv=True, when=_CONNECT),
+    # Zh-C (CLAUDE.md §1): Chinese cards' word audio — the word sent to Google — only while this is on
+    _row("connect_zh_word_audio", "card", "toggle", ("connect_zh_word_audio",), adv=True, when=_all(_CONNECT, _zh)),
+    # AUDIO-FILL (3.0.21, Sonic § 106 decisions 9 + 10; PROVISIONAL words): *Add sound* — real sound on every card
+    # that can get it now, its count beside it (`card_sound.counted`) — and *Remove all AI audio…* (count first, then
+    # the sheet; a copy kept, Undo in the toast). Real sound needs no AI voice: both languages; the AI's row, Japanese
+    _row("card_sound_add", "card", "custom", adv=True, when=_CONNECT),
+    _row("card_sound_remove_ai", "card", "custom", adv=True, when=_all(_CONNECT, _ja)),
+    # IK-4: ✦ ⚖ 📖 as glyph tablets, each picked one ticked (Q31's rule: never a choice's vein)
+    _row("junban_only_markers", "card", "tablets", ("junban_only_markers",), options=("star", "lopsided", "reading"),
+         adv=True, when=_JUNBAN_ON),
+    _row("junban_write_frequency", "card", "toggle", ("junban_write_frequency",), adv=True, when=_JUNBAN_ON),
+    _row("junban_frequency_field", "card", "text", ("junban_frequency_field",), adv=True, sub=True,
+         when=_JUNBAN_ON),
+    _row("junban_write_freqsort", "card", "toggle", ("junban_write_freqsort",), adv=True, when=_JUNBAN_ON),
+    _row("junban_tag", "card", "text", ("junban_tag",), adv=True, when=_JUNBAN_ON),
+
+    # ── ahead: *How far ahead should cards be ready?* ─────────────────────────────────────────────────────────────── #
+    # S10 (r7): Ahead's three starts, drawn by `settings_ch_flags` through setup's own writes (`START_SIZES`); the
+    # three values they write sit in the fold, for a hand-set start
+    _picture("ahead")._replace(when=_CONNECT),
+    _row("connect_enabled", "ahead", "custom", ("connect_enabled",), when=_connect_switch),  # P5: Connect's switch
+    _row("connect_needs_miner", "ahead", "status", when=_needs_miner),                       # row 13: until it's found
+    _row("new_cards_a_day", "ahead", "custom", ("words_per_day",), bounds=(0, None)),       # P9: Anki's own value
+    _row("connect_open_anki", "ahead", "choice", ("connect_open_anki",), options=(False, True), when=_CONNECT),
+    # S10: the three values the starts write, in the fold — a hand-set start lights no tile
+    _row("mine_line", "ahead", "custom", adv=True, when=_CONNECT),       # P6: the store's line
+    # PRESTUDIED-MINE (3.0.20, Sonic § 101 2; PROVISIONAL words): Connect waits for the journey's pre-studied mark
+    _row("connect_prestudied_only", "ahead", "toggle", ("connect_prestudied_only",), adv=True, when=_CONNECT),
+    _row("connect_backlog_cap", "ahead", "number", ("connect_backlog_cap",), adv=True, when=_CONNECT,
+         bounds=(0, 5000)),
+    # SETTINGS-PASS (3.0.22, PROVISIONAL words): *While cards are made* — how hard Anki Miner works, one choice for what
+    # *Clips cut at once* and App › Beta's *Run Anki Miner at low priority* asked (`settings_manager.card_pace`)
+    _row("connect_card_pace", "ahead", "choice", ("connect_card_pace",), options=settings_manager.CARD_PACES, adv=True,
+         when=_CONNECT),
+    _row("new_cards_from", "ahead", "custom", adv=True),        # Kyou-A: the library's option, a switch the store draws
+    # Q29: *Your own cards first* — and, under it, the tag that marks them (it keeps them from being suspended either
+    # way, so it is never greyed). S12 (Sonic 2026-12-16): one switch, on — On writes False (first), Off True (`FLIPPED`)
+    _row("junban_order_all", "ahead", "toggle", ("junban_order_all",), adv=True, when=_all(_CONNECT, _JUNBAN)),
+    _row("junban_own_tag", "ahead", "text", ("junban_own_tag",), adv=True, sub=True, when=_all(_CONNECT, _JUNBAN)),
+    _row("connect_trust_timing", "ahead", "toggle", ("connect_trust_timing",), adv=True, when=_CONNECT),
+    # Michi-T1 (Sonic 2026-11-17; PROVISIONAL words): every episode's audio heard before its cards, in the fold
+    _row("connect_spot_every_episode", "ahead", "toggle", ("connect_spot_every_episode",), adv=True, when=_CONNECT),
+    # Kantan-MO (the mining model, PROVISIONAL words): your level decides which words get cards; this makes cards for
+    # every new word of an episode, past your level too (they count toward *Keep up to*) — *Words to make cards from*
+    # retired
+    _row("connect_every_word", "ahead", "toggle", ("connect_every_word",), adv=True, when=_CONNECT),
+    # a7 (DIAGNOSIS 5): the library's own folders are always searched, so a folder here is only an extra —
+    # SETTINGS-PASS: *Videos kept elsewhere* (only card clips and pictures read it, `connect/videos.py`)
+    _row("connect_video_folders", "ahead", "list", ("connect_video_folders",), adv=True, when=_CONNECT),
+    _row("automation", "ahead", "toggle", ("logic.automation",), adv=True),
+    _row("anki_sync_delay_min", "ahead", "select", ("anki_sync_delay_min",), adv=True),
+    _row("connect_tidy", "ahead", "action", adv=True, when=_CONNECT),      # Kyou-SH2: *Tidy now* (PROVISIONAL)
+    _row("connect_remake", "ahead", "action", adv=True, when=_CONNECT),    # REMAKE: *Make my new cards again…*
+    _row("anki_connect_url", "ahead", "text", ("anki_connect_url",), adv=True),
+
+    # ── flags: *In Anki, how do you tell Surasura?* ───────────────────────────────────────────────────────────────── #
+    # Mado-LT (3.0.18; WL mock 04, PROVISIONAL words): the three moves, one formula each: the move = what you do to its
+    # card in Anki. Known is *Count as known in Anki* (Kotoba-WS2: *Count suspended cards as known* folded in; one key,
+    # always shown — with Make cards for me and Automation on, Connect's signal reads every card in the picked states,
+    # off the known-words sync reads the studied ones, `anki_sync.counted_suspended`). Swap and Ignore: a suspended
+    # card's flag, read only while Connect is on (`anki_sync.read_known_signal`); a flag one move holds is never
+    # another's pick (`options`), and the reader decides what a clash means (`review_loop.move_flags`)
+    _picture("flags"),
+    # Mado-LT 4: a list, not three side by side — its longest words, and a held fourth (順's *5 minutes after*), set
+    # side by side at Large text were wider than a small window's page: opening the fold widened the page past its
+    # view (its right edge cut off) and laid and painted it all again
+    _row("loop_swap_flag", "flags", "select", ("loop_swap_flag",), options=MOVE_FLAGS, when=_CONNECT),
+    _row("loop_ignore_flag", "flags", "select", ("loop_ignore_flag",), options=MOVE_FLAGS, when=_CONNECT),
+    # S10 (r7): Swap, Ignore, then *I know it* — each drawn by `settings_ch_flags` (a seven-flag picker; Suspended ·
+    # Marked + ＋ flag), the rows keeping their kinds
+    _row("known_from_anki", "flags", "tablets", ("known_from_anki",),
+         options=tuple(term for term, _label in settings_values.KNOWN)),
+    # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md):
+    # *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
+    _row("swap_in_place", "flags", "choice", ("swap_in_place",), options=(True, False), adv=True, when=_CONNECT),
+    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make —
+    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
+    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
+    _row("swap_not_ours", "flags", "choice", ("swap_not_ours",), options=("ask", "same", "new"), adv=True, sub=True,
+         when=_all(_CONNECT, _on("swap_in_place"))),
+    # Kantan-B2 (PROVISIONAL): the words whose cards you deleted in Anki, never made again — each with *Allow again*
+    _row("unmined_words", "flags", "door", adv=True, when=_CONNECT, door=("unmined-words",)),
+
+    # ── library: *Where are your shows and books?* ────────────────────────────────────────────────────────────────── #
+    # S11: the picture is your folders, one line each (`settings_ch_shelf.FolderList`)
+    _shows(_picture("library")),
+    # SRC W1b: the store's sources, read where they are; row 32: a summary here, the folders in their own window
+    _row("library_folders", "library", "custom", door=("library-folders",)),
+    # S11: *A new episode* — Joins its show · Waits in New arrivals, over the placing rules' two defaults (hato's and
+    # your folders'); a learner's own rules light neither (*Your own*), the editor in the fold shows them
+    _row("new_episode", "library", "custom"),
+    # Sonic 2026-11-05 (the mock's rows): what ▶ opens a file with, what finishing does to its cards — each its name
+    # on one line, its choices under it (`STACKED`); the program kept beside the choice (`PROGRAM_ROWS`)
+    _row("finish_cards", "library", "choice", ("finish_cards",), options=settings_manager.FINISH_CARDS),
+    # --- W3.2 L3: the covers' switch (01 §1.3 C1: off until the user says yes) and *Remove downloaded covers*
+    _row("covers_download", "library", "toggle", ("covers_download",)),
+    # --- end W3.2 L3
+    _row("soon_line", "library", "custom", adv=True),                                       # P6: the store's line
+    # New arrivals: one line per source, merged per key with the defaults (D30, RD-S16; a default's Wait is kept) —
+    # S11: the full editor, in the fold under *A new episode*
+    _row("placing_rules", "library", "custom", ("placing_rules",),
+         options=("wait", "top", "after-show", "soon", "goal", "finished"), adv=True),
+    _row("remove_downloaded_covers", "library", "action", adv=True),                # W3.2 L3 (S11: in the fold)
+    _row("known_score", "library", "choice", ("known_score",), options=("words", "sentences"), adv=True),
+    _row("target_language", "library", "choice", ("target_language",), options=LANGUAGES, adv=True),
+    _row("open_video", "library", "choice", ("open_video",), options=("default", "program"), adv=True,
+         reaches=("open_video_program",)),
+    _row("open_book", "library", "choice", ("open_book",), options=("default", "program"), adv=True,
+         reaches=("open_book_program",)),
+    _row("split_books_by", "library", "choice", ("split_books_by",), options=("chapters", "even"), adv=True),
+    _row("split_length", "library", "number", ("split_length",), adv=True, bounds=(1, None)),
+    _row("use_every_core", "library", "toggle", ("use_every_core",), adv=True),      # K5 C4: big first reads
+    _row("fresh_library", "library", "custom", adv=True),           # K7: the library set aside, the folders read again
+
+    # ── journey: *How should a word look on your page?* (J-SET, SPEC §1.4; words PROVISIONAL) ────────────────────── #
+    # The journey's ten keys have one table, `journey_settings` (the keys, the choices, how an older value reads); the
+    # page's ⚙ writes the same. The old page's own rows are gone — their keys stay in settings.json (`_V3_NOT_SHOWN`).
+    _shows(_picture("journey")),                    # S11: a live word (`settings_ch_shelf.JourneyWord`)
+    _row("journey_word_size", "journey", "choice", ("journey_word_size",), options=J.CHOICES["journey_word_size"]),
+    _row("journey_sentence_size", "journey", "choice", ("journey_sentence_size",),
+         options=J.CHOICES["journey_sentence_size"]),
+    _row("journey_pitch", "journey", "choice", ("journey_pitch",), options=J.CHOICES["journey_pitch"]),
+    _row("journey_meanings", "journey", "choice", ("journey_meanings",), options=J.CHOICES["journey_meanings"]),
+    _row("journey_source", "journey", "choice", ("source_display",),
+         options=tuple(J.stored("source_display", v) for v in J.CHOICES["source_display"])),
+    _row("journey_theme", "journey", "choice", ("theme",),
+         options=tuple(J.stored("theme", v) for v in J.CHOICES["theme"]), adv=True),
+    _row("journey_keys", "journey", "choice", ("journey_keys",), options=J.CHOICES["journey_keys"], adv=True),
+    _row("journey_first_meeting", "journey", "toggle", ("journey_first_meeting",), adv=True),
+    _row("journey_focus_desk", "journey", "choice", ("journey_focus_desk",), options=J.CHOICES["journey_focus_desk"],
          adv=True),
+    _row("open_app_mode", "journey", "toggle", ("open_app_mode",), adv=True),
+    _row("word_search_enabled", "journey", "toggle", ("word_search_enabled",), adv=True, when=_ja),  # Nadeshiko
+    _row("word_search_category", "journey", "choice", ("word_search_category",),
+         options=("all", "anime", "liveaction", "youtube"), adv=True, when=_ja),
+    _row("line_player", "journey", "toggle", ("line_player",), adv=True),          # the journey's line player
+    _row("anki_backlog_on_generate", "journey", "toggle", ("anki_backlog_on_generate",), adv=True, when=_anki_set_up),
 
-    # Export (P11 wires the three actions)
-    _row("sentence_dictionary", "export", "door", door=("sentence-dictionary",)),
-    _row("export_frequency_list", "export", "action"),
-    _row("export_reading_words", "export", "action"),
-    _row("export_sentence_list", "export", "action"),
-    _row("sentence_dictionary_source", "export", "toggle", ("sentence_dictionary_source",), adv=True),
-    _row("frequency_lists", "export", "door", adv=True, door=("frequency-lists",)),
-
-    # App (no theme picker: one theme in 3.0, RS-1)
+    # ── app (no theme picker: one theme in 3.0, RS-1) ─────────────────────────────────────────────────────────────── #
+    _picture("app"),
     _row("text_size", "app", "choice", ("text_size",), options=("S", "M", "L")),
+    # S11: *Updates* — Off · Tell me · One click, one choice over the check and *Update automatically* (`UPDATES`)
+    _row("updates", "app", "choice", ("update_check_enabled", "auto_update_enabled"), options=("off", "tell", "auto")),
     _row("app_motion", "app", "choice", ("app_motion",), options=("follow", "full", "reduced")),
-    _row("update_check_enabled", "app", "toggle", ("update_check_enabled",)),
-    _row("auto_update_enabled", "app", "toggle", ("auto_update_enabled",), sub=True, when=_update_check),
     _row("telemetry_enabled", "app", "toggle", ("telemetry_enabled",)),
-    _row("version", "app", "custom"),                            # a9.1: the version, *Copy*
-    _row("logs", "app", "custom"),                               # a9.1: *Data folder* · *Logs*, the one way to both
-    _row("data_credits", "app", "custom"),
-    _row("settings_file", "app", "custom"),                      # a6: export / import, `settings_io`
-    _row("set_up_again", "app", "custom"),                       # S10: the wizard (W3.5 part 3), `settings_store`
+    _row("version", "app", "custom", adv=True),                  # a9.1: the version, *Copy*
+    _row("logs", "app", "custom", adv=True),                     # a9.1: *Data folder* · *Logs*, the one way to both
+    _row("data_credits", "app", "custom", adv=True),
+    _row("settings_file", "app", "custom", adv=True),            # a6: export / import, `settings_io`
+    # Export (P11 wires the three actions)
+    _row("sentence_dictionary", "app", "door", adv=True, door=("sentence-dictionary",)),
+    _row("export_frequency_list", "app", "action", adv=True),
+    _row("export_reading_words", "app", "action", adv=True),
+    _row("export_sentence_list", "app", "action", adv=True),
+    _row("sentence_dictionary_source", "app", "toggle", ("sentence_dictionary_source",), adv=True),
+    _row("frequency_lists", "app", "door", adv=True, door=("frequency-lists",)),
     # a9.1 (Sonic: "a button for each that launches"): a block of its own, three buttons evenly across — the server's
     # invite, surasura.dev, the star ask's GitHub (never prompted), each in the browser (*Start over completely* went:
     # Content's *Sort again or start over…* offers it). Never a row of the group above it (`settings_page`)
-    _row("surasura", "app", "links", options=("github", "discord", "website")),
+    _row("surasura", "app", "links", options=("github", "discord", "website"), adv=True),
+
+    # ── tools: today's Connections, 順's rows and the tools' own switches, as they were — a holding place on
+    # settings/dev until the Tools screen takes them (S3's switch, S13–S15). 順's block first: its switch hides Card
+    # look's rows above it, and the rows under it keep the page from sliding up (r2's headings over the rest) ──── #
+    # Junban (with modules/junban; its rows follow the switch, Put Anki back stays: N3)
+    _row("enable_junban", "tools", "toggle", ("enable_junban",), group="card_order", when=_JUNBAN),
+    # a9.1: Junban's window has one door, here (it held *Preview order* on a row of its own too)
+    _row("junban_scope", "tools", "choice", ("junban_scope",), options=("deck", "all"), when=_JUNBAN_ON,
+         door=("junban",), reaches=("junban_deck", "junban_word_fields")),
+    # Q31 (Japanese only); the unlocking word first is no switch since the mining model (Kyou-MO: always)
+    _row("junban_phrases", "tools", "toggle", ("junban_phrases",), when=_JUNBAN_FIRST),
+    # Kyou-MO (F24, PROVISIONAL words): one switch for your own cards not on the list — Leave · At the back · Set
+    # aside (Surasura's are never set aside); under Set aside, what it does beside its tag
+    _row("junban_off_list", "tools", "choice", ("junban_off_list",), options=("leave", "back", "aside"),
+         group="not_on_list", when=_JUNBAN_ON),
+    _row("junban_later_flag", "tools", "toggle", ("junban_later_flag",), sub=True, when=_all(_JUNBAN_ON, _aside)),
+    _row("junban_later_suspend", "tools", "toggle", ("junban_later_suspend",), sub=True,
+         when=_all(_JUNBAN_ON, _aside)),
+    _row("junban_auto_reorder", "tools", "toggle", ("junban_auto_reorder",), when=_JUNBAN_ON),
+    _row("junban_auto_actions", "tools", "toggle", ("junban_auto_actions",), when=_JUNBAN_ON),
+    _row("put_back", "tools", "door", when=_JUNBAN, door=("put-back",)),
+    _row("anki_miner", "tools", "custom", ("connect_anki_miner_path",), group="apps"),                  # P8: Anki Miner's card
+    _row("connect_anki_miner_profile", "tools", "text", ("connect_anki_miner_profile",), sub=True, when=_CONNECT),
+    _row("practice_ai", "tools", "custom"),                    # A6 (H9): Copy, per AI app, for the practice server
+    _row("practice_keep_rounds", "tools", "toggle", ("practice_keep_rounds",), sub=True),    # A6: saved rounds
+    # VOICE-SETUP (3.0.21, Sonic § 108 10; PROVISIONAL): *Card sound* — the AI voice's row, still BETA: its switch, the
+    # setup guide, *Voice*, *Made ahead for*, own packs, *Test again*, *Remove* (`modules.irodori.qt_settings`); a
+    # Japanese library only (the voice reads Japanese)
+    _row("ai_audio", "tools", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"),
+         group="in_surasura", when=_all(_module("modules.irodori"), _ja)),
+    _row("enable_youtube_transcripts", "tools", "toggle", ("enable_youtube_transcripts",), when=_YOUTUBE),
+    # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on
+    _row("enable_youtube_preview", "tools", "toggle", ("enable_youtube_preview",), when=_YOUTUBE,
+         door=("youtube-preview",)),
+    # YT3 (3.0.28, Sonic 12-13: on by default; PROVISIONAL words): a video with YouTube's automatic captions only waits
+    # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
+    # and the large model already there (never downloads one), so the switch alone is enough here
+    _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
+    _row("hato", "tools", "status", group="houseki"),
+    _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
+    _row("jimaku", "tools", "status", when=_never),            # row 13: hidden until hato hands its key over
+    _row("anilist", "tools", "status", when=_never),           # row 13: hidden until AniList's import is built
+    _row("more_from_houseki", "tools", "status", when=_never),     # row 13: hidden until a tool is listed there
 )
 ROW = {row.id: row for row in ROWS}
 # A row that stands stacked always (Sonic 2026-11-05: "One for the term and then a row or 2 for the buttons")
-STACKED = ("open_video", "open_book", "finish_cards", "word_list")
+STACKED = ("open_video", "open_book", "finish_cards", "word_list",
+           # S7: *Your sentences*' tiles are their chapters' pictures (`settings_ch_sentences`): across the row
+           "sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers",
+           CARD_ADDS, "junban_backfill_replace", "junban_auto_backfill")    # S8: r7's name over its chips / tiles
+# S12: value rows whose tiles are their chapter's picture (r7): the tiles alone across the slab — no name, ? or line
+# over them (the slab's question and its ? say it; the control keeps the row's name and tip for a screen reader)
+UNTITLED = ("sentence_sources", "connect_sentence_dial", "sentence_length", "spoilers")
+# S11a: a chapter whose rows in sight are not one column (r7; `Slab.flow_main`): "beside" — its picture on the left,
+# its rows on the right (picture above when the width can't hold both); "grid" — its rows two to a line, in order
+# (one column when a row can't fit half). A chapter not named: one column.
+MAIN_LAYOUT = {"card": "beside", "journey": "beside", "app": "grid"}    # (card: S12, L3's leftover)
 # A choice row whose "program" choice opens a program kept in another key: row id -> that key (its path; the page's
 # picker writes it, *Change…* picks again)
 PROGRAM_ROWS = {"open_video": "open_video_program", "open_book": "open_book_program"}
@@ -638,12 +836,9 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 
 
 # --- Journey v3 (J-SET; SPEC §1.4, the settings table and Sonic's answers 2026-11-22; words PROVISIONAL) ---------- #
-# The only Settings since the old page and Zen retired (J-RETIRE, Sonic 2026-11-23; `_journey_rows`, below): the
-# Journey section is under App (before App's own section: its links stay the page's last block), the page's rows take
-# the old *Look* and *Where a sentence came from* rows' place (the same keys: `journey_settings` is the one place for
-# the keys, the choices and how an older value reads), *Up to* is *Sentences per word* (its key and home), and the old
-# page's own rows are gone — their keys stay in settings.json, read by the YouTube preview's old page (`_V3_NOT_SHOWN`).
-_V3_GONE = ("source_display", "enable_koe", "koe_door")     # Speech's two: the shelved Koe module's (D15)
+# Its rows are the journey chapter's block (S2 wrote them in place of `_v3_rows`): *Up to* is *Sentences per word*
+# (Card line's fold), and the old page's own rows are gone — their keys stay in settings.json, read by the YouTube
+# preview's old page (`_V3_NOT_SHOWN`).
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
             "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
 _OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the YouTube preview's old page still reads it"
@@ -653,51 +848,13 @@ _V3_NOT_SHOWN = dict({
     "show_words_per_day": _OLD_PAGE,
 }, **{key: "Speak sentences left the journey (D15): the shelved Koe module's own" for key in (
     "enable_koe", "koe_voice", "koe_model", "koe_style", "koe_temperature", "koe_daily_cap")})
-
-
-def _v3_rows(before):
-    """The rows under journey v3, from the rows before it (`before`)."""
-    from app.services import journey_settings as J
-    new = {
-        "journey_pitch": _row("journey_pitch", "reading", "choice", ("journey_pitch",),
-                              options=J.CHOICES["journey_pitch"]),
-        "journey_meanings": _row("journey_meanings", "reading", "choice", ("journey_meanings",),
-                                 options=J.CHOICES["journey_meanings"]),
-        "journey_source": _row("journey_source", "reading", "choice", ("source_display",),
-                               options=tuple(J.stored("source_display", v) for v in J.CHOICES["source_display"])),
-        "journey_first_meeting": _row("journey_first_meeting", "reading", "toggle", ("journey_first_meeting",)),
-        "journey_word_size": _row("journey_word_size", "reading", "choice", ("journey_word_size",),
-                                  options=J.CHOICES["journey_word_size"]),
-        "journey_sentence_size": _row("journey_sentence_size", "reading", "choice", ("journey_sentence_size",),
-                                      options=J.CHOICES["journey_sentence_size"]),
-        "journey_theme": _row("journey_theme", "reading", "choice", ("theme",),
-                              options=tuple(J.stored("theme", v) for v in J.CHOICES["theme"])),
-        "journey_keys": _row("journey_keys", "reading", "choice", ("journey_keys",), options=J.CHOICES["journey_keys"]),
-        "journey_focus_desk": _row("journey_focus_desk", "reading", "choice", ("journey_focus_desk",),
-                                   options=J.CHOICES["journey_focus_desk"]),
-    }
-    out = []
-    for row in before:
-        if row.id == "theme":                   # the section's first row: the page's rows in its place
-            out += [new[id_] for id_ in _V3_ROWS]
-        elif row.id == "max_contexts":          # the same key and home, renamed, 1–10 or All (table Q3, Q8)
-            out.append(_row("sentences_per_word", "sentences", "select", (J.SENTENCES,), options=J.SENTENCE_CHOICES))
-        elif row.id not in _V3_GONE:
-            out.append(row)
-    return tuple(out)
-
-
-def _journey_rows():
-    """Journey v3's Settings, made once below from the rows above: the heads, the sections, the rows and NOT_SHOWN."""
-    global HEADS, HEAD_OF, SECTIONS, ROWS, ROW, NOT_SHOWN
-    HEADS = tuple((head, tuple(s for s in sections if s != "reading")[:-1] + ("reading", sections[-1])
-                   if head == "app" else tuple(s for s in sections if s != "reading")) for head, sections in HEADS)
-    ROWS = _v3_rows(ROWS)
-    NOT_SHOWN = dict(NOT_SHOWN, **_V3_NOT_SHOWN)
-    HEAD_OF = {section: head for head, sections in HEADS for section in sections}
-    SECTIONS = tuple(Section(id_, _ICONS[id_], S.SECTIONS[id_])
-                     for id_ in ("setup",) + tuple(s for _head, sections in HEADS for s in sections))
-    ROW = {row.id: row for row in ROWS}
+NOT_SHOWN.update(_V3_NOT_SHOWN)
+# S2 (the chapters): three tunables with no place in a chapter, still read where they were
+NOT_SHOWN.update({
+    "journey_settle_s": "settings.json only (S2): how long the journey waits for a quiet moment before Anki syncs",
+    "journey_settle_battery_s": "settings.json only (S2): the same wait on battery",
+    "junban_chunk_size": "settings.json only (S2): how many cards Junban moves at once",
+})
 
 
 # --- reading ------------------------------------------------------------------------------------------------------- #
@@ -822,6 +979,12 @@ def value(row, settings, language):
         return None
     if _member(row):
         return row.options[0] in _held(settings, row.keys[0], language)
+    if row.id == CARD_ADDS:
+        return _card_picks(settings, language)
+    if row.id in FLAG_KEYS_OF:                  # S10: the flag the reader acts on (`move_flags`), never a clash
+        return review_loop.move_flags(settings)[FLAG_KEYS_OF[row.id][0]]
+    if row.id in FLIPPED:                       # S12: a switch whose On is its key's False (as its reader reads it)
+        return _one(settings, row.keys[0], language) is not True
     switch = row.kind == "toggle" or row.kind in ("tablets", "slider") and len(row.keys) > 1
     shown = {key: _one(settings, key, language) for key in row.keys}
     if switch:                  # a switch not in the defaults (the dashboard's `logic.hide_audio_button`) reads as off
@@ -838,8 +1001,10 @@ def options(row, settings, language):
     if row.id == "anki_sync_delay_min":
         return tuple((v, label, "") for label, v in settings_values.sync_choices(value_of(settings, row.keys[0])))
     labels, lines = S.OPTIONS.get(row.id, {}), S.OPTION_LINES.get(row.id, {})
-    if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick
-        taken = taken_flags(row, settings)
+    if row.id == CARD_ADDS:                     # S8: the chips this language shows
+        return tuple((key, labels.get(key, key), "") for key in card_chips(language))
+    if row.id in MOVE_ROWS:                     # Mado-LT: a flag another move holds is never this one's pick (S10:
+        taken = taken_flags(row, settings)      # the other move's is, Swap's and Ignore's swapped: `flag_swap`)
         return tuple((v, labels.get(v, str(v)), lines.get(v, "")) for v in (row.options or ()) if v not in taken)
     if row.id in PROGRAM_ROWS:
         labels = dict(labels, program=program_label(row, settings)[0])
@@ -944,7 +1109,10 @@ def rows_for(keys):
 
 
 def locate(target):
-    """(section id, row id or None) for a reveal target: a section id, a row id or a key; None when it is none."""
+    """(section id, row id or None) for a reveal target: a chapter id, a section id from before S2 (`SECTION_MOVED`),
+    a row id or a key; None when it is none."""
+    target = SECTION_MOVED.get(target, target)
+    target = ROW_MOVED.get(target, target)
     if any(section.id == target for section in SECTIONS):
         return target, None
     if target in ROW:
@@ -957,26 +1125,53 @@ def _fold(text):
     return unicodedata.normalize("NFKC", str(text or "")).casefold()
 
 
+def _chapters_named(q):
+    """The chapters `q` names (S3): a word of the chapter's name it begins (*spoil*, *card*), or whole words of its
+    question that no other question holds (*too rare*: Level) — never *you*, *how* or *your*, which every question has."""
+    if not q:
+        return set()
+    named = {id_ for id_ in CHAPTERS if any(word.startswith(q) for word in [_fold(S.SECTIONS[id_])]
+                                             + _fold(S.SECTIONS[id_]).split())}
+    words = re.compile(r"(?<!\w)" + re.escape(q) + r"(?!\w)")
+    asked = {id_ for id_ in CHAPTERS if words.search(_fold(S.QUESTIONS.get(id_, "")))}
+    return named | (asked if len(asked) == 1 else set())
+
+
 def find(query, settings, language, ctx=frozenset()):
     """The ids of the visible rows whose label, help, search words, choice labels or door labels hold `query` (NFKC,
-    case-folded); an empty query: every visible row."""
+    case-folded); an empty query: every visible row. S3: a chapter's name or question typed finds its rows in sight
+    (its fold's only where their own words match; `_chapters_named`)."""
     q = _fold(query).strip()
     found = []
+    chapters = _chapters_named(q)
     for row in ROWS:
         if not visible(row, settings, language, ctx):
+            continue
+        if row.id in PICTURES and q and row.section not in chapters:
+            continue                          # S11: a picture holds no words of its own — found with its chapter (below)
+        if row.section in chapters and not row.adv:
+            found.append(row.id)
+            continue
+        if q and row.id in PICTURES:          # (its words are its chapter's question: found by naming the chapter)
             continue
         labels = [label for _v, label, _l in options(row, settings, language)]
         # a9.1: a door's own words find its row too (one opener per window: *Preview a video…* is on its switch)
         labels += [(S.ROW_DOORS.get(row.id, {}).get(name) or S.DOORS.get(name, ("",)))[0] for name in row.door]
         text = " ".join([row.label, row.help, row.words] + labels)
-        if row.section in S.SECTION_TAGS:     # S1: 順 Junban / Backfill find their section's rows, and so does its
-            text = " ".join((text, S.SECTION_TAGS[row.section]))      # name typed past its first word (no flood on
-            name = _fold(S.SECTIONS[row.section])                     # "order" or "cards")
+        was = WAS_IN.get(row.id)              # S1: 順 Junban / Backfill find their old section's rows, and so does
+        if was in S.SECTION_TAGS:             # its name typed past its first word (no flood on "order" or "cards")
+            text = " ".join((text, S.SECTION_TAGS[was]))
+            name = _fold(S.TAGGED_NAMES[was])
             if " " in q and name.startswith(q):
                 text = " ".join((text, name))
         if not q or q in _fold(text):
             found.append(row.id)
-    return found
+    # S11 (Q4, Sonic 2026-12-15: a matching chapter shows whole, its picture too): a chapter with a row found brings its
+    # picture, when the picture shows
+    hit = {ROW[row_id].section for row_id in found}
+    pictures = {f"{section}_picture" for section in hit} - set(found)
+    pictures = {p for p in pictures if p in ROW and visible(ROW[p], settings, language, ctx)}
+    return [row.id for row in ROWS if row.id in pictures] + found if pictures else found
 
 
 # --- changing ------------------------------------------------------------------------------------------------------ #
@@ -1031,9 +1226,12 @@ def change(row, settings, language, new):
     write time. `new` by kind: a bool, a value, a number; `range` a (low, high) pair; `tablets` the picks (a list
     value's values, or several bool keys' keys on — a {key: bool} dict too); `list` the items; the level a band name (a hand
     pick: Automatic goes off with it, S2) or {"logic.selection.auto": bool}; the placing rules (source, target) — Wait
-    removes a source that has no default — or the whole {source: target} dict."""
+    removes a source that has no default — or the whole {source: target} dict; Swap's or Ignore's the other's flag:
+    both moves' flags, swapped (S10, `flag_swap`)."""
     if not row.keys:
         return {}, None
+    if row.id in FLAG_KEYS_OF:
+        return flag_swap(row, settings, new), None
     if row.keys[0] in PER_LANGUAGE:
         return _per_language(row, settings, language, new)
     if _member(row):
@@ -1042,6 +1240,10 @@ def change(row, settings, language, new):
         return ({key: want} if want != held else {}), None
     wanted = _wanted(row, settings, language, new)
     current = value(row, settings, language)
+    if row.id in FLIPPED:                           # (its key as held: the switch shows the other way round)
+        current = not current
+    if row.id == CARD_ADDS:                         # its value is the chips; what it writes is the two keys
+        current = {FILLS_KEY: _held(settings, FILLS_KEY, language), MARKS_KEY: value_of(settings, MARKS_KEY) is True}
     if len(row.keys) == 1:
         current = {row.keys[0]: current}
     out = {key: v for key, v in wanted.items() if key in row.keys and current.get(key) != v}
@@ -1093,6 +1295,8 @@ def _wanted(row, settings, language, new):
         return {keys[0]: new, keys[1]: False}
     if row.kind == "range":
         return {key: _number(row, n) for key, n in zip(keys, new)}
+    if row.id == CARD_ADDS:
+        return _card_writes(settings, language, new)
     if row.kind == "tablets" and len(keys) > 1:
         picked = new if isinstance(new, Mapping) else {key: key in set(new) for key in keys}
         return {key: bool(v) for key, v in picked.items()}
@@ -1104,7 +1308,15 @@ def _wanted(row, settings, language, new):
         if not isinstance(new, Mapping):            # voice and days): {key: value}, as `value` gives it
             raise ValueError(f"{row.id} takes {{key: value}}: {new!r}")
         return {key: v for key, v in new.items() if key in keys}
+    if row.id == "updates":                         # S11: Off · Tell me · One click -> the two keys (`UPDATES`)
+        if isinstance(new, Mapping):                # the two keys as `value` gives them
+            return {key: bool(v) for key, v in new.items() if key in keys}
+        if not isinstance(new, str) or new not in UPDATES:
+            raise ValueError(f"not a choice of updates: {new!r}")
+        return dict(UPDATES[new])
     key = keys[0]
+    if row.id in FLIPPED:
+        return {key: not bool(new)}
     if row.id == "known_from_anki":
         return {key: settings_values.known_value(set(new or ()))}
     if row.kind == "tablets":
@@ -1158,8 +1370,10 @@ def holds_value(row):
 def control_value(row, settings, language):
     """`row`'s value as its control shows it and `change()` takes it: several switches as the keys on, a range as its
     (low, high)."""
+    if row.id == "updates":             # S11: one choice over two keys
+        return updates_choice(settings)
     found = value(row, settings, language)
-    if row.kind == "tablets" and len(row.keys) > 1:
+    if row.kind == "tablets" and len(row.keys) > 1 and row.id != CARD_ADDS:
         return [key for key in row.keys if found.get(key)]
     if row.kind == "range":
         return tuple(found[key] or 0 for key in row.keys)
@@ -1212,7 +1426,8 @@ def reset_changes(rows_, settings, language):
     (None), even one that reads as the unchosen value does today."""
     from app.services.settings import put, thaw
     work, out = thaw(settings), {}
-    for row in rows_:
+    # S10: *I know it* before Swap and Ignore — its default frees a flag theirs may need (`flag_swap` refuses one it holds)
+    for row in sorted(rows_, key=lambda r: r.id in FLAG_KEYS_OF):
         cleared = unchoose(row, work) if resets(row) else None
         if cleared is not None:
             for key in cleared:
@@ -1256,14 +1471,99 @@ def words_of(row, settings, language):
     return str(labels.get(found, found))
 
 
+# --- the chapters' answers (S2): a word or two each, under the route's stones and in the list on hover -------------- #
+def answers(settings, language, figures=None):
+    """{chapter: its answer now} for every chapter (`CHAPTERS`; the route shows `ROUTE`'s eight, `route_answers`). Pure:
+    settings and `figures` only, never a read — {"known": the known-words count, "folders": the library's folder count,
+    "mine_line": the store's *Mine automatically* line}, each left out while unread (its chapter's answer then "")."""
+    figures = figures or {}
+
+    def said(row_id):                   # a hand-edited value its words can't read says nothing, never a crash or "None"
+        try:
+            found = control_value(ROW[row_id], settings, language)
+            return "" if found is None else str(words_of(ROW[row_id], settings, language))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return ""
+    a = S.ANSWERS
+    out = {chapter: "" for chapter in CHAPTERS}
+    if figures.get("known") is not None:
+        out["know"] = a["know"].format(n=figures["known"])
+    mode = chosen(settings, language)
+    if mode == "freq":                  # the band; with *Automatic* on, `ANSWERS["level_auto"]`'s words round it
+        band, *auto = said("level").split(" · ")
+        out["level"] = a["level_auto"].format(band=band) if auto else band
+    else:
+        out["level"] = S.OPTIONS["strategy"].get(mode, "")
+    try:
+        preset = source_preset(control_value(ROW["sentence_sources"], settings, language), language)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        preset = "all_normal"
+    out["words"] = a["words_skip"] if value_of(settings, "logic.ignore_names") else a["words_learn"]
+    out["focus"] = a["focus_custom"] if preset == "custom" else S.SOURCE_PRESETS[preset]
+    out["line"] = said("connect_sentence_dial")
+    out["length"] = said("sentence_length")
+    out["spoil"] = said("spoilers")
+    if value_of(settings, "enable_junban"):         # Card look's fills are 順's: off, nothing to say
+        fills = len(_held(settings, "junban_backfill_fills", language)) + bool(value_of(settings, "junban_tag_markers"))
+        out["card"] = a["card"].format(n=fills, when=a["card_auto" if value_of(settings, "junban_auto_backfill")
+                                                      else "card_press"])
+    if _CONNECT(settings, language, frozenset()):   # no cards made: no start to name
+        out["ahead"] = _ahead(settings, language, figures.get("mine_line"))
+    out["flags"] = " · ".join(filter(None, (said("loop_swap_flag"), said("loop_ignore_flag"))))
+    if figures.get("folders") is not None:
+        out["library"] = a["library_one"] if figures["folders"] == 1 else a["library"].format(n=figures["folders"])
+    if said("journey_word_size") and said("journey_pitch"):
+        out["journey"] = a["journey"].format(size=said("journey_word_size"), pitch=said("journey_pitch").lower())
+    out["app"] = a["app"].format(size=said("text_size")) if said("text_size") else ""
+    return out
+
+
+def route_answers(settings, language, figures=None):
+    """The route's eight answers, in its order: [(chapter, answer)] — Card look's the short one (`answers`)."""
+    found = answers(settings, language, figures)
+    if found["card"]:
+        found["card"] = S.ANSWERS["card_short"].format(n=len(_held(settings, "junban_backfill_fills", language))
+                                                       + bool(value_of(settings, "junban_tag_markers")))
+    return [(chapter, found[chapter]) for chapter in ROUTE]
+
+
+def ahead_start(settings, language, line):
+    """S10: the start (setup's `START_SIZES`) the three values are — this language's cap, the store's line (`line`;
+    None while unread: any), Pre-studied's switch — or None (a hand-set one: no tile lit)."""
+    from app.services import setup_wizard
+    try:
+        cap = _one(settings, "connect_backlog_cap", language)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    prestudied = value_of(settings, setup_wizard.PRESTUDIED_KEY) is True
+    for start in setup_wizard.starts():
+        size_line, size_cap = setup_wizard.START_SIZES[start]
+        if cap == size_cap and line in (None, size_line) and prestudied == (start == "prestudied"):
+            return start
+    return None
+
+
+def _ahead(settings, language, line):
+    """Ahead's answer: the start its values are (`ahead_start`), else Pre-studied's switch, else *N waiting*."""
+    try:
+        cap = _one(settings, "connect_backlog_cap", language)
+    except (ValueError, TypeError, AttributeError):
+        return ""
+    start = ahead_start(settings, language, line)
+    if start is None and value_of(settings, "connect_prestudied_only"):
+        start = "prestudied"
+    return S.ANSWERS["ahead"][start] if start else S.ANSWERS["ahead_cap"].format(n=cap)
+
+
 # --- *Sentences from* (SOURCE-PREF): its lines, the presets, the lit one ------------------------------------------ #
 SOURCE_LINES_KEY, SOURCE_SPOKEN_KEY = "logic.sentence_sources", "logic.sentence_sources_spoken"
 SOURCE_LEVELS = ("more", "normal", "less")          # ▲ — ▼, in the line's order
 _REAL_SPEECH = {"drama": "more", "movie": "more", "youtube": "more", "podcast": "more", "anime": "less"}
+_READING = {"book": "more", "lightnovel": "more", "text": "more"}
 # Each preset: its lines (only those not Normal) and its tick. Sonic's (2026-12-05): All normal · Real speech · Anime,
-# and Spoken words = Real speech + the tick (Japanese only)
-SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "anime": ({"anime": "more"}, False),
-                  "spoken": (_REAL_SPEECH, True)}
+# and Spoken words = Real speech + the tick (Japanese only); r7 (S7): *Reading* (books, light novels, texts ▲)
+SOURCE_PRESETS = {"all_normal": ({}, False), "real_speech": (_REAL_SPEECH, False), "reading": (_READING, False),
+                  "anime": ({"anime": "more"}, False), "spoken": (_REAL_SPEECH, True)}
 
 
 def source_kinds():
@@ -1280,9 +1580,11 @@ def source_lines(held):
     return lines_of(dict(held) if isinstance(held, Mapping) else None)
 
 
-def source_presets(language):
-    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet)."""
-    return [name for name in SOURCE_PRESETS if name != "spoken" or language == "ja"]
+def source_presets(language, every=False):
+    """The presets a library offers, in order: *Spoken words* in Japanese only (Chinese has no spoken words yet).
+    *Reading* is the S7 tiles' (`settings_ch_sentences`): the row's older control (a page without the chapter file)
+    offers the rest; `every` names it too (the lit preset, the route's answer)."""
+    return [name for name in SOURCE_PRESETS if (name != "spoken" or language == "ja") and (every or name != "reading")]
 
 
 def source_preset(value, language):
@@ -1291,7 +1593,7 @@ def source_preset(value, language):
     nothing) and only in Japanese."""
     lines = source_lines(value.get(SOURCE_LINES_KEY))
     tick = bool(lines) and language == "ja" and value.get(SOURCE_SPOKEN_KEY) is True
-    for name in source_presets(language):
+    for name in source_presets(language, every=True):
         if SOURCE_PRESETS[name] == (lines, tick):
             return name
     return "custom"
@@ -1303,4 +1605,3 @@ def source_value(preset):
     return {SOURCE_LINES_KEY: dict(lines), SOURCE_SPOKEN_KEY: tick}
 
 
-_journey_rows()      # journey v3's Settings (above), the only ones since J-RETIRE

@@ -117,6 +117,10 @@ REST_YIELDED = "the rest of your playlist goes on after your other YouTube run"
 REST_MORE = "more of your playlist comes in now"
 REST_SPENT = "the rest of your playlist didn't come in after {tries} tries ({why}): the YouTube window can bring it in"
 REST_FAILED = "YouTube · the rest of your playlist couldn't be noted: {why}"
+# Michi-YT3 (PROVISIONAL): the videos whose words are heard before they come in
+JOB_HEAR = "Hearing YouTube videos' words"
+HEARD_CAME = "YouTube · heard: {what}"
+HEARD_NOT_HANDED = "YouTube · a heard video waits in your library's folder: {why}"
 
 BACKFILL_ASK_TITLE = "Fetch cue times?"
 BACKFILL_ASK_BODY = ("{what} no cue times yet. Surasura re-fetches their captions from YouTube in batches of {batch}, "

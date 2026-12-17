@@ -245,13 +245,43 @@ def test_a_permission_prompt_never_shows_the_steps_whatever_the_process_list_say
     assert entry.title == "Anki needs you: 1 episode waits for it" and entry.data["steps"] is None
 
 
-def test_anki_answering_now_beside_connects_older_closed_never_shows_the_steps():
-    # why (A8N-1 / IK-1): Connect's "closed" can be two minutes old; a look that finds AnkiConnect answering is no
-    # add-on missing, whatever the process list says — the plain line, and the watch wakes Connect at once
+@pytest.mark.parametrize("look", [{"ok": True, "version": 6, "error": ""},
+                                  {"ok": False, "version": None, "error": "timed out", "timed_out": True}])
+def test_anki_answering_now_beside_connects_older_closed_takes_the_line_away(look):
+    # why (RR-G2HMMV 4, a Send report: the line stayed with Anki up, nothing to dismiss it): Connect's "closed" can be
+    # minutes old while its run is busy elsewhere (a Generate let in, its swaps first); the window's own look finding
+    # AnkiConnect answering (or open and busy) is the fresher word — no line, never the steps (A8N-1 / IK-1)
     rec = _closed_with(True)
+    rec["anki_look"] = dict(look)
+    assert _anki_entries(rec) == []
+
+
+def test_anki_answering_takes_only_the_closed_episodes_off_a_line_another_need_still_holds():
+    # why: the closed reason was stale, a permission prompt is not — the line stays for it alone, its own words
+    rec = _record(runner.ANKI_CLOSED, runner.ANKI_CLOSED, anki_session.UNUSABLE, openable=True)
     rec["anki_look"] = {"ok": True, "version": 6, "error": ""}
     entry, = _anki_entries(rec)
-    assert entry.title == "Anki isn't open: 19 episodes wait for it" and entry.data["steps"] is None
+    assert entry.title == "Anki needs you: 1 episode waits for it"
+    assert entry.say == anki_session.UNUSABLE and entry.actions == () and not entry.data["closed"]
+
+
+def test_anki_answering_behind_a_permission_prompt_says_anki_needs_you_never_isnt_open():
+    # why: it answered but kept Surasura out (`probe`: a version, permission not granted) — open, and needing you
+    rec = _closed_with(True, n=3)
+    rec["anki_look"] = {"ok": False, "version": 6, "error": "Anki did not grant access"}
+    entry, = _anki_entries(rec)
+    assert entry.title == "Anki needs you: 3 episodes wait for it"
+    assert entry.say == anki_session.UNUSABLE and entry.data["steps"] is None and entry.actions == ()
+
+
+@pytest.mark.parametrize("look", [None, {"ok": False, "version": None, "error": "refused", "running": False}])
+def test_a_look_that_found_no_anki_keeps_the_closed_line(look):
+    # why: the mutant's twin — only an answer takes the line away; none (refused, or not looked) keeps it
+    rec = _record(*[runner.ANKI_CLOSED] * 2, openable=True)
+    if look is not None:
+        rec["anki_look"] = look
+    entry, = _anki_entries(rec)
+    assert entry.title == "Anki isn't open: 2 episodes wait for it" and entry.data["closed"]
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

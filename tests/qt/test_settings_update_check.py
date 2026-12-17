@@ -65,6 +65,7 @@ def page_with(fakes, monkeypatch, answers, data=None):
     github = GitHub(monkeypatch)
     github.answers = list(answers)
     page, store, shell = make(fakes, data)
+    page.fold("app")                                  # (S2: the version row is App's fold's)
     service = U.UpdateService(store, JobRegistry(), on_quit=lambda: None, open_url=lambda url: None)
     shell.services.updates = page.live.services.updates = service
     page.bridge.attach(updates=service)

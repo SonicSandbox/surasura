@@ -19,13 +19,13 @@ pytest.importorskip("PyQt6")
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QWidget
 
 from app.qt import report as report_ui
 from app.qt import settings_catalog as catalog
 from app.qt import settings_page as sp
 from app.qt import style
-from tests.qt.test_settings_page import ALL_ON, make_page, shown_views
+from tests.qt.test_settings_page import ALL_ON, make_page, open_all_folds, shown_views
 
 JA_LABEL = "JPDBやJitenに載っていない片仮名の名前（ブシン、ゼーリエ）を一語として数える"
 ZH_HELP = "按你自己的文本给生词排序：最常见、你最快能读懂的句子里的词排在前面"
@@ -44,23 +44,45 @@ class _Counter(QObject):
         return False
 
 
+def _lines(box):
+    """A container's shown rows by line, top to bottom: one row a line in a slab's own rows; the fold's grid two to a
+    line (S3: `Slab.flow`), each line's left to right."""
+    views = [box.itemAt(i).widget() for i in range(box.count())]
+    shown = [(i, v) for i, v in enumerate(views) if isinstance(v, sp.RowView)]
+    if not isinstance(box, QGridLayout):
+        return [[v] for _i, v in shown]
+    lines = {}
+    for i, v in shown:
+        line, col, _rows, _cols = box.getItemPosition(i)
+        lines.setdefault(line, []).append((col, v))
+    return [[v for _c, v in sorted(lines[n], key=lambda cv: cv[0])] for n in sorted(lines)]
+
+
 def _laid_out_in_order(page, flush=False):
-    """Every shown row of every container laid out: a height, below the one before, never overlapping it. `flush`
-    (no group name shown between, as while searching): each row right under the one before, the first at its
-    container's top — where the layout puts it, never where it stood before the pass."""
+    """Every shown row of every container laid out: a height, below the line before, never overlapping it (and in the
+    fold's two columns, a line's rows side by side, never over each other). `flush` (no group name shown between, as
+    while searching): each line right under the one before, the first at its container's top — where the layout puts
+    it, never where it stood before the pass."""
     for slab in page.slabs.values():
         if slab.isHidden():
             continue
         for box in (slab.main_box, slab.adv_box):
-            views = [box.itemAt(i).widget() for i in range(box.count())]
-            views = [v for v in views if isinstance(v, sp.RowView) and v.isVisibleTo(page)]
-            if flush and views and box is slab.main_box:
-                assert views[0].y() == box.contentsMargins().top(), views[0].row.id
-            for above, below in zip(views, views[1:]):
-                assert above.height() > 0 and below.height() > 0, below.row.id
-                assert above.geometry().bottom() < below.geometry().top(), (above.row.id, below.row.id)
+            lines = [[v for v in line if v.isVisibleTo(page)] for line in _lines(box)]
+            lines = [line for line in lines if line]
+            if flush and lines and box is slab.main_box:
+                assert lines[0][0].y() == box.contentsMargins().top(), lines[0][0].row.id
+            for line in lines:
+                for left, right in zip(line, line[1:]):
+                    assert left.geometry().right() < right.geometry().left(), (left.row.id, right.row.id)
+            for above, below in zip(lines, lines[1:]):
+                assert all(v.height() > 0 for v in above + below), [v.row.id for v in below]
+                bottom = max(v.geometry().bottom() for v in above)
+                top = min(v.geometry().top() for v in below)
+                ids = ([v.row.id for v in above], [v.row.id for v in below])
+                assert bottom < top, ids
                 if flush:
-                    assert below.geometry().top() == above.geometry().bottom() + 1 + max(0, box.spacing()),                         (above.row.id, below.row.id)
+                    gap = box.verticalSpacing() if isinstance(box, QGridLayout) else box.spacing()
+                    assert top == bottom + 1 + max(0, gap), ids
 
 
 def _settled(turns=5):
@@ -78,6 +100,8 @@ def test_clearing_a_search_lays_the_page_out_once_not_once_per_row(qapp, query, 
     rows: 1,526 moves), each slab shown moved every slab under it; paused, a few moves a row and a slab. Counted with
     the layout settled before and after (the adversary's SHOULD-1: one turn left the search's own work in the count)."""
     page, store = make_page(ALL_ON, "ja")
+    open_all_folds(page)                              # (S2: most rows sit in the chapters' folds — open, they come back)
+    _settled()
     page.search.edit.setText(query)
     _settled()
     hidden = [v for v in page.rows.values() if not v.isVisibleTo(page)]
@@ -128,7 +152,7 @@ def test_a_pass_that_fails_midway_leaves_no_layout_paused(qapp, monkeypatch):
     real = page._show_section
 
     def broken(section_id, *a, **k):
-        if section_id == "anki":
+        if section_id == "ahead":
             raise RuntimeError("a rule that broke")
         return real(section_id, *a, **k)
     monkeypatch.setattr(page, "_show_section", broken)
@@ -173,7 +197,11 @@ def test_a_rows_words_answer_as_qt_does_and_forget_with_their_text_font_and_styl
 
 def test_a_rows_label_and_help_are_words_that_remember(qapp):
     page, _store = make_page(ALL_ON, "ja")
-    view = page.rows["split_length"]
+    page.fold("library")                       # (S2: the row is Library's fold's: laid out once it opens)
+    _settled()
+    # (a fold row: since S11's rows joined the fold, split_length's label is laid out at a width its row never asked —
+    # the same height, 33 px; register S11 row 16)
+    view = page.rows["fresh_library"]
     assert isinstance(view.label, sp.Words) and isinstance(view.help, sp.Words)
     words = view.label                         # (a9.1, Mado-S: the help line waits behind the ?: the label is laid out)
     width = words.width()

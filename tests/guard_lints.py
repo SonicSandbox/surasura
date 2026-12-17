@@ -545,6 +545,9 @@ SHARED_READERS = {
     ("the song rule", "app/tracks.py", "<module>"): "which subtitle track to read: a track named for signs / songs "
                                                     "is read only when no other is there — a track's pick, never a "
                                                     "line's song test",
+    ("the song rule", "app/qt/settings_ch_words.py", "passage_html"): "Settings' sample passage: a ♪ before a "
+                                                                      "pre-cut line the build script marked a song "
+                                                                      "— it draws the flag, never tests a line",
     # --- the known test
     ("the known test", "app/anki_sync.py", "_is_known"): "a KnownWord.json entry's own status (known / ignored), "
                                                          "not a card's word",

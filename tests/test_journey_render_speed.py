@@ -40,7 +40,8 @@ def test_the_head_carries_all_nine_setting_rows_with_their_defaults_when_unset(l
     assert out.head["settings"] == {"sentences": 3, "meanings": "en", "pitch": "shown", "source": "icon",
                                     "word_size": "m", "sentence_size": "m", "theme": "night", "keys": "qwerty",
                                     "first_meeting": True, "focus_desk": "keep", "lookup": True, "lookup_category": "all",
-                                    "known_score": "words"}     # COMPREHENSION-1: each episode's score, words by default
+                                    "known_score": "words",     # COMPREHENSION-1: each episode's score, words by default
+                                    "study_order": "content"}   # JOURNEY-STUDY-ORDER: the order the page opens on
 
 
 def test_the_heads_settings_are_journey_settings_page_values_the_one_reader():
@@ -60,7 +61,8 @@ def test_the_heads_settings_are_journey_settings_page_values_the_one_reader():
         shown = jr.build("ja", _rows("ja", 1), _stats(1), settings=settings,
                          pitch=jr.Pitch("ja", kanjium={})).head["settings"]
         assert shown == {**{name: values[key] for name, key in jr.HEAD_SETTINGS.items()},
-                         **journey_settings.lookup_values(settings), "known_score": jr.known_score(settings)}, settings
+                         **journey_settings.lookup_values(settings), "known_score": jr.known_score(settings),
+                         "study_order": jr.study_order(settings)}, settings
 
 
 def test_all_sentences_per_word_stored_as_0_shows_every_kept_sentence_not_one():

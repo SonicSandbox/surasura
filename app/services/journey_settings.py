@@ -192,8 +192,9 @@ def door_state(lang, since_ns, app):
     else:
         from app import settings_manager
         settings = settings_manager.load_settings()
-    from app.journey_render import known_score
-    return {**page_values(settings), "known_score": known_score(settings)}     # COMPREHENSION-1: Settings' row
+    from app.journey_render import known_score, study_order
+    return {**page_values(settings), "known_score": known_score(settings),     # COMPREHENSION-1: Settings' row
+            "study_order": study_order(settings)}                             # JOURNEY-STUDY-ORDER: the order it opens on
 
 
 def _changed_ns():

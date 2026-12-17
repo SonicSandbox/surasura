@@ -140,7 +140,7 @@ def page_settings(settings):
     from app.services.journey_settings import lookup_values, page_values
     values = page_values(settings)
     out = {**{name: values[key] for name, key in HEAD_SETTINGS.items()}, **lookup_values(settings),
-           "known_score": known_score(settings)}
+           "known_score": known_score(settings), "study_order": study_order(settings)}
     from app.connect.sentences import ALLOWED, spoilers_of
     mode = spoilers_of(settings)
     if mode != ALLOWED:         # SPOILER-SAFE: a word with no line says it waits (C1); Allowed, no key: the page as before
@@ -155,6 +155,15 @@ def known_score(settings):
     from app.services.view_rows import SCORES
     value = (settings or {}).get("known_score")
     return value if value in SCORES else "words"
+
+
+def study_order(settings):
+    """JOURNEY-STUDY-ORDER: Settings' study order (`settings_manager.study_order`: "content" · "priority"), the order the
+    page opens on — By leverage is the priority list's rows across the journey (`orders.freq`), Junban's own order. In
+    the head at the render, never in the render signature: the door's state answer carries a later change, as
+    `known_score`'s."""
+    from app.settings_manager import study_order as _study_order
+    return _study_order(settings)
 
 
 def sentences_of(row, per_word):
@@ -1318,7 +1327,7 @@ def build(language, rows, stats=(), priority=None, facts=None, settings=None, *,
           pitch=None, sources=None, plan=None, own=None, stamp=None, memo=None, nothing=(), silent=()):
     """The page's data (`Render`) from a Generate's outputs, every input given (`render` gathers them):
     `rows` the progressive list's records in order, `stats` file_statistics.json's entries in order, `priority` the
-    priority list's records (*Most frequent first*; None: no such order), `facts` `store_facts`' (None: no store),
+    priority list's records (*By leverage*: Junban's order across the journey; None: no such order), `facts` `store_facts`' (None: no store),
     `backlog` the Anki backlog's keys, `cards` their sentences (`card_sentences`: a carded word's 11th field, the
     number of its line the card holds, #808), `known` the learner's known terms, `pitch` a `Pitch`, `sources` a `Sources`,
     `plan` the plan file (the count ahead), `own` a callable [(word, reading)] -> {key: (title, text)} (Yours),
@@ -1757,6 +1766,10 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
+    helps = helper_words(language, plan_run(gen.RESULTS_DIR))   # s2: 順's helper words made from this plan
+
+    if helps:
+        out.head["helps"] = helps
     if timer is not None and not sources.saved:
         timer.save_memo()
     memo.save()
@@ -1781,13 +1794,56 @@ def silent_lines(results_dir, settings):
     try:
         with gzip.open(os.path.join(results_dir, SHOWN_FILE), "rb") as f:
             data = json.loads(f.read())
-        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
-            run = json.loads(f.readline()).get("run_signature")    # (its first line only: the header)
+        run = plan_run(results_dir, "run_signature")
         if not run or data.get("run_signature") != run:
             return set()
         return {(_text(rel), _text(text)) for rel, text in data.get("silent") or ()}
     except Exception:
         return set()
+
+
+def plan_run(results_dir, field="order_free_signature"):
+    """A field of the plan file's header (its first line only), None when there is no plan or it won't read. Its
+    order-free signature is the plan's stamp the journey and 順's helper words are told apart by: the same for a
+    redraw after a move and a Generate of that order, so the page stays byte for byte the Generate's. Never raises."""
+    try:
+        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
+            run = json.loads(f.readline()).get(field)
+        return run if isinstance(run, str) and run else None
+    except Exception:
+        return None
+
+
+def helper_words(language, plan):
+    """JOURNEY-STUDY-ORDER s2: {word: the word it helps} — the words 順's last re-order brought forward in Anki, to just
+    before the card whose sentence needs them (§17), read from its record (`undo.load_helpers`) only while it was made
+    from `plan` (this page's plan stamp). {} with no 順, no record, a broken one or another plan's. Never raises."""
+    if not plan:
+        return {}
+    try:
+        from modules.junban import undo
+        found = undo.load_helpers(language)
+    except Exception:
+        return {}
+    return found[1] if found and found[0] == plan else {}
+
+
+def helps_door_state(lang, since_ns, app):
+    """The door's `state` part "helps": {"words"} when 順's record changed since the page's render (`since_ns`; None:
+    always), else None — its words only while it was made from the plan there is now (another plan's: {}, the page's
+    marks go). The stamp stays here, never in the page: the page is byte for byte a Generate's."""
+    try:
+        from modules.junban import undo
+        from app.path_utils import get_user_file
+        path = undo.helpers_path(lang)
+        if since_ns is not None and os.stat(path).st_mtime_ns <= since_ns:
+            return None
+        found = undo.load_helpers(lang)
+        if not found:
+            return None
+        return {"words": helper_words(lang, plan_run(get_user_file("results")))}
+    except Exception:
+        return None
 
 
 # --- the page ------------------------------------------------------------------------------------------------------ #

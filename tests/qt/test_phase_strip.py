@@ -649,15 +649,16 @@ def test_a3_in_the_window_the_reorder_and_connect_marks_are_gone_and_each_circle
     win.open_setting = lambda target: opened.append(target) or True
     for c in P.CIRCLES:
         win.phase.asked.emit(c, "settings")                            # Mado-PZ: the right-click's *Settings*
-    assert opened == ["library_folders", "level", "connect_enabled", "junban", "known"]
+    assert opened == ["library_folders", "level", "connect_enabled", "enable_junban", "know"]
 
 
 def test_a3_each_circles_settings_target_is_a_place_the_settings_page_knows():
     from app.qt import settings_catalog
     for circle, target in phase_strip.SETTINGS.items():
         assert settings_catalog.locate(target) is not None, (circle, target)
-    assert settings_catalog.locate(phase_strip.SETTINGS[P.JUNBAN]) == ("junban", None)
-    assert settings_catalog.locate(phase_strip.SETTINGS[P.ANKI]) == ("known", None)
+    # S2: 順's switch is a row of Tools' (until the Tools screen); Anki's circle opens the Known words chapter
+    assert settings_catalog.locate(phase_strip.SETTINGS[P.JUNBAN]) == ("tools", "enable_junban")
+    assert settings_catalog.locate(phase_strip.SETTINGS[P.ANKI]) == ("know", None)
 
 
 def test_a3_settings_from_the_menu_really_opens_the_settings_tab_on_that_circles_section(world):
@@ -665,7 +666,7 @@ def test_a3_settings_from_the_menu_really_opens_the_settings_tab_on_that_circles
     win.phase.asked.emit(P.ANKI, "settings")
     assert win.current_tab() == "settings"
     page = win.settings_page
-    assert wait_until(lambda: "known" in page.slabs and page.slabs["known"].isVisible())
+    assert wait_until(lambda: "know" in page.slabs and page.slabs["know"].isVisible())
 
 
 def test_a3_without_junban_its_circle_has_no_settings_to_open(qapp, tmp_path, monkeypatch):

@@ -701,7 +701,10 @@ def youtube_arrivals(shell, then=None, quiet=False):
 def resume_youtube(shell):
     """(Alpha 8, at each start) The rest of a playlist setup began — or what a run stopped by a quit, an outage or a
     stall left — goes on in the background while the downloader is on (`enable_youtube_transcripts`) and its risk was
-    acknowledged; the module's record is looked for on a worker. Nothing without the module."""
+    acknowledged; the module's record is looked for on a worker. Nothing without the module. (Michi-YT3) And the videos
+    waiting to be heard go on (`hear_waiting`), whatever the switches: turned off meanwhile, they come in with
+    YouTube's captions."""
+    _resume_hearing(shell)
     try:
         settings = shell.services.settings.get()
         if not (settings.get("enable_youtube_transcripts") and settings.get("youtube_risk_acknowledged")):
@@ -721,6 +724,26 @@ def resume_youtube(shell):
             applog.log("windows", f"youtube rest at start: {e}")
     bridge.run_in_worker(_rest_waiting, language, then=waiting,
                          failed=lambda info: applog.log("windows", f"youtube rest at start: {info[0]}"))
+
+
+def _resume_hearing(shell):
+    try:
+        language = shell.services.settings.get().get("target_language") or "ja"
+        from modules.youtube_downloader import hearing_waiting
+    except Exception as e:                                # the module gone or broken: the app goes on
+        applog.log("windows", f"youtube hearing at start: {e}")
+        return
+
+    def waiting(found):
+        if not found:
+            return
+        try:
+            from modules.youtube_downloader import hear_waiting
+            hear_waiting(shell, language)
+        except Exception as e:
+            applog.log("windows", f"youtube hearing at start: {e}")
+    bridge.run_in_worker(hearing_waiting, language, then=waiting,
+                         failed=lambda info: applog.log("windows", f"youtube hearing at start: {info[0]}"))
 
 
 def _rest_waiting(language):

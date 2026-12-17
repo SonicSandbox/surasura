@@ -67,7 +67,7 @@ KEY_WORDS = {"anki_deck_name": "the deck", "anki_note_type": "the note type", "a
              "ankiconnect_url": "Surasura's AnkiConnect address"}
 # A5F2: a profile Surasura's setting names that Anki Miner lacks (`choose_profile`): what to do, never "make it in
 # Anki Miner"
-PROFILE_MADE = "Surasura makes it for you: Settings → Anki & mining → Finish its setup…"
+PROFILE_MADE = "Surasura makes it for you: Settings → Tools → Finish its setup…"
 PROFILE_UPDATE = ("Choose a profile Anki Miner has in Surasura's settings, or update Anki Miner from Surasura so "
                   "Surasura can make it.")
 PROGRESS = "progress.json"      # a run's progress, in its folder (API.md; written at most every 0.25 s)
@@ -1321,7 +1321,7 @@ def choose_profile(info, listed, name):
         return next((entry.get("id") for entry in listed if entry.get("active")), None)
     raise AnkiMinerError("needs-you", f'Anki Miner has no profile called "{DEFAULT_PROFILE}", which an Anki Miner '
                          "older than 3.7 needs to make Surasura's cards. Update Anki Miner from Surasura (Settings → "
-                         "Anki & mining).")
+                         "Tools).")
 
 
 # --------------------------------------------------------------------------- #
@@ -1548,6 +1548,20 @@ def mine_batch(path, language, job, video, subtitle, words, mapping, profile_nam
             done["tag_pending"] = [o["note_id"] for w, o in zip(sent, done["outcomes"])
                                    if w.get("name") and o["outcome"] == "made" and o.get("note_id") is not None]
         return done
+
+
+SPEECH_LOCK = "speech"      # Michi-YT3: `locks.SHARED` — one speech-model run at a time on the computer
+
+
+def speech_turn(verb, should_stop=None):
+    """Michi-YT3: the `speech` lock around one speech-model run — the downloader's hearing, Connect's TRANSCRIBE fetch,
+    no-subs' *Make them from the audio* — so two never hear at once on the computer, whatever the install (large-v3
+    holds ~3 GB and every core it is given). Waited for; `should_stop()` true ends the wait (`locks.Cancelled`). A lock
+    folder this process can't open: no lock, the run goes. -> a context manager."""
+    from app import locks
+    if locks.unopenable(SPEECH_LOCK):
+        return contextlib.nullcontext()
+    return locks.take(SPEECH_LOCK, verb, wait=None, cancel=_Asked(should_stop) if should_stop is not None else None)
 
 
 class _Asked:

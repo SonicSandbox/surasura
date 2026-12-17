@@ -184,6 +184,26 @@ def _heard_line(hear, line_text, ai):
     return hear
 
 
+def item_rows(store, only=None, titles=False):
+    """The library's items as `_library` reads them, in one read transaction — (id, rel_path, tier, watched, work_id,
+    parent_folder, source_type, media_type, anilist_id, tmdb_id, ord[, its work's title with `titles`]): every item, or
+    `only` these paths ([rel_path], either slash), 500 a query. The one place this read is written (S12: Settings'
+    examples ask it too, `settings_examples._kinds`)."""
+    query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
+             "w.anilist_id, w.tmdb_id, i.ord" + (", w.title" if titles else "") +
+             " FROM items i LEFT JOIN works w ON w.id = i.work_id")
+    with store._reading():
+        if only is None:
+            return store.conn.execute(query).fetchall()
+        asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
+        rows = []
+        for at in range(0, len(asked), 500):
+            batch = asked[at:at + 500]
+            rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
+                                       batch).fetchall()
+        return rows
+
+
 def _library(language, store=None, ai=False, only=None, scored=False):
     """{normalised path: (item id, context, how it is heard, a book or a text)} for the library's items, read once:
     the store's items, their show's dates (`seen_dates`), their own (`watched_dates`; a watched mark with no date and
@@ -219,18 +239,7 @@ def _library(language, store=None, ai=False, only=None, scored=False):
         # *parts) for parts that are neither empty nor a drive — the others take os.path.join itself)
         head = os.path.join(root, "x")[:-1] if scored else None
         out = {}
-        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
-                 "w.anilist_id, w.tmdb_id, i.ord FROM items i LEFT JOIN works w ON w.id = i.work_id")
-        with store._reading():
-            if only is None:
-                rows = store.conn.execute(query).fetchall()
-            else:
-                asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
-                rows = []
-                for at in range(0, len(asked), 500):
-                    batch = asked[at:at + 500]
-                    rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
-                                               batch).fetchall()
+        rows = item_rows(store, only)
         now = datetime.now(timezone.utc)
         kinds = _kinds(rows) if scored else {}
         safe = _safe(rows, shows, place, before) if scored else {}

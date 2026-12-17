@@ -592,6 +592,10 @@ class MinerCard(QWidget):
         seen = getattr(self.page, "set_found", None)
         if seen is not None and tools_found.make_cards_shown(tools_found.miner_level(state["state"])):
             seen("miner_found", True)
+        # S14: the checks, as Tools' Anki Miner panel draws its setup stones (`tools_shelf.steps`)
+        tools = getattr(self.page, "slabs", {}).get("tools")
+        if hasattr(tools, "set_fact"):
+            tools.set_fact("miner", {c.get("id"): c.get("state") for c in (result or {}).get("checks") or ()})
 
     def _broke(self, info):
         if not self.rows.alive():

@@ -95,3 +95,19 @@ def test_the_record_never_lands_in_the_runs_folder(tmp_path):
     assert os.path.dirname(undo.helpers_path("ja")) != undo.runs_folder("ja")
     undo.save_helpers("ja", {"眼鏡": "散歩"}, PLAN)
     assert undo.runs("ja") == []
+
+
+def test_a_restore_clears_the_record(tmp_path):
+    # Undo the last reorder puts the cards back: no word comes early in Anki any more, so the journey's marks go
+    fake = _the_scene(tmp_path)
+    with _patched(fake):
+        assert reposition.run(_settings())["ok"]
+        assert undo.load_helpers("ja") == (PLAN, {"眼鏡": "散歩"})
+        report = reposition.restore(_settings())
+    assert report["ok"], report["problems"]
+    assert undo.load_helpers("ja") == (PLAN, {})
+
+
+def test_a_run_with_no_plan_file_writes_a_record_no_page_reads(tmp_path):
+    undo.save_helpers("ja", {"眼鏡": "散歩"}, None)
+    assert undo.load_helpers("ja") == ("", {"眼鏡": "散歩"})     # "" is no page's plan: the door's answer clears

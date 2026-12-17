@@ -149,7 +149,7 @@ def save_helpers(language, helps, plan):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temporary = path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump({"schema": SCHEMA, "plan": plan, "helps": dict(helps or {})}, handle, ensure_ascii=False)
+            json.dump({"schema": SCHEMA, "plan": plan or "", "helps": dict(helps or {})}, handle, ensure_ascii=False)
         os.replace(temporary, path)
         return True
     except (OSError, TypeError, ValueError):
@@ -157,8 +157,8 @@ def save_helpers(language, helps, plan):
 
 
 def load_helpers(language="ja"):
-    """`(plan, {word: the word it helps})` from the last re-order, or None: no file, or one that won't read as that
-    shape. Never raises."""
+    """`(plan, {word: the word it helps})` from the last re-order ("" for a plan it couldn't read: no page's), or
+    None: no file, or one that won't read as that shape. Never raises."""
     try:
         with open(helpers_path(language), "r", encoding="utf-8") as handle:
             data = json.load(handle)

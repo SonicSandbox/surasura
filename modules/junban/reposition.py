@@ -2581,10 +2581,11 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
         return _report(False, "Junban did not make any changes.", problems=[problem], busy=True)
     if job is not None:                                 # P4.1 L2: this run's Put back, never a reused job's last one
         job.put_back, job.put_back_owed = [], None
+    plan_stamp = _plan_stamp()                          # the plan the list this run reads was made from
     with held:
         report = _run(settings, progress, refresh, unattended, run_id, job)
     if report.get("ok"):
-        _keep_helpers(settings, report.get("stats") or {})
+        _keep_helpers(settings, report.get("stats") or {}, plan_stamp)
     if job is not None and getattr(job, "put_back", None):
         report["put_back"] = list(job.put_back)        # P4.1 L2: the records its Put back restored (`pins.record`)
     _put_back_owed(report, getattr(job, "put_back_owed", None) if job is not None else None)
@@ -2594,15 +2595,23 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
     return report
 
 
-def _keep_helpers(settings, stats):
+def _plan_stamp():
+    """The plan file's run signature now (`journey_render.plan_run`), or None. Never raises."""
+    try:
+        from app import journey_render
+        from app.path_utils import get_user_file
+        return journey_render.plan_run(get_user_file("results"))
+    except Exception:
+        return None
+
+
+def _keep_helpers(settings, stats, plan):
     """A successful re-order's unlocking words, for the journey (JOURNEY-STUDY-ORDER s2): {pulled word: the word it
     helps} with the plan's stamp, written whole (`undo.save_helpers`); none pulled (or §17 off) writes an empty map, so
     an older run's marks go. Never raises: the re-order is done either way."""
     try:
-        from app import journey_render
-        from app.path_utils import get_user_file
         ready = stats.get("ready_first") or {}
-        undo.save_helpers(_language(settings), ready.get("helps") or {}, journey_render.plan_run(get_user_file("results")))
+        undo.save_helpers(_language(settings), ready.get("helps") or {}, plan)
     except Exception:
         pass
 
@@ -3885,7 +3894,10 @@ def restore(settings, progress=None, wait=0.0, cancel=None, on_wait=None, confir
     if held is None:
         return _report(False, "Nothing was restored.", problems=[problem], busy=True)
     with held:
-        return _restore(settings, progress, asked=run if run is not None else (None if confirmed is None else ""))
+        report = _restore(settings, progress, asked=run if run is not None else (None if confirmed is None else ""))
+    if report.get("ok"):
+        _keep_helpers(settings, {}, _plan_stamp())      # the cards put back: no word comes early any more
+    return report
 
 
 def _restore(settings, progress=None, asked=None):
@@ -4061,7 +4073,10 @@ def restore_run(settings, run_id, progress=None, wait=0.0, cancel=None, on_wait=
     if held is None:
         return _report(False, "Nothing was restored.", problems=[problem], busy=True)
     with held:
-        return _restore_run(settings, run_id, progress, away=away)
+        report = _restore_run(settings, run_id, progress, away=away)
+    if report.get("ok"):
+        _keep_helpers(settings, {}, _plan_stamp())      # the cards put back: no word comes early any more
+    return report
 
 
 # The window asked about one thing to put back, and by the time it held Anki's writer that had changed (P1.4).

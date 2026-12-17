@@ -72,7 +72,7 @@ CLIPS_KEPT = 40                 # the clips a page may still play (`serve_file`)
 STOP_WAIT_S = 3.0               # the quit waits this long at most for the calls already in a route
 
 # Ukai's caller class (`Extension`; #474's numbers)
-EXTENSION_ON = True             # the build's switch (3.0.28: Ukai inside); the listener opens only once chosen (`listen`)
+EXTENSION_ON = True             # the build's switch (3.0.28: Ukai inside); its listener only once chosen
 EXT_PORT = 27631                # where Ukai says hello first (its CONTRACT.md) ...
 EXT_PORTS_MORE = 4              # ... then on the next few, when another program holds it
 EXT_ORIGIN = "chrome-extension://"

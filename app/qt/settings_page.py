@@ -2922,7 +2922,8 @@ def lists_found():
 
 def _ukai_on():
     """(A worker.) 鵜 Ukai's row (UKAI-S2) shows only while the door's Ukai class is on (`door.EXTENSION_ON`, on
-    since 3.0.28: Ukai inside) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or none."""
+    since 3.0.28: Ukai inside) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or
+    none."""
     from app import door
     return {"ukai_on"} if door.ukai_on() else set()
 

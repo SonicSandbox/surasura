@@ -293,7 +293,7 @@ def test_the_row_is_one_choice_of_three_steps_in_sight_in_the_spoilers_chapter()
     row = next(r for r in catalog.ROWS if r.id == "spoilers")
     assert (row.section, row.kind, row.keys, row.adv) == ("spoil", "choice", ("logic.spoilers",), False)   # S2
     assert row.options == ("allowed", "next", "none")
-    assert [S.OPTIONS["spoilers"][o] for o in row.options] == ["Allowed", "Next episode only", "None"]
+    assert [S.OPTIONS["spoilers"][o] for o in row.options] == ["Any", "Next episode", "None"]      # S7: r7's tiles
     assert row.label == "Spoilers" and row.tip
 
 

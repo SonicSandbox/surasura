@@ -447,7 +447,7 @@ def test_your_own_cards_choice_writes_order_all_and_their_tag_stays_open_under_i
     page.fold("ahead")                                    # (S2: the pair is Ahead's fold's)
     view, tag = page.rows["junban_order_all"], page.rows["junban_own_tag"]
     choice = view.controls[0]
-    assert isinstance(choice, sc.Choice) and choice.values() == [False, True]
+    assert isinstance(choice, sc.Select) and [v for v, _l, _t in choice._options] == [False, True]    # (a list)
     assert choice.toolTip() and tag.controls[0].toolTip()
     assert _written(store, choice, chosen) == [written]
     store.land()
@@ -484,15 +484,16 @@ def test_only_words_marked_is_glyph_tablets_again_writing_one_list(qapp):
     assert _written(store, control, ["star", "reading"]) == [{"junban_only_markers": ["star", "reading"]}]
 
 
-def test_backfills_fills_are_two_switches_writing_one_list(qapp):
-    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; now a switch each."""
-    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"]), "ja")
-    patterns, sentence = (page.rows[r].controls[0] for r in ("backfill_patterns", "backfill_sentence"))
-    assert isinstance(patterns, sc.Toggle) and patterns.value() is True and sentence.value() is False
-    assert _written(store, sentence, True) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
+def test_backfills_fills_are_chips_writing_one_list(qapp):
+    """Q31's check: パターン and 例文 were two tablets under "Fill" — a pick-one look; then a switch each; since S8 one
+    row of multi-pick chips (*Surasura adds*, ticked here: the kind's own control, Card look's file not attached)."""
+    page, store = make_page(dict(ALL_ON, junban_backfill_fills=["patterns"], junban_tag_markers=False), "ja")
+    chips = page.rows["card_adds"].controls[0]
+    assert isinstance(chips, sc.Tablets) and chips.multi and chips.value() == ["patterns"]
+    assert _written(store, chips, ["patterns", "sentence"]) == [{"junban_backfill_fills": ["patterns", "sentence"]}]
     store.land()
-    assert patterns.value() is True and sentence.value() is True
-    assert _written(store, patterns, False) == [{"junban_backfill_fills": ["sentence"]}]
+    assert chips.value() == ["patterns", "sentence"]
+    assert _written(store, chips, ["sentence"]) == [{"junban_backfill_fills": ["sentence"]}]
 
 
 def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
@@ -501,7 +502,7 @@ def test_no_multi_pick_on_the_page_paints_a_choices_vein(qapp, monkeypatch):
     page, _store = make_page(dict(ALL_ON, known_from_anki=["suspended", "flag:3"], junban_only_markers=["star"]), "ja")
     tablets = {view.row.id: c for view in page.rows.values() for c in view.controls
                if isinstance(c, sc.Tablets) and not c.is_list}
-    assert set(tablets) == {"known_from_anki", "junban_only_markers"}
+    assert set(tablets) == {"known_from_anki", "junban_only_markers", "card_adds"}
     page.reveal("known_from_anki")              # Mado-LT: Anki & mining's *Your daily loop* (reveal: scrolled to)
     page._settle()
     tablets = {k: c for k, c in tablets.items() if c.isVisibleTo(page)}   # Junban's show only with it installed
@@ -633,23 +634,26 @@ def _flags(control):
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_move_cards_flag_picked_leaves_the_other_moves_lists_at_once_and_writes_its_one_key(qapp, language):
-    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag one move holds is never another's pick.
-    Ignore moved to Purple: the write is that one key, and once it lands Swap's list and Known's tablets give Purple up
-    and take Red back — the moves' rows only are shown again (a redraw touches what changed), the controls kept."""
+    """WL mock 04: Swap and Ignore each pick a flag, Known its states; a flag Known holds is never a move's pick, and
+    (S10) the other move's is a swap: both keys written, never one flag for both. Ignore moved to Purple: the write is
+    that one key, and once it lands Known's tablets give Purple up and take Red back — only the rows that changed are
+    shown again, the controls kept."""
     page, store = make_page(dict(ALL_ON, connect_enabled=True), language)
     known, swap, ignore = (page.rows[r].controls[0] for r in ("known_from_anki", "loop_swap_flag", "loop_ignore_flag"))
     assert isinstance(swap, sc.Select) and isinstance(ignore, sc.Select) and isinstance(known, sc.Tablets)
     assert swap.value() == 3 and ignore.value() == 1                     # green and red by default
-    assert _flags(swap) == [2, 3, 4, 5, 6, 7] and _flags(ignore) == [1, 2, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
+    assert _flags(swap) == _flags(ignore) == [1, 2, 3, 4, 5, 6, 7] and _flags(known) == [2, 4, 5, 6, 7]
     paints = dict(page.paints)
     assert _written(store, ignore, 7) == [{"loop_ignore_flag": 7}]
     store.land()
     assert page.rows["loop_ignore_flag"].controls[0] is ignore and ignore.value() == 7
-    assert _flags(swap) == [1, 2, 3, 4, 5, 6] and swap.value() == 3      # Purple gone, Red free again
-    assert _flags(known) == [1, 2, 4, 5, 6]
+    assert _flags(swap) == [1, 2, 3, 4, 5, 6, 7] and swap.value() == 3   # Purple is a swap, as Red was
+    assert _flags(known) == [1, 2, 4, 5, 6]                              # Purple gone, Red free again
     changed = {r for r in page.paints if page.paints[r] != paints.get(r, 0)}
     assert changed <= {"known_from_anki", "loop_swap_flag"}, changed       # Ignore itself already showed its pick
-    assert "loop_swap_flag" in changed and "known_from_anki" in changed
+    assert "known_from_anki" in changed
+    # S10: Swap on Ignore's Purple swaps them — both keys in one write (one Undo)
+    assert _written(store, swap, 7) == [{"loop_swap_flag": 7, "loop_ignore_flag": 3}]
 
 
 def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_never_offered(qapp):
@@ -662,10 +666,10 @@ def test_a_flag_known_picks_leaves_swap_and_ignore_and_a_flag_another_holds_is_n
         [{"known_from_anki": ["suspended", "flag:2"], "known_from_anki_chosen": True}]
     store.land()
     assert 2 not in _flags(swap) and 2 not in _flags(ignore)
-    assert 3 not in _flags(ignore) and 1 not in _flags(swap)             # each other's still out
+    assert 3 in _flags(ignore) and 1 in _flags(swap)                     # S10: each other's a swap
     edited, _store = make_page(dict(ALL_ON, connect_enabled=True, loop_swap_flag=1), "ja")
     held = edited.rows["loop_swap_flag"].controls[0]
-    assert held.value() == 1                                              # shown as saved, never changed by the page
+    assert held.value() == 3            # S10: shown as the reader reads it (Swap's green), never changed by the page
     from app.connect import review_loop
     assert review_loop.move_flags(_store.get()) == \
         {review_loop.IGNORE: 1, review_loop.SWAP: 3}                     # ... read as Swap's default

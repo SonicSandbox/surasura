@@ -10,11 +10,13 @@ from app import locks, plan_rules
 from app.path_utils import get_settings_path, read_text
 
 # *Length* (logic.context min_chars / preferred_max_chars, the length a learner likes best: the sentence choice's zone,
-# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–25 once the
-# sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before, which a saved file may still hold unchosen
-# (`load_settings` reads it as today's; a learner's own pick carries `sentence_length_chosen`).
+# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–30 (Medium,
+# the Settings revamp S7) once the sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before. A saved file
+# may still hold an earlier default unchosen (`OLD_SENTENCE_LENGTHS`: 10–50, and 14–25 until S7): `load_settings`
+# reads it as today's; a learner's own pick carries `sentence_length_chosen`.
 OLD_SENTENCE_LENGTH = (10, 50)
-SENTENCE_LENGTH = (14, 25)
+OLD_SENTENCE_LENGTHS = (OLD_SENTENCE_LENGTH, (14, 25))
+SENTENCE_LENGTH = (14, 30)
 SENTENCE_LENGTH_CHOSEN = "sentence_length_chosen"
 
 
@@ -468,8 +470,8 @@ _OLD_ZH_BOUNDARIES = "\u3002\uff01\uff1f!?\n\uff1b;\u2026\u2026"
 
 def _read_length(settings, held):
     """E-LENGTH (spec § 4.6), only once the sentence table is on: *Length* as the file `held` (settings.json's dict)
-    says it — a pair it doesn't hold is today's default, and the old default saved unchosen (exactly 10 and 50 with no
-    `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
+    says it — a pair it doesn't hold is today's default, and an old default saved unchosen (exactly 10 and 50, or 14
+    and 25, with no `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
     own, kept. Read so, never written (settings criteria 11). At level 0 nothing changes."""
     if plan_rules.SENTENCE_TABLE < 1:
         return
@@ -480,12 +482,12 @@ def _read_length(settings, held):
         return
     own = own if isinstance(own, dict) else {}
     low, high = sentence_length_default()
-    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) == OLD_SENTENCE_LENGTH
+    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) in OLD_SENTENCE_LENGTHS
     if unchosen and not held.get(SENTENCE_LENGTH_CHOSEN):
         own = {}
     def number(value):
         return isinstance(value, int) and not isinstance(value, bool)
-    # an end the file holds past the default's other end pulls it along (14–25 is narrower than 10–50: a held low end
+    # an end the file holds past the default's other end pulls it along (14–30 is narrower than 10–50: a held low end
     # of 30 must not sit above a high end of 25); a held value that isn't a number is left to its readers, as today
     if "min_chars" not in own:
         held_high = own.get("preferred_max_chars")

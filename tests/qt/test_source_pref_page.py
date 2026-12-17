@@ -31,7 +31,7 @@ def test_the_row_is_the_practising_chapter_in_sight_and_reads_all_normal_by_defa
     assert [r.id for r in catalog.rows("focus") if r.id not in catalog.PICTURES] == ["sentence_sources"]
     for language in ("ja", "zh"):
         assert catalog.is_default(row, catalog.defaults(), language)
-        assert catalog.words_of(row, catalog.defaults(), language) == "All normal"
+        assert catalog.words_of(row, catalog.defaults(), language) == "Balanced"                 # S7: r7's tile names
 
 
 @pytest.mark.parametrize("held, lit", [

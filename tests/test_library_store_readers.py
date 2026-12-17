@@ -119,6 +119,14 @@ def _argv(language, *extra):
     return ["analyzer.py", "--language", language, "--min-freq", "1", *extra]
 
 
+def _same_places():
+    """The 'after' Generate reads the place weights the 'before' one did (none). These tests prove the word list —
+    words, counts, weights, order — survives the store's arrival, not the store's per-file dates: a store-less
+    Generate can't weigh place, and the 14-30 Medium length default made a tie (zh's 有, Context 3) that the
+    store's place weight then decides."""
+    return patch("app.connect.sentences.files_seen", lambda *a, **k: {})
+
+
 def _journey(env, language, *extra):
     with patch("app.path_utils.get_user_file", side_effect=lambda p: os.path.join(env["root"], p)):
         return analyzer.journey_is_current(_argv(language, *extra), language)
@@ -139,7 +147,8 @@ def test_generate_output_is_byte_identical_before_and_after_the_move_to_the_stor
     assert not os.path.exists(_db(language)), "the JSON path must leave no store"
 
     _clear_results(env)
-    _run(env, language)
+    with _same_places():
+        _run(env, language)
     after = _outputs(env)
     assert os.path.exists(_db(language)), "the first Generate builds the store from the manifest"
     schedule, _v = analyzer.read_library_schedule(language)
@@ -149,7 +158,8 @@ def test_generate_output_is_byte_identical_before_and_after_the_move_to_the_stor
     assert ls.maintain(language, *_dirs(language)) == ls.EXIT_DONE      # the helper's export
     assert "surasura_library" in read_doc(_dirs(language)[1])
     _clear_results(env)
-    _run(env, language)
+    with _same_places():
+        _run(env, language)
     assert _outputs(env) == before
 
 

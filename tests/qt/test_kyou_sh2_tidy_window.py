@@ -71,10 +71,11 @@ def test_ok_answers_the_card(card):
     assert wait_until(lambda: not any(e.kind == service.TIDIED for e in ny.entries), 5)
 
 
-def test_tidy_now_sits_in_aheads_fold_with_the_cap_in_sight_and_is_filled_by_the_live_page():
-    # S2: *Keep up to* is in sight in Ahead; *Tidy now* is its fold's, a row of its own (no longer indented under it)
+def test_tidy_now_sits_in_aheads_fold_beside_the_cap_and_is_filled_by_the_live_page():
+    # S2: *Tidy now* is Ahead's fold's, a row of its own (no longer indented under *Keep up to*); S10: the cap is the
+    # fold's too (*Waiting at most*), the three start tiles in sight write it
     row, cap = catalog.ROW["connect_tidy"], catalog.ROW["connect_backlog_cap"]
-    assert (cap.section, cap.adv) == ("ahead", False) and (row.section, row.adv, row.sub) == ("ahead", True, False)
+    assert (cap.section, cap.adv) == ("ahead", True) and (row.section, row.adv, row.sub) == ("ahead", True, False)
     assert row.kind == "action" and catalog.FILLED_BY["connect_tidy"] == "app.qt.settings_live"
     assert S.TIDY_NOW == "Tidy now" and row.label and row.tip
 

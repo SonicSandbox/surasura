@@ -76,6 +76,8 @@ def _per_test_window_state(request, monkeypatch):
     from app.qt import freeze, style
     freeze.set_frozen(None)
     _errors.clear()
+    from app.qt import settings_page    # S5: a chapter's `attach` registers its controls; each test starts from none
+    monkeypatch.setattr(settings_page, "CONTROLS", dict(settings_page.CONTROLS))
     from app.services import source_looks
     looks, made = source_looks.SourceLooks.__init__, []
 

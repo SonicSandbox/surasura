@@ -38,7 +38,7 @@ LENGTH_UNIT = "characters"
 LENGTH_BAND_TIP = "Drag either end to make the length your own"
 LENGTH_ENDS = ("From", "To")         # the handles' names (a screen reader's)
 CAP_OWN = "Your own"                 # *Never longer than*'s fourth choice (r7), and its number field's name
-CAP_OWN_TIP = "Type your own most, in characters"
+CAP_OWN_TIP = "Your own longest, in characters"
 
 # --- Spoilers -------------------------------------------------------------------------------------------------------- #
 # (the value, `logic.spoilers`; its name; its line; the episodes it may draw from, of nine, three watched)

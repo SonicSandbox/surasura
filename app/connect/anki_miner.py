@@ -742,14 +742,28 @@ class _CardSession:
                 stopping.end(proc, collect=False)
             proc.stdout.close()
 
+    def disable(self):
+        self.failed = True
+        self.path = None
+        self.close()
+
     def abort(self, reply):
         proc, self.proc = self.proc, None
-        if proc is not None:
-            stopping.end(proc, collect=False)  # the reader owns the pipes until it returns
-            if reply.ready.wait(timeout=1):
-                with contextlib.suppress(OSError):
-                    proc.stdin.close()
-                proc.stdout.close()
+        if proc is None:
+            return
+        stopping.end(proc, collect=False)
+
+        def close_pipes():
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+
+        if reply.ready.wait(timeout=1):
+            close_pipes()
+        else:
+            # A blocked reader may hold a buffered stream lock. Never make Stop wait for it.
+            threading.Thread(target=close_pipes, daemon=True, name="miner-close").start()
 
     def call(self, path, args, timeout, on_poll, look_up):
         key = (path, home(), stamp(path), LOW_PRIORITY)
@@ -757,9 +771,13 @@ class _CardSession:
             self.close()
         if self.proc is None:
             flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
-            self.proc = _popen(_command(path) + ["--api", "session"], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
-            _bind(self.proc)
+            try:
+                self.proc = _popen(_command(path) + ["--api", "session"], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+                _bind(self.proc)
+            except OSError:
+                self.disable()
+                raise
             self.key = key
         self.busy = True
         try:
@@ -821,8 +839,7 @@ def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None
                     except AnkiMinerError as error:
                         # A packaged Miner can advertise sessions but lose its redirected pipes.
                         # A later preflight must not enable the broken transport again in this pass.
-                        session.failed = True
-                        session.path = None
+                        session.disable()
                         if error.kind not in ("crashed", "unknown-version") or args[0] not in (
                                 "check", "profiles", "settings-export"):
                             raise  # never replay a mine or retry a timeout

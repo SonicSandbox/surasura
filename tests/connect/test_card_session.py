@@ -1,6 +1,8 @@
 """Connect's active pass may reuse one capable Miner. Never replay a lost write."""
 import json
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -78,6 +80,50 @@ def test_broken_session_falls_back_for_the_pass_only(program, monkeypatch):
     with miner.card_session():
         check(program)
     assert launches(program)[-1] == "session"
+
+
+def test_session_launch_failure_disables_reuse(program, monkeypatch):
+    start = miner._popen
+    attempts = []
+
+    def launch(args, **kwargs):
+        attempts.append(args[-1])
+        if args[-1] == "session":
+            raise OSError("pipe unavailable")
+        return start(args, **kwargs)
+
+    monkeypatch.setattr(miner, "_popen", launch)
+    with miner.card_session():
+        with pytest.raises(miner.AnkiMinerError, match="pipe unavailable"):
+            check(program)
+        check(program)
+    assert len(attempts) == 2 and launches(program) == ["check"]
+
+
+def test_abort_releases_all_pipes_without_waiting_for_a_blocked_reader(monkeypatch):
+    session = miner._CardSession()
+    release, closed = threading.Event(), threading.Event()
+    order = []
+
+    def blocked():
+        order.append(("stdin", threading.current_thread().daemon))
+        release.wait(5)
+
+    def finished():
+        order.append(("stdout", threading.current_thread().daemon))
+
+    session.proc = SimpleNamespace(stdin=SimpleNamespace(close=blocked),
+                                   stdout=SimpleNamespace(close=finished),
+                                   stderr=SimpleNamespace(close=closed.set))
+    monkeypatch.setattr(stopping, "end", lambda proc, collect: None)
+    reply = SimpleNamespace(ready=SimpleNamespace(wait=lambda timeout: False))
+    try:
+        session.abort(reply)
+        assert session.proc is None and not closed.is_set()
+    finally:
+        release.set()
+    assert closed.wait(5)
+    assert order == [("stdin", True), ("stdout", True)]
 
 
 def test_restart_on_program_change_and_reject_wrong_reply(program):

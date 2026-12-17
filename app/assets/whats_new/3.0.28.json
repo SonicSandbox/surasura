@@ -1,0 +1,192 @@
+{
+  "version": "3.0.28",
+  "date": "2026-12-17",
+  "items": [
+    {
+      "id": "settings-revamp",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Settings is rebuilt: Your setup's stones on top, one question at a time, ⁂ for more.",
+      "where": "tab:settings"
+    },
+    {
+      "id": "tools-panels",
+      "kind": "new",
+      "for": [
+        "everyone"
+      ],
+      "text": "Settings › Tools: each tool has its own panel, and What’s taking space? shows this PC.",
+      "where": "tab:settings"
+    },
+    {
+      "id": "finished-videos",
+      "kind": "new",
+      "for": [
+        "shows"
+      ],
+      "text": "Finished › A folder… reads finished videos where they are and finds their subtitles.",
+      "where": "tab:finished"
+    },
+    {
+      "id": "hear-auto-captions",
+      "kind": "new",
+      "for": [
+        "shows",
+        "miner"
+      ],
+      "text": "A YouTube video with only auto-captions waits for Anki Miner to hear its words.",
+      "where": "settings:youtube_hear_auto"
+    },
+    {
+      "id": "journey-study-order",
+      "kind": "tweak",
+      "for": [
+        "everyone"
+      ],
+      "text": "The journey opens on your Study order; By leverage walks one list across episodes.",
+      "where": "control:journey"
+    },
+    {
+      "id": "journey-helpers",
+      "kind": "new",
+      "for": [
+        "junban"
+      ],
+      "text": "Journey: ⇡ for marks a word 順 brings forward in Anki for a later word's sentence.",
+      "where": "control:journey"
+    },
+    {
+      "id": "swaps-one-card",
+      "kind": "tweak",
+      "for": [
+        "anki",
+        "miner"
+      ],
+      "text": "Needs you: many swaps are one card, a row each with its own Undo, plus Undo all.",
+      "where": "tab:needs"
+    },
+    {
+      "id": "piyo-practice",
+      "kind": "new",
+      "for": [
+        "piyo"
+      ],
+      "text": "Piyo: scored feedback, new kinds (recognize, cloze, write, workout) and your progress."
+    },
+    {
+      "id": "review-spell",
+      "kind": "tweak",
+      "for": [
+        "anki"
+      ],
+      "text": "Reviewing in Anki makes one Generate per review spell, not one per new known word."
+    },
+    {
+      "id": "faster-cards",
+      "kind": "tweak",
+      "for": [
+        "miner"
+      ],
+      "text": "Connect makes cards faster: Best sends Anki Miner less, and a newer one is reused."
+    },
+    {
+      "id": "bilibili-covers",
+      "kind": "tweak",
+      "for": [
+        "shows"
+      ],
+      "text": "bilibili.com titles get their video's thumbnail as cover while Download covers is on."
+    },
+    {
+      "id": "journey-dict",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "The journey's meaning pane fills when it opens already shown, not on a second press."
+    },
+    {
+      "id": "anki-open-line",
+      "kind": "fix",
+      "for": [
+        "anki"
+      ],
+      "text": "Needs you's Anki isn't open line goes as soon as Anki answers."
+    },
+    {
+      "id": "finished-titles",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "Finished: one row per show, titles instead of folder paths, books without a site's tag."
+    },
+    {
+      "id": "finished-epub",
+      "kind": "fix",
+      "for": [
+        "books"
+      ],
+      "text": "Finished's import takes an EPUB; a file it can't take is named with the reason."
+    },
+    {
+      "id": "add-youtube",
+      "kind": "fix",
+      "for": [
+        "shows"
+      ],
+      "text": "+ Add lists YouTube or bilibili… after a restart; a download that made nothing says why."
+    },
+    {
+      "id": "swap-render-again",
+      "kind": "fix",
+      "for": [
+        "miner"
+      ],
+      "text": "A swap whose card render fails is tried again in place, never turned into a new card."
+    },
+    {
+      "id": "best-own-form",
+      "kind": "fix",
+      "for": [
+        "miner"
+      ],
+      "text": "Card sentences: Best borrows a line only if it gives the word's own card: no near-copies."
+    },
+    {
+      "id": "cards-pitch",
+      "kind": "fix",
+      "for": [
+        "ja",
+        "anki"
+      ],
+      "text": "Phrase cards get a pitch colour, and a phrase card never takes another word's 例文."
+    },
+    {
+      "id": "one-card-a-line",
+      "kind": "fix",
+      "for": [
+        "miner"
+      ],
+      "text": "One line gives one card: a pick never uses a line another of its cards holds."
+    },
+    {
+      "id": "ja-naki",
+      "kind": "fix",
+      "for": [
+        "ja"
+      ],
+      "text": "Japanese: 亡き phrases (亡き父, 亡き者) are no longer found in じゃない父 and the like."
+    },
+    {
+      "id": "prestudied-busy",
+      "kind": "fix",
+      "for": [
+        "everyone"
+      ],
+      "text": "A pre-studied mark the library was too busy for is sent again by itself."
+    }
+  ]
+}

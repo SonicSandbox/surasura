@@ -834,6 +834,7 @@ class RowView(QWidget):
             line = QVBoxLayout(self)          # row — the slab's question is its title, so no label, ? or help
             self.words = QVBoxLayout()        # (never laid out)
             line.addWidget(self.slot)
+            line.addWidget(self.help)         # (a live line only, under it: *Card sentences*' quiet line, S12)
             self.stacked = True
         elif row.kind == "links" or row.id in catalog.STACKED:
             if row.kind != "links":               # the choices packed from the left at their own size, never spread
@@ -980,8 +981,8 @@ class RowView(QWidget):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
         too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
         chapter's picture shows none of them (its question is the slab's title)."""
-        if self.bare:
-            label, help_ = "", ""
+        if self.bare:                         # (a live line stays: why its tiles are quiet — never its description)
+            label, help_ = "", "" if not help_ or described(self.row, help_) else help_
         if self.glyph is not None and label.startswith(self.glyph.glyph):    # (its glyph in the box, not twice)
             label = label[len(self.glyph.glyph):].lstrip()
         self.label.setText(label)

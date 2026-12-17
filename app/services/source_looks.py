@@ -735,10 +735,13 @@ class SourceLooks:
                     if not answer.get("later"):
                         answer["audiobooks"] = _audiobooks_read(store, path, book)
         except Exception as e:
-            print(f"Source looks: {path} couldn't be read in: {e!r}")
             answer["refused"] = READ_FAILED if placement else (str(e) or repr(e))
             if answer["change"] is not None and store is not None and not answer.get("taken_back"):
                 answer["taken_back"] = self._take_back(store, answer["change"])   # F9: never left read unsaid
+            try:                                          # (Q6a: the error for the log; its words never stop the rest)
+                print(f"Source looks: {path} couldn't be read in: {e!r}")
+            except Exception:
+                pass
         finally:
             if placement:                                 # (a refusal or a failure: never left for the next read)
                 with self._lock:

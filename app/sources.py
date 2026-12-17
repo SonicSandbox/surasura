@@ -3294,7 +3294,11 @@ class _Look:
         if self.copies is None:
             from app.connect import runner, videos
             names, episodes = {}, {}
-            for item, rel in self.store.finished_copies():
+            try:
+                rows = self.store.finished_copies()
+            except ls.StoreError:                            # busy: none this look (the next look asks again)
+                rows = []
+            for item, rel in rows:
                 name = rel.rsplit("/", 1)[-1]
                 for v in [_tag(name)[0] + e for e in runner.VIDEO_EXTENSIONS] + videos.names_for(name):
                     names.setdefault(v.lower(), set()).add(item)

@@ -687,7 +687,7 @@ def card_session():
 def card_program(path, info):
     """Remember a capable Miner only on this thread and only until the active pass ends."""
     session = getattr(_CARD, "session", None)
-    if session is not None:
+    if session is not None and not session.failed:
         features = info.get("features") or ()
         if session.path != path or "card-session" not in features:
             retire_worker()
@@ -730,7 +730,7 @@ class _Reply:
 class _CardSession:
     """A capable Miner can handle consecutive commands on pipes. The caller still owns each lock and check."""
     path = proc = key = None
-    busy = False
+    busy = failed = False
 
     def close(self):
         proc, self.proc = self.proc, None
@@ -816,7 +816,17 @@ def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None
             if session is not None and not session.busy and session.path == path:
                 if not dropping and bind and env is None and not below and args and args[0] in (
                         "profiles", "settings-export", "check", "mine", "render", "media"):
-                    return session.call(path, args, timeout, on_poll, look_up)
+                    try:
+                        return session.call(path, args, timeout, on_poll, look_up)
+                    except AnkiMinerError as error:
+                        # A packaged Miner can advertise sessions but lose its redirected pipes.
+                        # A later preflight must not enable the broken transport again in this pass.
+                        session.failed = True
+                        session.path = None
+                        if error.kind not in ("crashed", "unknown-version") or args[0] not in (
+                                "check", "profiles", "settings-export"):
+                            raise  # never replay a mine or retry a timeout
+                        # Retry this lookup once using the ordinary command below.
             retire_worker()
             proc = _popen(_command(path) + ["--api", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=flags, env=env, below=below)

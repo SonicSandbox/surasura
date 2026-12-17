@@ -26,6 +26,8 @@ def answer(args):
     print(json.dumps(dict(schema=1, command='check' if 'wrong' in args else args[0], ok=True, result={'ready':True}, pid=os.getpid())), flush=True)
 
 if sys.argv[2] == 'session':
+    if os.environ.get("TEST_SESSION_EXIT"):
+        sys.exit(1)
     for line in sys.stdin.buffer:
         answer(json.loads(line))
 else:
@@ -62,7 +64,20 @@ def test_failed_write_is_not_retried(program):
         assert err.value.kind == "crashed"
         assert launches(program) == ["session"]
         check(program)
-    assert launches(program) == ["session", "session"]
+    assert launches(program) == ["session", "check"]
+
+
+def test_broken_session_falls_back_for_the_pass_only(program, monkeypatch):
+    monkeypatch.setenv("TEST_SESSION_EXIT", "1")
+    with miner.card_session():
+        check(program)
+        check(program)     # preflight sees the feature again
+        miner.api(program, ["mine", "first"])
+    assert launches(program) == ["session", "check", "check", "mine"]
+    monkeypatch.delenv("TEST_SESSION_EXIT")
+    with miner.card_session():
+        check(program)
+    assert launches(program)[-1] == "session"
 
 
 def test_restart_on_program_change_and_reject_wrong_reply(program):
@@ -75,7 +90,7 @@ def test_restart_on_program_change_and_reject_wrong_reply(program):
             miner.api(program, ["mine", "wrong"])
         assert err.value.kind == "crashed"
         check(program)
-    assert launches(program) == ["session", "session", "session"]
+    assert launches(program) == ["session", "session", "check"]
 
 
 def test_worker_reloads_after_priority_or_profile_changes_and_closes_on_error(program, tmp_path, monkeypatch):

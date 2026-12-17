@@ -1330,9 +1330,19 @@ function moreHtml(w) {
   return (forms.length ? `<div class="mrow" data-open="forms">▸ Forms you'll meet <span class="c">${forms.length}</span></div>${S.open.forms ? `<div class="forms">${forms.map(esc).join("　")}</div>` : ""}` : "") +
     (chars.length && kj ? `<div class="mrow">▸ Kanji <span class="c">${chars.map((c) => `<span class="kj" data-kanji="${esc(c)}">${esc(c)}</span>`).join("")}</span></div>` : "");
 }
+/* the shown pane's dictionaries: asked for by the pane itself, however it came to be shown — the meaning key, a tab,
+   the Meanings setting, or a view that comes back with it shown — and drawn again as each arrives, once a blob; only
+   the ones its Meanings shows (English: never Yours; Yours only: never JMdict). Before the first word: none
+   (afterFirstWord asks at idle) */
+const WANT = new Set();
+function wantMeanings() {
+  const need = SET.meanings === "en" ? ["meanings"] : SET.meanings === "yours" ? ["yours"] : ["meanings", "yours"];
+  for (const b of need) if (!WANT.has(b)) { WANT.add(b); blob(b).then(() => drawDesk()); }
+}
 /* the meaning pane: its frame stays; only its two slots change, and only when their content does */
 function drawDesk() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
+  if (S.open.meaning && VIEW_OK) wantMeanings();
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
   setText($("b-meaning"), S.open.meaning ? "Hide" : "Show");
@@ -1819,7 +1829,7 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
-function toggleMeaning() { S.open.meaning = !S.open.meaning; if (S.open.meaning) Promise.all([blob("meanings"), blob("yours")]).then(() => drawDesk()); drawDesk(); saveSoon(); }
+function toggleMeaning() { S.open.meaning = !S.open.meaning; drawDesk(); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
 function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
@@ -1969,7 +1979,7 @@ function afterFirstWord() {
   setDoor(D.state);
   hello();                                             // §3.4: nothing is asked before the first word is drawn
   idle(() => { const n = nextEp(S.ep, 1, false); if (n >= 0) loadEp(n); });
-  idle(() => blob("meanings"));
+  idle(() => (S.open.meaning ? wantMeanings() : blob("meanings")));   // shown from the start (a view kept): its dictionaries now
   idle(() => blob("kanji").then(() => drawDesk()));
   window.addEventListener("focus", () => { if (D.state !== "unopened") hello(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });

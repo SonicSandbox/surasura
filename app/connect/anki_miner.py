@@ -67,7 +67,7 @@ KEY_WORDS = {"anki_deck_name": "the deck", "anki_note_type": "the note type", "a
              "ankiconnect_url": "Surasura's AnkiConnect address"}
 # A5F2: a profile Surasura's setting names that Anki Miner lacks (`choose_profile`): what to do, never "make it in
 # Anki Miner"
-PROFILE_MADE = "Surasura makes it for you: Settings → Anki & mining → Finish its setup…"
+PROFILE_MADE = "Surasura makes it for you: Settings → Tools → Finish its setup…"
 PROFILE_UPDATE = ("Choose a profile Anki Miner has in Surasura's settings, or update Anki Miner from Surasura so "
                   "Surasura can make it.")
 PROGRESS = "progress.json"      # a run's progress, in its folder (API.md; written at most every 0.25 s)
@@ -669,6 +669,136 @@ class _Calls:
 
 
 _CALLS = _Calls()
+_CARD = threading.local()
+
+
+@contextlib.contextmanager
+def card_session():
+    """One active Connect pass, never the idle wait, the window or a parallel look-up thread."""
+    previous = getattr(_CARD, "session", None)
+    _CARD.session = session = _CardSession()
+    try:
+        yield
+    finally:
+        _CARD.session = previous
+        session.close()
+
+
+def card_program(path, info):
+    """Remember a capable Miner only on this thread and only until the active pass ends."""
+    session = getattr(_CARD, "session", None)
+    if session is not None and not session.failed:
+        features = info.get("features") or ()
+        if session.path != path or "card-session" not in features:
+            retire_worker()
+        session.path = path if "card-session" in features else None
+
+
+def retire_worker():
+    """Release the installer mutex before other work. Never interrupt a running command."""
+    session = getattr(_CARD, "session", None)
+    if session is not None and not session.busy:
+        session.close()
+
+
+class _Reply:
+    """One request, one line back. Give stopping.wait its usual interruptible communicate()."""
+
+    def __init__(self, proc, args):
+        self.proc = proc
+        self.line = None
+        self.ready = threading.Event()
+        self.request = (json.dumps(args, ensure_ascii=True) + "\n").encode("ascii")
+        threading.Thread(target=self._exchange, daemon=True, name="miner-reply").start()
+
+    def _exchange(self):
+        try:
+            self.proc.stdin.write(self.request)
+            self.proc.stdin.flush()
+            self.line = self.proc.stdout.readline()
+        except (OSError, ValueError):
+            pass                   # a lost pipe is a crash, even if the write reached Anki
+        finally:
+            self.ready.set()
+
+    def communicate(self, timeout):
+        if not self.ready.wait(timeout):
+            raise subprocess.TimeoutExpired(self.proc.args, timeout)
+        return self.line, None
+
+
+class _CardSession:
+    """A capable Miner can handle consecutive commands on pipes. The caller still owns each lock and check."""
+    path = proc = key = None
+    busy = failed = False
+
+    def close(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                proc.stdin.close()             # EOF ends the worker after its last verdict
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                stopping.end(proc, collect=False)
+            proc.stdout.close()
+
+    def disable(self):
+        self.failed = True
+        self.path = None
+        self.close()
+
+    def abort(self, reply):
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        stopping.end(proc, collect=False)
+
+        def close_pipes():
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+
+        if reply.ready.wait(timeout=1):
+            close_pipes()
+        else:
+            # A blocked reader may hold a buffered stream lock. Never make Stop wait for it.
+            threading.Thread(target=close_pipes, daemon=True, name="miner-close").start()
+
+    def call(self, path, args, timeout, on_poll, look_up):
+        key = (path, home(), stamp(path), LOW_PRIORITY)
+        if self.proc is not None and (self.key != key or key[2] is None or self.proc.poll() is not None):
+            self.close()
+        if self.proc is None:
+            flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            try:
+                self.proc = _popen(_command(path) + ["--api", "session"], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+                _bind(self.proc)
+            except OSError:
+                self.disable()
+                raise
+            self.key = key
+        self.busy = True
+        try:
+            reply = _Reply(self.proc, args)
+            try:
+                line, _ = stopping.wait(reply, timeout, on_poll, self.abort, look_up=look_up, every=POLL_S)
+                if not line or not line.endswith(b"\n"):
+                    raise AnkiMinerError("crashed", "Anki Miner stopped before completing its answer.")
+                verdict = _verdict(0, line)
+                if verdict.get("command") != args[0]:
+                    raise AnkiMinerError("crashed", "Anki Miner answered a different command.")
+                return verdict
+            except subprocess.TimeoutExpired:
+                self.abort(reply)
+                raise AnkiMinerError("timeout", f"Anki Miner didn't answer within {int(timeout)} s, so it was stopped.") \
+                    from None
+            except BaseException:
+                self.abort(reply)              # never resend a mine after losing its answer
+                raise
+        finally:
+            self.busy = False
 
 
 def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None, env=None, below=False,
@@ -700,6 +830,21 @@ def api(path, args, timeout=QUICK_TIMEOUT, on_poll=None, bind=True, look_up=None
                 held = (kept_look_ups(path, now), _kept_no_speech(path, now, folders))
             drop_look_ups()             # DSA-CONNECT 2: Anki Miner's settings rewritten: never answered from before
         try:
+            session = getattr(_CARD, "session", None)
+            if session is not None and not session.busy and session.path == path:
+                if not dropping and bind and env is None and not below and args and args[0] in (
+                        "profiles", "settings-export", "check", "mine", "render", "media"):
+                    try:
+                        return session.call(path, args, timeout, on_poll, look_up)
+                    except AnkiMinerError as error:
+                        # A packaged Miner can advertise sessions but lose its redirected pipes.
+                        # A later preflight must not enable the broken transport again in this pass.
+                        session.disable()
+                        if error.kind not in ("crashed", "unknown-version") or args[0] not in (
+                                "check", "profiles", "settings-export"):
+                            raise  # never replay a mine or retry a timeout
+                        # Retry this lookup once using the ordinary command below.
+            retire_worker()
             proc = _popen(_command(path) + ["--api", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=flags, env=env, below=below)
             if bind:
@@ -756,6 +901,7 @@ def start(path, args, out, bind=True):
     flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
     if args and args[0] in DROPS:
         drop_look_ups()                 # DSA-CONNECT 2: its setup (the speech model) may rewrite its settings
+    retire_worker()                     # the long call can run for hours
     with _CALLS.starting(path, args[0] if args else None) as under_way:
         try:
             with open(out, "wb") as f:
@@ -807,6 +953,7 @@ def version(path):
         raise AnkiMinerError("unknown-version", f"Anki Miner {result.get('app')} isn't one Surasura has been "
                              "checked with. Update Surasura, or wait for an update that knows it.")
     result.setdefault("features", [])
+    card_program(path, result)
     return result
 
 
@@ -1110,13 +1257,15 @@ def profiles(path):
     return _result(api(path, ["profiles"])).get("profiles") or []
 
 
-def check(path, language, profile=None):
+def check(path, language, profile=None, *, mine_only=False):
     """`check`'s {"ready", "items"} for `language` under `profile`."""
     args = ["check", "--language", language] + (["--profile", profile] if profile else [])
+    if mine_only:
+        args.append("--mine-only")
     return _result(api(path, args))
 
 
-def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT):
+def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT, *, no_keys=False):
     """The export `--api settings-export` writes, read back and put in place at `out`. Row 56: Anki Miner writes it
     under a temporary name beside `out`, replaced in only once it is whole and read — an export ended mid-write (a
     press, a timeout, a crash) leaves the last whole one at `out`, never half of one, and its part is removed.
@@ -1124,6 +1273,8 @@ def settings_export(path, language, out, profile=None, timeout=QUICK_TIMEOUT):
     root, ext = os.path.splitext(out)
     part = f"{root}.{os.getpid()}.part{ext}"        # the extension kept: Anki Miner writes the JSON file it is named
     args = ["settings-export", "--language", language, "--out", part] + (["--profile", profile] if profile else [])
+    if no_keys:
+        args.append("--no-keys")
     try:
         _result(api(path, args, timeout=timeout))
         try:
@@ -1170,7 +1321,7 @@ def choose_profile(info, listed, name):
         return next((entry.get("id") for entry in listed if entry.get("active")), None)
     raise AnkiMinerError("needs-you", f'Anki Miner has no profile called "{DEFAULT_PROFILE}", which an Anki Miner '
                          "older than 3.7 needs to make Surasura's cards. Update Anki Miner from Surasura (Settings → "
-                         "Anki & mining).")
+                         "Tools).")
 
 
 # --------------------------------------------------------------------------- #
@@ -1303,7 +1454,11 @@ def preflight(path, language, profile_name, known=None):
     else:
         info = version(path)
         profile = choose_profile(info, profiles(path), profile_name)
-    ready = check(path, language, profile)
+    card_program(path, info)
+    if "mine-readiness-v1" in (info.get("features") or ()):
+        ready = check(path, language, profile, mine_only=True)
+    else:
+        ready = check(path, language, profile)
     items = {item.get("name"): item for item in ready.get("items") or () if isinstance(item, dict)}
     if items.get("anki") and not items["anki"].get("ok"):
         raise AnkiMinerError("anki-closed", "Anki isn't open (or AnkiConnect isn't installed).")
@@ -1574,7 +1729,7 @@ RENDER = "render"                       # Z-10's verb (Anki Miner 3.11): a line'
 
 def render_line(path, language, job, video, subtitle, words, mapping, profile_name, run_dir, attempt=1,
                 subtitle_offset=0.0, timeout=MINE_TIMEOUT, known=None, show=None, word_audio=True, workers=None,
-                reading=None):
+                reading=None, sentence_only=False):
     """FS-1 (the full Swap): Anki Miner's `render` of `words` (one swap's word, pick's shape) on their line — the same
     run file `mine_batch` sends (`runfile.episode` / `build`), the verb `render`: Anki Miner builds each word's note
     and copies its media into the run folder, and **sends nothing to Anki** (API.md, render; its source
@@ -1607,6 +1762,8 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
     data = runfile.build(run_dir, language, [episode], profile=profile,
                          run_config=runfile.config(mapping, info.get("app"), named, word_audio=word_audio,
                                                    workers=workers, quiet=reading is not None))
+    if sentence_only and runfile.SENTENCE_RENDER in named:
+        data["sentence_only"] = True
     run_path = runfile.write(os.path.join(run_dir, f"render-{attempt}.json"), data)
     verdict = api(path, [RENDER, run_path], timeout=timeout)
     run = next((r for r in verdict.get("runs") or () if isinstance(r, dict) and r.get("run_id") == run_id), None)

@@ -245,6 +245,43 @@ def test_a_joined_word_comes_whole_with_its_parts(ja_resources_dir):
     assert joined and all(len(t.node.parts) > 1 for t in joined)
 
 
+@pytest.mark.parametrize("track", ["café", "ass", "names"])
+def test_japanese_grammar_nodes_match_the_two_pass_reader_without_retagging(track, ja_resources_dir):
+    # Custom tokenizers need not accept names=. This one still takes the original second pass, so compare every
+    # node the card picker sees, including the joined pieces, file-specific names and karaoke read on its own.
+    class Custom(analyzer.JapaneseTokenizer):
+        def tokenize_sentences(self, text, clues=None):
+            return super().tokenize_sentences(text, clues=clues)
+
+    if track == "names":
+        read = cues.Cues([cues.Cue(0, 1000, 2200, "柚葉と柚葉。", 0, False, True),
+                          cues.Cue(1, 2400, 3800, "ハァ… 柚葉、待って！", 1, False, True)])
+        read.clues = {"n": {"柚葉": "ユズハ"}, "k": []}
+    else:
+        path = SAMPLE_SRT if track == "café" else os.path.join(ja_resources_dir, "library_episode.ass")
+        read = cues.read(path, "ja")
+
+    def collect(tokenizer):
+        tagger, calls = tokenizer.tagger, []
+
+        def count(text):
+            calls.append(text)
+            return tagger(text)
+
+        tokenizer.tagger = count
+        words = cues.tokens(read, "ja", tokenizer=tokenizer)
+        if track == "names":
+            assert any(isinstance(t.node, analyzer.WorkName) for t in words)
+        return [t._replace(node=None if t.node is None else
+                           (type(t.node), t.node.surface, t.node.feature, t.node.is_unk,
+                            t.node.white_space, getattr(t.node, "parts", None))) for t in words], calls
+
+    expected, twice = collect(Custom())
+    actual, once = collect(analyzer.JapaneseTokenizer())
+    assert actual == expected
+    assert once and len(twice) == 2 * len(once)
+
+
 def test_chinese_tokens_are_cut_by_the_chinese_tokenizer(zh_resources_dir):
     read = cues.read(os.path.join(zh_resources_dir, "night_market.srt"), "zh")
     found = cues.tokens(read, "zh", script="s")

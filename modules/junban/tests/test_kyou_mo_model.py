@@ -155,7 +155,7 @@ def test_the_unlocking_word_comes_first_always_and_a_card_that_cant_keeps_its_pl
         ("冒険", "needs 財布 too · list #1"), ("眼鏡", "first, for 散歩 · list #4"), ("散歩", "after 眼鏡 · list #2"),
         ("手紙", "list #3")]
     assert stats["order"][0].tier == "list" and stats["order"][0].rank == 0
-    assert stats["ready_first"] == {"pulled": 1, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 1, "kept": 1, "helps": {"眼鏡": "散歩"}}
 
 
 def test_a_loop_or_a_chain_keeps_both_cards_in_their_list_places(tmp_path):
@@ -166,7 +166,7 @@ def test_a_loop_or_a_chain_keeps_both_cards_in_their_list_places(tmp_path):
     with _patched(fake):
         _writes, stats = reposition.dry_run(_settings())
     assert [(row.word, row.tier) for row in stats["order"]] == [("散歩", "list"), ("眼鏡", "list")]
-    assert stats["ready_first"] == {"pulled": 0, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 0, "kept": 1, "helps": {}}
 
 
 def test_an_old_i_plus_1_first_off_no_longer_changes_anything(tmp_path):

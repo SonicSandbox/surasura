@@ -28,7 +28,7 @@ MAX_BODY = 128 * 1024                   # 50 links of 2,048 characters are about
 
 # The 409's words, said in Ukai; the bar's lines (#474's; PROVISIONAL)
 ABSENT = "This Surasura has no YouTube downloader."
-OFF = "Surasura's YouTube downloader is off: turn on YouTube transcripts in Settings → Content."
+OFF = "Surasura's YouTube downloader is off: turn on YouTube transcripts in Settings › Tools."
 TICK = ("Surasura's YouTube downloader needs your OK first: open + Add → YouTube… in Surasura and tick "
         "“I understand the risks”.")
 RUNNING = "These links are being downloaded already: their transcripts come into New arrivals as they're read."

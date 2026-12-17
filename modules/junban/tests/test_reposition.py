@@ -2669,7 +2669,7 @@ def test_the_word_a_sentence_needs_comes_right_before_it_or_the_card_waits(tmp_p
     assert _order_of(stats) == [("冒険", "needs 財布 too · list #1"), ("眼鏡", "first, for 散歩 · list #4"),
                                 ("散歩", "after 眼鏡 · list #2"), ("手紙", "list #3")]
     assert stats["order"][0].tier == "list" and stats["order"][0].rank == 0
-    assert stats["ready_first"] == {"pulled": 1, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 1, "kept": 1, "helps": {"眼鏡": "散歩"}}
 
 
 def test_two_cards_that_need_each_other_never_loop(tmp_path):
@@ -2683,7 +2683,7 @@ def test_two_cards_that_need_each_other_never_loop(tmp_path):
         _writes, stats = reposition.dry_run(_ready())
 
     assert _order_of(stats) == [("散歩", "needs 眼鏡 too · list #1"), ("眼鏡", "list #2")]
-    assert stats["ready_first"] == {"pulled": 0, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 0, "kept": 1, "helps": {}}
 
 
 def test_a_card_brought_forward_never_brings_anything_itself(tmp_path):
@@ -2700,7 +2700,7 @@ def test_a_card_brought_forward_never_brings_anything_itself(tmp_path):
 
     assert _order_of(stats) == [("散歩", "needs 眼鏡 too · list #1"), ("財布", "first, for 眼鏡 · list #3"),
                                 ("眼鏡", "after 財布 · list #2")]
-    assert stats["ready_first"] == {"pulled": 1, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 1, "kept": 1, "helps": {"財布": "眼鏡"}}
 
 
 def test_a_name_holds_a_card_back_like_any_word_unless_names_are_ignored(tmp_path):
@@ -2734,7 +2734,7 @@ def test_a_name_holds_a_card_back_like_any_word_unless_names_are_ignored(tmp_pat
     with _patched(fake):
         _writes, stats = reposition.dry_run(_ready())
         assert _order_of(stats) == [("冒険", "needs パピルス too · list #1")], "a real word still counts"
-        assert stats["ready_first"] == {"pulled": 0, "kept": 1}
+        assert stats["ready_first"] == {"pulled": 0, "kept": 1, "helps": {}}
 
 
 def test_a_letter_named_in_kana_holds_a_card_back_and_a_number_never_does(tmp_path):
@@ -2750,7 +2750,7 @@ def test_a_letter_named_in_kana_holds_a_card_back_and_a_number_never_does(tmp_pa
         _writes, stats = reposition.dry_run(_ready())
 
     assert _order_of(stats) == [("冒険", "needs デルタ too · list #1"), ("散歩", "list #2")]
-    assert stats["ready_first"] == {"pulled": 0, "kept": 1}
+    assert stats["ready_first"] == {"pulled": 0, "kept": 1, "helps": {}}
 
 
 def test_a_sentence_that_says_its_own_word_twice_never_holds_the_card_back(tmp_path):

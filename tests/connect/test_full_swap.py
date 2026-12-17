@@ -579,6 +579,31 @@ def test_the_swap_jobs_batch_renders_in_place_and_falls_back_to_mining_when_it_c
     assert calls == [("in place", 4), ("in place", 4), ("mine",), ("mine",)]
 
 
+@pytest.mark.parametrize("supported,requested", [(False, True), (True, False), (True, True)])
+def test_sentence_only_is_negotiated_for_swaps(tmp_path, monkeypatch, supported, requested):
+    word, _old, other = CASES["ja"]
+    info = {"app": "3.13.0", "features": ["render", "word-from-line"]}
+    if supported:
+        info["features"].append("sentence-render")
+    monkeypatch.setattr(anki_miner, "preflight", lambda *a, **k: (info, "p1"))
+    sent = []
+
+    def api(path, args, **kwargs):
+        with open(args[1], encoding="utf-8") as f:
+            sent.append(json.load(f))
+        return {"ok": True, "runs": [{"run_id": "j7-1", "ok": True, "file": "render-001.json"}]}
+
+    monkeypatch.setattr(anki_miner, "api", api)
+    monkeypatch.setattr(anki_miner, "read_result", lambda *a: {"words": []})
+    words = [{"word": word, "reading": "", "line_start": 12.5, "line_text": other,
+              "line_expansion": [0, 0], "sent": [word]}]
+    anki_miner.render_line("am.exe", "ja", "j7", "ep.mkv", "ep.srt", words, MAPPING, "Surasura",
+                           str(tmp_path), sentence_only=requested)
+    assert sent[0].get("sentence_only") is (True if supported and requested else None)
+    w = sent[0]["episodes"][0]["words"][0]
+    assert "reading" not in w and w["line_start"] == 12.5
+
+
 def test_render_line_reads_render_rows_and_needs_render(tmp_path, monkeypatch):
     """Anki Miner's `render` (its source: `runs.py` writes `render-NNN.json`, rows with `fields` and `files` inside the
     run folder): the word's note read back; an Anki Miner without `render` (Z-10) → `no-render` (a new card)."""

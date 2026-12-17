@@ -15,6 +15,12 @@ PitchPosition from Kanjium, which has no set phrase or compound of its own: 378 
   word that is one dictionary word read as the card reads it; never a name, an interjection or a part of a word, and
   never a set phrase or a compound (measured on the learner's cards, 2026-11-21: one word agrees with Kanjium 332 /
   349 on the accent that colours the word; a compound rule from `aConType` 52%, a phrase 60% — left empty, honestly).
+- `pitch(..., phrases=True)` (Backfill's fill, CARDS-1213 — the learner, 2026-12-13: a phrase takes its first content
+  word's pitch): a phrase or a compound gets the accent of the first word that isn't a particle, an ending, a prefix
+  or a pointer like その (必要とする → 必要 0, 距離を置く → 距離 1, 話が弾む → 話 3), so its front has a colour that is
+  honest for the word said first; `phrase_category` names that word's own pattern (話 3 of はなし: odaka), which the
+  card needs too — read from the position alone, against the whole phrase's morae, it would say nakadaka. A name
+  stays empty. The journey page keeps the one-word rule (its pitch line is drawn over the whole reading).
 
 Standard library and the tagger handed in (fugashi): each node's features are read before the next call, which reuses
 them.
@@ -30,6 +36,9 @@ _KANA = re.compile(r"[ぁ-ゖァ-ヺー]")
 NO_PITCH_POS1 = frozenset(("感動詞", "補助記号", "記号", "空白", "接頭辞", "接尾辞", "助詞", "助動詞"))
 NAME_POS2 = "固有名詞"
 _DIGITS = re.compile(r"\d+(?:,\d+)*")
+# Not a phrase's first word either: a pointer before the word said (その下に, ほんのわずか)
+NOT_FIRST_POS1 = NO_PITCH_POS1 | {"連体詞"}
+_MORA = re.compile(r".[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ]?")
 
 
 def hiragana(text):
@@ -139,16 +148,20 @@ def sentence_furigana(text, tagger):
     return "".join(out)
 
 
-def pitch(word, reading, tagger):
+def pitch(word, reading, tagger, phrases=False):
     """-> (the word's PitchPosition — UniDic's `aType`, `0` or `1,2` —, None) or ("", why not): "phrase" for more
     than one word, "name", "not a word" (a cry, a particle, a part of a word), "reading differs" (the card reads it
-    another way: another word's accent), "no pitch data"."""
+    another way: another word's accent), "no pitch data". `phrases`: a phrase gets its first content word's
+    (`_first_word`) instead of "phrase"."""
     word = (word or "").strip()
     if not word:
         return "", "no word"
     nodes = _nodes(tagger, word)
     if len(nodes) != 1:
-        return "", "phrase"
+        if not phrases:
+            return "", "phrase"
+        accent, _kana, why = _first_word(nodes, word, reading)
+        return accent, why
     surface, kana, accent, pos1, pos2, unknown = nodes[0]
     if unknown or not _DIGITS.fullmatch(accent or ""):
         return "", "no pitch data"
@@ -160,3 +173,38 @@ def pitch(word, reading, tagger):
     if not said or hiragana(kana) != said:
         return "", "reading differs"
     return accent, None
+
+
+def _first_word(nodes, word, reading):
+    """A phrase's first content word: -> (its accent, its kana, None) or ("", "", why not). The words before it (a
+    particle, a prefix, その) and it must be read as the card reads the phrase's start, or it is another word."""
+    for at, (_surface, kana, accent, pos1, pos2, unknown) in enumerate(nodes):
+        if pos1 in NOT_FIRST_POS1 and not unknown:
+            continue
+        if unknown or not _DIGITS.fullmatch(accent or ""):
+            return "", "", "no pitch data"
+        if pos2 == NAME_POS2:
+            return "", "", "name"
+        said = hiragana(reading or "") or (hiragana(word) if not _KANJI.search(word) else "")
+        start = hiragana("".join(node[1] for node in nodes[:at + 1]))
+        if not said or not start or not said.startswith(start):
+            return "", "", "reading differs"
+        return accent, kana, None
+    return "", "", "not a word"
+
+
+def phrase_category(word, reading, tagger):
+    """A phrase's PitchCategories — its first content word's own pattern by that word's morae (heiban, atamadaka,
+    nakadaka, odaka) — or "" for one word (the card counts its own morae right) or a phrase with no pitch."""
+    nodes = _nodes(tagger, (word or "").strip())
+    if len(nodes) < 2:
+        return ""
+    accent, kana, why = _first_word(nodes, word, reading)
+    if why or not accent:
+        return ""
+    first, morae = int(accent.split(",")[0]), len(_MORA.findall(hiragana(kana)))
+    if first == 0:
+        return "heiban"
+    if first == 1:
+        return "atamadaka"
+    return "odaka" if first >= morae else "nakadaka"

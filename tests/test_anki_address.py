@@ -133,6 +133,8 @@ _ALLOWED = {
     os.path.join("app", "qt", "settings_catalog.py"): 2,
     os.path.join("app", "qt", "settings_strings.py"): 1,
     os.path.join("app", "qt", "settings_connect.py"): 1,
+    # Card look's fill preview (S9) names both keys among the writes that make a preview stale, never reads them
+    os.path.join("app", "qt", "settings_ch_cards.py"): 2,
 }
 _KEY = re.compile(r"""["'](anki_connect_url|junban_url)["']""")
 

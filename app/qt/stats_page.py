@@ -246,8 +246,7 @@ class StatsPage(QWidget):
         self.nav = {}
         for section in SECTIONS:
             b = QPushButton(strings.STATS_SECTIONS[section].replace("&", "&&"), rail)   # "&" shown, no mnemonic
-            b.setObjectName("settingsnavitem")
-            b.setProperty("kind", "stats")                # the lit one marked plainly (the user, 2026-12-17)
+            b.setObjectName("statsnavitem")                # the lit one marked plainly (the user, 2026-12-17)
             b.setCheckable(True)
             b.setAutoExclusive(True)
             b.setFocusPolicy(Qt.FocusPolicy.TabFocus)

@@ -36,11 +36,12 @@ PLAN = {"made": [101, 102, 103], "before": [201, 202],
         "decks": ["日本語::Mining"], "models": ["Lapis"]}
 
 
-def test_the_row_sits_under_tidy_and_is_filled_by_the_live_page():
+def test_the_row_sits_right_after_tidy_in_aheads_fold_and_is_filled_by_the_live_page():
     rows = [r.id for r in catalog.ROWS]
     assert rows.index("connect_remake") == rows.index("connect_tidy") + 1
     row = catalog.ROW["connect_remake"]
-    assert row.kind == "action" and row.sub and catalog.FILLED_BY["connect_remake"] == "app.qt.settings_live"
+    assert (row.section, row.adv) == ("ahead", True)                    # S2: Ahead's fold, beside *Tidy now*
+    assert row.kind == "action" and catalog.FILLED_BY["connect_remake"] == "app.qt.settings_live"
     assert row.label and row.tip
 
 

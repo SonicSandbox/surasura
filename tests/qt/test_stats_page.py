@@ -405,6 +405,6 @@ def test_the_lit_section_is_marked_and_the_keyboard_ring_follows_it(main, monkey
     page = _show(main)
     page.nav["overview"].setFocus()
     page.go_to("hours")
-    assert page.nav["hours"].isChecked() and page.nav["hours"].property("kind") == "stats"
+    assert page.nav["hours"].isChecked() and page.nav["hours"].objectName() == "statsnavitem"
     assert [k for k, b in page.nav.items() if b.isChecked()] == ["hours"], "one lit at a time"
     assert page.nav["hours"].hasFocus() or not page.isActiveWindow()

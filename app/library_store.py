@@ -483,6 +483,7 @@ SHOW_IN_CURRENT_SQL = "SELECT id FROM items WHERE work_id = ? AND +tier IN ('now
 PROCESSED_SPLIT = "processed_split"   # meta: 1 once the one-time split of a 3.0.10 "Processed" title ran (Kura-PR2)
 HATO_FOLDERS_JOINED = "hato_folders_joined"   # meta: 1 once 3.0.16's `Hato/<series>` titles joined their shows (Kura-HJ)
 HATO_VIDEO_JOINED = "hato_video_joined"   # meta: 1 once hato's no-show titles joined the show beside their videos
+TITLES_HEALED = "titles_healed"   # meta: 1 once FINISHED-ROWS' one-time repair ran (`heal_titles`)
 BOOK_TITLES_UNTAGGED = "book_titles_untagged"   # meta: 1 once books' `<name> (n)` titles were named <name> (Kura-AB5)
 LISTED_STATS = 4                 # an Add's files in one folder from which it lists the folder once (`_listed_stats`)
 FEED_KEEP = 24 * 3600            # s: the feed's tombstones (`gone`) are kept a day (L2.2 04 §4.1)
@@ -541,7 +542,7 @@ INT_META = ("epoch", "state_version", "order_version", "availability_version", "
             "analysed_order_version", "planned_order_version", "planned_pins_version",
             "last_export_version", "copy_dirty", "log_seq", "mine_line", "arrivals_on", "soon_line",
             "feed_floor", "search_fold", "keep_watched", "shows_joined", "specials_joined", "side_by_side",
-            "processed_split", "hato_folders_joined", "book_titles_untagged", "hato_video_joined")
+            "processed_split", "hato_folders_joined", "book_titles_untagged", "hato_video_joined", "titles_healed")
 
 
 class StoreError(Exception):
@@ -692,9 +693,17 @@ def subtitles_home(below, language):
     return out
 
 
+def _season_last(below):
+    """`retitle_folder_works`' old rule only: a path whose last folder is a season or specials folder (`Show/S01`).
+    Every other path title (FINISHED-ROWS) is `heal_titles`' to rename once, with its Undo."""
+    from app.episode_names import season_folder
+    return season_folder(below.rsplit("/", 1)[-1]) is not None
+
+
 def folder_title(below):
     """A folder work's title from its folder below the tier (`_below_tier`): `episode_names.folder_title`'s one rule
-    (a season or specials folder named with the show above it, any other folder as written)."""
+    (a season or specials folder named with the show above it, wherever it is in the path; any other path its last
+    folder — FINISHED-ROWS)."""
     from app.episode_names import folder_title as title_of
     return title_of(below)
 
@@ -2289,6 +2298,7 @@ class _Command:
         self.reworked = set() # items whose work changed: their pieces are re-checked too
         self.show_names = {}  # Kura-NA: {rel key: the show as written} of a look's files whose folder name is its cut
         self.video_works = {}  # HATO-VIDEO-SHOW: {rel key: the title beside its video} of hato's drops naming no show
+        self.beside_works = {}  # FINISHED-ROWS: {rel key: the title beside its video} of hato's drops naming a new show
         self.book_titles = {}  # Kura-AB5: {rel key: the book's name} of an EPUB's parts written to `<name> (n)/`
         self.hints = {}       # item_id -> the piece an undo puts it back in
         self.fed = set()      # items whose `feed_in` takes this version (L2.2 04 §4.1)
@@ -3255,7 +3265,7 @@ class Store:
         found = [(w, folder_title(t), t) for w, t, fk in self.conn.execute(
             "SELECT id, title, folder_key FROM works WHERE title_by_user = 0 AND folder_key IS NOT NULL "
             "AND instr(title, '/') > 0")                       # a path title has a '/': the rest is never read again
-            if path_key(t) == fk and folder_title(t) != t]
+            if path_key(t) == fk and _season_last(t) and folder_title(t) != t]
         if not found:
             return []
         with self._command("retitle_folder_works", "sync") as cmd:
@@ -3307,7 +3317,7 @@ class Store:
                 meta = self._meta()
                 if meta.get(SHOWS_JOINED):
                     return gone
-                apart = {tuple(p) for p in json.loads(meta.get("kept_apart") or "[]")}
+                apart = {tuple(sorted(p)) for p in json.loads(meta.get("kept_apart") or "[]")}
                 change = self._change(cmd, "join_same_shows")
                 for key, ids in todo[start:start + JOIN_BATCH]:
                     members = [(w, t) for w, t, fk in self.conn.execute(    # as they are now (renamed, merged, gone)
@@ -3321,7 +3331,7 @@ class Store:
                     keep = max(members, key=lambda m: (len(unicodedata.normalize("NFKC", m[1] or "")), -m[0]))[0]
                     others = [w for w in ids if w != keep]
                     if self._merge_into(cmd, change, keep, others, users_first=True):
-                        self._carry_apart(keep, others)
+                        apart = self._carry_apart(keep, others, change)     # (his answers as they are now)
                         gone += others
                 if start + JOIN_BATCH >= len(todo):
                     self._set_meta({SHOWS_JOINED: 1})
@@ -3384,7 +3394,7 @@ class Store:
                     if mine:
                         self._set_work_fields(cmd, change, wid, mine)
                     if self._merge_into(cmd, change, keep, [wid], users_first=True):
-                        self._carry_apart(keep, [wid])
+                        apart = self._carry_apart(keep, [wid], change)      # (his answers as they are now)
                         titles = json.loads(self._work_row(keep)["titles"] or "[]")
                         kept = [t for t in titles if path_key(t) != w["folder_key"]]
                         if kept != titles:
@@ -3557,7 +3567,7 @@ class Store:
                                              _media_family(self.media_type(keep)[0]) !=
                                              _media_family(self.media_type(wid)[0])):
                     self._merge_into(cmd, change, keep, [wid], users_first=True)
-                    self._carry_apart(keep, [wid])
+                    apart = self._carry_apart(keep, [wid], change)          # (his answers as they are now)
                     k = self._work_row(keep)
                     fields = {"titles": _dumps([t for t in json.loads(k["titles"] or "[]")
                                                 if not path_key(t).startswith(old)])}      # the path name goes
@@ -3623,7 +3633,7 @@ class Store:
                     change = self._change(cmd, "join_hato_by_video")
                     change.works = {"rows": [], "items": [], "fields": [], "created": []}
                 self._merge_into(cmd, change, keep, [wid], users_first=True)
-                self._carry_apart(keep, [wid])
+                apart = self._carry_apart(keep, [wid], change)              # (his answers as they are now)
                 self._set_work_fields(cmd, change, keep, {"titles": k["titles"], "folder_key": k["folder_key"]})
             return change
 
@@ -3663,6 +3673,150 @@ class Store:
                 titles = [t for t in json.loads(w["titles"] or "[]") if t != name]
                 self._set_work_fields(cmd, change, wid, {"title": name,
                                                          "titles": _dumps(list(dict.fromkeys(titles + [title])))})
+            return change
+
+    def heal_titles(self):
+        """FINISHED-ROWS (Sonic's Finished, 12-13; his ruling: the code fixed AND the titles already split or misnamed
+        repaired once, with Undo), ONE time a library, in the helper's run — each by the rule that names or places a
+        new file today, for the titles older rules left:
+        (1) a title nobody named that is its folder's path (`Overlord/S01/Overlord S1 (01-13)`) gets its folder's title
+            (`folder_title`: `Overlord Season 1`), the path kept among its titles;
+        (2) a book's title with a download site's tag, whole or cut (`… (z-library.sk, 1lib`), or that is its file
+            name's cut (`extract.clean_name`, the old look's), is its EPUB's own name, uncut and without the tag
+            (`book_name`, the look's today; every live origin one name; no other book so called);
+        (3) a title whose name is a longer name's cut (`extract.NAME_LIMIT`: `…Musou sur`) joins the ONE title of
+            that longer name (`…Musou suru`);
+        (4) a title holding an AniList id joins the ONE title holding none whose AniList cover — the fetch's own sure
+            answer by its name — is that id (`_work_by_record`'s HATO-JOIN rule; the learner's title kept);
+        (5) show folders' titles one show by today's key (`show_key`: `Show!` / `Show`, `Show S2` / `Show Season 2`)
+            join as `join_same_shows` joined them once (the longest name kept);
+        (6) a title of hato's drops alone, each naming a show no other title holds, all beside ONE title's videos
+            (`_beside_show`), joins it.
+        Joins by `_merge_into(users_first)`, never across two ids (`_titles_apart`), his group, *Keep apart* or two
+        types; never a title the learner named. No item, tier, order, piece, mark or file touched — only which title
+        the items are and the titles' names. ONE command, its Change undone by `undo` (the works' value check); the mark
+        (`meta.titles_healed`) is set in it, so the next run finds nothing. -> the Change, or None."""
+        if self._meta().get(TITLES_HEALED):
+            return None
+        from app.episode_names import show_key
+        from app.extract import NAME_LIMIT, clean_name
+        with self._command("heal_titles", "sync") as cmd:
+            if self._meta().get(TITLES_HEALED):           # another helper got there first
+                return None
+            self._set_meta({TITLES_HEALED: 1})
+            change = self._change(cmd, "heal_titles")
+            change.works = {"rows": [], "items": [], "fields": [], "created": []}
+            def apart(a, b):        # *Keep apart*, read at each join: an earlier one carries his answers on
+                return sorted((a, b)) in [sorted(p) for p in json.loads(self._meta().get("kept_apart") or "[]")]
+
+            def free(wid):          # nothing of the learner's on it, still there
+                w = self._work_row(wid)
+                return w if w is not None and not w["title_by_user"] else None
+
+            def join(keep, other):
+                if keep == other or free(other) is None or self._work_row(keep) is None or \
+                        self._grouped_together([keep, other]) or apart(keep, other) or \
+                        self._titles_apart([keep, other]) or \
+                        _media_family(self.media_type(keep)[0]) != _media_family(self.media_type(other)[0]):
+                    return False
+                if self._merge_into(cmd, change, keep, [other], users_first=True):
+                    self._carry_apart(keep, [other], change)
+                    return True
+                return False
+
+            # (1) a path title
+            for wid, title, fk in self.conn.execute(
+                    "SELECT id, title, folder_key FROM works WHERE title_by_user = 0 AND folder_key IS NOT NULL AND "
+                    "instr(title, '/') > 0 ORDER BY id").fetchall():
+                new = folder_title(title)
+                if path_key(title) != fk or new == title or not new.strip():
+                    continue
+                titles = [t for t in json.loads(self._work_row(wid)["titles"] or "[]") if t != new]
+                self._set_work_fields(cmd, change, wid, {"title": new,
+                                                         "titles": _dumps(list(dict.fromkeys(titles + [title])))})
+            # (2) a book titled by its file name's cut or with a shop's tag (only the titles holding an EPUB's part)
+            for wid, title in self.conn.execute(
+                    f"SELECT DISTINCT w.id, w.title FROM works w JOIN items i ON i.work_id = w.id JOIN pairings p ON "
+                    f"p.item_id = i.id WHERE w.title_by_user = 0 AND {_LIVE_ORIGIN} AND lower(p.content_key) LIKE "
+                    f"'%.epub#%' ORDER BY w.id").fetchall():
+                origins = {str((_json_dict(raw) or {}).get("origin") or "").rpartition("#")[0] for (raw,) in self.conn.execute(
+                    f"SELECT p.pairing FROM pairings p JOIN items i ON i.id = p.item_id WHERE i.work_id = ? AND "
+                    f"{_LIVE_ORIGIN}", (wid,))}
+                if not origins or not all(o.lower().endswith(".epub") for o in origins):
+                    continue                             # (another kind of item in it: as it stands)
+                stems = {os.path.splitext(os.path.basename(o.replace("\\", "/")))[0] for o in origins}
+                names = {book_name(s) for s in stems}
+                if len(names) != 1:
+                    continue                             # (two books in it)
+                name = names.pop()
+                if not (_SHOP_TAG.search(title or "") or title in {clean_name(s) for s in stems}):
+                    continue                             # (a title of another making: as it stands)
+                if name == title or self.conn.execute(
+                        f"SELECT 1 FROM works w JOIN items i ON i.work_id = w.id JOIN pairings p ON p.item_id = i.id "
+                        f"WHERE w.title = ? AND w.id != ? AND {_LIVE_ORIGIN} AND lower(p.content_key) LIKE '%.epub#%' "
+                        f"LIMIT 1", (name, wid)).fetchone():
+                    continue                             # (another book of that name: as it stands)
+                titles = [t for t in json.loads(self._work_row(wid)["titles"] or "[]") if t != name]
+                self._set_work_fields(cmd, change, wid, {"title": name,
+                                                         "titles": _dumps(list(dict.fromkeys(titles + [title])))})
+            # (3) a cut name joins its longer name's title
+            works = self.conn.execute("SELECT id, title, search_key FROM works ORDER BY id").fetchall()
+            for wid, title, _key in works:      # vet: ok — once a library; only ~60-character names compare further
+                cut = search_fold(title, self.language)
+                if not NAME_LIMIT - 3 <= len(cut) <= NAME_LIMIT or free(wid) is None:
+                    continue
+                longer = [v for v, _t, key in works if v != wid and
+                          any(n != cut and clean_name(n) == cut for n in (key or "").split("\n"))]
+                if len(longer) == 1:
+                    join(longer[0], wid)
+            # (4) a title holding an id beside the ONE title whose AniList cover is that id
+            for wid, aid in self.conn.execute("SELECT id, anilist_id FROM works WHERE anilist_id IS NOT NULL ORDER BY id"
+                                              ).fetchall():
+                rows = self.conn.execute("SELECT id FROM works WHERE cover_source = 'anilist' AND cover_ref = ? AND "
+                                         "cover_locked = 0 AND anilist_id IS NULL AND id != ? LIMIT 2",
+                                         (str(aid), wid)).fetchall()
+                if len(rows) == 1 and free(wid) is not None:
+                    join(rows[0][0], wid)               # the learner's title kept, the id goes to it
+            # (5) one show by today's key (`join_same_shows`' grouping, again)
+            groups = {}
+            for wid, fk in self.conn.execute("SELECT id, folder_key FROM works WHERE folder_key IS NOT NULL AND "
+                                             "instr(folder_key, '/') = 0 ORDER BY id"):
+                key = show_key(fk)
+                if key:
+                    groups.setdefault(key, []).append(wid)
+            for ids in groups.values():
+                if len(ids) < 2:
+                    continue
+                members = [(w, self._work_row(w)["title"]) for w in ids if self._work_row(w) is not None]
+                if len(members) < 2:
+                    continue
+                keep = max(members, key=lambda m: (len(unicodedata.normalize("NFKC", m[1] or "")), -m[0]))[0]
+                for w, _t in members:
+                    if w != keep:
+                        join(keep, w)
+            # (6) hato's drops naming a show no other title holds, beside ONE title's videos
+            lo = path_key(HATO_FOLDER) + "/"
+            for (wid,) in self.conn.execute("SELECT DISTINCT i.work_id FROM items i JOIN works w ON w.id = i.work_id "
+                                            "WHERE i.rel_key > ? AND i.rel_key < ? AND w.title_by_user = 0 ORDER BY "
+                                            "i.work_id", (lo, lo[:-1] + "0")).fetchall():
+                rows = self.conn.execute("SELECT id, rel_path FROM items WHERE work_id = ?", (wid,)).fetchall()
+                if not rows or not all(_in_hato(r) and folder_key_of(r) is not None for _i, r in rows):
+                    continue
+                found, memo = set(), {}                 # (`memo`: each video folder read once for this title)
+                for item_id, rel in rows:
+                    records = [_json_dict(t) for (t,) in self.conn.execute(
+                        f"SELECT pairing FROM pairings p WHERE item_id = ? AND NOT {_ORIGIN_ROW}", (item_id,))]
+                    if not records or any(r is None or not _show_title(r) or self._work_by_record(r) not in (None, wid)
+                                          for r in records):
+                        found = None                    # (a row never handed over, one naming no show, or a show
+                        break                           # another title holds: not this — the show's own rules')
+                    found |= {self._beside_show(r, rel, memo) for r in records}
+                    if None in found or len(found) > 1:
+                        break
+                if found and len(found) == 1 and None not in found:
+                    join(found.pop(), wid)
+            if not change.works["rows"] and not change.works["fields"]:
+                return None                             # (nothing to heal: the mark alone)
             return change
 
     def _key_free(self, key, wid):
@@ -3730,15 +3884,43 @@ class Store:
                                  f"AND i.work_id IN ({marks}) GROUP BY p.id HAVING COUNT(DISTINCT i.work_id) > 1 "
                                  f"LIMIT 1", list(work_ids)).fetchone() is not None
 
-    def _carry_apart(self, keep_id, other_ids):
+    def _carry_apart(self, keep_id, other_ids, change=None):
         """The user's *Keep apart* answers about titles joined into `keep_id` are answers about it now (a pair inside
-        the join goes)."""
-        pairs = json.loads(self._meta().get("kept_apart") or "[]")
+        the join goes). `change`: the join's — the list before and after go in `works["apart"]`, so its Undo gives the
+        answers back (KEEP-APART, `_undo_apart`). -> the pairs now ({(a, b)}, a < b): a pass of joins reads them again
+        after each carry, never the set it read before it."""
+        before = self._meta().get("kept_apart") or "[]"
+        pairs = json.loads(before)
         gone = set(other_ids)
         moved = [sorted({keep_id if w in gone else w for w in p}) for p in pairs]
         kept = [p for n, p in enumerate(moved) if len(p) == 2 and p not in moved[:n]]
         if kept != pairs:
-            self._set_meta({"kept_apart": _dumps(kept)})
+            after = _dumps(kept)
+            self._set_meta({"kept_apart": after})
+            if change is not None and change.works is not None:
+                change.works.setdefault("apart", []).append((before, after))
+        return {tuple(p) for p in kept}
+
+    def _undo_apart(self, works):
+        """KEEP-APART: the *Keep apart* answers a join carried (`_carry_apart`, `works["apart"]`), back by the value check
+        (§6.11): the list as it was, byte for byte, while it still reads what the join wrote; else pair by pair — each
+        pair the join wrote that is still there goes, each it took out comes back — and an answer given since stays."""
+        noted = works.get("apart") or ()
+        if not noted:
+            return
+        now = text = self._meta().get("kept_apart") or "[]"
+        for before, after in reversed(noted):
+            if text == after:
+                text = before
+                continue
+            old, new = json.loads(before), json.loads(after)
+            pairs = [p for p in json.loads(text) if p in old or p not in new]
+            for p in old:
+                if p not in new and p not in pairs:
+                    pairs.append(p)             # (each once: a pair written twice by hand comes back once)
+            text = _dumps(pairs)
+        if text != now:
+            self._set_meta({"kept_apart": text})
 
     def place_of(self, item_id):
         """(tier, 1-based position in it) of an item, read at once; (None, None) when it's gone."""
@@ -4634,6 +4816,8 @@ class Store:
                     # (`_folder_work`, at the insert: the same show under another spelling, `_same_show_folder`; a new
                     # title named by it, the folder's name kept among its titles)
                     cmd.show_names[path_key(rel)] = _show_title(pairing)
+                    if self._work_by_record(pairing) is None:      # FINISHED-ROWS: a show no title holds — the title
+                        cmd.beside_works[path_key(rel)] = self._beside_show(pairing, rel)   # beside its video, last
                 elif fk is not None and _in_hato(rel) and self._work_by_record(pairing) is None:
                     # HATO-VIDEO-SHOW: no show named (hato named its folder after the video's parent, `Season 02`) —
                     # the title beside its video, at the insert (`_folder_work`: no title made for hato's folder)
@@ -4966,6 +5150,8 @@ class Store:
         full = cmd.show_names.get(path_key(rel)) if fk is not None else None    # Kura-NA: a long name's folder is cut
         if wid is None:
             wid = self._same_show_folder(fk, rel, cmd, show=full)
+        if wid is None and hato:                # FINISHED-ROWS: a show no title holds, its video beside one (`register`)
+            wid = cmd.beside_works.get(path_key(rel))
         if wid is None:
             below = _below_tier(rel)
             # (Kura-AB5, 11-20 report: a book's title is its own name, never its folder's ` (n)` — the folder kept,
@@ -5021,18 +5207,28 @@ class Store:
         here: two titles already made stay *Same title?*'s to ask. The titles of a key come from `_show_titles` (kept on
         this handle), each re-read by its id: gone, or no longer of that key, it doesn't count. Kura-NA: `show`, the
         show as its files name it when the folder's name is its cut (`sources.full_show`), is the key asked; a title of
-        the cut name alone (one made before) counts too. -> the work, or None."""
+        the cut name alone (one made before) counts too. FINISHED-ROWS (Sonic's Finished, 12-13: `…Musou sur` beside
+        `…Musou suru`): a folder whose name is a longer name's cut (`extract.NAME_LIMIT`) is that name's show, and a
+        folder whose name is cut that way finds the title of its cut. -> the work, or None."""
         if "/" in fk:
             return None
         from app.episode_names import show_key
+        from app.extract import NAME_LIMIT, clean_name
         # (folded as the titles' names are: a Chinese library's 臺 is 台)
-        wants = [k for k in dict.fromkeys(show_key(search_fold(n, self.language)) for n in (show, fk) if n) if k]
+        names = [search_fold(n, self.language) for n in (show, fk) if n]
+        names += [c for c in (clean_name(n) for n in names) if c and c not in names]     # its cut (`…sur`)
+        wants = [k for k in dict.fromkeys(show_key(n) for n in names) if k]
         if not wants:
             return None
         found, index = [], self._show_titles(cmd)["key"]
-        for w in sorted(set().union(*(index.get(k, ()) for k in wants))):
+        cut = [n for n in names if NAME_LIMIT - 3 <= len(n) <= NAME_LIMIT]    # a name that may be a longer one's cut
+        longer = {w for k, ids in index.items() for n in cut if k != show_key(n) and k.startswith(show_key(n))
+                  for w in ids} if cut else set()       # vet: ok — only for a ~60-character name: a rare folder
+        for w in sorted(set().union(longer, *(index.get(k, ()) for k in wants))):
             row = self.conn.execute("SELECT search_key FROM works WHERE id = ?", (w,)).fetchone()
-            if row is not None and any(k in _show_keys(row[0]) for k in wants):
+            if row is not None and (any(k in _show_keys(row[0]) for k in wants) or
+                                    any(t != n and clean_name(t) == n
+                                        for t in row[0].split("\n") for n in cut)):
                 found.append(w)
         if len(found) != 1:
             return None
@@ -5132,23 +5328,42 @@ class Store:
         title = _show_title(record)
         if title:
             key = search_fold(title, self.language)
-            mine = _episode(record)
-            season = mine[0] if mine else (record.get("show") or {}).get("season") or 1
             for (work,) in self.conn.execute("SELECT id FROM works WHERE instr(char(10) || search_key || char(10), ?) "
                                              "> 0 ORDER BY id", ("\n" + key + "\n",)).fetchall():
-                seasons = set()
-                for (text,) in self.conn.execute(f"SELECT pairing FROM pairings p WHERE item_id IN "
-                                                 f"(SELECT id FROM items WHERE work_id = ?) AND {_PREFERRED_ROW}",
-                                                 (work,)):
-                    try:
-                        ep = _episode(json.loads(text))
-                    except ValueError:
-                        continue
-                    if ep is not None:
-                        seasons.add(ep[0])
-                if not seasons or season in seasons:            # another season is another title
+                if self._season_of_work(work, record):          # another season is another title
                     return work
         return None
+
+    def _season_of_work(self, work, record):
+        """Is the record's season (its episode's, else its show's, else 1) one of the title's episodes' seasons — or
+        does the title say none? (`_work_by_record`'s check: another season is another title.)"""
+        mine = _episode(record)
+        season = mine[0] if mine else (record.get("show") or {}).get("season") or 1
+        seasons = set()
+        for (text,) in self.conn.execute(f"SELECT pairing FROM pairings p WHERE item_id IN "
+                                         f"(SELECT id FROM items WHERE work_id = ?) AND {_PREFERRED_ROW}", (work,)):
+            try:
+                ep = _episode(json.loads(text))
+            except ValueError:
+                continue
+            if ep is not None:
+                seasons.add(ep[0])
+        return not seasons or season in seasons
+
+    def _beside_show(self, record, rel, memo=None):
+        """FINISHED-ROWS (Sonic's Finished, 12-13: hato named S01's second cour `Mushoku Tensei: … Part 2`, and its 10
+        episodes, their videos in the learner's `S01` folder, stood as a title of their own beside `Season 1`): the
+        title of hato's drop `rel` whose record names a show no title holds — the ONE title beside its video
+        (`_video_folder_work`), only in a folder below a source's own (a source's top folder holds loose files of many
+        shows: `Downloads`) and only of the record's season (`_season_of_work`). None otherwise: a title of its own.
+        `memo`: `_video_folder_work`'s, for a pass of many."""
+        beside = self._video_folder_work(record, rel, memo)
+        if beside is None:
+            return None
+        folder = path_key(str(record.get("video_path")).strip().replace("\\", "/").rpartition("/")[0])
+        tops = {path_key(str(p).replace("\\", "/").rstrip("/")) for (p,) in self.conn.execute(
+            "SELECT path FROM roots WHERE kind IN ('source', 'source-off') AND path IS NOT NULL")}
+        return beside if folder not in tops and self._season_of_work(beside, record) else None
 
     def _video_folder_work(self, record, rel, memo=None):
         """HATO-VIDEO-SHOW (a Send report of 2026-11-27; Sonic's "one show, one title"): the title of hato's drop `rel`
@@ -5234,6 +5449,11 @@ class Store:
         target = self._work_by_record(record)
         if target is None and not _show_title(record):
             target = self._video_folder_work(record, rel)
+        elif target in (None, cur) and _show_title(record) and \
+                self._same_show_folder(fk, rel, cmd, show=_show_title(record)) in (None, cur):
+            # FINISHED-ROWS: a show no title but hato's folder's own holds — the title beside its video, as `register`
+            # places it (`_folder_work`)
+            target = self._beside_show(record, rel) or target
         if target is None or target == cur or self._titles_apart([cur, target]):
             return
         self.conn.execute("UPDATE items SET work_id = ? WHERE id = ?", (target, item_id))
@@ -5386,7 +5606,7 @@ class Store:
             change = self._change(cmd, "merge_works")
             if not self._merge_into(cmd, change, keep_id, list(dict.fromkeys(other_ids))):
                 return None
-            self._drop_apart(keep_id, other_ids)
+            self._drop_apart([o for o in other_ids if o != keep_id], change)
             return change
 
     def split_work(self, item_ids, title):
@@ -5453,6 +5673,7 @@ class Store:
                 self.conn.execute("DELETE FROM works WHERE id = ?", (work_id,))
                 cmd.gone.append(("work", work_id))
         self._undo_groups(works)
+        self._undo_apart(works)
         cmd.touch()
         return out, skipped
 
@@ -5488,12 +5709,18 @@ class Store:
             self._set_meta({"kept_apart": _dumps(pairs + new), "copy_dirty": self._meta().get("copy_dirty", 0) + 1})
         return True
 
-    def _drop_apart(self, keep_id, other_ids):
-        pairs = json.loads(self._meta().get("kept_apart") or "[]")
-        gone = set(other_ids)
+    def _drop_apart(self, gone_ids, change):
+        """*Same title as …* / *Same show as…*: the user's *Keep apart* answers naming a title merged away go (the
+        kept title's own stay). The list before and after go in the merge's `change.works["apart"]`, so its Undo gives
+        them back (KEEP-APART s2, `_undo_apart`, as `_carry_apart`)."""
+        before = self._meta().get("kept_apart") or "[]"
+        pairs = json.loads(before)
+        gone = set(gone_ids)
         kept = [p for p in pairs if not gone & set(p)]
         if kept != pairs:
-            self._set_meta({"kept_apart": _dumps(kept)})
+            after = _dumps(kept)
+            self._set_meta({"kept_apart": after})
+            change.works.setdefault("apart", []).append((before, after))
 
     def same_titles(self):
         """*Same title?* (05 §5.3, G2.2-6): groups of works whose folded titles are one show (a8: `show_key`, so `Show`
@@ -6195,8 +6422,9 @@ class Store:
             if apart:
                 raise ValueError(apart)
             merged = self._change(cmd, "merge_works")
-            self._merge_into(cmd, merged, keep, [w for w in works if w != keep])
-            self._drop_apart(keep, works)
+            gone = [w for w in works if w != keep]
+            if self._merge_into(cmd, merged, keep, gone):
+                self._drop_apart(gone, merged)                   # (the kept title's own answers stay: KEEP-APART s2)
         change = self._change(cmd, "join")
         target, created, carved = parts[0][0], [], []
         if not parts[0][2]:                                     # LM11: the first is rows taken out of their piece
@@ -10600,6 +10828,10 @@ def _maintain_locked(db_path, language, data_dir, user_files_dir, from_folders, 
             did = bool(store.untag_book_titles()) or did
         except Exception as exc:                # as above: the next run tries again
             _log(db_path, f"untag_book_titles failed: {type(exc).__name__}: {exc}")
+        try:
+            did = bool(store.heal_titles()) or did
+        except Exception as exc:                # as above: the next run tries again
+            _log(db_path, f"heal_titles failed: {type(exc).__name__}: {exc}")
         if export:
             # once more before the lock goes (F2): a write that landed while this run worked — Connect's, the
             # analyzer's, whose own ask for a helper was skipped because this one was at work — reaches the copy now,
@@ -11672,6 +11904,31 @@ def read_state(language, data_dir):
     except sqlite3.Error:
         return None
     return (got["store_id"], got["epoch"], got["state_version"]) if len(got) == 3 else None
+
+
+def read_downloaded_covers(language, data_dir):
+    """Tools' Space (S15): the cache's file names *Remove downloaded covers* would delete for this library — the
+    fetched, unlocked covers' `cache:<name>` (`forget_downloaded_covers`' own rows), less a name a locked cover still
+    holds (the writer's `forget_covers` keeps it) -> [name]; [] with no store (no cover recorded); None when the store
+    can't be read now (damaged, busy, an I/O error). A `mode=ro` look: never built, never waits."""
+    db_path = library_db_path(language, data_dir)
+    if not os.path.exists(db_path):
+        return []
+    if os.path.exists(damaged_marker(db_path)):
+        return None
+    import pathlib
+    try:
+        conn = sqlite3.connect(pathlib.Path(db_path).as_uri() + "?mode=ro", uri=True, timeout=0.5)
+        try:
+            named, kept = set(), set()
+            for path, locked in conn.execute("SELECT cover_path, cover_locked FROM works WHERE cover_path LIKE "
+                                             "'cache:%'"):
+                (kept if locked else named).add(path[len("cache:"):])
+            return sorted(named - kept)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
 
 
 UNREAD = "unread"       # `read_watched_marks`: a store there, its marks not readable at this moment
@@ -15612,6 +15869,18 @@ def _store_book_gone(self, book):
     return True
 
 
+# FINISHED-ROWS (Sonic's Finished, 12-13): a download site's tag at a book file's name's end, whole or cut at
+# `extract.NAME_LIMIT` (`… (z-library.sk, 1lib.sk, z-lib.sk)`, `… (z-library.sk, 1lib`) — never part of its title
+_SHOP_TAG = re.compile(r"\s*\((?:z-?lib(?:rary)?|1lib)\b[^)]*\)?\s*$", re.I)
+
+
+def book_name(stem):
+    """A book file's name as its title (FINISHED-ROWS): uncut, a download site's tag at its end off (`_SHOP_TAG`); the
+    name as it is when nothing else is left. Pure."""
+    name = _SHOP_TAG.sub("", stem or "").strip()
+    return name or (stem or "")
+
+
 def book_title(title, epub):
     """Kura-AB5 (11-20 report; Sonic's ruling: never the `(2)`): a book's title without the library's folder suffix
     — `<name> (n)`, the free folder name its parts were written to when `Library/<name>/` held other bytes
@@ -17848,15 +18117,44 @@ def renew_after_put_back(language, data_dir, user_files_dir):
 # file (I3). Tk-free, so Phase 2's Content Manager calls these instead of its own copies.
 # ------------------------------------------------------------------------------------------------ #
 
-def copy_into_finished(data_dir, sources, progress=None, cancel=None):
+def copy_into_finished(data_dir, sources, progress=None, cancel=None, language=None, left=None):
     """The Finished importer's job (05 §5.8, run off the window's thread, outside the write lock): each content file
     picked — or in a folder picked, the folder keeping its name — copied into `data/<lang>/Graduated/`, which the disk
     sync never walks; a file already in the library is listed as it is, never copied. A taken name copies as
     `name_1.ext`; nothing is overwritten, the user's files stay where they were. `progress(done, total)`; `cancel()`
-    True stops between files. Returns the paths relative to the data folder, for `Store.import_finished`."""
+    True stops between files. Returns the paths relative to the data folder, for `Store.import_finished`.
+    HELP-1213: an EPUB (`path_utils.file_kind`'s book; read with the library's `language`) comes in as its parts — split
+    by `sources.book_parts`, the one splitter a folder's look and Extract use, named by `sources.part_names` — in a
+    folder named for it (`Graduated/<book>/`; in a folder picked, where the EPUB was). `left` (a list): each file
+    picked that isn't taken, and each book found that can't be split, as (its name, why): "kind" (no subtitle, text or
+    book), "locked" (a shop's DRM), "text" (no text of the library's language); a folder picked with nothing to take:
+    (its name, "empty"). A folder's other files (a poster, a video) are passed over unsaid."""
     import shutil
+    from app.path_utils import file_kind
     plan = []
+
+    def cant(name, why):
+        if left is not None:
+            left.append((name, why))
+
+    def book(path, folder_rel):
+        """An EPUB's parts into the plan, as (their bytes, `<folder_rel>/<book>/<part name>`)."""
+        from app import sources as library_sources
+        try:
+            parts, why = library_sources.book_parts(path, language) if language else (None, "kind")
+        except Exception as e:                     # a damaged book never stops the rest of the import
+            print(f"Finished import: a book couldn't be read: {e!r}")
+            parts, why = None, "text"
+        if not parts:
+            cant(os.path.basename(path), why or "text")
+            return
+        base = os.path.splitext(os.path.basename(path))[0]
+        names = library_sources.part_names(base, len(parts), [p.label for p in parts])
+        plan.extend((p.data, f"{folder_rel}/{base}/{name}") for p, name in zip(parts, names))
+
     for source in sources:
+        if cancel is not None and cancel():
+            break
         rel = library_rel(data_dir, source) if os.path.isabs(source) else None
         if rel is not None and os.path.exists(os.path.join(data_dir, rel)):
             full = os.path.join(data_dir, rel)
@@ -17870,13 +18168,24 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None):
             continue
         if os.path.isdir(source):
             base = os.path.basename(os.path.normpath(source))
+            planned, said = len(plan), len(left) if left is not None else 0
             for folder, _dirs, files in sorted(os.walk(source)):
+                inner_dir = os.path.relpath(folder, source).replace("\\", "/")
                 for name in sorted(files):
                     if is_content_name(name):
                         inner = os.path.relpath(os.path.join(folder, name), source).replace("\\", "/")
                         plan.append((os.path.join(folder, name), f"{GRADUATED_FOLDER}/{base}/{inner}"))
+                    elif file_kind(name) == "book":
+                        book(os.path.join(folder, name),
+                             f"{GRADUATED_FOLDER}/{base}" + ("" if inner_dir == "." else f"/{inner_dir}"))
+            if len(plan) == planned and (left is None or len(left) == said):
+                cant(base, "empty")
         elif os.path.isfile(source) and is_content_name(source):
             plan.append((source, f"{GRADUATED_FOLDER}/{os.path.basename(source)}"))
+        elif os.path.isfile(source) and file_kind(source) == "book":
+            book(source, GRADUATED_FOLDER)
+        elif os.path.isfile(source):
+            cant(os.path.basename(source), "kind")
     out = []
     for n, (src, rel) in enumerate(plan):
         if cancel is not None and cancel():
@@ -17889,7 +18198,11 @@ def copy_into_finished(data_dir, sources, progress=None, cancel=None):
                 candidate = f"{stem}_{k}{ext}"
             dst = os.path.join(data_dir, *candidate.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
+            if isinstance(src, bytes):             # a book's part (`book`): written, never over a file
+                with open(dst, "xb") as f:
+                    f.write(src)
+            else:
+                shutil.copy2(src, dst)
             rel = candidate
         out.append(rel)
         if progress is not None:

@@ -3646,8 +3646,9 @@ class _Look:
                  "show": book, "episode": i, "chapter": chapters[i - 1]}
             if item is None:
                 f["rel"], f["copy_sha256"] = rel, shas[i - 1]
-                if book != base:                             # Kura-AB5 (11-20 report): `<base> (n)/` is only where its
-                    f["book_title"] = base                   # parts live: its title is the book's own name
+                own = ls.book_name(os.path.splitext(name)[0])   # FINISHED-ROWS: uncut, without a shop's tag
+                if book != own:                              # Kura-AB5 (11-20 report): `<base> (n)/` is only where its
+                    f["book_title"] = own                    # parts live: its title is the book's own name
             else:
                 f["item_id"] = item
             if older:

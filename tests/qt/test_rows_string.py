@@ -434,7 +434,7 @@ def test_the_top_20_groove_is_an_easy_target_lights_under_the_hand_and_opens_not
     at = next(i for i, e in enumerate(lst.model().entries) if any(ln.kind == "top" for ln in e[2]))
     strip = part(lst, at, "top-line")[0]
     assert strip[1].height() >= 12
-    assert "Settings → Anki & mining" in strip[2]
+    assert "Settings → Ahead" in strip[2]
     below = lst.visualRect(lst.model().index(at + 1, 0))
     assert strip[1].bottom() > below.top()                          # it reaches into the row under it ...
     pos = QPointF(strip[1].center().x(), below.top() + 2)

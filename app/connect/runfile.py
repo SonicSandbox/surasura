@@ -62,10 +62,11 @@ CONFIG_KEYS = frozenset((
     "max_frequency_rank", "use_blacklist", "use_whitelist", "max_sentence_duration_seconds", "max_sentence_chars",
     "exclude_hiragana_only_words", "exclude_katakana_only_words", "deduplicate_sentences", "use_i_plus_one_filter",
     "bold_target_in_sentence"))
-RUN_KEYS = frozenset(("schema", "run_dir", "profile", "language", "config", "episodes", "dry_run"))
+RUN_KEYS = frozenset(("schema", "run_dir", "profile", "language", "config", "episodes", "dry_run", "sentence_only"))
 SENTENCE_KEYS = ("deduplicate_sentences", "use_i_plus_one_filter")
 
 # The names in Anki Miner's `features` (API.md "version") the run file acts on
+SENTENCE_RENDER = "sentence-render"             # render only the sentence side of a swap
 SENTENCE_RULES_OFF = "sentence-rules-off"       # Z-4: the two sentence keys are no longer needed
 BOLD_TARGET = "bold-target"                     # Z-5: `bold_target_in_sentence` in config
 WORD_FROM_LINE = "word-from-line"               # Z-2: a named word made from its line; `surface`, `reading`
@@ -591,8 +592,9 @@ def check(data):
     unknown = set(data) - RUN_KEYS
     if unknown:
         raise RunFileError(f"the run file has unknown keys: {sorted(unknown)}")
-    if "dry_run" in data and not isinstance(data["dry_run"], bool):
-        raise RunFileError("dry_run must be true or false")
+    for flag in ("dry_run", "sentence_only"):
+        if flag in data and not isinstance(data[flag], bool):
+            raise RunFileError(f"{flag} must be true or false")
     if "config" in data:
         if not isinstance(data["config"], dict):
             raise RunFileError("config must be an object")

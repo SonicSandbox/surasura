@@ -2,7 +2,7 @@
 PROVISIONAL): the real window and its settings service writing settings.json, the presses a person makes, then the
 Generate that reads what was written.
 
-The learner opens Settings › Sentences › More options, presses *Real speech* (five lines lit, each with its dot),
+The learner opens Settings › Sentences › More options, presses *Real speech* (five lines lit, each at ▲ or ▼),
 takes it back with the toast's *Undo*, presses it again, and puts Drama back to Normal: *Custom* lights. Then a level-2
 Generate of a real library, one of whose titles is a movie (*What is it?*, through the store), shows a word's first
 line from that movie where the same Generate with every line Normal showed it from another title. What a wrong answer
@@ -32,10 +32,15 @@ CUSTOM = {k: v for k, v in REAL.items() if k != "drama"}     # Real speech, then
 MOVIE = "LowPriority/phrases_sample.srt"     # rp2-ja's title the learner calls a movie (*What is it?*)
 
 
-def _press(choice, value):
-    """A mouse press on `choice`'s option `value`, where a person clicks it."""
-    at = choice.values().index(value)
-    QTest.mouseClick(choice, Qt.MouseButton.LeftButton, pos=choice._rects()[at].center().toPoint())
+def _press(tiles, value):
+    """A mouse press on the tile `value` (S7: Practising's tiles), where a person clicks it."""
+    QTest.mouseClick(tiles, Qt.MouseButton.LeftButton, pos=tiles.tiles[tiles.values().index(value)].geometry().center())
+
+
+def _press_chip(chips, kind):
+    """A mouse press on the chip of `kind` (S7: a press steps it Normal → ▲ → ▼ → Normal)."""
+    chip = next(c for c in chips.chips if c.kind == kind)
+    QTest.mouseClick(chips, Qt.MouseButton.LeftButton, pos=chip.geometry().center())
 
 
 def _lines_saved():
@@ -45,31 +50,30 @@ def _lines_saved():
 def test_a_learner_presses_real_speech_undoes_it_and_turns_one_line_back_to_custom(world):
     _seed, win, _writer = world()
     page = open_settings(win)
-    assert "sentence_sources" not in shown(page), "under More options"
-    if "sentences" not in page.folds():
-        page.slabs["sentences"].more.click()
-    view = page.rows["sentence_sources"]
+    view = page.rows["sentence_sources"]              # S2: the Practising chapter's row, in sight (was a fold's)
     assert wait_until(lambda: view.isVisibleTo(page), 5)
-    levels = view.controls[0]
-    assert levels.presets.value() == "all_normal" and not levels.tick.isEnabled()
+    levels = view.controls[0]                         # S7: Practising's tiles over the kinds as chips
+    assert levels.tiles.value() == "all_normal" and not levels.tick.isEnabled()
 
-    _press(levels.presets, "real_speech")
+    _press(levels.tiles, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10), "one press writes every line"
-    assert {k for k, dot in levels.dots.items() if not dot.isHidden()} == set(REAL)
+    assert wait_until(lambda: levels.chips.lines() == REAL, 5)
     assert levels.tick.isEnabled(), "a line set: the tick can count"
 
     undo = win.toasts.card.buttons[0]
     assert undo.isVisible()
     QTest.mouseClick(undo, Qt.MouseButton.LeftButton)
     assert wait_until(lambda: _lines_saved() == {}, 10), "Undo takes every line back in one go"
-    assert wait_until(lambda: levels.presets.value() == "all_normal", 5)
-    assert not any(not dot.isHidden() for dot in levels.dots.values())
+    assert wait_until(lambda: levels.tiles.value() == "all_normal", 5)
+    assert levels.chips.lines() == {}, "every chip back at Normal"
 
-    _press(levels.presets, "real_speech")
+    _press(levels.tiles, "real_speech")
     assert wait_until(lambda: _lines_saved() == REAL, 10)
-    _press(levels.lines["drama"], "normal")
+    _press_chip(levels.chips, "drama")                # ▲ → ▼
+    assert wait_until(lambda: (_lines_saved() or {}).get("drama") == "less", 10)
+    _press_chip(levels.chips, "drama")                # ▼ → Normal
     assert wait_until(lambda: _lines_saved() == CUSTOM, 10), "Drama back to Normal is never kept in the file"
-    assert levels.presets.value() == "custom" and "custom" in levels.presets.values()
+    assert levels.tiles.value() is None, "Custom: no tile's lines, none lit"
     assert catalog.words_of(view.row, saved(), page.language) == "Custom"
 
 

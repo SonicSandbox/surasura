@@ -201,6 +201,26 @@ def test_a_memo_of_another_shape_is_placed_again_never_trusted(tmp_path):
         assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]
 
 
+def test_a_memo_an_older_build_placed_is_placed_again_by_the_newer_rule(tmp_path):
+    """LINEUP-NEAREST: a learner's memo kept by a build that placed lines by the older rule (its stamp the files' alone,
+    the files unchanged since) — a line it put on another line's cue would keep that ▶ until the audiobook changed.
+    The stamp carries the rule (`lineup.PLACE_RULE`): such an entry is placed again, once."""
+    book = _book("ja", tmp_path)
+    line = book["lines"][5]
+    _render(tmp_path, "ja", book, [line])
+    path = tmp_path / "results" / gen.BOOK_LINES_MEMO
+    memo = json.loads(path.read_text(encoding="utf-8"))
+    [key] = memo
+    files, stats, rule = json.loads(memo[key]["stamp"])
+    assert rule == lineup.PLACE_RULE
+    memo[key]["stamp"] = json.dumps([files, stats], ensure_ascii=False)        # (the stamp as the older build wrote it)
+    memo[key]["lines"] = {line: [book["files"][0], 1.0, 2.0]}               # (another line's cue, as it placed it)
+    path.write_text(json.dumps(memo, ensure_ascii=False), encoding="utf-8")
+    got = _lines_of(_render(tmp_path, "ja", book, [line]))[line]
+    assert got[0] == "0/02.mp3" and got[1:3] == _cue(book["srts"][1], line)
+    assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]
+
+
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_an_audiobook_moved_since_its_line_up_plays_from_where_the_store_holds_it_now(tmp_path, language):
     """Mutant M12: the line-up keeps the chapter files where they were when it synced; the store's record is where

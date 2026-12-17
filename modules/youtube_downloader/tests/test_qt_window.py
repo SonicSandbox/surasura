@@ -99,7 +99,7 @@ def fake_ytdlp(monkeypatch):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     calls = []
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         calls.append(dict(urls=urls, folder=folder, lang=lang, keep=keep_timestamps, channel=channel_first,
                           on_gui=threading.current_thread() is threading.main_thread()))
         for i, _u in enumerate(urls):
@@ -160,7 +160,7 @@ def test_a_run_shows_as_a_bar_its_count_and_each_transcript_by_its_name(main, mo
     gate, stage = threading.Event(), {"n": 0}
     title = names("ja")[3]
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         log("  … 2 of 5 videos read")
         stage["n"] = 1
         gate.wait(5)
@@ -288,7 +288,7 @@ def test_x_mid_download_tucks_it_into_its_icon_and_the_icons_stop_ends_the_run_b
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {"stops": [], "finished": threading.Event()}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         for _ in range(500):                                         # "between videos": it asks each time
             seen["stops"].append(should_stop())
             if should_stop():
@@ -634,7 +634,7 @@ def held_extract(monkeypatch):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     box = {"release": threading.Event(), "obeys": True, "calls": [], "stops": []}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         box["calls"].append(urls)
         n = len(box["calls"])
         log(f"  [ok] (manual) {names('ja')[0]}")
@@ -722,7 +722,7 @@ def _playlist_run(main, monkeypatch, spaced=0.0):
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     gate = threading.Event()
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, hearing=None):
         for i in range(6):
             log(f"  [ok] (manual) Tsubasa no Kitchen - {names('ja')[i]} [dQw4w9WgXc{i}].txt")
             time.sleep(spaced)
@@ -1141,7 +1141,7 @@ def test_setups_fetch_runs_as_a_youtube_job_and_hands_back_its_files_and_why_not
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False, hearing=None):
         seen.update(urls=urls, lang=lang, keep=keep_timestamps, first=first_only,
                     on_gui=threading.current_thread() is threading.main_thread())
         with open(os.path.join(folder, f"{names('ja')[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
@@ -1171,7 +1171,7 @@ def test_ukais_links_run_as_pasted_links_every_video_in_the_libraries_captions(m
     monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
     seen = {}
 
-    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False):
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False, hearing=None):
         seen.update(urls=urls, lang=lang, keep=keep_timestamps, first=first_only,
                     on_gui=threading.current_thread() is threading.main_thread())
         with open(os.path.join(folder, f"{names(language)[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
@@ -1222,7 +1222,7 @@ def rest_run(monkeypatch):
     box = {"calls": [], "write": 2, "say": [], "hold": None, "handed": [], "refuse": None, "quiet": [], "runs": 0}
 
     def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, new_only=False,
-                written=None):
+                written=None, hearing=None):            # (the rest's run hears as a pasted link's does: Michi-YT3)
         box["calls"].append((list(urls), new_only, threading.current_thread() is threading.main_thread()))
         log("  … 1 of 3 videos read")
         for i in range(box["write"]):
@@ -1641,9 +1641,15 @@ def test_each_start_hears_the_videos_left_waiting_whatever_the_switches(main, he
     assert not os.path.exists(leftover) and hearing_run["handed"] == [[hearing_run["target"]]]
 
 
-def test_a_start_with_nothing_waiting_starts_no_job(main, hearing_run):
+def test_a_start_with_nothing_waiting_starts_no_job(main, hearing_run, monkeypatch):
+    """The start's worker looks at the queue (waited on, never a fixed time): nothing there -> no job at all."""
+    answers = []
+    real = yt.hearing_waiting
+    monkeypatch.setattr(yt, "hearing_waiting", lambda language: answers.append(real(language)) or answers[-1])
     windows.resume_youtube(main)
-    QTest.qWait(300)
+    assert wait_until(lambda: answers)
+    QApplication.processEvents()                        # (the answer's hand-back to the window)
+    assert not answers[0]
     assert hearing_run["runs"] == 0 and not any(j.kind == qt_window.HEAR_KIND for j in main.services.registry._jobs)
 
 

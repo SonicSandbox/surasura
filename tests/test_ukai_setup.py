@@ -140,7 +140,8 @@ def test_a_refused_rename_keeps_the_old_ukai_whole_and_tries_again_next_start(bu
             raise PermissionError(32, "in use")
         return real(src, dst)
     monkeypatch.setattr(ukai_setup.os, "replace", held)
-    assert ukai_setup.refresh().startswith("failed")
+    said = ukai_setup.refresh()            # the refusal's own words, never a later step's (a missing ukai.old)
+    assert said.startswith("failed") and "in use" in said, said
     with open(path + ".json", "rb") as f:
         assert f.read() == kept
     assert _sha(os.path.join(path, "src", "debug.js")) == json.loads(kept)["files"]["src/debug.js"]

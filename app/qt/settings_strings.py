@@ -678,7 +678,7 @@ ROWS = {
     "ukai_youtube_add": ("▶ Add YouTube videos I open",
                          "A video whose audio YouTube says is Japanese comes in as you open it, its transcript "
                          "with it. Needs YouTube transcripts on. The same in Ukai: change it here or there.",
-                         "Ukai adds the YouTube videos you open: the same here and in Ukai",
+                         "Ukai adds the YouTube videos you open: same here and in Ukai",
                          "ukai youtube add videos i open automatic transcript japanese audio"),
     "ukai_short_watch_minutes": ("⏱ Watched less than, minutes",
                                  "A video Ukai added by itself that you watched less than this goes to Removed. "

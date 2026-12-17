@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 from app import path_utils
 
@@ -43,6 +44,7 @@ _USUAL = {"chrome": (r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
 _APP_PATHS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
 
 ABSENT, SAME, UPDATED, BUSY = "absent", "same", "updated", "busy"
+READY_TRIES, READY_WAIT_S = 40, 0.25    # a press waits this long at most for a refresh or another press (~10 s)
 
 
 def bundled():
@@ -100,7 +102,7 @@ def _copy(source, record, new):
     shutil.rmtree(new, ignore_errors=True)
     for name, sha in record["files"].items():
         parts = name.split("/")
-        if any(p in ("", ".", "..") or p.startswith("_") for p in parts):
+        if any(p in ("", ".", "..") or p.startswith("_") or "\\" in p or ":" in p for p in parts):
             raise OSError(f"Ukai's record names {name!r}")
         target = os.path.join(new, *parts)
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -233,9 +235,11 @@ def show_folder(path, popen=subprocess.Popen):
 def ready():
     """(A worker; the learner's press.) Ukai's folder made or brought up to date -> its path. OSError: it couldn't
     be (no bundled Ukai, a copy or a rename refused, another Surasura at it)."""
-    if _bring(only_if_there=False) == BUSY:
-        raise OSError("another Surasura is bringing Ukai's folder up to date")
-    return folder()
+    for _wait in range(READY_TRIES):            # (the start's refresh or another press at it: a moment, then again)
+        if _bring(only_if_there=False) != BUSY:
+            return folder()
+        time.sleep(READY_WAIT_S)
+    raise OSError("Ukai's folder is being brought up to date: press again in a moment")
 
 
 def open_browser(browser, found=None, popen=subprocess.Popen):

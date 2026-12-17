@@ -70,7 +70,7 @@ def ukai(tmp_path, monkeypatch):
         return {"echo": body}
 
     d = door.Door({}, str(tmp_path / "results"), on_error=lambda path, e: errors.append((path, e)),
-                  extension=pairing.extension({"POST /v1/echo": echo})).start()
+                  listen=True, extension=pairing.extension({"POST /v1/echo": echo})).start()
     d.pairing, d.asked, d.clock, d.echoed, d.errors = pairing, asked, clock, echoed, errors
     d.file = tmp_path / "roaming" / up.FILE
     yield d
@@ -681,7 +681,7 @@ def test_changed_is_told_after_a_claim_and_after_a_forget_even_one_that_cant_rem
     pairing = up.Pairing(lambda request: None, where=str(tmp_path / up.FILE), changed=lambda: told.append(1))
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
-    d = door.Door({}, str(tmp_path / "results"), extension=pairing.extension()).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=pairing.extension()).start()
     try:
         d.pairing = pairing
         asked = _pair_asked(d)

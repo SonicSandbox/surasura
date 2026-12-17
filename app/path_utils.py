@@ -940,8 +940,11 @@ PARTS = (
     ("install", PROFILE_JOURNAL, "journal", STAYS, STAYS),
     ("install", PROFILE_JOURNAL + ".tmp", "journal", STAYS, STAYS),
     ("install", BACKUPS, "backups", STAYS, STAYS),
-    ("install", "ukai*", "ukai_folder", STAYS, STAYS),          # UKAI-SETUP: the folder the browser loads Ukai from
-                                                                 # (+ its record, lock, a swap's): the program's own
+    ("install", "ukai", "ukai_folder", STAYS, STAYS),           # UKAI-SETUP: the folder the browser loads Ukai from:
+    ("install", "ukai.json*", "ukai_folder", STAYS, STAYS),     # the program's own, with its record, its lock and
+    ("install", "ukai.lock", "ukai_folder", STAYS, STAYS),      # a swap's two names (`app/services/ukai_setup.py`)
+    ("install", "ukai.new", "ukai_folder", STAYS, STAYS),
+    ("install", "ukai.old*", "ukai_folder", STAYS, STAYS),
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files

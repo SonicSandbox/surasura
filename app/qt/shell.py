@@ -5488,8 +5488,12 @@ def start_door(window):
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
                        extension=extension, listen=listen)
-            if extension is not None and window.ukai_chosen() != listen:   # a press (or Forget) while it started
-                door.want_ukai(not listen)
+            if extension is not None:           # a press (or Forget) while it started: followed now
+                try:
+                    if window.ukai_chosen() != listen:
+                        door.want_ukai(not listen)
+                except Exception as e:
+                    applog.log("shell", f"Ukai's door: {e!r}")
             if door.ukai_on():                  # 鵜 Ukai's folder brought to this program's Ukai (UKAI-SETUP), after the door
                 refresh_ukai()
             if _door_quit.is_set():             # (the quit came while it started, and waited past its join)

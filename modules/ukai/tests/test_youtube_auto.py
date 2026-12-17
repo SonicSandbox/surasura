@@ -81,7 +81,7 @@ def lib(request, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: writer, settings=lambda: settings, youtube=start),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield SimpleNamespace(door=d, store=store, writer=writer, language=language, settings=settings, started=started,
                           landed=landed, data_dir=data_dir)
     d.stop()

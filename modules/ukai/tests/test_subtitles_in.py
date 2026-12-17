@@ -109,7 +109,7 @@ def run(request, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: writer, settings=lambda: settings), pairing)
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield d, store, writer, language, pairing, settings
     d.stop()
     store.close()

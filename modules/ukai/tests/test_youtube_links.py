@@ -47,7 +47,7 @@ def run(request, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: held["writer"], settings=lambda: held["settings"],
                                      youtube=start), lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield d, held, started
     d.stop()
 
@@ -172,7 +172,7 @@ def test_without_a_window_to_run_them_the_links_are_refused(tmp_path, monkeypatc
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: SimpleNamespace(language="ja"), settings=lambda: dict(ON)),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     try:
         assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": youtube.ABSENT, "kind": "refused"})
     finally:

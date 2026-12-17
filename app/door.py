@@ -445,7 +445,7 @@ class Door:
     `extension` Ukai's caller class (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose
     Ukai: `open_extension` / `close_extension` while it runs)."""
 
-    def __init__(self, routes, folder, on_error=None, extension=None, listen=True):
+    def __init__(self, routes, folder, on_error=None, extension=None, listen=False):
         self.routes = dict(routes)
         self.routes.setdefault("hello", lambda _body: {"version": VERSION})
         self.folder = folder
@@ -654,7 +654,7 @@ def serve_file(path, kind):
     return d.serve_file(path, kind)
 
 
-def start(routes, folder, on_error=None, extension=None, listen=True):
+def start(routes, folder, on_error=None, extension=None, listen=False):
     """The window's door (one a process); a second start replaces the first. `extension`: Ukai's caller class
     (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose Ukai)."""
     global _door

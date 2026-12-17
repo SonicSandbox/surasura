@@ -54,7 +54,7 @@ def paired_door(main, tmp_path, monkeypatch):
     t = threading.Thread(target=lambda: built.append(main.ukai_extension()))
     t.start()
     t.join(10)
-    d = door.Door({}, str(tmp_path / "results"), extension=built[0]).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=built[0]).start()
     yield d
     d.stop()
 

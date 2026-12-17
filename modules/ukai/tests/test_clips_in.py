@@ -43,7 +43,7 @@ def ukai_door(monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     pairing = _Pairing()
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: {}), pairing)
-    d = door.Door({}, os.path.join(os.environ["SURASURA_TEST_ROOT"], "results"), extension=ext).start()
+    d = door.Door({}, os.path.join(os.environ["SURASURA_TEST_ROOT"], "results"), listen=True, extension=ext).start()
     yield d, pairing
     d.stop()
 

@@ -62,7 +62,7 @@ def door_(request, tmp_path, monkeypatch):
                                      settings=lambda: settings, youtube=lambda urls, release: started.append(urls),
                                      change=_keeper(settings, writes), clips=str(tmp_path / "clips")),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield SimpleNamespace(door=d, settings=settings, writes=writes, started=started)
     d.stop()
 

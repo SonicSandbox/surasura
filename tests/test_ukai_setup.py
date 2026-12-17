@@ -167,7 +167,8 @@ def test_a_bundled_file_unlike_its_record_is_never_swapped_in(bundled):
         assert f.read() != b"// damaged\n"
 
 
-@pytest.mark.parametrize("name", ["../outside.js", "_metadata/x.json", "src//x.js"])
+@pytest.mark.parametrize("name", ["../outside.js", "_metadata/x.json", "src//x.js", "src/..\\..\\outside.js",
+                                  "C:outside.js", "src/C:\\outside.js"])
 def test_a_record_naming_a_path_outside_or_a_refused_name_fails_and_writes_nothing_outside(bundled, name):
     record_path = os.path.join(bundled, "ukai.json")
     record = json.load(open(record_path, encoding="utf-8"))
@@ -187,15 +188,31 @@ def test_no_bundled_ukai_fails_the_press_and_never_the_start():
         ukai_setup.ready()
 
 
-def test_another_surasura_at_it_is_skipped_at_start_and_said_on_a_press(bundled):
+def test_another_surasura_at_it_is_skipped_at_start_and_said_on_a_press(bundled, monkeypatch):
+    """Held all along: the start skips it; a press waits READY_TRIES turns, then says so."""
+    monkeypatch.setattr(ukai_setup, "READY_WAIT_S", 0.01)
     os.makedirs(ukai_setup.folder())
     lock = path_utils.try_lock(ukai_setup.folder() + ".lock")
     try:
         assert ukai_setup.refresh() == ukai_setup.BUSY
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="press again"):
             ukai_setup.ready()
     finally:
         path_utils.release_lock(lock)
+
+
+def test_a_press_while_the_start_refreshes_waits_for_it_and_goes_on(bundled, monkeypatch):
+    """The start's refresh (or the other button's press) holds the folder for a moment: the press waits its turn
+    and makes the folder, never says *another Surasura*."""
+    monkeypatch.setattr(ukai_setup, "READY_WAIT_S", 0.01)
+    real, turns = ukai_setup._bring, []
+
+    def busy_twice(only_if_there):
+        turns.append(only_if_there)
+        return ukai_setup.BUSY if len(turns) <= 2 else real(only_if_there)
+    monkeypatch.setattr(ukai_setup, "_bring", busy_twice)
+    assert ukai_setup.ready() == ukai_setup.folder() and len(turns) == 3
+    assert os.path.isfile(os.path.join(ukai_setup.folder(), "manifest.json"))
 
 
 # --- the presses' launches (mocked) -----------------------------------------------------------------------------------

@@ -1370,7 +1370,7 @@ class Live(QObject):
             pairing.forget()
             _want_ukai(self.shell, False)
         self._press("ukai", "forget", forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
-                    failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[1]), "ukai"))
+                    failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[0]), "ukai"))
 
     def _ukai_browsers(self, found):
         """The browsers the look found: their buttons shown, the steps behind the row's ? for the first."""

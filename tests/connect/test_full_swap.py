@@ -978,7 +978,8 @@ def test_a_write_anki_did_not_keep_leaves_no_new_clip_behind(ledger, tmp_path, m
 @pytest.mark.parametrize("broken", ["no sentence", "a clip it didn't hand over"])
 def test_a_render_with_no_sentence_or_a_missing_clip_is_never_written(ledger, tmp_path, monkeypatch, broken):
     """Render's note with an empty sentence, or naming a clip whose file it didn't hand over: never written over the
-    learner's card (its sentence blanked, or pointed at a clip that isn't there) — a new card instead."""
+    learner's card (its sentence blanked, or pointed at a clip that isn't there) — rendered again, never a new card
+    (SWAP-FALLBACK: `test_swap_fallback.py`)."""
     lang = "ja"
     word, old, _other = CASES[lang]
     monkeypatch.setattr(swap, "kept_folder", lambda: str(tmp_path / "swap-kept"))
@@ -990,7 +991,7 @@ def test_a_render_with_no_sentence_or_a_missing_clip_is_never_written(ledger, tm
         rendered["fields"]["Sentence"] = ""
     else:
         rendered["files"] = rendered["files"][1:]
-    assert swap.write_in_place(anki, ledger, row, rendered, MAPPING, swap.kept_folder()) == (swap.NEW_CARD, None)
+    assert swap.write_in_place(anki, ledger, row, rendered, MAPPING, swap.kept_folder()) == (swap.RENDER_AGAIN, None)
     assert _value(anki, "Sentence") == old.replace(word, f"<b>{word}</b>") and not swap.in_place_row(ledger, row["job_id"])["wrote"]
 
 

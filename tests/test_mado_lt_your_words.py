@@ -225,4 +225,4 @@ def test_the_ignore_tabs_entries_still_name_only_the_word_and_where_it_is_held()
     with open(path, "w", encoding="utf-8") as f:
         f.write("冒険\n")
     entries = word_lists.read("ignore", "ja").entries
-    assert entries == [word_lists.Entry("冒険", "list")] and entries[0][2:] == (None, None, None)
+    assert entries == [word_lists.Entry("冒険", "list")] and entries[0][2:] == (None, None, None, None)   # (+ shown, KOTOBA-32)

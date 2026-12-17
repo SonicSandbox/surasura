@@ -550,8 +550,8 @@ def _first(book, want):
     MIN_CHARS or longer, with the cues around it saying the rest); else the first cue holding it (MIN_CHARS or longer:
     the line with another's words); else, of the cues inside it, the one whose neighbours say the most of it
     (`_near`), when one place does. Never a cue only because it comes first in the book — a name said alone chapters
-    before the line, another line that holds the line's words before the line's own cue —, and two places saying the
-    same part of it are no answer: no clip rather than another line's."""
+    before the line, another line that holds the line's words before the line's own cue —, and two places each saying
+    only the same part of it are no answer: no clip rather than another line's."""
     if not want:
         return None
     whole = []                                  # the first cue that is it, the first of its cues in a row

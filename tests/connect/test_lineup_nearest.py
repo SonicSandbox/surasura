@@ -65,8 +65,8 @@ def test_a_card_cut_from_that_line_takes_its_own_cue(language):
     by_n = {c.unit: c for c in found}
     held = [c for c in (by_n[first], by_n[last]) if lineup.clean(word) in c.text]
     assert lineup.place(line, word, lineup.Book(found)) == held[0]
-    assert lineup.place(line, None, lineup.Book(found)) is None or \
-        lineup.place(line, None, lineup.Book(found)).unit in (first, last)
+    alone_in_run = by_n[first] if first == last else None          # (no word: the run's one cue, two are no answer)
+    assert lineup.place(line, None, lineup.Book(found)) == alone_in_run
     state = {"status": lineup.DONE, "files": []}
     words = [{"word": word, "surface": word, "line_text": line}]
     with pytest.MonkeyPatch.context() as mp:
@@ -158,7 +158,7 @@ def test_a_line_that_is_its_own_cue_never_plays_an_earlier_line_holding_its_word
 def test_the_same_line_said_twice_whole_plays_the_first_and_a_part_said_twice_none():
     """Ties: a line said whole in two places (a repeated line: the same words) takes the first, as before; two places
     saying the same part of it, each with neighbours that say no more, are no answer; a neighbour in the next audio
-    file never counts as saying the rest (a run never crosses a file)."""
+    file never counts as saying the rest (a run never crosses a file), before the line's cue or after it."""
     head, name, tail = "しかし", "峨眉山に棲む鉄冠子", "を名乗るのか"
     line = head + name + tail
     found = _book_of(head, name, tail, "まったく関係のない文章です", head, name, tail)
@@ -166,6 +166,19 @@ def test_the_same_line_said_twice_whole_plays_the_first_and_a_part_said_twice_no
     found = _book_of("おれは", name, "まったく関係のない文章です", "ええ", name, "了解です")
     assert lineup.span(line, found) is None and lineup.place(line, name, found) is None
     found = _book_of(head, name, "まったく関係のない文章です", name, tail, audio={0: "b.m4b"})
-    assert lineup.span(line, found) == ("a.m4b", 3.0, 3.9)       # (cue 1's head is in another file: 3 says more)
+    assert lineup.span(line, found) == ("a.m4b", 3.0, 3.9)       # (cue 0, the head, is in another file: 3 says more)
+    found = _book_of(name, tail, "まったく関係のない文章です", name, audio={1: "b.m4b"})
+    assert lineup.span(line, found) is None                       # (cue 1's tail is in another file: a tie)
     found = _book_of(name, "まったく関係のない文章です")
     assert lineup.span(line, found) == ("a.m4b", 0.0, 0.9)        # one place says part of it: as before
+
+
+def test_of_two_places_saying_the_line_whole_the_first_in_the_book_answers_its_own_cue_or_its_cues():
+    """A line that is a cue of its own in one place and said over its cues in a row in another: the first in the book,
+    whichever kind (the same words in both)."""
+    head, rest = "しかし", "峨眉山に棲む鉄冠子を名乗るのか"
+    line = head + rest
+    found = _book_of(head, rest, "まったく関係のない文章です", line)
+    assert lineup.span(line, found) == ("a.m4b", 1.0, 1.9)
+    found = _book_of(line, "まったく関係のない文章です", head, rest)
+    assert lineup.span(line, found) == ("a.m4b", 0.0, 0.9)

@@ -1590,8 +1590,7 @@ def pick(args):
     # word a line it took (the word asked there may say its own line again)
     if "used" not in kept:
         from app.connect import ledger as ledger_mod
-        given = getattr(args, "used", None)         # (never on the command line)
-        kept["used"], kept["mine"] = frozenset(ledger_mod.used_lines(lang) if given is None else given), {}
+        kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
     asked = {tuple(key) for key in only or ()}
     used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,

@@ -81,11 +81,12 @@ def verb(monkeypatch, tmp_path):
     monkeypatch.setattr(pick, "carded", lambda *a, **k: (set(), "anki"))
     verbs._COUNTED.clear()
 
-    def run(language, file, listed, new, job="2", context=None, made=()):
+    def run(language, file, listed, new, job="2", context=None, made=(), only=None):
         monkeypatch.setattr(verbs, "settings", lambda: {"target_language": language})
         monkeypatch.setattr(verbs, "_known_test", lambda *a: (lambda key: key not in new))
         return verbs.pick(SimpleNamespace(lang=language, file=file, video=None, words="list", job=job, wait=0.0,
-                                          made=set(made), listed=listed, reading=None, context=context))
+                                          made=set(made), listed=listed, reading=None, context=context,
+                                          only=only))
     return run
 
 
@@ -111,11 +112,12 @@ def test_the_lines_cards_hold_are_each_notes_newest_made_line_and_a_gone_note_fr
     _w, one, two = TWICE[lang]
     _made(book, lang, 1, [(first, "", "<b>" + line + "</b>", NOTE), ("a", "", one, NOTE + 1), ("b", "", two, NOTE + 2),
                           ("c", "", "とても長い一行の台詞。" if lang == "ja" else "一个很长的句子。", NOTE + 3),
-                          ("d", "", "？", NOTE + 4)])
+                          ("d", "", "？", NOTE + 4), ("e", "", "え？" if lang == "ja" else "嗯？", NOTE + 5)])
     _made(book, "en" if lang == "ja" else "ja", 1, [("x", "", "Another language's line.", NOTE + 9)])
     got = ledger_mod.used_lines(lang)
     assert sentences.norm_line(line) in got, "a card's line, its markup and marks aside"
-    assert {sentences.norm_line(one), sentences.norm_line(two)} <= got and len(got) == 4, "a line of one mark: none"
+    assert {sentences.norm_line(one), sentences.norm_line(two)} <= got and len(got) == 4, \
+        "a line of one mark or one character: none (`same_line`'s floor)"
     assert book.used_lines(lang) == got, "the same on an open ledger"
     # the deleted-card look's note
     deleted.seen(lang, [NOTE + 1], state_of=lambda w, r: None, ledger=book, likely_of=lambda *a: {})
@@ -227,6 +229,10 @@ def test_a_jobs_own_pick_counts_for_its_next_pick_in_another_episode(book, verb,
     assert [w["word"] for w in out["words"]] == [first]
     again = verb(lang, file, {two: 0}, {one, two}, job="5", context=context)
     assert again["words"] == [] and _left(again) == {other: "line-taken"}
+    # the word that took it, asked again in the same job (`_borrow`'s pick of its word in another episode, `only`):
+    # its own line, never `line-taken` by itself
+    own = verb(lang, file, {one: 0}, {one, two}, job="5", context=context, only=[one])
+    assert [(w["word"], w["line_text"]) for w in own["words"]] == [(first, out["words"][0]["line_text"])]
     other_job = verb(lang, file, {two: 0}, {one, two}, job="6", context=context)
     assert [w["word"] for w in other_job["words"]] == [other], "another job reads the ledger again: no card yet"
 

@@ -110,3 +110,30 @@ def test_session_obeys_stop_and_timeout(program, monkeypatch):
             miner.api(program, ["mine", "wait"], timeout=.05)
         assert err.value.kind == "timeout"
     assert launches(program) == ["session", "session"]
+
+
+def test_only_capable_mining_preflight_skips_optional_inventory(monkeypatch):
+    calls = []
+
+    def api(path, args):
+        calls.append((path, args))
+        online = len(calls) != 2
+        return {"ok": True, "result": {"ready": online, "items": [{"name": "anki", "ok": online}]}}
+
+    monkeypatch.setattr(miner, "api", api)
+    known = ({"features": ["card-session", "mine-readiness-v1"]}, "学習")
+    args = ["check", "--language", "ja", "--profile", "学習"]
+    with miner.card_session():
+        assert miner.preflight("miner", "ja", "", known) == known
+        with pytest.raises(miner.AnkiMinerError) as err:
+            miner.preflight("miner", "ja", "", known)
+        assert err.value.kind == "anki-closed"
+        miner.check("miner", "ja", "学習")
+        miner.preflight("older", "ja", "", ({"features": ["card-session"]}, "学習"))
+        miner.preflight("single", "ja", "", ({"features": ["mine-readiness-v1"]}, "学習"))
+    miner.preflight("miner", "ja", "", known)
+    assert calls == [("miner", args + ["--mine-only"])] * 2 + [
+        ("miner", args), ("older", args), ("single", args + ["--mine-only"]), ("miner", args + ["--mine-only"])]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows protected media")

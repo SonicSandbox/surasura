@@ -1230,9 +1230,11 @@ def profiles(path):
     return _result(api(path, ["profiles"])).get("profiles") or []
 
 
-def check(path, language, profile=None):
+def check(path, language, profile=None, *, mine_only=False):
     """`check`'s {"ready", "items"} for `language` under `profile`."""
     args = ["check", "--language", language] + (["--profile", profile] if profile else [])
+    if mine_only:
+        args.append("--mine-only")
     return _result(api(path, args))
 
 
@@ -1424,7 +1426,10 @@ def preflight(path, language, profile_name, known=None):
         info = version(path)
         profile = choose_profile(info, profiles(path), profile_name)
     card_program(path, info)
-    ready = check(path, language, profile)
+    if "mine-readiness-v1" in (info.get("features") or ()):
+        ready = check(path, language, profile, mine_only=True)
+    else:
+        ready = check(path, language, profile)
     items = {item.get("name"): item for item in ready.get("items") or () if isinstance(item, dict)}
     if items.get("anki") and not items["anki"].get("ok"):
         raise AnkiMinerError("anki-closed", "Anki isn't open (or AnkiConnect isn't installed).")

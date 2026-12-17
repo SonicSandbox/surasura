@@ -32,10 +32,13 @@ has checked the address, the extension's Origin and the paired token before a ro
 - UKAI-YT-AUTO (contract 5), paired: `POST /v1/youtube` with `"auto": true` (Ukai's automatic add of the video a
   tab opened, Y1–Y6) and `POST /v1/youtube/watched` (his watch of it, once he leaves: the short-watch rule, Y4; a video
   in Removed watched past it comes back, UKAI-YT-AUTO-3) — `youtube.py`.
-- `GET` / `POST /v1/youtube/risk` (paired; UKAI-TIDY, contract 8) -> {"ticked", "words", "tip", "why"}: the YouTube
+- `GET` / `POST /v1/youtube/risk` (paired; UKAI-TIDY, contract 8) -> {"ticked", "words", "tip", "note", "why"}: the YouTube
   downloader's risk tick (`youtube_risk_acknowledged`, one setting: Ukai keeps no copy), with the downloader's own
   words, so Ukai's ⚙ page and its popup offer the same tick in place (`youtube.risk_routes`). `POST /v1/youtube`'s
   409 for a missing tick carries the kind `risk`.
+- `POST /v1/youtube/put-back` (paired; UKAI-FOLLOW, contract 9) -> {"put_back"}: his *↩ Put back* in Ukai's YouTube
+  popup for a video in his Removed — the store's own Put back (undoable), never the downloader again
+  (`youtube.put_back_route`); the stats' answer for such a video says `can_put_back`, so Ukai offers it instead of Send.
 - `POST /v1/watch-log` (paired; UKAI-YT-AUTO-3) -> {"kept"}: his watch sessions of videos in a library's language, kept
   locally beside the store for a later immersion time (`watch_log.py`): never shown yet, never sent anywhere.
 - v4, the episode line (UKAI-STATS; `stats.py`), paired: `GET /v1/stats/<site>/<id>` (`netflix`, `disneyplus`,
@@ -54,14 +57,15 @@ import os
 import sqlite3
 import threading
 
-CONTRACT = 8                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
+CONTRACT = 9                    # Ukai's CONTRACT.md: v1, the subtitle; v2, the clips (U-S4); v3, v2 plus YouTube
                                 # links (U-S3); v4, v3 plus the episode line (UKAI-STATS); v5, v4 plus the automatic
                                 # YouTube add and its watch report (UKAI-YT-AUTO), Removed's way back and the
                                 # watch-time log (UKAI-YT-AUTO-3: still 5, none of it released yet); v6, v5 plus
                                 # the options both ways (UKAI-SYNC-2WAY: hello's `settings`, POST /v1/settings);
                                 # v7, v6 with pairing by Ukai's pinned ids and no code (UKAI-PAIR-1); v8, v7 plus
                                 # the YouTube risk tick read and set from Ukai (UKAI-TIDY: GET / POST
-                                # /v1/youtube/risk, the 409's kind `risk`)
+                                # /v1/youtube/risk, the 409's kind `risk`); v9, v8 plus ↩ Put back from Ukai
+                                # (UKAI-FOLLOW: POST /v1/youtube/put-back, the stats' `can_put_back`)
 SAYS = {"auto_record": "ukai_auto_record", "youtube_add": "ukai_youtube_add"}   # hello's field: its setting
 SAY = {"on": True, "off": False}        # a setting's value -> hello's say; anything else ("ukai") -> None
 GONE = "that job or line doesn't wait for a clip"
@@ -188,6 +192,8 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
                 answer = None
         if answer is None:              # (no library open, or its store busy: Ukai shows nothing, asks again later)
             raise door.RouteError("No library is open in Surasura", "busy", 503)
+        if site == "youtube" and answer.get("removed"):
+            answer["can_put_back"] = True               # (v9: Ukai offers ↩ Put back, not Send: `youtube.put_back_route`)
         return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
@@ -196,6 +202,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             "GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,
             "POST /v1/youtube": links.route(writer, values, youtube, runs),
             "POST /v1/youtube/watched": links.watched_route(writer, values, runs),
+            "POST /v1/youtube/put-back": links.put_back_route(writer),
             "POST /v1/watch-log": watch_log.route(libraries), "POST /v1/settings": say.route(change),
             "GET /v1/jobs": jobs,
             r"POST /v1/jobs/(\d{1,9})/clips/(\d{1,5})": clip, r"POST /v1/jobs/(\d{1,9})/done": done,

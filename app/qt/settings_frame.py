@@ -153,6 +153,7 @@ class ActLead(QWidget):
 
 # --- the route ------------------------------------------------------------------------------------------------------ #
 _STONES = {}
+_STONE_BOX = 28.0                                      # r7's stone symbol, `viewBox="-14 -14 28 28"`
 
 
 def _stone(state, seed):
@@ -215,6 +216,11 @@ class RouteStone(QAbstractButton):
     def stone_height(self):
         return _size("settings-route-stone-walk" if self.compact else "settings-route-stone")
 
+    def stone_scale(self):
+        """Pixels a shape unit: the stone's box is r7's 28 units round its centre (`viewBox="-14 -14 28 28"`), so a
+        stone draws ~16–20 px in its 31.5 and the ring round it ~27 — not the stone itself stretched to the box."""
+        return self.stone_height() / _STONE_BOX
+
     def said(self):
         """The answer under the stone: an answered (cut) stone's only — a ring or a rock is still to come (r7's
         newcomer route), and the walking route shows names alone."""
@@ -235,10 +241,10 @@ class RouteStone(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         side = self.stone_height()
-        ops, (x0, y0, x1, y1) = _stone(self.state, self.seed)
-        k = side / max(1e-6, max(x1 - x0, y1 - y0))
+        ops, _box = _stone(self.state, self.seed)
+        k = self.stone_scale()
         p.save()
-        p.translate(self.width() / 2 - (x0 + x1) / 2 * k, side / 2 - (y0 + y1) / 2 * k)
+        p.translate(self.width() / 2, side / 2)
         p.scale(k, k)
         stones.paint_ops(p, ops)
         p.restore()

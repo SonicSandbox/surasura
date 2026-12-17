@@ -166,6 +166,10 @@ def test_the_listener_opens_and_closes_on_a_running_door_and_never_on_a_stopped_
             s.close()
     d.open_extension()
     assert d.ext_port is None
+    d._listen_for_extension()               # (a stop between an open's look and its bind: the new socket goes too)
+    assert d.ext_port is None and d._ext_server is None
+    with socket.socket() as s:
+        s.bind((door.HOST, port))           # (its port free again)
 
 
 # --- who may call --------------------------------------------------------------------------------------------------- #

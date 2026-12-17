@@ -149,6 +149,42 @@ def test_a_refused_rename_keeps_the_old_ukai_whole_and_tries_again_next_start(bu
     assert ukai_setup.refresh() == ukai_setup.UPDATED
 
 
+def test_a_refused_second_rename_puts_the_old_ukai_back_whole(bundled, monkeypatch):
+    """The old folder moved aside, then the new one refused its place: the old goes back where the browser loads it
+    (never a missing Ukai), the new copy is dropped, the record is the old one's."""
+    path = ukai_setup.ready()
+    with open(path + ".json", "rb") as f:
+        kept = f.read()
+    _new_build(bundled, {"src/debug.js": b"// new\n"})
+    real = os.replace
+
+    def refused(src, dst):
+        if os.path.normcase(src) == os.path.normcase(path + ".new"):
+            raise PermissionError(5, "access denied")
+        return real(src, dst)
+    monkeypatch.setattr(ukai_setup.os, "replace", refused)
+    assert ukai_setup.refresh().startswith("failed")
+    assert _sha(os.path.join(path, "src", "debug.js")) == json.loads(kept)["files"]["src/debug.js"]
+    with open(path + ".json", "rb") as f:
+        assert f.read() == kept
+    assert not os.path.exists(path + ".new") and not os.path.exists(path + ".old")
+
+
+def test_a_leftover_old_beside_a_whole_ukai_is_never_put_back_over_it(bundled):
+    """An earlier swap's `ukai.old` that couldn't be removed then (a file held), beside a whole `ukai`: the next look
+    keeps `ukai` as it is and the update removes the leftover."""
+    path = ukai_setup.ready()
+    shutil.copytree(path, path + ".old")
+    with open(os.path.join(path + ".old", "src", "debug.js"), "wb") as f:
+        f.write(b"// an older Ukai\n")
+    assert ukai_setup.refresh() == ukai_setup.SAME
+    with open(os.path.join(path, "src", "debug.js"), "rb") as f:
+        assert f.read() != b"// an older Ukai\n"
+    _new_build(bundled, {"src/debug.js": b"// new\n"})
+    assert ukai_setup.refresh() == ukai_setup.UPDATED
+    assert not os.path.exists(path + ".old")
+
+
 def test_a_stop_between_the_two_renames_is_put_back_at_the_next_look(bundled):
     path = ukai_setup.ready()
     os.replace(path, path + ".old")        # as a stop right after the first rename leaves it
@@ -156,12 +192,16 @@ def test_a_stop_between_the_two_renames_is_put_back_at_the_next_look(bundled):
     assert os.path.isdir(path) and not os.path.exists(path + ".old")
 
 
-def test_a_bundled_file_unlike_its_record_is_never_swapped_in(bundled):
+def test_a_bundled_file_unlike_its_record_is_never_swapped_in(bundled, monkeypatch):
     path = ukai_setup.ready()
     _new_build(bundled, {"src/debug.js": b"// new\n"})
     with open(os.path.join(bundled, "ukai", "src", "debug.js"), "wb") as f:
         f.write(b"// damaged\n")
+    renamed = []
+    real = os.replace
+    monkeypatch.setattr(ukai_setup.os, "replace", lambda src, dst: renamed.append(src) or real(src, dst))
     assert "differs from its record" in ukai_setup.refresh()
+    assert renamed == [], "the learner's Ukai is never moved aside for a copy that failed"
     assert not os.path.exists(path + ".new")
     with open(os.path.join(path, "src", "debug.js"), "rb") as f:
         assert f.read() != b"// damaged\n"
@@ -175,6 +215,8 @@ def test_a_record_naming_a_path_outside_or_a_refused_name_fails_and_writes_nothi
     record["files"][name] = "0" * 64
     with open(record_path, "w", encoding="utf-8") as f:
         json.dump(record, f)
+    with open(os.path.join(bundled, "outside.js"), "wb") as f:     # (there to copy: only the name check stops it)
+        f.write(b"// outside\n")
     with pytest.raises(OSError):
         ukai_setup.ready()
     assert not os.path.exists(ukai_setup.folder())

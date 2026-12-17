@@ -807,8 +807,9 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
     never count (waiting would never teach them), nor do one-character words the list can't offer there, or the
     user's own answers to "Same word as one on your list?" (so a tick previews as the run writes, I5). A sentence
     is read as the list reads it (`_learning`; `library`: what the last Generate counted; `known`: a job's known
-    sets; `learning` / `tagger`: the run's own reading, `_SentenceWords`). Returns `{"pulled", "kept"}`; changes the
-    cards' `sort` and `why` in place.
+    sets; `learning` / `tagger`: the run's own reading, `_SentenceWords`). Returns `{"pulled", "kept", "helps"}` —
+    `helps`: {a pulled card's list key: the word of the card it comes before} (the journey's mark, `undo.save_helpers`);
+    changes the cards' `sort` and `why` in place.
     """
     words = _SentenceWords(language, settings, library, known, learning, tagger)
 
@@ -849,7 +850,7 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
         if card.get("key"):
             card_of.setdefault(card["key"], card)
 
-    learned, moved, pulled, kept = set(), set(), 0, 0
+    learned, moved, pulled, kept, helps = set(), set(), 0, 0, {}
     for card in with_list:
         if card["card_id"] in moved:
             continue                                        # already brought forward: no chains
@@ -874,10 +875,11 @@ def _ready_first_pass(cards, notes, rank_of, journey_of, order, language, settin
                               why="first, for " + card["word"] + " · " + (other_card.get("why") or ""))
             moved.add(other_card["card_id"])
             learned.add(other_card["key"])
+            helps[other_card["key"]] = card.get("key") or card["word"]
             pulled += 1
         # The move first: a phrase's own reason is long, and the column cuts the end off.
         card.update(sort=tuple(before) + (1,), why="after " + "、".join(needed) + " · " + (card.get("why") or ""))
-    return {"pulled": pulled, "kept": kept}
+    return {"pulled": pulled, "kept": kept, "helps": helps}
 
 
 # The "not in your library" banner (§5.4, D9): a source with at least this many cards the library
@@ -2581,6 +2583,8 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
         job.put_back, job.put_back_owed = [], None
     with held:
         report = _run(settings, progress, refresh, unattended, run_id, job)
+    if report.get("ok"):
+        _keep_helpers(settings, report.get("stats") or {})
     if job is not None and getattr(job, "put_back", None):
         report["put_back"] = list(job.put_back)        # P4.1 L2: the records its Put back restored (`pins.record`)
     _put_back_owed(report, getattr(job, "put_back_owed", None) if job is not None else None)
@@ -2588,6 +2592,19 @@ def run(settings, progress=None, refresh=True, wait=0.0, cancel=None, on_wait=No
         from app import anki_sync_rule
         anki_sync_rule.wrote(bool(set(report["written"]) & set(job.front_ids)), settings)
     return report
+
+
+def _keep_helpers(settings, stats):
+    """A successful re-order's unlocking words, for the journey (JOURNEY-STUDY-ORDER s2): {pulled word: the word it
+    helps} with the plan's stamp, written whole (`undo.save_helpers`); none pulled (or §17 off) writes an empty map, so
+    an older run's marks go. Never raises: the re-order is done either way."""
+    try:
+        from app import journey_render
+        from app.path_utils import get_user_file
+        ready = stats.get("ready_first") or {}
+        undo.save_helpers(_language(settings), ready.get("helps") or {}, journey_render.plan_run(get_user_file("results")))
+    except Exception:
+        pass
 
 
 def _write_spaced(url, stats, checks, job, settings, progress=None, map_read=False, profile=None):

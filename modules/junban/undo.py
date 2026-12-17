@@ -100,6 +100,7 @@ FILENAMES = {"reorder": FILENAME, "backfill": "junban_backfill_undo.json",
 KEEP_RUNS = 20                  # Connect's runs: the last 20 snapshots kept (K39)
 RUNS_FOLDER = "junban-runs"
 LADDER_FILENAME = "junban_ladder.json"      # each deck's spaced ladder's bottom (E2.1-1)
+HELPERS_NAME = "junban-helpers-{language}.json"     # the unlocking words of the last re-order (JOURNEY-STUDY-ORDER s2)
 # Anki's day begins at its rollover hour, 4 a.m. unless changed; AnkiConnect can't read the collection's
 # own setting, so today's baseline follows Anki's default.
 ROLLOVER_HOURS = 4
@@ -129,6 +130,44 @@ def runs_folder(language="ja"):
     oldest are let go, K39)."""
     from app.path_utils import get_local_data_path
     return os.path.join(get_local_data_path(), "connect", RUNS_FOLDER, language)
+
+
+def helpers_path(language="ja"):
+    """The words the last successful re-order brought forward (§17, the unlocking word first), for the journey's mark:
+    `<local data>/connect/junban-helpers-<lang>.json`, beside Connect's other derived files (never in `runs_folder`,
+    which `runs` and `prune_runs` read whole). Derived state, never the learner's: not under `User Files/`."""
+    from app.path_utils import get_local_data_path
+    return os.path.join(get_local_data_path(), "connect", HELPERS_NAME.format(language=language))
+
+
+def save_helpers(language, helps, plan):
+    """Write {the pulled word's list key: the word it helps} and the plan's stamp it was made from (`plan`: the plan
+    file's run signature), whole or not at all (temp + replace). Only at the end of a successful re-order
+    (`reposition.run`): a failed or stopped one leaves the last file. Returns success; never raises."""
+    path = helpers_path(language)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump({"schema": SCHEMA, "plan": plan, "helps": dict(helps or {})}, handle, ensure_ascii=False)
+        os.replace(temporary, path)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def load_helpers(language="ja"):
+    """`(plan, {word: the word it helps})` from the last re-order, or None: no file, or one that won't read as that
+    shape. Never raises."""
+    try:
+        with open(helpers_path(language), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    helps = data.get("helps") if isinstance(data, dict) else None
+    if not isinstance(helps, dict) or not isinstance(data.get("plan"), str):
+        return None
+    return data["plan"], {str(k): str(v) for k, v in helps.items() if k and v}
 
 
 def new_run_id(kind="reorder", language="ja"):

@@ -1766,6 +1766,11 @@ def render(language, rows=None, priority=None, stats=None, *, settings=None, fac
                 plan=plan, own=own, stamp=stamp, memo=memo, nothing=nothing_new(language),
                 silent=silent_lines(gen.RESULTS_DIR, settings))
     out.head["dirs"] = dirs
+    run = plan_run(gen.RESULTS_DIR)             # s2: the plan's stamp, and 順's helper words made from it
+    out.head["plan_run"] = run or ""
+    helps = helper_words(language, run)
+    if helps:
+        out.head["helps"] = helps
     if timer is not None and not sources.saved:
         timer.save_memo()
     memo.save()
@@ -1790,13 +1795,51 @@ def silent_lines(results_dir, settings):
     try:
         with gzip.open(os.path.join(results_dir, SHOWN_FILE), "rb") as f:
             data = json.loads(f.read())
-        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
-            run = json.loads(f.readline()).get("run_signature")    # (its first line only: the header)
+        run = plan_run(results_dir)
         if not run or data.get("run_signature") != run:
             return set()
         return {(_text(rel), _text(text)) for rel, text in data.get("silent") or ()}
     except Exception:
         return set()
+
+
+def plan_run(results_dir):
+    """The plan file's run signature (its header, the first line only): the plan's stamp the journey and 順's helper
+    words are told apart by; None when there is no plan or it won't read. Never raises."""
+    try:
+        with gzip.open(os.path.join(results_dir, PLAN_FILE), "rb") as f:
+            run = json.loads(f.readline()).get("run_signature")
+        return run if isinstance(run, str) and run else None
+    except Exception:
+        return None
+
+
+def helper_words(language, plan):
+    """JOURNEY-STUDY-ORDER s2: {word: the word it helps} — the words 順's last re-order brought forward in Anki, to just
+    before the card whose sentence needs them (§17), read from its record (`undo.load_helpers`) only while it was made
+    from `plan` (this page's plan stamp). {} with no 順, no record, a broken one or another plan's. Never raises."""
+    if not plan:
+        return {}
+    try:
+        from modules.junban import undo
+        found = undo.load_helpers(language)
+    except Exception:
+        return {}
+    return found[1] if found and found[0] == plan else {}
+
+
+def helps_door_state(lang, since_ns, app):
+    """The door's `state` part "helps": {"plan", "words"} when 順's record changed since the page's render (`since_ns`;
+    None: always), else None. The page keeps the words only while `plan` is its own (a newer plan's: no marks)."""
+    try:
+        from modules.junban import undo
+        path = undo.helpers_path(lang)
+        if since_ns is not None and os.stat(path).st_mtime_ns <= since_ns:
+            return None
+        found = undo.load_helpers(lang)
+    except Exception:
+        return None
+    return {"plan": found[0], "words": found[1]} if found else None
 
 
 # --- the page ------------------------------------------------------------------------------------------------------ #

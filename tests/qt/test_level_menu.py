@@ -14,7 +14,7 @@ What a wrong answer would cost:
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QPoint, QThreadPool, Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -318,15 +318,15 @@ def test_an_older_level_answer_never_moves_the_slider(world, monkeypatch):
         gate.wait(5)                                       # the older read is slow
         return ("core", False)
     # each read asks its own: the pool's workers may start the two in either order (GitHub's core 7/8 once)
+    landed, answer = [], world.win._level_answer
+    monkeypatch.setattr(world.win, "_level_answer", lambda got: landed.append(got[1][0]) or answer(got))
     monkeypatch.setattr(world.services, "level", older)
     world.win._read_level()
     monkeypatch.setattr(world.services, "level", lambda: ("very_rare", False))
     world.win._read_level()
     assert wait_until(lambda: world.d.pop.level is not None and world.d.pop.level[0] == "very_rare")
     gate.set()
-    assert QThreadPool.globalInstance().waitForDone(5000)    # the older answer is on its way: let it land
-    for _ in range(30):
-        QApplication.processEvents()
+    assert wait_until(lambda: "core" in landed)            # the older answer landed, after the newer one
     assert world.d.pop.slider.value() == "very_rare"
 
 

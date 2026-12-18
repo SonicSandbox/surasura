@@ -340,7 +340,7 @@ STRINGS = {
     "nothing": "Nothing new to mine", "nothing_n": "Nothing new to mine · {n}",
     # NOTHING-WHY (§ 58 d ⭐ 2026-11-22: *…or couldn't be made: see ⋯*; PROVISIONAL words)
     "tip_nothing": "It was mined, but no card was made: every word in it has a card, is one you know, or couldn't be "
-                   "made (see ⋯)",
+                   "made\n• Why: ⋯ › Words it won't mine again",
     # SPOILER-SAFE (D1, PROVISIONAL words; Settings › Sentences' *Spoilers*): its words with no sentence in anything
     # you've watched — no card yet; Connect makes them after you watch it (`level.unwait`)
     "waits": "{n} words wait", "waits_one": "1 word waits",

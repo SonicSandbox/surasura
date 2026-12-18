@@ -460,7 +460,7 @@ def _units(lines, srt):
     return out
 
 
-def near_lines(subtitle, words, folder):
+def near_lines(subtitle, words, folder, tight=False):
     """CONNECT-28 s3: the subtitle a Best sentence's other episode (`anki_miner.mine_batch`'s `more`) is sent -> its
     path: a copy in `folder` (its own name, its own bytes: encoding, BOM, line ends) holding only the cues near a line
     `words` (that episode's run file entries, named by `episode`) name — every cue within NEAR_S of it (any merge
@@ -474,7 +474,11 @@ def near_lines(subtitle, words, folder):
     itself (sent whole, as before: slower, never another card) when anything is unsure: an entry naming no line by its
     `line_start` or `line_text` (Anki Miner then chooses among the whole episode's lines), a `line_text` no event
     writes, a file that isn't an .ass / .ssa / .srt in UTF-8, one that can't be read or written, or nothing to leave
-    out."""
+    out.
+
+    `tight` (KOTOBA-33, a word handed its line apart: `pick.first_spelling`): only each named line, the lines its
+    `line_expansion` adds and the cues its time overlaps (a tie at one start) — no line before or after them, nor the
+    first one writing the word: Anki Miner then meets no other spelling of the word before its own."""
     srt = str(subtitle).lower().endswith(".srt")
     if not (srt or str(subtitle).lower().endswith((".ass", ".ssa"))) or not words:
         return subtitle
@@ -491,17 +495,17 @@ def near_lines(subtitle, words, folder):
         return subtitle
     # (each cue's text without its markup, as Anki Miner reads it; a sung line too — a Generate's reader drops those)
     shown = [_fold(_MARKUP.sub("", c[4].replace("\r", ""))) for c in cues]
-    keep = set()
+    keep, rows = set(), 0 if tight else NEAR_ROWS
     try:
         for w in words:
             forms = [f for f in (_fold(w.get("surface")), _fold(w.get("word"))) if f]
-            first = next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
+            first = None if tight else next((i for i, text in enumerate(shown) if any(f in text for f in forms)), None)
             if first is not None:
                 keep.add(first)
             # Anki Miner orders by the first line its tokenizer reads the word on, inflected too (`mined_form`: 食べた
             # for 食べる): a word led by a kanji keeps every line writing its stem (the word without its trailing
             # hiragana, in every form it inflects to) up to its first exact form
-            stem = _OKURIGANA.sub("", _fold(w.get("word")) or "")
+            stem = "" if tight else _OKURIGANA.sub("", _fold(w.get("word")) or "")
             if stem and stem != _fold(w.get("word")):
                 keep.update(i for i, text in enumerate(shown[:len(shown) if first is None else first]) if stem in text)
             if w.get("line_start") is not None:
@@ -516,9 +520,9 @@ def near_lines(subtitle, words, folder):
                 return subtitle
             before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
             start, end = cues[named][2], cues[named][3]
-            keep.update(i for i, c in enumerate(cues) if c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)
-            keep.update(range(max(0, named - int(before) - NEAR_ROWS),
-                              min(len(cues), named + int(after) + NEAR_ROWS + 1)))
+            keep.update(i for i, c in enumerate(cues) if ((c[3] > start and c[2] < end) if tight     # overlapping
+                                                           else (c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)))
+            keep.update(range(max(0, named - int(before) - rows), min(len(cues), named + int(after) + rows + 1)))
     except (TypeError, ValueError, AttributeError):      # an entry this can't read: the whole file, as before
         return subtitle
     drop = {line for i, c in enumerate(cues) if i not in keep for line in range(c[0], c[1])}

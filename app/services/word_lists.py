@@ -18,7 +18,10 @@ none of them changed.
 
 - `read(kind, language)` -> a `Listing`: the list's words as its lines hold them, in order. The Ignore list also shows
   KnownWord.json's IGNORED entries (Migaku's status: `source="known"`) as written, and, with Ignore names on, the
-  library's names (`source="names"`: read-only — turning Ignore names off counts them again).
+  library's names (`source="names"`: read-only — turning Ignore names off counts them again). A Japanese set phrase's
+  line names it by its key, its lemmas joined (良く遣るた: what the journey and the word card mark, what every run
+  matches): its `Entry.shown` is the spelling the list shows instead (よくやった — the phrase data's, `_phrase_spellings`;
+  KOTOBA-32), on every tab; `word` stays the key.
 - `add(kind, language, words)` -> a `Change`: each word not on the list yet goes on a line of its own at the end (an
   add always writes the list file: KnownWord.json stays the sync's, decision 41).
 - `remove(kind, language, words, source="list")` -> a `Change`: every line naming exactly that word (as the line holds
@@ -83,8 +86,9 @@ FIND_VERB = "word-lists-find"       # app_entry.py's verb for the paste's child
 FIND_TIMEOUT = 120.0                # s a paste's child may take before it is stopped (the arrivals worker's STUCK)
 
 # source: "list" · "known" (KnownWord.json) · "names" · "learning" (the Known tab: Still learning). Mado-LT 4:
-# reading, origin ("anki" · "surasura" · "imported") and created (ms) — the Known tab's; None elsewhere
-Entry = namedtuple("Entry", "word source reading origin created", defaults=(None, None, None))
+# reading, origin ("anki" · "surasura" · "imported") and created (ms) — the Known tab's; None elsewhere. shown: a set
+# phrase's spelling, where `word` is its key (良く遣るた → よくやった); None: the word is shown as it is
+Entry = namedtuple("Entry", "word source reading origin created shown", defaults=(None, None, None, None))
 # where a known word came from, by its entry's `source` (anything else: "imported" — Migaku, Jiten, an Anki deck file)
 ORIGINS = {anki_sync.SOURCE: "anki", anki_sync.MARKED_SOURCE: "surasura", anki_sync.GRADUATED_SOURCE: "surasura"}
 Candidate = namedtuple("Candidate", "word spelling status")   # status: "new" · "listed" · "known" · "left_out"
@@ -236,7 +240,7 @@ def read(kind, language):
     listing = Listing()
     if kind == KNOWN:
         try:
-            listing.entries = _known_words(language)
+            listing.entries = _phrase_spellings(_known_words(language), language)
         except anki_sync._KnownFileError as e:
             listing.error = str(e)
         return listing
@@ -253,7 +257,29 @@ def read(kind, language):
     if kind == "ignore":
         listing.entries += [Entry(w, "known") for w in _known_ignored(language)]
         listing.entries += [Entry(w, "names") for w in _names(language)]
+    listing.entries = _phrase_spellings(listing.entries, language)
     return listing
+
+
+def _phrase_spellings(entries, language):
+    """`entries` with a Japanese set phrase's spelling as its `shown` where an entry's word is the phrase's key (its
+    lemmas joined: 良く遣るた, 見るに来る — a row's `Word`, never what a learner reads), from the phrase data
+    (`phrases.load`, once a process); `entries` as they are when it can't be read."""
+    if language != "ja" or not entries:
+        return entries
+    try:
+        from app import phrases
+        found = phrases.load()
+    except Exception:
+        found = None
+    if found is None:
+        return entries
+    out = []
+    for entry in entries:
+        index = found.of_word(entry.word)
+        display = found.entry(index).display if index is not None else ""
+        out.append(entry._replace(shown=display) if display and display != entry.word else entry)
+    return out
 
 
 def _known_words(language):

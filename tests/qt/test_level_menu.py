@@ -323,7 +323,9 @@ def test_an_older_level_answer_never_moves_the_slider(world, monkeypatch):
     monkeypatch.setattr(world.services, "level", level)
     world.win._read_level()
     world.win._read_level()
-    assert wait_until(lambda: world.d.pop.level is not None and world.d.pop.level[0] == "very_rare")
+    # past the older read's 5 s: on a crowded pool (a small CI runner) the two reads run one after the other, the
+    # newer only once the older is let go — the older then lands first and is dropped all the same
+    assert wait_until(lambda: world.d.pop.level is not None and world.d.pop.level[0] == "very_rare", 10)
     gate.set()
     for _ in range(30):
         QApplication.processEvents()

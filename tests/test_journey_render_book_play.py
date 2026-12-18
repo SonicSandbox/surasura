@@ -251,3 +251,14 @@ def test_a_book_line_marked_silent_keeps_its_mark_with_its_own_play_row(tmp_path
             for line in word[9] or ():
                 marks[line[0]] = (line[2], line[4] if len(line) > 4 else None)
     assert marks[second] == (_cue(book["srts"][1], second)[0], 1)
+
+
+def test_book_lines_places_with_one_listener_a_render(tmp_path, monkeypatch):
+    """LINEUP-CUE: the render hands `span` the pause listener (a shared cue's edge snapped to the pause), one a render
+    (each stretch read once, ffmpeg looked for once)."""
+    book = _book("ja", tmp_path)
+    made, seen, span = [], [], lineup.span
+    monkeypatch.setattr(lineup, "listener", lambda settings=None: made.append(object()) or made[-1])
+    monkeypatch.setattr(lineup, "span", lambda line, found, hear=None: seen.append(hear) or span(line, found, hear))
+    _render(tmp_path, "ja", book, book["lines"][4:6])
+    assert len(made) == 1 and seen and all(h is made[0] for h in seen)

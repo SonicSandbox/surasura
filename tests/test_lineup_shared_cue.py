@@ -116,7 +116,7 @@ def test_a_head_in_a_shared_cue_starts_just_before_the_pause_nearest_its_letters
     line, rows, before = SHARED[language]
     guess = _guess(rows, before)
     edge = (guess - 0.6, guess - 0.25)                          # the narrator's breath before the line, 350 ms
-    hear = _hears((guess + 0.3, guess + 0.4), edge, (1.0, 2.5))   # a short one after, one in another cue
+    hear = _hears((guess + 0.2, guess + 0.4), edge, (1.0, 2.5))   # a shorter one after, one in another cue
     assert lineup.span(line, _cues(rows), hear) == pytest.approx(("book.m4b", edge[1] - lineup.PAUSE_LEAD, 9.5))
     assert hear.asked == [("book.m4b", 3.2, 7.0)]
 
@@ -130,6 +130,7 @@ def test_a_shared_cue_with_no_pause_near_starts_at_the_letters_share_with_no_lea
     line, rows, before = SHARED[language]
     guess = _guess(rows, before)
     for hear in (None, _hears(), _hears((guess - 0.1, guess - 0.02)), _hears((guess - 2.5, guess - 1.6)),
+                 _hears((guess + 1.6, guess + 2.0)),
                  _hears((6.0, 7.4)), lambda *a: None, lambda *a: [("x",)], lambda *a: 1 / 0):
         assert lineup.span(line, _cues(rows), hear) == pytest.approx(("book.m4b", guess, 9.5))
 
@@ -183,6 +184,8 @@ def test_pauses_finds_the_narrators_breath_between_two_sentences():
     found = lineup.pauses(samples, 100.0)
     assert len(found) == 1
     assert found[0][0] == pytest.approx(101.0, abs=0.03) and found[0][1] == pytest.approx(101.35, abs=0.03)
+    ends = lineup.pauses(samples + array.array("h", _speech(0.3, rng, 40)), 100.0)    # (the passage ends quiet)
+    assert len(ends) == 2 and ends[1][0] == pytest.approx(103.1, abs=0.03) and ends[1][1] == pytest.approx(103.4, abs=0.02)
     assert lineup.pauses(array.array("h"), 5.0) == []
 
 
@@ -230,3 +233,15 @@ def test_listener_reads_a_stretch_once_and_after_a_failed_read_tries_no_more(mon
     assert first and hear("本.m4b", 3.2, 7.0) == first and len(runs) == 1
     assert hear("stuck.m4b", 1.0, 2.0) is None and len(runs) == 2
     assert hear("本.m4b", 9.7, 11.0) is None and len(runs) == 2
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_line_at_the_books_first_or_last_cue_never_reads_round_to_the_other_end(language):
+    """The line's head before the book's first cue, its tail after the last: nothing there — the run's own edge,
+    never the book's last cue (index -1) nor past the end."""
+    line, rows, _before = SHARED[language]
+    first = [rows[2], rows[3], [rows[1][0], 12.0, 15.0]]          # (the book's last cue ends with the line's head)
+    assert lineup.span(line, _cues(first), _hears((13.0, 13.5))) == ("book.m4b", 7.1, 9.5)
+    tail = TAIL[language]
+    last = [rows[0], [line[:len(line) - len(tail)], 3.2, 6.0]]
+    assert lineup.span(line, _cues(last), _hears((5.0, 5.5))) == ("book.m4b", 3.2, 6.0)

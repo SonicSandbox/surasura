@@ -699,7 +699,7 @@ def pauses(samples, t0=0.0):
     for i in range(n):
         frame = samples[i * HOP:(i + 1) * HOP]
         raw.append(10 * math.log10(sum(x * x for x in frame) / (HOP * 32768.0 ** 2) + 1e-10))
-    e = [sum(raw[max(0, i - 1):i + 2]) / 3 for i in range(n)]      # (np.convolve "same": the ends over 3 too)
+    e = [sum(raw[max(0, i - 1):i + 2]) / len(raw[max(0, i - 1):i + 2]) for i in range(n)]   # (the ends: their own two)
     voiced = sorted(e)[min(n - 1, n * FLOOR_PCT // 100)] + VOICED_DB
     out, run = [], None
     for i, v in enumerate(x < voiced for x in e):

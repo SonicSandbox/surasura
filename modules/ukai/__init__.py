@@ -134,6 +134,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
             sub = subtitles.subtitle(call.json())
         except subtitles.Bad as e:
             raise door.RouteError(str(e), "body", 400) from None
+        call.note = f"{sub['site']} {sub['video_id']} {sub['language']}"     # (the log line's: the id, no text)
         if sub["language"] not in libraries():                  # U3: only a language the learner has a library for
             raise door.RouteError(NO_LIBRARY.format(name=NAMES[sub["language"]]), "refused", 409)
         held = values()
@@ -146,6 +147,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
                 added, item = subtitles.take_in(writer(), sub, rules)
             except subtitles.Busy as e:
                 raise door.RouteError(str(e) or "Surasura is busy: try again later", "busy", 503) from None
+        call.note += " · added" if added else " · in already"
         return {"added": bool(added), "item": item}
 
     def jobs(_call):

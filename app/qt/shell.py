@@ -5487,7 +5487,7 @@ def start_door(window):
                 except Exception as e:          # (the journey's door opens all the same)
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
-                       extension=extension, listen=listen)
+                       extension=extension, listen=listen, on_call=lambda line: applog.log("door", line))
             if extension is not None:           # a press (or Forget) while it started: followed now
                 try:
                     if window.ukai_chosen() != listen:

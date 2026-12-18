@@ -286,7 +286,8 @@ class CardPicture(QWidget):
 
     def event(self, e):
         if e.type() == QEvent.Type.ToolTip:
-            if any(r.contains(e.position()) for r in self._slots):
+            at = e.pos().toPointF()     # (a QHelpEvent has pos() / globalPos(): position() is a pointer event's)
+            if any(r.contains(at) for r in self._slots):
                 QToolTip.showText(e.globalPos(), CS.EMPTY_SLOT_TIP, self)
             else:
                 QToolTip.hideText()

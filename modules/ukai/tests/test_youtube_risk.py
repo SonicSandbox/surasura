@@ -216,3 +216,92 @@ def test_the_windows_settings_service_takes_ukais_tick_and_writes_the_downloader
     assert service.flush(10)
     assert settings_manager.load_settings()["youtube_risk_acknowledged"] is True
     assert any("youtube_risk_acknowledged" in keys for keys in heard)
+
+
+# --- FIX-PKMRZK: YouTube's bot-check hold ------------------------------------------------------------------------- #
+def test_while_the_bot_check_holds_ukai_shows_the_hold_in_sends_place_and_a_send_is_refused_with_it(door_):
+    """While YouTube's bot check holds every download (the downloader's own record, `app.youtube_hold`), Ukai heard
+    ✓ Sent and the run ended with *No videos found*. Now the risk read's `why` is the hold's own sentence, with when it
+    ends (Ukai shows it in place of *Send*), and his Send is a 409 with the same words: nothing is handed to the
+    downloader, and the words say nothing is kept for the hold's end (the downloader has no queue for it)."""
+    from app import youtube_hold
+    door_.settings["youtube_risk_acknowledged"] = True
+    until = youtube_hold.hold()
+    words = f"{youtube_hold.words(until)} {youtube.HELD_NOT_KEPT}"
+    got = _ask(door_, "GET", "/v1/youtube/risk")[1]
+    assert (got["ticked"], got["why"]) == (True, words)
+    assert youtube_hold.HEAD in got["why"]
+    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]})
+    assert (status, got["kind"], got["why"]) == (409, "refused", words)
+    assert door_.started == []
+    door_.settings["youtube_risk_acknowledged"] = False                 # the tick first: the hold says nothing yet
+    assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] == youtube.TICK
+
+
+def test_an_automatic_add_during_the_hold_is_busy_so_ukai_asks_again_at_the_next_open(door_):
+    """Ukai skips a video for a day after a 409 (its `ytSkip`): an automatic add during the hold is a 503 *busy* with
+    the hold's words, so the next open after it adds the video. Nothing runs meanwhile."""
+    from app import youtube_hold
+    door_.settings.update(youtube_risk_acknowledged=True, ukai_youtube_add="on")
+    youtube_hold.hold()
+    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK], "auto": True})
+    assert (status, got["kind"]) == (503, "busy") and youtube_hold.HEAD in got["why"]
+    assert door_.started == []
+    door_.settings["ukai_youtube_add"] = "off"                          # his Off still wins: a 409, skipped a day
+    status, got = _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK], "auto": True})
+    assert (status, got["kind"], got["why"]) == (409, "refused", youtube.AUTO_OFF)
+    assert door_.started == []
+
+
+def test_a_hold_that_has_ended_or_a_broken_record_takes_links_again(door_):
+    """The hold's end is the downloader's own record: past it (or a record that can't be read, which there is no hold
+    either) the send goes as before."""
+    import os
+    from app import youtube_hold
+    door_.settings["youtube_risk_acknowledged"] = True
+    youtube_hold.hold(now=1_000_000.0)                                  # (long over)
+    assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] is None
+    with open(youtube_hold._path(), "w", encoding="utf-8") as f:
+        f.write("not json{")
+    assert os.path.exists(youtube_hold._path())
+    assert _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]}) == (200, {"ok": True, "queued": 1})
+    assert door_.started == [[LINK]]
+
+
+# --- FIX-PKMRZK: Ukai's calls in the log ---------------------------------------------------------------------------- #
+def test_each_of_ukais_sends_and_answers_is_one_log_line_with_the_video_id_and_never_the_token(door_):
+    """A Send report held no trace of Ukai's calls. Each call that reached a route says one line through the door's
+    `on_call`: its route's name, the status and kind, and the video id — never the token, never the path. A read that
+    answered 200 says nothing (Ukai reads often), nor a knock that isn't Ukai's."""
+    from app import youtube_hold
+    lines = []
+    door_.door.on_call = lines.append
+    _ask(door_, "GET", "/v1/youtube/risk")                              # a read, 200: quiet
+    _ask(door_, "GET", "/v1/youtube/risk", token="W" * 32)                # the wrong token: said
+    _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]}, origin="https://www.youtube.com")    # not Ukai
+    _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]})                                     # 409 risk
+    door_.settings["youtube_risk_acknowledged"] = True
+    youtube_hold.hold()
+    _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK, "https://www.youtube.com/playlist?list=PL1"]})
+    assert lines == ["ukai GET /v1/youtube/risk → 401 refused",
+                     "ukai POST /v1/youtube → 409 risk · videos dQw4w9WgXcQ",
+                     "ukai POST /v1/youtube → 409 refused · videos dQw4w9WgXcQ,list"]
+    assert not any(TOKEN in line or "W" * 32 in line or "youtube.com" in line for line in lines)
+
+
+def test_the_same_line_again_within_a_minute_is_left_out_and_a_failing_log_never_stops_a_call():
+    """A pairing's *waiting* is asked every few seconds while his card is open: said once a minute at most. The
+    lines remembered are bounded. A log that raises never reaches the call."""
+    d = door.Door({}, ".")
+    lines = []
+    d.on_call = lines.append
+    assert d.said("ukai GET /v1/pair/(…) → 200 · waiting", now=100.0)
+    assert not d.said("ukai GET /v1/pair/(…) → 200 · waiting", now=130.0)
+    assert d.said("ukai GET /v1/pair/(…) → 200 · allowed", now=131.0)
+    assert d.said("ukai GET /v1/pair/(…) → 200 · waiting", now=160.0)
+    assert len(lines) == 3
+    for n in range(door.EXT_LOG_KEPT + 50):
+        d.said(f"line {n}", now=200.0)
+    assert len(d._said) == door.EXT_LOG_KEPT
+    d.on_call = lambda _line: 1 / 0
+    assert d.said("ukai POST /v1/youtube → 200", now=300.0) is True

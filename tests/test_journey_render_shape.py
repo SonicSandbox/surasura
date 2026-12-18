@@ -280,3 +280,26 @@ def test_the_render_never_imports_qt_or_tk():
             "print(bad); sys.exit(1 if bad else 0)")
     done = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_study_pages_head_carries_its_scope_as_shape_1_3_and_a_plain_page_none(language):
+    # UKAI-SCORE §8 (▶ Study this now): the head's `scope` is additive — a page without it is the 1.2 page as before;
+    # with it, `minor` 3, the title and the lines' times read back as written (Japanese never \u-escaped, a title that
+    # holds "</script>" never closes the page's script)
+    plain = jr.build(language, _rows(language, 1), _stats(1), pitch=_NoPitch())
+    assert "scope" not in plain.head and plain.head["minor"] == jr.SHAPE_MINOR < jr.SHAPE_SCOPE
+    out = jr.build(language, _rows(language, 1), _stats(1), pitch=_NoPitch())
+    word, reading = WORDS[language][0]
+    title = "【日常vlog】雨の日の喫茶店で</script>" if language == "ja" else "台北夜市</script>"
+    out.head["scope"] = {"kind": "study", "site": "youtube", "site_name": "YouTube", "video": "dQw4w9WgXcQ",
+                         "title": title, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "in_library": False,
+                         "item": None, "words": 2, "new": 2, "pct": 91.4, "known": 320, "counted": 350, "ks": None,
+                         "exact": False, "times": {f"{word}\t{reading}": [3.5, 72.0]}}
+    out.head["minor"] = jr.SHAPE_SCOPE
+    page = _page(out)
+    text = re.search(r'id="j-head">(.*?)</script>', page, re.S).group(1)
+    assert "\\u" not in text and "<\\/script>" in text
+    assert page.count("</script>") == len(re.findall(r"<script ", page))
+    head = json.loads(text)
+    assert head["minor"] == 3 and head["scope"] == out.head["scope"]

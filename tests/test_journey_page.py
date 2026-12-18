@@ -7,6 +7,7 @@ The Edge runs skip where Edge isn't installed. On GitHub a timing row that misse
 speed rows are measured on Sonic's desktop (`with-lock.sh timed`), and a shared runner's clock isn't that desk; every
 other check fails the test there too.
 """
+import json
 import os
 import re
 import sys
@@ -28,7 +29,8 @@ TINY_RAIL = os.path.join(HERE, "journey_page_rail_tiny.js")
 
 # SPEC §3.3: the frozen route names; the page sends each by this name and no other
 ROUTES = ("hello", "state", "words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag",
-          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen")     # + PRESTUDY-NEW
+          "settings/set", "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen",     # + PRESTUDY-NEW
+          "study/cards")                                                                           # + UKAI-SCORE §8.4
 
 # the one learning-side item the page may keep in the browser: its waiting queue (SPEC §3.2, §3.5), one per library
 # and language. The view (where you are, List, Focus, what is open) is the page's own and no learning fact.
@@ -72,14 +74,17 @@ def test_every_route_of_spec_3_3_is_sent_by_its_frozen_name():
 def test_no_network_but_the_door_on_127_0_0_1():
     for path, src in _sources().items():
         for url in re.findall(r"https?://[^\s\"'`<>)]+", src):
-            # the door, and Nadeshiko's search: a link the browser opens on a click (CLAUDE.md §1), never fetched
-            assert url.startswith("http://127.0.0.1:") or url.startswith("https://nadeshiko.co/"), (path, url)
+            # the door, Nadeshiko's search and ▶'s line in its YouTube video (UKAI-SCORE §8.1): a link the browser
+            # opens on a click (CLAUDE.md §1), never fetched
+            assert url.startswith(("http://127.0.0.1:", "https://nadeshiko.co/", "https://youtu.be/")), (path, url)
         for call in ("XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "import(", "@import", "<link", "<iframe"):
             assert call not in src, (path, call)
     page = _read(PAGE)
     assert len(re.findall(r"\bfetch\(", page)) == 1 and "fetch(`http://127.0.0.1:${DOOR.port}/v1/${route}`" in page
     nadeshiko = [ln for ln in page.splitlines() if "nadeshiko.co" in ln]
     assert nadeshiko and all('<a class="ib" href="https://nadeshiko.co/' in ln for ln in nadeshiko)
+    youtube = [ln for ln in page.splitlines() if "youtu" in ln and "https://" in ln]
+    assert len(youtube) == 1 and '<a href="https://youtu.be/' in youtube[0] and 'target="_blank" rel="noopener noreferrer"' in youtube[0]
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', page).group(1)
     rules = dict((r.split(" ", 1) + [""])[:2] for r in (x.strip() for x in csp.split(";")) if r)
     assert rules["default-src"] == "'none'" and rules["connect-src"] == "http://127.0.0.1:*"
@@ -528,3 +533,151 @@ def test_the_score_setting_picks_the_bands_and_the_growth_line_keeps_the_words(t
     assert res and not errs, errs
     fails = [(name, detail) for name, good, detail in res["out"] if not good]
     assert not fails and len(res["out"]) >= 3, (fails, res["out"])
+
+
+
+# ---- ▶ Study this now (UKAI-SCORE §8): one title's page, the head's `scope` (SHAPE 1.3) ----
+
+STUDY_SRT = os.path.join(HERE, "Test Resources", "ja", "placed_episode.srt")
+STUDY_WORDS = [("文化祭", "ブンカサイ"), ("看板", "カンバン"), ("授業", "ジュギョウ"), ("大砲", "タイホウ")]
+STUDY_VIDEO = "dQw4w9WgXcQ"
+# every route the page may meet, so a hidden control is hidden by the page's own rule, not by a route missing
+STUDY_ROUTES = ["words/mark", "words/undo", "episode/prestudied", "episode/undo", "line/flag", "settings/set",
+                "swap/queue", "card/make", "clip/cut", "word/audio", "episode/seen", "study/cards"]
+# a door that answers every press and keeps what it was sent (the page calls it in place of fetch)
+FAKE_DOOR = """window.__calls = []; window.__J_FAKE_DOOR = async (route, body) => { window.__calls.push([route, body]);
+  if (route === 'hello') return { ok: true, v: 1, routes: %s, library: null };
+  if (route === 'state') return { ok: true, at: Date.now() };
+  if (route === 'study/cards') return { ok: true, item: 41, placed: true, at: Date.now() / 1000 };
+  if (route === 'words/mark') return { ok: true, at: Date.now(), marks: {} };
+  return { ok: true, at: Date.now() }; }"""
+
+
+class _NoPitch:
+    def of(self, word, reading="", pinyin=""):
+        return None
+
+
+def study_page(folder, site="youtube", in_library=False, scope=True, exact=True, pitch=None):
+    """▶'s page as the arrivals worker makes it (`Worker.study`): `study_rows` over the real subtitle's own cues (the
+    lines and their times), `journey_render.build`, the head's `scope` — written as `modules.ukai.study.write` writes
+    it, into the journey's own template. `scope=False`: the same page with no scope (a 1.2 page)."""
+    from app import arrivals_worker, cues, journey_render
+    from app import static_html_generator as gen
+    lines = cues.read(STUDY_SRT, "ja", clues=False)
+    title = "文化祭の準備" if site != "youtube" else "【日常vlog】文化祭の準備、手伝ってくれない？"
+    est = {"words": STUDY_WORDS, "uses": [3, 2, 1, 1]}
+    rows = arrivals_worker.study_rows(est, {"spc": {}}, type("View", (), {"index": {}})(), None, lines, title)
+    out = journey_render.build("ja", rows, [{"File": title, "Path": title}],
+                               [{"Word": w, "Reading": r} for w, r in STUDY_WORDS], settings={},
+                               pitch=pitch or _NoPitch())
+    times = {f'{r["Word"]}\t{r["Reading"]}': r.pop("_times") for r in rows}
+    if scope:
+        out.head["scope"] = {"kind": "study", "site": site, "site_name": {"youtube": "YouTube", "netflix": "Netflix"}[site],
+                             "video": STUDY_VIDEO if site == "youtube" else "81234567", "title": title,
+                             "url": f"https://www.youtube.com/watch?v={STUDY_VIDEO}" if site == "youtube" else None,
+                             "in_library": in_library, "item": 41 if in_library else None, "words": len(rows),
+                             "new": len(rows), "pct": 91.4, "known": 320, "counted": 350, "ks": None, "exact": exact,
+                             "times": times}
+        out.head["minor"] = journey_render.SHAPE_SCOPE
+    template = gen.journey_template()
+    at = template.index(journey_render.MARKER)
+    path = os.path.join(folder, f"study-{site}-{'in' if in_library else 'out'}{'' if scope else '-plain'}.html")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(template[:at] + "".join(journey_render.elements(out)) + template[at + len(journey_render.MARKER):])
+    return path, times
+
+
+# what the page shows of the library-only controls, the banner and the first word's lines
+STUDY_READ = """(() => { const q = (s) => document.querySelectorAll(s).length, b = document.getElementById('scope');
+  return { banner: b ? b.innerText : null, cards: (document.querySelector('[data-scope]') || {}).textContent || null,
+    stones: q('.st, [data-stone], [data-pre]'), prechip: q('[data-prechip]'), swap: q('[data-act="pick"]'),
+    flags: q('[data-flag]'), known: q('[data-act="known"]'), ignore: q('[data-act="ignore"]'),
+    lat: [...document.querySelectorAll('#stage .lat')].map((e) => e.textContent),
+    links: [...document.querySelectorAll('#stage .lat a')].map((a) => [a.getAttribute('href'), a.target, a.rel]),
+    word: window.__J.wordNow(window.__J.curWordId())[0], canPre: window.__J.page.canPre(0) }; })()"""
+
+
+def _study_open(e, path):
+    assert e.open("file:///" + path.replace("\\", "/"), seconds=30), e.errors()
+    before = e.evaluate(STUDY_READ)                         # no door yet: 🃏 waits for hello to list its route
+    e.evaluate(FAKE_DOOR % json.dumps(STUDY_ROUTES))
+    e.evaluate("window.__J.hello()")
+    return before, e.evaluate(STUDY_READ)
+
+
+@needs_edge
+def test_a_study_page_for_a_title_outside_the_library_shows_its_banner_and_hides_the_library_controls(tmp_path):
+    # §8.1: the banner says what the page is (the title, its site, not in your library, the estimate's numbers); the
+    # stone, pre-studied, ⇄ and ⚑ belong to a library episode and are hidden even with every route built; ✓ Known and
+    # Ignore work (their press reaches the door's words/mark); each line says its time in this video and links to it
+    from journey_page_edge import Edge
+    path, times = study_page(str(tmp_path))
+    with Edge(1920, 1080) as e:
+        before, seen = _study_open(e, path)
+        e.evaluate("window.__J.markWord('known')")
+        marked = e.open_wait("window.__calls.some((c) => c[0] === 'words/mark')", 10)
+        e.evaluate("document.querySelector('[data-scope]').click()")
+        done = e.open_wait("document.querySelector('#scope .done')", 10)
+        banner = e.evaluate("document.getElementById('scope').innerText")
+        sent = e.evaluate("JSON.stringify(window.__calls.filter((c) => c[0] === 'study/cards'))")
+        errs = e.errors()
+    assert not errs, errs
+    assert before["cards"] is None                         # hello not heard: no 🃏 yet
+    assert "Study now · 【日常vlog】文化祭の準備、手伝ってくれない？" in seen["banner"], seen
+    assert "YouTube · not in your library · 4 new · 91% known" in seen["banner"], seen
+    assert seen["cards"] == "🃏 Make its cards", seen
+    assert (seen["stones"], seen["prechip"], seen["swap"], seen["flags"], seen["canPre"]) == (0, 0, 0, 0, False), seen
+    assert seen["known"] == 1 and seen["ignore"] == 1, seen
+    assert marked, "✓ Known never reached the door"
+    # the first word's lines, each with its own time from this video (the srt's cue starts) and its link at that second
+    word = seen["word"]
+    key = next(k for k in times if k.startswith(word + "\t"))
+    assert len(seen["lat"]) == len(times[key]) >= 2, (seen, times)
+    for shown, link, at in zip(seen["lat"], seen["links"], times[key]):
+        assert shown.startswith(f"From this video, {int(at) // 60:02d}:{int(at) % 60:02d}"), (shown, at)
+        assert link == [f"https://youtu.be/{STUDY_VIDEO}?t={int(at)}", "_blank", "noopener noreferrer"], link
+    # 🃏: the door's study/cards with the page's site and video, then the banner says what happened
+    assert done and "✓ First in NOW · cards coming" in banner, banner
+    assert json.loads(sent) == [["study/cards", {"site": "youtube", "video": STUDY_VIDEO}]], sent
+
+
+@needs_edge
+def test_a_study_page_for_a_title_in_the_library_keeps_the_stone_swap_and_flag(tmp_path):
+    # §8.6: a title already in the library is the same page "as if first", its library controls kept; 🃏 reads
+    # *Put it first in NOW*; a stale plan's numbers carry ~
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), in_library=True, exact=False)
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert "YouTube · In your journey · ~4 new · ~91% known" in seen["banner"], seen
+    assert seen["cards"] == "Put it first in NOW", seen
+    assert seen["stones"] >= 1 and seen["swap"] == 1 and seen["flags"] >= 1, seen
+
+
+@needs_edge
+def test_a_netflix_study_page_shows_the_time_without_a_link(tmp_path):
+    # §8.1: Netflix / Disney+ have no link to a second, only the time
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), site="netflix")
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert "Netflix · not in your library" in seen["banner"], seen
+    assert seen["lat"] and all(t.startswith("From this video, ") for t in seen["lat"]) and seen["links"] == [], seen
+
+
+@needs_edge
+def test_the_same_page_without_a_scope_draws_as_before(tmp_path):
+    # a head without `scope` (every journey page): no banner, no times, the stone, ⇄ and ⚑ as ever
+    from journey_page_edge import Edge
+    path, _times = study_page(str(tmp_path), scope=False)
+    with Edge(1920, 1080) as e:
+        _before, seen = _study_open(e, path)
+        errs = e.errors()
+    assert not errs, errs
+    assert seen["banner"] is None and seen["cards"] is None and seen["lat"] == [], seen
+    assert seen["stones"] >= 1 and seen["swap"] == 1 and seen["flags"] >= 1, seen

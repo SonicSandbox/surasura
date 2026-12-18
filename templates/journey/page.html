@@ -235,6 +235,14 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 .flagp .why { font-size:11.5px; color:var(--ink-dim); }
 .empty { max-width:520px; margin:80px auto; text-align:center; color:var(--ink-dim); }
 .empty h2 { color:var(--ink); font:700 20px var(--f-ui); }
+/* ▶ Study this now (UKAI-SCORE §8, SHAPE 1.3's `scope`): one title's banner above the body, and each line's time in it */
+.scope { flex:none; display:flex; align-items:center; gap:12px; padding:9px 18px; background:var(--accent-wash); border-bottom:1px solid var(--accent-deep); transition:opacity var(--slow) var(--ease); }
+.scope .sc { min-width:0; } .scope .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.scope .m { color:var(--ink-meta); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.scope .btn { flex:none; } .scope .q { cursor:default; flex:none; } .scope .q::before { border-color:var(--accent-deep); } .scope .done { color:var(--ok); font-weight:600; white-space:nowrap; }
+body.focus .scope { opacity:.35; } body.focus .scope:hover { opacity:1; }
+.lat { display:flex; align-items:center; gap:10px; font:500 12px var(--f-ui); color:var(--ink-dim); margin-top:2px; }
+.lat a { color:var(--accent); text-decoration:none; } .lat a:hover { text-decoration:underline; }
 </style>
 <script>"use strict"; window.__jFrame = 0; requestAnimationFrame(() => { window.__jFrame = performance.now(); });   /* the first frame: the shell's, before the data is read */</script>
 <!--JOURNEY-RAIL-->
@@ -287,8 +295,13 @@ const EPS = HEAD.eps, SHOWS = HEAD.shows, CH = HEAD.chunks;
 const STONES = JSON.parse(($("j-stones") || { textContent: "{}" }).textContent || "{}");
 const RANK = { known: 1, ignore: 2 };
 const TIER = ["Now", "Soon", "6+ Months"];
+/* ▶ Study this now (UKAI-SCORE §8; SHAPE 1.3, the head's `scope`): one title's page, opened from 鵜 Ukai. A title not
+   in the library (OUTSIDE) has no stone, pre-studied, ⇄ or ⚑ (they belong to a library episode); ✓ Known / Ignore work
+   as on the journey. A head without `scope` draws exactly as before. */
+const SCOPE = HEAD.scope && typeof HEAD.scope === "object" && HEAD.scope.kind === "study" ? HEAD.scope : null;
+const OUTSIDE = !!SCOPE && !SCOPE.in_library;
 /* ⇄ ships with the simple Swap (D2); this one flag hides it, and it hides by itself while its route answers not_yet. */
-const SWAP_SHOWN = true;
+const SWAP_SHOWN = !OUTSIDE;
 document.documentElement.lang = LANG === "zh" ? "zh" : "ja";
 document.body.classList.toggle("zh", LANG === "zh");
 $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey";
@@ -799,7 +812,7 @@ async function hello() {
     await flushQueue();
     if (changed || had !== JSON.stringify(routes)) { drawWord(); rail.update("all"); }   // only what the answers changed
     await carryOldIgnores();
-  } finally { D.heard++; }
+  } finally { drawScope(); D.heard++; }
 }
 /* The old journey page's ignores, carried over once (Sonic's answer to SPEC §9 item 1; J-FIX). That page kept its
    ignored words only in this browser, under OLD_IGNORES; they never reached Surasura's lists. Nothing else is read
@@ -944,7 +957,7 @@ function undoMark(word, was, r, id) {
 }
 
 function canPre(i) {
-  return i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
+  return !OUTSIDE && i >= 0 && i < EPS.length && EPS[i][0] != null && !isWatched(i) && built("episode/prestudied");
 }
 function prestudied(i, why) {
   if (i == null) i = S.ep;
@@ -1204,7 +1217,7 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   const label = src ? src[0] : "", kind = src ? src[1] : "", play = src ? src[3] : "";
   const can = play && (PLAYABLE.test(play) || built("clip/cut") && D.routes != null) && ln[2] != null;
   const lid = lineId(ln, src), lit = FLAGGED.has(lid), fw = shownWait(FWAIT.get(lid));
-  const flag = built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
+  const flag = !OUTSIDE && built("line/flag") ? `<button class="fl ${lit ? "lit" : ""} ${fw}" data-flag="${k}" aria-label="Flag this sentence" data-tip="${lit ? "Flagged for Send report" : "Flag this sentence for Send report"}${fw === "queued" ? "\n" + waitWord() : ""}">⚑</button>` : "";
   // an ask made from this line: its card's now (the render's card line, older, gives way); one waiting: its own tag
   const ask = ASKS.size ? ASKS.get(askKey(w[0], lid)) : null, made = ask && ask.state === "made";
   // the line its card holds (or will take): one icon in the row's mark column (s3), the words in its hover (STORE-SWEEP 4, Sonic
@@ -1217,7 +1230,23 @@ function lineHtml(id, w, k, p, sel, meet, pick) {   // line k of the word's, sho
   // marked silent (SPEC § 4.5: the render sets ln[4] only while Always include one with audio is on): in the ▶'s
   // place, never beside a ▶ that plays
   const mute = ln[4] === 1 && !can;
-  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div></div><span class="lm">${cm}</span>${flag}</div>`;
+  return `<div class="ln ${sel ? "sel" : ""}${meet ? " fm" : ""}" data-li="${p}">${mute ? `<span class="pl mute" role="img" aria-label="No audio" data-tip="No audio: nothing to hear this line from\nIts card takes a line you can hear first"><svg class="i" viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 6.5l3 3m0-3l-3 3"/></svg></span>` : `<button class="pl ${can ? "" : "none"}" data-play="${k}" aria-label="Play the line" data-tip="▶ the line${kt("line")}"><svg class="i" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg></button>`}<div class="lt"><div class="tx">${hl(ln[0], w)}</div><div class="src" data-tip="${esc(label)}">${kindIcon(kind)}<span class="sn">${esc(label)}</span></div>${atHtml(w, k)}</div><span class="lm">${cm}</span>${flag}</div>`;
+}
+/* ▶'s page (SCOPE): the line's time in this video ("<Word>\t<Reading>" -> its lines' starts, in the word's own line
+   order), and on YouTube a link to that second — a link the browser opens, never a fetch */
+function atOf(w, k) {
+  const t = SCOPE && SCOPE.times, key = w[0] + "\t" + (w[6] & 16 ? "" : (w[2] || ""));
+  const at = t && typeof t === "object" && Object.prototype.hasOwnProperty.call(t, key) && Array.isArray(t[key]) ? t[key][k] : null;
+  return typeof at === "number" && isFinite(at) && at >= 0 ? at : null;
+}
+const two = (n) => String(n).padStart(2, "0");
+const mmss = (at) => { const s = Math.floor(at), h = Math.floor(s / 3600); return (h ? h + ":" + two(Math.floor(s / 60) % 60) : two(Math.floor(s / 60))) + ":" + two(s % 60); };
+function atHtml(w, k) {
+  const at = atOf(w, k);
+  if (at == null) return "";
+  const yt = SCOPE.site === "youtube" && SCOPE.url && /^[A-Za-z0-9_-]{1,64}$/.test(String(SCOPE.video || ""));
+  const go = yt ? `<a href="https://youtu.be/${SCOPE.video}?t=${Math.floor(at)}" target="_blank" rel="noopener noreferrer" data-tip="Opens the video at this line, in your browser">▶ watch it there</a>` : "";
+  return `<div class="lat"><span>From this video, ${mmss(at)}</span>${go}</div>`;
 }
 /* The line on the word's card (#808): the render matched the card's own sentence to this line (w[10], the word's own
    number), so its ★ (*On your card*) is the card's sentence, never just the first line; -1 when the word has no card or none of
@@ -1393,6 +1422,7 @@ function growthHtml(i, big) {
   return `<div class="gline" data-tip="When you added it: ${fmtPct(g[0])} known${g[1] != null ? ", " + g[1] + " words not known" : ""}">${bar} <span>${fmtPct(g[0])}</span> → <span class="pc ${pcClass(to, true)}">${fmtPct(to)}</span>${gain != null && gain > 0 ? ` · <span class="up">+${gain} words</span> <span>${since}</span>` : ""}</div>`;
 }
 function stoneBtn(i, ring) {
+  if (OUTSIDE) return "";
   const e = EPS[i], p = preOf(i), press = canPre(i);
   const st = stoneSvg(e[9], gemOf(i), p.on, (e[10] & 2) === 2, isReady(i), newCount(i) > 0);   // PRESTUDY-NEW: the lit core
   const cls = `st ${ring ? "ring" : ""} ${shownWait(p.wait)}`;
@@ -1450,7 +1480,7 @@ ${filt ? `<p class="counts">None of its words in ${esc(FILTERS[S.filter][0])}: t
 <div class="counts">✓ ${known} known · ⊘ ${ign} ignored · ${s.length - known - ign} still to learn</div>
 ${n >= 0 ? `<div class="next"><button class="btn go" data-act="next" data-tip="${esc(epTitle(n))}\nNext episode (↓)">Next: <span class="nt">${esc(epTitle(n))}</span> ↓</button></div>` : `<p class="counts">That was the last episode with new words.</p>`}${endNav(i, s.length > 0)}${up}</div>`;
 }
-const stoneSvgWrap = (i) => `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
+const stoneSvgWrap = (i) => OUTSIDE ? "" : `<span class="st">${stoneSvg(EPS[i][9], gemOf(i), preOf(i).on, false, isReady(i))}</span>`;
 function nothingHtml(i) {
   return `<div class="end"><div class="k">Nothing new</div><h2>${kindIcon(EPS[i][5], gemOf(i))}<span>${esc(epTitle(i))}</span></h2>${preChip(i)}<p class="counts">Nothing new in this one: every word in it is known, ignored or already on a card.</p>${growthHtml(i, true)}<div class="next"><button class="btn go" data-act="next" data-tip="On to the next words (↓)">Next ↓</button></div>${endNav(i, false)}</div>`;
 }
@@ -1799,6 +1829,7 @@ document.addEventListener("click", (e) => {
     else if (a === "pick") pickLine(lineK());
     return;
   }
+  if ((el = c("[data-scope]"))) { scopeCards(); return; }
   if ((el = c("[data-pre]"))) { prestudied(Number(el.dataset.pre), "press"); return; }
   if ((el = c("[data-prechip]"))) { prestudied(Number(el.dataset.prechip), "press"); return; }
   if ((el = c("[data-play]"))) { playLine(Number(el.dataset.play)); return; }
@@ -1952,7 +1983,42 @@ function restoreView() {
   const seen = v && Array.isArray(v.seen) && v.seen[0] === String(HEAD.stamp) && Array.isArray(v.seen[1]) ? v.seen[1] : [];   // a newer render: dropped
   for (const k of seen) if (typeof k === "string") STEPPED.add(k);
 }
+/* ▶'s banner (SCOPE): the title, where it stands, and 🃏 (the door's `study/cards`: Send when not in, then first in
+   NOW), shown once hello lists its route. Words PROVISIONAL */
+let SCOPE_CARDS = "";                                  // "" · "send" (in flight) · "done"
+function scopeHtml() {
+  const s = SCOPE, q = s.exact === false ? "~" : "", inl = !!s.in_library;
+  const n = Number.isFinite(s.new) ? s.new : Number.isFinite(s.words) ? s.words : null;
+  const line = [esc(s.site_name || s.site || ""), inl ? "In your journey" : "not in your library",
+    n != null ? `${q}${n} new` : "", Number.isFinite(s.pct) ? `${q}${Math.round(s.pct)}% known` : ""].filter(Boolean).join(" · ");
+  const can = D.routes != null && built("study/cards") && typeof s.video === "string" && !!s.video && !!s.site;
+  const tip = inl ? "Puts it first in NOW. Undo in Surasura." : "Sends it to Surasura and puts it first in NOW. Connect makes its cards from there. Undo in Surasura.";
+  const act = SCOPE_CARDS === "done" ? `<span class="done">✓ First in NOW · cards coming</span>`
+    : can ? `<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${inl ? "Put it first in NOW" : "🃏 Make its cards"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>` : "";
+  return `<span aria-hidden="true">▶</span><div class="sc"><div class="t">Study now · <span class="jp" lang="${LANG}" data-tip="${esc(s.title || "")}">${esc(s.title || "")}</span></div><div class="m">${line}</div></div><span class="sp"></span>${act}`;
+}
+function drawScope() {
+  if (!SCOPE) return;
+  let el = $("scope");
+  if (!el) {
+    el = document.createElement("div"); el.id = "scope"; el.className = "scope"; el.dataset.r = "scope";
+    $("app").insertBefore(el, $("app").querySelector(".body"));
+  }
+  setHtml(el, scopeHtml());
+}
+async function scopeCards() {
+  if (!SCOPE || SCOPE_CARDS) return;
+  if (!live()) { toast("Surasura is closed: this needs Surasura open (nothing kept)."); return; }
+  SCOPE_CARDS = "send"; drawScope();
+  const a = await doorCall("study/cards", { site: SCOPE.site, video: SCOPE.video }, 40000);   // a YouTube transcript may land first
+  SCOPE_CARDS = a && a.ok ? "done" : "";
+  if (a && !a.ok && a.kind === "not_yet") D.routes = (D.routes || []).filter((r) => r !== "study/cards");
+  else if (!(a && a.ok)) toast(a && a.error || "Surasura is closed: this needs Surasura open (nothing kept).");
+  drawScope();
+}
+
 async function start() {
+  drawScope();
   applyLook();
   restoreView();
   if (S.focus) toggleFocus(true);

@@ -3,18 +3,14 @@
 PROVISIONAL): ▶ after a line plays that line's own audio, from the file the window's ▶ opens, from its start to its
 end — repeated, with a pause before or after, then stopping or going on down the list.
 
-Three halves, each held here:
+Two halves held here (the third, the old page's player in `templates/web_app.html`, retired with that page:
+WEBAPP-RETIRE, 3.0.29; the journey page's ▶ is `templates/journey/page.html`'s own):
 - **Which file** (`play.files`, Qt-free): the window's ▶'s own lookup for each timed source the report shows, so the
   page and the window never disagree — but an audiobook plays its one file (its record's), and one of several files
   plays nothing (the transcript's times run across every file).
 - **The render** (the journey page's, `journey_render.render` since J-RETIRE; the old page's `_intern_sources`
   before): each line's source row carries its file's play (its folder's index and name), and a playable line its
   times, from Connect's line reader, kept in the lines memo (`LINE_TIMES_MEMO`), never the old badge's anchor memo.
-- **The page** (`templates/web_app.html`, the YouTube preview's page since the journey's is v3's): read from the template
-  the report embeds (no test may open a browser, the
-  harness refuses one): ▶ only where a line has a playable file and times, one `<audio>` and one bar made on first use,
-  timers only, stopped by Esc / ■ / a redraw / the page hidden; its step rule `lpNext` mirrored here (as `rsNorm` is in
-  test_report_search.py) — keep the two in step.
 
 What a wrong answer would cost a learner: a line that plays another episode's audio, or the wrong minute of an
 audiobook; a ▶ that does nothing (an .mkv the browser can't play); sound that goes on after Stop or after leaving the
@@ -25,7 +21,6 @@ show names; media stand-ins (a few bytes — never played).
 """
 import json
 import os
-import re
 import time
 import urllib.parse
 import urllib.request
@@ -43,7 +38,6 @@ from tests.test_sources_scan import _drive, _empty, _look
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESOURCES = os.path.join(ROOT, "tests", "Test Resources")
-TEMPLATE = os.path.join(ROOT, "templates", "web_app.html")
 PLACED = os.path.join(RESOURCES, "ja", "placed_episode.srt")
 NIGHT = os.path.join(RESOURCES, "zh", "night_market.srt")
 SHOW = "放課後の約束"                                   # a made-up show
@@ -633,213 +627,3 @@ def test_the_switch_is_one_settings_row_on_by_default_with_its_words_in_one_plac
 
 # A library with nothing playable reads no line (the old page's test_a_report_with_nothing_playable_...): on the
 # journey, test_journey_render_times' test_an_empty_library_and_no_playable_file_ask_nothing (an .mkv plays: J-CLIP).
-
-
-# --- the page: read from the template ------------------------------------------------------------------------------- #
-@pytest.fixture(scope="module")
-def page():
-    with open(TEMPLATE, encoding="utf-8") as f:
-        return f.read()
-
-
-def _block(page, start, end):
-    i = page.index(start)
-    return page[i:page.index(end, i)]
-
-
-def _player(page):
-    return _block(page, "// --- The line player", "// --- end of the line player")
-
-
-def test_play_is_drawn_only_for_a_line_with_a_playable_file_and_its_times(page):
-    fn = _block(page, "function linePlay(", "\n        }\n")
-    assert "lpUri(idx)" in fn and "b <= a" in fn and "isFinite" in fn
-    uri = _block(page, "function lpUri(", "\n        }\n")
-    assert "globalLineDirs" in uri and "encodeURIComponent(where.slice(cut + 1))" in uri
-    assert 'class="lp" migaku_ignore data-yomichan-ignore' in fn                  # dictionaries never read it
-    for caller in ('linePlay(data["Src 1"], data["At 1"], data["End 1"], true)',
-                   "linePlay(data['Src ' + n], data['At ' + n], data['End ' + n], false)"):
-        assert caller in page                                                    # the first line and every other
-    assert page.count('linePlay(data["Src 1"], data["At 1"], data["End 1"], true)') == 2    # the card, the simple row
-
-
-def test_the_player_is_one_audio_element_and_timers_never_a_loop(page):
-    code = _player(page)
-    assert code.count("new Audio(") == 1
-    assert "setInterval" not in code and "requestAnimationFrame" not in code
-    assert "setTimeout(lpStep" in code                                             # a pause: one timer
-    assert "clearTimeout(" in code
-
-
-def test_stop_esc_another_play_a_redraw_and_a_hidden_page_all_stop_it(page):
-    code = _player(page)
-    assert "e.key === 'Escape'" in code and "lpStop()" in code
-    assert "visibilitychange" in code and "document.hidden" in code
-    assert "isConnected" in code                                                    # its line left the page: stop
-    assert "b.offsetParent !== null" in _block(page, "function lpAfter(", "return i")    # never on to a hidden line
-    starts = _block(page, "function lpStart(", "lpRun = {")
-    assert "speechSynthesis.cancel()" in starts and "koeAudio.pause()" in starts     # the page's other voices stop
-    for fn in ("async function koeSpeak(", "function rsRun(", "function playAudio("):
-        head = "\n".join(_block(page, fn, "\n        }\n").replace("\r\n", "\n").split("\n")[:5])
-        assert "lpStop();" in head, fn
-    stop = _block(page, "function lpStop()", "\n        }\n")
-    assert "clearTimeout(r.timer)" in stop and "lpAudio.pause()" in stop and "lpRun = null" in stop   # no stray sound
-    for fn in ("async function switchMainTab(", "async function renderFileWords(", "async function renderPriorityView("):
-        head = "\n".join(_block(page, fn, "\n        }\n").replace("\r\n", "\n").split("\n")[:4])
-        assert "lpStop();" in head, fn                                              # first thing, before the redraw
-
-
-def test_v_plays_the_centred_cards_line_and_space_only_takes_over_while_waiting(page):
-    keys = _block(page, "if (isAudio) {", "// `\\` looks the centered word up online")
-    assert "querySelector('.lp')" in keys and keys.index(".lp") < keys.index(".btn-audio')")
-    code = _player(page)
-    assert "lpRun.phase === 'waiting'" in code and "stopImmediatePropagation" in code
-
-
-def test_the_bars_words_defaults_and_its_one_explaining_line(page):
-    code = _player(page)
-    m = re.search(r"const LP_DEFAULTS = (\{[^}]*\});", code)
-    assert m and json.loads(re.sub(r"(\w+):", r'"\1":', m.group(1)).replace("'", '"')) == \
-        {"repeat": 3, "pause": 1.5, "when": "after", "then": "stop"}
-    for word in ("Repeat", "Pause", "Before", "After", "Then", "Stop", "Next line", "Wait"):
-        assert f"'{word}'" in code, word
-    assert "Hear the line from its own episode, repeated with a pause" in code
-    assert code.count("lp-help-pop") == 1                                          # the one line, behind the ?
-    assert "migaku_ignore" in code and "data-yomichan-ignore" in code             # the bar too
-
-
-def test_the_player_draws_with_the_themes_own_colours(page):
-    css = _block(page, "/* --- The line player", "/* --- end of the line player")
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "a colour that isn't the theme's"
-    assert "--lp-ink: var(--secondary)" in css and "body.theme-modern-light" in css
-    assert "prefers-reduced-motion" in css
-
-
-def test_the_badge_says_why_an_mkv_line_has_no_play(page):
-    badge = _block(page, "function sourceBadge(", "\n        }\n")
-    assert "lpOf(idx)" in badge and "LP_WORDS.cantPlay" in badge
-    assert "Your browser can't play {ext} files" in _player(page)
-    # one line, its break escaped — a raw break inside a JS string stops the whole page's script
-    assert "if (why) hover += '\\n' + (why === 'vbr' ? LP_WORDS.cantSeek" in badge
-    assert "its bit rate varies" in _player(page)
-
-
-def test_no_line_the_player_added_breaks_inside_a_string(page):
-    """The page's whole script fails on one raw line break inside a quoted string (it happened here once, through a
-    shell's backslashes): every line of the player and of its call sites closes the quotes it opens."""
-    def open_at_end(line):
-        """The quote a line leaves open (' or "), else None: strings, `//` and one-line `/* */` comments and regex
-        literals (a `/` after `(`, `,` or `=`) read as JavaScript reads them."""
-        quote, i = None, 0
-        while i < len(line):
-            c = line[i]
-            if quote:
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == quote:
-                    quote = None
-            elif line.startswith("//", i):
-                return None
-            elif line.startswith("/*", i):
-                end = line.find("*/", i + 2)
-                if end < 0:
-                    return None
-                i = end + 2
-                continue
-            elif c == "/" and line[:i].rstrip()[-1:] in ("(", ",", "="):
-                j = i + 1
-                while j < len(line) and line[j] != "/":
-                    j += 2 if line[j] == "\\" else 1
-                i = j + 1
-                continue
-            elif c in "'\"`":
-                quote = c
-            i += 1
-        return quote if quote in ("'", '"') else None
-
-    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
-    lines = [ln for script in scripts for ln in script.splitlines()]
-    assert len(lines) > 2500 and "function lpNext(o)" in "\n".join(lines)
-    assert [ln for ln in lines if open_at_end(ln)] == []
-    assert open_at_end("            if (row[6]) hover += '") == "'"         # the very line that broke the page once
-
-
-# --- the step rule, mirrored ---------------------------------------------------------------------------------------- #
-LEAD, MIN_MS = 0.2, 250          # LP_LEAD, LP_MIN_MS
-
-
-def _lp_next(o):
-    """Mirror of the template's `lpNext` — keep the two in step."""
-    ms = round(max(0, o["pause"]) * 1000)
-    more = o["played"] < max(1, o["repeat"])
-    then = o["then"] if o["hasNext"] else "stop"
-    if more:
-        if ms and not o["paused"] and (o["when"] == "before" or o["played"] > 0):
-            return ["pause", ms]
-        return ["play"]
-    if then == "next" and o["when"] == "after" and ms and not o["paused"]:
-        return ["pause", ms]
-    return ["then", then]
-
-
-def _lp_span(at, end):
-    """Mirror of the template's `lpSpan`: how long one play runs, in ms (from LP_LEAD before the line to its end)."""
-    return max(MIN_MS, round((end - max(0, at - LEAD)) * 1000))
-
-
-def _steps(repeat, pause, when, then, has_next):
-    o = {"repeat": repeat, "pause": pause, "when": when, "then": then, "played": 0, "paused": False,
-         "hasNext": has_next}
-    out = []
-    for _ in range(100):                                        # a loop that never ends fails here, not in a browser
-        step = _lp_next(o)
-        out.append(step[0] if step[0] == "play" else f"{step[0]} {step[1]}")
-        if step[0] == "then":
-            return out
-        if step[0] == "play":
-            o["played"] += 1
-            o["paused"] = False
-        else:
-            o["paused"] = True
-    pytest.fail(f"never ends: {out[:12]}")
-
-
-@pytest.mark.parametrize("repeat,pause,when,then,has_next,expect", [
-    (3, 1.5, "after", "stop", True, ["play", "pause 1500", "play", "pause 1500", "play", "then stop"]),
-    (1, 1.5, "after", "stop", True, ["play", "then stop"]),
-    (2, 0, "after", "next", True, ["play", "play", "then next"]),
-    (2, 2, "after", "next", True, ["play", "pause 2000", "play", "pause 2000", "then next"]),
-    (2, 2, "after", "next", False, ["play", "pause 2000", "play", "then stop"]),        # the last line: stops
-    (2, 2, "after", "wait", True, ["play", "pause 2000", "play", "then wait"]),
-    (2, 2, "before", "stop", True, ["pause 2000", "play", "pause 2000", "play", "then stop"]),
-    (2, 2, "before", "next", True, ["pause 2000", "play", "pause 2000", "play", "then next"]),
-    (10, 0.5, "after", "stop", True, ["play", "pause 500"] * 9 + ["play", "then stop"]),
-    (0, 1, "after", "stop", True, ["play", "then stop"]),                               # never fewer than one play
-])
-def test_the_order_of_plays_and_pauses(repeat, pause, when, then, has_next, expect):
-    assert _steps(repeat, pause, when, then, has_next) == expect
-
-
-def test_fewer_repeats_chosen_mid_line_end_it_at_once():
-    o = {"repeat": 1, "pause": 1.5, "when": "after", "then": "next", "played": 2, "paused": False, "hasNext": True}
-    assert _lp_next(o) == ["pause", 1500]                       # done already: the pause before the next line
-    o["paused"] = True
-    assert _lp_next(o) == ["then", "next"]
-
-
-@pytest.mark.parametrize("at,end,ms", [(1.0, 3.2, 2400), (0.0, 0.6, 600), (12.0, 12.4, 600), (5.0, 5.05, 250),
-                                       (27.58, 37.98, 10600)])
-def test_a_play_runs_from_just_before_the_line_to_its_end_short_or_long(at, end, ms):
-    """A line under a second still plays whole (from LP_LEAD before it — Edge lands a constant-rate mp3's seek up to
-    0.13 s late, measured on a real reading — a floor of MIN_MS); the 杜子春 line of ten seconds plays all ten."""
-    assert _lp_span(at, end) == ms
-
-
-def test_the_template_holds_the_rule_this_file_mirrors(page):
-    code = _player(page)
-    for piece in ("function lpNext(o)", "Math.max(1, o.repeat)", "o.hasNext ? o.then : 'stop'",
-                  "(o.when === 'before' || o.played > 0)", "then === 'next' && o.when === 'after' && ms && !o.paused",
-                  "function lpSpan(at, end)", "Math.max(LP_MIN_MS, Math.round((end - Math.max(0, at - LP_LEAD)) * 1000))",
-                  "const LP_LEAD = 0.2;", "const LP_MIN_MS = 250;"):
-        assert piece in code, piece

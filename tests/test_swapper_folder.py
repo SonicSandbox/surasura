@@ -261,7 +261,7 @@ def test_a_failed_proof_puts_the_old_program_back_and_starts_it(staged, failure)
            "no_window": kit.FakeOps(window=None), "crash_at_once": kit.FakeOps(window=None, exits=0, code=3221226505),
            "crash_in_settle": kit.FakeOps(window=0, exits=2, code=1)}.get(kind, kit.FakeOps())
     if kind == "staged_damage":
-        with open(os.path.join(marker["staged"], "_internal", "templates", "web_app.html"), "ab") as f:
+        with open(os.path.join(marker["staged"], "_internal", "templates", "journey", "page.html"), "ab") as f:
             f.write("改ざん".encode("utf-8"))
     code, result = _run(marker, ops)
 

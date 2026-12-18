@@ -4,8 +4,9 @@
 These are **not** analyzer output. The report computes them live in the browser from three CSV
 columns plus `logic.priority_markers`, which is what keeps them a *presentation* setting: moving a
 threshold re-renders the report, it does not force a re-analysis. junban therefore computes them the
-same way, from the same settings block, and this file pins it to the template's exact rule
-(`templates/web_app.html:2405-2412`):
+same way, from the same settings block, and this file pins it to the journey page's exact rule
+(`app/journey_render.marks_of`, the old page's `templates/web_app.html` rule moved to Python so the page reads bits;
+the old page retired: WEBAPP-RETIRE, 3.0.29):
 
 ```js
 isLopsided = pTotal > 0 && (pHigh / pTotal) >= lopsided_threshold
@@ -183,6 +184,17 @@ def test_one_broken_threshold_does_not_discard_the_others():
     assert limits["priority_threshold"] == match.MARKER_DEFAULTS["priority_threshold"]
     assert limits["priority_min"] == 9
 
+
+
+@pytest.mark.parametrize("total_column", ["Occurrences", "Occurrences (Global)"])
+@pytest.mark.parametrize("entry", REAL_ROWS)
+def test_the_rule_is_the_journey_pages_on_every_real_row(entry, total_column):
+    """Junban's tags and the journey's marks are one rule: `journey_render.marks_of` (the page's bits 1 ✦, 2 ⚖, 4 文)
+    names the same marks for every real row, under either list's total column."""
+    from app import journey_render
+    bits = journey_render.marks_of(_row(entry, total_column), match.marker_thresholds(SHIPPED))
+    names = {name for bit, name in ((1, "star"), (2, "lopsided"), (4, "reading")) if bits & bit}
+    assert _marks(entry, total_column=total_column) == frozenset(names)
 
 # --- the filter --------------------------------------------------------------------------------- #
 @pytest.fixture

@@ -205,7 +205,8 @@ def _day(stamp):
 
 def marks_of(row, thresholds):
     """The word's marks as bits: 1 ✦ high leverage · 2 ⚖ lots soon, rare later · 4 文 a reading word (the page's
-    rule, web_app.html's createWordCard: `priority_markers`). The Anki bit (8) is `in_anki`'s."""
+    rule, once the old page's createWordCard: `priority_markers`; Junban's `anki_match.row_markers` is the same rule).
+    The Anki bit (8) is `in_anki`'s."""
     high, low = _num(row.get("Count (High)")), _num(row.get("Count (Low)"))
     total = _num(row.get("Occurrences (Global)", row.get("Occurrences")))
     lopsided = total > 0 and high / total >= thresholds.get("lopsided_threshold", 0.85)
@@ -221,7 +222,7 @@ def _fold(key):
 
 def anki_owners(rows, language):
     """{spelling: (Word, Reading)}: the row each spelling belongs to — Junban's index as today's page reads it
-    (web_app.html's ankiOwners): every row's own word (its Orth, then its Word) before any row's Forms, an earlier row
+    (the old page's ankiOwners): every row's own word (its Orth, then its Word) before any row's Forms, an earlier row
     before a later one, then each kana spelling's hiragana fold where no row holds it; a one-character spelling only
     as the row's own word (Japanese)."""
     owners = {}
@@ -253,7 +254,7 @@ def anki_owners(rows, language):
 
 
 def in_anki(row, keys, owners, language):
-    """Is the row's word one of a waiting card's keys that this row owns (web_app.html's inAnkiBacklog)?"""
+    """Is the row's word one of a waiting card's keys that this row owns (the old page's inAnkiBacklog)?"""
     if not keys:
         return False
     owner = (_text(row.get("Word")), _text(row.get("Reading")))

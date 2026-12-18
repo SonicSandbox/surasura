@@ -869,11 +869,11 @@ NOT_SHOWN.update({key: "Reels: sunset (2026-09-22), excluded from every build" f
 
 # --- Journey v3 (J-SET; SPEC §1.4, the settings table and Sonic's answers 2026-11-22; words PROVISIONAL) ---------- #
 # Its rows are the journey chapter's block (S2 wrote them in place of `_v3_rows`): *Up to* is *Sentences per word*
-# (Card line's fold), and the old page's own rows are gone — their keys stay in settings.json, read by the YouTube
-# preview's old page (`_V3_NOT_SHOWN`).
+# (Card line's fold), and the old page's own rows are gone — their keys stay in settings.json, read by no page since the
+# old page retired whole (WEBAPP-RETIRE, 3.0.29; the 2.x dashboard still writes them) (`_V3_NOT_SHOWN`).
 _V3_ROWS = ("journey_pitch", "journey_meanings", "journey_source", "journey_first_meeting", "journey_word_size",
             "journey_sentence_size", "journey_theme", "journey_keys", "journey_focus_desk")   # the page's ⚙ order (SPEC §1.4)
-_OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the YouTube preview's old page still reads it"
+_OLD_PAGE = "retired from Settings by journey v3 (Sonic 2026-11-22): the old page's, retired whole (WEBAPP-RETIRE)"
 _V3_NOT_SHOWN = dict({
     "logic.inline_completed_files": _OLD_PAGE,
     "logic.hide_audio_button": _OLD_PAGE,

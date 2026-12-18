@@ -824,6 +824,20 @@ SIZES.update({
     "stats-ring": 130,                       # Achievements' ring: 150
     "stats-cell": 29.5,                      # a day of Piyo's five weeks: 34
     "stats-stone": 15.5,                     # a skill's or a badge's stone: 18
+    # Round 2 (DESIGN2.md § 6): the board of six tiles, its rail, the record.
+    "stats-board": 1009,                     # the board's column: 1,160
+    "stats-tile-w": 244.5,                   # a small tile (Titles, Hours, Words & cards, Piyo): 281 × 180
+    "stats-tile-h": 143.5,                   # (165: the window's view is 626 px at 1280 × 800, not the design's 653)
+    "stats-tile-pic": 36.5,                  # a small tile's picture: 42
+    "stats-tile-hero": 217.5,                # How far's tile: 250 (276 in the design)
+    "stats-board-chart": 90.5,               # its chart: 104
+    "stats-strip": 87,                       # the milestone and the record's two newest: 100
+    "stats-ring-small": 55.5,                # the strip's ring: 64
+    "stats-road-small": 19,                  # the strip's road stones: 22
+    "stats-rail": 41.5,                      # the rail a detail opens under: 48
+    "stats-record-row": 38.5,                # a month of the record: 44
+    "stats-record-stone": 15.5,              # its stone: 18
+    "stats-reflow": 869.5,                   # under this column width the small tiles go two by two: 1,000
 })
 SPACING.update({
     "settings-column-gap": 29.5,             # the list → the column: 34

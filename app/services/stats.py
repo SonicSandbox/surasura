@@ -17,6 +17,7 @@ Piyo's progress (`practice_rounds.progress`, read only while rounds are kept).
 A month is "YYYY-MM"; a figure's months run from its first to its last with none skipped, so a chart's steps are even.
 """
 import math
+import time
 from datetime import datetime, timezone
 
 CURRENT = ("now", "soon")                            # the Current tab's tiers (`library_store.CURRENT`)
@@ -399,11 +400,12 @@ def adds_up(known, cards, hours):
             "carded": 100.0 * cards / gained if gained > 0 else None}
 
 
-def sweep(items, snaps, numbers):
+def sweep(items, snaps, numbers, works=None):
     """The clean sweep (Achievements): watched episodes with 0 new words now — the live *N new*, else the newest
     Generate's unknown words (the count at watch time isn't kept) -> {"count", "first": the earliest one's watched
-    month, None without a date}."""
-    count, months = 0, []
+    month, None without a date; "title": that one's title (the window's name for its show), else the first's}."""
+    from app.services.view_rows import _show_name
+    count, first, title = 0, None, None
     for it in items or ():
         if not it.get("watched"):
             continue
@@ -413,9 +415,134 @@ def sweep(items, snaps, numbers):
         if new == 0:
             count += 1
             m = month_of(it.get("watched_at"))
-            if m:
-                months.append(m)
-    return {"count": count, "first": min(months) if months else None}
+            if title is None or (m and (first is None or m < first)):
+                title = _show_name((works or {}).get(it.get("work_id")) or {}, it)
+                first = m or first
+    return {"count": count, "first": first, "title": title}
+
+
+# --- Round 2's figures (DESIGN2.md § 5): from what is already kept, nothing new tracked ----------------------------- #
+THEN_DAYS = 30                  # W1: a then → now only this long after the then
+THEN_POINTS = 5                 # … and only this many points apart
+NEEDED_MONTHS = 12              # W4: the words known in the last this-many months
+NEEDED_COUNT = 5
+UKAI_SHOWN_S = 10 * 3600        # W5: Ukai's timed hours shown from 10 h (PROVISIONAL, DESIGN2 § 7 call 5)
+
+
+def library_share(snaps):
+    """W3: every item's newest-Generate snapshot -> {"known", "counted"} summed (running words, not different
+    words; `current_known`'s rule without the tier filter). One pass, no read of its own."""
+    known = counted = 0
+    for snap in (snaps or {}).values():
+        try:
+            k, c = int(snap.get("known") or 0), int(snap.get("counted") or 0)
+        except (TypeError, ValueError):
+            continue
+        if c > 0:
+            known += k
+            counted += c
+    return {"known": known, "counted": counted}
+
+
+def passed(items, snaps):
+    """W2: the words of every watched item, as its newest Generate counted them (a rewatch counts once; today's
+    tokenizer) — words heard and read. One pass over the items."""
+    total = 0
+    for it in items or ():
+        if not it.get("watched"):
+            continue
+        try:
+            total += int(((snaps or {}).get(it.get("id")) or {}).get("counted") or 0)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def _days_between(when, today):
+    """Days from `when` (the store's ISO text, or ms / s since 1970) to `today` (a date); None when unreadable."""
+    try:
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            day = datetime.fromtimestamp(when / 1000.0 if abs(when) > 1e11 else float(when), timezone.utc).date()
+        else:
+            day = datetime.strptime(str(when)[:10], "%Y-%m-%d").date()
+    except (OverflowError, OSError, ValueError, TypeError):
+        return None
+    return (today - day).days
+
+
+def then_now(items, growth, today):
+    """W1: each title's then → now {title key: [pct then, pct now, "done" | "added" | "prior", month of then]}: known
+    over counted summed over its items holding both snapshots — `done` (its ✓ Done or its move to Finished) when every
+    such item has one, else `added` (`prior`: kept from when the snapshots began, never its add). Only with the then
+    THEN_DAYS old or more and THEN_POINTS or more apart. `growth`: `growth_of`'s {item id: {kind: snapshot}}. One
+    pass over the items, one over the titles."""
+    from app.services.view_rows import _show_key, pct_of
+    titles = {}
+    for it in items or ():
+        g = (growth or {}).get(it.get("id")) or {}
+        if not g.get("last"):
+            continue
+        titles.setdefault(_show_key(it), []).append(g)
+    out = {}
+    for key, gs in titles.items():
+        kind = "done" if all(g.get("done") for g in gs) else "added"
+        pairs = [(g[kind], g["last"]) for g in gs if g.get(kind)]
+        if not pairs:
+            continue
+        try:
+            then = pct_of(sum(int(a.get("known") or 0) for a, _b in pairs), sum(int(a.get("counted") or 0) for a, _b in pairs))
+            now = pct_of(sum(int(b.get("known") or 0) for _a, b in pairs), sum(int(b.get("counted") or 0) for _a, b in pairs))
+        except (TypeError, ValueError):
+            continue
+        ats = [a.get("at") for a, _b in pairs if a.get("at") is not None]
+        if then is None or now is None or not ats:
+            continue
+        first = min(ats, key=lambda a: str(a))
+        days = _days_between(first, today)
+        if days is None or days < THEN_DAYS or now - then < THEN_POINTS:
+            continue
+        if kind == "added" and any(a.get("prior") for a, _b in pairs):
+            kind = "prior"
+        out[f"{key[0]}{key[1]}"] = [round(then, 1), round(now, 1), kind, month_of(first)]
+    return out
+
+
+def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
+    """W4: the words known in the last `months` months that your library uses most -> [[word, uses, month known]],
+    the most used first. `entries`: KnownWord.json's (`known_over_time`'s rules: known, its earliest date); `counts`:
+    the token store's {(lemma, reading): uses} (`word_counts`), a word's readings summed. Uses are the library's now,
+    not times met before it was learned. One pass over the entries, one over the counts, `heapq.nlargest`."""
+    import heapq
+    from app.anki_sync import _is_known, _norm
+    y, m = today.year, today.month - months
+    y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+    since = f"{y:04d}-{m:02d}"
+    first = {}
+    for entry in entries or ():
+        if not _is_known(entry) or not isinstance(entry.get("dictForm"), str):
+            continue
+        word = _norm(entry.get("dictForm"))
+        when = month_of(entry.get("created"))
+        if word and (word not in first or (when is not None and (first[word] is None or when < first[word]))):
+            first[word] = when
+    recent = {w: when for w, when in first.items() if when is not None and when >= since}
+    if not recent:
+        return []
+    uses = {}
+    for (lemma, _reading), k in (counts or {}).items():
+        if lemma in recent and k > 0:
+            uses[lemma] = uses.get(lemma, 0) + k
+    return [[w, k, recent[w]] for w, k in heapq.nlargest(count, uses.items(), key=lambda wk: (wk[1], wk[0]))]
+
+
+def ukai_time(language):
+    """W5: (seconds, sessions) Ukai has timed in the browser for `language`, or None without the module or its log."""
+    try:
+        from modules.ukai import watch_log
+    except Exception:
+        return None
+    seconds, sessions = watch_log.total(language)
+    return [round(float(seconds)), int(sessions)] if sessions else None
 
 
 # --- Piyo ------------------------------------------------------------------------------------------------------- #
@@ -508,8 +635,11 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
     out = {"known": empty(), "made": empty(), "hours": empty(), "coverage": [], "store": False,
            "current": current_known((), {}), "hours_finished": 0.0, "milestones": [],
            "month": datetime.now().strftime("%Y-%m"), "today": datetime.now().date().isoformat(), "piyo": None, "piyo_keeping": True, "titles": [],
-           "sweep": {"count": 0, "first": None}, "piyo_history": None}
-    out["known"] = _alone("known words", lambda: known_over_time(_known_entries(user_files_dir, language)), empty())
+           "sweep": {"count": 0, "first": None, "title": None}, "piyo_history": None,
+           "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "ukai": None}
+    TIMES.clear()
+    entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
+    out["known"] = _alone("known words", lambda: known_over_time(entries), empty())
     out["milestones"] = milestones(out["known"])
     from app import practice_rounds
     out["piyo_keeping"] = _alone("Piyo's switch", lambda: practice_rounds.keeps(settings), True)
@@ -533,17 +663,22 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
                     item["watched_at"] = dates.get(item["id"])
             out["made"] = _alone("the cards made", lambda: made_over_time(store.made_dates()), empty())
             cards = _alone("the cards made", store.made_by_item, {})
-            last = _alone("the coverage", lambda: store.growth_of(kinds=("last",)) or {}, {})
+            growth = _alone("the coverage", lambda: _timed("growth", store.growth_of,
+                                                           kinds=("last", "done", "added")) or {}, {})
     except Exception as e:
         print(f"Warning: the Stats page couldn't read the library store: {e}")
-        items, works, last, cards = None, {}, {}, {}
+        items, works, growth, cards = None, {}, {}, {}
     finally:
         try:
             store.close()
         except Exception:
             pass
     if items is not None:
-        snaps = {i: k.get("last") for i, k in last.items() if k.get("last")}
+        snaps = {i: k.get("last") for i, k in growth.items() if k.get("last")}
+        out["library"] = _alone("the library's words", lambda: _timed("library", library_share, snaps), out["library"])
+        out["passed"] = _alone("the words heard and read", lambda: _timed("passed", passed, items, snaps), 0)
+        today = datetime.now().date()
+        out["then_now"] = _alone("then and now", lambda: _timed("then_now", then_now, items, growth, today), {})
         out["coverage"] = _alone("the coverage", lambda: coverage_by_show(items, works, snaps), [])
         out["current"] = _alone("the coverage", lambda: current_known(items, snaps), out["current"])
         hours_of = _alone("the hours watched", lambda: _hours_reader(language, data_dir, items, settings, open_tokens),
@@ -553,8 +688,44 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
             out["hours_finished"] = _alone("the hours watched", lambda: finished_hours(items, hours_of), 0.0)
         out["titles"] = _alone("the titles", lambda: titles(items, works, snaps, numbers or {},
                                                             hours_of or (lambda _rel: None), cards), [])
-        out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}), out["sweep"])
+        out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}, works), out["sweep"])
+    if entries:
+        out["needed"] = _alone("the words you needed", lambda: _timed(
+            "needed", _needed, entries, language, settings, open_tokens), [])
+    out["ukai"] = _alone("Ukai's timed hours", lambda: _timed("ukai", ukai_time, language), None)
     return out
+
+
+TIMES = {}                      # the last read's seconds by part (measured for the design's costs; never drawn)
+
+
+def _timed(part, fn, *args, **kwargs):
+    started = time.perf_counter()
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        TIMES[part] = time.perf_counter() - started
+
+
+def _needed(entries, language, settings, open_tokens):
+    """W4's read: the token store's counts (`word_counts`, its own reader, closed after) × the known words."""
+    tokens = None
+    try:
+        if open_tokens is not None:
+            tokens = open_tokens()
+        else:
+            from app import token_index
+            tokens = token_index.open_reader(language)
+        if tokens is None:
+            return []
+        counts, _total = tokens.word_counts(settings)
+    finally:
+        if tokens is not None:
+            try:
+                tokens.close()
+            except Exception:
+                pass
+    return needed(entries, counts, datetime.now().date())
 
 
 def _alone(what, fn, fallback):

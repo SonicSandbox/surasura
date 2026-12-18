@@ -408,3 +408,43 @@ def test_the_lit_section_is_marked_and_the_keyboard_ring_follows_it(main, monkey
     assert page.nav["hours"].isChecked() and page.nav["hours"].objectName() == "statsnavitem"
     assert [k for k, b in page.nav.items() if b.isChecked()] == ["hours"], "one lit at a time"
     assert page.nav["hours"].hasFocus() or not page.isActiveWindow()
+
+
+# --- Round 2 (STATS-ADAPT 1b, DESIGN2.md): the board, its rail, the detail under it ----------------------------------- #
+def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the_board_back(main, monkeypatch):
+    """Why: the board's detail is an overlay of the window's router — Esc, Back, ‹ and ✕ must return to the six tiles
+    and never close the main window (the Qt guide's Esc rule); the rail lights the open section."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    monkeypatch.setattr(stats_page, "LAYOUT", "board")
+    monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
+    page = _show(main)
+    assert page.board.isVisible() and not page.rail.isVisible()
+    assert list(page.board.tiles) == list(stats_page.SECTIONS) == ["overview", "achievements", "media", "hours",
+                                                                   "words", "piyo"], "how far, then the milestone"
+    page.board.tiles["hours"].click()
+    assert page.open_key == "hours" and page.rail.isVisible() and not page.board.isVisible()
+    assert page.sections["hours"].isVisible() and not page.sections["media"].isVisible()
+    assert page.rail.entries["hours"].isChecked() and not page.rail.entries["media"].isChecked()
+    page.rail.entries["piyo"].click()                             # section to section: one press, never back first
+    assert page.open_key == "piyo" and page.sections["piyo"].isVisible() and not page.sections["hours"].isVisible()
+    QTest.keyClick(page.rail.entries["piyo"], Qt.Key.Key_Escape)
+    assert page.open_key is None and page.board.isVisible() and main.isVisible(), "Esc: the board, the window stays"
+    page.board.tiles["words"].click()
+    QTest.mouseClick(page.rail, Qt.MouseButton.BackButton)
+    assert page.open_key is None and page.board.isVisible() and main.isVisible(), "Back: the same"
+    for way in (page.rail.back, page.rail.close_button):
+        page.board.tiles["media"].click()
+        way.click()
+        assert page.open_key is None and page.board.isVisible()
+    assert problems(page)[0] == [], "every tile and rail button tipped and connected"
+
+
+def test_the_scroll_layout_keeps_round_ones_list_in_the_new_order(main, monkeypatch):
+    """Why: DESIGN2 § 7 call 1 is still Sonic's — the scroll stays one switch away, in the new order."""
+    monkeypatch.setattr(stats_page, "LAYOUT", "scroll")
+    monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
+    page = _show(main)
+    assert not page.board.isVisible() and page.nav_panel.isVisible()
+    assert [k for k in page.nav] == ["overview", "achievements", "media", "hours", "words", "piyo"]
+    assert all(page.sections[k].isVisible() for k in page.sections)

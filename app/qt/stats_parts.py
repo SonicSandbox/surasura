@@ -66,6 +66,34 @@ def stone(p, centre, height, state, seed):
     p.restore()
 
 
+_OUTLINES = {}
+
+
+def outline(p, centre, height, seed):
+    """A stone not reached yet as its outline alone (round 2's record and *Next*): the cut stone's silhouette (its
+    faces united, made once per seed), stroked thin in `ink-faint` (decoration), no fill."""
+    from PyQt6.QtGui import QPainterPath, QPolygonF
+    path = _OUTLINES.get(seed)
+    if path is None:
+        ops, _box = frame._stone("cut", seed)
+        path = QPainterPath()
+        for op in ops:
+            if op[0] in ("fill", "plane"):
+                face = QPainterPath()
+                face.addPolygon(QPolygonF([QPointF(x, y) for x, y in op[1]]))
+                path = path.united(face)
+        path = _OUTLINES[seed] = path.simplified()
+    k = height / frame._STONE_BOX
+    p.save()
+    p.translate(centre)
+    p.scale(k, k)
+    pen = QPen(rows.c("ink-faint"), 1.2 / k)            # (`line-hi` was lost on the tint in the shots)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(path)
+    p.restore()
+
+
 class Gem(QWidget):
     """A Houseki member's small gem (`theme.SUITE`), where that member touches the page: Piyo's jade before Piyo's
     question — the page's one sprinkle."""

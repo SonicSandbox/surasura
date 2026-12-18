@@ -400,6 +400,10 @@ QPushButton[kind="statschip"] {{ background: transparent; color: {c['ink-dim']};
   {font('settings-state')} }}
 QPushButton[kind="statschip"]:hover {{ color: {c['ink']}; border-color: {c['accent']}; }}
 QPushButton[kind="statschip"]:checked {{ background: {c['settings-tablet-on']}; color: {c['ink']}; }}
+QPushButton[kind="statsrail"] {{ background: transparent; color: {c['ink-dim']}; border: 0; padding: 0 {px(14)};
+  {font('settings-state')} }}
+QPushButton[kind="statsrail"]:hover {{ color: {c['ink']}; }}
+QPushButton[kind="statsrail"]:checked {{ color: {c['ink']}; }}
 QPushButton[kind="statschip"]:focus {{ border: 2px solid {c['accent']}; padding: 0 {round(9 * f)}px; }}
 QTreeWidget#statstable {{ background: transparent; border: 0; color: {c['ink']}; {font('settings-row-body')} }}
 QTreeWidget#statstable::item {{ border-bottom: 1px solid {c['line']}; }}

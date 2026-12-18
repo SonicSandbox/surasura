@@ -6,8 +6,9 @@ from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from app.qt import rows, strings
-from app.qt.stats_parts import (Bar, BarRows, Beside, Readout, Slab, label, n, plural, px, set_text, show, size)
+from app.qt import rows, strings, tooltip
+from app.qt.stats_parts import (Bar, BarRows, Beside, Gem, Readout, Slab, label, n, plural, px, set_text, show,
+                                 size)
 
 
 class MonthBars(QWidget):
@@ -174,6 +175,18 @@ class HoursSection(Slab):
         self.body.addWidget(self.beside)
         self.readout = Readout(4, self.inner)
         self.body.addWidget(self.readout)
+        self.ukai = QWidget(self.inner)                   # W5 (round 2): Ukai's timed hours, its citrine gem beside
+        u = QHBoxLayout(self.ukai)
+        u.setContentsMargins(px(22), 0, 0, 0)
+        u.setSpacing(px(10))
+        u.addWidget(Gem("ukai", self.ukai), 0, Qt.AlignmentFlag.AlignVCenter)
+        self.ukai_value = label("", "settingsrowname", self.ukai)
+        u.addWidget(self.ukai_value)
+        u.addWidget(label(strings.STATS_UKAI, "settingsstate", self.ukai))
+        u.addStretch(1)
+        self.ukai.setToolTip(strings.STATS_UKAI_TIP)
+        self.body.addWidget(self.ukai)
+        self.ukai.setVisible(False)
         self.fold_box.addWidget(label(strings.STATS_FIN_BY_TITLE, "statshead", self.fold))
         self.fin = BarRows(self.fold, name_w=260)
         self.fold_box.addWidget(self.fin)
@@ -205,6 +218,10 @@ class HoursSection(Slab):
              strings.STATS_IN_FINISHED + " · " + plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished))),
             (strings.STATS_HOURS_VALUE.format(h=stats.mean_lately(hours, month)) if month else "–",
              strings.STATS_A_MONTH, strings.STATS_A_MONTH_TIP)])
+        ukai = figures.get("ukai")
+        timed = ukai and ukai[0] >= stats.UKAI_SHOWN_S
+        set_text(self.ukai_value, strings.STATS_UKAI_VALUE.format(h=ukai[0] / 3600) if timed else "")
+        show(self.ukai, timed)
         twelve = stats.last_months(hours, month) if month else []
         best = max(twelve, key=lambda mv: mv[1]) if twelve and any(v for _m, v in twelve) else None
         line = strings.STATS_HOURS_YEAR.format(h=sum(v for _m, v in twelve), month=_month(best[0])) if best else ""
@@ -246,6 +263,33 @@ class WordsSection(Slab):
         self.body.addWidget(self.beside)
         self.readout = Readout(3, self.inner)
         self.body.addWidget(self.readout)
+        needed_head = QHBoxLayout()                       # W4 (round 2): the words you needed most, five
+        needed_head.setSpacing(px(10))
+        self.needed_head = label(strings.STATS_NEEDED_HEAD.upper(), "statshead", self.inner)
+        self.needed_why = tooltip.AboutMark(strings.HELP_MARK, self.inner)
+        self.needed_why.set_about(strings.STATS_NEEDED_HEAD, strings.STATS_NEEDED_WHY)
+        needed_head.addWidget(self.needed_head)
+        needed_head.addWidget(self.needed_why, 0, Qt.AlignmentFlag.AlignVCenter)
+        needed_head.addStretch(1)
+        self.body.addLayout(needed_head)
+        self.needed = QWidget(self.inner)
+        self.needed_row = QHBoxLayout(self.needed)
+        self.needed_row.setContentsMargins(0, 0, 0, 0)
+        self.needed_row.setSpacing(px(28))
+        self.needed_cells = []
+        for _ in range(5):
+            cell = QWidget(self.needed)
+            box = QVBoxLayout(cell)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(px(2))
+            word = label("", "settingsfigure", cell)
+            uses = label("", "settingsfigurecaption", cell)
+            box.addWidget(word)
+            box.addWidget(uses)
+            self.needed_row.addWidget(cell)
+            self.needed_cells.append((cell, word, uses))
+        self.needed_row.addStretch(1)
+        self.body.addWidget(self.needed)
         self.fold_box.addWidget(label(strings.STATS_CARD_SOURCES, "statshead", self.fold))
         self.sources = BarRows(self.fold, name_w=260)
         self.fold_box.addWidget(self.sources)
@@ -284,6 +328,18 @@ class WordsSection(Slab):
              strings.STATS_WORDS_PER_HOUR),
             (strings.STATS_PCT.format(pct=int(carded)) if carded is not None and carded <= 100 else "–",
              strings.STATS_CARDED)])
+        needed = figures.get("needed") or []
+        for (cell, word, uses), w in zip(self.needed_cells, needed + [None] * 5):
+            show(cell, w)
+            if w:
+                times = plural(strings.STATS_NEEDED_TIMES, w[1]).format(n=n(w[1]))
+                known = strings.STATS_NEEDED_KNOWN.format(month=stats.month_name(w[2]))
+                set_text(word, w[0])
+                set_text(uses, times)
+                cell.setToolTip(strings.STATS_NEEDED_TIP.format(word=w[0], times=times, known=known))
+                cell.setAccessibleName(cell.toolTip())
+        for x in (self.needed_head, self.needed_why, self.needed):
+            show(x, needed)
         top, _rest_n, _rest = stats.top_titles(titles, "cards", None, 5)
         self.set_fold(len(top))
         if self.opened:

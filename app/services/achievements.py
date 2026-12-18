@@ -72,10 +72,11 @@ def _longest_run(days):
     return best, reached
 
 
-def _one(key, group, kind, need, have, earned, month, rare=False):
+def _one(key, group, kind, need, have, earned, month, rare=False, what=None):
     return {"key": key, "group": group, "kind": kind, "need": need, "have": have,
             "earned": earned, "month": month if earned else None,
-            "close": not earned and need > 0 and have / need >= CLOSE, "rare": rare}
+            "close": not earned and need > 0 and have / need >= CLOSE, "rare": rare,
+            "what": what if earned else None}
 
 
 def read(figures):
@@ -96,7 +97,8 @@ def read(figures):
     done = [t.get("done") for t in finished]
     for need in FINISHED_TIERS:
         earned, month = _crossed_events(done, need)
-        out.append(_one(f"finished-{need}", "watching", "finished", need, len(done), earned, month))
+        out.append(_one(f"finished-{need}", "watching", "finished", need, len(done), earned, month,
+                        what=finished[need - 1].get("title") if earned else None))
     by_done = {"undated": 0.0, "months": [], "total": sum(t.get("hours") or 0 for t in finished)}
     for t in finished:
         if not t.get("done"):
@@ -110,7 +112,7 @@ def read(figures):
         out.append(_one(f"finished-hours-{need}", "watching", "finished-hours", need, by_done["total"], earned, month))
     sweep = figures.get("sweep") or {}
     out.append(_one("sweep", "watching", "sweep", 1, sweep.get("count") or 0, (sweep.get("count") or 0) > 0,
-                    sweep.get("first"), rare=True))
+                    sweep.get("first"), rare=True, what=sweep.get("title")))
     made = figures.get("made") or {}
     for need in CARD_TIERS:
         earned, month = _crossed_adding(made, need)
@@ -134,6 +136,28 @@ def read(figures):
         best, reached = _longest_run(history.get("rounds") or [])
         out.append(_one("piyo-week", "piyo", "piyo-week", PIYO_RUN, best, best >= PIYO_RUN, reached))
     return out
+
+
+def record(achievements):
+    """Round 2's record (DESIGN2 § 4): the earned ones as a ledger -> {"months": [[month, [achievement, …]], …] newest
+    first (one month's in their order), "earlier": the earned ones with no month (before dates were kept), "count"}."""
+    by_month, earlier = {}, []
+    for a in achievements:
+        if not a["earned"]:
+            continue
+        if a["month"]:
+            by_month.setdefault(a["month"], []).append(a)
+        else:
+            earlier.append(a)
+    months = [[m, by_month[m]] for m in sorted(by_month, reverse=True)]
+    return {"months": months, "earlier": earlier, "count": sum(len(v) for _m, v in months) + len(earlier)}
+
+
+def newest(achievements, count=2):
+    """The `count` newest earned (the board's strip): the record's lines from its top, an undated one last."""
+    rec = record(achievements)
+    out = [a for _m, ones in rec["months"] for a in ones] + rec["earlier"]
+    return out[:count]
 
 
 def closest(achievements, count=3):

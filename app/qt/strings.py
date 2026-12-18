@@ -3032,7 +3032,7 @@ STATS_A_MONTH_TIP = "The average of the last 3 months"
 STATS_CHART_STONE = "{n}"
 STATS_CHART_NAME = "Known words over time"
 STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "hours": "≈ {h:.0f} h",
-                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} of {of}"}
+                "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far"}
 STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
                        ("finished", "Finished", "Titles in Finished"),
                        ("ready", "✓ Ready", "Titles in Current with an episode that has no new words"))
@@ -3047,7 +3047,7 @@ STATS_FOLD_TIP = "More: {what}"
 STATS_FOLD_FEWER = "Fewer: {what}"
 STATS_FOLD_WHAT = {"media": "every title that matches", "hours": "In Finished, by title",
                    "words": "where your cards came from", "piyo": "right answers a week and what trips you up",
-                   "achievements": "every achievement"}
+                   "achievements": "the ones further off"}
 STATS_FIN_BY_TITLE = "In Finished, by title"
 STATS_FIN_TITLES = ("{n} title", "{n} titles")
 STATS_BY_KIND_HEAD = "By kind"
@@ -3058,6 +3058,69 @@ STATS_PIYO_TAG_WHY = {"light": "Quick exercises only so far. Piyo's workouts and
 STATS_PIYO_NONE_STATE = "No practice yet"
 STATS_ACH_EARNED_STATE = "{n} of {of} earned"
 STATS_ACH_RARE = "★ rare"
+# --- STATS-ADAPT round 2 (2026-12-17; TheForge tracks/window/work/stats-adapt/DESIGN2.md): the board of six tiles, the
+# rail a detail opens under, the record, four figures from what is kept. Every word PROVISIONAL.
+STATS_TILES = {"overview": "How far", "achievements": "Milestone", "media": "Titles", "hours": "Hours",
+               "words": "Words & cards", "piyo": "Piyo"}
+STATS_TILE_TIP = "{name}: {figure}\n• Press to open it"
+STATS_TILE_TIP_BARE = "{name}\n• Press to open it"
+STATS_BOARD_NAME = "Your stats at a glance"
+STATS_RAIL_NAME = "Stats sections"
+STATS_RAIL_TIP = "{name}: {figure}\n• Press to open it"
+STATS_RAIL_BACK = "‹"
+STATS_RAIL_BACK_TIP = "Back: every section at a glance"
+STATS_RAIL_CLOSE = "✕"
+STATS_RAIL_CLOSE_TIP = "Close: every section at a glance"
+STATS_LIBRARY_PCT = "of every word in your library"
+STATS_LIBRARY_TIP = ("Running words, not different words: every word your library uses, counted each time, as your last "
+                     "Generate counted it.")
+STATS_PASSED_VALUE = "≈ {v}"
+STATS_PASSED = "words heard and read"
+STATS_PASSED_TIP = "The words of every episode you have watched, as your last Generate counted them. A rewatch counts once."
+STATS_MILLIONS = "{v:.1f} M"
+STATS_THOUSANDS = "{v:.0f} K"
+STATS_THEN_NOW = {"done": "{then} % when you finished it → {now} % today",
+                  "added": "{then} % when it came in → {now} % today",
+                  "prior": "{then} % in {month} → {now} % today"}
+STATS_THEN_NOW_TILE = "{title}: {then} → {now} %"
+STATS_TILE_CURRENT = "of Current"
+STATS_TILE_UNITS = {"media": "of Current", "hours": "a month", "words": "cards made", "piyo": "days in a row"}
+STATS_TILE_HOURS = "≈ {h:.0f} h"
+STATS_TILE_A_MONTH = "a month"
+STATS_TILE_BEST = "best month {month}"
+STATS_TILE_CARDS = "cards made"
+STATS_TILE_NO_CARDS = "No cards made yet"
+STATS_TILE_DAYS = ("{n} day in a row", "{n} days in a row")
+STATS_TILE_RIGHT = "{right} of {of} right"
+STATS_TILE_NO_PIYO = "No practice yet"
+STATS_TILE_EMPTY = "Nothing yet"
+STATS_NEEDED_HEAD = "The words you needed most"
+STATS_NEEDED_TIMES = ("{n} time in your library", "{n} times in your library")
+STATS_NEEDED_TILE = ("{word} · {n} ×", "{word} · {n} ×")
+STATS_NEEDED_KNOWN = "known since {month}"
+STATS_NEEDED_TIP = "{word}: {times}, {known}"
+STATS_NEEDED_WHY = ("Words you came to know in the last 12 months, by how often your library uses them now. "
+                    "Uses are counted today, not before you learned them.")
+STATS_UKAI_VALUE = "{h:.0f} h"
+STATS_UKAI = "in your browser, timed by Ukai"
+STATS_UKAI_TIP = "Real time on the clock, since Ukai began timing: only while Ukai is paired."
+STATS_STRIP_NEXT = "Next: {n} words"
+STATS_STRIP_TOGO = "{togo} to go · about {when}"
+STATS_STRIP_TOGO_NO_PACE = "{togo} to go"
+STATS_STRIP_PAST = "Past every milestone"
+STATS_STRIP_ACH = "Achievements · {n}"
+STATS_STRIP_NONE = "Your first one shows here."
+ACH_DONE_HEAD = "What you have done · {n}"
+ACH_EARLIER = "Earlier"
+ACH_NEXT = "Next"
+ACH_HAVE_OF = "{have} of {need}"
+ACH_ENTRY = "{name}"
+ACH_JOIN = "·"
+ACH_ENTRY_WHAT = "{name} · {what}"
+ACH_ENTRY_TIP = "{desc}: {month}"
+ACH_ENTRY_NAME = "{month}: {names}"
+ACH_RECORD_NAME = "What you have done"
+ACH_NEXT_NAME = "{name}: {have} of {need}"
 STATS_ACH_ROW_TIP = "{desc}\n{state}"
 STATS_ROAD_NAME = "Your road so far"
 STATS_ROAD_MORE = "＋{n}"

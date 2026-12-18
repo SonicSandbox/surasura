@@ -1,8 +1,10 @@
 """The Stats tab (Sonic's feature 1, 2026-12-13; Mattias's #990, a main tab; redrawn in the design language by
-STATS-ADAPT, 2026-12-17 — TheForge tracks/window/work/stats-adapt/DESIGN.md): how far the learner has come in this
-language, read only. One scrolling page like Settings: the quiet list of the six sections at the left (a press scrolls
-there; the lit line follows the scroll; under the pointer, the section's one figure), a head line, then six slabs —
-Overview · Media · Hours · Words & cards · Piyo · Achievements. The figures are `app.services.stats.read`'s, on a
+STATS-ADAPT, 2026-12-17 — TheForge tracks/window/work/stats-adapt/DESIGN.md, round 2 DESIGN2.md): how far the learner
+has come in this language, read only. Round 2 (PROVISIONAL, DESIGN2 § 7 call 1): **the board** — a head line, then six
+tiles (`stats_board.Board`), each a section's one figure; a press folds them into the rail and opens that section's
+slab under it (Esc, Back, ‹ and ✕ give the board back, never close the window). `LAYOUT = "scroll"` keeps round 1's
+one scrolling page instead (the quiet list at the left, a press scrolls there). Either way the order is How far → the
+milestone and achievements → Titles → Hours → Words & cards → Piyo. The figures are `app.services.stats.read`'s, on a
 worker; this only draws them, and only when they changed (a return to the tab reads again, but draws nothing new).
 
 Built the first time its tab shows (`shell.mount_stats`), never on the first frame's path. It reads when shown (again
@@ -14,7 +16,7 @@ import time
 
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from app import theme
@@ -23,7 +25,8 @@ from app.qt import settings_frame as frame
 from app.qt import stats_parts as parts
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
-SECTIONS = ("overview", "media", "hours", "words", "piyo", "achievements")    # the quiet list's sections, in order
+SECTIONS = ("overview", "achievements", "media", "hours", "words", "piyo")    # the sections, in order (round 2)
+LAYOUT = "board"                # "board" (round 2's lean) · "scroll" (round 1's page): DESIGN2 § 7 call 1, PROVISIONAL
 
 
 def _settings(shell):
@@ -76,7 +79,7 @@ class KnownChart(QWidget):
         return int(math.ceil(high / unit) * unit)
 
     def _plot(self):
-        return QRectF(self.LEFT, self.TOP, max(1.0, self.width() - self.LEFT - 6), max(1.0, self.height() - self.TOP - 1))
+        return QRectF(self.LEFT, self.TOP, max(1.0, self.width() - self.LEFT - 6), max(1.0, self.height() - self.TOP - 9))
 
     def index_at(self, x):
         n = len(self.months)
@@ -195,6 +198,8 @@ class OverviewSection(parts.Slab):
         self.body.addWidget(self.empty)
         self.readout = parts.Readout(3, self.inner)
         self.body.addWidget(self.readout)
+        self.wow = parts.Readout(2, self.inner)          # round 2: W3 and W2, a second row
+        self.body.addWidget(self.wow)
 
     def answer(self):
         total = (self.figures.get("known") or {}).get("total") or 0
@@ -221,6 +226,9 @@ class OverviewSection(parts.Slab):
             (strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)) if hours.get("total") else "–",
              strings.STATS_WATCHED),
             (_n(made.get("total") or 0) if made.get("total") else "–", strings.STATS_CARDS_MADE)])
+        from app.qt.stats_board import overview_cells
+        self.wow.set_cells(overview_cells(figures)[:2])
+        parts.show(self.wow, figures)
         self.chart.set_data(months, figures.get("milestones") or [])
         parts.show(self.chart, months)
         parts.set_text(self.span, strings.STATS_SPAN.format(first=stats.month_name(months[0][0]),
@@ -235,14 +243,17 @@ class StatsPage(QWidget):
         self.setObjectName("statspage")
         self.shell = shell
         self.language = language
+        self.layout_kind = LAYOUT
         self.figures = None                               # the figures as last drawn (None: not read yet)
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
+        self.open_key = None                              # the board's open section (None: the board)
+        board = self.layout_kind == "board"
         line = QHBoxLayout(self)
         line.setContentsMargins(0, 0, 0, 0)
         line.setSpacing(0)
-        # --- the quiet list: the six names, the section's figure on hover
+        # --- the quiet list (the scroll only): the six names, the section's figure on hover
         self.nav_panel = style.styled(QWidget(self), "settingsnav")
         self.nav_panel.setAccessibleName(strings.STATS_SECTIONS_NAME)
         nav = QVBoxLayout(self.nav_panel)
@@ -257,8 +268,28 @@ class StatsPage(QWidget):
             nav.addWidget(b)
         nav.addStretch(1)
         line.addWidget(self.nav_panel)
-        line.addWidget(style.separator(self, vertical=True))
-        # --- the page: a head line, then the six slabs
+        self.nav_rule = style.separator(self, vertical=True)
+        line.addWidget(self.nav_rule)
+        self.nav_panel.setVisible(not board)
+        self.nav_rule.setVisible(not board)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        line.addLayout(right, 1)
+        # --- the rail (the board only): a section open under it
+        from app.qt.stats_board import Board, Rail
+        self.rail_row = QWidget(self)
+        rail_line = QHBoxLayout(self.rail_row)
+        rail_line.addStretch(1)
+        self.rail = Rail(SECTIONS, self.rail_row)
+        rail_line.addWidget(self.rail, 100)
+        rail_line.addStretch(1)
+        self.rail.picked.connect(self.open_section)
+        self.rail.closed.connect(self.close_section)
+        self.rail_row.setVisible(False)
+        self.registered = False
+        right.addWidget(self.rail_row)
+        # --- the page: a head line, then the board or the six slabs
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName("settingsscroll")
         self.scroll.setWidgetResizable(True)
@@ -266,38 +297,50 @@ class StatsPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.body = style.styled(QWidget(self.scroll), "settingsbody")
         outer = QHBoxLayout(self.body)
+        if board:
+            outer.addStretch(1)
         self.column = QWidget(self.body)
-        outer.addWidget(self.column, 1)
-        outer.addStretch(0)
+        outer.addWidget(self.column, 100 if board else 1)
+        outer.addStretch(1 if board else 0)
         self.column_box = QVBoxLayout(self.column)
         self.column_box.setContentsMargins(0, 0, 0, 0)
-        head = QHBoxLayout()
-        self.eyebrow = parts.label("", "settingsroutehead", self.column)
-        self.since = parts.label("", "settingsstate", self.column)
-        self.head_why = tooltip.AboutMark(strings.HELP_MARK, self.column)
+        self.head = QWidget(self.column)
+        head = QHBoxLayout(self.head)
+        head.setContentsMargins(0, 0, 0, 0)
+        self.gem = parts.Gem("surasura", self.head)       # the page is Surasura's own count (DESIGN2 § 3, touch 1)
+        self.eyebrow = parts.label("", "settingsroutehead", self.head)
+        self.since = parts.label("", "settingsstate", self.head)
+        self.head_why = tooltip.AboutMark(strings.HELP_MARK, self.head)
         self.head_why.set_about(strings.STATS_SECTIONS_NAME, strings.STATS_HEAD_WHY)
+        head.addWidget(self.gem, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addWidget(self.eyebrow)
         head.addWidget(self.since, 0, Qt.AlignmentFlag.AlignBottom)
         head.addStretch(1)
         head.addWidget(self.head_why)
-        self.column_box.addLayout(head)
+        self.column_box.addWidget(self.head)
         self.status = parts.label("", "settingsstate", self.column, wrap=True)
         self.status.setVisible(False)
         self.column_box.addWidget(self.status)
+        self.board = Board(self.column)
+        self.board.opened.connect(self.open_section)
+        self.board.setVisible(board)
+        self.column_box.addWidget(self.board)
         from app.qt.stats_ach import AchievementsSection
         from app.qt.stats_figures import HoursSection, WordsSection
         from app.qt.stats_media import MediaSection
         from app.qt.stats_piyo import PiyoSection
-        made = (OverviewSection, MediaSection, HoursSection, WordsSection, PiyoSection, AchievementsSection)
+        made = {"overview": OverviewSection, "achievements": AchievementsSection, "media": MediaSection,
+                "hours": HoursSection, "words": WordsSection, "piyo": PiyoSection}
         self.sections = {}
-        for k, (key, cls) in enumerate(zip(SECTIONS, made)):
-            slab = cls(k % 2 == 1, self.column)
+        for k, key in enumerate(SECTIONS):
+            slab = made[key](k % 2 == 1, self.column)
             self.sections[key] = slab
             self.column_box.addWidget(slab)
+            slab.setVisible(not board)
         self.overview = self.sections["overview"]
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
-        line.addWidget(self.scroll, 1)
+        right.addWidget(self.scroll, 1)
         self.scroll.verticalScrollBar().valueChanged.connect(self._light_nav)
         self.section = "overview"
         self._apply_sizes()
@@ -312,20 +355,79 @@ class StatsPage(QWidget):
         self.nav_panel.setFixedWidth(parts.size("settings-list-w"))
         top, side, bottom = theme.SPACING["settings-main"]
         gap = round(theme.SPACING["settings-slab-gap"] * f)
+        if self.layout_kind == "board":                   # the board: one screen at 100 and 125 % (DESIGN2 § 1.4)
+            top, bottom = theme.SPACING["settings-slab-gap"], 4
         self.body.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(bottom * f))
-        self.column.setMaximumWidth(parts.size("settings-column-max"))
-        self.column_box.setSpacing(gap)
+        self.rail_row.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), 0)
+        self.rail.setMaximumWidth(parts.size("settings-column-max"))
+        self.head.layout().setSpacing(round(10 * f))
+        self._column_width()
+        self.column_box.setSpacing(round(10 * f) if self.layout_kind == "board" else gap)
+
+    def _column_width(self):
+        """The board's column is wider (1,160) than a slab's (960: round 1's, so nothing in it is redrawn)."""
+        board = self.layout_kind == "board" and self.open_key is None
+        self.column.setMaximumWidth(parts.size("stats-board" if board else "settings-column-max"))
 
     def answer_of(self, section):
-        """A list line's figure under the pointer (a pure read of what's drawn)."""
+        """A section's one figure (the list line's under the pointer, a tile's and the rail's): a pure read of what's
+        drawn."""
         try:
             return self.sections[section].answer()
         except Exception:                                 # noqa: BLE001 — a hover never stops the page
             return ""
 
-    # --- the quiet list ---------------------------------------------------------------------------------------- #
+    # --- the board ----------------------------------------------------------------------------------------------- #
+    def open_section(self, key):
+        """A tile or a rail entry pressed: the board folds into the rail, `key`'s slab opens under it (the window's
+        router closes the rail on Esc and Back: `close_section`)."""
+        if self.layout_kind != "board" or key not in self.sections:
+            return
+        if not self.registered:
+            register = getattr(self.shell, "register_overlay", None)
+            if register is not None:
+                register(self.rail)                       # Esc and Back close it (the router), never bound here
+            self.registered = True
+        first = self.open_key is None
+        self.open_key = key
+        self.section = key
+        if first:
+            self.board.setVisible(False)
+            self.head.setVisible(False)
+            self.rail_row.setVisible(True)
+            self.rail.setVisible(True)
+        for k, slab in self.sections.items():
+            parts.show(slab, k == key)
+        self.rail.set_figures(self.answer_of)
+        self.rail.light(key)
+        self._column_width()
+        self.scroll.verticalScrollBar().setValue(0)
+        entry = self.rail.entries.get(key)
+        if first and entry is not None and self.board.tiles.get(key) is not None and self.board.tiles[key].hasFocus():
+            entry.setFocus(Qt.FocusReason.TabFocusReason)
+
+    def close_section(self):
+        """The rail closed (‹, ✕, Esc, Back): the board again, the keyboard on the tile that was open."""
+        if self.open_key is None:
+            return
+        key, self.open_key = self.open_key, None
+        self.rail_row.setVisible(False)
+        for slab in self.sections.values():
+            parts.show(slab, False)
+        self.board.setVisible(True)
+        self.head.setVisible(True)
+        self._column_width()
+        self.scroll.verticalScrollBar().setValue(0)
+        tile = self.board.tiles.get(key)
+        if tile is not None and self.isVisible():
+            tile.setFocus(Qt.FocusReason.TabFocusReason)
+
+    # --- the quiet list (the scroll) ------------------------------------------------------------------------------ #
     def go_to(self, section):
-        """Scroll so `section`'s slab stands at the top (its line lit)."""
+        """The scroll: `section`'s slab at the top (its line lit). The board: that section opened."""
+        if self.layout_kind == "board":
+            self.open_section(section)
+            return
         slab = self.sections[section]
         self.section = section
         self.scroll.verticalScrollBar().setValue(slab.mapTo(self.body, slab.rect().topLeft()).y()
@@ -334,6 +436,8 @@ class StatsPage(QWidget):
 
     def _light_nav(self, *_args):
         """The section in view lit: the last slab whose top is above the viewport's top third (Settings' rule)."""
+        if self.layout_kind == "board":
+            return
         bar = self.scroll.verticalScrollBar()
         at = bar.value() + self.scroll.viewport().height() / 3
         lit = SECTIONS[0]
@@ -399,6 +503,8 @@ class StatsPage(QWidget):
         self.status.setVisible(False)
         for key in SECTIONS:
             self.sections[key].show_figures({})
+        self.board.show_figures({}, self.answer_of)
+        self.rail.set_figures(self.answer_of)
 
     def _show(self, language, asked, figures):
         if language != self.language or asked != self.reads:
@@ -414,4 +520,6 @@ class StatsPage(QWidget):
                        if months else "")
         for key in SECTIONS:
             self.sections[key].show_figures(figures)
+        self.board.show_figures(figures, self.answer_of)
+        self.rail.set_figures(self.answer_of)
         self._light_nav()

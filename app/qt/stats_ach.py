@@ -1,17 +1,20 @@
 """The Stats tab's Achievements (Mattias's section, #990; redrawn in the design language by STATS-ADAPT, 2026-12-17;
-Sonic 12-17: the ring, the road and *Close to unlocking* kept, the badges behind a fold): the ring to the next
-known-words milestone with its forecast and the nearest achievements beside it, the road so far as the window's stones
-on a string (cut = reached, ring = today, rock = next), and every achievement behind the fold, a line each. Rules in
-`app.services.achievements`; this only draws them. Counted from what you have now: an achievement can go away."""
+round 2, DESIGN2.md § 4: a record, not a game): the ring to the next known-words milestone with its forecast, the road
+as the window's stones on a string (cut = reached, ring = today, rock = next), then *What you have done*, a dated ledger
+newest first (a month a line, the title's name where there is one, Piyo's in its jade), *Next*: the three nearest as
+outlines with *have of need*, and the further ones behind the fold. No points, levels, totals to complete or bars on
+earned things. Rules in `app.services.achievements`; this only draws them. Counted from what you have now: an
+achievement can go away."""
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from app import theme
 from app.qt import rows, strings, style, tooltip
-from app.qt.stats_parts import Bar, Slab, label, n, plural, px, set_text, show, size, stone
+from app.qt.stats_parts import Slab, label, n, outline, px, set_text, show, size, stone
 
 ROAD_MOST = 8                   # stones on the road: the start, the newest ones, today and the next
+ROAD_EVERY = False              # DESIGN2 § 7 call 4: every stone (7b) instead of eight (7a, the lean). PROVISIONAL
 
 
 def ach_words(a):
@@ -39,16 +42,21 @@ def _whole(v):
 class Ring(QWidget):
     """The share of the way to the next milestone, as an arc; its figure and words are labels inside."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, small=False):
         super().__init__(parent)
         self.share = 0.0
-        self.setFixedSize(size("stats-ring"), size("stats-ring"))
+        self.small = small                                # the board's strip: the arc alone
+        side = size("stats-ring-small" if small else "stats-ring")
+        self.setFixedSize(side, side)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         box.addStretch(1)
         self.now = label("", "settingsfigure", self)
+        if small:
+            self.now.setVisible(False)
         self.words = label(strings.ACH_RING_WORDS, "settingsfigurecaption", self)
+        self.words.setVisible(not small)
         for w in (self.now, self.words):
             w.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(w)
@@ -65,7 +73,7 @@ class Ring(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w = px(10)
+        w = px(6 if self.small else 10)
         r = QRectF(self.rect()).adjusted(w, w, -w, -w)
         p.setPen(QPen(rows.c("accent-wash"), w))
         p.drawEllipse(r)
@@ -155,83 +163,172 @@ class Road(QWidget):
         p.end()
 
 
-class CloseList(QWidget):
-    """The nearest achievements not yet earned: a name, how far, a bar."""
+def entry_words(a):
+    """An earned achievement's words on the record: its name, with the title it was earned on when there is one."""
+    name, _desc, _state, _mark = ach_words(a)
+    return strings.ACH_ENTRY_WHAT.format(name=name, what=a["what"]) if a.get("what") else strings.ACH_ENTRY.format(name=name)
+
+
+def _record_stone(p, centre, h, piyo, seed):
+    """A record's stone: cut sapphire (the route's), or Piyo's jade gem where Piyo's practice earned it."""
+    if piyo:
+        from app.qt import settings_controls as sc
+        base, light, edge = theme.SUITE["piyo"]
+        sc.paint_gem(p, centre, h * 0.8, h, style.qcolor(base), style.qcolor(edge), style.qcolor(light))
+    else:
+        stone(p, centre, h, "cut", seed)
+
+
+class _MonthLine(QWidget):
+    """One month of the record: the year (on its first line), room for the stone the record paints on its string,
+    the month, then what happened (`ink`) with the title in `ink-dim`."""
+
+    def __init__(self, year, month, ones, parent=None):
+        super().__init__(parent)
+        self.piyo = any(a["group"] == "piyo" for a in ones)
+        self.seed = 51 + sum(int(a.get("need") or 0) for a in ones) % 23
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(px(12))
+        self.year = label(year, "statsdim", self)
+        self.year.setFixedWidth(px(64))
+        line.addWidget(self.year)
+        line.addSpacing(px(30))
+        when = label(month, "statsfig", self)
+        when.setFixedWidth(px(48))
+        line.addWidget(when)
+        for k, a in enumerate(ones):
+            if k:
+                line.addWidget(label(strings.ACH_JOIN, "statsfig", self))
+            name, _desc, _state, _mark = ach_words(a)
+            line.addWidget(label(name, "statsname", self))
+            if a.get("what"):
+                line.addWidget(label(a["what"], "statsdim", self))
+        line.addStretch(1)
+        self.setFixedHeight(size("stats-record-row"))
+        descs = "\n".join(ach_words(a)[1] for a in ones)
+        self.setToolTip(strings.ACH_ENTRY_TIP.format(desc=descs, month=month) if month else descs)
+        self.setAccessibleName(strings.ACH_ENTRY_NAME.format(month=month or strings.ACH_EARLIER,
+                                                             names=", ".join(entry_words(a) for a in ones)))
+
+    def stone_x(self):
+        return self.year.width() + px(12) + px(15)
+
+
+class Record(QWidget):
+    """*What you have done*: the earned ones as a ledger, newest first — a month a line on one string down the page,
+    each line's stone on it; the undated under *Earlier*, no month invented."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAccessibleName(strings.ACH_RECORD_NAME)
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(px(12))
-        self.rows = []
+        self.box.setSpacing(0)
+        self.lines = []
         self.made = None
-        self.none = label(strings.STATS_CLOSE_NONE, "settingsstate", self, wrap=True)
-        self.box.addWidget(self.none)
 
-    def show_close(self, close):
-        made = [(a["kind"], a["need"], a["have"]) for a in close]
+    def show_record(self, rec):
+        from app.services import stats
+        made = [(m, [(a["key"], a.get("what")) for a in ones]) for m, ones in rec["months"]] + \
+            [("", [(a["key"], a.get("what")) for a in rec["earlier"]])]
         if made == self.made:
             return
         self.made = made
-        for r in self.rows:
-            self.box.removeWidget(r)
-            r.hide()
-            r.setParent(None)
-            r.deleteLater()
-        self.rows = []
-        for k, a in enumerate(close):
-            name, desc, state, _mark = ach_words(a)
-            row = QWidget(self)
-            box = QVBoxLayout(row)
-            box.setContentsMargins(0, 0, 0, 0)
-            box.setSpacing(px(6))
-            line = QHBoxLayout()
-            line.addWidget(label(name, "statsname", row))
-            line.addStretch(1)
-            line.addWidget(label(state, "statsfig", row))
-            box.addLayout(line)
-            bar = Bar(6, row)
-            bar.set_share(a["have"] / a["need"] if a["need"] else 0)
-            box.addWidget(bar)
-            row.setToolTip(desc)
-            row.setAccessibleName(strings.ACH_NAME.format(name=name, state=state))
-            self.box.insertWidget(k, row)
-            self.rows.append(row)
-        show(self.none, not close)
+        for w in self.lines:
+            self.box.removeWidget(w)
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+        self.lines = []
+        year = None
+        for month, ones in rec["months"]:
+            shown_year = month[:4] if month[:4] != year else ""
+            year = month[:4]
+            name = stats.month_name(month)
+            line = _MonthLine(shown_year, name.split(" ")[0] if " " in name else name, ones, self)
+            self.box.addWidget(line)
+            self.lines.append(line)
+        if rec["earlier"]:
+            line = _MonthLine(strings.ACH_EARLIER, "", rec["earlier"], self)
+            self.box.addWidget(line)
+            self.lines.append(line)
+        self.update()
+
+    def paintEvent(self, _event):
+        if not self.lines:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        x = self.lines[0].x() + self.lines[0].stone_x()
+        first, last = self.lines[0].geometry().center().y(), self.lines[-1].geometry().center().y()
+        p.setPen(QPen(style.qcolor(theme.ROW_COLOURS["string"]), 1))
+        if last > first:
+            p.drawLine(QPointF(x, first), QPointF(x, last))
+        h = size("stats-record-stone")
+        for line in self.lines:
+            _record_stone(p, QPointF(x, line.geometry().center().y()), h, line.piyo, line.seed)
+        p.end()
 
 
-class _Badge(QWidget):
-    """An achievement, a line: its stone (cut = earned, rock = not yet), its name, and at the right its month or how
-    far; what it asks in its tooltip."""
+class _Outline(QWidget):
+    """A stone not yet reached: its outline alone (1 px `line-hi`, no fill), never a grey rock on this page."""
 
-    def __init__(self, a, parent=None):
+    def __init__(self, seed, parent=None):
         super().__init__(parent)
-        name, desc, state, _mark = ach_words(a)
-        if a["earned"] and a["rare"]:
-            state = f"{state} · {strings.STATS_ACH_RARE}"
-        self.earned = a["earned"]
-        self.ach = a
-        line = QHBoxLayout(self)
-        line.setContentsMargins(px(26), 0, 0, 0)
-        line.setSpacing(px(8))
-        line.addWidget(label(name, "statsname" if a["earned"] else "statsdim", self))
-        line.addStretch(1)
-        line.addWidget(label(state, "statsfig", self))
-        self.setFixedHeight(px(30))
-        self.setToolTip(strings.STATS_ACH_ROW_TIP.format(desc=desc, state=state))
-        self.setAccessibleName(strings.ACH_NAME.format(name=name, state=state))
+        self.seed = seed
+        side = size("stats-record-stone") + px(6)
+        self.setFixedSize(side, side)
 
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        h = size("stats-stone")
-        stone(p, QPointF(px(9), self.height() / 2), h * 1.45, "cut" if self.earned else "rock",
-              31 + (self.ach.get("need") or 0) % 17)
+        outline(p, QPointF(self.width() / 2, self.height() / 2), size("stats-record-stone"), self.seed)
         p.end()
 
 
+class NextUp(QWidget):
+    """*Next*: the nearest not yet earned, an outline each with *have of need*, in plain `ink-dim`; no bar."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(px(10))
+        self.grid.setVerticalSpacing(px(10))
+        self.cells = []
+        self.made = None
+
+    def show_next(self, ones, columns=3):
+        made = [(a["key"], a["have"]) for a in ones]
+        if made == self.made:
+            return
+        self.made = made
+        for w in self.cells:
+            self.grid.removeWidget(w)
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+        self.cells = []
+        for k, a in enumerate(ones):
+            name, desc, _state, _mark = ach_words(a)
+            have = strings.ACH_HAVE_OF.format(have=n(_whole(a["have"])), need=n(a["need"]))
+            cell = QWidget(self)
+            line = QHBoxLayout(cell)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(px(8))
+            line.addWidget(_Outline(61 + k, cell))
+            line.addWidget(label(name, "statsname", cell))
+            line.addWidget(label(have, "statsfig", cell))
+            line.addStretch(1)
+            cell.setToolTip(desc)
+            cell.setAccessibleName(strings.ACH_NEXT_NAME.format(name=name, have=n(_whole(a["have"])), need=n(a["need"])))
+            self.grid.addWidget(cell, k // columns, k % columns)
+            self.cells.append(cell)
+
+
 class AchievementsSection(Slab):
-    """*What's your next milestone?*"""
+    """*What's your next milestone?* — the ring and the road, then the record, then *Next* and the fold."""
 
     def __init__(self, tint, parent=None):
         super().__init__("achievements", tint, parent)
@@ -250,38 +347,32 @@ class AchievementsSection(Slab):
         forecast.addWidget(self.togo, 1000)
         forecast.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
         forecast.addStretch(1)
+        words.addStretch(1)
         words.addLayout(forecast)
         words.addSpacing(px(8))
-        words.addWidget(label(strings.STATS_CLOSE, "statshead", self.inner))
-        self.close = CloseList(self.inner)
-        words.addWidget(self.close)
+        words.addWidget(label(strings.ACH_ROAD, "statshead", self.inner))
+        self.road = Road(self.inner)
+        words.addWidget(self.road)
         words.addStretch(1)
         top.addLayout(words, 1)
         self.body.addLayout(top)
-        self.body.addSpacing(px(6))
-        self.body.addWidget(label(strings.ACH_ROAD, "statshead", self.inner))
-        self.road = Road(self.inner)
-        self.body.addWidget(self.road)
-        self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(px(28))
-        self.grid.setVerticalSpacing(px(4))
-        self.groups = {}
-        from app.services.achievements import GROUPS
-        for col, g in enumerate(GROUPS):
-            colbox = QVBoxLayout()
-            colbox.setSpacing(px(2))
-            colbox.addWidget(label(strings.ACH_GROUPS[g].upper(), "statshead", self.fold))
-            colbox.addStretch(1)
-            self.grid.addLayout(colbox, 0, col)
-            self.grid.setColumnStretch(col, 1)
-            self.groups[g] = (colbox, [])
-        self.fold_box.addLayout(self.grid)
-        self.made = None
-        self.folded.connect(lambda opened: opened and self._show_groups())
+        self.body.addWidget(style.separator(self.inner))
+        self.done_head = label("", "statshead", self.inner)
+        self.body.addWidget(self.done_head)
+        self.record = Record(self.inner)
+        self.body.addWidget(self.record)
+        self.body.addWidget(style.separator(self.inner))
+        self.next_head = label(strings.ACH_NEXT, "statshead", self.inner)
+        self.body.addWidget(self.next_head)
+        self.next = NextUp(self.inner)
+        self.body.addWidget(self.next)
+        self.further = NextUp(self.fold)
+        self.fold_box.addWidget(self.further)
+        self.folded.connect(lambda opened: opened and self._show_further())
 
     def answer(self):
         earned = sum(1 for a in self.all if a["earned"])
-        return strings.STATS_ANSWER["achievements"].format(n=earned, of=len(self.all)) if self.all else ""
+        return strings.STATS_ANSWER["achievements"].format(n=earned) if self.all else ""
 
     def show_figures(self, figures):
         from app.services import achievements, stats
@@ -301,18 +392,31 @@ class AchievementsSection(Slab):
             self.ring.set_ring(n(now), 1.0 if ahead else 0.0, strings.ACH_RING_NAME_ALL.format(now=n(now)))
         self.pace.set_about(strings.ACH_ROAD, strings.ACH_PACE.format(n=n(round(ahead["pace"])))
                             if ahead and round(ahead["pace"]) > 0 else (strings.ACH_NO_PACE if ahead else ""))
-        self.close.show_close(achievements.closest(self.all, 3) if self.all else [])
         self._show_road(achievements.road(figures, self.all) if figures else [])
-        earned = sum(1 for a in self.all if a["earned"])
-        self.set_fold(len(self.all), strings.STATS_ACH_EARNED_STATE.format(n=earned, of=len(self.all))
-                      if self.all else "")
+        rec = achievements.record(self.all)
+        set_text(self.done_head, strings.ACH_DONE_HEAD.format(n=rec["count"]))
+        show(self.done_head, rec["count"])
+        self.record.show_record(rec)
+        near = achievements.closest(self.all, 3) if self.all else []
+        self.next.show_next(near)
+        show(self.next_head, near)
+        further = self._further()
+        self.set_fold(len(further))
         if self.opened:
-            self._show_groups()
+            self._show_further()
+
+    def _further(self):
+        from app.services import achievements
+        near = {a["key"] for a in achievements.closest(self.all, 3)}
+        return [a for a in self.all if not a["earned"] and a["key"] not in near]
+
+    def _show_further(self):
+        self.further.show_next(self._further(), columns=2)
 
     def _show_road(self, road):
         from app.services import stats
         earlier = []
-        if len(road) > ROAD_MOST:                         # the start, then the newest: the road stays readable
+        if len(road) > ROAD_MOST and not ROAD_EVERY:      # the start, then the newest: the road stays readable
             tail = 2 if road[-1][0] == "next" else 1
             keep = road[-(ROAD_MOST - 2):-tail]
             earlier = road[1:len(road) - len(keep) - tail]
@@ -329,22 +433,4 @@ class AchievementsSection(Slab):
                 steps.append((strings.STATS_ROAD_MORE.format(n=len(earlier)), "", "",
                               strings.STATS_ROAD_MORE_TIP.format(names=names)))
         self.road.show_road(steps)
-
-    def _show_groups(self):
-        made = [(a["kind"], a["need"], a["earned"], a["have"], a.get("month"), a.get("rare")) for a in self.all]
-        if made == self.made:
-            return
-        self.made = made
-        for g, (colbox, badges) in self.groups.items():
-            for b in badges:
-                colbox.removeWidget(b)
-                b.hide()
-                b.setParent(None)
-                b.deleteLater()
-            badges.clear()
-            shown = [a for a in self.all if a["group"] == g]
-            shown.sort(key=lambda a: not a["earned"])     # earned first, each part in its order
-            for k, a in enumerate(shown):
-                badge = _Badge(a, self.fold)
-                colbox.insertWidget(1 + k, badge)
-                badges.append(badge)
+        self.road_steps = road

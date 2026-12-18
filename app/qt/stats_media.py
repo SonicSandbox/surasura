@@ -22,6 +22,11 @@ FIRST_WAY = {"easiest": Qt.SortOrder.AscendingOrder}              # an order's o
 #                                                                   rest the most first
 
 
+def _month_name(month):
+    from app.services import stats
+    return stats.month_name(month) if month else ""
+
+
 def unit(kind, short=False):
     return strings.STATS_UNITS.get(kind, ("episode", "ep"))[1 if short else 0]
 
@@ -271,6 +276,8 @@ class MediaSection(Slab):
         box.addWidget(self.d_sub)
         self.d_figs = Readout(3, w, compact=True)
         box.addWidget(self.d_figs)
+        self.d_then = label("", "statsname", w, wrap=True)          # W1: then → now (round 2)
+        box.addWidget(self.d_then)
         box.addSpacing(px(6))
         self.d_eps_head = label("", "statshead", w)
         box.addWidget(self.d_eps_head)
@@ -344,6 +351,7 @@ class MediaSection(Slab):
     # --- drawing ------------------------------------------------------------------------------------------------ #
     def show_figures(self, figures):
         self.rows = list(figures.get("titles") or [])
+        self.then = dict(figures.get("then_now") or {})   # W1, round 2: then → now by title
         present = [k for k in ("shows", "films", "youtube", "reading", "audio", "other")
                    if any(r.get("kind") == k for r in self.rows)]
         if self.kind not in present:
@@ -431,6 +439,10 @@ class MediaSection(Slab):
             (strings.STATS_PCT.format(pct=int(r["pct"])) if r.get("pct") is not None else "–", strings.STATS_DETAIL_KNOWN),
             (n(r.get("cards") or 0), strings.STATS_DETAIL_CARDS),
             (strings.STATS_DETAIL_HOURS_VALUE.format(h=float(r.get("hours") or 0)), strings.STATS_DETAIL_HOURS)])
+        tn = getattr(self, "then", {}).get(r["key"])
+        set_text(self.d_then, strings.STATS_THEN_NOW[tn[2]].format(then=int(tn[0]), now=int(tn[1]),
+                                                                   month=_month_name(tn[3])) if tn else "")
+        show(self.d_then, tn)
         eps = r.get("eps") or []
         set_text(self.d_eps_head, strings.STATS_DETAIL_EPS.format(unit=u))
         self.d_bars.set_values(eps, u)

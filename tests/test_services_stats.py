@@ -187,7 +187,9 @@ def test_with_no_store_the_reader_still_reads_the_known_words_and_the_rest_is_em
     assert out == {"known": {"total": 1, "undated": 0, "months": [["2026-11", 1]]}, "made": stats.EMPTY,
                    "hours": stats.EMPTY, "coverage": [], "store": False,
                    "current": {"pct": None, "titles": 0, "known": 0, "counted": 0}, "hours_finished": 0.0,
-                   "milestones": [], "piyo_keeping": True, "titles": [], "sweep": {"count": 0, "first": None}}
+                   "milestones": [], "piyo_keeping": True, "titles": [], "sweep": {"count": 0, "first": None, "title": None},
+                   "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [],
+                   "ukai": out["ukai"]}             # (round 2's figures: none without a store; Ukai's own log decides its)
     assert len(month) == 7 and (piyo is None or isinstance(piyo, dict)) and (history is None or "rounds" in history)
 
 
@@ -532,11 +534,65 @@ def test_right_answers_a_week_by_kind_the_newest_four_weeks():
 
 
 def test_a_clean_sweep_is_a_watched_episode_with_no_new_words_now():
-    items = [{"id": 1, "watched": 1, "watched_at": "2026-11-03 10:00:00"},
-             {"id": 2, "watched": 1, "watched_at": "2026-10-01 10:00:00"},
+    items = [{"id": 1, "watched": 1, "watched_at": "2026-11-03 10:00:00", "parent_folder": "夜市の味"},
+             {"id": 2, "watched": 1, "watched_at": "2026-10-01 10:00:00", "parent_folder": "こたつ日和"},
              {"id": 3, "watched": 0, "watched_at": None},
              {"id": 4, "watched": 1, "watched_at": None}]
     snaps = {1: {"unknown": 0}, 2: {"unknown": 3}, 3: {"unknown": 0}, 4: {"unknown": 0}}
-    assert stats.sweep(items, snaps, {}) == {"count": 2, "first": "2026-11"}, "unwatched not counted; no date: none"
-    assert stats.sweep(items, snaps, {2: (10, 10, 0, None)}) == {"count": 3, "first": "2026-10"}, "live numbers first"
-    assert stats.sweep([], {}, {}) == {"count": 0, "first": None}
+    got = stats.sweep(items, snaps, {})
+    assert (got["count"], got["first"]) == (2, "2026-11"), "unwatched not counted; no date: none"
+    assert got["title"] == "夜市の味", "round 2's record names the earliest dated sweep's title"
+    got = stats.sweep(items, snaps, {2: (10, 10, 0, None)})
+    assert (got["count"], got["first"], got["title"]) == (3, "2026-10", "こたつ日和"), "live numbers first"
+    assert stats.sweep([], {}, {}) == {"count": 0, "first": None, "title": None}
+
+
+# --- Round 2's figures (STATS-ADAPT 1b, DESIGN2.md § 5): from what is kept, each with its empty state ---------------- #
+def test_the_library_share_and_words_heard_read_the_last_snapshots_only():
+    """Why: W3 is running words (known over counted, every item); W2 counts a watched item's words once — an odd or
+    empty snapshot never breaks either."""
+    snaps = {1: {"known": 900, "counted": 1000}, 2: {"known": 50, "counted": 100}, 3: {"known": "x", "counted": 5},
+             4: {"known": 0, "counted": 0}}
+    assert stats.library_share(snaps) == {"known": 950, "counted": 1100}
+    assert stats.library_share({}) == {"known": 0, "counted": 0}
+    items = [{"id": 1, "watched": 1}, {"id": 2, "watched": 0}, {"id": 5, "watched": 1}]
+    assert stats.passed(items, snaps) == 1000, "unwatched and snapshot-less items add nothing"
+    assert stats.passed([], snaps) == 0
+
+
+def test_then_now_needs_thirty_days_and_five_points_and_names_its_kind():
+    """Why: W1 shows growth only when it is real — the then 30 days old or more and 5 points or more below now; a
+    title whose items all have ✓ Done reads `done`, else `added` (`prior` when kept from when the snapshots began)."""
+    from datetime import date
+    today = date(2026, 12, 17)
+    items = [{"id": 1, "parent_folder": "こたつ日和"}, {"id": 2, "parent_folder": "こたつ日和"},
+             {"id": 3, "parent_folder": "夜市の味"}, {"id": 4, "parent_folder": "北の灯台"}]
+    growth = {1: {"done": {"known": 70, "counted": 100, "at": "2026-10-01T10:00:00"}, "last": {"known": 93, "counted": 100}},
+              2: {"done": {"known": 72, "counted": 100, "at": "2026-10-03T10:00:00"}, "last": {"known": 93, "counted": 100}},
+              3: {"added": {"known": 60, "counted": 100, "at": "2026-11-01T10:00:00", "prior": True},
+                  "last": {"known": 80, "counted": 100}},
+              4: {"added": {"known": 60, "counted": 100, "at": "2026-12-10T10:00:00"}, "last": {"known": 90, "counted": 100}}}
+    out = stats.then_now(items, growth, today)
+    kotatsu = next(v for k, v in out.items() if v[2] == "done")
+    assert kotatsu == [71.0, 93.0, "done", "2026-10"]
+    assert sorted(v[2] for v in out.values()) == ["done", "prior"], "北の灯台's then is 7 days old: not shown"
+    growth[3]["last"] = {"known": 63, "counted": 100}
+    assert sorted(v[2] for v in stats.then_now(items, growth, today).values()) == ["done"], "3 points: not shown"
+    assert stats.then_now([], {}, today) == {}
+
+
+@pytest.mark.parametrize("language,words,counts", [
+    ("ja", [("やっぱり", "2026-03-02T10:00:00"), ("相変わらず", "2026-05-01T10:00:00"), ("夜市", "2024-01-05T10:00:00")],
+     {("やっぱり", "ヤッパリ"): 1000, ("やっぱり", "ヤッパ"): 204, ("相変わらず", "アイカワラズ"): 688, ("夜市", "ヨイチ"): 5000}),
+    ("zh", [("其实", "2026-03-02T10:00:00"), ("果然", "2026-05-01T10:00:00"), ("夜市", "2024-01-05T10:00:00")],
+     {("其实", "qi2shi2"): 1204, ("果然", "guo3ran2"): 688, ("夜市", "ye4shi4"): 5000}),
+])
+def test_the_word_you_needed_most_is_a_recent_word_its_readings_summed(language, words, counts):
+    """Why: W4 names words learned in the last 12 months by how often the library uses them now — a word known for
+    years never shows, however common; a word's readings add up."""
+    from datetime import date
+    entries = [{"dictForm": w, "knownStatus": "KNOWN", "created": c} for w, c in words]
+    out = stats.needed(entries, counts, date(2026, 12, 17))
+    assert [row[1] for row in out] == [1204, 688] and out[0][2] == "2026-03"
+    assert all(row[0] != "夜市" for row in out), "known since 2024: not one of the last 12 months'"
+    assert stats.needed([], counts, date(2026, 12, 17)) == [] and stats.needed(entries, {}, date(2026, 12, 17)) == []

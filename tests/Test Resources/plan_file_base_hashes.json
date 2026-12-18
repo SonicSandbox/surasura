@@ -16,7 +16,7 @@
   "plan_counts.bin": "2bd5d9c5ba1e6ace64c7e7851d3166805ad46972192c844787834285b788036f",
   "priority_learning_list.csv": "cffd283697c3a881f1f728d53180d050de18f1b631a5ecd4dd760e8491e68b49",
   "progressive_learning_list.csv": "0687003a5b7ea95159e3ff03f7bda0bb5126a0556147880ea11641a68ddeedac",
-  "reading_list_static.html": "8cb69ff62075b8092cba5fe64988217a8e10f83bc0a5183c1257a5d1a2fd6c5f",
+  "reading_list_static.html": "2e24d06330e16e96d2e17cb7add2ae95a46255134be06fdedb4901801563fb82",
   "reading_words.csv": "37de427f05e52525864c7ba4269024eb3d8cdfa1d04c9a384f64e60afd3e693d",
   "sentences.bin": "71e43ac5b5c8f69612a11cda4c13afc25dd7afe1de1ecbf0d61fa8d2ebd6076b",
   "shown.json.gz": "064a112da9ca490ecff0f6538772399b726b7fe65a4a5bfd8300bf1eb0c47db9",
@@ -34,7 +34,7 @@
   "plan_counts.bin": "6ac1a4fb70b1ace4b3bf8a9dadcbd8fafc339cb99bfaaf436eec28361109f4bd",
   "priority_learning_list.csv": "67cb59f565602598d731b64b66708e6343a9ac4f5115e0e8d7f5e549787e64a0",
   "progressive_learning_list.csv": "e295cb5627f9a75e97fda9a33bf742adb5e61f02f1c043742b532c9fa4f4fbca",
-  "reading_list_static.html": "d8a42351d9f47cb515780b4985c15c31e4076c2dea4000f30a0a26e5f362c279",
+  "reading_list_static.html": "c569b12fbb9613f48ebd770265412073442014907dfab6e1689b2ebc4e55903d",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
   "sentences.bin": "5a34024c75abbb55635f44a3d1036809b9840789518ec5b463482c34ffd37997",
   "shown.json.gz": "1b4ac53fecfe5eb45daf299788ca4b2c2e537ec8450e5e258001757d3c11da0c",
@@ -52,7 +52,7 @@
   "plan_counts.bin": "c6c47f0302a898495d959fc02dc9dfa845fab2d905f47134f709af0686487555",
   "priority_learning_list.csv": "406ceeade289e943ba03d6fd4b66d623e7ac3b112150c8b93fae370d7b9fe083",
   "progressive_learning_list.csv": "7c10b0907a03dbad5075f5cdb5bcab9f6864093a6f2103fbe5ed60393ee14851",
-  "reading_list_static.html": "3914e0cffef2e78bc1ca192c1d5cf95b25911b254b86c5e9ec0a48f92346c525",
+  "reading_list_static.html": "89492c1a55e4bd261913d69f7f9955c9bc5ef8b6e5066fdd36cb3920c0a7c565",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
   "sentences.bin": "4bf611c013456be9c7f6fc239d3d2f53c2e35ca3a0642670b7de577ec95603fd",
   "shown.json.gz": "163b92d80f2649defae8f8060de913853afc795af74ce2a97cf86b3aaa2c76cc",
@@ -70,12 +70,12 @@
   "plan_counts.bin": "c7bff39cd8c2cd6c650b862587e333c0a353b911c76abb030ef07efef1011e2c",
   "priority_learning_list.csv": "018fbbe0defbbb01d7378a3c8b01dca4fdd10535fa8ecd14fc54135ca76e53f6",
   "progressive_learning_list.csv": "9376dccb8d9c8c2b5ae045da5cbed7d470a204c67cebcaa41e8e1b6e98240d74",
-  "reading_list_static.html": "f84bf0743d41ae4666e05862d26d25d2874e308de54ac51cc92835072b4de794",
+  "reading_list_static.html": "c971d848988392f7689ab135b51151980f67e67096bd2454c981988c63a107ea",
   "reading_words.csv": "96b920e3845ed40247e0b6ceefe8c19f397ee49af3436f4bd397ebf5c53fbc92",
   "sentences.bin": "1cf2430e59f402aabf3997039845d4ace56fb04ade9931621649740f78e5c8f8",
   "shown.json.gz": "2b4f97a3f38b9956ab09522bf034efa45e7bae9fc08c547f454c55489bd1b6a7",
   "sources.json": "f0355e8ec8bf48a6f1890f26a71d5d706e65e5a843be1bc6432419ef49a838b2",
   "word_stats.json": "7c9f285755e93880578ac5feff4e905fe7832fd4d130f93ec08c3b555169da0c"
  },
- "_base": "5201e5c5d854f99eed1c5bad444ff90ede5bfeaa"
+ "_base": "9aa9fd4081f80d075ea520547a6592439a0cced3"
 }

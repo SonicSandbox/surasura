@@ -1,4 +1,4 @@
-"""The Stats tab's Media (Mattias's section, #990; redrawn in the design language by STATS-ADAPT, 2026-12-17): every
+"""The Stats tab's Media (PR 990's section; redrawn in the design language by STATS-ADAPT, 2026-12-17): every
 title of this language, filtered the learner's way — which titles (a segmented choice) and which kinds (chips), sorted
 by a column's head — six rows in sight and the rest behind the fold (filled only while it is open), the picked title
 beside the table (its new words episode by episode). The rows are `stats.titles`', the orders `stats.sort_titles`', the

@@ -1,4 +1,4 @@
-"""The Stats tab's Piyo (Mattias's section, #990; redrawn in the design language by STATS-ADAPT, 2026-12-17): how
+"""The Stats tab's Piyo (PR 990's section; redrawn in the design language by STATS-ADAPT, 2026-12-17): how
 practice with Piyo is going in this language — the last five weeks as its picture, each skill's level as five stones
 beside it, the streak and answers in the readout, and right answers a week and what trips you up behind the fold. From
 `practice_rounds.progress(detail=True)` and the rules beside `stats.read` (`piyo_mode`, `calendar`, `weekly`,

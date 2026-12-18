@@ -1,4 +1,4 @@
-"""The Stats tab (Sonic's feature 1, 2026-12-13; Mattias's #990, a main tab; redrawn in the design language by
+"""The Stats tab (Sonic's feature 1, 2026-12-13; PR 990's PR 990, a main tab; redrawn in the design language by
 STATS-ADAPT, 2026-12-17 — TheForge tracks/window/work/stats-adapt/DESIGN.md, round 2 DESIGN2.md): how far the learner
 has come in this language, read only. **The board** (Sonic 12-17: board A, no left list) — a head line, then six
 tiles (`stats_board.Board`), each a section's one figure; a press folds them into the rail and opens that section's

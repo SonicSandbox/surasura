@@ -426,7 +426,7 @@ def test_each_sort_has_its_own_order_and_a_title_with_no_figure_goes_last():
             {"title": "C", "new": None, "pct": 99.0, "lines": 90.0, "hours": 3.0, "cards": 4, "done": "2026-12"},
             {"title": "D", "new": 5.0, "pct": None, "lines": 10.0, "hours": 0.0, "cards": 0, "done": "2026-11"}]
     order = {k: [r["title"] for r in stats.sort_titles(rows, k)] for k in stats.SORTS}
-    # `lines` (Mattias's sort: the most lines followed) joins the others; B has no Known sentences yet: last
+    # `lines` (PR 990's sort: the most lines followed) joins the others; B has no Known sentences yet: last
     assert order == {"easiest": ["B", "D", "A", "C"], "known": ["C", "A", "B", "D"], "lines": ["C", "A", "D", "B"],
                      "hours": ["B", "C", "A", "D"], "cards": ["A", "C", "B", "D"], "recent": ["C", "D", "A", "B"]}
     assert len({tuple(o) for o in order.values()}) == len(order), "no two sorts the same order"

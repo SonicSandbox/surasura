@@ -479,7 +479,7 @@ class BarRows(QWidget):
             if mark:
                 figure = Link(words, "statsfig", self, icon=READING_ICON)
                 figure.setToolTip(mark)
-                figure.setAccessibleName(f"{title}: {words}")
+                figure.setAccessibleName(strings.STATS_FIGURE_NAME.format(title=title, words=words))
                 figure.setAccessibleDescription(mark)
                 figure.pressed.connect(lambda title=title: self.marked.emit(title))
             else:

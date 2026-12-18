@@ -1,4 +1,4 @@
-"""The Stats tab's Achievements (Mattias's section, #990; redrawn in the design language by STATS-ADAPT, 2026-12-17;
+"""The Stats tab's Achievements (PR 990's section; redrawn in the design language by STATS-ADAPT, 2026-12-17;
 round 2, DESIGN2.md § 4: a record, not a game): the ring to the next known-words milestone with its forecast, the road
 as the window's stones on a string (cut = reached, ring = today, rock = next), then *What you have done*, a dated ledger
 newest first (a month a line, the title's name where there is one, Piyo's in its jade), *Next*: the three nearest as

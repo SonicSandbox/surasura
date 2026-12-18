@@ -139,3 +139,35 @@ def test_an_equal_read_writes_no_bank(qapp, monkeypatch):
     page.figures = dict(figures, month="2027-01")
     page._bank("ja", 1)
     assert wait_until(lambda: len(written) == 2) and page.landed == 1
+
+
+def test_the_fifth_finish_earns_finished_five_in_its_own_month():
+    # Why: the tier is reached AT its count — exactly five finished titles earn *5 finished*, dated by the fifth
+    done = ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
+    titles = [{"key": f"w{i}", "status": "finished", "done": d, "hours": 1.0, "cards": 0} for i, d in enumerate(done)]
+    got = {a["key"]: a for a in achievements.read({"titles": titles, "month": "2026-12"})}
+    assert got["finished-5"]["earned"] and got["finished-5"]["month"] == "2026-12"
+    assert not got["finished-10"]["earned"]
+
+
+def test_each_writer_swaps_in_its_own_part_file(tmp_path, monkeypatch):
+    # Why: two bank writes at the same moment (the page's, the shell's) must never write into one temp file
+    monkeypatch.setenv("SURASURA_TEST_ROOT", str(tmp_path))
+    parts, met = [], threading.Barrier(2, timeout=5)
+    real = os.replace
+
+    def replace(src, dst):
+        parts.append(src)
+        met.wait()                                         # both have written their part before either swaps
+        try:
+            real(src, dst)
+        except OSError:
+            pass
+
+    monkeypatch.setattr(os, "replace", replace)
+    threads = [threading.Thread(target=stats.bank, args=("ja", {"month": "2026-12"})) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(parts) == 2 and parts[0] != parts[1]

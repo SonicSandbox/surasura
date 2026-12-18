@@ -1,4 +1,4 @@
-"""The Stats tab's Hours and Words & cards (Mattias's sections, #990; redrawn in the design language by STATS-ADAPT,
+"""The Stats tab's Hours and Words & cards (PR 990's sections, PR 990; redrawn in the design language by STATS-ADAPT,
 2026-12-17): each a slab — its question, the months' bars as its picture, its rows beside them, a readout, and the
 titles behind the fold. The figures are `stats.read`'s and the small rules beside it (`last_months`, `mean_lately`,
 `top_titles`, `by_kind`, `adds_up`); this only draws them. Every word here is a label: the bars paint shapes only."""
@@ -147,7 +147,7 @@ class Facts(QWidget):
         for (cell, figure, caption), (a, b) in zip(self.cells, facts):
             set_text(figure, a)
             set_text(caption, b)
-            cell.setAccessibleName(f"{a} {b}")
+            cell.setAccessibleName(strings.STATS_CELL_NAME.format(figure=a, caption=b))
 
 
 def _month(m):

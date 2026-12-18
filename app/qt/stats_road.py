@@ -10,7 +10,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QLabel, QSizePolicy, QWidget
 
-from app import theme
+from app import scrub, theme
 from app.qt import motion, rows, strings, style
 from app.qt.stats_parts import label, outline, px, size, stone
 
@@ -39,7 +39,7 @@ def fit_lines(lbl, text, width, lines):
     width = max(1, int(width))
     shown = text
     if fm.horizontalAdvance(text) > width * lines:
-        shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, int(width * lines - fm.averageCharWidth() * 2 * lines))
+        shown = fm.elidedText(scrub.shown(text), Qt.TextElideMode.ElideRight, int(width * lines - fm.averageCharWidth() * 2 * lines))
     if lbl.text() != shown:
         lbl.setText(shown)
     lbl.setWordWrap(lines > 1)
@@ -412,7 +412,7 @@ def goal_cover(p, centre, side, title, ref, dpr, on_ready=None):
         font.setWeight(QFont.Weight.DemiBold)
         p.setFont(font)
         p.setPen(rows.c("ink-faint"))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, (title or "·").strip()[:1] or "·")
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, scrub.shown((title or "·").strip()[:1] or "·"))
     p.restore()
     p.setPen(QPen(rows.c("line-hi"), 1))
     p.setBrush(Qt.BrushStyle.NoBrush)

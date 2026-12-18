@@ -3036,7 +3036,7 @@ ACH_REACH = "within reach ≈ {month}"
 ACH_REACH_NOW = "within reach now"
 ACH_REACH_LINE = "{title} · within reach about {month}"
 ACH_REACH_LINE_NOW = "{title} · within reach now"
-ACH_REACH_TIP = ("A 6+ Months title: you would know {pct} % of its words by then, at the pace it has been rising. "
+ACH_REACH_TIP = ("A Goal title: you would know {pct} % of its words by then, at the pace it has been rising. "
                  "From your Generates' own numbers.")
 ACH_NEXT_STONE_TIP = "{name}: {line}"
 STATS_FINISHED_HEAD = "What you finished · {n}"
@@ -3057,6 +3057,8 @@ STATS_GREET_MILESTONE = "{when}, and new this month: {name}."
 STATS_GREET_STEADY = "{when}, and you are still here."
 STATS_GREET_MONTH = "Month {n}"
 STATS_GREET_YEAR = "Year {n}"
+STATS_CELL_NAME = "{figure} {caption}"           # a readout cell's accessible name
+STATS_FIGURE_NAME = "{title}: {words}"         # a figure row's accessible name
 STATS_HEAD_SINCE = "Since {month}."
 ACH_BEHIND = "{n} behind you"
 ACH_NEW = "✦ new · {name}"

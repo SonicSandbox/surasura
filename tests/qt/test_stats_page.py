@@ -1,4 +1,4 @@
-"""The Stats tab (the user's mock, 2026-12-17; `app/qt/stats_page.py`): a fifth main tab in place of #990's window, read
+"""The Stats tab (the user's mock, 2026-12-17; `app/qt/stats_page.py`): a fifth main tab in place of PR 990's window, read
 only. Redrawn by STATS-ADAPT (DESIGN2/3.md): a board of six tiles, each a section's one figure; a press folds the
 board into the rail and opens that section's slab under it; Esc, Back, ‹ and ✕ give the board back.
 
@@ -139,7 +139,7 @@ def _table(media):
 
 
 def test_stats_is_a_main_tab_after_finished_and_the_old_window_and_its_door_are_gone():
-    # why: the tab replaces #990's tool window and its Settings door; two ways in would drift apart
+    # why: the tab replaces PR 990's tool window and its Settings door; two ways in would drift apart
     assert shell.TABS == ("current", "finished", "stats", "needs", "settings")
     assert strings.TABS["stats"][0] == "Stats"
     assert all(op.name != "stats" for op in windows.OPENERS), "the tool window is replaced by the tab"

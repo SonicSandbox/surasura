@@ -105,9 +105,10 @@ def _answer(monkeypatch, figures=FIGURES, asked=None, of=None):
     monkeypatch.setattr(stats, "read_needed", lambda language, *a, **k: pick(language).get("needed") or [])
 
 
-def _settle(page, before):
-    """Wait for a read to land in full: its figures drawn and its W4 (`read_needed`) step done (banked after it)."""
-    assert wait_until(lambda: page.figures is not None and len(BANKED) > before)
+def _settle(page, _before=None):
+    """Wait for a read to land in full: its figures drawn and its W4 (`read_needed`) step done (`landed`; an equal
+    read is no longer banked again, round 6)."""
+    assert wait_until(lambda: page.figures is not None and page.reads and page.landed == page.reads)
     return page
 
 
@@ -299,7 +300,7 @@ def test_a_language_switch_reads_the_new_languages_figures_both_ways(main, monke
         page.set_language(language)
         _settle(page, before)
         want = {"ja": FIGURES, "zh": FIGURES_ZH}[language]
-        assert BANKED[-1] == language
+        assert wait_until(lambda: BANKED and BANKED[-1] == language), "a new language's figures are banked"
         assert page.eyebrow.text() == strings.STATS_YOUR.format(language=strings.LANGUAGE_NAMES[language])
         assert page.board.a_count.text() == f"{want['known']['total']:,}"
         assert [r["title"] for r in page.sections["media"].rows] == [t["title"] for t in want["titles"]]
@@ -435,7 +436,8 @@ def test_hours_draws_its_readout_months_kinds_and_in_finished_by_title(main, mon
     page.board.tiles["hours"].click()
     assert page.open_key == "hours"
     hours = page.sections["hours"]
-    assert _texts(hours.readout.cells) == ["≈ 12.5 h", "≈ 3.4 h", "≈ 2.0 h", "≈ 4.2 h"]
+    # In Current: 夜市の味's 0.4 h less its 0.2 h already In Finished, and こころ's 3.0 (round 6: never counted twice)
+    assert _texts(hours.readout.cells) == ["≈ 12.5 h", "≈ 3.2 h", "≈ 2.0 h", "≈ 4.2 h"]
     assert hours.readout.cells[2][2].text() == strings.STATS_IN_FINISHED + " · " + \
         strings.STATS_N_TITLES[1].format(n=2), "a show half in Finished is one of them"
     assert hours.months.bars.months[-1] == ["2026-12", 2.5] and len(hours.months.bars.months) == 12

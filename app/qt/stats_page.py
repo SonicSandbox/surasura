@@ -307,6 +307,7 @@ class StatsPage(QWidget):
         self.language = language
         self.figures = None                               # the figures as last drawn (None: not read yet)
         self.banked_figures = None                        # the figures the bank holds (written or read)
+        self.landed = 0                                   # the last read landed in full (`reads`' number)
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
@@ -531,6 +532,7 @@ class StatsPage(QWidget):
         from app.services import stats
         if language != self.language or asked != self.reads or not self.figures:
             return
+        self.landed = asked                               # this read has landed in full (its W4 step done or failed)
         figures = self.figures
         if figures == self.banked_figures:
             return                                        # the figures the bank already holds: nothing to write (S19)

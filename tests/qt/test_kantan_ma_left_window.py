@@ -64,9 +64,11 @@ def test_connects_record_unreadable_just_now_shows_no_part_and_no_error(monkeypa
     assert unmined_words.left_out("ja", (1,)) == []
 
 
-def test_a_word_with_a_card_from_connect_now_is_not_named_and_a_failed_read_says_unreadable(real, monkeypatch):
-    # why: a word made since from another episode has its card: "not made" would send the learner looking for nothing;
-    # and a read that failed (the store busy) is the window's unreadable line, never a crash on its thread (review W1)
+def test_a_word_carded_since_from_another_episode_says_where_and_a_failed_read_says_unreadable(real, monkeypatch):
+    # why: a word made since from another episode has its card there: NOTHING-WHY (#PZW73B) names that episode rather
+    # than leaving it out (the journey shows the word with no card here, and *Mine the new words* counts it); and a
+    # read that failed (the store busy) is the window's unreadable line, never a crash on its thread (review W1)
+    import os
     from app.connect import library
     monkeypatch.setattr(ledger, "left_of", lambda language, ids, db_path=None: {i: list(LEFT) for i in ids})
     deleted = _deleted_cards("ja")
@@ -78,6 +80,9 @@ def test_a_word_with_a_card_from_connect_now_is_not_named_and_a_failed_read_says
     _store, win, _writer = real("ja", before=before)
     a, _b = deleted.ids
     w = _open(win, item_ids=(a,), label="第1話")
-    assert w.left_lines.text().splitlines() == ["魔物 · said only in a song line"]
+    with library.open_store("ja") as store:
+        other = os.path.splitext(os.path.basename(store.item(deleted.ids[1])["rel_path"]))[0]
+    assert w.left_lines.text().splitlines() == ["大衆 · " + ledger.LEFT_CARDED.format(label=other),
+                                                "魔物 · said only in a song line"]
     w._landed(("ja", None))
     assert w.none.text() == strings.UNMINED_UNREADABLE and w.left_lines.isHidden() and w.left_title.isHidden()

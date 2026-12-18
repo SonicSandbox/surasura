@@ -338,7 +338,9 @@ STRINGS = {
     # Kura-NT (based on Mattias's #454; PROVISIONAL words, his): mined, and no card made — every word it holds already
     # had one in Anki or is one you know (`feed.NOTHING`; the tip's truer words, Kura-PR2 2026-11-15, PROVISIONAL)
     "nothing": "Nothing new to mine", "nothing_n": "Nothing new to mine · {n}",
-    "tip_nothing": "It was mined, but every word in it already has a card or is one you know, so no card was made",
+    # NOTHING-WHY (§ 58 d ⭐ 2026-11-22: *…or couldn't be made: see ⋯*; PROVISIONAL words)
+    "tip_nothing": "It was mined, but no card was made: every word in it has a card, is one you know, or couldn't be "
+                   "made (see ⋯)",
     # SPOILER-SAFE (D1, PROVISIONAL words; Settings › Sentences' *Spoilers*): its words with no sentence in anything
     # you've watched — no card yet; Connect makes them after you watch it (`level.unwait`)
     "waits": "{n} words wait", "waits_one": "1 word waits",

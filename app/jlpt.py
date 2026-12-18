@@ -1,0 +1,328 @@
+"""YARDSTICK: the JLPT levels measured against the learner's own library — the Stats page's JLPT tile and section.
+
+Surasura measures the test against the library, not a deck: each level's words are the token store's own keys
+(`app/jlpt_data.py`, each OpenJLPT word read once at build by the card ladder: scripts/build_jlpt_data.py), so a
+word is
+
+- `known`    — in the known set as the analyzer and the list read it (`token_index.preview_lists`: KnownWord.json's
+               known and carded words, by key or lemma; tokenizer-free, so the window's worker can ask it);
+- `waiting`  — not known, and the library holds it (`Store.word_counts`: the counted files, as a Generate counts
+               them): it is coming up, in the order the study order meets it first;
+- `aside`    — on the Ignore, Graduated or Blacklist list, or ignored in KnownWord.json: the list leaves it out, so it
+               is neither known nor coming up;
+- `absent`   — none of these: the library doesn't hold it yet;
+- `apart`    — a word the tokenizer can't read as one word of its reading (jlpt_data's cause: a phrase, a number, a
+               homograph): never counted known, coming up or missing — one folded row a level, *n words Surasura
+               can't count yet*.
+
+Japanese only: `read` gives None for any other language (no tile, no section). Reads only; nothing here writes —
+the grid's ✓ / ⊘ are the word card's (Kotoba-K, `app/services/word_marks.py`).
+
+Costs: the table is parsed once a process (7,811 lines); `levels` is one dict lookup a word (O(J), J = 7,811);
+`cells` one level's words, sorted once; `read` one aggregate read of the store and the known lists' cached sets.
+"""
+import os
+import threading
+from collections import namedtuple
+
+LEVELS = ("N5", "N4", "N3", "N2", "N1")
+STATES = ("known", "waiting", "aside", "absent")
+
+# One OpenJLPT word: its level, spelling, reading, the store key it reaches (None when it reaches none) and how
+# (jlpt_data's "." / "form" / "kana" / "L7") — or, with no key, why (a scripts/build_jlpt_data.py CAUSES key).
+Word = namedtuple("Word", "level word reading key how")
+# A level's counts: its words in all, and how many in each state; `apart` the words Surasura can't count yet.
+Level = namedtuple("Level", "name total known waiting aside absent apart")
+# One cell of a level's grid: the word, its state, its uses in the library and where the study order meets it first
+# (a file's number in the study order; None when the last Generate's map doesn't place it).
+Cell = namedtuple("Cell", "word reading key state uses first")
+# What the Stats page reads (`read`): each level's `Level`, the library's counts and the learner's known tests,
+# kept so the section's grid reads the same numbers the tile shows.
+Figures = namedtuple("Figures", "levels counts known aside")
+
+_WORDS = []
+_LOCK = threading.Lock()
+
+
+def words():
+    """Every OpenJLPT word (`Word`), N5 first, as the table lists them: parsed once a process."""
+    with _LOCK:
+        if not _WORDS:
+            from app import jlpt_data
+            for line in jlpt_data.VOCAB.splitlines():
+                level, word, reading, lemma, key_reading, how = line.split("\t")
+                _WORDS.append(Word(level, word, reading, (lemma, key_reading) if lemma else None, how))
+        return list(_WORDS)
+
+
+def state(key, counts, known, aside):
+    """A mapped word's state (STATES): `known(key)` and `aside(key)` the learner's tests, `counts` {key: uses}."""
+    if known(key):
+        return "known"
+    if aside(key):
+        return "aside"
+    return "waiting" if counts.get(key, 0) > 0 else "absent"
+
+
+def levels(counts, known, aside=lambda key: False):
+    """[`Level`] for N5 to N1. A key two words of a level share (帰る and 返る are one word to the tokenizer) counts
+    once in that level; a word counted apart counts only in `apart`. Pure."""
+    seen = {name: {} for name in LEVELS}
+    apart = dict.fromkeys(LEVELS, 0)
+    for word in words():
+        if word.key is None:
+            apart[word.level] += 1
+        elif word.key not in seen[word.level]:
+            seen[word.level][word.key] = state(word.key, counts, known, aside)
+    out = []
+    for name in LEVELS:
+        tally = dict.fromkeys(STATES, 0)
+        for got in seen[name].values():
+            tally[got] += 1
+        out.append(Level(name, sum(tally.values()) + apart[name], tally["known"], tally["waiting"], tally["aside"],
+                         tally["absent"], apart[name]))
+    return out
+
+
+def cells(level, counts, known, aside=lambda key: False, first=None):
+    """(the level's `Cell`s, its words counted apart as `Word`s). Cells in the grid's order: known, then coming up —
+    the study order's first meeting first (`first`: {key: its first file's number}), then by uses — then set aside,
+    then not in the library; each by its uses, then its spelling. A key two words share is one cell (the first
+    word's). Pure."""
+    first = first or {}
+    rank = {name: n for n, name in enumerate(STATES)}
+    out, apart, seen = [], [], set()
+    for word in words():
+        if word.level != level:
+            continue
+        if word.key is None:
+            apart.append(word)
+            continue
+        if word.key in seen:
+            continue
+        seen.add(word.key)
+        got = state(word.key, counts, known, aside)
+        out.append(Cell(word.word, word.reading, word.key, got, counts.get(word.key, 0), first.get(word.key)))
+    out.sort(key=lambda c: (rank[c.state], c.first if c.state == "waiting" and c.first is not None else 1 << 30,
+                            -c.uses, c.word))
+    return out, apart
+
+
+def first_files(language):
+    """{key: the study order's first file's number} from the last Generate's library map (`library_frequency.json`,
+    its words' fifth number: the journey's own sort key); {} before a Generate of `language`. Reads the disk."""
+    from app import anki_match, word_list
+    out = {}
+    for name, entry in anki_match._library_words(word_list.library_path(), language).items():
+        if isinstance(name, str) and "|" in name and isinstance(entry, list) and len(entry) > 4:
+            if type(entry[4]) is int:
+                out[tuple(name.split("|", 1))] = entry[4]
+    return out
+
+
+def read(language, settings=None, store=None, user_files=None):
+    """The Stats page's JLPT read: `Figures`, or None — for a language other than Japanese, or a library with no
+    token store yet (the tile then says nothing). `store`: an open `token_index.Store` (the caller's; else the
+    language's own is opened and closed here); `user_files`: the language's User Files folder. Reads the disk: a
+    worker's call."""
+    got = _library(language, settings, store, user_files)
+    if got is None:
+        return None
+    counts, known, aside, _names = got
+    return Figures(levels(counts, known, aside), counts, known, aside)
+
+
+def _library(language, settings=None, store=None, user_files=None):
+    """(the library's {key: uses}, known(key), aside(key), the library's names) — or None (not Japanese, no store,
+    an empty one). Known as the list and the Rarity slider read it (`token_index.preview_lists`, tokenizer-free)."""
+    if language != "ja":
+        return None
+    from app import token_index
+    from app.path_utils import get_user_files_path
+    owned = store is None
+    if owned:
+        if not os.path.exists(token_index.store_path_for(language)):
+            return None
+        store = token_index.open_store(language)
+    try:
+        if not store.has_tokens():
+            return None
+        lists = token_index.preview_lists(store, language, user_files or get_user_files_path(language), "asis",
+                                          settings)
+        counts, _total = store.word_counts(settings)
+        names = frozenset(store.names_words() or ())
+    finally:
+        if owned:
+            store.close()
+    tuples = lists["known_tuples"] or frozenset()
+    lemmas = lists["known_lemmas"] or frozenset()
+    ignore = lists["ignore_set"] or frozenset()
+
+    def known(key):
+        return key in tuples or key[0] in lemmas
+
+    def aside(key):
+        return key[0] in ignore
+
+    return counts, known, aside, names
+
+
+# --- loanwords: *Mark loanwords as known…* (the word lists' action; Setup offers it once) ----------------------- #
+# One katakana loanword of the library the learner may know by sight: its spelling (what the Known mark writes), the
+# store key, its uses in the library and "easy" (ticked to start) or "tricky" (made-in-Japan English, another source
+# language: unticked).
+Loan = namedtuple("Loan", "word key uses kind")
+_LOANS = {}
+
+
+def _loan_table():
+    with _LOCK:
+        if not _LOANS:
+            from app import jlpt_data
+            for line in jlpt_data.LOANWORDS.splitlines():
+                spelling, kind = line.split("\t")
+                _LOANS[spelling] = kind
+        return _LOANS
+
+
+def loans(counts, known, aside=lambda key: False, names=frozenset()):
+    """[`Loan`] — the library's words (`counts`, {key: uses}) whose spelling is one of the table's loanwords (JMdict:
+    no kanji form, common across Japanese, 2 kana or more), not known, not set aside, and no name of the library
+    (`names`: ジェダイ, ルーク stay off) — most used first, then by spelling. A key's spelling is its lemma's own
+    letters (UniDic writes a loanword's lemma with its source: カメラ-camera) or its reading. Pure."""
+    table = _loan_table()
+    out = []
+    for key, uses in counts.items():
+        if uses <= 0 or known(key) or aside(key):
+            continue
+        lemma, reading = key
+        spelling = lemma.split("-", 1)[0]
+        kind = table.get(spelling)
+        if kind is None:
+            spelling, kind = reading, table.get(reading)
+        if kind is None or spelling in names or lemma in names:
+            continue
+        out.append(Loan(spelling, key, uses, kind))
+    out.sort(key=lambda loan: (-loan.uses, loan.word))
+    return out
+
+
+def read_loans(language, settings=None, store=None, user_files=None):
+    """The loanword sheet's list (`loans`) for `language`'s library, or None (not Japanese, no store yet). Reads the
+    disk: a worker's call."""
+    got = _library(language, settings, store, user_files)
+    if got is None:
+        return None
+    counts, known, aside, names = got
+    return loans(counts, known, aside, names)
+
+
+# --- grammar: found in the library's own lines (2.2) ------------------------------------------------------------ #
+# A point's forms (jlpt_data.GRAMMAR_FORMS, compiled at build from its pattern and checked against its own examples):
+# each form is pieces in order (a pattern's 〜 between them: anything may stand there, in the same sentence), each
+# piece tokens in a row, each token (lemma, surface) — surface None when any form of the word counts (ことにした is
+# 〜ことにする: 為る in any form), else the written form it must have where the grammar IS the form (なら, ましょう,
+# たら: Sonic, 2026-12-18 § 9 Q6). `plain`: the point is also a plain word (もの 'thing', うち 'home', ところ, わけ,
+# こと: Q7) — its count is shown with ≈ and only a sure line (the point last but sentence-final particles) is its
+# example. `found`: the point matched its own examples at build; one that didn't is counted apart, never ranked.
+Point = namedtuple("Point", "index id level pattern meaning formation plain found forms")
+_POINTS = []
+GRAMMAR_TAIL = frozenset()      # lemmas that may follow a plain-word point on a sure line (sentence-final grammar)
+
+
+def points():
+    """Every OpenJLPT grammar point (`Point`), in the table's order (its `index`): parsed once a process."""
+    global GRAMMAR_TAIL
+    with _LOCK:
+        if not _POINTS:
+            from app import jlpt_data
+            forms = {}
+            for line in jlpt_data.GRAMMAR_FORMS.splitlines():
+                index, form = line.split("\t")
+                pieces = tuple(tuple((tok.split("|") + [None])[:2] if "|" in tok else (tok, None)
+                                     for tok in piece.split(" ")) for piece in form.split(" 〜 "))
+                forms.setdefault(int(index), []).append(tuple(tuple(tuple(t) for t in p) for p in pieces))
+            for n, line in enumerate(jlpt_data.GRAMMAR.splitlines()):
+                pid, level, pattern, meaning, formation, flags = line.split("\t")
+                _POINTS.append(Point(n, pid, level, pattern, meaning, formation, "≈" in flags, "?" not in flags,
+                                     tuple(forms.get(n, ()))))
+            GRAMMAR_TAIL = frozenset(jlpt_data.GRAMMAR_TAIL.split())
+        return list(_POINTS)
+
+
+def _form_at(tokens, form):
+    """The token positions where `form` stands in one sentence's `tokens` (lemma, reading, surface, orth) — its pieces
+    in order, each one's tokens in a row, the earliest such places — or None."""
+    at, spots = 0, []
+    for piece in form:
+        n, found = len(piece), -1
+        for j in range(at, len(tokens) - n + 1):
+            if all(tokens[j + k][0] == lemma and (surface is None or tokens[j + k][2] == surface)
+                   for k, (lemma, surface) in enumerate(piece)):
+                found = j
+                break
+        if found < 0:
+            return None
+        spots.extend(range(found, found + n))
+        at = found + n
+    return spots
+
+
+def sentence_points(tokens, candidates):
+    """{point index: sure} for one sentence: each of `candidates` ([`Point`], those whose lemmas the sentence holds)
+    found in it in one of its forms — but never a point whose every token is a longer point's on this line (わけじゃない
+    is 〜わけではない's, not also 〜わけだ's: Q5), a tie going to the point with more written forms checked (〜ものなら
+    over 〜ものだ). `sure`: for a plain-word point, the point stands last but sentence-final grammar; True for the
+    rest. Pure."""
+    found = []
+    for point in candidates:
+        best = None
+        for form in point.forms:
+            spots = _form_at(tokens, form)
+            if spots is not None:
+                weight = (len(spots), sum(1 for piece in form for _l, s in piece if s is not None))
+                if best is None or weight > best[1]:
+                    best = (frozenset(spots), weight)
+        if best is not None:
+            found.append((point, best[0], best[1]))
+    out = {}
+    for point, spots, weight in found:
+        if any(o is not point and spots <= s and w > weight for o, s, w in found):
+            continue
+        sure = True
+        if point.plain:
+            last = max(spots)
+            sure = all(tok[0] in GRAMMAR_TAIL for tok in tokens[last + 1:])
+        out[point.index] = sure
+    return out
+
+
+def file_points(sentences):
+    """{point index: ([sentence numbers], [sure sentence numbers])} for one file's `sentences` ([tokens] each, the
+    token store's own, `WalkFile` order): each point's lines, found once per file on the indexer (a cache: a wipe
+    finds them again). A point is tried only on the sentences holding every lemma of one of its forms (one set
+    intersection a form): the in-order check runs on those alone. Pure."""
+    where = {}
+    for no, tokens in enumerate(sentences):
+        for tok in tokens:
+            where.setdefault(tok[0], set()).add(no)
+    tried = {}
+    for point in points():
+        if not point.found:
+            continue
+        for form in point.forms:
+            lemmas = {lemma for piece in form for lemma, _s in piece}
+            sets = [where.get(lemma) for lemma in lemmas]
+            if not all(sets):
+                continue
+            for no in set.intersection(*sorted(sets, key=len)):
+                tried.setdefault(no, set()).add(point.index)
+    every = points()
+    out = {}
+    for no in sorted(tried):
+        for index, sure in sentence_points(sentences[no], [every[i] for i in sorted(tried[no])]).items():
+            lines, sure_lines = out.setdefault(index, ([], []))
+            lines.append(no)
+            if sure:
+                sure_lines.append(no)
+    return out

@@ -946,9 +946,10 @@ LICENCE_EXCEPTIONS = {
     "Microsoft Visual C++ runtime": "none of its own: Python's LICENSE.txt (its row) states the terms it is "
                                     "redistributed under",
 }
-# Surasura's own top-level names in the built program: never matched to an installed distribution.
+# Surasura's own top-level names in the built program: never matched to an installed distribution. `vendor`: Ukai's
+# learner build (UKAI-SETUP; the same author's, GPL-3.0-or-later, its LICENSE inside `vendor/ukai`).
 OWN_ROOTS = {"app", "modules", "templates", "scripts", "samples", "defaults", "licenses", "app_entry", "tsubasa_entry",
-             "updater_helper", "base_library", "base_library.zip", "build_stamp", "build_stamp.json", ".env"}
+             "updater_helper", "base_library", "base_library.zip", "build_stamp", "build_stamp.json", ".env", "vendor"}
 # Where installed_distributions() looks (None: this Python's sys.path); the tests point it at a made-up site-packages.
 LICENCE_SITE = None
 _NOT_TEXT = (".py", ".pyc", ".pyd", ".pyi", ".dll", ".so", ".exe")

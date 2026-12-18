@@ -3954,6 +3954,23 @@ class ShellWindow(QMainWindow):
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)
         return self.ukai_pairing.extension(routes)
 
+    def ukai_chosen(self):
+        """(The door's starting thread.) Did the learner choose Ukai: *Add Ukai to your browser* pressed
+        (`ukai_chosen`), or a pairing on record (one made before that key)? Only then does the door listen for Ukai
+        (UKAI-SETUP: nothing listens for a learner who never chose it)."""
+        if self.services.settings.get().get("ukai_chosen"):
+            return True
+        pairing = getattr(self, "ukai_pairing", None)
+        return pairing is not None and pairing.paired() is not None
+
+    def want_ukai(self, on):
+        """(A worker: *Add Ukai to your browser*'s presses, True; *Forget Ukai*, False.) The learner's choice kept
+        (`ukai_chosen`, read at the next start) and said to the running door now (`door.want_ukai`: Ukai's listener
+        opened or closed)."""
+        from app import door
+        self.services.settings.set({"ukai_chosen": bool(on)})
+        door.want_ukai(on)
+
     def _ukai_allow(self, request):
         from app.qt import ukai_allow
         ukai_allow.ask(self, self.ukai_pairing, request)
@@ -5525,14 +5542,23 @@ def start_door(window):
         try:
             from app import door
             from app.path_utils import get_user_file
-            extension = None
-            if door.EXTENSION_ON:               # 鵜 Ukai's class: off until Ukai 1.0 ships with it
+            extension, listen = None, False
+            if door.EXTENSION_ON:               # 鵜 Ukai's class (its listener only for a learner who chose Ukai)
                 try:
                     extension = window.ukai_extension()
+                    listen = extension is not None and window.ukai_chosen()
                 except Exception as e:          # (the journey's door opens all the same)
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
-                       extension=extension)
+                       extension=extension, listen=listen)
+            if extension is not None:           # a press (or Forget) while it started: followed now
+                try:
+                    if window.ukai_chosen() != listen:
+                        door.want_ukai(not listen)
+                except Exception as e:
+                    applog.log("shell", f"Ukai's door: {e!r}")
+            if door.ukai_on():                  # 鵜 Ukai's folder brought to this program's Ukai (UKAI-SETUP), after the door
+                refresh_ukai()
             if _door_quit.is_set():             # (the quit came while it started, and waited past its join)
                 door.stop()
         except Exception as e:
@@ -5542,6 +5568,20 @@ def start_door(window):
     _door_starting = threading.Thread(target=run, name="journey-door-start", daemon=True)
     _door_starting.start()
     return _door_starting
+
+
+def refresh_ukai():
+    """(The door's starting thread.) The folder the learner's browser loads Ukai from, brought to the Ukai inside this
+    Surasura (`ukai_setup.refresh`: only once set up; a checked swap, the old one kept whole on any failure). Never
+    raises; logged when it changed something or failed."""
+    try:
+        from app.services import ukai_setup
+        done = ukai_setup.refresh()
+    except Exception as e:
+        done = f"failed: {e!r}"
+    if done not in ("absent", "same"):
+        applog.log("shell", f"Ukai's folder: {done}")
+    return done
 
 
 def stop_door():

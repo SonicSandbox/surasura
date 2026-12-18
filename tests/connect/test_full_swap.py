@@ -401,7 +401,7 @@ def test_a_card_whose_sentence_was_changed_by_hand_gets_a_new_card_said_once(led
 
 
 def test_a_card_connect_did_not_make_answered_a_new_card_is_never_rewritten(ledger, monkeypatch):
-    # (SWAP-ASK: decision 6 asks now — the ask and *Same card*: tests/connect/test_swap_ask.py)
+    # (FS-1: *Cards Surasura didn't make* decides — its ✎, and what SWAP-ASK left: tests/connect/test_swap_ask.py)
     monkeypatch.setattr(swap, "not_ours", lambda settings=None: swap.NEW)
     anki = _card(Anki(), "ja")                                       # flagged green, but mined by hand
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
@@ -1002,7 +1002,7 @@ def test_the_kept_copies_are_looked_at_twice_a_day_never_every_look(tmp_path, mo
     calls = []
     monkeypatch.setattr(swap, "kept_folder", lambda: str(folder))
     monkeypatch.setattr(swap, "_PURGED", {})
-    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path: calls.append(path))
+    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path, **k: calls.append(path))
     swap._purge_kept()
     swap._purge_kept()
     assert calls == [str(folder)]

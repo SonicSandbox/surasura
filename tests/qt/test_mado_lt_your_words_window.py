@@ -497,3 +497,19 @@ def test_the_delegate_reads_each_rows_mark_and_text_from_the_lists_own_model(qap
     view.viewport().repaint()
     assert marked == ["冒険", "良い"]                                          # the name: no mark
     view.close()
+
+
+def test_a_set_phrase_reads_as_its_spelling_and_is_found_by_it_never_shown_as_its_key(main):
+    # KOTOBA-32 finds 1 + 2: a phrase marked from the journey is its key in the files (良く遣るた); the row, its tip, the
+    # search and the status line say よくやった — the key is only what the window writes back
+    _write("ja", JA + [_entry("良く遣るた", anki_sync.MARKED_SOURCE, "2026-11-23T08:00:00", "よくやった", has_card=0)])
+    w = _open(main)
+    assert _shown(w)[0] == ("良く遣るた", "known")
+    index = w.shown.index(0, 0)
+    assert index.data(Qt.ItemDataRole.DisplayRole) == "よくやった   · marked in Surasura"
+    assert index.data(Qt.ItemDataRole.ToolTipRole).startswith("よくやった: known since")
+    w.search.setText("よくやった")
+    assert _shown(w) == [("良く遣るた", "known")]
+    from app.qt.word_lists_window import _line, _marked_line
+    assert "よくやった" in _marked_line(None, {"良く遣るた": ("learning",)}, {"良く遣るた": ("learning", False)}, w.spelled)
+    assert "良く遣るた" not in _line(word_lists.Change(done=["良く遣るた"]), False, w.spelled)

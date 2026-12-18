@@ -127,7 +127,8 @@ class TestFlagUI(unittest.TestCase):
     def test_library_content_collapses_to_one_button(self):
         """Phase 1 of the Content Manager redesign: the main GUI's Library Content shows a single
         'Import Content' button; the YouTube DOWNLOADER moved into the Content Manager
-        (btn_youtube is None) while the ▷ Preview button stays on the main page."""
+        (btn_youtube is None); the ▷ Preview button that stayed on the main page retired with the YouTube preview
+        (PREVIEW-RETIRE, 3.0.28)."""
         def walk(widget, out):
             for c in widget.winfo_children():
                 out.append(c); walk(c, out)
@@ -139,7 +140,7 @@ class TestFlagUI(unittest.TestCase):
         buttons = [w.cget("text") for w in libframe.winfo_children() if isinstance(w, ttk.Button)]
         self.assertEqual(buttons, ["Import Content"], "exactly one content button on the main GUI")
         self.assertIsNone(self.app.btn_youtube, "the YouTube downloader button is no longer on main")
-        self.assertIsNotNone(self.app.btn_preview, "the Preview button stays on the main GUI")
+        self.assertIsNone(getattr(self.app, "btn_preview", None), "the Preview button retired with the preview")
 
 if __name__ == '__main__':
     unittest.main()

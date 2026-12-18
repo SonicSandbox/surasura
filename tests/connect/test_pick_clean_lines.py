@@ -253,11 +253,15 @@ def test_on_the_real_files_only_a_clip_holding_another_voice_or_a_song_is_doubte
 @pytest.mark.parametrize("name, language", [("ja/library_episode.ass", "ja"), ("ja/tv_captions.ass", "ja"),
                                             ("ja/repeated_lines.ja.srt", "ja"), ("zh/night_market.srt", "zh")])
 def test_on_the_real_files_the_doubts_only_reorder_never_drop_a_word(name, language, monkeypatch):
-    """A preference only: with every word unknown, the words sent with the doubts are the words sent without them."""
+    """A preference only: with every word unknown, the words asked with the doubts are the words asked without them
+    (sent, or waiting for a line of their own: one card a line, ONE-LINE — which word of a line gets it may move)."""
     read = cues.read(os.path.join(REAL, *name.split("/")), language)
     tokens = cues.tokens(read, language)
-    sent = lambda: sorted(w["word"] for w in pick.pick(read, tokens, language, lambda key: False,
-                                                       mode="unknown")["words"])
+
+    def sent():
+        got = pick.pick(read, tokens, language, lambda key: False, mode="unknown")
+        return sorted([w["word"] for w in got["words"]] + [n["word"] for n in got["not_offered"]
+                                                            if n["reason"] == "line-taken"])
     with_doubts = sent()
     monkeypatch.setattr(pick.Around, "doubts", lambda self, at, held, language: 0)
     assert with_doubts == sent() and with_doubts

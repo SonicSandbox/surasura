@@ -530,6 +530,41 @@
         ok("another show's episode (90 % down) = 3 presses (the title, its show, the episode), each ≤ 50 ms", J.S.ep === other && p2 <= 50 && p3 <= 50, `${p2.toFixed(1)} · ${p3.toFixed(1)} ms`);
         if (rail.isOpen()) rail.close();
       }
+      { /* Ready to watch (Sonic's feature 2): on the picker's top, the episodes with the fewest new words; a row opens it */
+        if (rail.isOpen()) rail.close();
+        await press(() => rail.picker());
+        const P = rail._p, list = page.readyList();
+        ok("ready to watch: the picker's top is its group and one row an episode of the list, at most 5", list.length > 0 && list.length <= 5 && P.list[0] === "gr" && list.every((_r, k) => P.list[k + 1] === "r" + k) && list.every(([i]) => !page.ep(i).watched), `${list.length} · ${P.list.slice(0, 7).join(" ")}`);
+        P.scroll.scrollTop = 0; P.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
+        const head = P.rows.get("gr"), rows = list.map((_r, k) => P.rows.get("r" + k));
+        ok("…its header says Ready to watch", !!head && head.textContent === "Ready to watch", head ? head.textContent : "none");
+        const said = rows.map((el, k) => { const n = list[k][1], t = el ? el.querySelector(".r").textContent : ""; return n === 0 ? /^ready/.test(t) : new RegExp(`^${n} new word${n === 1 ? "" : "s"} · `).test(t); });
+        ok("…a row with none left says ready, another its new words and % known", rows.every(Boolean) && said.every(Boolean), said.join(" "));
+        const [i0] = list[list.length - 1];
+        r = await press(() => rows[rows.length - 1].click());
+        ok("…and a click on a row opens that episode, the picker closed", J.S.ep === i0 && !rail.isOpen(), `${J.S.ep} vs ${i0}`);
+        const H = page.head, kept = H.ready_list, [w0] = kept[0];
+        H.eps[w0][10] |= 1;                              /* watched on the page since the Generate: its row goes */
+        await press(() => rail.picker());
+        ok("…an episode marked watched since leaves the list", !page.readyList().some(([i]) => i === w0) && page.readyList().length === kept.length - 1 && rail._p.list.filter((k) => k[0] === "r").length === kept.length - 1, rail._p.list.slice(0, 7).join(" "));
+        rail.close(); H.eps[w0][10] &= ~1;
+        const twin = page.readyList().map(([i]) => i).find((i) => page.canPre(i) && !page.ep(i).pre.on);
+        if (twin != null) {                              /* its stone pressed in the list: its show's row shows the same */
+          await press(() => rail.picker());
+          const P2 = rail._p, k = page.readyList().findIndex(([i]) => i === twin);
+          P2.scroll.scrollTop = 0; P2.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
+          const rrow = P2.rows.get("r" + k);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          const want = page.stone(twin, twin === page.where().ep), got = rrow.querySelector(".st").outerHTML;
+          ok("…a stone pressed on a Ready to watch row is marked there at once", page.ep(twin).pre.on && got === (new DOMParser().parseFromString(want, "text/html").body.firstElementChild || {}).outerHTML, `${page.ep(twin).pre.on}`);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          rail.close();
+        }
+        delete H.ready_list;                             /* a page from before any Generate: no list in its head */
+        await press(() => rail.picker());
+        ok("…with no list (no Generate yet) the picker has no such group", !rail._p.list.includes("gr") && rail._p.list[0] !== "r0", rail._p.list.slice(0, 3).join(" "));
+        rail.close(); H.ready_list = kept;
+      }
       r = await press(() => { rail.picker(); rail.close(); });
       budget(ok, "open then close the picker with no press inside", r, ["doc", "picker"]);
       const pres = (() => { for (const s of page.shows().keys()) { /* any show folded with a pre-studied ep */ } return null; })();

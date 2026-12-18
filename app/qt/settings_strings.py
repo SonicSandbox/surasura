@@ -40,6 +40,23 @@ FORGET_UKAI = "Forget Ukai"
 FORGET_UKAI_TIP = "Ukai stops sending to Surasura at once\n• Pair it again from Ukai's menu"
 UKAI_FORGOTTEN = "Ukai is forgotten: pair it again from its menu"
 UKAI_FORGET_STUCK = "Ukai is forgotten until Surasura closes: its pairing file couldn't be removed ({why})"
+# 鵜 Ukai inside Surasura (UKAI-SETUP, 3.0.28; PROVISIONAL): one button per browser found, and Ukai's folder. No program
+# can open a browser's extensions page for it (both drop chrome:// / edge:// from their command line), so a browser's
+# press starts it and copies the page's address; the steps and a picture of the page behind the row's ?
+UKAI_BROWSERS = {"chrome": "Chrome", "edge": "Edge"}
+UKAI_BROWSER_TIP = "Opens {browser} and copies {page}\n• Paste it in the address bar"
+UKAI_FOLDER = "⎘ Folder"
+UKAI_FOLDER_TIP = "Shows Ukai's folder and copies where it is\n• Paste it after Load unpacked"
+UKAI_PAGE_COPIED = "Copied {page}: paste it in {browser}'s address bar (Ctrl+V), then Enter"
+UKAI_FOLDER_COPIED = "Copied Ukai's folder: in Load unpacked, paste it (Ctrl+V), then Select Folder"
+UKAI_SETUP_FAILED = "Ukai couldn't be set up: {why}"
+UKAI_STEPS_HEAD = "Into {browser}, once:"
+UKAI_STEPS = ("Paste <b>{page}</b> in the address bar",
+              "Turn on <b>Developer mode</b>, press <b>Load unpacked</b>",
+              "Paste Ukai's folder (⎘ Folder), then <b>Select Folder</b>",
+              "🧩 → 📌 pin 鵜 Ukai")
+UKAI_STEPS_NO_BROWSER = "Needs Chrome or Edge."
+UKAI_STEPS_AFTER = "After a Surasura update: restart the browser."
 HATO_CONNECTED = "hato {version} is connected"
 HATO_CONNECTED_PLAIN = "hato is connected"
 HATO_NOT_CONNECTED = {                       # `tools_found.open_hato` / `hato_seen`'s why -> the bar's words
@@ -260,7 +277,6 @@ DOORS = {
                               "goes into each card, Fill and Restore"),
     "extract": ("Extract…", "EPUBs and Anki decks, split into parts"),
     "youtube-downloader": ("YouTube…", "Download a video's captions straight into your library"),
-    "youtube-preview": ("Preview a video…", "Score a video against your words before you add it"),
     "koe": ("Speech settings…", "Set the API key, voice and delivery for spoken sentences"),
     "sentence-dictionary": ("Export", "Exports Surasura Corpus for Yomitan"),
     "frequency-lists": ("Add…", "Add or remove a frequency list"),
@@ -320,13 +336,14 @@ ROWS = {
                       "Same card keeps its reviews; a new card starts the word again.",
                       "swap in place same card new sentence keep reviews due date rewrite full swap better sentence "
                       "new card daily loop"),
-    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card Surasura didn't make — ⏸ suspend it
+    # (the default) or ✎ edit it (SWAP-ASK's *Ask* retired)
     "swap_not_ours": ("Cards Surasura didn't make",
-                      "Cards you made yourself, or another tool did: Surasura asks on Needs you, or does as you chose. "
-                      "Same card works only in the note type Surasura's cards use.",
-                      "Ask, or the same card, or a new card.",
-                      "swap cards you made yourself another tool not made by surasura ask same card new card "
-                      "keep reviews old cards daily loop"),
+                      "⏸ adds a new card and suspends yours; Undo brings it back. ✎ changes only its sentence, "
+                      "audio and picture, kept as a backup. Works only in Surasura's note type; otherwise ⏸.",
+                      "Suspend yours for a new card, or edit it.",
+                      "swap cards you made yourself another tool not made by surasura suspend edit same card "
+                      "new card keep reviews backup undo old cards daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
                          "Suspend + flag: never asks why, its word never mined again.",
@@ -640,9 +657,6 @@ ROWS = {
                                                           "from + Add",
                                    "Show the transcript downloader (YouTube and bilibili.tv) in + Add",
                                    "youtube transcripts download add from bilibili"),
-    "enable_youtube_preview": ("YouTube preview", "Score a video against your words before you add it",
-                               "Show 'Preview against library' and keep word counts ready.",
-                               "youtube preview score a video"),
     # YT3 (PROVISIONAL words): what it needs behind its ?, never a visible subtitle
     "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
                           "Needs the YouTube risk tick and Anki Miner’s large speech model.",
@@ -664,6 +678,9 @@ ROWS = {
              "Sends the Netflix and Disney+ subtitles you watch to your library",
              "Whether Ukai, Surasura's browser extension, is paired: pair it from Ukai's menu",
              "ukai browser extension netflix disney houseki suite subtitles pair forget"),
+    "ukai_setup": ("🧩 Add Ukai to your browser", "{steps}",      # UKAI-SETUP (3.0.28; PROVISIONAL): its ? the steps
+                   "Ukai comes with Surasura: put it in Chrome or Edge",
+                   "ukai set up install add browser chrome edge extension load unpacked developer mode folder"),
     # UKAI-YT-AUTO (PROVISIONAL): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY), and the short watch (Y4)
     "ukai_badge": ("% on Ukai's icon",
                    "On a Netflix, Disney+ or YouTube video in your library: how much of it you know. "
@@ -840,7 +857,7 @@ OPTIONS = {
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
-    "swap_not_ours": {"ask": "Ask", "same": "Same card", "new": "A new card"},         # SWAP-ASK (PROVISIONAL)
+    "swap_not_ours": {"suspend": "⏸ Suspend it", "same": "✎ Edit it"},     # SWAP-KEEP (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "spoilers": {"allowed": "Any", "next": "Next episode", "none": "None"},       # S7: r7's tiles     # SPOILER-SAFE (Sonic's words)
@@ -880,9 +897,8 @@ OPTION_TIPS = {
                           "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
-    "swap_not_ours": {"ask": "Needs you asks at each one: same card or a new card.",                   # SWAP-ASK
-                      "same": "The card keeps its reviews and due date; its sentence, audio and picture change.",
-                      "new": "A new card from the better sentence; the old one leaves your reviews."},
+    "swap_not_ours": {"suspend": "A new card; yours is suspended. Undo brings it back.",            # SWAP-KEEP
+                      "same": "Your card keeps its reviews; sentence, audio and picture change."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",
@@ -1185,7 +1201,9 @@ SETTINGS_FILES = "Surasura settings (*.json)"
 # --- WL-4: *Choose words by* and *Your word list* (WHITELIST § 3.1–3.5; the caution Sonic's Q3, the rest PROVISIONAL)
 # A row a choice silences (§ 3.3): its line in place of its help, its controls greyed
 QUIET = {"coverage": "Off while Coverage % picks your words", "list": "Off while your word list picks your words",
-         "spoilers": "Spoilers: None picks from what you've watched"}      # SPOILER-SAFE (Q7; PROVISIONAL)
+         "spoilers": "Spoilers: None picks from what you've watched",      # SPOILER-SAFE (Q7; PROVISIONAL)
+         # YT3-ROW (PROVISIONAL words): behind *Hear auto-captions*' ? while it is dimmed, never in sight
+         "speech": "Needs Anki Miner’s speech model", "speech_large": "Needs Anki Miner’s large speech model"}
 # The level's readout while another choice picks (§ 3.2), and the link to its sub-row
 READOUT_BY = {"coverage": "Coverage % picks your words: {n}% of sentences", "list": "Your word list picks your words: {n:,} to learn"}
 READOUT_BY_LIST = "Your word list picks your words"             # its count not read yet

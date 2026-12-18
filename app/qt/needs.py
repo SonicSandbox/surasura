@@ -57,7 +57,7 @@ import time
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
+from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QToolButton,
                              QVBoxLayout, QWidget)
 
 from app import library_store, path_utils, settings_manager, theme
@@ -264,7 +264,7 @@ ANSWERS = ("mark_known", "leave_known", "keep_all", "leave_them", "mine_anyway",
            "undo_swap_deleted",                                                          # FS-2 2
            "undo_swap_all", "leave_swap_all", "undo_swap_row",                           # RR-G2HMMV (2): a row's
            #                                     Undo is the card's answer too (A-5: never beside Undo all / Keep all)
-           "swap_ask_new", "swap_ask_same",                                              # SWAP-ASK
+           "swap_mend",                                                                  # SWAP-KEEP s4
            "more_cards", "keep_small",                                                   # ONB-4
            "voice_not_now",                                                              # VOICE-SETUP
            "sound_not_now",                                                              # AUDIO-FILL
@@ -282,7 +282,7 @@ PRESSED = ANSWERS + ("voice_setup", "keep_words", "ask_hato", "choose_folder", "
 # Kyou-DW: the cards whose line stands behind a ? beside the title (the Qt guide: no visible line under a title)
 ABOUT_KINDS = frozenset((service.DELETED, service.OLD_DELETES, service.MORE_CARDS,      # (ONB-4's too,
                          service.VOICE_SETUP, service.AUTO_MOVED,                        # ... VOICE-SETUP's, AUTO-SAY's,
-                         service.SWAP_ASK))                                              # ... SWAP-ASK's)
+                         service.SWAP_MEND))                                             # ... SWAP-KEEP s4's)
 
 
 class NeedsCards(QWidget):
@@ -1018,9 +1018,7 @@ class NeedsYou(QObject):
         self.find_miner = _find_miner                   # row 13: Anki Miner looked for in the gather (a worker)
         self.accept_known, self.decline_known = _accept_known, _decline_known     # #43 (each on a worker)
         self.accept_green, self.decline_green = _accept_green, _decline_green     # SWAP-GREEN b (each on a worker)
-        self.answer_swap = _answer_swap         # SWAP-ASK (on a worker; tests replace it)
-        self.drop_swaps, self.restore_swaps = _drop_swaps, _restore_swaps       # SWAP-ASK s3: the ask's ✕, its Undo
-        self.every_time = {}                    # SWAP-ASK: the ask's *Use this every time*, by its card (on: unset)
+        self.mend, self.mend_back, self.mend_answer = _mend, _mend_back, _mend_answer     # SWAP-KEEP s4 (workers)
         self.accept_spoilers, self.decline_spoilers = _accept_spoilers, _decline_spoilers    # SPOILER-SAFE D2
         self.connect_calls = {"mine_anyway": _connect_callable("actions", "mine_anyway"),
                               "check_again": _connect_callable("actions", "check_again"),     # Kantan-B2 (B4)
@@ -2552,10 +2550,6 @@ class NeedsYou(QObject):
         its watch, which takes the light look every few seconds while the card is on screen; its news (Anki answering,
         an Anki opened or closed) is `_anki_answered`'s."""
         data = entry.data or {}
-        if entry.kind == service.SWAP_ASK:
-            if "swap_ask_same" in entry.actions:        # (one answer offered: nothing chosen, no default written)
-                self._every_tick(card, box, entry)
-            return
         if entry.kind != service.ANKI_WAIT or not data.get("closed"):
             return
         if data.get("steps") or addon_steps.holding():   # 3.0.1: an install under way stays on its line (Anki closed)
@@ -2570,20 +2564,6 @@ class NeedsYou(QObject):
         watch = card.watch = addon_steps.Watch(card, addon_steps.ticker(self.win), self._anki_url, None)
         watch.answered = lambda w=watch: self._anki_answered(w.news)
         watch.arm(True, data.get("running"))
-
-    def _every_tick(self, card, box, entry):
-        """SWAP-ASK (PROVISIONAL): the ask's *Use this every time*, on (Sonic 2026-12-08: the answer becomes the
-        learner's default) — its state kept by the card's key, so a card rebuilt keeps the learner's untick."""
-        tick = QCheckBox(strings.NEEDS_SWAP_ASK_EVERY, card)
-        tick.setToolTip(strings.NEEDS_SWAP_ASK_EVERY_TIP)
-        tick.setAccessibleName(strings.NEEDS_SWAP_ASK_EVERY)
-        tick.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        tick.setCursor(Qt.CursorShape.PointingHandCursor)
-        tick.setChecked(self.every_time.get(entry.key, True))      # (before it is connected: a restored tick, no click)
-        tick.toggled.connect(lambda on, k=entry.key: self.every_time.__setitem__(k, bool(on)))
-        tick.setProperty("action", "swap_ask_every")
-        box.addWidget(tick)
-        card.every = tick
 
     def _anki_url(self):
         from app import anki_connect
@@ -2608,7 +2588,7 @@ class NeedsYou(QObject):
 
     def _do_dismiss(self, entry, _line):
         self._clear("dismiss", entry, self.connect_calls["dismiss"],
-                    entry.data.get("need_ids") or entry.data["need_id"],     # SWAP-ASK: each
+                    entry.data.get("need_ids") or entry.data["need_id"],     # (several swaps' needs: each)
                     said=strings.NEEDS_DISMISSED)
 
     def _connect_done(self, text):
@@ -3155,59 +3135,61 @@ class NeedsYou(QObject):
     def _do_leave_swap_same(self, entry, line):
         self._do_leave_swap(entry, line, strings.NEEDS_SWAP_SAME_LEFT)
 
-    # SWAP-ASK (PROVISIONAL): a swap on a card Surasura didn't make — the answer for every swap the card lists, and
-    # with *Use this every time* on, *Cards Surasura didn't make* in Settings too (the settings service)
-    def _do_swap_ask_new(self, entry, _line):
-        self._swap_answer("swap_ask_new", entry, "new", strings.NEEDS_SWAP_ASK_NEW)
+    # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17): earlier swaps' pairs — *Suspend* on a worker (each older card
+    # suspended, kept first), then a toast whose *Undo all* gives them back; a refusal (Anki closed, reviewing) keeps
+    # the card and says why
+    def _do_swap_mend(self, entry, _line):
+        lang, read_settings, ids = self.language, self.read_settings, list((entry.data or {}).get("ids") or ())
 
-    def _do_swap_ask_same(self, entry, _line):
-        self._swap_answer("swap_ask_same", entry, "same", strings.NEEDS_SWAP_ASK_SAME)
-
-    def _swap_answer(self, name, entry, given, said):
-        from app.connect import swap
-        lang, ids = self.language, list((entry.data or {}).get("ids") or ())
-        every = self.every_time.get(entry.key, True) and "swap_ask_same" in entry.actions     # (the tick shown)
-
-        def done(n):                        # (none took it: answered already — by the setting or another press)
-            self._say(said + (strings.NEEDS_SWAP_ASK_KEPT if every else "") if n else
-                      strings.NEEDS_SWAP_ASK_GONE_KEPT if every else strings.NEEDS_SWAP_ASK_GONE)
+        def done(got):
+            got = got or {}
+            if got.get("why"):
+                self._stays("swap_mend", entry)
+                self._say(got["why"])
+                return
             self.refresh()
-        if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
-            self.win.services.settings.set({swap.NOT_OURS: given})
+            if not got.get("cards"):
+                self._say(strings.NEEDS_SWAP_MEND_NONE)     # (out of reviews already: nothing to undo)
+                return
+            label, tip = strings.NEEDS_SWAP_MEND_UNDO
+            self.win.toasts.show(strings.NEEDS_SWAP_MEND_DONE.format(n=got.get("cards") or 0), long=True, buttons=[(
+                label, tip, lambda: bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang),
+                                                         then=back, failed=self._failed))])
 
-    # SWAP-ASK s3 (Sonic 2026-12-09): the ask's ✕ — its held swaps dropped (nothing answered, no default, no Anki); the
-    # card off the page at the press (`_hidden_now`, as *Not now*), the ledger written on a worker, then a toast whose
-    # Undo asks again. A write that fails, or found them answered already, puts the card back and says so.
-    def _do_swap_ask_drop(self, entry, _line):
+        def back(got):
+            got = got or {}
+            self._say(got["why"] if got.get("why") else strings.NEEDS_SWAP_MEND_BACK.format(n=got.get("back") or 0))
+        self._press("swap_mend", entry, lambda: self.mend(read_settings() or {}, lang, ids), then=done,
+                    busy=strings.NEEDS_SWAP_MEND_BUSY)
+
+    # its ✕: never asked again (nothing in Anki) — off the page at the press, the ledger written on a worker, a toast
+    # whose Undo asks again; a write that fails puts the card back and says why
+    def _do_swap_mend_drop(self, entry, _line):
         lang, key = self.language, entry.key
-        ids, words = list((entry.data or {}).get("ids") or ()), list((entry.data or {}).get("words") or ())
         self._hidden_now[key] = None
         self._landed.pop(key, None)
         self._paint()
 
-        def back():
+        def back(_changed=None):
             self._hidden_now.pop(key, None)
             self._landed.pop(key, None)
             if self._alive():
                 self.refresh()
 
-        def done(dropped):
-            if not dropped:
+        def done(changed):
+            if not changed:
                 back()
-                self._say(strings.NEEDS_SWAP_ASK_GONE)
                 return
             self._landed[key] = self._asked + 1      # the next gather reads it gone
             if self._alive():
                 self.refresh()
-            said = (strings.NEEDS_SWAP_ASK_DROPPED.format(word=words[0] or "") if len(dropped) == 1 and words else
-                    strings.NEEDS_SWAP_ASK_DROPPED_N.format(n=len(dropped)))
-            self.win.toasts.show(said, undo=lambda: bridge.run_in_worker(
-                lambda: self.restore_swaps(lang, list(dropped)), then=lambda _n: back(), failed=self._failed))
+            self.win.toasts.show(strings.NEEDS_SWAP_MEND_NO, undo=lambda: bridge.run_in_worker(
+                lambda: self.mend_answer(lang, None), then=back, failed=self._failed))
 
         def failed(info):
             back()
             self._failed(info)
-        bridge.run_in_worker(lambda: self.drop_swaps(lang, ids), then=done, failed=failed)
+        bridge.run_in_worker(lambda: self.mend_answer(lang, "dismissed"), then=done, failed=failed)
 
     # FS-2 2 (PROVISIONAL): a *Bad card*'s swap — the same `swap.act_undo`; its old card was deleted and stays so
     def _do_undo_swap_deleted(self, entry, line):
@@ -3278,22 +3260,22 @@ def _decline_known(language):
     return known_signal.decline_offer(language)
 
 
-def _answer_swap(language, ids, given):
-    """SWAP-ASK: the ask's answer for its swaps (`swap.act_answer`: the ledger, then Connect woken) -> how many took it."""
+def _mend(settings, language, ids):
+    """SWAP-KEEP s4: the mend's press (`swap.act_mend`) -> {"words", "cards"} or {"why"}."""
     from app.connect import swap
-    return swap.act_answer(language, ids, given)
+    return swap.act_mend(settings, language, ids)
 
 
-def _drop_swaps(language, ids):
-    """SWAP-ASK s3: the ask's ✕ (`swap.act_drop`: the ledger, then the swap queue) -> the ids dropped."""
+def _mend_back(settings, language):
+    """The mend's *Undo all* (`swap.act_mend_undo`) -> {"back"} or {"why"}."""
     from app.connect import swap
-    return swap.act_drop(language, ids)
+    return swap.act_mend_undo(settings, language)
 
 
-def _restore_swaps(language, ids):
-    """The ✕'s Undo (`swap.act_restore`) -> how many ask again."""
+def _mend_answer(language, answer):
+    """The mend's ✕ ("dismissed") or its Undo (None) (`swap.act_mend_answer`) -> True when it changed."""
     from app.connect import swap
-    return swap.act_restore(language, ids)
+    return swap.act_mend_answer(language, answer)
 
 
 def _accept_green(language):

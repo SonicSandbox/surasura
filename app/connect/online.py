@@ -105,6 +105,10 @@ STALE = "yt-dlp needs updating to download this video: open YouTube… and choos
 NO_FFMPEG = "Anki Miner can't find ffmpeg, which it needs to download videos."
 BILIBILI = "bilibili.tv videos can't be downloaded to make cards yet: ▶ opens its page."
 FAILED = "Its video couldn't be downloaded ({why})."
+# UKAI-FOLLOW (Sonic's yes 2026-12-17): YouTube's HTTP 403 on the download itself — one video and format at a time (the
+# next video came down in the live run), so the video's own, tried again at the next start; yt-dlp's words go to the
+# log (`_refused`), never to the learner (PROVISIONAL words)
+FORBIDDEN = "⏳ YouTube refused its download for now: tried again at the next start."
 # (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
 BILIBILI_COM = "bilibili.com"
 SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
@@ -162,6 +166,7 @@ _SAYS = (
     (re.compile(r"no (?:\w+ )?(?:captions|subtitles)|captions only|has no captions", re.I), NO_CAPTIONS, False),
     (re.compile(r"unavailable|removed|deleted|terminated|no longer available|does not exist|not available",
                 re.I), REMOVED, False),
+    (re.compile(r"HTTP Error 403", re.I), FORBIDDEN, False),     # (after the lasting reasons, before offline)
     (re.compile(r"getaddrinfo|network is unreachable|timed out|connection|resolve host|offline|errno 110|"
                 r"unable to download webpage", re.I), OFFLINE, True),
 )
@@ -513,7 +518,9 @@ def _verdict(verdict, rid, language):
 
 
 def _refused(code, message, transient):
-    """A fetch run's refusal or failure -> raises its Trouble."""
+    """A fetch run's refusal or failure -> raises its Trouble. Anki Miner's own words are logged as they came (the
+    learner reads only the plain ones)."""
+    log.info("Anki Miner's fetch failed (%s%s): %s", code, ", transient" if transient else "", str(message)[-2000:])
     if code == "YOUTUBE_REFUSED" and re.search(r"captions", message, re.I) and not re.search(r"age", message, re.I):
         raise Trouble(NO_CAPTIONS)
     if code == "YOUTUBE_REFUSED" and re.search(r"max duration|exceeds", message, re.I):

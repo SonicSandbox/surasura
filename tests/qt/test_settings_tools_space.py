@@ -377,8 +377,9 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
     # why: Space's sizes come on a worker's answer while the learner may be at a switch in an open panel above it. Its
     # lines grew Space inside the page's pass, which (Space's boxes not watched) laid the page out again at the old
     # body height: YouTube's door row, its switch just flipped, squeezed 62 -> 49 px and painted so for a turn, then
-    # sprang back, the shelf's tiles with it (L5f: in company only, as the real measure's timing fell). The answer has
-    # no AI voice in it (its size moves a foot the pass watches, which hid the bug) and is delivered by hand, in the
+    # sprang back, the shelf's tiles with it (L5f: in company only, as the real measure's timing fell; that row, the
+    # preview's, retired in 3.0.28: YouTube's next switch stands in — the re-layout never needed the door). The answer
+    # has no AI voice in it (its size moves a foot the pass watches, which hid the bug) and is delivered by hand, in the
     # same turn as the flip, the page scrolled to that row.
     from PyQt6.QtCore import QEvent, QObject, QPoint
     from app.qt import style
@@ -394,11 +395,11 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
         return real(fn, *a, then=then, failed=failed, **k)
     monkeypatch.setattr(st.bridge, "run_in_worker", held)
     # (1400 wide: the column takes Space's head at the test platform's wide font metrics)
-    page, store = make_page(dict(ALL_ON, enable_youtube_preview=False), "ja", size=(1400, 500))
+    page, store = make_page(dict(ALL_ON, youtube_hear_auto=False), "ja", size=(1400, 500))
     st.open_tool(page, "youtube")
     for _ in range(3):
         QApplication.processEvents()
-    slab, view = page.slabs["tools"], page.rows["enable_youtube_preview"]
+    slab, view = page.slabs["tools"], page.rows["youtube_hear_auto"]
     assert len(asks) == 1 and slab.space.space is None
     vp, bar = page.scroll.viewport(), page.scroll.verticalScrollBar()
     bar.setValue(view.mapTo(page.body, QPoint(0, 0)).y() - vp.height() // 2)
@@ -417,7 +418,8 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
     watch = Watch()
     view.installEventFilter(watch)
     if flipped:
-        change(view.controls[0], True)                    # its door shown (it keeps its room: the row never grows)
+        change(view.controls[0], True)                    # its switch flipped (PREVIEW-RETIRE: the row was the
+        #                                                   preview's, its door shown; now YouTube's next switch)
         store.land()
     found = tools_space.Space({"covers": FOUND.sizes["covers"], "hato": FOUND.sizes["hato"]}, FOUND.free, 0.4)
     asks[0](found)

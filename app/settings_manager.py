@@ -236,6 +236,10 @@ DEFAULT_SETTINGS = {
     # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
     # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
     "ukai_short_watch_minutes": 2,
+    # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
+    # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
+    # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.
+    "ukai_chosen": False,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",
@@ -313,11 +317,12 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
-    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): a swap on a card Surasura didn't make — "ask"
-    # (*Needs you* asks, *A new card* first), "same" (rewritten in place, its reviews kept) or "new" (a new card beside
-    # it). The ask's *Use this every time* writes the answer here. Read through `swap.not_ours` when a swap's job is
-    # made; never in a signature.
-    "swap_not_ours": "ask",
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): a swap on a card Surasura didn't make — "suspend" (⏸ the
+    # default: a new card, theirs suspended, Undo brings it back) or "same" (✎ rewritten in place, its reviews kept, its
+    # old values kept for good). SWAP-ASK's saved "new" and "ask" (its *Ask*, retired) read as "suspend"
+    # (`load_settings`; nothing rewritten until a pick). Read through `swap.not_ours` when a swap's job is made; never
+    # in a signature.
+    "swap_not_ours": "suspend",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
         # you move, with its AnkiWeb sync), the journey keeper's background Generate and AutoJunban's re-order. The
@@ -553,6 +558,10 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
             # FS-2: *Swap gives* saved off without a pick (a first save wrote every default) reads as today's default
             if user_settings.get("swap_in_place") is False and not user_settings.get("swap_in_place_chosen"):
                 settings["swap_in_place"] = DEFAULT_SETTINGS["swap_in_place"]
+            # SWAP-KEEP: SWAP-ASK's *A new card* is ⏸ *Suspend it* (the one it always was since SWAP-GREEN c), and its
+            # *Ask* (retired) reads as the default, read here
+            if user_settings.get("swap_not_ours") in ("new", "ask"):
+                settings["swap_not_ours"] = "suspend"
             # Kantan-B3: the old default of *Count as known in Anki*, saved without a pick (a first save wrote every
             # default), reads as today's default; a learner's own pick carries `known_from_anki_chosen`
             if user_settings.get("known_from_anki") == ["suspended"] and not user_settings.get("known_from_anki_chosen"):

@@ -1164,9 +1164,10 @@ def _confirmed_keys(backlog, answers, listed=None, names=None, by_word=None):
 # The journey is v3's page: J-DATA's data (`app/journey_render.py`) in J-PAGE's page (`templates/journey/`), written to
 # the same file (`REPORT_NAME`), so *Journey ↗*, a page open in a browser and its storage keep their name. The old page
 # and Zen are retired whole (J-RETIRE, Sonic 2026-11-23): no look and no switch writes another page. The old page's
-# template (`web_app.html`) stays for the YouTube preview alone, which loads it and this module's helpers above
+# template (`web_app.html`) stayed for the YouTube preview alone, which loaded it and this module's helpers above
 # (`compress_list_of_dicts`, `AnchorFinder`, `_load_source_map`, `_group_label`, `_video_link`, `open_as_app`) itself
-# (Charter S10; the dup audit's row 13).
+# (Charter S10; the dup audit's row 13); the preview retired in 3.0.28 (PREVIEW-RETIRE), so no app code loads the
+# template now — its tests and the updater's samples still read it, and its own retirement is a later step.
 JOURNEY_DIR = os.path.join("templates", "journey")
 JOURNEY_RAIL = "stepper"                       # SPEC §1.1b; D13: Stepper only at first launch, the rail stays swappable
 RAIL_MARK = "<!--JOURNEY-RAIL-->"              # where the page takes its rail, once (its data: `journey_render.MARKER`)

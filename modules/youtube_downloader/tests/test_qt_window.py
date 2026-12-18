@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The YouTube module's Qt windows (W3.4 row 4; `qt_window.py`: the transcript downloader; `qt_preview.py`: the
-preview against the library; the RUNBOOK's row 4, IK-2, IK-5, IK-15).
+"""The YouTube module's Qt window (W3.4 row 4; `qt_window.py`: the transcript downloader; the preview against the
+library retired, PREVIEW-RETIRE 3.0.28; the RUNBOOK's row 4, IK-2, IK-5, IK-15).
 
 What a wrong answer would cost: the risk acknowledgment written on open, by anything but the user's own tick, or
 reverted; Download before it is acknowledged; a file that was already in Processed handed to the library as new, or the
 new ones silently dropped; a long network run (the timestamp fill) started without asking with its count and time; a
-closed window that keeps downloading; the preview hidden because the add was refused; a playlist question that, once
-its window closed, leaves the run waiting forever; the preview's workspace left in %TEMP% after Esc (inv defect 4).
+closed window that keeps downloading.
 
 On the harness's terms (offscreen, one QApplication — the window tests' own `tests/qt/conftest.py` fixtures, imported
 here — the suite's temp SURASURA_TEST_ROOT, the network guard); yt-dlp is always faked.
@@ -34,8 +33,7 @@ import modules.youtube_downloader as yt  # noqa: E402
 from app.path_utils import get_data_path  # noqa: E402
 from modules.youtube_downloader import downloader as core  # noqa: E402
 from modules.youtube_downloader import downloader_view as view  # noqa: E402
-from modules.youtube_downloader import preview as pv  # noqa: E402
-from modules.youtube_downloader import qt_preview, qt_window, ytdlp_manager  # noqa: E402
+from modules.youtube_downloader import qt_window, ytdlp_manager  # noqa: E402
 from modules.youtube_downloader import qt_strings as S  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -396,218 +394,19 @@ def test_the_modules_opener_opens_the_qt_window_and_keeps_one(main):
     assert w.on_complete == handed.append
 
 
-# ====================================================================================================================
-# The preview
-# ====================================================================================================================
-@pytest.fixture
-def run_preview(monkeypatch):
-    """`preview.run_preview` replaced: records each call, answers from `outcome` (a function of the call)."""
-    calls = []
-    box = {"outcome": lambda call: pv.Outcome(html="preview.html")}
-
-    def fake(url, lang, add_front, ask_playlist, status, should_stop=None, **_kw):
-        call = dict(url=url, lang=lang, add=add_front, ask=ask_playlist, status=status, stop=should_stop)
-        calls.append(call)
-        status(pv.LOOKING_UP)
-        return box["outcome"](call)
-    monkeypatch.setattr(pv, "run_preview", fake)
-    reports = []
-    monkeypatch.setattr(pv, "open_report", lambda path, app_mode=False: reports.append((path, app_mode)))
-    cleaned = []
-    monkeypatch.setattr(pv, "cleanup_workspace", lambda: cleaned.append(True))
-    return calls, box, reports, cleaned
-
-
-def _preview(main):
-    return qt_preview.open(main)
-
-
-def test_the_preview_is_wired_tipped_and_named(main):
-    w = _preview(main)
-    found, walked = problems(w)
-    assert walked == 2 and found == []                               # the add toggle and Preview
-    assert w.windowTitle() == "Preview Against Library — Surasura"
-    assert not w.add_front.isChecked() and "Current" in w.add_front.text()
-
-
-def test_enter_in_the_link_starts_a_preview_and_it_opens(main, run_preview):
-    calls, _box, reports, _c = run_preview
-    w = _preview(main)
-    w.link.setText(f"  {VIDEO} ")
-    QTest.keyClick(w.link, Qt.Key.Key_Return)
-    assert wait_until(lambda: not w.running and reports)
-    assert calls[0]["url"] == VIDEO and calls[0]["lang"] == "ja" and calls[0]["add"] is False
-    assert reports == [("preview.html", False)] and w.status.text() == S.PREVIEW_OPENED
-    assert main.sets == []                                           # the add choice is never saved
-
-
-def test_a_refused_add_still_opens_the_preview_and_says_why(main, run_preview):
-    calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(html="preview.html", note=pv.STORE_BUSY)
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports)
-    assert calls[0]["add"] is True and w.status.text() == S.PREVIEW_NOT_ADDED.format(why=pv.STORE_BUSY)
-
-
-def test_an_added_transcript_is_named_in_the_line(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(html="preview.html", added=("a.txt",))
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports)
-    assert w.status.text() == S.PREVIEW_ADDED.format(what=S.files(1))
-
-
-def test_an_error_opens_nothing_and_says_it(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(error=pv.ALREADY_IN_LIBRARY)
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    assert reports == [] and w.status.text() == pv.ALREADY_IN_LIBRARY
-
-
-def _asking(box, answers):
-    def outcome(call):
-        answers.append(call["ask"](4))
-        return pv.Outcome(html="preview.html") if answers[-1] is not None else pv.Outcome()
-    box["outcome"] = outcome
-
-
-def test_the_playlist_question_esc_is_just_this_video(main, run_preview):
-    _calls, box, reports, _c = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    card = _confirm(w)
-    assert "4 videos" in card.body.text() and card.yes.text() == S.PLAYLIST_FULL and card.no.text() == S.PLAYLIST_ONE
-    _esc()
-    assert wait_until(lambda: not w.running)
-    assert answers == [False] and reports
-
-
-def test_the_playlist_question_full_playlist(main, run_preview):
-    _calls, box, _reports, _c = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    _confirm(w).yes.click()
-    assert wait_until(lambda: not w.running) and answers == [True]
-
-
-def test_closing_with_the_question_open_ends_the_run_and_cleans_the_workspace(main, run_preview):
-    calls, box, reports, cleaned = run_preview
-    answers = []
-    _asking(box, answers)
-    w = _preview(main)
-    w.link.setText(VIDEO + "&list=PLabcdefghijk")
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    w.close()
-    assert wait_until(lambda: answers == [None])
-    assert reports == [] and calls[0]["stop"]() is True
-
-
-def test_a_preview_finishing_after_its_window_closed_never_opens(main, run_preview, tmp_path):
-    calls, box, reports, _c = run_preview
-    release = threading.Event()
-    workspace = tmp_path / "ws_late"
-    workspace.mkdir()
-
-    def late(call):
-        release.wait(5)
-        return pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    box["outcome"] = late
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: calls)
-    w.close()
-    release.set()
-    assert wait_until(lambda: not workspace.exists())                # its own run removed it (AD4-3)
-    assert reports == []
-
-
-def test_esc_cleans_the_workspace(main, run_preview, tmp_path):
-    _calls, box, reports, _c = run_preview
-    workspace = tmp_path / "ws_esc"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and reports) and workspace.exists()
-    QTest.keyClick(w, Qt.Key.Key_Escape)
-    assert w.gone and wait_until(lambda: not workspace.exists())
-
-
-def test_no_list_asks_for_a_generate_and_previews_when_it_lands(main, run_preview, monkeypatch):
-    from app.services import generate as G
-    calls, box, reports, _c = run_preview
-    box["outcome"] = lambda call: (pv.Outcome(error=pv.NO_CACHE, generate=True) if len(calls) == 1
-                                   else pv.Outcome(html="preview.html"))
-    generated = []
-    monkeypatch.setattr(main.services, "generate", lambda: generated.append(True))
-    w = _preview(main)
-    w.add_front.click()
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    assert _confirm(w).body.text() == pv.NO_CACHE
-    _confirm(w).yes.click()
-    assert wait_until(lambda: generated) and w.status.text() == S.GENERATING
-    state = G.State(G.CURRENT, None, None, None, None, None, None, 1)
-    main.bridge.generate_changed.emit(state)                         # "current" before it ran: not this Generate's
-    QApplication.processEvents()
-    assert len(calls) == 1
-    main.bridge.generate_changed.emit(state._replace(state=G.RUNNING, seq=2))
-    main.bridge.generate_changed.emit(state._replace(seq=3))
-    assert wait_until(lambda: len(calls) == 2 and reports)
-    assert calls[1]["url"] == VIDEO and calls[1]["add"] is True
-
-
-def test_no_list_and_no_thanks_starts_nothing(main, run_preview, monkeypatch):
-    calls, box, _reports, _c = run_preview
-    box["outcome"] = lambda call: pv.Outcome(error=pv.OTHER_LANGUAGE, generate=True)
-    monkeypatch.setattr(main.services, "generate", lambda: pytest.fail("generated"))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: _confirm(w) is not None)
-    _esc()
-    assert w.status.text() == pv.OTHER_LANGUAGE and len(calls) == 1
-
-
-def test_the_modules_opener_opens_the_qt_preview(main):
-    w = yt.open_preview(main)
-    assert isinstance(w, qt_preview.PreviewWindow) and yt.open_preview(main) is w
-
-
 # --- no Tk ---------------------------------------------------------------------------------------------------------- #
-def test_both_windows_open_without_tkinter(tmp_path):
+def test_the_window_opens_without_tkinter(tmp_path):
     script = (
         "import json, sys\n"
         "from PyQt6.QtWidgets import QApplication\n"
         "from app.qt import shell\n"
         "app = QApplication(['yt-no-tk'])\n"
         "services = shell.Services(); win = shell.open_window(app, services); win.show()\n"
-        "import modules.youtube_downloader as yt, modules.youtube_downloader.preview\n"
-        "a = yt.open_downloader(win); b = yt.open_preview(win); app.processEvents()\n"
-        "print(json.dumps([type(a).__name__, type(b).__name__, sorted(m for m in sys.modules if 'tkinter' in m),\n"
+        "import modules.youtube_downloader as yt\n"
+        "a = yt.open_downloader(win); app.processEvents()\n"
+        "print(json.dumps([type(a).__name__, sorted(m for m in sys.modules if 'tkinter' in m),\n"
         "                  'app.analyzer' in sys.modules]))\n"
-        "a.close(); b.close(); win.close(); services.shutdown(0.5)\n"
+        "a.close(); win.close(); services.shutdown(0.5)\n"
         "shell.quiet_exit(workers_ms=5000, gone=(win,))\n")   # the app's own quit: the windows deleted and no pool
     #                                     worker left before Python's teardown (closed but left to it, the main window
     #                                     crashed the exit, 0xC0000005: junban's twin, 07fbcea; flakes-2026-11-05 #6)
@@ -618,9 +417,9 @@ def test_both_windows_open_without_tkinter(tmp_path):
     proc = subprocess.run([sys.executable, "-c", script], cwd=str(tmp_path), env=env, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=180)
     assert proc.returncode == 0, proc.stderr[-3000:]
-    a, b, tk, analyzer = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert (a, b, tk) == ("DownloaderWindow", "PreviewWindow", [])
-    assert analyzer is False                      # the preview's pipeline never loads the analyzer here (AD4-2)
+    a, tk, analyzer = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert (a, tk) == ("DownloaderWindow", [])
+    assert analyzer is False                      # the window never loads the analyzer (AD4-2)
 
 
 # ====================================================================================================================
@@ -971,117 +770,6 @@ def test_open_the_log_before_any_run_says_there_is_none(main, opened):
     assert wait_until(lambda: w.status.text() == S.NO_LOG) and opened == []
 
 
-# ====================================================================================================================
-# The fix round (2026-10-14): the preview's scoring in a child, its fetch a job (AD4-2, IK-29, IK-31); a workspace per
-# run (AD4-3); nothing started on a thread at close (IK-28)
-# ====================================================================================================================
-_FAKE_SCORER = r'''
-import json, sys, time
-mode, out = sys.argv[1], sys.argv[sys.argv.index("--out") + 1]
-if mode == "hang":
-    time.sleep(60)
-open(out, "w", encoding="utf-8").write("<html></html>")
-print("@result " + json.dumps({"html": out}), flush=True)
-'''
-
-
-@pytest.fixture
-def real_pipeline(monkeypatch, tmp_path):
-    """The real `run_preview` and `Runs` behind the window: a cached list for Japanese, yt-dlp's lookup and download
-    faked, the scoring child a stand-in script (the analyzer must never be called in this process), the report
-    recorded."""
-    path = pv.library_index_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"settings": {"min_count": 2, "total_tokens": 1000, "language": "ja"}, "words": {}}, f)
-    monkeypatch.setattr(core, "_probe", lambda url, log: {"_type": "video", "id": "dQw4w9WgXcQ"})
-    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
-
-    def extract(urls, ws, lang, channel_first, log, should_stop=None):
-        with open(os.path.join(ws, f"{names('ja')[0]} [dQw4w9WgXcQ].txt"), "w", encoding="utf-8") as f:
-            f.write(names("ja")[1])
-    monkeypatch.setattr(core, "extract", extract)
-    monkeypatch.setattr(pv, "analyze_transcript", lambda *a: pytest.fail("scored in the window's process"))
-    script = tmp_path / "fake_scorer.py"
-    script.write_text(_FAKE_SCORER, encoding="utf-8")
-    box = {"mode": "ok", "reports": []}
-    monkeypatch.setattr(pv, "child_argv", lambda lang, out, transcripts, frozen=None: [str(script), box["mode"],
-                                                                                        "--out", out] + transcripts)
-    monkeypatch.setattr(pv, "open_report", lambda path, app_mode=False: box["reports"].append(path))
-    return box
-
-
-def test_the_windows_preview_fetches_in_a_job_and_scores_in_a_child(main, real_pipeline):
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and real_pipeline["reports"], timeout=60)
-    [report] = real_pipeline["reports"]
-    assert os.path.basename(report) == "preview.html" and w.status.text() == S.PREVIEW_OPENED
-    youtube = [v for v in main.services.registry.snapshot() if v.kind == "youtube"]
-    assert [v.state for v in youtube] == ["done", "done"] and all(v.on_quit == "cancel" for v in youtube)
-    assert youtube[1].pid                                            # the scoring was a process of its own
-
-
-def test_closing_while_the_child_scores_ends_it_and_removes_the_runs_workspace(main, real_pipeline, monkeypatch):
-    real_pipeline["mode"] = "hang"
-    made, real_new = [], pv.new_workspace
-    monkeypatch.setattr(pv, "new_workspace", lambda: made.append(real_new()) or made[-1])
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: any(v.kind == "youtube" and v.pid for v in main.services.registry.live()), timeout=30)
-    w.close()
-    assert wait_until(lambda: not main.services.registry.live("youtube"), timeout=30)
-    assert wait_until(lambda: made and not os.path.exists(made[0]))      # removed by its own run as it ended
-    assert real_pipeline["reports"] == []
-    [scoring] = [v for v in main.services.registry.snapshot() if v.kind == "youtube" and v.pid]
-    assert scoring.cancelled
-
-
-def test_an_opened_previews_workspace_stays_until_its_window_closes(main, real_pipeline):
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running and real_pipeline["reports"], timeout=60)
-    workspace = os.path.dirname(real_pipeline["reports"][0])
-    assert os.path.isfile(real_pipeline["reports"][0])
-    w.close()
-    assert wait_until(lambda: not os.path.exists(workspace))
-
-
-def test_a_run_that_opened_nothing_removes_its_workspace_at_once(main, run_preview, tmp_path):
-    _calls, box, _reports, _c = run_preview
-    workspace = tmp_path / "ws_failed"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(error=pv.NO_TRANSCRIPT, workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    assert not workspace.exists() and not w.gone
-
-
-def test_closing_the_preview_starts_no_thread_and_imports_nothing(main, run_preview, tmp_path, monkeypatch):
-    # IK-28: a thread started (or a module imported) as the window closes could still be running Python as the app's
-    # process ends (the 0xC0000005 at exit).
-    _calls, box, _reports, _c = run_preview
-    workspace = tmp_path / "ws_opened"
-    workspace.mkdir()
-    box["outcome"] = lambda call: pv.Outcome(html=str(workspace / "preview.html"), workspace=str(workspace))
-    w = _preview(main)
-    w.link.setText(VIDEO)
-    w.go.click()
-    assert wait_until(lambda: not w.running)
-    started = []
-    real_start = threading.Thread.start
-    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self.name) or real_start(self))
-    before = set(sys.modules)
-    w.close()
-    assert started == [] and set(sys.modules) == before
-    assert wait_until(lambda: not workspace.exists())                # the kept one goes on a pool worker
-
-
 def test_W32_2_the_done_line_links_to_the_new_arrivals_tray(main, fake_ytdlp, monkeypatch):
     # IK-L1-2: with a library (the tray there), the line says where the transcripts went and its link opens the tray
     trays = []
@@ -1110,26 +798,6 @@ def test_open_folder_paints_its_arc_before_the_folder_is_looked_for_and_opened(m
     work = handed.at("work")
     assert work.shown and work.painted >= 1
     assert wait_until(lambda: opened and not corner_turning(w))
-
-
-def test_preview_paints_its_arc_before_its_run_starts_and_is_never_greyed(main, run_preview, monkeypatch):
-    # *Preview* greyed with no words until the run's first step: its arc now turns from the press (painted before the
-    # run's thread starts) until the run ends; the steps' words come as before.
-    from tests.qt.press_handover import Paints, arc_turning
-    _calls, _box, reports, _c = run_preview
-    w = _preview(main)
-    assert QTest.qWaitForWindowExposed(w)
-    paints, seen, real = Paints(w.go), [], qt_preview.threading.Thread
-
-    def watched(*args, **kw):
-        seen.append((arc_turning(w.go), paints.n, w.go.isEnabled()))
-        return real(*args, **kw)
-    monkeypatch.setattr(qt_preview.threading, "Thread", watched)
-    w.link.setText(VIDEO)
-    w.go.click()
-    shown, painted, enabled = seen[0]
-    assert shown and painted >= 1 and enabled
-    assert wait_until(lambda: not w.running and reports and not arc_turning(w.go))
 
 
 # ====================================================================================================================

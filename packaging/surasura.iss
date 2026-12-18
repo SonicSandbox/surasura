@@ -83,6 +83,8 @@ Filename: "{app}\Surasura.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Fl
 ; An install over an older one: its bundled samples go first (Inno never removes a file the new Setup lacks),
 ; so *Try it with samples first* copies only this version's (Hon-SM, 2026-11-10: 3.0 ships new samples).
 Type: filesandordirs; Name: "{app}\_internal\samples"
+; Ukai inside (UKAI-SETUP): only this version's files, so its refresh copies no file an older Ukai left behind.
+Type: filesandordirs; Name: "{app}\_internal\vendor"
 
 [UninstallDelete]
 ; What a one-click update may have added that Setup never logged: exactly these, never a wildcard on {app} (E2).

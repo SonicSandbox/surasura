@@ -236,15 +236,6 @@ def test_a_refusal_ends_yt_dlp_at_once_instead_of_asking_for_every_video_left():
     assert isinstance(done, subprocess.CompletedProcess)
 
 
-def test_preview_says_the_hold_never_no_captions(tmp_path):
-    # why (review 4): "No transcript found" would send the learner looking for captions that are there
-    from modules.youtube_downloader import preview
-    youtube_hold.hold()
-    txts, why = preview.fetch_here(VIDEO, VIDEO, "ja", str(tmp_path), extract=lambda *a, **k: None,
-                                   ensure=lambda log: True)
-    assert txts == [] and why == youtube_hold.words(youtube_hold.held())
-
-
 # --- round 2 ------------------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("args, youtube", [
     (["-J", VIDEO], True), (["-J", "https://youtu.be/lecture0001"], True),

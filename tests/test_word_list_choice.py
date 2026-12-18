@@ -108,7 +108,8 @@ def test_the_rows_a_choice_silences_are_these_and_no_others():
     """§ 3.3's table: Level and Automatic's floor go quiet for both; the floor and every-word only for the list."""
     assert catalog.QUIET == {"level": ("coverage", "list"), "auto_max_words": ("coverage", "list"),
                              "min_count": ("list",), "connect_every_word": ("list",),
-                             "connect_sentence_dial": ("spoilers",)}         # SPOILER-SAFE: *Spoilers: None* (Q7)
+                             "connect_sentence_dial": ("spoilers",),         # SPOILER-SAFE: *Spoilers: None* (Q7)
+                             "youtube_hear_auto": ("speech", "speech_large")}   # YT3-ROW: no speech model (the look's)
     quiet = lambda mode: {r.id for r in catalog.ROWS if catalog.quiet(r, {"strategy": mode}, "ja")}  # noqa: E731
     assert quiet("freq") == set()
     assert quiet("coverage") == {"level", "auto_max_words"}

@@ -118,7 +118,7 @@ WAS_IN = {**{id_: "junban" for id_ in (
 # release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
 PENDING_OPENERS = {
     "apkg_known": "W3.4 row 2", "migaku": "W3.4 row 2", "jiten": "W3.4 row 2",
-    "anki": "W3.4 row 3", "youtube-preview": "W3.4 row 4", "koe": "W3.4 row 4",
+    "anki": "W3.4 row 3", "koe": "W3.4 row 4",
     "backfill": "W3.4 row 5", "junban": "W3.4 row 6", "put-back": "W3.4 row 6",
 }
 
@@ -132,6 +132,7 @@ _WORDS = "app.qt.settings_ch_words"
 _SENTENCES = "app.qt.settings_ch_sentences"     # (S7's pictures are their rows' own controls: the rows stay hidden)
 FILLED_BY = {
     "anki_connection": _LIVE, "hato": _LIVE, "ukai": _LIVE, "jimaku": _LIVE, "anilist": _LIVE, "more_from_houseki": _LIVE,
+    "ukai_setup": _LIVE,                        # UKAI-SETUP: Ukai inside Surasura, its buttons + steps
     "connect_needs_miner": _LIVE,               # row 13
     "export_frequency_list": _LIVE, "export_reading_words": _LIVE, "export_sentence_list": _LIVE,
     "logs": _LIVE, "data_credits": _LIVE, "version": _LIVE,
@@ -242,7 +243,13 @@ QUIET = {"level": ("coverage", "list"),             # the band picks nothing
          "auto_max_words": ("coverage", "list"),    # Automatic's floor
          "min_count": ("list",),                    # Coverage keeps it as its floor; the list mines a word said once
          "connect_every_word": ("list",),           # the list beats it
-         "connect_sentence_dial": ("spoilers",)}    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
+         "connect_sentence_dial": ("spoilers",),    # SPOILER-SAFE (Q7): *Spoilers: None* has no episode's own line
+         "youtube_hear_auto": ("speech", "speech_large")}   # YT3-ROW: no speech model YT3's gate hears with
+# YT3-ROW (Sonic 12-17): a quiet mode -> the page's ctx token that silences it (`Live._read_speech`:
+# `hearing.model_missing` on a worker as Settings shows), and the modes whose line stands behind the row's ?, never in
+# sight (no subtitle line: the row dims, its ? says what it needs)
+SPEECH = {"speech": "speech:none", "speech_large": "speech:small"}
+QUIET_ASIDE = frozenset(SPEECH)
 
 
 def quiet(row, settings, language, ctx=None):
@@ -250,6 +257,8 @@ def quiet(row, settings, language, ctx=None):
     modes = QUIET.get(row.id)
     if not modes:
         return None
+    if "speech" in modes:
+        return next((mode for mode in modes if SPEECH[mode] in (ctx or ())), None)
     if "spoilers" in modes:
         from app.connect.sentences import spoilers_of, NONE
         return "spoilers" if spoilers_of(settings) == NONE else None
@@ -625,10 +634,10 @@ ROWS = (
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md):
     # *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "flags", "choice", ("swap_in_place",), options=(True, False), adv=True, when=_CONNECT),
-    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): what Swap gives a card Surasura didn't make —
-    # *Ask* (the default: *Needs you* asks, and its *Use this every time* writes the answer here), *Same card*, *A new
-    # card*; shown while *Swap gives* is *Same card* (with *A new card* every swap is a new card: nothing to ask)
-    _row("swap_not_ours", "flags", "choice", ("swap_not_ours",), options=("ask", "same", "new"), adv=True, sub=True,
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card Surasura didn't make — ⏸ *Suspend it*
+    # (the default: a new card, theirs suspended), ✎ *Edit it* (in place, kept as a backup); SWAP-ASK's *Ask* retired
+    # (this tuple is `swap.NOT_OURS_CHOICES`); shown while *Swap gives* is *Same card* (with *A new card* every swap is ⏸)
+    _row("swap_not_ours", "flags", "choice", ("swap_not_ours",), options=("suspend", "same"), adv=True, sub=True,
          when=_all(_CONNECT, _on("swap_in_place"))),
     # Kantan-B2 (PROVISIONAL): the words whose cards you deleted in Anki, never made again — each with *Allow again*
     _row("unmined_words", "flags", "door", adv=True, when=_CONNECT, door=("unmined-words",)),
@@ -741,15 +750,16 @@ ROWS = (
     _row("ai_audio", "tools", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"),
          group="in_surasura", when=_all(_module("modules.irodori"), _ja)),
     _row("enable_youtube_transcripts", "tools", "toggle", ("enable_youtube_transcripts",), when=_YOUTUBE),
-    # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on
-    _row("enable_youtube_preview", "tools", "toggle", ("enable_youtube_preview",), when=_YOUTUBE,
-         door=("youtube-preview",)),
+    # a9.1: *Add from* went (Extract… and YouTube… are in + Add). PREVIEW-RETIRE (3.0.28, Sonic 12-17): the YouTube
+    # preview's switch and its *Preview a video…* door went; a video's score moves to Ukai (UKAI-SCORE, spec pending)
     # YT3 (3.0.28, Sonic 12-13: on by default; PROVISIONAL words): a video with YouTube's automatic captions only waits
     # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
     # and the large model already there (never downloads one), so the switch alone is enough here
     _row("youtube_hear_auto", "tools", "toggle", ("youtube_hear_auto",), when=_YOUTUBE),
     _row("hato", "tools", "status", group="houseki"),
-    _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: off until Ukai 1.0; under hato's name
+    _row("ukai", "tools", "status", when=_module("ukai_on")),       # UKAI-S2: with the door's switch; under hato's name
+    # UKAI-SETUP (3.0.28): Ukai ships inside Surasura — its browser buttons, its folder, the steps behind its ?
+    _row("ukai_setup", "tools", "custom", when=_module("ukai_on")),
     # UKAI-YT-AUTO (PROVISIONAL words): Ukai's options, the same here and in Ukai (UKAI-SYNC-2WAY: the last change wins,
     # `modules/ukai/say.py`) — In Ukai (no say here yet), On, Off — and Y4's short watch, Surasura's own (0: never).
     # Train 146: in Ukai's panel (`settings_tools.ROWS_OF`; the revamp's seam), the three under → UKAI
@@ -802,6 +812,8 @@ NOT_SHOWN = {
     "ukai_badge_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
     "ukai_auto_record_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
     "ukai_youtube_add_at": "state: the time of the last change, here or in Ukai (UKAI-SYNC-2WAY: the newer wins)",
+    "ukai_chosen": "state: *Add Ukai to your browser* pressed (UKAI-SETUP; the press is its row): the door listens for "
+                   "Ukai only after it or with a pairing; *Forget Ukai* clears it",
     "subs_with_hato": "the learner's one yes in Needs you (*Find them with hato*, NS-2; hato's card: 3.0.1's next step)",
     "subs_with_hato_zh": "the Chinese library's one yes in Needs you (*Find them with hato*, Zh-H)",
     "open_count": "state: a launch counter",
@@ -959,7 +971,7 @@ def help_line(row, settings, language, ctx=None):
     the sync's own *Count suspended cards as known* (not on screen with it, a9.1) counts more than the picks, it says so
     (set there before, or in the Anki window)."""
     mode = quiet(row, settings, language, ctx)
-    if mode is not None:
+    if mode is not None and mode not in QUIET_ASIDE:
         return S.QUIET[mode]
     if row.id == "known_from_anki":
         held = set(value(row, settings, language) or ())

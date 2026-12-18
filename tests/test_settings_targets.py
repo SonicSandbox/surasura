@@ -158,7 +158,8 @@ def test_a_picture_row_holds_no_setting_and_shows_nothing_until_its_chapter_file
 # S11: two rows made one — a query that found either finds the one
 MERGED = {"update_check_enabled": "updates", "auto_update_enabled": "updates"}
 # rows new since the freeze, found by their own words (S11: *A new episode*) — exempt only where those words match
-ADDED = {"new_episode", "youtube_hear_auto"}     # YT3: *Hear auto-captions*, found by its own words (anki miner)
+ADDED = {"new_episode", "youtube_hear_auto",     # YT3: *Hear auto-captions*, found by its own words (anki miner)
+         "swap_not_ours"}                         # SWAP-KEEP: *Cards Surasura didn't make* (its ✎: the sentence)
 
 
 def _own_words(row_id, settings, language):
@@ -184,7 +185,8 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         settings = dict(settings, connect_enabled=True, enable_junban=True,
                         anki_sync_decks={"ja": ["Mining"], "zh": ["Mining"]})
     ctx = TOOLS | (frozenset(catalog.MODULES) if ctx_name == "modules" else frozenset())
-    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED}
+    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED,
+            "enable_youtube_preview"}                     # retired with the YouTube preview (PREVIEW-RETIRE, 3.0.28)
     moved = {old: new for old, new in catalog.ROW_MOVED.items() if new == catalog.CARD_ADDS}   # S8: the fills -> chips
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:

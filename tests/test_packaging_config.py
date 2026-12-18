@@ -203,6 +203,50 @@ def test_every_module_app_loads_by_name_is_named_by_the_spec(tmp_path):
     assert not missing, f"app/ loads these by name and the spec doesn't name them in hiddenimports: {sorted(missing)}"
 
 
+
+def test_ukai_rides_in_the_program_and_an_install_clears_an_older_ones_files(tmp_path):
+    """UKAI-SETUP (3.0.28): Ukai ships inside Surasura (`vendor/ukai` + its record; *Set up Ukai* copies it to a folder
+    that stays put). The spec bundles the folder whole as `_internal/vendor`, the build counts it in the app's part
+    (it changes with Surasura), and Setup clears an older install's copy first, as it does the samples."""
+    main = _run_spec(tmp_path, None, None, root=PROJECT)[0]
+    vendor = [dest for src, dest in main["datas"] if os.path.normpath(src) == os.path.join(PROJECT, "vendor")]
+    assert vendor == ["vendor"]
+    assert os.path.isfile(os.path.join(PROJECT, "vendor", "ukai", "manifest.json"))
+    assert os.path.isfile(os.path.join(PROJECT, "vendor", "ukai.json"))
+    parts = package_app.load_build_config()["parts"]
+    assert package_app.part_of("_internal/vendor/ukai/manifest.json", parts) == "app"
+    assert 'Type: filesandordirs; Name: "{app}\\_internal\\vendor"' in _source(os.path.join(PROJECT, "packaging",
+                                                                                           "surasura.iss"))
+
+
+def test_ukais_half_is_named_whole_by_the_spec_when_its_folder_is_here(tmp_path):
+    """UKAI-SETUP (3.0.28): the door listens for Ukai once the learner chose it, and finds Ukai's half by name
+    (`door.ukai_on`: find_spec("modules.ukai")); the window reaches it only from inside functions. So the spec names
+    every module of `modules/ukai` (never its tests) when the build config bundles it and the folder is here — or the
+    built door would never listen. A tree without the folder leaves it out, as it does Koe."""
+    main, cli, _tsubasa = _run_spec(tmp_path, None, None, root=PROJECT)
+    here = os.path.join(PROJECT, "modules", "ukai")
+    if os.path.isdir(here):
+        wanted = {"modules.ukai"} | {"modules.ukai." + n[:-3] for n in os.listdir(here) if n.endswith(".py")} - \
+            {"modules.ukai.__init__"}
+        assert {"modules.ukai.subtitles", "modules.ukai.youtube"} <= wanted     # (an empty scan would pass)
+        assert wanted <= set(main["hiddenimports"])
+        assert "modules.ukai" not in main["excludes"]
+        assert not [m for m in main["hiddenimports"] if m.startswith("modules.ukai.tests")]
+        assert os.path.join("modules", "ukai", "tests") in package_app._included_module_test_dirs(
+            package_app.load_build_config()["modules"]) or not os.path.isdir(os.path.join(here, "tests"))
+    else:
+        assert "modules.ukai" in main["excludes"]
+    # Named off in the build config: left out of both programs even with its folder there, nothing of it named.
+    config = json.loads(_source(CONFIG))
+    config["modules"]["ukai"] = False
+    folder = tmp_path / "off" / "project" / "modules" / "ukai"          # (`_run_spec` builds its project there)
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text("# 鵜\n", encoding="utf-8")
+    main, cli, _tsubasa = _run_spec(tmp_path / "off", config, {})
+    assert "modules.ukai" in main["excludes"] and "modules.ukai" in cli["excludes"]
+    assert not [m for m in main["hiddenimports"] if m.startswith("modules.ukai")]
+
 # --- UPX off everywhere (D15, E12) ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("spec", [SPEC, UPDATER_SPEC], ids=["Surasura.spec", "updater.spec"])
@@ -342,7 +386,8 @@ def test_the_qt_files_the_window_never_uses_are_left_out_of_the_program(tmp_path
 def test_the_build_config_reads_and_carries_the_floors():
     config = package_app.load_build_config()
     assert config["modules"] == {"junban": True, "koe": False, "youtube_downloader": True, "reels": False,
-                                 "immersion_architect": False, "irodori": True}   # Iro-AA: bundled, off at runtime
+                                 "immersion_architect": False, "irodori": True,   # Iro-AA: bundled, off at runtime
+                                 "ukai": True}                                     # UKAI-SETUP: the door's Ukai half
     assert config["python_min"] == "3.11.4" and config["sqlite_min"] == "3.51.3"
     assert config["upx"] is False
     assert config["qt_modules"] == ["QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtSvg"]

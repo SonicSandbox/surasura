@@ -55,7 +55,7 @@ def door_(tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: settings, youtube=None,
                                      change=_keeper(settings), clips=str(tmp_path / "clips")), lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield SimpleNamespace(door=d, settings=settings)
     d.stop()
 
@@ -97,7 +97,7 @@ def test_hello_carries_all_three_options_with_their_change_times_and_no_say_by_d
     """A fresh Surasura has no say on any (null, never changed: 0) — Ukai's own boxes decide, as before. v5's two fields
     stay for an older Ukai, the contract number goes up to 6 (7 since UKAI-PAIR-1, 8 since UKAI-TIDY)."""
     got = _hello(door_)
-    assert got["contract"] == ukai.CONTRACT == 8
+    assert got["contract"] == ukai.CONTRACT >= 8          # (v8 or later: each keeps the one before)
     assert got["settings"] == {f: {"value": None, "at": 0} for f in FIELDS}
     assert got["auto_record"] is None and got["youtube_add"] is None and "badge" not in got
 
@@ -233,7 +233,7 @@ def test_with_no_window_to_keep_it_a_post_answers_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: {}, youtube=None), lambda: (ORIGIN, TOKEN))
-    d = SimpleNamespace(door=door.Door({}, str(tmp_path / "results"), extension=ext).start())
+    d = SimpleNamespace(door=door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start())
     try:
         assert _post(d, badge=(True, 5))[0] == 503
     finally:

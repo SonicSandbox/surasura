@@ -35,7 +35,7 @@ def test_no_mark_no_dots_no_write_and_the_head_as_before(language):
     rows, plan, w = _setup(language)
     out = jr.build(language, rows, facts=_facts(), plan=plan, pitch=_NoPitch())
     assert "pn" not in out.head and out.prestudy is None
-    assert out.head["minor"] == 2
+    assert out.head["minor"] == 3
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])

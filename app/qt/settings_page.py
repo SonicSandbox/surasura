@@ -814,6 +814,7 @@ class RowView(QWidget):
         self.help.setWordWrap(True)
         self.mark = HelpMark(self)
         self.mark.card = ROW_CARDS.get(getattr(row, "id", None))
+        self.quiet_why = None                     # YT3-ROW: a quiet row's why behind its ? (`catalog.QUIET_ASIDE`)
         self.tag = QLabel(S.ROW_TAGS.get(getattr(row, "id", None), ""), self)    # S1: its tool's name, small
         self.tag.setObjectName("settingshelp")
         self.tag.setVisible(bool(self.tag.text()))
@@ -1010,7 +1011,7 @@ class RowView(QWidget):
         # (shown, its ? stays only when it opens the row's help card: S1's *Cards made for you*)
         about = (help_ if self.mark.card else "") if shown and own else help_ if own else \
             self.row.help if "{" not in self.row.help else ""
-        self.mark.set_about(label, about if label else "")
+        self.mark.set_about(label, (self.quiet_why or about) if label else "")
 
     def restyle(self):
         f = _f()
@@ -1908,16 +1909,7 @@ class SettingsPage(QWidget):
             label, tip = S.ROW_DOORS.get(row.id, {}).get(name) or S.DOORS[name]
             door = sc.Door(label, tooltip=tip, name=label, parent=view.slot)
             door.clicked.connect(lambda _c=False, n=name: self.open_door(n))
-            if row.kind == "toggle":
-                # a9.1: a switch that opens its own door (*Preview a video…* on YouTube preview's switch): the door
-                # stands before the switch and keeps its room while hidden — the flip never moves the switch under
-                # the hand, nor grows the row (a choice never moves the page)
-                policy = door.sizePolicy()
-                policy.setRetainSizeWhenHidden(True)
-                door.setSizePolicy(policy)
-                view.slot.layout().insertWidget(len(view.doors), door)
-            else:
-                view.slot.layout().addWidget(door)
+            view.slot.layout().addWidget(door)      # (a9.1's switch with its own door went with the YouTube preview)
             view.doors[name] = door
         self._show_doors(view, settings)
         if row.group:
@@ -2053,15 +2045,20 @@ class SettingsPage(QWidget):
     def _quiet(self, view, settings, ctx):
         """WL-4 (WHITELIST § 3.3): a row the choice silences — its controls greyed, its line *Off while … picks your
         words* (the level's readout is `settings_live`'s) — or lit again as it was; only what changed is touched. Its
-        value is kept and never written."""
+        value is kept and never written. YT3-ROW: a `catalog.QUIET_ASIDE` mode's line stands behind the row's ?
+        instead (*Needs Anki Miner's speech model*), its description back there once lit."""
         row = view.row
-        lit = catalog.quiet(row, settings, self.language, ctx) is None
+        mode = catalog.quiet(row, settings, self.language, ctx)
+        lit = mode is None
         for control in view.controls:
             if control.isEnabled() != lit:
                 control.setEnabled(lit)
         if row.kind != "slider":
             line = catalog.help_line(row, settings, self.language, ctx)
-            if view.help.text() != line:
+            why = S.QUIET[mode] if mode in catalog.QUIET_ASIDE else None    # YT3-ROW: its why behind the ? only,
+            if view.help.text() != line or view.quiet_why != why:              # its name greyed with its switch (as
+                view.quiet_why = why                                           # Tools' tile name: not here yet)
+                view.label.setEnabled(why is None)
                 view.set_words(row.label, line)
 
     def _show_value(self, view, settings):
@@ -2921,8 +2918,9 @@ def lists_found():
 
 
 def _ukai_on():
-    """(A worker.) 鵜 Ukai's row (UKAI-S2) shows only while the door's Ukai class is on (`door.EXTENSION_ON`, off
-    until Ukai 1.0) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or none."""
+    """(A worker.) 鵜 Ukai's row (UKAI-S2) shows only while the door's Ukai class is on (`door.EXTENSION_ON`, on
+    since 3.0.28: Ukai inside) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or
+    none."""
     from app import door
     return {"ukai_on"} if door.ukai_on() else set()
 

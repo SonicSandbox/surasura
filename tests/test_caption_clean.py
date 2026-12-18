@@ -138,3 +138,68 @@ def test_a_cleaned_copy_held_for_good_is_an_error_with_the_last_copy_whole_and_n
         caption_clean.copy_for(TV, folder)
     assert len(calls) == len(runfile.REPLACE_BACKOFF) + 1
     assert open(dest, "rb").read() == before and os.listdir(folder) == [os.path.basename(TV)]
+
+
+# --- fansub ruby: each reading an event of its own in a small style (KOTOBA-32 find 4) ------------------------------
+# A SubsPlease .ja.ass (Mushoku Tensei S2 13–24) cuts each line into one event per word or kanji at one time and draws
+# a kanji's reading as a separate event of that time in a small style named "Furigana" (27 vs the dialogue's 78), with
+# no \fscx / \fscy — read as dialogue, 空洞くうどう gave the list くう and どう. `ja/furigana_events.ja.ass` is that
+# shape: readings after and before their kanji, two rows, an inline \fs, an opening's own furigana style, a reading
+# one centisecond off its kanji, a word in two pieces (魔法 + 陣) with one piece out of the file's x order, and what
+# stays: a smaller dialogue line under a bigger one (0.75 of it), a small note alone on screen.
+FURIGANA = os.path.join(RESOURCES, "furigana_events.ja.ass")
+
+
+def _lines(path):
+    return [c.text.replace(" ", "") for c in cues.read(path, "ja")]
+
+
+def test_fansub_ruby_events_are_no_lines_and_the_kanji_line_reads_whole():
+    lines = _lines(FURIGANA)
+    assert "《森の奥に洞窟がある》" in lines            # its reading after its kanji; the row whole, 《 with it
+    assert "私は　まだ諦めない" in lines                           # わたし before 私 in the file
+    assert "僕の剣を返せ" in lines                                # two rows of one caption, in the file's order
+    assert "今日は　いい天気だね" in lines                         # an inline \fs26 reading in the dialogue's style
+    assert "空を越えて" in lines                                  # the opening's own furigana style
+    assert "夢を　見た" in lines                                  # a reading one centisecond off: its style's name
+    assert "魔法陣を描け" in lines                                # one row's pieces in x order (を after 描 in the file)
+    for reading in ("もり", "おく", "どうくつ", "わたし", "あきら", "ぼく", "けん", "かえ", "きょう", "てんき", "そら",
+                    "ゆめ", "まほう", "じん"):
+        assert not any(reading in line for line in lines), reading
+
+
+def test_small_kana_lines_that_are_no_readings_stay():
+    lines = _lines(FURIGANA)
+    assert any(line.endswith("いただきます") for line in lines)    # under a bigger Chinese line: 54 / 72 is no reading
+    assert "つづく" in lines                  # small type alone on screen: nothing to be a reading of
+    assert "よし　行こう" in lines
+
+
+def test_a_generate_reads_no_fansub_ruby_as_words():
+    # ENGINE_REVISION 71 / SCHEMA_VERSION 45: the list never counts a reading's kana again (くう from 空洞くうどう)
+    read = analyzer.parse_ass(FURIGANA, "ja").replace(" ", "")
+    assert "森の奥に洞窟がある" in read and "わたし" not in read and "どうくつ" not in read
+    raw = analyzer.parse_ass(FURIGANA, "ja")
+    assert "魔法陣を描け" in raw and "僕の 剣を返せ" in raw    # one row reads as one text: 魔法陣 is no 魔法 + 陣
+
+
+def test_pieces_side_by_side_stay_apart_in_a_file_without_fansub_ruby(tmp_path):
+    # why: two people shouting at once are drawn side by side on one row (ビー様ー！ · 最高～！, a real broadcast file);
+    # only a file set in fansub ruby reads a row's pieces as one text
+    content = open(FURIGANA, encoding="utf-8").read()
+    head = content[:content.index("[Events]")]
+    path = tmp_path / "side_by_side.ja.ass"
+    path.write_text(head + "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:01.00,0:00:03.00,Jpn,,0,0,0,,{\\pos(140,840)}ビー様ー！\n"
+                    "Dialogue: 0,0:00:01.00,0:00:03.00,Jpn,,0,0,0,,{\\pos(520,840)}最高～！\n", encoding="utf-8")
+    assert [c.text for c in cues.read(str(path), "ja")] == ["ビー様ー！ 最高～！"]
+
+
+@pytest.mark.parametrize("rows", [("え", "何でそうなるの"), ("ねえ　聞いて", "えっと　その")])
+def test_kana_rows_stay_in_a_file_that_names_no_type_size(rows):
+    # why: with no [V4+ Styles] section every event's size is unknown (0) — it is never "half of" another, so え and
+    # えっと　その stay lines (both were dropped)
+    content = ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+               "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+               + "".join(f"Dialogue: 0,0:00:02.00,0:00:04.50,Default,,0,0,0,,{row}\n" for row in rows))
+    assert all(row in caption_clean.clean(content) for row in rows)

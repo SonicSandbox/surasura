@@ -12535,6 +12535,32 @@ def _store_finished_items(self, change):
         return _finished_ids(self.conn, change.roots[0][0], change.since)
 
 
+def _store_finished_copies(self):
+    """FINISHED-COPIES (Sonic 12-17): [(item id, rel_path)] of Finished's rows with no record of where they came from
+    — no `pairings` row at all: what Finished's importer copied in before FINISHED-VIDEOS (`copy_into_finished` →
+    `import_finished`), a 2.x Graduated folder's file — whose video a look may find (`sources._Look._finished_copy`).
+    A source's item (its origins) or hato's (its pairing) is never one. One read."""
+    with self._reading():
+        return self.conn.execute("SELECT i.id, i.rel_path FROM items i WHERE i.tier = 'graduated' AND "
+                                 "i.availability = 'available' AND NOT EXISTS (SELECT 1 FROM pairings p WHERE "
+                                 "p.item_id = i.id) ORDER BY i.id").fetchall()
+
+
+def _read_links(conn, root_id, since):
+    """FINISHED-COPIES: the content keys of the origins the root recorded under its folder since `since` on an item
+    added before it (a Finished copy that took its video: `_finished_copy`) — the read's links, which its Undo takes
+    off (the item itself and its text stay). One key-range read of `pairings`."""
+    row = conn.execute("SELECT path FROM roots WHERE id = ?", (root_id,)).fetchone()
+    if row is None or not row[0]:
+        return []
+    lo, hi = _folder_prefix(row[0])
+    return [k for (k,) in conn.execute(
+        f"SELECT p.content_key FROM pairings p JOIN items i ON i.id = p.item_id WHERE p.content_key >= ? AND "
+        f"p.content_key < ? AND {_ORIGIN_ROW} AND p.paired_at >= ? AND i.added_at < ? AND "
+        f"(CASE WHEN json_valid(p.pairing) THEN json_extract(p.pairing, '$.root') END) = ? ORDER BY p.content_key",
+        (lo, hi, since, since, root_id))]
+
+
 def _finished_ids(conn, root_id, since):
     """Every live item with a live origin under the root's folder that this root recorded (`root`, F1: never another
     root's), added at or after `since` (one filled since, by a track or hato, is the same item: in place) — one
@@ -12562,6 +12588,13 @@ def _store_undo_read_finished(self, cmd, change, trashed_paths):
     asked = getattr(change, "ids", None)
     ids = [i for i in (live if asked is None else asked) if i in live]
     out = (self._remove_as(ids, trashed_paths, 1, exclude=False) if ids else None) or self._change(cmd, "undo")
+    links = _read_links(self.conn, root_id, change.since)     # FINISHED-COPIES: the copies' videos it found, off
+    for chunk in _chunks(links, 500):
+        self.conn.execute(f"DELETE FROM pairings WHERE content_key IN ({','.join('?' * len(chunk))})", chunk)
+    out.unlinked = len(links)
+    if links:
+        self._copy_dirty()
+        cmd.touch()
     gone = 0
     if was is None and set(live) <= set(ids) and not self.conn.execute(
             "SELECT 1 FROM exclusions WHERE root_id = ? LIMIT 1", (root_id,)).fetchone():
@@ -15827,6 +15860,7 @@ Store.sources = _store_sources
 Store.stop_source = _store_stop_source
 Store.finished_change = _store_finished_change
 Store.finished_items = _store_finished_items
+Store.finished_copies = _store_finished_copies
 Store._undo_read_finished = _store_undo_read_finished
 Store.join_moved = _store_join_moved
 Store.source_detail = _store_source_detail

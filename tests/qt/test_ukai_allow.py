@@ -4,7 +4,7 @@ bridge's `ukai_asked`; Ukai SPEC §0 U4: one Allow, nothing typed).
 What a wrong answer would cost a learner: Ukai's ask never reaching the window (pairing impossible), or reaching it on
 the door's thread (a crash); a card that pairs on Esc, a click beside it or *Not now*; a code left on the card
 (UKAI-PAIR-1: only Ukai's pinned ids reach it, nothing to match); the unpacked id's caution missing (its key is
-public); and, while the class is off, any card.
+public); while the class is off, any card; and (UKAI-SETUP) a door listening for Ukai before the learner chose it.
 """
 import http.client
 import json
@@ -54,7 +54,7 @@ def paired_door(main, tmp_path, monkeypatch):
     t = threading.Thread(target=lambda: built.append(main.ukai_extension()))
     t.start()
     t.join(10)
-    d = door.Door({}, str(tmp_path / "results"), extension=built[0]).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=built[0]).start()
     yield d
     d.stop()
 
@@ -125,15 +125,37 @@ def test_not_now_or_esc_pairs_nothing(main, paired_door, how):
     assert main.ukai_pairing.pairing() is None and main.isVisible()
 
 
-def test_while_off_the_window_starts_its_door_with_no_pairing_and_no_card(main, monkeypatch):
+def _started(main, monkeypatch, tmp_path):
+    """The real window's door start, door.start recorded -> [(the extension it was handed, listen)]."""
     started = []
     from app.services import journey_door
     monkeypatch.setattr(journey_door, "enabled", lambda: True)
-    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None: started.append(extension))
-    assert door.EXTENSION_ON is False
+    monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
+    monkeypatch.setattr(ukai_pairing, "path", lambda: str(tmp_path / "roaming" / ukai_pairing.FILE))
+    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True:
+                        started.append((extension, listen)))
     shell.start_door(main).join(10)
     QApplication.processEvents()
-    assert started == [None] and not hasattr(main, "ukai_pairing") and _card(main) is None
+    return started
+
+
+def test_as_shipped_the_window_builds_ukais_class_but_listens_only_once_chosen(main, monkeypatch, tmp_path):
+    """3.0.28 (the switch on): the window's door gets Ukai's class (its pairing read from a file, no card), told not
+    to listen on a fresh profile; once *Add Ukai to your browser* was pressed (`ukai_chosen`), told to listen."""
+    assert door.EXTENSION_ON is True
+    [(extension, listen)] = _started(main, monkeypatch, tmp_path)
+    assert extension is not None and listen is False and main.ukai_pairing.pairing() is None and _card(main) is None
+    main.services.settings.set({"ukai_chosen": True})
+    [(extension, listen)] = _started(main, monkeypatch, tmp_path)
+    assert extension is not None and listen is True and _card(main) is None
+
+
+def test_while_off_the_window_starts_its_door_with_no_pairing_and_no_card(main, monkeypatch, tmp_path):
+    """The switch off (a build without Ukai): no class, no pairing, no card — whatever the learner chose."""
+    monkeypatch.setattr(door, "EXTENSION_ON", False)
+    main.services.settings.set({"ukai_chosen": True})
+    assert _started(main, monkeypatch, tmp_path) == [(None, False)]
+    assert not hasattr(main, "ukai_pairing") and _card(main) is None
 
 
 def test_a_newer_ask_drops_the_card_whose_pairing_was_let_go(main):

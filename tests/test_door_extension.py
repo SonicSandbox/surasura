@@ -82,7 +82,7 @@ def ukai(tmp_path, monkeypatch):
               "POST /v1/busy": busy, "POST /v1/crashes": crashes, "POST /v1/unread": unread, "POST /v1/twice": twice}
     ext = door.Extension(routes, lambda: pair["now"])
     d = door.Door({}, str(tmp_path / "results"), on_error=lambda path, e: errors.append((path, e)),
-                  extension=ext).start()
+                  listen=True, extension=ext).start()
     d.calls, d.pair, d.errors, d.clips = calls, pair, errors, tmp_path
     yield d
     d.stop()
@@ -111,14 +111,17 @@ def _ukai(d, method, path, body=None, token=TOKEN, origin=ORIGIN, **headers):
     return _ask(d.ext_port, method, path, body, headers)
 
 
-# --- off until the pairing exists ----------------------------------------------------------------------------------- #
-def test_ukais_class_is_off_so_nothing_listens_for_the_extension(tmp_path, monkeypatch):
-    """U-S0's gate: until U-S1's pairing exists, a door given Ukai's class binds nothing for it — no server built,
-    no port, no thread — while the page's own class still answers."""
-    assert door.EXTENSION_ON is False, "switched on only with Ukai's pairing (U-S1)"
+# --- listening only for a learner who chose Ukai (UKAI-SETUP) ------------------------------------------------------ #
+@pytest.mark.parametrize("on, listen", [(False, True), (True, False)])
+def test_ukais_class_off_or_not_chosen_so_nothing_listens_for_the_extension(tmp_path, monkeypatch, on, listen):
+    """The gate: a door given Ukai's class binds nothing for it — no server built, no port, no thread — with the
+    build's switch off, or (on as shipped, 3.0.28) while the learner hasn't chosen Ukai (`listen=False`); the page's
+    own class still answers."""
+    monkeypatch.setattr(door, "EXTENSION_ON", on)
     built = []
     monkeypatch.setattr(door, "_ExtServer", lambda *a, **k: built.append(a))
-    d = door.Door({}, str(tmp_path / "results"), extension=door.Extension({}, lambda: (ORIGIN, TOKEN))).start()
+    d = door.Door({}, str(tmp_path / "results"), extension=door.Extension({}, lambda: (ORIGIN, TOKEN)),
+                  listen=listen).start()
     try:
         assert built == [] and d.ext_port is None
         assert not [t for t in threading.enumerate() if t.name == "ukai-door"]
@@ -129,7 +132,44 @@ def test_ukais_class_is_off_so_nothing_listens_for_the_extension(tmp_path, monke
         d.stop()
 
 
-# (the window's side of the gate, off and on: tests/test_ukai_pairing.py, `test_while_off_…` / `test_once_on_…`)
+# (the window's side of the gate — off, on, chosen, a pairing on record, a restart: tests/test_ukai_pairing.py)
+
+
+def test_the_listener_opens_and_closes_on_a_running_door_and_never_on_a_stopped_one(tmp_path, monkeypatch):
+    """`open_extension` (the learner's press) opens it once on a running door, `close_extension` (*Forget*) frees
+    its port while the page's class goes on, twice is quiet; on a stopped door nothing is bound."""
+    monkeypatch.setattr(door, "EXTENSION_ON", True)
+    held = _hold_a_run()                    # (below the dynamic range: nothing else takes the freed port meanwhile)
+    first = held.pop(1)
+    monkeypatch.setattr(door, "EXT_PORT", first.getsockname()[1])
+    first.close()                           # (the rest stay held: the door binds this one or none)
+    d = door.Door({}, str(tmp_path / "results"), extension=door.Extension({}, lambda: (ORIGIN, TOKEN)),
+                  listen=False).start()
+    try:
+        assert d.ext_port is None
+        d.open_extension()
+        d.open_extension()
+        port = d.ext_port
+        assert port == door.EXT_PORT and len([t for t in threading.enumerate() if t.name == "ukai-door"]) == 1
+        assert _ukai(d, "GET", "/v1/hello", token=None, origin=None)[0] == 200
+        d.close_extension()
+        d.close_extension()
+        assert d.ext_port is None
+        with pytest.raises(OSError):
+            socket.create_connection((door.HOST, port), timeout=2).close()
+        status, got, _h = _ask(d.port, "POST", "/v1/hello", json.dumps({"token": d.token}).encode("utf-8"),
+                               {"Content-Type": "text/plain"})
+        assert status == 200 and got["ok"] is True, "the page's class is untouched"
+    finally:
+        d.stop()
+        for s in held:
+            s.close()
+    d.open_extension()
+    assert d.ext_port is None
+    d._listen_for_extension()               # (a stop between an open's look and its bind: the new socket goes too)
+    assert d.ext_port is None and d._ext_server is None
+    with socket.socket() as s:
+        s.bind((door.HOST, port))           # (its port free again)
 
 
 # --- who may call --------------------------------------------------------------------------------------------------- #
@@ -196,7 +236,8 @@ def test_a_pairing_that_cant_be_read_refuses_and_never_crashes(tmp_path, monkeyp
     def unreadable():
         raise OSError("the pairing file is locked")
 
-    d = door.Door({}, str(tmp_path), extension=door.Extension({"GET /v1/jobs": lambda c: {}}, unreadable)).start()
+    d = door.Door({}, str(tmp_path), listen=True,
+                  extension=door.Extension({"GET /v1/jobs": lambda c: {}}, unreadable)).start()
     try:
         assert _ask(d.ext_port, "GET", "/v1/jobs", headers={door.EXT_TOKEN_HEADER: TOKEN})[0] == 401
     finally:
@@ -355,7 +396,8 @@ def test_a_connection_gone_silent_never_blocks_the_next(tmp_path, monkeypatch):
         saved.append(call.save(str(tmp_path / "clip.webm")))
         return {}
 
-    d = door.Door({}, str(tmp_path), extension=door.Extension({"POST /v1/clip": clip}, lambda: (ORIGIN, TOKEN))).start()
+    d = door.Door({}, str(tmp_path), listen=True,
+                  extension=door.Extension({"POST /v1/clip": clip}, lambda: (ORIGIN, TOKEN))).start()
     try:
         hung = socket.create_connection((door.HOST, d.ext_port), timeout=5)
         hung.sendall(b"GET /v1/hel")
@@ -390,7 +432,7 @@ def test_a_json_body_gone_silent_is_the_callers_400_never_a_crash(tmp_path, monk
     monkeypatch.setattr(door, "EXT_TIMEOUT", 0.5)
     errors = []
     ext = door.Extension({"POST /v1/echo": lambda call: call.json()}, lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path), on_error=lambda path, e: errors.append(path), extension=ext).start()
+    d = door.Door({}, str(tmp_path), on_error=lambda path, e: errors.append(path), listen=True, extension=ext).start()
     try:
         with socket.create_connection((door.HOST, d.ext_port), timeout=10) as s:
             s.sendall((f"POST /v1/echo HTTP/1.1\r\nHost: {door.HOST}:{d.ext_port}\r\nOrigin: {ORIGIN}\r\n"
@@ -465,7 +507,7 @@ def test_a_port_taken_between_the_pick_and_the_bind_moves_to_the_next(tmp_path, 
 
     monkeypatch.setattr(door, "_ExtServer", Racing)
     try:
-        d = door.Door({}, str(tmp_path), extension=door.Extension({}, lambda: (ORIGIN, TOKEN))).start()
+        d = door.Door({}, str(tmp_path), listen=True, extension=door.Extension({}, lambda: (ORIGIN, TOKEN))).start()
         try:
             assert strangers and d.ext_port == ports[2]
             assert _ask(d.ext_port, "GET", "/v1/hello")[0] == 200
@@ -489,7 +531,7 @@ def test_a_taken_port_moves_to_the_next_and_none_free_listens_nowhere(tmp_path, 
         last = next(s for s in held if s.getsockname()[1] == ports[-1])
         held.remove(last)
         last.close()                                                  # the last of the run free
-        d = door.Door({}, str(tmp_path), extension=ext).start()
+        d = door.Door({}, str(tmp_path), listen=True, extension=ext).start()
         try:
             assert d.ext_port == ports[-1]
             assert _ask(d.ext_port, "GET", "/v1/hello")[0] == 200
@@ -500,7 +542,8 @@ def test_a_taken_port_moves_to_the_next_and_none_free_listens_nowhere(tmp_path, 
         s.listen()
         held.append(s)
         errors = []
-        d = door.Door({}, str(tmp_path), on_error=lambda path, e: errors.append(path), extension=ext).start()
+        d = door.Door({}, str(tmp_path), on_error=lambda path, e: errors.append(path), listen=True,
+                      extension=ext).start()
         try:
             assert d.ext_port is None and errors == ["extension"] and d.port
         finally:

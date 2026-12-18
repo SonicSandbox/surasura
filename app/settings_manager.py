@@ -236,6 +236,10 @@ DEFAULT_SETTINGS = {
     # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
     # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
     "ukai_short_watch_minutes": 2,
+    # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
+    # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
+    # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.
+    "ukai_chosen": False,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",

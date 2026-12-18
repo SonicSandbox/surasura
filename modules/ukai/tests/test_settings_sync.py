@@ -55,7 +55,7 @@ def door_(tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: settings, youtube=None,
                                      change=_keeper(settings), clips=str(tmp_path / "clips")), lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield SimpleNamespace(door=d, settings=settings)
     d.stop()
 
@@ -233,7 +233,7 @@ def test_with_no_window_to_keep_it_a_post_answers_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=lambda: {}, youtube=None), lambda: (ORIGIN, TOKEN))
-    d = SimpleNamespace(door=door.Door({}, str(tmp_path / "results"), extension=ext).start())
+    d = SimpleNamespace(door=door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start())
     try:
         assert _post(d, badge=(True, 5))[0] == 503
     finally:

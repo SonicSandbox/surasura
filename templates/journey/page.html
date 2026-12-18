@@ -1994,7 +1994,7 @@ function scopeHtml() {
   const can = D.routes != null && built("study/cards") && typeof s.video === "string" && !!s.video && !!s.site;
   const tip = inl ? "Puts it first in NOW. Undo in Surasura." : "Sends it to Surasura and puts it first in NOW. Connect makes its cards from there. Undo in Surasura.";
   const act = SCOPE_CARDS === "done" ? `<span class="done">✓ First in NOW · cards coming</span>`
-    : can ? `<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${inl ? "Put it first in NOW" : "🃏 Make its cards"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>` : "";
+    : can ? `<button class="btn go ${SCOPE_CARDS === "send" ? "wait" : ""}" data-scope="cards" data-tip="${esc(tip)}" ${SCOPE_CARDS === "send" ? "disabled" : ""}>${inl ? "Put it first in NOW" : "🃏 Make its cards"}</button><span class="q" data-tip="${esc(tip)}" aria-label="${esc(tip)}">?</span>` : "";
   return `<span aria-hidden="true">▶</span><div class="sc"><div class="t">Study now · <span class="jp" lang="${LANG}" data-tip="${esc(s.title || "")}">${esc(s.title || "")}</span></div><div class="m">${line}</div></div><span class="sp"></span>${act}`;
 }
 function drawScope() {

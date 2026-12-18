@@ -12,11 +12,10 @@ this video its card would be cut from — opened in the browser as *Your journey
 - **The text:** a video not in the library — the last score's scratch file (`score.Scores`); one in it (also New
   arrivals, Removed) — its own file, with `in_library` true: the page keeps the stone and ⇄.
 - **🃏 Make its cards** (S2-5, the page's press; the journey door's `study/cards`, `door_route`): Sends it (when not
-  in: Netflix / Disney+ as Ukai's subtitle lands, YouTube as a transcript in the downloader's own form — the one the
-  score fetched today, else written from the lines Ukai sent) and puts it first in NOW (`Writer.place(top)`, one
+  in: Netflix / Disney+ as Ukai's subtitle lands, YouTube as Ukai's *Send* lands it — the transcript the score
+  fetched today, else the downloader's own run of its link) and puts it first in NOW (`Writer.place(top)`, one
   command, undone as a move). Connect then mines it as any title at the top.
 """
-import json
 import os
 import threading
 import time
@@ -189,51 +188,59 @@ def routes(writer, arrivals, scores, wait=WAIT_S, opener=None):
 
 
 # --- 🃏 Make its cards: the journey door's `study/cards` ---------------------------------------------------------- #
-def _transcript_from(kept, video, language, where):
-    """A YouTube transcript in the downloader's own form (its header, its cue sidecar), from the lines Ukai sent —
-    written into `where` (the language's Processed/YouTube) -> its path."""
-    from app.path_utils import SIDECAR_SUFFIX
-    from modules.youtube_downloader import downloader
-    body = kept.get("body") or {}
-    title = kept.get("title") or video
-    url = url_of("youtube", video)
-    cues = body.get("cues") or ()
-    info = {"title": title, "webpage_url": url, "id": video}
-    text = downloader.build_text(info, "\n".join(t for _s, _e, t in cues), {"ja": "Japanese", "zh": "Chinese"}.get(
-        language, language), "browser")
-    os.makedirs(where, exist_ok=True)
-    stem = os.path.join(where, f"{downloader.slug(title)} [{video}]")
-    # The sidecar first, then the text, each whole then renamed: a scan that sees the .txt finds its cues beside it
-    with open(stem + SIDECAR_SUFFIX + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(downloader.build_sidecar(info, [(t, int(s)) for s, _e, t in cues]), f, ensure_ascii=False)
-    os.replace(stem + SIDECAR_SUFFIX + ".tmp", stem + SIDECAR_SUFFIX)
-    with open(stem + ".txt.tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(stem + ".txt.tmp", stem + ".txt")
-    return stem + ".txt"
+SEND = {}                               # Ukai's Send of YouTube links, set by `modules.ukai.routes`: {"start", "runs"}
+SEND_WAIT = 180.0                       # 🃏's wait for the downloader's run (one video's captions)
+LAND_WAIT = 15.0                        # ... then for its item (the run's transcripts register after it ends)
 
 
-def _land_youtube(held, kept, video, rules, timeout=30.0, settings=None):
-    """The video's transcript into the open library (the score's fetch of today, else one written from Ukai's lines),
-    registered as the downloader's arrivals are (`windows.youtube_record`) -> its item id, or None."""
-    from modules.ukai import score, stats
+def _land_youtube(held, video, rules, values, timeout=30.0):
+    """The video into the open library as Ukai's *Send* lands it (spec §8.4): the transcript the score fetched today
+    (D3, `score.land_kept`, under the learner's `youtube_hear_auto` rule) registered as the downloader's arrivals
+    are, else the downloader's own run of its link (`SEND["start"]`, the window's: its risk tick and switch, one run a
+    link) -> its item id, or None. Raises the run's refusals as the Send's route words them."""
+    from app import door
+    from modules.ukai import score, stats, youtube as links
     processed = os.path.join(held.opener.data_dir, "Processed")
-    path = score.land_kept(video, processed, settings)     # (its `youtube_hear_auto` rule, as a Send's)
-    if path is None and (kept.get("body") or {}).get("cues"):
-        path = _transcript_from(kept, video, held.language, os.path.join(processed, "YouTube", "Ukai"))
-    if path is None:
-        return None
-    from app.qt.windows import youtube_record
-    landed = threading.Event()
-    seq = held.register([path], lambda p: youtube_record(p, held.language), rules=rules,
-                        done=lambda *_counts: landed.set())
-    if seq is None or not landed.wait(timeout):
-        return None
-    store = held.opener.handle()
-    try:
-        return stats.item_of(store, "youtube", video) if store is not None else None
-    finally:
-        held.opener.close()
+    path = score.land_kept(video, processed, values)
+    if path is not None:
+        from app.qt.windows import youtube_record
+        landed = threading.Event()
+        seq = held.register([path], lambda p: youtube_record(p, held.language), rules=rules,
+                            done=lambda *_counts: landed.set())
+        if seq is None or not landed.wait(timeout):
+            return None
+    else:
+        start, runs = SEND.get("start"), SEND.get("runs")
+        if start is None or runs is None:
+            raise door.RouteError(links.ABSENT, "refused")
+        why = links.refused(values)
+        if why:
+            raise door.RouteError(why, "risk" if why == links.TICK else "refused")
+        urls = [url_of("youtube", video)]
+        if not runs.claim(urls):
+            raise door.RouteError(links.RUNNING, "busy")
+        ended = threading.Event()
+
+        def release():
+            runs.release(urls)
+            ended.set()
+        try:
+            start(urls, release)
+        except BaseException:
+            runs.release(urls)
+            raise
+        if not ended.wait(SEND_WAIT):
+            return None
+    deadline = time.monotonic() + LAND_WAIT
+    while True:
+        store = held.opener.handle()
+        try:
+            item = stats.item_of(store, "youtube", video) if store is not None else None
+        finally:
+            held.opener.close()
+        if item is not None or time.monotonic() >= deadline:
+            return item
+        time.sleep(0.2)
 
 
 def door_route(body, app):
@@ -262,7 +269,7 @@ def door_route(body, app):
         kept = SCORES.get((held.language, site, video)) or {}
         title = kept.get("title") or video
         if site == "youtube":
-            item = _land_youtube(held, kept, video, rules, settings=values)
+            item = _land_youtube(held, video, rules, values)
         else:
             sent = dict(kept.get("body") or {})
             if not sent.get("cues"):

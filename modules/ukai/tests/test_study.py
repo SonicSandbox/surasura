@@ -323,9 +323,10 @@ def test_make_its_cards_with_no_library_or_a_bad_body_says_so():
             study.door_route(body, app)
 
 
-def test_make_its_cards_never_places_a_removed_video_and_a_youtube_send_keeps_the_hear_auto_rule(monkeypatch):
-    """🃏 on a video in Removed: refused in words (its trash row is no item to place); on a YouTube video not in, the
-    day's fetched transcript lands under the learner's `youtube_hear_auto` rule, as a Send from Ukai does."""
+def test_make_its_cards_never_places_a_removed_video_and_a_youtube_video_lands_as_send_lands_it(monkeypatch):
+    """🃏 on a video in Removed: refused in words (its trash row is no item to place); on a YouTube video not in, it
+    lands as Ukai's Send does (spec §8.4): the day's fetched transcript under the learner's `youtube_hear_auto` rule,
+    else the downloader's own run of its link — under its risk tick — then first in NOW."""
     held = types.SimpleNamespace(language="ja", opener=types.SimpleNamespace(data_dir="x"), place=lambda *a, **k: 1)
     values = {"youtube_hear_auto": True, "placing_rules": {}}
     app = types.SimpleNamespace(services=types.SimpleNamespace(writer=held, settings=types.SimpleNamespace(
@@ -334,12 +335,29 @@ def test_make_its_cards_never_places_a_removed_video_and_a_youtube_send_keeps_th
     with pytest.raises(door.RouteError) as e:
         study.door_route({"site": "youtube", "video": YT}, app)
     assert e.value.kind == "removed"
-    asked = []
+    asked, started, placed = [], [], []
     monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: None)
     monkeypatch.setattr(score, "land_kept", lambda video, processed, settings=None: asked.append(settings))
-    with pytest.raises(door.RouteError):                                # nothing kept, no lines: nothing to add
+    monkeypatch.setattr(study, "SEND", {})
+    with pytest.raises(door.RouteError) as e:                           # no Send here (no window): said, no add
         study.door_route({"site": "youtube", "video": YT}, app)
-    assert asked == [values]
+    assert asked == [values] and e.value.kind == "refused"
+    # Not landed from today's fetch (none, or machine captions he has heard): the Send's own run of its link
+    from modules.ukai import youtube as links
+    runs = links.LinkRuns()
+    monkeypatch.setattr(study, "SEND", {"start": lambda urls, release: (started.append(urls), release()),
+                                        "runs": runs})
+    monkeypatch.setattr(links, "refused", lambda v: None)
+    monkeypatch.setattr(stats, "item_of", lambda _s, site, video: 12 if (site, video) == ("youtube", YT) else None)
+    held.opener.handle, held.opener.close = (lambda: object()), (lambda: None)
+    held.place = lambda ids, where, label=None: placed.append((ids, where)) or 1
+    got = study.door_route({"site": "youtube", "video": YT}, app)
+    assert started == [[f"https://www.youtube.com/watch?v={YT}"]] and got["item"] == 12 and got["placed"]
+    assert placed == [([12], "top")]
+    monkeypatch.setattr(links, "refused", lambda v: links.TICK)          # no risk tick: refused as the Send is
+    with pytest.raises(door.RouteError) as e:
+        study.door_route({"site": "youtube", "video": YT}, app)
+    assert e.value.kind == "risk" and len(started) == 1
 
 
 def test_the_score_is_the_arrivals_estimate_and_after_send_the_arrivals_line_shows_the_same(run, at, tray, scored):

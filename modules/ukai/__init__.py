@@ -210,6 +210,7 @@ def routes(writer, settings, youtube=None, clips=None, arrivals=None, change=Non
         return dict(answer, settings=say.view(values()))     # (v6: Ukai's options ride along, no request of their own)
 
     runs = links.LinkRuns()                     # one set: an automatic add's report waits while its link runs
+    study.SEND.update(start=youtube, runs=runs)     # ▶'s 🃏 on a YouTube video: the Send's own run (UKAI-SCORE §8.4)
     risk_get, risk_post = links.risk_routes(values, change)
     return {"GET /v1/youtube/risk": risk_get, "POST /v1/youtube/risk": risk_post,
             "GET /v1/hello": hello, "POST /v1/online-subtitle": online_subtitle,

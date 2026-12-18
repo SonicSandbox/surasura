@@ -6,7 +6,7 @@
     return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
       if (e[0] === '#') {
         const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-        return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+        return Number.isFinite(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m; // (past Unicode: kept as written)
       }
       const v = ENT[e.toLowerCase()];
       return v === undefined ? m : v;
@@ -185,6 +185,47 @@
     return null;
   }
 
+  // ---- YouTube timedtext (/api/timedtext) ----
+  // json3: {"events": [{"tStartMs", "dDurationMs", "segs": [{"utf8"}]}]}; srv3: <timedtext><body><p t= d=>…</p>; a
+  // `fmt=vtt` answer is plain WebVTT. -> {format, language: null, cues}, or null for anything else. Music marks (♪,
+  // [音楽]) stay text (Surasura's tokenizer decides); empty lines go. Automatic captions come word by word in `segs` /
+  // <s>: joined back into their line.
+  function parseYouTube(text) {
+    const t = String(text || '').replace(/^\uFEFF/, '').trimStart();
+    const cues = [];
+    const push = (b, e, raw) => {
+      const body = joinLines(String(raw).split(/\r?\n/));
+      if (body && Number.isFinite(b)) cues.push([round(b), round(Number.isFinite(e) && e >= b ? e : b), body]);
+    };
+    if (t[0] === '{') {
+      let j;
+      try { j = JSON.parse(t); } catch (e) { return null; }
+      if (!j || !Array.isArray(j.events)) return null;
+      for (const ev of j.events) {
+        if (!ev || !Array.isArray(ev.segs)) continue;
+        const b = Number(ev.tStartMs) / 1000;
+        push(b, b + (Number(ev.dDurationMs) || 0) / 1000, ev.segs.map((x) => (x && typeof x.utf8 === 'string' ? x.utf8 : '')).join(''));
+      }
+      return finish('json3', cues);
+    }
+    if (/^(<\?xml[^>]*>\s*)?<timedtext[\s>]/.test(t)) {
+      const re = /<p\b([^>]*?)(\/>|>([\s\S]*?)<\/p>)/g;
+      let m;
+      while ((m = re.exec(t))) {
+        if (m[2] === '/>') continue;
+        const b = parseFloat(attr(m[1], 't')) / 1000;
+        push(b, b + (parseFloat(attr(m[1], 'd')) || 0) / 1000, cleanText(m[3]));
+      }
+      return finish('srv3', cues);
+    }
+    const any = parseAny(t);
+    return any ? { format: any.format, language: any.language, cues: any.cues } : null;
+  }
+  function finish(format, cues) {
+    cues.sort((x, y) => x[0] - y[0]);
+    return { format, language: null, cues };
+  }
+
   // Guess ja / zh from the text itself when the file declares no language.
   function guessLanguage(cues) {
     let kana = 0, han = 0, latin = 0;
@@ -232,7 +273,7 @@
     return { season, episode, title: rest.length ? rest[rest.length - 1] : null };
   }
 
-  const api = { parseTTML, parseVTT, parseAny, sniff, guessLanguage, normLang, parseSubtitlePlaylist, parseEpisodeInfo, cleanText };
+  const api = { parseTTML, parseVTT, parseAny, parseYouTube, sniff, guessLanguage, normLang, parseSubtitlePlaylist, parseEpisodeInfo, cleanText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraParsers = api;
 })(typeof self !== 'undefined' ? self : globalThis);

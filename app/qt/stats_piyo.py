@@ -230,7 +230,7 @@ class PiyoSection(Slab):
         want = [k for k in skills_of(levels) if not light or (levels or {}).get(k)]
         for k, parts in self.skill_rows.items():
             for w in parts:
-                show(w, k in want)
+                show(w, k in want)                        # vet: ok — at most five skills, a list of five
         for k in want:
             if k in self.skill_rows:
                 continue

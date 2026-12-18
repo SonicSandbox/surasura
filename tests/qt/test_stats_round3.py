@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from app.services import achievements, stats
+from app.services import stats
 
 LONG_JA = "ぼっち・ざ・ろっく！ 第十二話 きらきらひかる、きらきら光る星の下で"
 LONG_ZH = "那些年，我们一起追的女孩 · 第二季 · 再见了青春的夏天与蝉鸣"

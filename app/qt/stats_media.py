@@ -352,8 +352,8 @@ class MediaSection(Slab):
     def show_figures(self, figures):
         self.rows = list(figures.get("titles") or [])
         self.then = dict(figures.get("then_now") or {})   # W1, round 2: then → now by title
-        present = [k for k in ("shows", "films", "youtube", "reading", "audio", "other")
-                   if any(r.get("kind") == k for r in self.rows)]
+        seen = {r.get("kind") for r in self.rows}
+        present = [k for k in ("shows", "films", "youtube", "reading", "audio", "other") if k in seen]
         if self.kind not in present:
             self.kind = None
         self.kinds.set_chips([(k, strings.STATS_KINDS[k], strings.STATS_KIND_CHIP_TIP.format(kind=strings.STATS_KINDS[k]))

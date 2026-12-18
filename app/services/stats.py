@@ -1,6 +1,7 @@
 """The Stats page's figures (Sonic's feature 1, 2026-12-13): counted only from what Surasura already keeps — no new
-stored data, nothing written. The rules are plain functions over plain rows (this module's first half); `read` (its
-second half) gathers those rows for a language, read only. The window only draws what they return.
+stored data; the one file written is the bank, a cache of these figures (below). The rules are plain functions over
+plain rows (this module's first half); `read` (its second half) gathers those rows for a language, read only. The
+window only draws what they return.
 
 - **Words known over time** (`known_over_time`): KnownWord.json's known entries by `created`, the date the word became
   known (`anki_sync._entry`). A word once, at its earliest date (known again after a lapse appends an entry).
@@ -618,7 +619,7 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
         when = month_of(entry.get("created"))
         if word and (word not in first or (when is not None and (first[word] is None or when < first[word]))):
             first[word] = when
-    recent = {w: when for w, when in first.items() if when is not None and when >= since}
+    recent = {w: when for w, when in first.items() if when is not None and when > since}     # 12 months, this one in
     if not recent:
         return []
     uses = {}
@@ -794,7 +795,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
     if entries and needed_too:
         out["needed"] = read_needed(language, user_files_dir, settings, open_tokens, entries)
     if sessions:
-        out["ukai"] = [round(sum(float(x[2] or 0) for x in sessions)), len(sessions), round(rest["total"] * 3600)]
+        out["ukai"] = _alone("Ukai's timed minutes", lambda: [round(sum(float(x[2] or 0) for x in sessions)),
+                                                               len(sessions), round(rest["total"] * 3600)], None)
     return out
 
 
@@ -946,10 +948,12 @@ def bank(language, figures, data_dir=None):
     can't be written (the page works on without it)."""
     import json
     import os
+    import threading
+    part = None
     try:
         path = bank_path(language, data_dir)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        part = f"{path}.{os.getpid()}.part"
+        part = f"{path}.{os.getpid()}.{threading.get_ident()}.part"     # the page's and the shell's writers: one each
         with open(part, "w", encoding="utf-8") as f:
             json.dump({"schema": BANK_SCHEMA, "language": language, "at": datetime.now().isoformat(timespec="seconds"),
                        "figures": figures}, f, ensure_ascii=False, separators=(",", ":"))
@@ -957,6 +961,11 @@ def bank(language, figures, data_dir=None):
         return True
     except (OSError, TypeError, ValueError) as e:
         print(f"Warning: the Stats page couldn't keep its figures: {e}")
+        if part is not None:
+            try:
+                os.remove(part)                           # never a half file left beside the bank
+            except OSError:
+                pass
         return False
 
 

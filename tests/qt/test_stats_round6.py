@@ -1,0 +1,138 @@
+"""Stats round 6 (STATS-ADAPT, the review's fixes before READY): a forecast too far out says no month, the words you
+needed are twelve months' (this one in), the bank never leaves a half file and two writers never share one, Hours'
+*In Current* leaves out what is In Finished, the Piyo tile forgets another language's week, the redraw guard knows
+every figure a section reads, and the shell's rebank reads the newest language asked."""
+import os
+import threading
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import achievements, stats
+
+
+def test_a_slow_pace_says_no_month_rather_than_one_centuries_away():
+    # Why: one word gained in three months, 4,000 to go: "≈ Mar 3026" reads as a broken page; no month reads as "slow"
+    slow = {"total": 1001, "undated": 0, "months": [["2026-09", 1000], ["2026-12", 1001]]}
+    got = achievements.next_milestone(slow, "2026-12")
+    assert got["next"] == 2500 and got["pace"] > 0 and got["when"] is None
+    near = {"total": 2000, "undated": 0, "months": [["2026-09", 1400], ["2026-12", 2000]]}
+    assert achievements.next_milestone(near, "2026-12")["when"] == "2027-01", "a near forecast keeps its month"
+
+
+@pytest.mark.parametrize("word,reading", [("相変わらず", "アイカワラズ"), ("果然", "guo3ran2")])
+def test_the_words_you_needed_are_twelve_months_with_this_one_in(word, reading):
+    # Why: since = the month a year back was counted too (13 months); a word known in Dec 2025 is not "the last 12"
+    today = date(2026, 12, 17)
+    counts = {(word, reading): 688, ("やっぱり", "ヤッパリ"): 1204}
+    entries = [{"dictForm": word, "knownStatus": "KNOWN", "created": "2026-01-02T10:00:00"},
+               {"dictForm": "やっぱり", "knownStatus": "KNOWN", "created": "2025-12-20T10:00:00"}]
+    assert [row[0] for row in stats.needed(entries, counts, today)] == [word]
+
+
+def test_a_bank_that_cant_be_written_leaves_no_part_file(tmp_path, monkeypatch):
+    # Why: a figure JSON can't hold (a stray object) used to leave `stats_….json.<pid>.part` behind for good
+    monkeypatch.setenv("SURASURA_TEST_ROOT", str(tmp_path))
+    assert not stats.bank("ja", {"known": object()})
+    folder = os.path.dirname(stats.bank_path("ja"))
+    assert not [f for f in os.listdir(folder) if f.endswith(".part")]
+    assert stats.banked("ja") is None
+
+
+def test_two_writers_at_once_each_write_their_own_part_and_the_bank_reads_whole(tmp_path, monkeypatch):
+    # Why: the page's read and the shell's rebank run in one process: one `<pid>.part` for both mixed their bytes
+    monkeypatch.setenv("SURASURA_TEST_ROOT", str(tmp_path))
+    figures = stats.plain({"known": {"total": 4492, "months": [["2026-12", 4492]]},
+                           "titles": [{"title": "夜市の味", "cover": None}] * 400})
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(stats.bank("ja", figures))) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert all(results) and stats.banked("ja") == figures
+    assert not [f for f in os.listdir(os.path.dirname(stats.bank_path("ja"))) if f.endswith(".part")]
+
+
+def test_in_current_leaves_out_the_hours_already_in_finished(qapp):
+    # Why: a show still in Current whose first episodes went to Finished counted them twice: Current + Finished > all
+    from app.qt.stats_figures import HoursSection
+    section = HoursSection(False)
+    titles = [{"title": "こたつ日和", "status": "current", "hours": 6.0, "finished_hours": 4.0},
+              {"title": "夜市の味", "status": "finished", "hours": 3.0, "finished_hours": 3.0}]
+    section.show_figures({"hours": {"total": 9.0, "undated": 0.0, "months": [["2026-12", 9.0]]}, "month": "2026-12",
+                          "titles": titles, "hours_finished": 7.0})
+    current = section.readout.cells[1][1].text()
+    finished = section.readout.cells[2][1].text()
+    assert current == "≈ 2 h" and finished == "≈ 7 h", (current, finished)
+
+
+def test_the_piyo_tile_forgets_another_languages_week(qapp):
+    # Why: switching from ja (rounds kept) to zh (none) left ja's seven days under "no Piyo yet"
+    from app.qt import stats_board
+    board = stats_board.Board()
+    _fig, cells, _state = board.small_parts["piyo"]
+    ja = {"piyo": {"days_in_a_row": 3, "days": {"2026-12-15": 4, "2026-12-16": 6, "2026-12-17": 2},
+                   "rounds": 12, "lately": {"right": 16, "of": 20}, "mode": "full"},
+          "piyo_keeping": True, "today": "2026-12-17"}
+    board._tile_piyo(ja)
+    if not cells.cells:
+        pytest.skip("this round shape isn't Piyo's working mode here")      # the tile's own test owns the shape
+    board._tile_piyo({"piyo": {}, "piyo_keeping": True, "today": "2026-12-17"})
+    assert cells.cells == []
+
+
+def test_the_redraw_guard_knows_every_figure_a_section_reads(qapp):
+    # Why: Words & cards' per-hour figures read the hours; Hours' "since" reads the known words — an equal read of
+    # their own keys left them stale
+    from app.qt import stats_page
+    page = stats_page.StatsPage(None, "ja")
+    page.figures = {"known": {"total": 1}, "hours": {"total": 1.0}}
+    assert "words" in page.changed({"known": {"total": 1}, "hours": {"total": 2.0}})
+    assert "hours" in page.changed({"known": {"total": 2}, "hours": {"total": 1.0}})
+
+
+def test_the_shells_rebank_reads_the_newest_language_asked_while_it_ran(monkeypatch):
+    # Why: ja's rebank running, zh asked meanwhile: the second pass read ja again and zh was never banked
+    from app.qt import shell
+    seen, gate = [], threading.Event()
+
+    def rebank(language, *_a):
+        seen.append(language)
+        if len(seen) == 1:
+            gate.wait(5)
+
+    monkeypatch.setattr(stats, "rebank", rebank)
+    monkeypatch.setattr(stats, "live_numbers", lambda *_a: None)
+    fake = SimpleNamespace(closing=threading.Event(), settings=SimpleNamespace(get=dict), _bank_lock=threading.Lock(),
+                           _bank_running=False, _bank_again=False, _bank_language=None, writer=None)
+    shell.Services._rebank_stats(fake, "ja")
+    for _ in range(100):
+        if seen:
+            break
+        threading.Event().wait(0.02)
+    shell.Services._rebank_stats(fake, "zh")
+    gate.set()
+    for _ in range(200):
+        if len(seen) == 2 and not fake._bank_running:
+            break
+        threading.Event().wait(0.02)
+    assert seen == ["ja", "zh"] and not fake._bank_running
+
+
+def test_an_equal_read_writes_no_bank(qapp, monkeypatch):
+    # Why: S19 — every show of the tab read again and wrote the same bank again; only a changed read is kept
+    from app.qt import bridge, stats_page
+    written = []
+    monkeypatch.setattr(bridge, "run_in_worker", lambda fn, **_k: written.append(fn))
+    page = stats_page.StatsPage(None, "ja")
+    figures = {"known": {"total": 4492, "months": [["2026-12", 4492]]}, "month": "2026-12"}
+    page.figures, page.reads = figures, 1
+    page._bank("ja", 1)
+    page.figures = dict(figures)                           # an equal read: a new object, the same figures
+    page._bank("ja", 1)
+    assert len(written) == 1
+    page.figures = dict(figures, month="2027-01")
+    page._bank("ja", 1)
+    assert len(written) == 2

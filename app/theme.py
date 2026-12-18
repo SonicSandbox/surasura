@@ -429,8 +429,8 @@ MOTION = MappingProxyType({
     "mining-spin": 1200, "footer-pulse": 1400, "generate-bar": 300,
     "press-glint": 2400,                 # round 8 row 45: the known count's glint running along its underline once
     "phase-fade": 260,                   # the phase strip: a circle's done tick fading back to dim (after its 2 s)
-    "help-clip": 1000,
-    "stats-breathe": 3600,               # Stats round 3: the next milestone's halo, 55 → 100 → 55 % (still under reduced)                   # help cards: the clip player's loop on the clock (it swaps at its frames' own times)
+    "help-clip": 1000,                   # help cards: the clip player's loop on the clock (it swaps at its frames' own times)
+    "stats-breathe": 3600,               # Stats round 3: the next milestone's halo, 55 → 100 → 55 % (still under reduced)
     "pad-flash": 320,                    # the sort screen: a pad key flashing as its key is pressed (Mado-P)
     "mark-flap": 2800,                   # setup's load screen: the mark's wings, one slow beat down and up again
     "tooltip-delay": 380, "tooltip-again": 60,
@@ -845,7 +845,6 @@ SIZES.update({
     "stats-road-step": 45, "stats-road-step-mid": 31.5, "stats-road-step-small": 21,
     "stats-road-band-wide": 782.5, "stats-road-band-mid": 608.5, "stats-road-band-small": 348,
     "stats-road-plus": 35, "stats-road-next-cell": 313,
-    "stats-shelf-min": 3.5,                                                     # a shelf spine's least width: 4
     "stats-road-goal": 28, "stats-road-goal-big": 31.5,                         # a goal title's cover on the road: 32 / 36
     "stats-cover-w": 62.5, "stats-cover-h": 94, "stats-cover-gap": 10.5,
     "stats-cover-tile-w": 24.5, "stats-cover-tile-h": 36.5,

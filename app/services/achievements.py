@@ -20,6 +20,7 @@ WIDE_NET = 10                   # titles with a card made
 PIYO_ANSWERS = (50, 500)
 PIYO_RIGHT = (100, 1000)
 PIYO_RUN = 7                    # days running
+FORECAST_MONTHS = 120           # a forecast further out than this says no month (a slow pace: never *Mar 2276*)
 CLOSE = 0.5
 
 
@@ -184,7 +185,7 @@ def next_milestone(known, month, tiers=None):
     pace = max(0.0, _gain(known, month) / 3)
     out = {"now": now, "prev": prev, "next": nxt, "togo": (nxt - now) if nxt else 0,
            "share": (now - prev) / (nxt - prev) if nxt else 1.0, "pace": pace, "when": None}
-    if nxt and pace > 0:                                  # (read partway through the month: the nearest month on)
+    if nxt and pace > 0 and out["togo"] / pace <= FORECAST_MONTHS:     # (read partway through: the nearest month on)
         out["when"] = _month_on(month, max(1, round(out["togo"] / pace)))
     return out
 
@@ -250,7 +251,7 @@ def ahead(figures, achievements):
                 "when": None, "share": a["have"] / a["need"] if a["need"] else 0.0, "title": None, "a": a}
 
     while others and len(out) < 2:
-        out.append(one(others.pop(0)))
+        out.append(one(others.pop(0)))                    # vet: ok — `others` is at most 8 (closest(…, 8))
     reach = figures.get("reach") or []
     if reach and len(out) < 3:
         out.append({"kind": "goal", "key": "goal", "have": None, "need": None, "togo": None, "when": reach[0][1],
@@ -258,7 +259,7 @@ def ahead(figures, achievements):
                     "title_key": reach[0][2] if len(reach[0]) > 2 else None,
                     "cover": reach[0][3] if len(reach[0]) > 3 else None})
     while others and len(out) < 3:
-        out.append(one(others.pop(0)))
+        out.append(one(others.pop(0)))                    # vet: ok — `others` is at most 8 (closest(…, 8))
     return out
 
 

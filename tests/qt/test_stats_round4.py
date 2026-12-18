@@ -1,5 +1,5 @@
 """Stats round 4 (STATS-ADAPT, Sonic 12-17; look4): the goal title's stone is its cover, cut to a square — the cached
-picture only, a drawn cut without one, never asked online; Hours' tile as a shelf weighted by hours (the switch); the
+picture only, a drawn cut without one, never asked online; Hours' tile the covers alone (the shelf retired, round 6); the
 reading hours' 📖 opens *Reading speed*; `covers.decoded`'s online flag never shadows its own `ask`."""
 import pytest
 
@@ -91,31 +91,11 @@ def test_the_road_reads_the_goal_cover_from_the_figures(qapp):
     assert old and old[0]["cover"] is None and old[0]["title"] == "旧い", "an older bank's two-field row still reads"
 
 
-def test_the_shelf_weights_each_spine_by_its_hours_and_keeps_inside_the_tile(qapp):
-    from app.qt.stats_road import CoverShelf
-    from app.qt.stats_parts import px, size
-    shelf = CoverShelf()
-    spines = [("夏の終わりの手紙", None, 22.0), ("灯りの島", None, 2.0), ("我们的少年时代", None, 0.0),
-              ("雪国の郵便局", None, 40.0)]
-    shelf.show_spines(spines)
-    w = shelf.widths(300)
-    assert len(w) == 4 and sum(w) + px(2) * 3 == pytest.approx(300)
-    assert min(w) >= size("stats-shelf-min") - 1e-6, "a title with no hours is still a spine"
-    assert w[3] > w[0] > w[1] >= w[2]
-    many = [(f"第{k}話", None, 1.0) for k in range(200)]
-    shelf.show_spines(many)
-    w = shelf.widths(300)
-    assert sum(w) + px(2) * (len(w) - 1) <= 300 + 1e-6 and len(w) < 200, "as many as fit, never past the edge"
-    shelf.show_spines([])
-    assert shelf.widths(300) == []
-
-
-def test_the_hours_tile_switch_builds_the_shelf(qapp, monkeypatch):
+def test_the_hours_tile_is_the_covers_alone(qapp):
+    # Why: Sonic kept the covers (12-17): the shelf and its switch are gone, one picture is built
     from app.qt import stats_board
-    from app.qt.stats_road import CoverShelf, CoverStrip
-    monkeypatch.setattr(stats_board, "HOURS_TILE", "shelf")
-    assert isinstance(stats_board.Board().d_covers, CoverShelf)
-    monkeypatch.setattr(stats_board, "HOURS_TILE", "covers")
+    from app.qt.stats_road import CoverStrip
+    assert not hasattr(stats_board, "HOURS_TILE")
     assert isinstance(stats_board.Board().d_covers, CoverStrip)
 
 

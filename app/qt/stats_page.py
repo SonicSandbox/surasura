@@ -33,8 +33,8 @@ KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones",
         "achievements": ("known", "month", "hours", "titles", "sweep", "made", "piyo_history", "reach", "today",
                          "current"),
         "media": ("titles", "then_now", "current"),
-        "hours": ("hours", "hours_finished", "titles", "ukai", "month", "kept_since"),
-        "words": ("known", "made", "month", "needed", "titles"),
+        "hours": ("hours", "hours_finished", "titles", "ukai", "month", "kept_since", "known"),
+        "words": ("known", "made", "month", "needed", "titles", "hours"),
         "piyo": ("piyo", "piyo_keeping", "piyo_history", "today", "month")}
 
 
@@ -306,6 +306,7 @@ class StatsPage(QWidget):
         self.shell = shell
         self.language = language
         self.figures = None                               # the figures as last drawn (None: not read yet)
+        self.banked_figures = None                        # the figures the bank holds (written or read)
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
@@ -481,6 +482,7 @@ class StatsPage(QWidget):
             figures = None
         if figures:
             self._show(self.language, self.reads, figures)
+            self.banked_figures = self.figures
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -530,6 +532,9 @@ class StatsPage(QWidget):
         if language != self.language or asked != self.reads or not self.figures:
             return
         figures = self.figures
+        if figures == self.banked_figures:
+            return                                        # the figures the bank already holds: nothing to write (S19)
+        self.banked_figures = figures
         bridge.run_in_worker(lambda: stats.bank(language, figures))
 
     def _alive(self):
@@ -547,7 +552,7 @@ class StatsPage(QWidget):
         if language == self.language:
             return
         self.language = language
-        self.figures = None
+        self.figures = self.banked_figures = None
         self._blank()
         self._from_bank()
         self.read()

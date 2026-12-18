@@ -17,7 +17,6 @@ from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
 from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
 
-HOURS_TILE = "covers"           # Hours' tile picture (round 4, for Sonic to pick): "covers" (the seven newest) · "shelf"
 
 
 class Tile(QAbstractButton):
@@ -261,9 +260,9 @@ class Board(QWidget):
             else:
                 picture = MiniBars(t)
             t.box.addWidget(picture)
-            if key == "hours":                            # round 3: the newest finished titles' covers (or the shelf)
-                from app.qt.stats_road import CoverShelf, CoverStrip
-                self.d_covers = CoverShelf(t) if HOURS_TILE == "shelf" else CoverStrip(t, tile=True)
+            if key == "hours":                            # round 3: the newest finished titles' covers (Sonic 12-17)
+                from app.qt.stats_road import CoverStrip
+                self.d_covers = CoverStrip(t, tile=True)
                 t.box.addWidget(self.d_covers)
                 self.d_covers.setVisible(False)
             state = label("", "settingsstate", t)
@@ -367,11 +366,7 @@ class Board(QWidget):
         show(self.d_covers, covers)
         show(bars, not covers)
         if covers:
-            if HOURS_TILE == "shelf":
-                from app.qt.stats_road import shelf_rows
-                self.d_covers.show_spines(shelf_rows(figures))
-            else:
-                self.d_covers.show_covers(covers)
+            self.d_covers.show_covers(covers)
             newest = covers[0]
             set_text(state, strings.STATS_TILE_NEWEST.format(title=newest[1], month=newest[3]) if newest[3]
                      else newest[1])
@@ -402,6 +397,8 @@ class Board(QWidget):
         if today and working:
             from datetime import date
             cells.set_cells(stats.calendar(p.get("days") or {}, date.fromisoformat(today))[-7:])
+        else:
+            cells.set_cells([])                           # another language's week, or rounds no longer kept: none
         lately = p.get("lately") or {}
         set_text(state, strings.STATS_TILE_RIGHT.format(right=lately.get("right", 0), of=lately.get("of", 0))
                  if working and lately.get("of") else strings.STATS_TILE_NO_PIYO)
@@ -430,8 +427,8 @@ def fresh(figures, all_):
 
 def greeting(figures, all_):
     """The line after *Your 日本語* (round 5, DESIGN5 § 3): *Month 1. It all counts from here.* in the first month,
-    *Month 23. You reached 200 hours in Finished.* in a month something was earned, else *Month 23, and you are still
-    here.*; from month 25, *Year 3*. Counted from the first month a word became known; "" before that."""
+    *Month 23, and new this month: 200 hours in Finished.* in a month something was earned, else *Month 23, and you
+    are still here.*; from month 25, *Year 3*. Counted from the first month a word became known; "" before that."""
     from app.qt.stats_ach import ach_words
     months = (figures.get("known") or {}).get("months") or []
     month = figures.get("month")

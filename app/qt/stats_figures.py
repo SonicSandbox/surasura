@@ -223,7 +223,8 @@ class HoursSection(Slab):
             (strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)),
              strings.STATS_ALL_TIME + (" · " + strings.STATS_SINCE_SHORT.format(since=since) if since else ""),
              strings.STATS_IMMERSED_TIP),
-            (strings.STATS_HOURS_VALUE.format(h=sum(t.get("hours") or 0 for t in current)),
+            (strings.STATS_HOURS_VALUE.format(h=sum(max(0.0, (t.get("hours") or 0) - (t.get("finished_hours") or 0))
+                                                    for t in current)),     # its Finished episodes are In Finished's
              strings.STATS_IN_CURRENT + " · " + plural(strings.STATS_N_TITLES_GOING, len(current)).format(n=len(current))),
             (strings.STATS_HOURS_VALUE.format(h=float(figures.get("hours_finished") or 0)),
              strings.STATS_IN_FINISHED + " · " + plural(strings.STATS_N_TITLES, len(finished)).format(n=len(finished))),

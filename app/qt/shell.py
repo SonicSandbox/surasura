@@ -211,6 +211,7 @@ class Services:
     _bank_lock = threading.Lock()
     _bank_running = False
     _bank_again = False
+    _bank_language = None
 
     def _rebank_stats(self, language):
         """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
@@ -219,6 +220,7 @@ class Services:
         if self.closing.is_set():
             return
         with self._bank_lock:
+            self._bank_language = language                # asked again meanwhile: the newest language is read
             if self._bank_running:
                 self._bank_again = True
                 return
@@ -227,6 +229,8 @@ class Services:
         def run():
             from app.services import stats
             while True:
+                with self._bank_lock:
+                    language = self._bank_language
                 try:
                     if not self.closing.is_set():
                         stats.rebank(language, self.settings.get(),

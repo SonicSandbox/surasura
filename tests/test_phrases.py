@@ -351,6 +351,29 @@ def test_spellings_and_the_known_test():
     assert not phrases.known_whole(notice, ("気がつい",), set(), {"気", "付く"}, set()), "its words are not it"
 
 
+@pytest.mark.parametrize("last, named", [
+    (["出す", "ダス", "出せ", "出せる"], "顔を出す"),          # a potential: 出せる is another word's form
+    (["出す", "ダス", "だせ", "だせる"], "顔をだす"),          # in kana, still the text's own script
+    (["見る", "ミル", "見れ", "見れる"], "顔を見る"),          # ra-nuki
+    (["来る", "クル", "来れ", "来れる"], "顔を来る"),          # ra-nuki of 来る (shape only)
+    (["言う", "イウ", "言え", "言える"], "顔を言う"),          # え → う
+    (["出す", "ダス", "出し", "出す"], "顔を出す"),            # the dictionary form: as before
+    (["付ける", "ツケル", "つけ", "つける"], "顔をつける"),    # an ichidan verb of its own (付ける, not 付く's potential)
+    (["入れる", "イレル", "いれ", "いれる"], "顔をいれる"),    # in kana: れる is its own ending, not a potential's
+    (["割れる", "ワレル", "割れ", "割れる"], "顔を割れる"),    # its lemma is 割れる itself
+    (["瞑る", "ツブル", "つむる", "つむる"], "顔をつむる"),    # a spelling the lemma reads otherwise stays the text's
+    (["良い", "ヨイ", "いい", "いい"], "顔をいい"),            # いい stays いい (never 良い / よい)
+])
+def test_a_phrase_said_in_a_potential_form_is_named_by_its_dictionary_form(last, named):
+    """A set phrase whose last word the text says in a potential or ra-nuki form (顔を出せない, 面倒を見れない) is
+    named by the phrase's dictionary form — the last word's own, as the text writes its stem — never by the potential
+    UniDic gives as that occurrence's dictionary form (顔を出せる). Every other last word as before: its dictionary form
+    as the text spells it. The second spelling (as written) never changes."""
+    face = phrases.PhraseSet([["顔|を|" + last[0], "カオ|ヲ|" + last[1], "cgc", "顔を" + last[0], "カオヲ"]])
+    tokens = [["顔", "カオ", "顔", "顔"], ["を", "ヲ", "を", "を"], last]
+    assert phrases.spellings(tokens, 0, 3, face.entry(0)) == (named, "顔を" + last[2])
+
+
 def test_tally_and_table_count_what_the_list_counts():
     """One file's tally: each phrase's uses and spellings, and the uses its bound words give it; the table sums them
     under the rows' own keys, with the dictionary's spelling among the spellings."""

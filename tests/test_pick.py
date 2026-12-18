@@ -292,6 +292,66 @@ def test_a_name_keeps_its_reading_and_nihon_reads_as_people_say_it(tmp_path):
     assert words["日本人"]["front_reading"] == "にほんじん"          # a join's own reading, as before
 
 
+PHRASE_FRONT = os.path.join(RESOURCES, "ja", "phrase_front", "phrase_front_sample.srt")
+
+
+def test_set_phrase_front_from_a_potential_form_is_the_rows_own():
+    # A set phrase said in a potential or ra-nuki form (顔を出せなかった, 胸を張れる, 面倒を見れない) names its card by the
+    # phrase's dictionary form, as a single word's card does (`_by_lemma`: 行ける → 行く) — never 顔を出せる: a card named
+    # by the potential was a second card for the same row once a later line said 顔を出す (the has-card test reads
+    # the front, the row's Word and its spelling, none of them 顔を出せる)
+    loaded = phrases.load()
+    if loaded is None:
+        pytest.skip("no phrase data in this build")
+    read, tokens = _read(PHRASE_FRONT)
+    found, _new = pick.occurrences(read, tokens, "ja", _known(), phrase_set=loaded)
+    fronts = {}
+    for o in found:
+        if o.phrase:
+            fronts.setdefault(o.phrase.display, []).append((o.front, o.surface))
+    assert fronts["顔を出す"] == [("顔を出す", "顔を出せ"), ("顔を出す", "顔を出す"), ("顔を出す", "顔を出し")]
+    assert fronts["胸を張る"] == [("胸を張る", "胸を張れる")]
+    assert fronts["面倒を見る"] == [("面倒を見る", "面倒を見れ")]
+    assert fronts["気をつける"] == [("気をつける", "気をつけ")]       # 付ける is its own verb: as before
+
+
+def _sample_lines(*numbers):
+    """The phrase-front sample's lines `numbers` (1-based), each on its own cue: [(start, end, text)]."""
+    texts = [line for line in open(PHRASE_FRONT, encoding="utf-8").read().splitlines()
+             if line.strip() and not line.strip().isdigit() and "-->" not in line]
+    return [(3 * k + 1, 3 * k + 3, texts[n - 1]) for k, n in enumerate(numbers)]
+
+
+def test_a_card_named_by_the_phrases_dictionary_form_holds_every_form_of_it(tmp_path):
+    # the card made from 顔を出せなかった alone is named 顔を出す (its reading the row's), so a later episode that says
+    # 顔を出す / 顔を出した finds the row carded (has-card) — no second card for it (with 顔を出せる it found none)
+    loaded = phrases.load()
+    if loaded is None:
+        pytest.skip("no phrase data in this build")
+    face = loaded.entry(loaded.of_word("顔を出す"))
+    listed = {(face.word, face.reading): 0}
+    read, tokens = _read(_srt(tmp_path, _sample_lines(1), "potential.ja.srt"))
+    (word,) = pick.pick(read, tokens, "ja", _known(), mode="list", listed=listed, phrase_set=loaded)["words"]
+    assert word["sent"] == ["顔を出す"] and word["front_reading"] == "かおをだす" and word["surface"] == "顔を出せ"
+    read, tokens = _read(_srt(tmp_path, _sample_lines(4, 5), "later.ja.srt"))
+    chosen = pick.pick(read, tokens, "ja", _known(), mode="list", listed=listed, phrase_set=loaded,
+                       carded=set(word["sent"]))
+    assert not chosen["words"]
+    assert [(w["word"], w["reason"]) for w in chosen["not_offered"]] == [(face.word, "has-card")]
+
+
+def test_a_chinese_pick_has_no_set_phrase_fronts():
+    # set phrases are Japanese only (the phrase data is JMdict's): a Chinese line's words stay single words even with
+    # the phrase table handed in, so the Japanese front rule moves nothing there
+    loaded = phrases.load()
+    if loaded is None:
+        pytest.skip("no phrase data in this build")
+    read = cues.read(NIGHT_MARKET, "zh")
+    chosen = pick.pick(read, cues.tokens(read, "zh", script="s"), "zh", _known("我", "的", "是"), mode="unknown",
+                       phrase_set=loaded)
+    assert chosen["words"] and all(w["kind"] == "word" for w in chosen["words"])
+
+
 def test_a_phrase_spelling_that_cant_be_lined_up_with_its_row_keeps_the_rows_reading():
     # でかい声 beside the row's デカ声: 声 reads ゴエ only inside デカ声, so the row's reading stands; no node needed
     from types import SimpleNamespace

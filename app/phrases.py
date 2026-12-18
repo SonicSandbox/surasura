@@ -393,7 +393,27 @@ def spellings(tokens, start, end, phrase):
     written = head + last[2]
     if phrase.display.endswith(last[2]) or (fixed_form(phrase) and own_form(phrase, last[3])):
         return written, written
-    return head + _voiced_as(last[3], last[2]), written
+    return head + _voiced_as(_own_base(last), last[2]), written
+
+
+# A potential or ra-nuki form ends in an e-row kana + る (出せる, 張れる, 見れる); the u-row kana its own verb ends in.
+_E_TO_U = dict(zip("えけげせぜてでねべぺめれ", "うくぐすずつづぬぶぷむる"))
+
+
+def _own_base(token):
+    """The dictionary form `token` (lemma, reading, surface, dictionary form as written) names its phrase by: UniDic's
+    for that occurrence, but a potential or ra-nuki form's is another word's (出せる for 出せない, 見れる for 見れない)
+    — then its lemma's, as the text writes the stem (出す, 見る; だす in kana), the way a single word's card goes by its
+    lemma (`pick._by_lemma`: 行ける → 行く). Told apart from a verb of its own ending so (付ける, 割れる, いれる) by the
+    lemma's reading, which ends in the u-row kana and not in the form's own ending (ダス, not 出せる's せる)."""
+    base = token[3]
+    u = _E_TO_U.get(base[-2:-1]) if len(base) >= 2 and base[-1] == "る" else None
+    if u is None or token[0] == base:
+        return base
+    reading = "".join(chr(ord(ch) - 0x60) if "ァ" <= ch <= "ヶ" else ch for ch in token[1] or "")
+    if not reading.endswith(u) or reading.endswith(base[-2:]):
+        return base
+    return base[:-2] + u
 
 
 def _voiced_as(base, surface):

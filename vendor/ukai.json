@@ -14,13 +14,13 @@
   "popup/mining.js": "17f8159df4bbf1a348951b508ae5e9a202571ba057e2553ff80add5e19435ecf",
   "popup/pair.js": "8747cdff54c339dadd28c3b11738aecd891b9e057556bc71499be2d5163cfbeb",
   "popup/popup.html": "75bfc5f52aff474b906e5ab5ff1ee78548f5dfbb28640063e7932c9fcf7f923e",
-  "popup/popup.js": "6a9e46dc250c71165cd3e0749275037252f2cb1e63f52dc6bfabcf1bcd633e90",
+  "popup/popup.js": "ee68a4733c1267fafbf95e478f163c8bd97aa6e4e328201ea446b4d5639e66da",
   "src/auto.js": "2b48a19d26b857fbe151031c125d4cc3b7cd17dda0829e8f7d1e5c55e0a37e0b",
   "src/background.js": "fa6dc0ede014687664d28f5a3fd7f0052005d3f8ea88ca2aa869c2855a2332fc",
   "src/bridge.js": "1ceab332d5827f038b2187f4c5b2e090b53a7cc235bf5165893f2fe3e91e5280",
   "src/content.js": "c4a34cc2b897a3ddbde6b69f1efda0c3c0665b8cbeb8b0b4b62506bfa2481e8b",
   "src/debug.js": "78adca572ed231dc6fc9931a4ff5c9f5b016c1f081f3040ac1cc6fb8685f91ce",
-  "src/delivery.js": "9f00b898e3c5b5746ac6e26558bb29071e4ce4dc81ba78682f154a48fc05596f",
+  "src/delivery.js": "fe535b635078560a05daf6220acb769cba706238faf1450b0e79b522e0fee285",
   "src/hook.js": "9cb18c4ed8f2d55227944d154ad77a85904b7aeae683578c8cce51aa5ec87479",
   "src/hosts.js": "62956e228aa5e89cca2b87d44daae628b717a15d2df5e90e8d717aadb5eaeda8",
   "src/isolate.js": "bc0ee3ea47c30e2f3c257f91df06e22cca894e9743e55c7842cdbcc05b442f07",
@@ -42,7 +42,7 @@
   "ui/ukai.css": "9f0f0c3f47e1b013ea5a3b4740ea3789f8696b34decf8dbe20fe9892c0d9bcd8"
  },
  "ukai": {
-  "commit": "d016546ea7e875a0bc5da6a2126443b540687ed1",
+  "commit": "1e9f98b745e576592562de33cb10c4be1f85a768",
   "id": "anmealdhabopknliojdjdmpnlndimgac",
   "repo": "https://github.com/SonicSandbox/ukai",
   "version": "0.2.0"

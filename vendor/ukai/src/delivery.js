@@ -524,6 +524,32 @@
     return { status: 'busy' };
   }
 
+  // ↩ Put back (CONTRACT.md v9, POST /v1/youtube/put-back): a YouTube video in his Removed back through Surasura's own
+  // Put back (undoable there), never downloaded again. `video`: its 11-character id.
+  // -> {status: 'ok'} | {status: 'refused', why} (409: in no Removed any more) | busy | offline | badtoken |
+  //    unsupported (an older Surasura) | {status: 'rejected', why}
+  async function putBack(token, video, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + '/v1/youtube/put-back', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, video }) }), STATS_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    if (r.status === 404) return { status: 'unsupported' };
+    if (r.status === 503) return { status: 'busy' };
+    let j = null;
+    try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.ok && j.put_back === true) return { status: 'ok' };
+    if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
+    if (r.status >= 500) return { status: 'busy' };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+
   // The one report when he leaves a video Ukai follows (CONTRACT.md v5, POST /v1/youtube/watched):
   // `report` {schema: 1, video, seconds, ended} -> {status: 'ok', removed, put_back, why} | busy (503: its transcript still coming,
   // no library open) | offline | badtoken | {status: 'rejected', why} (a body it can't take, an older Surasura's 404)
@@ -570,7 +596,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, postWatched, postWatchLog, SYNC };
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, putBack, postWatched, postWatchLog, SYNC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -237,6 +237,8 @@ async function startSeason(m) {
 // YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there. A button shows only when its
 // press can do something: paired (else the Connect box above is the one step), Surasura not refusing YouTube for a
 // reason other than the risk OK (its words instead), and — for this video's — not in Surasura already, nor just sent.
+// A video in his Removed shows ↩ Put back in Send's place (CONTRACT.md v9: Surasura's own Put back, undoable there;
+// never downloaded again) when Surasura's line says it takes it (`can_put_back`); it needs no risk OK (nothing runs).
 // Surasura's YouTube risk OK not given: its tick shows in place (CONTRACT.md v8, Surasura's own setting and words) with
 // the buttons right below it, off until it is ticked (Sonic, 2026-12-17: what the OK is for stays in view); once offered
 // it stays for this popup, ticked, so nothing moves.
@@ -247,6 +249,7 @@ async function initYoutube() {
   let token = (await chrome.storage.local.get('token').catch(() => ({}))).token || null; // unread: as not paired
   let risk = null; // the risk tick as Surasura answered (D.youtubeRisk), or null: not asked / no answer
   let inLib = false;
+  let canBack = false; // the video is in his Removed and Surasura takes ↩ Put back for it (its line's `can_put_back`)
   const btn = (text, urls) => {
     const b = document.createElement('button');
     b.textContent = text;
@@ -302,6 +305,28 @@ async function initYoutube() {
     draw();
   };
   const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
+  const back = l.video ? document.createElement('button') : null;
+  if (back) {
+    back.textContent = '↩ Put back';
+    back.dataset.hint = 'Back from Surasura\'s Removed. Undo in Surasura sends it back.';
+    back.onclick = async () => {
+      back.disabled = true;
+      const r = await D.putBack(token, new URL(l.video).searchParams.get('v'), fetch).catch(() => ({ status: 'busy' }));
+      back.disabled = false;
+      if (r.status === 'badtoken') self.ukaiPair.need();
+      say(...({
+        ok: ['↩ Put back in Surasura', 'ok', 'Back where it was before you removed it. Undo in Surasura sends it back.'],
+        refused: ['✗ Already out of Removed', 'bad', r.why],
+        offline: ['⏳ Surasura isn\'t running', 'bad'],
+        busy: ['⏳ Surasura is busy: try again in a moment', 'bad'],
+        badtoken: ['🔗 Not connected: press Connect', 'bad'],
+        unsupported: ['✗ This Surasura can\'t put it back from here', 'bad', 'Put it back from Removed in Surasura.'],
+      }[r.status] || ['✗ Surasura didn\'t take it', 'bad', r.why]));
+      if (r.status === 'ok') { $('stats').hidden = true; back.sent = true; draw(); } // on its way back: never "Removed" meanwhile
+      else if (r.status === 'refused') showStats(); // what Surasura holds now (put back elsewhere, or purged)
+    };
+    box.appendChild(back);
+  }
   const playlist = l.playlist ? btn('Send the whole playlist', [l.playlist]) : null;
   let riskAsk = 0; // only the latest read applies (a set meanwhile makes it older)
   async function readRisk() {
@@ -329,14 +354,15 @@ async function initYoutube() {
     tickRow.hidden = !showTick;
     whyLine.textContent = why || '';
     whyLine.hidden = !why;
-    if (video) { video.hidden = blocked || inLib || !!video.sent; video.disabled = askTick; }
+    if (video) { video.hidden = blocked || inLib || canBack || !!video.sent; video.disabled = askTick; }
+    if (back) back.hidden = !token || !canBack || !!back.sent;
     if (playlist) { playlist.hidden = blocked || !!playlist.sent; playlist.disabled = askTick; }
-    box.hidden = [tickRow, whyLine, video, playlist].every((x) => !x || x.hidden);
+    box.hidden = [tickRow, whyLine, video, back, playlist].every((x) => !x || x.hidden);
     // the first button shown is the main one (the accent), also when this video's went
-    const first = [video, playlist].find((b) => b && !b.hidden);
-    for (const b of [video, playlist]) if (b) b.className = b === first ? 'primary' : '';
+    const first = [video, back, playlist].find((b) => b && !b.hidden);
+    for (const b of [video, back, playlist]) if (b) b.className = b === first ? 'primary' : '';
   }
-  statsHeard = (s) => { inLib = !!(s && s.in_library); draw(); };
+  statsHeard = (s) => { inLib = !!(s && s.in_library); canBack = !!(s && s.removed && s.can_put_back === true); draw(); };
   chrome.storage.onChanged.addListener((ch) => { // paired meanwhile (the Connect box above), or a 401 took the token
     if (!('token' in ch)) return;
     token = ch.token.newValue || null;

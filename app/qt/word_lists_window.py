@@ -247,6 +247,7 @@ class WordListsWindow(SecondaryWindow):
         super().__init__(shell, s.WORD_LISTS_NAME, language)
         self.kind = s.WORD_LISTS_KINDS[0][0]
         self.entries = None                               # the list as last read (None: not read yet)
+        self.spelled = {}                                 # a set phrase's key -> its spelling, as its row shows it
         self.list_paints = 0                              # how many times the rows were rebuilt (S19)
         self.candidates = None                            # the chips as last found (None: none asked)
         self._asked = 0                                   # the newest read: an older answer is dropped
@@ -396,6 +397,7 @@ class WordListsWindow(SecondaryWindow):
         if entries != self.entries:                       # touched only when the words changed (S19)
             self._update_rows(entries, finds)
             self.entries = entries
+            self.spelled = {e[0]: e[5] for e in entries if len(e) > 5 and e[5]}
             self.list_paints += 1
         self._count()
         lines = [line] if line else []
@@ -515,7 +517,8 @@ class WordListsWindow(SecondaryWindow):
             self.question = None
             if yes and (kind, language) == (self.kind, self.language):
                 self.remove(word, "known")
-        self.question = confirm.ask(self, s.WORD_LISTS_KNOWN_REMOVE.format(word=word), s.WORD_LISTS_KNOWN_REMOVE_BODY,
+        self.question = confirm.ask(self, s.WORD_LISTS_KNOWN_REMOVE.format(word=self.spelled.get(word, word)),
+                                    s.WORD_LISTS_KNOWN_REMOVE_BODY,
                                     s.WORD_LISTS_KNOWN_REMOVE_YES, s.WORD_LISTS_KNOWN_REMOVE_YES_TIP,
                                     default_no=True, danger=True, on_answer=answered)
         return self.question
@@ -596,10 +599,10 @@ class WordListsWindow(SecondaryWindow):
                   else "known") for word, (after, _written) in sent.items()]
         language = self.language
         if self.gone:                                     # closed while they waited: written all the same, the bar says
-            shell = self.shell                            # what was done (nothing left to paint)
+            shell, spelled = self.shell, self.spelled     # what was done (nothing left to paint)
             bridge.run_in_worker(services.mark_words, language, marks,
-                                 then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent)),
-                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent)))
+                                 then=lambda result: say_in_bar(shell, _marked_line(*_answer(result), sent, spelled)),
+                                 failed=lambda info: say_in_bar(shell, _marked_line(*_answer(info[0]), sent, spelled)))
             return
         self.sent = sent
         self.writes += 1
@@ -616,7 +619,7 @@ class WordListsWindow(SecondaryWindow):
         put back with why; the marks pressed meanwhile go now; a write of many words holds its *Undo*."""
         error, done = _answer(result)
         self.sent = None
-        line = _marked_line(error, done, sent)
+        line = _marked_line(error, done, sent, self.spelled)
         if self.gone:                                     # the window closed meanwhile: the bar says what was done
             say_in_bar(self.shell, line)
             self._send()                                  # (and the marks pressed meanwhile still go)
@@ -731,7 +734,7 @@ class WordListsWindow(SecondaryWindow):
         self.begin_write()
         self._listing += 1                                # (marks pressed meanwhile wait for it: `_written`)
         if qpress.run(control, "words:write", fn, *args, win=self,
-                      then=lambda change: self._written(kind, language, _line(change, adding)),
+                      then=lambda change: self._written(kind, language, _line(change, adding, self.spelled)),
                       failed=lambda info: self._written(kind, language,
                                                         s.WORD_LISTS_WRITE_FAILED.format(why=info[0]))) is None:
             self._listing -= 1
@@ -874,17 +877,22 @@ def _shown_reading(word, reading):
     return reading if reading and _hira(reading) != _hira(word) else ""          # (a word in kana: its own reading)
 
 
-def _find(word, source=None, reading=None, origin=None, created=None):
-    """What the search looks in: the word, and a known word's reading as its row shows it."""
-    shown = _shown_reading(word, reading) if origin is not None else ""
+def _find(word, source=None, reading=None, origin=None, created=None, spelled=None):
+    """What the search looks in: the word as its row shows it (a set phrase's spelling, and its key), and a known word's
+    reading as its row shows it."""
+    shown = _shown_reading(spelled or word, reading) if origin is not None else ""
+    word = f"{spelled} {word}" if spelled else word
     return f"{word} {shown}" if shown else word
 
 
 @functools.lru_cache(maxsize=1024)                      # (a row's face, made once while it is in view)
-def _face(word, source, reading=None, origin=None, created=None):
+def _face(word, source, reading=None, origin=None, created=None, spelled=None):
     """A row of the list, as the view asks for it: (text, tip, search text) — the word, marked by where it is held,
     with its tip. A Known tab's row (`origin` given): the word, its reading and where it came from; its tip says since
-    when it is known (or that it is Still learning)."""
+    when it is known (or that it is Still learning). `spelled`: a set phrase's spelling (`word_lists.Entry.shown`),
+    shown in place of `word`, its key (良く遣るた is よくやった)."""
+    find = _find(word, source, reading, origin, created, spelled)
+    word = spelled or word
     if origin is not None:
         shown = _shown_reading(word, reading)
         text = (s.WORD_LISTS_KNOWN_ROW if shown else s.WORD_LISTS_KNOWN_ROW_BARE).format(
@@ -901,7 +909,7 @@ def _face(word, source, reading=None, origin=None, created=None):
         text, tip = s.WORD_LISTS_MARK_NAMES.format(word=word), s.WORD_LISTS_ROW_NAMES
     else:
         text, tip = word, s.WORD_LISTS_ROW_LIST
-    return text, tip.format(word=word), _find(word, source, reading, origin)
+    return text, tip.format(word=word), find
 
 
 def _date(ms):
@@ -923,8 +931,10 @@ def _answer(result):
     return error, ({} if error else {d[0]: d for d in result.done})
 
 
-def _marked_line(error, done, sent):
-    """The status line for a write of marks: why it was refused; a word's own line; or how many words each way."""
+def _marked_line(error, done, sent, spelled=None):
+    """The status line for a write of marks: why it was refused; a word's own line; or how many words each way. A set
+    phrase is named by its spelling (`spelled`: key -> spelling), never its key."""
+    spelled = spelled or {}
     if error:
         return s.WORD_LISTS_WRITE_FAILED.format(why=error)
     parts = []
@@ -932,26 +942,27 @@ def _marked_line(error, done, sent):
                              ("known", s.WORD_LISTS_N_KNOWN, s.WORD_LISTS_KNOWN_AGAIN)):
         words = [word for word in done if sent.get(word, (None,))[0] == after]   # vet: ok — two passes, one a mark
         if len(words) == 1:
-            parts.append(one.format(word=words[0]))
+            parts.append(one.format(word=spelled.get(words[0], words[0])))
         elif words:
             parts.append(many.format(n=len(words)))
     if not parts:                                         # nothing changed: each word was already as its row says
-        word = next(iter(sent)) if len(sent) == 1 else s.WORD_LISTS_N_WORDS.format(n=len(sent))
+        word = spelled.get(next(iter(sent)), next(iter(sent))) if len(sent) == 1 else \
+            s.WORD_LISTS_N_WORDS.format(n=len(sent))
         return s.WORD_LISTS_WRITE_FAILED.format(why=s.WORD_LISTS_UNCHANGED.format(word=word))
     return " · ".join(parts)
 
 
-def _line(change, adding):
-    """The status line for a `word_lists.Change`."""
+def _line(change, adding, spelled=None):
+    """The status line for a `word_lists.Change`; a set phrase named by its spelling (`spelled`), never its key."""
     if change.error:
         return change.error
-    parts = []
+    spelled, parts = spelled or {}, []
     if change.done:
         verb = s.WORD_LISTS_ADDED if adding else s.WORD_LISTS_REMOVED
-        parts.append(verb.format(words=", ".join(change.done)))
+        parts.append(verb.format(words=", ".join(spelled.get(w, w) for w in change.done)))
     if change.skipped:
         verb = s.WORD_LISTS_ALREADY if adding else s.WORD_LISTS_NOT_THERE
-        parts.append(verb.format(words=", ".join(change.skipped)))
+        parts.append(verb.format(words=", ".join(spelled.get(w, w) for w in change.skipped)))
     if change.backup:
         parts.append(s.WORD_LISTS_BACKUP)
     return " · ".join(parts)

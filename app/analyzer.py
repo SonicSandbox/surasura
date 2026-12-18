@@ -309,7 +309,13 @@ ENSURE_AUDIO_EXAMPLE = False
 # 70: a transcript whose header names its captions `transcribed` (a YouTube video's words heard by Anki Miner's speech
 #     model at arrival, Michi-YT3) is machine-made (`AUTO_CAPTIONS`): its names never teach the library a story's
 #     words — such files may exist already where #457's branch ran. SCHEMA_VERSION 44.
-ENGINE_REVISION = 70
+# 71: fansub ruby is no speech (caption_clean § Fansub ruby; KOTOBA-32): a .ja.ass that draws each kanji's reading as a
+#     separate event of its line's time in a small "Furigana" style (no \fscx / \fscy) — Mushoku Tensei S2 13–24 —
+#     read every reading as words (空洞くうどう gave the list くう and どう), and its one-event-a-word rows read with a
+#     cut between each piece (魔法 + 陣) and the bottom row first. The readings go, and in such a file a row's pieces are
+#     one text, in \pos x order, rows top first. Every other .ass reads as before (257 real files: 12 change).
+#     SCHEMA_VERSION 45.
+ENGINE_REVISION = 71
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json

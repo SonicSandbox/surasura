@@ -363,9 +363,37 @@ class Bar(QWidget):
         p.end()
 
 
+class Link(QLabel):
+    """A figure that opens something (round 4: the reading hours' 📖 opens *Reading speed*): the hand over it, one Tab
+    stop, a click or Enter / Space emits `pressed`; its tooltip says where it goes."""
+
+    pressed = pyqtSignal()
+
+    def __init__(self, text, name, parent=None):
+        super().__init__(text, parent)
+        style.styled(self, name)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.pressed.emit()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.pressed.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class BarRows(QWidget):
-    """Rows of a name, a thin bar (its share) and a figure: [(name, share 0–1, figure's words[, tip])], made again
-    only when they changed."""
+    """Rows of a name, a thin bar (its share) and a figure: [(name, share 0–1, figure's words[, tip[, mark tip]])],
+    made again only when they changed. A row with a mark tip (round 4: Reading's hours come from your reading speed)
+    shows its figure with `STATS_READING_MARK` as a `Link`: a press emits `marked(name)`."""
+
+    marked = pyqtSignal(str)
 
     def __init__(self, parent=None, name_w=None):
         super().__init__(parent)
@@ -401,7 +429,15 @@ class BarRows(QWidget):
             name.setToolTip(line[3] if len(line) > 3 else title)
             bar = Bar(6, self)
             bar.set_share(share)
-            figure = label(words, "statsfig", self)
+            mark = line[4] if len(line) > 4 else ""
+            if mark:
+                figure = Link(f"{words} {strings.STATS_READING_MARK}", "statsfig", self)
+                figure.setToolTip(mark)
+                figure.setAccessibleName(f"{title}: {words}")
+                figure.setAccessibleDescription(mark)
+                figure.pressed.connect(lambda title=title: self.marked.emit(title))
+            else:
+                figure = label(words, "statsfig", self)
             figure.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.grid.addWidget(name, k, 0)
             self.grid.addWidget(bar, k, 1, Qt.AlignmentFlag.AlignVCenter)

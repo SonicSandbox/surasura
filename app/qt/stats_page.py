@@ -346,6 +346,7 @@ class StatsPage(QWidget):
             slab.setVisible(False)
         self.overview = self.sections["overview"]
         self.sections["hours"].covers.opened.connect(self._open_title)
+        self.sections["hours"].speed.connect(self.open_speed)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
@@ -415,6 +416,13 @@ class StatsPage(QWidget):
                 self.sections["media"].pick(key)
             except Exception:                             # noqa: BLE001 — a title filtered out: Titles as it is
                 pass
+
+    def open_speed(self):
+        """Reading's 📖 pressed (round 4): Settings at *Reading speed* (`logic.selection.chars_per_minute`, the setting
+        the reading hours come from: `stats._hours_reader` → `word_selection.file_hours`)."""
+        opener = getattr(self.shell, "open_setting", None)
+        if opener is not None:
+            opener("chars_per_minute")
 
     def close_section(self):
         """The rail closed (‹, ✕, Esc, Back): the board again, the keyboard on the tile that was open."""
@@ -500,6 +508,8 @@ class StatsPage(QWidget):
         if asked == self.reads:
             self.status.setText(strings.STATS_READ_FAILED.format(why=info[0]))
             self.status.setVisible(True)
+            if self.since.text() == strings.STATS_READING:
+                self.since.setText("")                    # never "Reading…" under the failure
 
     def set_language(self, language):
         """The window's language changed: never the old one's figures under the new one's read."""

@@ -159,6 +159,8 @@ class HoursSection(Slab):
     """*Where did your hours go?* — the hours a month, by kind beside them, the four totals, and In Finished by title
     behind the fold (the same hours as the readout's *In Finished*: `stats.titles`' `finished_hours`)."""
 
+    speed = pyqtSignal()                                  # the 📖 on Reading pressed: *Reading speed* opens
+
     def __init__(self, tint, parent=None):
         super().__init__("hours", tint, parent)
         self.months = MonthChart(strings.STATS_HOURS_BY_MONTH,
@@ -169,6 +171,7 @@ class HoursSection(Slab):
         s.setSpacing(px(14))
         s.addWidget(label(strings.STATS_BY_KIND_HEAD, "statshead", side))
         self.kinds = BarRows(side, name_w=110)
+        self.kinds.marked.connect(lambda _name: self.speed.emit())
         s.addWidget(self.kinds)
         s.addStretch(1)
         self.beside = Beside(self.months, side, self.inner)
@@ -248,6 +251,7 @@ class HoursSection(Slab):
         kinds = stats.by_kind(titles)
         most = kinds[0][1] if kinds else 1
         self.kinds.show_rows([(strings.STATS_KINDS.get(k, k), h / most, strings.STATS_HOURS_VALUE_ROW.format(h=h))
+                              + ((strings.STATS_KINDS.get(k, k), strings.STATS_READING_TIP) if k == "reading" else ())
                               for k, h in kinds])
         top, _rest_n, _rest = stats.top_titles(titles, "finished_hours", None, 5)
         self.set_fold(len(top))

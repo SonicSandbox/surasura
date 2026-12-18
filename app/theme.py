@@ -845,6 +845,8 @@ SIZES.update({
     "stats-road-step": 45, "stats-road-step-mid": 31.5, "stats-road-step-small": 21,
     "stats-road-band-wide": 782.5, "stats-road-band-mid": 608.5, "stats-road-band-small": 348,
     "stats-road-plus": 35, "stats-road-next-cell": 313,
+    "stats-shelf-min": 3.5,                                                     # a shelf spine's least width: 4
+    "stats-road-goal": 28, "stats-road-goal-big": 31.5,                         # a goal title's cover on the road: 32 / 36
     "stats-cover-w": 62.5, "stats-cover-h": 94, "stats-cover-gap": 10.5,
     "stats-cover-tile-w": 24.5, "stats-cover-tile-h": 36.5,
     "stats-cover-narrow-at": 487, "stats-cover-small-at": 348,                   # under this column width the small tiles go two by two: 1,000

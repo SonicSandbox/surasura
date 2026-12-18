@@ -49,12 +49,17 @@ def test_a_goal_title_within_reach_only_from_its_own_history(title):
             {"key": "w2", "title": "旅の手帖", "status": "goal", "pct": 70.0},       # no then → now: left out
             {"key": "w3", "title": "台所の小話", "status": "goal", "pct": 95.0},     # already as easy as Current
             {"key": "w4", "title": "雨音", "status": "current", "pct": 99.0}]
+    rows[0]["cover"] = [7, "anilist", None, "cache:w1.jpg", False]
     then = {"w1": [72.0, 80.0, "added", "2026-08"], "w3": [88.0, 95.0, "added", "2026-08"]}
-    got = stats.within_reach(rows, then, {"pct": 90.0}, "2026-12")
-    assert got[0] == ["台所の小話", None]                         # within reach now, first
-    assert got[1] == [title, "2027-05"]                         # 2 points a month: 10 to go → 5 months
-    assert stats.within_reach(rows, {}, {"pct": 90.0}, "2026-12") == []          # no history: nothing guessed
-    assert stats.within_reach(rows, then, {"pct": None}, "2026-12") == []        # no Current yet: nothing
+    # round 4 (Sonic 12-17): one fixed bar for everyone, 90 % of the title's words known, not Current's share
+    assert stats.REACH_PCT == 90
+    got = stats.within_reach(rows, then, "2026-12")
+    assert got[0] == ["台所の小話", None, "w3", None]             # within reach now, first
+    assert got[1] == [title, "2027-05", "w1", rows[0]["cover"]]  # 2 points a month: 10 to go → 5 months; its cover rides
+    assert stats.within_reach(rows, {}, "2026-12") == []                       # no history: nothing guessed
+    assert stats.within_reach(rows, then, None) == []                          # no month: nothing
+    # a higher bar moves the month, never the rule: 95 % is 8 months for w1, w3 is there now
+    assert stats.within_reach(rows, then, "2026-12", bar=95)[1][1] == "2027-08"
 
 
 def test_the_bank_keeps_the_figures_and_reads_back_only_its_own_language(tmp_path, monkeypatch):

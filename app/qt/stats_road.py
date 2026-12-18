@@ -155,7 +155,7 @@ class NextRoad(QWidget):
         self.count.full, self.latest.full = count, latest
         for k in range(3):
             if k < len(self.ahead):
-                name, line, tip, _kind = self.ahead[k]
+                name, line, tip = self.ahead[k][:3]
                 self.names[k].setToolTip(tip)
                 self.lines[k].setToolTip(tip)
                 self.names[k].full, self.lines[k].full = name, line
@@ -319,14 +319,25 @@ class NextRoad(QWidget):
             p.setPen(QPen(string, 1))
             p.drawLine(QPointF(x0, y), QPointF(earned[-1][0].x(), y))
         from app.qt.stats_ach import _record_stone
+        goal = size("stats-road-goal-big" if self.big else "stats-road-goal")
         for centre, kind, a, seed, _tip in self.stones:
             if kind == "earned":
                 _record_stone(p, centre, size("stats-road-stone"), a, seed)
+            elif a > 0 and self._goal(a):
+                goal_cover(p, centre, goal, self.ahead[a][0], self.ahead[a][4], self.devicePixelRatioF(), self.update)
             elif a > 0:
                 outline(p, centre, size("stats-road-stone-2" if a == 1 else "stats-road-stone-3"), seed)
         for k, c in enumerate(getattr(self, "row_marks", None) or () if self.band in ("small", "tiny") else ()):
-            outline(p, c, size("stats-road-stone-3"), 71 + k)
+            if self._goal(k):
+                goal_cover(p, c, size("stats-road-stone-2"), self.ahead[k][0], self.ahead[k][4],
+                           self.devicePixelRatioF(), self.update)
+            else:
+                outline(p, c, size("stats-road-stone-3"), 71 + k)
         p.end()
+
+    def _goal(self, k):
+        """The k-th of the next three is a goal title (its stone is its cover, round 4)."""
+        return k < len(self.ahead) and len(self.ahead[k]) > 4 and self.ahead[k][3] == "goal"
 
     def event(self, e):
         if e.type() == e.Type.ToolTip:                   # a stone's words under the pointer
@@ -338,6 +349,42 @@ class NextRoad(QWidget):
                     QToolTip.showText(e.globalPos(), tip, self)
                     return True
         return super().event(e)
+
+
+def goal_cover(p, centre, side, title, ref, dpr, on_ready=None):
+    """A goal title's stone on the road (round 4, Sonic 12-17: "a cutout square of the thumbnail / cover"): its cover
+    (or thumbnail) centre-cut to a `side` square, the theme's `cover-goal` corners and a `line-hi` ring — only the
+    picture already on this computer (`covers.decoded`, never asked online); none: a drawn cut with the title's first
+    character."""
+    from PyQt6.QtGui import QFont, QPainterPath
+    from app.qt import covers as qcovers
+    from app.services.view_rows import CoverRef
+    r = QRectF(centre.x() - side / 2, centre.y() - side / 2, side, side)
+    radius = theme.RADII["cover-goal"] * side / 28
+    pix = None
+    if ref:
+        try:
+            pix = qcovers.decoded(CoverRef(*ref), round(side), round(side), dpr, "row", on_ready=on_ready, online=False)
+        except Exception:                                 # noqa: BLE001 — a bad record: the drawn cut
+            pix = None
+    path = QPainterPath()
+    path.addRoundedRect(r, radius, radius)
+    p.save()
+    p.setClipPath(path)
+    if pix is not None:
+        p.drawPixmap(r.toRect(), pix)
+    else:
+        p.fillRect(r, rows.c("cut"))
+        font = QFont(p.font())
+        font.setPixelSize(max(6, round(side * 0.5)))
+        font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(font)
+        p.setPen(rows.c("ink-faint"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, (title or "·").strip()[:1] or "·")
+    p.restore()
+    p.setPen(QPen(rows.c("line-hi"), 1))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
 
 
 class CoverStrip(QWidget):
@@ -443,7 +490,7 @@ class CoverStrip(QWidget):
             key, title, ref, _month, _tip = self.covers[k]
             r = self._rect(k)
             held = CoverRef(*ref) if ref else None
-            pix = qcovers.decoded(held, round(r.width()), round(r.height()), dpr, "tile", on_ready=self.update, ask=False) \
+            pix = qcovers.decoded(held, round(r.width()), round(r.height()), dpr, "tile", on_ready=self.update, online=False) \
                 if held is not None else None
             if pix is None:
                 pix = rows.cover(title, round(r.width()), round(r.height()), dpr, large=True)
@@ -491,9 +538,91 @@ class CoverStrip(QWidget):
         super().keyPressEvent(event)
 
 
+class CoverShelf(QWidget):
+    """Hours' tile, the other picture (round 4, Sonic 12-17: "covers or something creative"; `stats_board.HOURS_TILE`):
+    what you finished as spines on a shelf, newest at the left, each as wide as its share of the hours (a long show a
+    wide spine, a film a thin one, never under `stats-shelf-min`). A spine is the middle of its cover, the cached
+    picture only (`covers.decoded`, never online), else the app's generated cover; the shelf is a groove under them."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.spines = []                                  # [(title, cover record, hours)], newest first
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(round(size("stats-cover-tile-h") + px(3)))
+
+    def show_spines(self, spines):
+        spines = [tuple(x) for x in spines]
+        if spines != self.spines:
+            self.spines = spines
+            self.setAccessibleDescription("; ".join(x[0] for x in spines))
+            self.update()
+
+    def widths(self, width=None):
+        """Each spine's width: `stats-shelf-min` and its share of the rest by hours; as many as fit at the minimum."""
+        width = float(width or self.width() or size("stats-tile-small"))
+        gap, least = px(2), size("stats-shelf-min")
+        fits = max(0, int((width + gap) // (least + gap)))
+        held = self.spines[:fits]
+        if not held:
+            return []
+        free = width - gap * (len(held) - 1) - least * len(held)
+        total = sum(max(0.0, float(h or 0)) for _t, _r, h in held) or 1.0
+        return [least + free * max(0.0, float(h or 0)) / total for _t, _r, h in held]
+
+    def paintEvent(self, _event):
+        if not self.spines:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        from PyQt6.QtGui import QPainterPath
+        from app.qt import covers as qcovers
+        from app.services.view_rows import CoverRef
+        dpr = self.devicePixelRatioF()
+        h = size("stats-cover-tile-h")
+        radius = theme.RADII["cover-stack"]
+        x = 0.0
+        for (title, ref, _hours), w in zip(self.spines, self.widths()):
+            r = QRectF(x, 0, w, h)
+            pix = None
+            if ref:
+                try:
+                    pix = qcovers.decoded(CoverRef(*ref), round(w), round(h), dpr, "stack", on_ready=self.update,
+                                          online=False)
+                except Exception:                         # noqa: BLE001 — a bad record: the generated cover
+                    pix = None
+            if pix is None:
+                pix = rows.cover(title, max(1, round(w)), round(h), dpr)
+            path = QPainterPath()
+            path.addRoundedRect(r, radius, radius)
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(r.toRect(), pix)
+            p.restore()
+            p.setPen(QPen(rows.c("line"), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            x += w + px(2)
+        y = h + px(1)
+        p.setPen(QPen(rows.c("groove"), 1))               # the shelf: a groove, its lit lip under it
+        p.drawLine(QPointF(0, y), QPointF(self.width(), y))
+        p.setPen(QPen(rows.c("groove-lip"), 1))
+        p.drawLine(QPointF(0, y + 1), QPointF(self.width(), y + 1))
+        p.end()
+
+
+def shelf_rows(figures, count=24):
+    """The finished titles as the shelf shows them -> [(title, cover record, hours)], newest finished first."""
+    return [(t, ref, h) for _k, t, ref, _w, _tip, h in _finished(figures, count)]
+
+
 def cover_rows(figures, count=None):
     """The finished titles as the strip shows them -> [(key, title, cover record, month words, tooltip)]: newest
     finished first, the undated last as *‹ <the month the library began>*."""
+    return [row[:5] for row in _finished(figures, count)]
+
+
+def _finished(figures, count=None):
+    """cover_rows' rows, each with its hours last."""
     from app.services import stats
     since = figures.get("kept_since")
     done = [t for t in figures.get("titles") or () if t.get("status") == "finished"]
@@ -510,7 +639,7 @@ def cover_rows(figures, count=None):
             tip = strings.STATS_COVER_TIP_BEFORE.format(title=t["title"], month=name, h=h)
         else:
             words, tip = "", strings.STATS_COVER_TIP_UNDATED.format(title=t["title"], h=h)
-        out.append((t.get("key") or "", t["title"], t.get("cover"), words, tip))
+        out.append((t.get("key") or "", t["title"], t.get("cover"), words, tip, h))
     return out
 
 

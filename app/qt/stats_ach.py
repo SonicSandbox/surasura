@@ -403,12 +403,11 @@ class AchievementsSection(Slab):
         show(self.done_head, rec["count"])
         self.record.show_record(rec)
         reach = figures.get("reach") or []
-        pct = (figures.get("current") or {}).get("pct")
         for k, r in enumerate(self.reach):
-            title, when = reach[k] if k < len(reach) else (None, None)
+            title, when = reach[k][:2] if k < len(reach) else (None, None)
             set_text(r, "" if title is None else (strings.ACH_REACH_LINE.format(title=title, month=stats.month_name(when))
                                                  if when else strings.ACH_REACH_LINE_NOW.format(title=title)))
-            r.setToolTip(strings.ACH_REACH_TIP.format(pct=int(pct or 0)) if title else "")
+            r.setToolTip(strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT) if title else "")
             show(r, title)
         near = achievements.closest(self.all, 3) if self.all else []
         self.next.show_next(near)

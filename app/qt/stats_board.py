@@ -17,6 +17,8 @@ from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
 from app.qt.stats_parts import Gem, label, n, plural, px, set_text, show, size
 
+HOURS_TILE = "covers"           # Hours' tile picture (round 4, for Sonic to pick): "covers" (the seven newest) · "shelf"
+
 
 class Tile(QAbstractButton):
     """A tile (DESIGN2 § 1.1): a slab (`slab`, or the tint) a press opens; on hover its 1 px ring goes `line-hi` →
@@ -245,9 +247,9 @@ class Board(QWidget):
             else:
                 picture = MiniBars(t)
             t.box.addWidget(picture)
-            if key == "hours":                            # round 3: the newest finished titles' covers
-                from app.qt.stats_road import CoverStrip
-                self.d_covers = CoverStrip(t, tile=True)
+            if key == "hours":                            # round 3: the newest finished titles' covers (or the shelf)
+                from app.qt.stats_road import CoverShelf, CoverStrip
+                self.d_covers = CoverShelf(t) if HOURS_TILE == "shelf" else CoverStrip(t, tile=True)
                 t.box.addWidget(self.d_covers)
                 self.d_covers.setVisible(False)
             state = label("", "settingsstate", t)
@@ -351,7 +353,11 @@ class Board(QWidget):
         show(self.d_covers, covers)
         show(bars, not covers)
         if covers:
-            self.d_covers.show_covers(covers)
+            if HOURS_TILE == "shelf":
+                from app.qt.stats_road import shelf_rows
+                self.d_covers.show_spines(shelf_rows(figures))
+            else:
+                self.d_covers.show_covers(covers)
             newest = covers[0]
             set_text(state, strings.STATS_TILE_NEWEST.format(title=newest[1], month=newest[3]) if newest[3]
                      else newest[1])
@@ -426,9 +432,8 @@ def road_show(road, figures, all_, board=False):
             share = x["share"] or 0.0
         tip = strings.ACH_NEXT_STONE_TIP.format(name=name, line=line)
         if x["kind"] == "goal":
-            pct = (figures.get("current") or {}).get("pct")
-            tip += "\n" + strings.ACH_REACH_TIP.format(pct=int(pct or 0))
-        ahead.append((name, line, tip, x["kind"]))
+            tip += "\n" + strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT)
+        ahead.append((name, line, tip, x["kind"], tuple(x.get("cover") or ()) or None))
     count = count_words(all_) if board else ""
     newest = achievements.newest(all_, 1)
     latest = strings.ACH_LATEST.format(name=ach_words(newest[0])[0]) if board and newest else \

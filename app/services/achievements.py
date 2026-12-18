@@ -254,7 +254,9 @@ def ahead(figures, achievements):
     reach = figures.get("reach") or []
     if reach and len(out) < 3:
         out.append({"kind": "goal", "key": "goal", "have": None, "need": None, "togo": None, "when": reach[0][1],
-                    "share": None, "title": reach[0][0], "a": None})
+                    "share": None, "title": reach[0][0], "a": None,
+                    "title_key": reach[0][2] if len(reach[0]) > 2 else None,
+                    "cover": reach[0][3] if len(reach[0]) > 3 else None})
     while others and len(out) < 3:
         out.append(one(others.pop(0)))
     return out

@@ -564,18 +564,19 @@ def then_now(items, growth, today):
     return out
 
 
-REACH_MONTHS = 12               # a 6+ Months title "within reach" only this many months ahead at your pace
+REACH_PCT = 90                  # a 6+ Months title is "within reach" at this share of its words known (Sonic 12-17)
+REACH_MONTHS = 12               # ... only this many months ahead at your pace
 REACH_COUNT = 2
 
 
-def within_reach(rows, then, current, month, horizon=REACH_MONTHS, count=REACH_COUNT):
+def within_reach(rows, then, month, bar=REACH_PCT, horizon=REACH_MONTHS, count=REACH_COUNT):
     """Round 3 (Sonic 12-17: goal content on the road): the 6+ Months titles that come within reach at your pace ->
-    [[title, month]] soonest first — month None: within reach now. No ranker of its own, Generate's numbers only: the
-    title's then → now (`then_now`, the growth snapshots — its pace in points a month since the then) and the bar it
-    must reach, what you know of Current today (`current_known`'s pct: as easy as what you watch now). A title with no
-    then → now (under THEN_DAYS old or THEN_POINTS apart) or no pace is left out, never guessed. One pass."""
-    bar = (current or {}).get("pct")
-    if bar is None or not month:
+    [[title, month, key, cover]] soonest first — month None: within reach now; cover: the title's cover record (the
+    road's goal stone paints it when cached), or None. No ranker of its own, Generate's numbers only: the title's
+    then → now (`then_now`, the growth snapshots — its pace in points a month since the then) and the bar it must
+    reach, `REACH_PCT` of its words known (round 4, Sonic: one fixed share for everyone, not Current's). A title with
+    no then → now (under THEN_DAYS old or THEN_POINTS apart) or no pace is left out, never guessed. One pass."""
+    if not month:
         return []
     out = []
     for t in rows or ():
@@ -586,7 +587,7 @@ def within_reach(rows, then, current, month, horizon=REACH_MONTHS, count=REACH_C
             continue
         now = t.get("pct") if t.get("pct") is not None else tn[1]
         if now >= bar:
-            out.append([t["title"], None, 0])
+            out.append([t, None, 0])
             continue
         gone = (int(month[:4]) - int(tn[3][:4])) * 12 + int(month[5:7]) - int(tn[3][5:7])
         pace = (tn[1] - tn[0]) / max(1, gone)
@@ -595,8 +596,8 @@ def within_reach(rows, then, current, month, horizon=REACH_MONTHS, count=REACH_C
         ahead = math.ceil((bar - now) / pace)
         if ahead <= horizon:
             y, m = int(month[:4]), int(month[5:7]) + ahead
-            out.append([t["title"], f"{y + (m - 1) // 12:04d}-{(m - 1) % 12 + 1:02d}", ahead])
-    return [[title, when] for title, when, _k in sorted(out, key=lambda r: r[2])[:count]]
+            out.append([t, f"{y + (m - 1) // 12:04d}-{(m - 1) % 12 + 1:02d}", ahead])
+    return [[t["title"], when, t.get("key"), t.get("cover")] for t, when, _k in sorted(out, key=lambda r: r[2])[:count]]
 
 
 def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
@@ -788,7 +789,7 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
         out["titles"] = _alone("the titles", lambda: titles(items, works, snaps, numbers or {},
                                                             hours_of or (lambda _rel: None), cards, timed), [])
         out["reach"] = _alone("the titles within reach", lambda: within_reach(
-            out["titles"], out["then_now"], out["current"], out["month"]), [])
+            out["titles"], out["then_now"], out["month"]), [])
         out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}, works), out["sweep"])
     if entries and needed_too:
         out["needed"] = read_needed(language, user_files_dir, settings, open_tokens, entries)
@@ -905,7 +906,7 @@ def _hours_reader(language, data_dir, items, settings, open_tokens):
 
 
 # --- the bank (round 3, Sonic 12-17: "stats banked / stored … so it feels instant and then updates") ------------- #
-BANK_SCHEMA = 1
+BANK_SCHEMA = 2                 # 2: `reach` rows carry the key and the cover (round 4)
 
 
 def bank_path(language, data_dir=None):

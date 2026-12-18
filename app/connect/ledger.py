@@ -472,6 +472,80 @@ def note_lines(ledger_path, ids, language="ja", strict=False):
         conn.close()
 
 
+def used_lines(language, db_path=None):
+    """ONE-LINE (Sonic, 2026-12-17: a line that gave a card is never another word's sentence, in any job): the lines
+    the cards Connect made in `language` hold now, each `sentences.norm_line`d -> a frozenset, built once a job (one
+    query over the language's made outcomes; each pick then tests a line in O(1)). A note's line is its newest made
+    outcome's (an in-place swap's job writes the note's new line; its Undo marks that outcome `undone`, so the old
+    line is the note's again). A note the ledger knows is gone frees its line: the deleted-card look's (`deleted`),
+    a done Tidy's, a finished *Undo this batch*'s — the gone notes `deleted._newer_cards` reads, and the batch undos.
+    A card deleted in Anki that no look has seen yet still holds its line. Read only; an empty set when there's no
+    ledger or it can't be read now (the pick's own per-job rule still holds). `Ledger.used_lines`: the same on an
+    open ledger."""
+    db_path = db_path or path()
+    if not os.path.isfile(db_path):
+        return frozenset()
+    from pathlib import Path
+    try:
+        conn = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=ro", uri=True, timeout=2.0,
+                               isolation_level=None)
+    except (sqlite3.Error, ValueError):
+        return frozenset()
+    try:
+        conn.execute("PRAGMA query_only=1")
+        return _used_lines(conn, language)
+    except sqlite3.Error:
+        return frozenset()
+    finally:
+        conn.close()
+
+
+def _has(conn, table):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() \
+        is not None
+
+
+def _note(value):
+    """A note id as the gone-set compares it: a whole number, else its text (a record edited by hand: never a reason
+    to fail, and never equal to a real note's id)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _used_lines(conn, language):
+    """`used_lines` on an open connection; raises its sqlite3.Error."""
+    from app.connect import sentences
+    if not _has(conn, "outcomes"):
+        return frozenset()
+    gone = set()
+    if _has(conn, "deleted"):
+        gone.update(_note(n) for (n,) in conn.execute("SELECT note_id FROM deleted WHERE language = ?", (language,)))
+    for table, where in (("tidies", "state = 'done'"), ("undos", "finished_at IS NOT NULL")):
+        if not _has(conn, table):
+            continue
+        for (notes,) in conn.execute(f"SELECT deleted FROM {table} WHERE language = ? AND {where} AND deleted IS NOT "
+                                     "NULL", (language,)):
+            try:
+                gone.update(_note(n) for n in json.loads(notes) or ())
+            except (TypeError, ValueError):
+                continue            # (a record that can't be read frees nothing)
+    line = {}
+    for note, sentence in conn.execute(
+            "SELECT o.note_id, o.sentence FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE j.language = ? AND "
+            "o.outcome = 'made' AND o.note_id IS NOT NULL ORDER BY o.job_id, o.rowid", (language,)):
+        line[note] = sentence               # (the note's newest made outcome last)
+    out = set()
+    for note, sentence in line.items():
+        if _note(note) in gone or not isinstance(sentence, str) or not sentence:
+            continue
+        text = sentences.norm_line(sentence)
+        if len(text) >= 2:                  # (`same_line`'s two at least: an empty line is no line)
+            out.add(text)
+    return frozenset(out)
+
+
 def timing_pick(ledger_path, language, item_id):
     """NEEDS-PLAY: (video, subtitle) Connect's latest job of the item checked the timing of — its pick's `video` and
     the library's copy of its subtitle (`copy` once the one beside its video was tried too, else `file`) — read only;
@@ -1146,6 +1220,14 @@ class Ledger:
         cur = self.conn.execute("SELECT * FROM outcomes WHERE job_id = ? ORDER BY rowid", (job_id,))
         names = [d[0] for d in cur.description]
         return [dict(zip(names, r)) for r in cur.fetchall()]
+
+    def used_lines(self, language):
+        """ONE-LINE: `used_lines` of this ledger (the lines Connect's cards hold now); an empty set when it can't be
+        read now."""
+        try:
+            return _used_lines(self.conn, language)
+        except sqlite3.Error:
+            return frozenset()
 
     def undo_record(self, job_id):
         """N9: the note ids the job made (its `made` outcomes), for *Undo this batch* (P2.5)."""

@@ -75,7 +75,7 @@ def best_call(tmp_path, fake_miner, monkeypatch):
 
 def _borrowed(lang, tmp_path):
     source = TV if lang == "ja" else _zh_captions(tmp_path)
-    theirs = [w for w in _words(source, lang, 60) if _on_a_later_event(source, lang, w)]
+    theirs = [w for w in _words(source, lang, 60, every=True) if _on_a_later_event(source, lang, w)]
     assert theirs, "the real captions hold words on a tie's later event (the test's premise)"
     return source, theirs
 

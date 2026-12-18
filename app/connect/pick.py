@@ -686,7 +686,8 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
 
 def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None, carded_source="anki",
          ignore_names=False, send_grammar=True, skip_single=True, phrase_set=None, readable=None, unsure=(),
-         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None):
+         sentence_length=None, view=None, young=None, never=None, swap=None, ranked=None, allowed=None, waiting=None,
+         used=None):
     """The words of one subtitle to make cards from, and why the rest of its new words aren't sent:
     {"words": [...], "not_offered": [...]} (row 1.3.3's shapes). `is_known((lemma, reading))`: known or ignored, by the
     analyzer's rule; `readable(key)`: a word read through known words (`analyzer.LearningView`), no new word in a line.
@@ -735,8 +736,11 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
     already holds — its own or its expansion — is never another word's sentence. A word whose every line here is
     taken waits (`line-taken`: ギブ, アンド and テイク were three cards of 「ギブアンドテイクだ」); a word whose free
     lines are all past *Never longer than* waits as `too-long`, never taking the shorter taken one. A Swap's word is
-    the pick's only word: nothing is taken before it. *Every new word* (`unknown`) asked for each word of the line:
-    there it stays a preference (PROVISIONAL)."""
+    the pick's only word: nothing is taken before it. ONE-LINE (Sonic, 2026-12-17: in any job, any step, any mode,
+    swaps included): `used` (a set of `sentences.norm_line` texts, `ledger.used_lines`: the lines Connect's cards hold
+    now, plus the job's own earlier picks) is taken too — a line said here that another card was cut from is never
+    this word's sentence; and *Every new word* (`unknown`) keeps the rule as every other mode does (it was a
+    preference there)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     found, new_in = occurrences(cues, tokens, language, is_known, skip_single, phrase_set, readable, ignore_names,
@@ -918,6 +922,12 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             return (1, 0, place)
         return (0, 0 if fits(o.cue) else 1, place)
 
+    used = used or frozenset()
+
+    def spent(at):
+        """ONE-LINE: is line `at` one a card Connect made already holds (`used`)?"""
+        return bool(used) and norm(at) in used
+
     words, not_offered, taken = [], [], set()
     from app import anki_match
     for key in candidates:
@@ -950,8 +960,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "only-line"
         own_line = bool(wanted) and any(wanted(o) for o in other)     # a Swap onto the line the learner chose
         usable = ([o for o in other if wanted(o)] or other) if wanted else other
-        # CARDS-1213: one card per line — but *every new word* (`unknown`) asked for each word: a preference there
-        free = [o for o in usable if o.cue not in taken] if mode != "unknown" else usable
+        # CARDS-1213 + ONE-LINE: one card per line — in this pick, and a line another card was cut from (`used`)
+        free = [o for o in usable if o.cue not in taken and not spent(o.cue)]
         if reason is None and usable and not free:
             reason = "line-taken"
         usable = free
@@ -969,7 +979,8 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
         # written out
         texts, at = scored(key)
         best = min(usable, key=lambda o: (length(o.cue)[0],
-                                          not taken.isdisjoint(span(o.cue)), chosen(o, texts, at), o.inside,
+                                          not taken.isdisjoint(span(o.cue)) or any(map(spent, span(o.cue))),
+                                          chosen(o, texts, at), o.inside,
                                           others(o) > 0, doubts(o.cue),
                                           not fits(o.cue),
                                           length(o.cue), 0 if fits(o.cue) else card(o.cue)[3],

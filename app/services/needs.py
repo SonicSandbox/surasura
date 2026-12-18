@@ -416,6 +416,8 @@ STRINGS = {
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
     # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
+    "swapped_why_gone": "Its card was gone from Anki, so it got a new card.",                    # SWAP-KEEP s0
+    "swapped_why_no_field": "Its note type has no sentence field, so it got a new card.",         # SWAP-KEEP s0
     # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
     # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
@@ -1773,7 +1775,8 @@ def _swap_why(why):
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours", s.NOT_FITS: "swapped_why_not_fits",
-            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
+            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word", s.CARD_GONE: "swapped_why_gone",
+            s.NO_SENTENCE_FIELD: "swapped_why_no_field"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):

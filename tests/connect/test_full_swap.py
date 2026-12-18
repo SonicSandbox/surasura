@@ -1002,7 +1002,7 @@ def test_the_kept_copies_are_looked_at_twice_a_day_never_every_look(tmp_path, mo
     calls = []
     monkeypatch.setattr(swap, "kept_folder", lambda: str(folder))
     monkeypatch.setattr(swap, "_PURGED", {})
-    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path: calls.append(path))
+    monkeypatch.setattr(path_utils, "cleanup_trash_async", lambda path, **k: calls.append(path))
     swap._purge_kept()
     swap._purge_kept()
     assert calls == [str(folder)]

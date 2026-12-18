@@ -792,31 +792,47 @@ TRASH_DAYS = 30                 # a file in a data folder's .trash is purged thi
                                 # its move: `restart_trash_clock`); the Removed list counts the days left by it
 
 
-def cleanup_trash_async(trash_path):
-    """Prunes files in the given trash directory that are older than 30 days asynchronously."""
+def cleanup_trash_async(trash_path, keep_prefix=None):
+    """Prunes files in the given trash directory that are older than 30 days asynchronously. `keep_prefix`: a folder
+    directly inside it whose name starts with it is never pruned (SWAP-KEEP: Swap's backups kept for good)."""
     def run_cleanup():
         try:
-            if not os.path.exists(trash_path):
-                return
-            now = time.time()
-            cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
-            for root, dirs, files in os.walk(trash_path, topdown=False):
-                for name in files:
-                    filepath = os.path.join(root, name)
-                    try:
-                        if os.path.getmtime(filepath) < cutoff:
-                            os.remove(filepath)
-                    except: pass
-                for name in dirs:
-                    dirpath = os.path.join(root, name)
-                    try:
-                        if not os.listdir(dirpath):
-                            os.rmdir(dirpath)
-                    except: pass
+            cleanup_trash(trash_path, keep_prefix)
         except Exception as e:
             print(f"Trash cleanup error: {e}")
 
     threading.Thread(target=run_cleanup, daemon=True).start()
+
+
+def cleanup_trash(trash_path, keep_prefix=None):
+    """`cleanup_trash_async`'s prune, on the caller's thread."""
+    try:
+        if not os.path.exists(trash_path):
+            return
+        now = time.time()
+        cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
+
+        def kept(path):     # a path inside a top folder named `keep_prefix…` (or that folder itself)
+            top = os.path.relpath(path, trash_path).split(os.sep)[0]
+            return bool(keep_prefix) and top not in (".", "..") and top.startswith(keep_prefix)
+
+        for root, dirs, files in os.walk(trash_path, topdown=False):
+            if kept(root):
+                continue
+            for name in files:
+                filepath = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(filepath) < cutoff:
+                        os.remove(filepath)
+                except: pass
+            for name in dirs:
+                dirpath = os.path.join(root, name)
+                try:
+                    if not kept(dirpath) and not os.listdir(dirpath):
+                        os.rmdir(dirpath)
+                except: pass
+    except Exception as e:
+        print(f"Trash cleanup error: {e}")
 
 
 def restart_trash_clock(path):

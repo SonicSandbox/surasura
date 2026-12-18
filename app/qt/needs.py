@@ -3173,7 +3173,7 @@ class NeedsYou(QObject):
                       strings.NEEDS_SWAP_ASK_GONE_KEPT if every else strings.NEEDS_SWAP_ASK_GONE)
             self.refresh()
         if self._press(name, entry, self.answer_swap, lang, ids, given, then=done) is not None and every:
-            self.win.services.settings.set({swap.NOT_OURS: given})
+            self.win.services.settings.set({swap.NOT_OURS: swap.SUSPEND if given == swap.NEW else given})
 
     # SWAP-ASK s3 (Sonic 2026-12-09): the ask's ✕ — its held swaps dropped (nothing answered, no default, no Anki); the
     # card off the page at the press (`_hidden_now`, as *Not now*), the ledger written on a worker, then a toast whose

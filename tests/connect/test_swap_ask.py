@@ -46,6 +46,12 @@ def _setting(monkeypatch, value):
         {swap.NOT_OURS: value} if settings is None else settings))
 
 
+@pytest.fixture(autouse=True)
+def _asks(monkeypatch):
+    """SWAP-KEEP (12-17): ⏸ is the default now; *Ask* stays a choice — these tests are the learner who picked it."""
+    _setting(monkeypatch, swap.ASK)
+
+
 # --------------------------------------------------------------------------- #
 # The ask: held, read once, listed once
 # --------------------------------------------------------------------------- #
@@ -132,10 +138,12 @@ def test_a_swap_already_asked_follows_the_setting_the_tick_writes_at_the_next_lo
     assert (row["state"], row["kind"], row["kind_why"]) == (swap.QUEUED, swap.NEW_CARD, swap.NOT_CONNECTS)
 
 
-def test_the_setting_reads_ask_by_default_and_anything_else_as_the_default():
-    assert settings_manager.DEFAULT_SETTINGS[swap.NOT_OURS] == swap.ASK == NOT_OURS({})
-    assert NOT_OURS({swap.NOT_OURS: "same"}) == swap.SAME and NOT_OURS({swap.NOT_OURS: "new"}) == swap.NEW
-    assert NOT_OURS({swap.NOT_OURS: True}) == NOT_OURS({swap.NOT_OURS: "yes"}) == swap.ASK
+def test_the_setting_reads_suspend_by_default_and_anything_else_as_suspend():
+    # SWAP-KEEP (Sonic 12-17): ⏸ the default; SWAP-ASK's "new" was always ⏸ (SWAP-GREEN c); "ask" kept for now
+    assert settings_manager.DEFAULT_SETTINGS[swap.NOT_OURS] == swap.SUSPEND == NOT_OURS({})
+    assert NOT_OURS({swap.NOT_OURS: "same"}) == swap.SAME and NOT_OURS({swap.NOT_OURS: "new"}) == swap.SUSPEND
+    assert NOT_OURS({swap.NOT_OURS: "ask"}) == swap.ASK
+    assert NOT_OURS({swap.NOT_OURS: True}) == NOT_OURS({swap.NOT_OURS: "yes"}) == swap.SUSPEND
     # how a card is written, never what a run counts: no signature, no Generate
     assert settings_placement.PLACED[swap.NOT_OURS] == "neither"
 

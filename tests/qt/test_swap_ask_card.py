@@ -76,7 +76,8 @@ def test_answered_already_the_bar_says_so_and_a_ticked_answer_is_still_kept_for_
     entry = entry_of(ny, service.SWAP_ASK)
     button(ny, entry.key, "swap_ask_new").click()
     assert wait_until(lambda: said, 5)
-    assert said[-1] == strings.NEEDS_SWAP_ASK_GONE_KEPT and written == [{swap.NOT_OURS: swap.NEW}]
+    # SWAP-KEEP: *A new card*, kept for next time, is ⏸ *Suspend it* (the setting's own value)
+    assert said[-1] == strings.NEEDS_SWAP_ASK_GONE_KEPT and written == [{swap.NOT_OURS: swap.SUSPEND}]
 
 
 def _crossed(world, monkeypatch, asks):

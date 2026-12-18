@@ -228,7 +228,7 @@ WATCHED = "you've watched it: its new words go to the episodes ahead of you"
 # Connect would mine on its own waits for the journey's pre-studied mark (`held_by_prestudy`, `_prestudied_switch`):
 # parked for the run, never dropped; a mark kicks Connect (`services.prestudied`) and any kick lets it go (`_woken`)
 NOT_PRESTUDIED = "Waiting until you pre-study it in the journey (Mine only episodes I’ve pre-studied is on)."
-# Kantan-MO (the mining model, F1): a level raise mines no episode again — a level job queued before the update and not
+# Kantan-MO (the mining model, dup-a): a level raise mines no episode again — a level job queued before the update and not
 # started yet is dropped (one under way finishes, by its own words)
 # TOP-UP (3.0.21): a raise's job from before 3.0.18 (source `level`), not started — the top-up's jobs replace it
 LEVEL_DROPPED = "a level job from before 3.0.18: Connect now tops up a mined episode's new words by itself"
@@ -2812,6 +2812,7 @@ def _mine(steps, ledger, lang, job, record=True):
         _drop_short(steps, ledger, lang, jid)   # MEDIA-EXPECTED: a delete a review or a busy Anki put off, first
         batches = _read_back(steps, ledger, lang, job, picked)
         todo = [w for w in words if _outcome(ledger, jid, w) in UNSETTLED]
+        todo = _carded_since_pick(steps, ledger, lang, job, todo)     # SWAP-KEEP dup-b: never a second card
         if not todo:
             break
         if picked.get("online") and not _on_disk(picked.get("video") or ""):
@@ -2947,6 +2948,35 @@ def _mine(steps, ledger, lang, job, record=True):
     # look (adversary B #6, S19)
     _record_made(steps, ledger, lang, job, record)
     ledger.set_state(jid, "filling")
+
+
+def _carded_since_pick(steps, ledger, lang, job, todo):
+    """SWAP-KEEP dup-b: the words of `todo` Connect made a card for since this job's pick (a swap's or *Add now*'s, made
+    while the job waited at the cap or for its episode: `resume="mining"` sends what it picked) settled as the pick's
+    `has-card` — never sent, so never a second card whatever its front — before each batch: the pick's own rule
+    (`library.made_words_for`, `Steps.made_words`: one store read). Only a word never sent (no answer, or
+    `not_attempted`): one in doubt (`uncertain`) or with its media short may be this job's own card; a swap's job
+    never (its word has its old card by design). -> the words still to send."""
+    look = getattr(steps, "made_words", None)
+    if not todo or look is None or job.get("kind") == SWAP:
+        return todo
+    open_ = [w for w in todo if _outcome(ledger, job["id"], w) in (None, "not_attempted")]
+    if not open_:
+        return todo
+    try:
+        made = look(lang, job)
+    except Exception:                   # (the store busy or unreadable: sent as before, Anki's own check after)
+        log.info("Connect: job %s: the made words weren't read before its batch", job["id"], exc_info=True)
+        return todo
+    carded = [w for w in open_ if w["word"] in made]
+    if not carded:
+        return todo
+    attempt = ledger.job_by_id(job["id"]).get("attempt") or 0
+    with ledger.transaction():
+        ledger.record_outcomes(job["id"], attempt, [dict(w, outcome=CARDED_REASONS[0], note_id=None) for w in carded])
+    log.info("Connect: job %s: %d words carded since its pick, not sent", job["id"], len(carded))
+    gone = {(w["word"], w["reading"]) for w in carded}
+    return [w for w in todo if (w["word"], w["reading"]) not in gone]
 
 
 def _media_short(ledger, jid):
@@ -4003,6 +4033,12 @@ class Steps:
         with store:
             connect_verbs._store_write(lambda: inbox.consume(store, lang, ledger), WAIT_S)
             connect_verbs._level(store, lang, self.loaded)
+
+    def made_words(self, lang, job):
+        """SWAP-KEEP dup-b: the words the job's pick counts as made, read now (`library.made_words_for`, one store read)."""
+        from app.connect import library
+        with self._open(lang) as store:
+            return library.made_words_for(store, job)
 
     def _open(self, lang):
         """The language's store for a read or write the loop can't do without -> the store; a store busy past the

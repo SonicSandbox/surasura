@@ -392,9 +392,23 @@ def spellings(tokens, start, end, phrase):
     last = tokens[end - 1]
     head = "".join([token[2] for token in tokens[start:end - 1]])
     written = head + last[2]
-    if phrase.display.endswith(last[2]) or (fixed_form(phrase) and own_form(phrase, last[3])):
+    if _as_written(phrase, last):
         return written, written
     return head + _voiced_as(_own_base(last, phrase.display), last[2]), written
+
+
+def _as_written(phrase, last):
+    """Is a match ending in `last` named as written (`spellings`)?"""
+    return phrase.display.endswith(last[2]) or (fixed_form(phrase) and own_form(phrase, last[3]))
+
+
+def named_before(tokens, start, end, phrase):
+    """The name `spellings` gave this match before a potential form was named by its own verb (MATCHER_VERSION 10:
+    顔を出せる for 顔を出せなかった) — a card made then is still that phrase's — or None where the name is unchanged."""
+    last = tokens[end - 1]
+    if _as_written(phrase, last) or _own_base(last, phrase.display) == last[3]:
+        return None
+    return "".join([token[2] for token in tokens[start:end - 1]]) + _voiced_as(last[3], last[2])
 
 
 # A potential or ra-nuki form ends in an e-row kana + る (出せる, 張れる, 見れる); the u-row kana its own verb ends in.

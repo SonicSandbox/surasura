@@ -340,6 +340,32 @@ def test_a_card_named_by_the_phrases_dictionary_form_holds_every_form_of_it(tmp_
     assert [(w["word"], w["reason"]) for w in chosen["not_offered"]] == [(face.word, "has-card")]
 
 
+def test_a_card_named_by_a_potential_before_still_holds_its_phrase(tmp_path):
+    # a card made before the rule is named 顔を出せる: a line saying 顔を出せなかった (now named 顔を出す) still finds it
+    # carded, as it did — while 顔を出す / 顔を出した alone never named anything 顔を出せる, so those stay as they were
+    loaded = phrases.load()
+    if loaded is None:
+        pytest.skip("no phrase data in this build")
+    face = loaded.entry(loaded.of_word("顔を出す"))
+    listed = {(face.word, face.reading): 0}
+    read, tokens = _read(_srt(tmp_path, _sample_lines(4, 1), "again.ja.srt"))
+    chosen = pick.pick(read, tokens, "ja", _known(), mode="list", listed=listed, phrase_set=loaded,
+                       carded={"顔を出せる"})
+    assert not chosen["words"] and [w["reason"] for w in chosen["not_offered"]] == ["has-card"]
+    read, tokens = _read(_srt(tmp_path, _sample_lines(4, 5), "later.ja.srt"))
+    (word,) = pick.pick(read, tokens, "ja", _known(), mode="list", listed=listed, phrase_set=loaded,
+                        carded={"顔を出せる"})["words"]
+    assert word["sent"] == ["顔を出す"]
+
+
+def test_named_before_is_only_a_renamed_potentials_old_name():
+    found_in = phrases.PhraseSet([["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス"]])
+    face = found_in.entry(0)
+    head = [["顔", "カオ", "顔", "顔"], ["を", "ヲ", "を", "を"]]
+    assert phrases.named_before(head + [["出す", "ダス", "出せ", "出せる"]], 0, 3, face) == "顔を出せる"
+    assert phrases.named_before(head + [["出す", "ダス", "出し", "出す"]], 0, 3, face) is None
+
+
 def test_a_chinese_pick_has_no_set_phrase_fronts():
     # set phrases are Japanese only (the phrase data is JMdict's): a Chinese line's words stay single words even with
     # the phrase table handed in, so the Japanese front rule moves nothing there

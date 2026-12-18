@@ -589,12 +589,13 @@ def _written_out(surface, lemma):
 
 
 class _Occurrence:
-    __slots__ = ("key", "cue", "front", "surface", "orth", "token", "phrase", "neighbours", "inside")
+    __slots__ = ("key", "cue", "front", "surface", "orth", "token", "phrase", "neighbours", "inside", "before")
 
-    def __init__(self, key, cue, front, surface, orth, token, phrase, neighbours, inside=False):
+    def __init__(self, key, cue, front, surface, orth, token, phrase, neighbours, inside=False, before=None):
         self.key, self.cue, self.front, self.surface, self.orth = key, cue, front, surface, orth
         self.token, self.phrase, self.neighbours = token, phrase, neighbours
         self.inside = inside        # a part of a rare compound said here (`_credited`), not the word on its own
+        self.before = before        # a set phrase's name before MATCHER 10 (`phrases.named_before`), or None
 
 
 class _Part:
@@ -678,7 +679,8 @@ def occurrences(cues, tokens, language, is_known, skip_single=True, phrase_set=N
                 phrase = phrase_set.entry(index)
                 front, written = phrases.spellings(sentence, start, end, phrase)
                 key, first = (phrase.word, phrase.reading), tokens[at[start]]
-                found.append(_Occurrence(key, first.cue, front, written, phrase.display, first, phrase, ()))
+                found.append(_Occurrence(key, first.cue, front, written, phrase.display, first, phrase, (),
+                                         before=phrases.named_before(sentence, start, end, phrase)))
     return found, new_in
 
 
@@ -930,6 +932,7 @@ def pick(cues, tokens, language, is_known, mode="list", listed=None, carded=None
             reason = "grammar"      # a grammar word, or a grammar expression's row (かもしれない: phrases.Phrase.grammar)
         if reason is None and not swap:
             spellings = {first.front, key[0], first.orth, first.surface}
+            spellings |= {o.before for o in uses if o.before}   # a phrase card named by a potential before (顔を出せる)
             spellings |= {anki_match.fold_kana(s) for s in spellings if s} if language == "ja" else set()
             if not carded.isdisjoint(spellings):
                 reason = "has-card" if carded_source == "anki" else "in-backlog"

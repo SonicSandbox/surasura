@@ -10,6 +10,8 @@ JSON lines on stdin, one answer line each on stdout (UTF-8):
             "known", "counted", "exact", "moved", "record", "pick", "cached"}     (`arrivals.estimate`, `pick_words`)
            with no plan for this language yet: {"exact": false, "reason": "no-plan", "known_pct", …} (the numbers a
            plan isn't needed for)
+    {"id": 3, "op": "study", "path", "title", "scope"} -> {"elements", "words", …}: ▶ *Study this now*'s page
+                                  data for one title (鵜 Ukai, UKAI-SCORE; `Worker.study`), or {"reason"}
     {"id": 2, "op": "reload"}  -> the view built again          {"op": "stats"} -> what it has worked out, its memory
     {"op": "quit"}             -> it answers, then ends
 
@@ -89,6 +91,7 @@ class Worker:
         self.plan_stat = self.known_sig = self.inputs = None
         self.reads, self.answers = OrderedDict(), OrderedDict()
         self.counts = {"views": 0, "reads": 0, "estimates": 0}
+        self._pitch = None                          # the journey's readings, made at the first ▶ (`study`)
 
     # --- the view ------------------------------------------------------------------------------------------------ #
     def _read_settings(self):
@@ -342,12 +345,65 @@ class Worker:
             self.answers.popitem(last=False)
         return dict(out, cached=False)
 
+    def study(self, request):
+        """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for one title, as if it were first in
+        NOW — `journey_render.build` over this file's estimate (its new words, the same as the score's) with, for each
+        word, the line its card would be cut from (the pick's: the i+1 line first) and its next lines here. Read from
+        the answers kept (the score asked this file already: nothing is worked out again) and the page's own tables;
+        **writes nothing** — the door's thread writes the page. `scope`: the head's `scope` (SHAPE 1.3) the request
+        names ({"kind": "study", "site", "video", "title", "url", "in_library", "item"}). -> {"elements": the page's
+        data elements as text (`journey_render.elements`), "words", "n_new_top", "known_pct", "known", "counted", "ks"}
+        or {"reason": "no-plan"} (no Generate yet) / {"reason": "none"} (no new word)."""
+        from app import cues, journey_render, settings_manager
+        path = request["path"]
+        est = self.estimate({"path": path, "placed": []})
+        if est.get("reason") == "no-plan":
+            return {"reason": "no-plan"}
+        if not est.get("words"):
+            return {"reason": "none"}
+        warm = self.current()
+        _key, (rec, picked) = self._read(path, warm)
+        view = warm["view"]
+        if str(path).lower().endswith(cues.SUBTITLES):
+            lines = cues.read(path, self.language)
+        else:                                       # a downloader's transcript: its sidecar's timed lines
+            lines = cues._transcript(path, self.language)[0]
+            if picked is None and lines and warm["order"]:
+                try:
+                    picked = arrivals_pick(view, lines, self._list_of(warm), self.send_grammar)
+                except Exception as e:              # the page still shows the words, with their first lines
+                    print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
+        rows = study_rows(est, rec, view, picked, lines, request.get("title") or os.path.basename(path))
+        listed = self._list_of(warm)
+        priority = sorted(({"Word": r["Word"], "Reading": r["Reading"]} for r in rows),
+                          key=lambda r: listed.get((r["Word"], r["Reading"]), len(listed)))
+        name = rows[0]["Source File"]
+        try:
+            settings = settings_manager.load_settings()
+        except Exception:
+            settings = {}
+        if self._pitch is None:
+            self._pitch = journey_render.Pitch(self.language)
+        out = journey_render.build(self.language, rows, [{"File": name, "Path": name}], priority, settings=settings,
+                                   pitch=self._pitch)
+        scope = dict(request.get("scope") or {}, kind="study", words=len(rows), new=est.get("n_new_top"),
+                     pct=est.get("known_pct"), known=est.get("known"), counted=est.get("counted"), ks=est.get("ks"),
+                     exact=bool(est.get("exact")),
+                     times={f'{r["Word"]}\t{r["Reading"]}': r.pop("_times") for r in rows})
+        out.head["scope"] = scope
+        out.head["minor"] = journey_render.SHAPE_SCOPE
+        return {"elements": "".join(journey_render.elements(out)), "words": len(rows),
+                **{k: est.get(k) for k in ("n_new_top", "known_pct", "known", "counted", "ks")}}
+
     def answer(self, request):
         op = request.get("op")
         out = {"id": request.get("id"), "op": op}
         if op == "estimate":
             out["path"] = request.get("path")
             out.update(self.estimate(request))
+        elif op == "study":
+            out["path"] = request.get("path")
+            out.update(self.study(request))
         elif op == "reload":
             warm = self.current(force=True)
             out["plan"] = warm["signature"] is not None
@@ -356,6 +412,52 @@ class Worker:
         elif op != "quit":
             out["error"] = f"unknown op {op!r}"
         return out
+
+
+def arrivals_pick(view, lines, listed, send_grammar):
+    from app import arrivals
+    return arrivals.pick_cues(view, lines, listed, send_grammar)
+
+
+STUDY_LINES = 3                 # the lines a word shows on ▶'s page: the pick's, then its next ones in the title
+
+
+def study_rows(est, rec, view, picked, lines, title):
+    """▶'s rows, one per new word of the estimate (`est["words"]`, the score's), as the journey's list rows read:
+    `Word`, `Reading`, `Orth`, its uses here, `Src 1…` = the title, `Context 1` = the line its card would be cut from
+    (the pick's; a word the pick didn't offer — its line taken, too long — its first line met), `Context 2–3` its next
+    lines here; `_times`: each line's start, seconds (the page's ▶ watch-it-there: the head's `scope.times`,
+    "<Word>\t<Reading>" -> [s, …] in the `Context n` order). Lines are the title's cues
+    (`lines`), found by the word's spellings in this file (the record's `spc`) or its listed form."""
+    name = title
+    spc = rec.get("spc") or {}
+    index = getattr(view, "index", {}) or {}
+    offered = {(w.get("word"), w.get("reading")): w for w in (picked or {}).get("words") or ()}
+    texts = [(c.text, c.start / 1000.0) for c in lines] if lines else []
+    rows = []
+    for (word, reading), uses in zip(est["words"], est.get("uses") or [None] * len(est["words"])):
+        k = index.get((word, reading))
+        spellings = {word}
+        for table in spc.get(k) or () if k is not None else ():
+            spellings.update(s for s in table if s)
+        found = [(t, at) for t, at in texts if any(s in t for s in spellings)]
+        first = offered.get((word, reading))
+        chosen = []
+        if first and first.get("line_text"):
+            chosen.append((first["line_text"], float(first.get("line_start") or 0)))
+        for t, at in found:
+            if len(chosen) >= STUDY_LINES:
+                break
+            if all(t != c[0] for c in chosen):
+                chosen.append((t, at))
+        row = {"Source File": name, "Source Path": name, "Word": word, "Reading": reading,
+               "Orth": (first or {}).get("orth") or word, "Occurrences (File)": uses or 0,
+               "Occurrences": uses or 0, "_times": [round(at, 1) for _t, at in chosen]}
+        for n, (t, _at) in enumerate(chosen, 1):
+            row[f"Context {n}"] = t
+            row[f"Src {n}"] = name
+        rows.append(row)
+    return rows
 
 
 def main(argv=None, before_exit=None):

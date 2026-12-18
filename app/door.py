@@ -385,6 +385,7 @@ def _ext_handler(door):
                         pass
                 self.close_connection = True
             self.answered = (code, None if isinstance(payload, bytes) else payload.get("kind"))
+            self._log()                             # (before the answer: in the log once Ukai has heard it)
             data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -408,15 +409,13 @@ def _ext_handler(door):
             return origin.startswith(EXT_ORIGIN) and len(origin) > len(EXT_ORIGIN)
 
         def _serve(self):
-            self.body_read, self.answered, self.call = False, None, None
-            try:
-                self._answer()
-            finally:
-                self._log()
+            self.body_read, self.answered, self.call, self.name = False, None, None, None
+            self._answer()
 
         def _log(self):
-            """The call's one log line (`Door.said`): only a call that reached a route of Ukai's."""
-            if self.name is None or self.answered is None:
+            """The call's one log line (`Door.said`), as its answer is sent: only a call that reached a route of
+            Ukai's."""
+            if getattr(self, "name", None) is None or self.answered is None:
                 return
             code, kind = self.answered
             note = getattr(self.call, "note", None)
@@ -425,7 +424,6 @@ def _ext_handler(door):
             door.said(f"ukai {self.name} → {code}{f' {kind}' if kind else ''}{f' · {note}' if note else ''}")
 
         def _answer(self):
-            self.name = None
             if not self._allowed():
                 return self._refuse(403)
             path = _path(self.path)
@@ -467,7 +465,7 @@ def _ext_handler(door):
             self._serve()
 
         def do_OPTIONS(self):                       # (no preflight is ever answered yes)
-            self.body_read = False
+            self.body_read, self.name = False, None     # (never logged: a keep-alive call's name is not its)
             self._refuse(403)
 
     return Handler

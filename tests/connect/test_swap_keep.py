@@ -117,6 +117,29 @@ def test_loop_swap_on_a_card_surasura_didnt_make_suspends_it_by_default_and_undo
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_swaps_undo_gives_back_only_what_it_took_never_a_card_the_learner_suspended_or_buried(ledger, lang,
+                                                                                                 monkeypatch):
+    # Why (the lead's ruling, 12-17): the swap's own Undo restores each card as it was before the swap. The flagged
+    # card's Suspend + Green was the move itself (SWAP-GREEN c, a: its Undo puts it back to study); another card of the
+    # note the learner suspended stays suspended, a buried one is never taken (a suspend would drop the bury for good),
+    # and the card the swap itself suspended comes back to reviews
+    _setting(monkeypatch, None)
+    anki = _theirs(lang, queue=-1)                      # Suspend + Green: the loop's move
+    note = anki.notes_[900]
+    for cid, queue in ((9001, -3), (9002, 2), (9003, -1)):  # its other cards: buried, in reviews, suspended by hand
+        anki.cards_[cid] = dict(anki.cards_[9000], cardId=cid, ord=cid - 9000, queue=queue, flags=0)
+        note["cards"].append(cid)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    row = _made(ledger, lang, anki, row)
+    assert (row["state"], json.loads(row["took"])) == (swap.MADE, [9002])
+    assert [anki.cards_[c]["queue"] for c in (9000, 9001, 9002, 9003)] == [-1, -3, -1, -1]
+    monkeypatch.setattr(tidy, "run", lambda *a, **k: {"id": 1})
+    assert swap.undo(anki, ledger, lang, row["id"])["undone"]
+    assert [anki.cards_[c]["queue"] for c in (9000, 9001, 9002, 9003)] == [2, -3, 2, -1]
+    assert anki.cards_[9000]["flags"] == 0 and swap.SWAP_TAG not in note["tags"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_edit_in_place_on_a_card_you_made_changes_only_sentence_audio_picture_and_keeps_a_backup_forever(
         ledger, lang, tmp_path, monkeypatch):
     # Why: ✎ keeps the learner's reviews, so it writes only the sentence side; their old values are kept for good
@@ -504,6 +527,23 @@ def test_the_mend_never_takes_a_card_the_learner_suspended_and_never_a_lone_card
     swap._set_meta(ledger, swap.MEND_FOUND + lang, {"rows": [row["id"]], "ids": [row["id"]]})   # (found before)
     assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 0, "cards": 0}
     assert anki.cards_[9000]["queue"] == 2
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_mends_undo_all_never_gives_back_a_card_another_made_swap_still_holds(ledger, lang, tmp_path,
+                                                                                  monkeypatch):
+    # Why: one old card can be held out by two swaps (the mend's and a journey ⇄ made since); *Undo all* undoes the
+    # mend only — the other swap's card stays out until that swap's own Undo, or the word has two cards again
+    anki = _theirs(lang)
+    row = _pair(ledger, lang, anki, monkeypatch)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 1, "cards": 1}
+    with ledger.transaction():
+        ledger.conn.execute("INSERT INTO swaps (language, word, reading, old_note, by, state, new_note, tagged, took, "
+                            "at, updated_at) SELECT language, word, reading, old_note, ?, state, 951, 1, ?, at, "
+                            "updated_at FROM swaps WHERE id = ?", (swap.BY_JOURNEY, json.dumps([9000]), row["id"]))
+    assert swap.mend_undo(anki, ledger, lang) == 0
+    assert anki.cards_[9000]["queue"] == -1 and _row(ledger, row["id"])["took"] is None
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])

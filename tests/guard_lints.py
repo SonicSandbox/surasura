@@ -378,10 +378,13 @@ ANKI_WRITERS = {
     ("app/connect/swap.py", "_take_old"): ("Swap", _SWAP, "a journey ⇄'s old card, and the loop's flag's with A new "
                                            "card, suspended once its new card is made (only the cards in reviews, "
                                            "recorded first), under _tag_waiting's writer"),
-    ("app/connect/swap.py", "_old_back"): ("Swap", _SWAP, "Undo: only the old card the swap suspended and flagged, "
-                                           "with the cards Swap took (a journey ⇄: the cards its press took, no "
+    ("app/connect/swap.py", "_old_back"): ("Swap", _SWAP, "Undo: only the cards the swap suspended (`took`, "
+                                           "recorded before it acted; the loop's: its flag off too; a journey ⇄: no "
                                            "flag), back in reviews unless a "
                                            "journey ⇄ still holds it, its tag off unless the note is still swapped"),
+    ("app/connect/swap.py", "mend_undo"): ("Swap", _SWAP, "the mend's Undo all (SWAP-KEEP s4): only the cards its "
+                                           "press took (`took`) and still suspended, never one another made swap "
+                                           "holds, under the writer, never while reviewing"),
     ("app/connect/sentence_audio.py", "AnkiConnectNotes.tag"): (
         "the one sentence-field writer (Add audio, the AI audio, Piyo's translations)",
         "Backfill: fills fields of existing cards; Piyo: writes cards only when asked",

@@ -33,9 +33,11 @@ any card does. An Anki Miner without `render` (older than 3.11) can't make that 
   yes — the old card left the count when it was suspended, the new one counts as any Connect card (one out, one in).
   Tidy never takes it by itself: you asked for it (`new_cards`, read by `tidy.asked_for`); only its Undo does.
 - **Undo** (`undo`): the new card removed with a backup, as Tidy removes one (`tidy.run`, why `swap`: notes, media and
-  an Anki package kept; a card you studied or changed stays, and then nothing is undone), the old card unsuspended,
-  its Swap flag off (the learner's pick, `review_loop.move_flags`) and its tag gone, with every card Swap took
-  (`took`; the note's cards the learner suspended themselves stay so) — a journey ⇄'s old card gets
+  an Anki package kept; a card you studied or changed stays, and then nothing is undone), the old card as it was
+  before the swap: the loop's flagged card (Suspend + Green: its suspend was the move) and the cards Swap suspended
+  (`took`, recorded before it acted) unsuspended — any other the learner had suspended or buried stays so (lead
+  ruling (a), SWAP-KEEP 12-17) —, its Swap flag off (the learner's pick,
+  `review_loop.move_flags`) and its tag gone — a journey ⇄'s old card gets
   back only the cards the press took (`took`), its flags untouched: as it was before the press —, then the queue's entry `undone`
   (`swap_queue.undone`) with the ledger's row in one step. Twice: nothing more.
 
@@ -1470,13 +1472,13 @@ def _take_old(anki, ledger, rows, infos):
     """The old cards of made swaps out of reviews (one out, one in: a journey ⇄'s, and the loop's flag with *A new
     card*, SWAP-GREEN c), under the caller's write lock: each row's cards in reviews now are added to its record first
     (`took`: a retry after a failed write keeps the cards it suspended), then suspended through Junban's door — one
-    cardsInfo and one suspend for every row of the look. A card the learner had suspended isn't taken, so Undo leaves
-    it so (the loop's flagged card itself excepted: its Undo puts it back to study, as before)."""
+    cardsInfo and one suspend for every row of the look. A card the learner had suspended or buried isn't taken, so
+    Undo leaves it as it was (the swap's own Undo gives back only `took`: lead ruling (a), SWAP-KEEP 12-17)."""
     cards_of = {int(n["noteId"]): [int(c) for c in n.get("cards") or ()] for n in infos}
     wanted = sorted({c for r in rows for c in cards_of.get(int(r["old_note"] or 0), ())})
     in_reviews = {int(c["cardId"]) for c in (anki.cards(wanted) if wanted else [])
-                  if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
-    out = set()
+                  if isinstance(c, dict) and c.get("cardId") and int(c.get("queue") or 0) >= 0}   # (suspended -1,
+    out = set()                         # buried -2 / -3: the learner's — a suspend there would drop the bury for good)
     for row in rows:
         now = in_reviews & set(cards_of.get(int(row["old_note"] or 0), ()))
         took = sorted(set(_took(row)) | now)
@@ -1542,8 +1544,10 @@ class AnkiSwap(tidy.AnkiConnectTidy):
 def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN):
     """One swap undone -> {"undone": True, "word"}: the new card removed with a backup (`tidy.run`, why "swap": a card
     you studied or changed stays — moved to a deck of your own too — `tidy.Refused`, and nothing here changes), then
-    the old card back to study (unsuspended, its Swap flag off — `flag`, the learner's pick — `SWAP_TAG` gone; a
-    journey ⇄'s: only the cards its press took, no flag; while another made swap keeps it out, none: `_old_back`), then
+    the old card as the swap found it (the loop's flagged card and the cards it took unsuspended, never another the
+    learner had suspended or buried;
+    its Swap flag off — `flag`, the learner's pick — `SWAP_TAG` gone; a journey ⇄'s: no flag; while another made
+    swap keeps it out, none: `_old_back`), then
     the swap `undone` in the queue and the ledger together (the queue's write fails: neither changes, and a retry
     finishes it — the new card isn't deleted twice). `ours`: the deck Surasura shows for the language's new cards (`fields.surasura_deck`), handed to
     Tidy as an ordinary tidy hands it — a card with no home on record is Surasura's only there. Refused (`Refused`)
@@ -1585,11 +1589,11 @@ def undo(anki, ledger, language, swap_id, open_store=None, ours=None, flag=GREEN
         still = _rows(ledger, "language = ? AND old_note = ? AND state = ? AND id != ?",
                       (language, row["old_note"], MADE, row["id"]))
         journey = [r for r in still if r.get("by") == BY_JOURNEY]
-        took = _took(row) if row.get("by") == BY_JOURNEY else None
-        back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,
-                         hold=bool(still) if took is not None else bool(journey),
-                         also=set(_took(row)) - {c for r in still for c in _took(r)} if row.get("by") == BY_SWAP
-                         else ())       # a card another made swap took stays out: its own Undo gives it back
+        loop = row.get("by") != BY_JOURNEY      # the loop's moves (its flag, Bad card): the move's card + `took`
+        took = sorted(set(_took(row)) - {c for r in still for c in _took(r)}) if loop else _took(row)
+        back = _old_back(anki, row, keep_tag=bool(still), flag=flag, took=took,   # a card another made swap took
+                         hold=bool(journey) if loop else bool(still), unflag=loop, move=loop)  # stays out: its own
+        #                                                                         Undo gives it back
         with ledger.transaction():      # under the lock (a look never tags it again), the queue's write inside the
             _update(ledger.conn, row["id"], state=UNDONE)       # ledger's: either fails, neither changes
             if journey and back:        # a journey ⇄ still holds the old card out: these go back with its Undo
@@ -1676,23 +1680,27 @@ def _took(row):
     return [int(c) for c in json.loads(row["took"])] if row.get("took") else []
 
 
-def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, also=()):
-    """The old card back as the swap found it, `SWAP_TAG` gone -> the suspended cards it puts back. The loop's move
-    (`took` None) took it out of reviews: unsuspended, its Swap flag off — and `also`, the cards Swap took with *A new
-    card* (SWAP-GREEN c), unsuspended too. A journey ⇄ (`took`: the cards its press suspended) gets back only those, no
-    flag changed: a card the learner had put away stays so. `hold`: another made swap still keeps the card out (its
-    Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
+def _old_back(anki, row, keep_tag=False, flag=GREEN, took=None, hold=False, unflag=None, move=False):
+    """The old card back as the swap found it, `SWAP_TAG` gone -> the suspended cards it puts back. `took` None (an
+    in-place swap from the loop's flag, at its look: its new sentence wants study): the card back in reviews. An Undo hands
+    `took`, the cards the swap suspended (recorded before it acted): only those come back — any other card of the note
+    the learner had suspended or buried stays as it was (lead ruling (a), SWAP-KEEP 12-17) — and with `move` the
+    loop's card itself (`old_card`; a Bad card's: its note's): Suspend + Green's suspend was the move, so its Undo puts
+    it back to study (SWAP-GREEN c, a).
+    `unflag` (default: `took` None; the loop's Undo too): its Swap flag off. `hold`: another made
+    swap still keeps the card out (its Undo puts them back: `undo` hands a journey ⇄ the list), so none unsuspended."""
     cards = [int(row["old_card"])] if row.get("old_card") else []
     if row.get("old_note") and not cards:
         for info in anki.notes([int(row["old_note"])]) or ():
             cards = [int(c) for c in info.get("cards") or ()]
     own = set(cards)
-    extra = sorted({int(c) for c in also or ()} - own) if took is None else []
+    extra = sorted({int(c) for c in took or ()} - own)      # (a card the swap took beside the one on record)
     infos = [c for c in (anki.cards(cards + extra) if cards or extra else [])
              if isinstance(c, dict) and c.get("cardId")]
-    back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (took is None or int(c["cardId"]) in took)]
+    back = [int(c["cardId"]) for c in infos if c.get("queue") == -1 and (
+        took is None or int(c["cardId"]) in took or (move and int(c["cardId"]) in own))]
     flagged = [int(c["cardId"]) for c in infos if c.get("flags") == flag and int(c["cardId"]) in own] \
-        if took is None else []
+        if (took is None if unflag is None else unflag) else []
     if back and not hold:
         anki.unsuspend(back)
     if flagged:

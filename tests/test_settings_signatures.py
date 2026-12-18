@@ -483,6 +483,23 @@ def test_the_retired_reinforce_setting_never_changes_the_run_signature(library):
         assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
 
 
+def test_the_retired_youtube_preview_switch_never_changes_the_run_signature(library):
+    """`enable_youtube_preview` is retired with the YouTube preview (PREVIEW-RETIRE, 3.0.28): out of every default
+    (the core's and the YouTube module's), so no window writes it back, and still out of the run signature, so a
+    learner who had it on — either value left in settings.json — keeps the same analysis: no re-run, no
+    migration."""
+    assert "enable_youtube_preview" not in settings_manager.DEFAULT_SETTINGS
+    assert "enable_youtube_preview" not in settings_manager._optional_module_defaults()
+    _write({"target_language": "ja"})
+    plain = {lang: _run_sig(lang) for lang in LANGUAGES}
+    for value in (False, True):
+        _write({"target_language": "ja", "enable_youtube_preview": value})
+        assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
+    _write({"target_language": "ja"})          # (a file still holding it keeps it: the save drops nothing from the
+    #                                            file, test_the_dashboards_save_drops_nothing_from_the_file)
+    assert "enable_youtube_preview" not in _dashboard_saved(), "the 2.x dashboard's save no longer adds it"
+
+
 def _dashboard_saved():
     """What the dashboard's save writes — MasterDashboardApp.save_settings itself, on a stand-in for its window — as a
     dict whose KEYS are exactly the dashboard's (its widget values are stand-ins)."""

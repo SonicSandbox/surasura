@@ -751,7 +751,7 @@ PHASE_LAST_WHY = "{last} · {line}"
 # try a9 #5 (Sonic: "How about an Icon for what is running at the right side to the left of Anki? … Like the windows
 # that you can still get back by clicking it"): the bottom bar's icons, one per open tool window (`app/qt/tool_icons.py`)
 TOOL_ICONS_NAME = "Open windows"
-TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶", "youtube-preview": "見",
+TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶",
               "koe": "声", "anki": "A", "report": "報", "frequency-lists": "頻", "sentence-dictionary": "辞",
               "word-lists": "除", "library-folders": "棚", "removed": "削"}    # else its name's first letter
 TOOL_WORKING = "Working"
@@ -1479,8 +1479,6 @@ ANKI_RESTORE_CHANGED = "Your known words changed since you asked; here are the n
 # qt_strings.py)
 DOOR_TRANSCRIPTS = "Video transcripts"
 DOOR_TRANSCRIPTS_TIP = "Download YouTube and bilibili.tv transcripts into your library folder"
-DOOR_PREVIEW = "Preview a video"
-DOOR_PREVIEW_TIP = "See a video's vocab journey against your library before adding it"
 DOOR_SPEECH = "Speech"
 DOOR_SPEECH_TIP = "Speech (声): Gemini key, voice and daily limit."
 # --- W3.2 Q3: search your library (app/qt/search.py) and + Add (app/qt/add_menu.py) ----------------------------------- #

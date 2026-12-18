@@ -184,7 +184,8 @@ def test_search_finds_every_row_it_found_before_the_chapters(variant, language):
         settings = dict(settings, connect_enabled=True, enable_junban=True,
                         anki_sync_decks={"ja": ["Mining"], "zh": ["Mining"]})
     ctx = TOOLS | (frozenset(catalog.MODULES) if ctx_name == "modules" else frozenset())
-    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED}
+    gone = {"journey_settle_s", "journey_settle_battery_s", "junban_chunk_size", *catalog.ROW_MOVED,
+            "enable_youtube_preview"}                     # retired with the YouTube preview (PREVIEW-RETIRE, 3.0.28)
     moved = {old: new for old, new in catalog.ROW_MOVED.items() if new == catalog.CARD_ADDS}   # S8: the fills -> chips
     before = frozen[f"{variant}/{language}"]
     for query in frozen["queries"]:

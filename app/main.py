@@ -341,7 +341,6 @@ class MasterDashboardApp:
         self.var_hide_audio = tk.BooleanVar(value=False)
         self.var_enable_youtube = tk.BooleanVar(value=False)
         self.youtube_risk_acknowledged = False
-        self.var_enable_preview = tk.BooleanVar(value=False)
         self.var_enable_koe = tk.BooleanVar(value=False)  # Gemini speech for report sentences
         self.var_enable_reels = tk.BooleanVar(value=False)  # local video -> one mineable reel
         self.var_enable_junban = tk.BooleanVar(value=False)  # reorder Anki's new-card queue
@@ -406,7 +405,6 @@ class MasterDashboardApp:
         self.spinner: Optional[ttk.Progressbar] = None
         self.settings_window: Optional[tk.Toplevel] = None
         self.btn_youtube: Optional[ttk.Button] = None
-        self.btn_preview: Optional[ttk.Button] = None
         self.btn_reels: Optional[ttk.Button] = None
         self.btn_junban: Optional[ttk.Button] = None
         self.lang_frame: Optional[ttk.Frame] = None
@@ -502,8 +500,6 @@ class MasterDashboardApp:
         self.var_hide_audio.trace_add("write", self.save_settings)
         self.var_enable_youtube.trace_add("write", self.save_settings)
         self.var_enable_youtube.trace_add("write", lambda n, i, m: self.update_youtube_visibility())
-        self.var_enable_preview.trace_add("write", self.save_settings)
-        self.var_enable_preview.trace_add("write", lambda n, i, m: self.update_preview_visibility())
         self.var_enable_koe.trace_add("write", self.save_settings)
         self.var_enable_koe.trace_add("write", lambda n, i, m: self.apply_koe_state())
         self.var_enable_reels.trace_add("write", self.save_settings)
@@ -1714,10 +1710,6 @@ class MasterDashboardApp:
         self.lbl_journey_state.bind("<Leave>", lambda e: self._light_journey_check(False, on_check=True),
                                     add="+")
 
-        self.btn_preview = ttk.Button(self.journey_row, text="▷", style="Youtube.TButton", width=3,
-                                      command=self.open_youtube_preview)
-        ToolTip(self.btn_preview, "Preview a YouTube video/playlist against your library (quick look, no full re-run).")
-
         # Short hint shown ONLY while the library is empty; Generate is disabled until content is added.
         self.lbl_generate_hint = ttk.Label(view_frame, text="Add content first — tap Import Content above.",
                                             foreground="#aaaaaa", font=("Segoe UI", 8, "italic"))
@@ -1983,10 +1975,6 @@ class MasterDashboardApp:
             chk_youtube = ttk.Checkbutton(group_lang, text="Enable YouTube Transcripts", variable=self.var_enable_youtube)
             chk_youtube.pack(anchor=tk.W, pady=(10, 0))
             ToolTip(chk_youtube, "Show a transcript downloader (YouTube and bilibili.tv) in Library Content. Also controls whether it is bundled when you build the app.")
-
-            chk_preview = ttk.Checkbutton(group_lang, text="Enable YouTube Preview", variable=self.var_enable_preview)
-            chk_preview.pack(anchor=tk.W, pady=(4, 0))
-            ToolTip(chk_preview, "Show a 'Preview against library' button next to Generate Journey, and cache a library frequency map on runs so the preview is fast.")
 
         # Reels is SUNSET (2026-09-22): no Settings toggle. The module stays on disk and the rest of
         # its wiring stays dormant (enable_reels false, excluded from every build) — see
@@ -3162,31 +3150,6 @@ class MasterDashboardApp:
         else:
             self.btn_youtube.pack_forget()
 
-    def open_youtube_preview(self):
-        # Orchestration (cache check, analysis run, polling, dialog) lives in the module.
-        try:
-            from modules.youtube_downloader import open_preview
-        except (ImportError, ModuleNotFoundError):
-            return
-        open_preview(self)
-
-    def update_preview_visibility(self):
-        """Shows the Preview button only if enabled in settings AND the module is available."""
-        if not hasattr(self, 'btn_preview') or self.btn_preview is None:
-            return
-        should_show = False
-        if self.var_enable_preview.get():
-            try:
-                import modules.youtube_downloader.preview  # noqa: F401
-                should_show = True
-            except (ImportError, ModuleNotFoundError):
-                should_show = False
-        if should_show:
-            if not self.btn_preview.winfo_ismapped():
-                self.btn_preview.pack(side=tk.LEFT, padx=(5, 0))
-        else:
-            self.btn_preview.pack_forget()
-
     def open_koe_settings(self):
         # Orchestration lives in the module; the core only needs a thin, lazy entry point.
         try:
@@ -3375,9 +3338,6 @@ class MasterDashboardApp:
             self.youtube_risk_acknowledged = settings.get("youtube_risk_acknowledged", False)
             self.update_youtube_visibility()
 
-            self.var_enable_preview.set(settings.get("enable_youtube_preview", False))
-            self.update_preview_visibility()
-
             self.var_enable_koe.set(settings.get("enable_koe", False))
             self.apply_koe_state()
 
@@ -3519,7 +3479,6 @@ class MasterDashboardApp:
             try:
                 import modules.youtube_downloader  # noqa: F401
                 settings["enable_youtube_transcripts"] = self.var_enable_youtube.get()
-                settings["enable_youtube_preview"] = self.var_enable_preview.get()
                 settings["youtube_risk_acknowledged"] = getattr(self, "youtube_risk_acknowledged", False)
             except (ImportError, ModuleNotFoundError):
                 pass

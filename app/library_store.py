@@ -10467,8 +10467,8 @@ def _write_temp(target, doc):
 
 
 def json_mode_save(language, data_dir, user_files_dir, doc):
-    """A 2.5 JSON-mode write of the manifest (the Content Manager's `save_manifest`, the preview's
-    `commit_to_front`): today's write, its `os.replace` under the copy lock so it can't land between the
+    """A 2.5 JSON-mode write of the manifest (the Content Manager's `save_manifest`; the YouTube preview's
+    `commit_to_front` was the other, retired in 3.0.28): today's write, its `os.replace` under the copy lock so it can't land between the
     helper's re-stat and its replace. With no lock file it saves without the lock (and says so)."""
     target = manifest_path(user_files_dir)
     os.makedirs(user_files_dir, exist_ok=True)

@@ -750,13 +750,13 @@ def test_module_rows_hide_without_their_module():
             assert row_id not in without, row_id
             assert row_id in _shown({"enable_koe": True}, "ja"), row_id
     check(("enable_junban", "junban_scope", "put_back", "card_adds", "enable_youtube_transcripts",
-           "enable_youtube_preview", "youtube_hear_auto"))
+           "youtube_hear_auto"))
 
 
 @WITH_MODULES
 def test_hearing_a_machine_captioned_video_is_one_switch_in_youtubes_tools_panel_on_by_default():
     """YT3: *Hear auto-captions* is the downloader's own switch — its row sits in Tools › YouTube beside the
-    downloader's two (never a chapter of its own), a toggle over the one key, on by default (Sonic 12-13), shown in
+    downloader's switch (never a chapter of its own), a toggle over the one key, on by default (Sonic 12-13), shown in
     either language (both have machine captions); what it needs (the risk tick, the large model) is said behind its ?."""
     from app.qt import settings_tools
     row = catalog.ROW["youtube_hear_auto"]
@@ -767,6 +767,22 @@ def test_hearing_a_machine_captioned_video_is_one_switch_in_youtubes_tools_panel
         assert "youtube_hear_auto" in _shown({}, language), language
     label, help_, tip, _words = S.ROWS["youtube_hear_auto"]
     assert label and help_ and "risk" in tip and "model" in tip
+
+
+def test_the_youtube_preview_is_retired_no_row_door_words_or_default_left():
+    """PREVIEW-RETIRE (3.0.28): the YouTube preview went whole — its switch's row, its *Preview a video…* door,
+    their words, its place in Tools › YouTube and its default (a default would put the key back into every
+    settings.json a window saves). What a wrong answer would cost: a switch that opens nothing, a search that finds a
+    dead row, or the old key written back forever. A settings.json that still holds it is ignored
+    (test_settings_signatures)."""
+    from app.qt import settings_tools
+    key = "enable_youtube_preview"
+    assert key not in catalog.ROW and key not in S.ROWS and key not in settings_tools.TOOL_OF
+    assert "youtube-preview" not in catalog.doors() and "youtube-preview" not in catalog.PENDING_OPENERS
+    assert "youtube-preview" not in S.DOORS
+    assert key not in catalog.defaults() and key not in settings_manager._optional_module_defaults()
+    assert key not in PLACED
+    assert key not in catalog.find("preview a video", {}, "ja", EVERYTHING)
 
 
 def test_speech_shows_only_once_revealed_in_settings_json():
@@ -1268,7 +1284,6 @@ JUNBAN_SWITCH_ON = {"enable_junban": True}
     ("fields", "junban_backfill_cards", JUNBAN_SWITCH_ON), ("note type", "junban_backfill_cards", JUNBAN_SWITCH_ON),
     ("restore", "junban_backfill_cards", JUNBAN_SWITCH_ON),
     ("extract", "split_length", {}), ("add from", "enable_youtube_transcripts", {}),
-    ("preview a video", "enable_youtube_preview", {}),
     ("suspended", "known_from_anki", {}), ("count as known", "known_from_anki", {}),
     ("count suspended cards as known", "known_from_anki", {}), ("include suspended", "known_from_anki", {}),
     ("blacklist", "words_to_leave_out", {}), ("leave out", "words_to_leave_out", {}),
@@ -1290,7 +1305,6 @@ def test_the_closed_doors_are_gone_and_the_links_block_holds_three_pages_each_in
     assert {S.LINK_URLS[p] for p in block.options} == {S.STAR_URL, S.DISCORD_URL, S.WEBSITE_URL}
     assert all(label and tip for label, tip, _url in S.LINKS.values())
     assert catalog.ROW["how_parsing_works"].section == "words"         # where it belongs, never in the block
-    assert catalog.ROW["enable_youtube_preview"].door == ("youtube-preview",)
     assert "extract" not in catalog.doors() and "youtube-downloader" not in catalog.doors()   # + Add has them
 
 

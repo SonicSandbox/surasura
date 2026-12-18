@@ -260,7 +260,6 @@ DOORS = {
                               "goes into each card, Fill and Restore"),
     "extract": ("Extract…", "EPUBs and Anki decks, split into parts"),
     "youtube-downloader": ("YouTube…", "Download a video's captions straight into your library"),
-    "youtube-preview": ("Preview a video…", "Score a video against your words before you add it"),
     "koe": ("Speech settings…", "Set the API key, voice and delivery for spoken sentences"),
     "sentence-dictionary": ("Export", "Exports Surasura Corpus for Yomitan"),
     "frequency-lists": ("Add…", "Add or remove a frequency list"),
@@ -640,9 +639,6 @@ ROWS = {
                                                           "from + Add",
                                    "Show the transcript downloader (YouTube and bilibili.tv) in + Add",
                                    "youtube transcripts download add from bilibili"),
-    "enable_youtube_preview": ("YouTube preview", "Score a video against your words before you add it",
-                               "Show 'Preview against library' and keep word counts ready.",
-                               "youtube preview score a video"),
     # YT3 (PROVISIONAL words): what it needs behind its ?, never a visible subtitle
     "youtube_hear_auto": ("Hear auto-captions", "Anki Miner hears a video’s words before it comes in",
                           "Needs the YouTube risk tick and Anki Miner’s large speech model.",

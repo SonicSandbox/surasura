@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every user string of the YouTube module's Qt windows (`qt_window.py`: the transcript downloader; `qt_preview.py`:
-the preview against the library): one table, so the windows can be translated (the Qt GUI guide §3). No Qt here.
+"""Every user string of the YouTube module's Qt window (`qt_window.py`: the transcript downloader; the preview against
+the library retired, PREVIEW-RETIRE 3.0.28): one table, so the window can be translated (the Qt GUI guide §3).
+No Qt here.
 Section names are the user's (Current · Soon · Goal), never the folders'."""
 
 # --- the transcript downloader ---
@@ -103,7 +104,6 @@ FOLDER_FAILED = "Couldn't open the folder: {why}"
 JOB_DOWNLOAD = "Downloading video transcripts"
 JOB_FILL = "Fetching cue times"
 JOB_UPDATE = "Updating yt-dlp"
-JOB_PREVIEW = "Previewing a video"
 JOB_SETUP = "Bringing in videos from YouTube"                      # alpha 8: setup's first videos
 # alpha 8 (Sonic: "it should still get the whole playlist"): a playlist's rest, in the background after setup
 REST_CAME = "YouTube · the rest of your playlist: {what}"
@@ -130,57 +130,6 @@ BACKFILL_ASK_BODY = ("{what} no cue times yet. Surasura re-fetches their caption
 BACKFILL_YES = "Fetch {what}"
 BACKFILL_YES_TIP = "Start fetching the missing cue times (close the window to stop)"
 BACKFILL_NO_TIP = "Don't fetch anything now (Esc does the same)"
-
-# --- the preview against the library ---
-PREVIEW_TITLE = "Preview Against Library"
-PREVIEW_HEADING = "Preview against your library"
-PREVIEW_LINK_NAME = "Video link"
-PREVIEW_LINK_HINT = "A YouTube or bilibili link (video, playlist or season)"
-PREVIEW_LINK_TIP = ("See a video's vocab journey scored against your existing library — without a full re-run.\n"
-                    "• Enter starts the preview")
-ADD_FRONT = "Add to the front of Current"
-ADD_FRONT_TIP = ("Off by default, for this preview only. If on, the transcript is added at the top of Current so future "
-                 "runs include it first. It does NOT mark any words as known.")
-PREVIEW = "Preview"
-PREVIEW_TIP = "Fetch the transcript and open its journey against your library"
-PREVIEW_OPENED = "Opened the preview."
-PREVIEW_ADDED = "Opened the preview. Added {what} to the front of Current."
-PREVIEW_NOT_ADDED = "Opened the preview. {why}"
-PLAYLIST_TITLE = "This link is a playlist"
-PLAYLIST_BODY = "It holds {count} videos. Preview the full playlist, or just this one video?"
-PLAYLIST_FULL = "Full playlist"
-PLAYLIST_FULL_TIP = "Score every video in the playlist, each on its own against your library"
-PLAYLIST_ONE = "Just this video"
-PLAYLIST_ONE_TIP = "Score only the video the link points at (Esc does the same)"
-GENERATE_TITLE = "Generate your list first?"
-GENERATE_YES = "Generate"
-GENERATE_YES_TIP = "Generate your list now; the preview runs by itself when it's ready"
-GENERATE_NO_TIP = "Don't Generate now (Esc does the same)"
-GENERATING = "Generating your list… the preview runs by itself when it's ready."
-GENERATE_FAILED = "Generate didn't finish, so there is nothing to preview against yet."
-
-
-# --- the preview's pipeline (`preview.run_preview`, `preview.Runs`; moved from preview.py: one table, AD4-13) ---
-# (BILIBILI s3, PROVISIONAL) a bilibili.com link is previewed signed in, as Download reads it — set in the downloader
-PREVIEW_BILIBILI_NO_TICK = ("bilibili.com is read signed in as you: tick “I understand the risks to my bilibili account” "
-                            "in Video Transcripts › ⋯ › bilibili.com sign-in first.")
-PREVIEW_BILIBILI_NO_LOGIN = ("bilibili.com gives subtitles only to signed-in users: choose how Surasura signs in "
-                             "(Firefox, or a cookies.txt file) in Video Transcripts › ⋯ › bilibili.com sign-in.")
-NO_CACHE = "There is no list to compare with yet: Generate your list first, then preview."
-OTHER_LANGUAGE = ("Your last list was made for another language: Generate this language's list first, then "
-                  "preview.")
-ALREADY_IN_LIBRARY = "That video is already in your library — nothing to preview."
-NO_YTDLP = "Could not get yt-dlp. Check your connection and try again."
-NO_TRANSCRIPT_BILIBILI = ("No transcript found — this episode may not be available in your region, or has no "
-                          "subtitles in your language.")
-NO_TRANSCRIPT = "No transcript found (the video may have no captions in your language)."
-UNEXPECTED = "Unexpected error: {why}"
-SCORE_FAILED = "Couldn't score the video ({why}). The log says more: {log}"
-STORE_BUSY = "Your library is busy for a moment, so nothing was added. Try again."
-STORE_DAMAGED = "Your library can't take new files until it's repaired (Needs you says how), so nothing was added."
-LOOKING_UP = "Looking up link…"
-FETCHING = "Fetching transcript…"
-SCORING = "Scoring against your library…"
 
 # --- counts, said in words (IK-33: never "(s)") ---
 def plural(n, one, many):

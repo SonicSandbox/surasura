@@ -118,7 +118,7 @@ WAS_IN = {**{id_: "junban" for id_ in (
 # release — `pending(registered)` lists the ones still missing; an entry that has landed is harmless until tidied).
 PENDING_OPENERS = {
     "apkg_known": "W3.4 row 2", "migaku": "W3.4 row 2", "jiten": "W3.4 row 2",
-    "anki": "W3.4 row 3", "youtube-preview": "W3.4 row 4", "koe": "W3.4 row 4",
+    "anki": "W3.4 row 3", "koe": "W3.4 row 4",
     "backfill": "W3.4 row 5", "junban": "W3.4 row 6", "put-back": "W3.4 row 6",
 }
 
@@ -749,9 +749,8 @@ ROWS = (
     _row("ai_audio", "tools", "custom", ("enable_irodori", "irodori_card_voice", "card_sound_days"),
          group="in_surasura", when=_all(_module("modules.irodori"), _ja)),
     _row("enable_youtube_transcripts", "tools", "toggle", ("enable_youtube_transcripts",), when=_YOUTUBE),
-    # a9.1: *Add from* went (Extract… and YouTube… are in + Add); *Preview a video…* sits on its switch, shown while on
-    _row("enable_youtube_preview", "tools", "toggle", ("enable_youtube_preview",), when=_YOUTUBE,
-         door=("youtube-preview",)),
+    # a9.1: *Add from* went (Extract… and YouTube… are in + Add). PREVIEW-RETIRE (3.0.28, Sonic 12-17): the YouTube
+    # preview's switch and its *Preview a video…* door went; a video's score moves to Ukai (UKAI-SCORE, spec pending)
     # YT3 (3.0.28, Sonic 12-13: on by default; PROVISIONAL words): a video with YouTube's automatic captions only waits
     # while Anki Miner's speech model hears it (`modules.youtube_downloader.hearing`); acts only with the risk tick on
     # and the large model already there (never downloads one), so the switch alone is enough here

@@ -208,3 +208,25 @@ def test_listener_reads_the_cues_stretch_at_its_own_time_in_the_file(tmp_path, m
     found = lineup.listener()(str(path), 3.5, 5.5)
     assert any(math.isclose(a, 4.0, abs_tol=0.05) and math.isclose(b, 4.4, abs_tol=0.05) for a, b in found)
     assert lineup.listener()(str(tmp_path / "missing.m4b"), 3.5, 5.5) is None
+
+
+def test_listener_reads_a_stretch_once_and_after_a_failed_read_tries_no_more(monkeypatch):
+    """A cue shared by two lines (the tail of one, the head of the next) is read once; a read that fails (ffmpeg stuck
+    past PAUSE_TIMEOUT) is the last: the rest of the render goes by the letters, never one timeout a line."""
+    rng = random.Random(5)
+    pcm = array.array("h", _speech(1.0, rng) + _speech(0.3, rng, 40) + _speech(1.0, rng)).tobytes()
+    runs = []
+
+    def run(cmd, **kw):
+        runs.append(cmd)
+        assert kw.get("stdin") is lineup.subprocess.DEVNULL and kw.get("timeout") == lineup.PAUSE_TIMEOUT
+        if "stuck.m4b" in cmd:
+            raise lineup.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return lineup.subprocess.CompletedProcess(cmd, 0, pcm, b"")
+    monkeypatch.setattr(lineup, "_ffmpeg", lambda settings=None: "ffmpeg.exe")
+    monkeypatch.setattr(lineup.subprocess, "run", run)
+    hear = lineup.listener()
+    first = hear("本.m4b", 3.2, 7.0)
+    assert first and hear("本.m4b", 3.2, 7.0) == first and len(runs) == 1
+    assert hear("stuck.m4b", 1.0, 2.0) is None and len(runs) == 2
+    assert hear("本.m4b", 9.7, 11.0) is None and len(runs) == 2

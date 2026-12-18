@@ -647,7 +647,7 @@ PAUSE_LEAD = 0.05
 VOICED_DB = 15.0
 FLOOR_PCT = 10
 RATE, HOP = 16000, 160                          # 10 ms frames
-PAUSE_TIMEOUT = 15.0
+PAUSE_TIMEOUT = 5.0                             # one read (a few seconds of audio: ~0.2 s seen)
 
 
 def _head(book, lo, head, hear=None):
@@ -717,28 +717,31 @@ def pauses(samples, t0=0.0):
 def listener(settings=None):
     """`span`'s `hear` for the journey's ▶: the pauses in an audio file's stretch, read with Anki Miner's own ffmpeg
     (`clips._binaries`: no ffmpeg of Surasura's own) a second either side for the quiet floor — looked for once, at
-    the first shared cue (a render with none never looks); None from it when Anki Miner isn't installed or the audio
-    can't be read."""
-    found = []
+    the first shared cue (a render with none never looks); each stretch read once (a cue shared by two lines: the
+    tail of one, the head of the next); None from it when Anki Miner isn't installed or the audio can't be read —
+    after a read that failed, none is tried again (a stuck ffmpeg costs one PAUSE_TIMEOUT, never one a line)."""
+    found, heard = [], {}
 
     def hear(audio, start, end):
         if not found:
             found.append(_ffmpeg(settings))
-        if not found[0]:
-            return None
+        if (audio, start, end) in heard or not found[0]:
+            return heard.get((audio, start, end))
         lo = max(0.0, start - 1.0)
         try:
             raw = subprocess.run([found[0], "-v", "error", "-ss", f"{lo:.3f}", "-t", f"{end + 1.0 - lo:.3f}",
                                   "-i", audio, "-vn", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
-                                 capture_output=True, timeout=PAUSE_TIMEOUT, check=True,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=PAUSE_TIMEOUT, check=True,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         except (OSError, subprocess.SubprocessError):
+            found[0] = None
             return None
         samples = array.array("h")
         samples.frombytes(raw[:len(raw) // 2 * 2])
         if sys.byteorder != "little":
             samples.byteswap()
-        return pauses(samples, lo)
+        heard[audio, start, end] = pauses(samples, lo)
+        return heard[audio, start, end]
     return hear
 
 

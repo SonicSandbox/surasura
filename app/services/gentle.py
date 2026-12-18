@@ -205,6 +205,7 @@ class Gentle:
         self._reread_seen = False       # the stage's own job (the indexer, then a Generate) seen live
         self._reread_since = None       # when LIST began (its REREAD_GENERATE_ASK_S)
         self._reread_began = None
+        self._reread_wall = None        # the stage's start on the registry's clock (a job's `started_at` / `ended_at`)
         self._on_reread = []
 
     # --- the window's calls ---------------------------------------------------------------------------------------- #
@@ -239,7 +240,7 @@ class Gentle:
             if self._reread is not None or self._stop.is_set():
                 return
             self._reread, self._reread_language, self._reread_seen = FILES, language, False
-            self._reread_began = self._clock()
+            self._reread_began, self._reread_wall = self._clock(), time.time()
         self._log(f"every file of {language} is read again first (an update): the rest waits")
         self._told(FILES)
         self.registry.reschedule()
@@ -391,23 +392,28 @@ class Gentle:
         self._reread_step(now)
 
     def _reread_step(self, now):
-        """FIRST-START (the watcher's look): FILES ends when the indexer it saw ends — or none was asked within
+        """FIRST-START (the watcher's look): FILES ends when the indexer it saw ends (or one that ran and ended between two
+        looks) — or none was asked within
         REREAD_ASK_MAX_S of the boot; LIST ends when the Generate it saw ends — or none was asked within
         REREAD_GENERATE_ASK_S. Each change told, logged and the registry asked again (what waited starts)."""
-        live = self.registry.live()
+        jobs = self.registry.snapshot()
         with self._lock:
             stage = self._reread
             if stage is None:
                 return
             own = "indexer" if stage == FILES else GENERATE
-            running = any(job.kind == own for job in live)
-            if running:
+            if any(job.kind == own and job.state in jobs_module.LIVE for job in jobs):
                 self._reread_seen = True
                 return
+            # one that ran and ended between two looks (a small library's indexer: under a second) counts too
+            if any(job.kind == own and job.started_at is not None and job.ended_at is not None
+                   and job.ended_at >= self._reread_wall for job in jobs):
+                self._reread_seen = True
             if stage == FILES:
                 if not self._reread_seen and (self._ready_at is None or now - self._ready_at < REREAD_ASK_MAX_S):
                     return
                 self._reread, self._reread_seen, self._reread_since = LIST, False, now
+                self._reread_wall = time.time()
             else:
                 if not self._reread_seen and now - self._reread_since < REREAD_GENERATE_ASK_S:
                     return

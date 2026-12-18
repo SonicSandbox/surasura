@@ -1823,6 +1823,7 @@ class ShellWindow(QMainWindow):
         self.toasts = toast.ToastHost(central)
         self.toasts.why_asked = self._why_asked           # help cards: a toast's *Why?* opens its card, the cause on top
         self.star_ask = star_ask.StarAsk(self)            # Surasura's star ask (once, when your own cards first land)
+        self._reread_wire()                               # FIRST-START: the getting-ready slab while every file is read
 
         # app-wide behaviour
         app = QApplication.instance()
@@ -2673,6 +2674,8 @@ class ShellWindow(QMainWindow):
             self.mount_settings()                              # W3.3 P7: made the first time it shows
         self.vein.go(button)                                   # W3.1a: the vein travels; the page is there at once
         self.pages.setCurrentWidget(self.page_widgets[name])
+        if getattr(self, "ready_screen", None) is not None:   # FIRST-START: the slab on the list tabs meanwhile
+            self._reread_show()
         if self.services.library is not None:                 # W2.2: the other tabs' first screens, ahead
             self._warm_hidden_pages()
         if name == "needs":                                    # looked at: its failures stop counting, stay listed
@@ -2681,6 +2684,72 @@ class ShellWindow(QMainWindow):
                 self.needs_you.opened()
             if self.duties is not None:                       # W3.5: the update's own
                 bridge.run_in_worker(self.services.updates.mark_seen)
+
+    # --- FIRST-START (3.0.29): the getting-ready slab while an update reads every file again ------------------------ #
+    def _reread_wire(self):
+        """The scheduler's re-read heard on this thread (`gentle.on_reread`); one already on (the check ran before the
+        window was built) shown at once. Nothing without a scheduler (a test's services, timers off)."""
+        self._reread = None
+        self._reread_anyway = False                       # *Open my list anyway ›* pressed: the list for this start
+        self._reread_began = None
+        self.ready_screen = None
+        gentle = getattr(self.services, "gentle", None)
+        if gentle is None:
+            return
+        from app.qt import getting_ready
+        self._reread_heard = getting_ready.Heard(self)
+        self._reread_heard.stage.connect(self._reread_stage)
+        gentle.on_reread(self._reread_heard.stage.emit)
+        stage = gentle.reread_stage()
+        if stage is not None:
+            self._reread_stage(stage)
+
+    def _reread_stage(self, stage):
+        """(The window's thread.) The re-read's stage: the slab made the first time, shown on the list tabs; its end
+        gives way to the list by itself, with a toast of how long it took."""
+        was, self._reread = self._reread, stage
+        if stage is not None and self.ready_screen is None:
+            self._reread_began = time.monotonic()
+            self._make_ready_screen()
+        if self.ready_screen is not None:
+            if stage is None:
+                self.ready_screen.stop()
+            else:
+                self.ready_screen.show_stage(stage)
+                self.ready_screen.start()
+        self._reread_show()
+        if stage is None and was is not None and self._reread_began is not None:
+            from app.qt import getting_ready
+            self.toasts.show(strings.READY_DONE.format(took=getting_ready.say_took(time.monotonic()
+                                                                                    - self._reread_began)))
+
+    def _make_ready_screen(self):
+        from app.qt import getting_ready
+        from app.services import setup_load
+        from app import __version__
+        chores = getattr(self.services, "chores", None)
+        log = chores.index_log() if chores is not None and hasattr(chores, "index_log") else None
+        since = time.time_ns()                            # an earlier run's log is never this one's count
+        self.ready_screen = getting_ready.GettingReady(__version__, count=lambda: setup_load.read_count(log, since),
+                                                       run=bridge.run_in_worker, parent=self.pages)
+        self.ready_screen.settings.connect(lambda: self.show_tab("settings"))
+        self.ready_screen.anyway.connect(self._reread_open_anyway)
+        self.pages.addWidget(self.ready_screen)
+
+    def _reread_open_anyway(self):
+        self._reread_anyway = True
+        self._reread_show()
+
+    def _reread_show(self):
+        """The slab in the list tabs' place while the re-read runs (not after *Open my list anyway ›*); Settings is
+        always Settings."""
+        if self.ready_screen is None:
+            return
+        tab = self.current_tab()
+        on = self._reread is not None and not self._reread_anyway and tab != "settings"
+        target = self.ready_screen if on else self.page_widgets.get(tab)
+        if target is not None and self.pages.currentWidget() is not target:
+            self.pages.setCurrentWidget(target)
 
     def current_tab(self):
         for name, b in self.tab_buttons.items():

@@ -3154,12 +3154,13 @@ class Numbers:
         if why is not None:
             self._set(None, self._kept(counts), why, key)
             return
+        run_signature = plan.header.get("run_signature")
         try:
             eng = plan_engine.Engine(plan, ids, numbers_only=True)  # an i+1 plan: its numbers (row 36)
             del plan                                # the per-file lines go: the engine keeps its own tables
             eng._numbers(order)
-            marked = self._marked_now(self._marks_since(plan.header.get("run_signature"), key[0]))  # Kotoba-K: words
-            #                                         marked since the plan's Generate read them, out of it at once
+            marked = self._marked_now(self._marks_since(run_signature, key[0]))   # Kotoba-K: words marked since the
+            #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
         except plan_engine.PlanError as e:

@@ -316,3 +316,15 @@ def test_the_keeper_asks_its_generate_after_a_version_only_update(generated, mon
     assert replan_host.journey_pending(language) is True, "the keeper's start look asks its one Generate"
     other = "zh" if language == "ja" else "ja"
     assert replan_host.engine_moved(other) is False, "another language's list is never this one's"
+
+
+def test_an_indexer_that_ends_between_two_looks_still_ends_the_files_stage():
+    # why: a small library's re-read takes under a second (one watcher look): never held to REREAD_ASK_MAX_S for it
+    w = _World()
+    w.g.reread("zh")
+    w.g.ready()
+    generate, _ = w.submit("generate")
+    indexer, _ = w.submit("indexer")
+    indexer.finish(ok=True)                       # no look between its start and its end
+    w.later(1)
+    assert G.rereading() == G.LIST and generate.state == jobs.RUNNING

@@ -76,8 +76,9 @@ TE_AUXILIARIES = frozenset(("居る", "有る", "仕舞う", "置く"))
 # spelling of that form (しょってくる: `ends_as`), and a grammar expression inside a longer phrase never starts inside
 # another phrase found there (それはそうとして holds それはそうと, never として 'as': `_inside`). 9: a phrase whose
 # spelling writes an inner 無い as 〜き is 〜き in the text, with 亡 where the spelling has it (`classical_naki`: 僕じゃない父
-# and 穢れ無き者 are no 亡き父 / 亡き者).
-MATCHER_VERSION = 9
+# and 穢れ無き者 are no 亡き父 / 亡き者). 10: `spellings` names a match whose last word is a potential or ra-nuki form
+# by that word's own dictionary form (顔を出せなかった is 顔を出す, not 顔を出せる: `_own_base`).
+MATCHER_VERSION = 10
 
 # Phrase.prenoun: a pre-noun adjectival JMdict says is usually written in kana (its "uk" on every sense).
 KANA_ONLY = 2

@@ -314,7 +314,9 @@ ENSURE_AUDIO_EXAMPLE = False
 #     read every reading as words (空洞くうどう gave the list くう and どう), and its one-event-a-word rows read with a
 #     cut between each piece (魔法 + 陣) and the bottom row first. The readings go, and in such a file a row's pieces are
 #     one text, in \pos x order, rows top first. Every other .ass reads as before (257 real files: 12 change).
-#     SCHEMA_VERSION 45.
+#     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
+#     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
+#     Connect's card front; phrases.MATCHER_VERSION 10).
 ENGINE_REVISION = 71
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 

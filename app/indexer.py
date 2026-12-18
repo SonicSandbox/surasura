@@ -188,6 +188,9 @@ def main():
             store.reconcile(files, token_index.make_tokenizer(language, reinforce=reinforce, script=script),
                             build_signature=token_index.build_signature(language, reinforce, script),
                             data_dir=data_dir, progress=_progress_printer(), **more)
+            # YARDSTICK: each file's JLPT grammar points, found once a file here — never in a Generate's walk — and
+            # summed by the next Generate (the Stats page's Grammar view). Japanese only; never fatal.
+            store.update_grammar()
             # HOURS-REAL: the lengths a store from before lacks, a batch a transaction (each short: a Generate waiting
             # on the store's write lock waits for one batch at most); the level's hours count those at Minutes per
             # file meanwhile, so the readout moves to the real number as they fill.

@@ -460,6 +460,13 @@ CREATE TABLE IF NOT EXISTS lengths (    -- one file's length, as of its stamp
                                -- 2 (_UNREAD): the back-fill couldn't read it (counted as missing; read again next run)
 ) WITHOUT ROWID;
 """
+_GRAMMAR_TABLE = """
+CREATE TABLE IF NOT EXISTS grammar (    -- YARDSTICK: one file's JLPT grammar points, as of its stamp (a cache)
+    path TEXT PRIMARY KEY, mtime REAL, size INTEGER,
+    state TEXT,                -- what found them: the matcher's table and the tokenizer (`_grammar_state`)
+    hits BLOB                  -- zlib'd JSON {point index: [lines, sure lines]} (`jlpt.file_points`)
+) WITHOUT ROWID;
+"""
 # `lengths.spoken` of a row the back-fill couldn't read (a source offline, a file held): the level counts it as missing
 # (today's number), `lengths_missing` doesn't (the index check never loops on it) and each indexer run reads it again.
 _UNREAD = 2
@@ -503,7 +510,7 @@ CREATE TABLE IF NOT EXISTS bound (      -- maintained rollup of the files' `boun
     PRIMARY KEY (lemma, reading)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-""" + _SONGS_TABLE + _LENGTHS_TABLE
+""" + _SONGS_TABLE + _LENGTHS_TABLE + _GRAMMAR_TABLE
 
 
 def _statements(script):
@@ -521,7 +528,7 @@ def _statements(script):
 
 _HEAD_INDEX = "CREATE INDEX IF NOT EXISTS files_head ON files(path, mtime, size, total, counted, aside)"
 _REBUILD = ([f"DROP TABLE IF EXISTS {t}" for t in ("files", "types", "aggregate", "bound", "meta", "songs",
-                                                     "lengths")]
+                                                     "lengths", "grammar")]
             + _statements(_SCHEMA))
 
 
@@ -597,7 +604,9 @@ def _add_counted(conn):
 
     def no_lengths():               # (the files' lengths, HOURS-REAL: a store made before them)
         return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lengths'").fetchone() is None
-    if not missing() and not no_head() and not no_songs() and not no_lengths():
+    def no_grammar():               # (the files' JLPT grammar, YARDSTICK: a store made before it)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='grammar'").fetchone() is None
+    if not missing() and not no_head() and not no_songs() and not no_lengths() and not no_grammar():
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -609,6 +618,8 @@ def _add_counted(conn):
             conn.execute(_SONGS_TABLE.strip())
         if no_lengths():
             conn.execute(_LENGTHS_TABLE.strip())
+        if no_grammar():
+            conn.execute(_GRAMMAR_TABLE.strip())
         conn.commit()
     except sqlite3.OperationalError as e:
         conn.rollback()
@@ -2861,6 +2872,58 @@ class Store:
                     yield len(sentences), sentences, None, None, None
                 else:
                     yield (*lines, listed[path])
+
+    def _grammar_state(self):
+        from app import jlpt_data
+        return json.dumps([jlpt_data.OPENJLPT, _digest(jlpt_data.GRAMMAR_FORMS), self.get_meta("build_sig")])
+
+    def update_grammar(self, limit=None):
+        """Find the JLPT grammar points in each counted and set-aside file's cached tokens (`jlpt.file_points`) and keep
+        them in `grammar` beside its row — once a file while it reads the same (its stamp, and the state: the forms'
+        table and the tokenizer's identity), so a change finds only the files it touched (YARDSTICK, SPEC § 6.3: ≈ 1.4 ms
+        a file, once; never inside a Generate's walk). Rows of files the store no longer holds go. The indexer's call,
+        after its reconcile; `limit` files a call at most (None: all). -> the files it read. Japanese only; a failure
+        leaves the rows as they were (never fatal)."""
+        if self.language != "ja":
+            return 0
+        try:
+            from app import jlpt
+            state = self._grammar_state()
+            held = {row[0]: tuple(row[1:]) for row in self.conn.execute("SELECT path, mtime, size, state FROM grammar")}
+            files = self.conn.execute(f"SELECT path, mtime, size FROM files WHERE {_EVIDENCE}").fetchall()
+            todo = [(path, mtime, size) for path, mtime, size in files if held.get(path) != (mtime, size, state)]
+            gone = set(held) - {row[0] for row in files}
+            if limit is not None:
+                todo = todo[:limit]
+            rows = []
+            for path, mtime, size in todo:
+                hits = jlpt.file_points([tokens for _text, tokens in self.file_tokens(path)])
+                blob = zlib.compress(json.dumps({str(k): v for k, v in hits.items()}, separators=(",", ":")).encode())
+                rows.append((path, mtime, size, state, blob))
+            if rows or gone:
+                with self.conn:
+                    self.conn.executemany("INSERT OR REPLACE INTO grammar VALUES (?, ?, ?, ?, ?)", rows)
+                    self.conn.executemany("DELETE FROM grammar WHERE path=?", [(path,) for path in gone])
+            return len(rows)
+        except Exception as e:
+            print(f"Warning: could not find the grammar points: {e}")
+            return 0
+
+    def grammar_hits(self, paths):
+        """{path: {point index: ([lines], [sure lines])}} — the grammar `update_grammar` kept for each of `paths` whose
+        row is current (its stamp and state); a file not found yet is left out (Generate counts it once the indexer
+        has read it)."""
+        state = self._grammar_state()
+        out = {}
+        stamps = {row[0]: row[1:] for row in self.conn.execute(
+            f"SELECT path, mtime, size FROM files WHERE path IN (SELECT value FROM json_each(?))",
+            (json.dumps([_norm(p) for p in paths]),))}
+        for path, mtime, size, got, blob in self.conn.execute(
+                "SELECT path, mtime, size, state, hits FROM grammar WHERE path IN (SELECT value FROM json_each(?))",
+                (json.dumps(list(stamps)),)):
+            if got == state and stamps.get(path) == (mtime, size):
+                out[path] = {int(k): (v[0], v[1]) for k, v in json.loads(zlib.decompress(blob)).items()}
+        return out
 
     def phrase_matches(self, paths):
         """{path: (its sentences, [sentence, start, end, index, ...])} — the set phrases the last index found in each

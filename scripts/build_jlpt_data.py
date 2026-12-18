@@ -196,7 +196,7 @@ def _variants(pattern):
 
 def _piece(reader, piece, prefix, cache):
     """The piece's tokens read after `prefix` — ((lemma, surface or None), …) — or None when the prefix's tokens
-    don't end where the piece starts (the prefix and the piece read as one word)."""
+    don't end where the piece starts, or the piece's don't spell it whole (a letter read into the prefix's word)."""
     key = (prefix, piece)
     if key not in cache:
         tokens = [t for sentence in reader.tok.tokenize_sentences(prefix + piece) for t in sentence[1]]
@@ -205,11 +205,25 @@ def _piece(reader, piece, prefix, cache):
             taken += len(tokens[at][2])
             at += 1
         got = None
-        if taken == len(prefix) and tokens[at:]:
+        if taken == len(prefix) and tokens[at:] and "".join(t[2] for t in tokens[at:]) == piece:
             grammar = _grammar_keys() | {"です"}
             got = tuple((t[0], t[2] if t[0] in grammar and t[2] != t[0] else None) for t in tokens[at:])
         cache[key] = got
     return cache[key]
+
+
+def _spoken(form):
+    """`form` with では said じゃ (わけじゃない is 〜わけではない: Sonic, 2026-12-18 § 9 Q5): the tokenizer reads じゃ
+    as the copula written じゃ."""
+    out = []
+    for piece in form:
+        piece, k = list(piece), 0
+        while k < len(piece) - 1:
+            if piece[k] == ("で", None) and piece[k + 1] == ("は", None):
+                piece[k:k + 2] = [("だ", "じゃ")]
+            k += 1
+        out.append(tuple(piece))
+    return tuple(out)
 
 
 def _examples(reader, point):
@@ -234,6 +248,7 @@ def grammar_rows(reader):
                 if form not in kept and any(jlpt._form_at(ex, form) is not None for ex in examples):
                     kept.append(form)
         found = bool(kept)
+        kept += [form for form in map(_spoken, kept) if form not in kept]
         for form in (kept or list(dict.fromkeys(alone))):
             forms.append((str(index), " 〜 ".join(" ".join(lemma if surface is None else f"{lemma}|{surface}"
                                                           for lemma, surface in piece) for piece in form)))

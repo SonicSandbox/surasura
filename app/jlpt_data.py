@@ -9,7 +9,7 @@ Regenerate with:  python scripts/build_jlpt_data.py
   GRAMMAR    526 grammar points (N5 81, N4 98, N3 101, N2 123, N1 123): id, level, pattern, meaning, formation,
              flags ("≈" also a plain word: 25 points; "?" found in none of its own examples: 27, counted
              apart; "." neither).
-  GRAMMAR_FORMS  631 forms the points are found in: the point's line number in GRAMMAR, then its pieces
+  GRAMMAR_FORMS  630 forms the points are found in: the point's line number in GRAMMAR, then its pieces
              (" 〜 " between), each piece's tokens (space between) as lemma, or lemma|written form where the form is
              the grammar (app/jlpt.py `Point`). GRAMMAR_TAIL: the particles and auxiliaries a sure line of a plain-word
              point may end in.
@@ -8408,6 +8408,7 @@ GRAMMAR_FORMS = """\
 28	で は 有る ます|ませ ず
 28	だ|で は 有る ます|ませ ず
 28	だ|じゃ 無い
+28	だ|じゃ 有る ます|ませ ず
 29	です|でし た
 30	ます
 31	ます|ませ ず
@@ -8497,8 +8498,6 @@ GRAMMAR_FORMS = """\
 93	間 に
 94	そう-様態 だ
 95	そう-伝聞 だ
-96	らしい hearsay
-96	conjecture
 97	様 だ
 98	みたい
 99	過ぎる
@@ -8589,7 +8588,6 @@ GRAMMAR_FORMS = """\
 171	さ
 172	目
 173	置き に
-174	為る
 174	だ|に 為る
 175	が 為る
 176	か な
@@ -8599,6 +8597,7 @@ GRAMMAR_FORMS = """\
 178	ない て|で
 179	訳 だ
 180	訳 で は 無い
+180	訳 だ|じゃ 無い
 181	訳 が 無い
 182	訳 に は 行く ない
 183	物 だ
@@ -8790,7 +8789,6 @@ GRAMMAR_FORMS = """\
 339	得る
 339	得る ない
 340	難い
-340	が
 341	様 が 無い
 342	様 だ|で は
 343	て 成る ない
@@ -8914,6 +8912,7 @@ GRAMMAR_FORMS = """\
 442	だ|で 有る 〜 だ|で 有る
 443	て 然り べし だ
 444	で は 有る まい し
+444	だ|じゃ 有る まい し
 445	手前
 446	て も 差し支える ない
 447	と 有る て

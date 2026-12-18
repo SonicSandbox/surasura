@@ -150,3 +150,80 @@ def test_chinese_and_a_library_with_no_store_show_no_jlpt(tmp_path, monkeypatch)
     assert jlpt.read("zh") is None
     monkeypatch.setattr(ti, "store_path_for", lambda language: str(tmp_path / "none.db"))
     assert jlpt.read("ja") is None
+
+
+# --- grammar: Sonic's rules (2026-12-18, SPEC § 9 Q4–Q7) ------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def read_line():
+    tokenizer = analyzer.JapaneseTokenizer()
+    by_pattern = {p.pattern: p.index for p in jlpt.points()}
+
+    def read(text):
+        analyzer.SANITIZE_JA = True
+        tokens = [t for sentence in tokenizer.tokenize_sentences(text) for t in sentence[1]]
+        got = jlpt.file_points([tokens])
+        return {pattern: bool(got[i][1]) for pattern, i in by_pattern.items() if i in got}
+    return read
+
+
+@pytest.mark.parametrize("line", ["走ることにした", "毎朝走ることにします", "明日から走ることにしよう"])
+def test_grammar_is_found_by_the_words_dictionary_forms_in_every_conjugation(read_line, line):
+    assert "〜ことにする" in read_line(line)                      # Q4: 為る in any form
+
+
+def test_the_longest_grammar_wins_a_line_spoken_じゃ_too(read_line):
+    for line in ("これは高いわけではない", "これは高いわけじゃない"):
+        got = read_line(line)
+        assert "〜わけではない" in got and "〜わけだ" not in got   # Q5
+    assert "〜わけだ" in read_line("寒いわけだ")
+
+
+def test_where_the_grammar_is_the_form_the_form_is_checked(read_line):
+    got = read_line("そんなことしようものなら")                   # Q6: ものなら is no ものだ
+    assert "〜ものなら" in got and "〜ものだ" not in got
+    assert "〜ましょう" in read_line("もう帰りましょう")
+    assert "〜ましょう" not in read_line("もう帰ります")           # not every ます
+
+
+def test_a_grammar_point_that_is_also_a_plain_word_is_sure_only_at_the_lines_end(read_line):
+    assert read_line("子供は遊ぶものだ")["〜ものだ"] is True       # Q7: last, a sure line (its example)
+    assert read_line("今夜うちに来て")["〜うちに"] is False        # うち 'home': counted ≈, never the example
+    assert all(p.plain for p in jlpt.points() if p.pattern in ("〜ものだ", "〜うちに", "〜わけだ"))
+    assert not any(p.plain for p in jlpt.points() if p.pattern in ("〜ことにする", "〜ましょう"))
+
+
+def test_a_point_its_own_examples_never_show_is_never_matched():
+    unfound = [p for p in jlpt.points() if not p.found]
+    assert 0 < len(unfound) < 60                                    # counted apart: one folded row
+    sentences = [[(lemma, "", surface or lemma, surface or lemma) for piece in form for lemma, surface in piece]
+                 for p in unfound for form in p.forms]
+    assert not set(jlpt.file_points(sentences)) & {p.index for p in unfound}
+
+
+def test_a_file_with_no_lines_or_no_grammar_finds_nothing():
+    assert jlpt.file_points([]) == {}
+    assert jlpt.file_points([[("ＡＢＣ", "", "ＡＢＣ", "ＡＢＣ")]]) == {}
+
+
+def test_the_indexer_keeps_each_files_grammar_once_and_only_while_the_file_reads_the_same(tmp_path):
+    # The grammar is found once a file on the indexer (`Store.update_grammar`), never at every Generate; a file that
+    # changes is read again, one that goes leaves no row, and a row of an older stamp is never handed out.
+    store, _user_files = _library(tmp_path, [])
+    try:
+        path = store.conn.execute("SELECT path FROM files").fetchone()[0]
+        assert store.grammar_hits([path]) == {}                    # not found yet: left out
+        assert store.update_grammar() == 1
+        assert store.update_grammar() == 0                         # the same file: nothing read again
+        hits = store.grammar_hits([path])[path]
+        sentences = [tokens for _text, tokens in store.file_tokens(path)]
+        assert hits == {k: tuple(v) for k, v in jlpt.file_points(sentences).items()}
+        assert hits                                                # an episode's lines hold grammar
+        store.conn.execute("UPDATE files SET mtime = mtime + 1")
+        store.conn.commit()
+        assert store.grammar_hits([path]) == {}                    # an older stamp is never read as this one
+        store.conn.execute("DELETE FROM files")
+        store.conn.commit()
+        store.update_grammar()
+        assert store.conn.execute("SELECT COUNT(*) FROM grammar").fetchone()[0] == 0
+    finally:
+        store.close()

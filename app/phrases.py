@@ -77,8 +77,10 @@ TE_AUXILIARIES = frozenset(("居る", "有る", "仕舞う", "置く"))
 # another phrase found there (それはそうとして holds それはそうと, never として 'as': `_inside`). 9: a phrase whose
 # spelling writes an inner 無い as 〜き is 〜き in the text, with 亡 where the spelling has it (`classical_naki`: 僕じゃない父
 # and 穢れ無き者 are no 亡き父 / 亡き者). 10: `spellings` names a match whose last word is a potential or ra-nuki form
-# by that word's own dictionary form (顔を出せなかった is 顔を出す, not 顔を出せる: `_own_base`).
-MATCHER_VERSION = 10
+# by that word's own dictionary form (顔を出せなかった is 顔を出す, not 顔を出せる: `_own_base`). 11: a phrase ending in a
+# form of its own is no match where its verb's potential is said in the potential's dictionary form (`as_potential`:
+# 安らかに眠れるの？ is no 安らかに眠れ, あっち行けるかな no あっち行け; 眠れない still is).
+MATCHER_VERSION = 11
 
 # Phrase.prenoun: a pre-noun adjectival JMdict says is usually written in kana (its "uk" on every sense).
 KANA_ONLY = 2
@@ -152,6 +154,16 @@ def own_form(phrase, base):
     if display.endswith(head) and (len(head) > 1 or (last in "うウ" and head in _O_ROW)):
         return False
     return True
+
+
+def as_potential(phrase, last):
+    """Is a match's last word `last` (a token) its verb's potential or ra-nuki form said in that form's own dictionary
+    form (眠れる 'can sleep', 行ける 'can go')? Then it is no use of a phrase ending in a form of its own (`fixed_form`):
+    a godan verb's potential is its imperative + る (眠れ|る), which `own_form` would read as the phrase's word written
+    longer (万全を期す / 期する) — 安らかに眠れ 'rest in peace' and あっち行け 'go away' are never 'can sleep', 'can go'.
+    The potential's other forms (眠れない, 眠れます: the text writes 眠れ) still are, named as written. A potential is
+    told from a verb of its own and from a phrase spelled in the potential (手間が省ける) as `_own_base` tells it."""
+    return last[2] == last[3] and _own_base(last, phrase.display) != last[3]
 
 
 def ends_as(phrase, surface):
@@ -317,9 +329,11 @@ class PhraseSet:
         for end, index in reversed(ends):
             entry = entries[index]
             last, naki = tokens[end - 1], nakis[index]
-            if (fixed[index] and own_form(entry, last[3]) and not ends_as(entry, last[2])
+            if (fixed[index] and (own_form(entry, last[3]) and not ends_as(entry, last[2])
+                                  or as_potential(entry, last))
                     or naki and not as_naki(naki, tokens[i + naki[0]][2])):
-                continue                # そういうことだ is not そういうことなら, だけじゃない not だけでなく, じゃない父 not 亡き父
+                continue                # そういうことだ is not そういうことなら, だけじゃない not だけでなく, じゃない父 not 亡き父,
+                                        # 眠れる 'can sleep' not 安らかに眠れ
             if (entry.prenoun or entry.grammar == AS_WRITTEN) and not before_a_noun(entry, tokens, i, end, text):
                 continue                # ああ言って is not ああいう, と言った not という
             if entry.grammar and end < n and lemmas[end] in TE_AUXILIARIES and entry.key[-1] == "て":

@@ -317,7 +317,11 @@ ENSURE_AUDIO_EXAMPLE = False
 #     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
 #     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
 #     Connect's card front; phrases.MATCHER_VERSION 10).
-ENGINE_REVISION = 71
+# 72: a set phrase JMdict spells in a godan verb's imperative (安らかに眠れ 'rest in peace', あっち行け 'go away') is no
+#     use where the text says that verb's potential in its own dictionary form (眠れる 'can sleep', 行ける 'can go';
+#     phrases.as_potential; phrases.MATCHER_VERSION 11). Its other forms (眠れない) count as
+#     before. No SCHEMA_VERSION: the token store counts phrases again.
+ENGINE_REVISION = 72
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json

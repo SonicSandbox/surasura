@@ -12,7 +12,9 @@ add it. Surasura never edits Claude Code's own settings.
 - pre-tool: an edit of a file in a Surasura practice/ folder (Write, Edit, MultiEdit, NotebookEdit), or a shell command
   that writes there, is denied: Piyo's files are written through its tools. A listening round's player
   (surasura_listening_status play=true) is denied until the learner's latest message is "ready": the instructions
-  come first, the audio when they say so.
+  come first, the audio when they say so. So is a voice tool of the AI's own (speak, say, read_aloud, tts,
+  open_reader) in the turn that set up a round or checked a reading, the learner's "ready" aside: a reading round
+  heard instead of read is described first and voiced when they say so.
 - pre-compact and session-end: a copy of practice/ (precompact-<time>/, the newest 5 kept; the day's dated one).
 
 Every event is silent outside what it is for, and a failure anywhere is logged and answered with nothing (exit 0):
@@ -40,6 +42,9 @@ SHELL_TOOLS = ("Bash", "PowerShell", "shell", "exec_command", "local_shell", "un
 PATCH_TOOLS = ("apply_patch",)
 PLAYER = "surasura_listening_status"             # its play=true opens the round's audio in the learner's player
 PLAYER_MATCHER = r"mcp__.*__" + PLAYER            # any name the learner's app gives Surasura's server
+# a voice tool of the AI's own (Irodori's speak and reader window, another TTS server's): no Surasura tool
+VOICE_TOOLS = ("speak", "say", "read_aloud", "tts", "text_to_speech", "open_reader")
+VOICE_MATCHER = r"mcp__.*__(?:" + "|".join(VOICE_TOOLS) + ")"
 # the learner's go-ahead for the audio: their whole message, give or take its end (the rules ask for "ready")
 _READY = re.compile(r"(?:(?:i'?m|i am) )?ready|redo|klar|レディ|準備(?:ok|オーケー|できた|できました|完了)|"
                     r"(?:准备|準備)?好了", re.I)
@@ -55,6 +60,9 @@ BLOCK = ("ANSWER SHOWN: the end of your message shows {what} — an answer the l
          "its question. Keep the answer to yourself.")
 NOT_READY = ("Not yet: the learner hasn't typed ready. If you haven't, tell them how the round goes, ask them to type "
              "ready when they are set, and end your message there; open the player once they have.")
+VOICE_NOT_READY = ("Not yet: a round's text is voiced only once the learner has typed ready. Tell them in a few lines "
+                   "how the round goes (they listen first, the text stays hidden, questions after), ask them to type "
+                   "ready, and end your message there; once they have, voice it and say only one short line.")
 DENY = ("Piyo's files in {folder} are written only through Surasura's tools (surasura_save_round, surasura_profile): "
         "a direct change could break the learner's rounds, reviews or profile. Use the tools instead.")
 # A shell command that writes: one of these verbs in the same part of the command (split at ; && || |) as a
@@ -267,6 +275,32 @@ def _learner_said(transcript_path):
     return said
 
 
+def _set_up_this_turn(transcript_path):
+    """Whether this turn (since the learner's latest message) started a round or checked a reading: its text is new."""
+    set_up = False
+    for entry in _entries(transcript_path):
+        if entry.get("type") == "user" and not entry.get("isMeta"):
+            content = (entry.get("message") or {}).get("content")
+            if (content if isinstance(content, str) else "".join(
+                    b.get("text", "") for b in _blocks(entry) if b.get("type") == "text")).strip():
+                set_up = False
+        elif entry.get("type") == "assistant":
+            for block in _blocks(entry):
+                if block.get("type") != "tool_use":
+                    continue
+                name, given = _tool(block.get("name")), block.get("input") or {}
+                if name == "surasura_practice_start" or (
+                        name == "surasura_check_text" and isinstance(given, dict) and given.get("mode") == "reading"):
+                    set_up = True
+    return set_up
+
+
+def _voice(name):
+    """Whether a tool is a voice tool of the AI's own (an MCP server's, not Surasura's)."""
+    name = str(name or "")
+    return name.startswith("mcp__") and not _tool(name) and name.split("__")[-1] in VOICE_TOOLS
+
+
 def ready(text):
     """Whether the learner's message says they're ready for the audio."""
     return _READY.fullmatch(text.strip().rstrip(" !！.。~〜…").strip()) is not None
@@ -399,6 +433,9 @@ def pre_tool_guard(payload):
         if isinstance(given, dict) and given.get("play") in (True, "true", "True", 1):
             return "" if ready(_learner_said(payload.get("transcript_path"))) else _deny(NOT_READY)
         return ""
+    if _voice(name):
+        transcript = payload.get("transcript_path")
+        return _deny(VOICE_NOT_READY) if _set_up_this_turn(transcript) and not ready(_learner_said(transcript)) else ""
     folders = practice_folders()
     if not folders:
         return ""
@@ -539,7 +576,7 @@ def plugin_files(line):
         "SessionStart": run("session-start", 15),
         "UserPromptSubmit": run("prompt"),
         "Stop": run("stop"),
-        "PreToolUse": [{"matcher": "|".join(EDIT_TOOLS + SHELL_TOOLS + PATCH_TOOLS + (PLAYER_MATCHER,)),
+        "PreToolUse": [{"matcher": "|".join(EDIT_TOOLS + SHELL_TOOLS + PATCH_TOOLS + (PLAYER_MATCHER, VOICE_MATCHER)),
                         "hooks": [{"type": "command", "command": f"{line} pre-tool", "timeout": 10}]}],
         "PreCompact": run("pre-compact", 15),
         "SessionEnd": run("session-end", 15)}}

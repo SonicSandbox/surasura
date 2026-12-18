@@ -67,7 +67,7 @@ def test_a_reading_heard_through_the_ais_own_voice_counts_as_listening():
             results=[{"word": "Q1", "ok": True, "kind": "listen"}, {"word": "Q2", "ok": False, "kind": "listen"}])
     got = pr.progress("ja")
     assert "listening" in got["skills_last"]
-    assert "save each result with kind listen" in mcp_server.READING_QUESTIONS
+    assert "Save each result with kind listen" in mcp_server.READING_QUESTIONS
     assert pr.SKILLS["listen"] == "listening"
 
 

@@ -25,7 +25,8 @@ BRIEF = {"language": "ja", "round": {"words": 2, "role": "friend", "kind": "cloz
 
 
 def _transcript(tmp_path, *turns):
-    """A transcript: ("start", brief) · ("check", answers) · ("save", results) · ("say", text) · ("user", text)."""
+    """A transcript: ("start", brief) · ("check", answers) · ("read", text) · ("save", results) · ("say", text) ·
+    ("user", text)."""
     lines, n = [], 0
     for kind, value in turns:
         n += 1
@@ -38,6 +39,9 @@ def _transcript(tmp_path, *turns):
             lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
                           "name": "mcp__surasura__surasura_check_text",
                           "input": {"text": "…", "mode": "prompt", "answers": value}}]}})
+        elif kind == "read":
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
+                          "name": "mcp__surasura__surasura_check_text", "input": {"text": value, "mode": "reading"}}]}})
         elif kind == "save":
             lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{n}",
                           "name": "mcp__surasura__surasura_save_round",
@@ -283,6 +287,43 @@ def test_the_ready_guard_is_in_the_plugins_pre_tool_matcher():
     assert re.fullmatch(matcher, "mcp__surasura__surasura_listening_status")
     assert re.fullmatch(matcher, "mcp__plugin_x_surasura__surasura_listening_status")
     assert re.fullmatch(matcher, "Write") and not re.fullmatch(matcher, "mcp__surasura__surasura_save_round")
+
+
+def _speak(path, name="mcp__irodori__speak"):
+    return _deny({"tool_name": name, "transcript_path": path, "tool_input": {"text": "夜の遠吠え。…"}})
+
+
+def test_a_reading_read_aloud_waits_for_ready_too(tmp_path):
+    """A reading round heard through the AI's own voice tool: the round's description first, the voice once the learner
+    has typed ready (the learner's report, 2026-12-18: Irodori read the story before they could type ready)."""
+    story = _transcript(tmp_path, ("user", "Kör hörförståelse"), ("start", BRIEF), ("read", "夜の遠吠え…"))
+    for name in ("mcp__irodori__speak", "mcp__irodori__open_reader", "mcp__plugin_x_tts__say"):
+        got = _speak(story, name)
+        assert got["permissionDecision"] == "deny" and "ready" in got["permissionDecisionReason"], name
+    assert _speak(_transcript(tmp_path, ("user", "Kör hörförståelse"), ("read", "夜の遠吠え…"))) is not None
+    # once they've typed ready, and any later turn (hear it again, read me this line) is theirs to ask
+    assert _speak(_transcript(tmp_path, ("start", BRIEF), ("read", "…"), ("say", "Type ready."),
+                              ("user", "ready"))) is None
+    assert _speak(_transcript(tmp_path, ("start", BRIEF), ("read", "…"), ("say", "Q1"),
+                              ("user", "can you read it again?"))) is None
+    assert _speak(_transcript(tmp_path, ("user", "read this aloud: 猫"))) is None
+    # other tools of the turn are left alone
+    assert _deny({"tool_name": "mcp__irodori__list_voices", "transcript_path": story, "tool_input": {}}) is None
+
+
+def test_the_voice_guard_is_in_the_plugins_pre_tool_matcher():
+    import re
+    matcher = json.loads(hooks.plugin_files("x")["piyo/hooks/hooks.json"])["hooks"]["PreToolUse"][0]["matcher"]
+    for name in ("mcp__irodori__speak", "mcp__irodori__open_reader", "mcp__tts__say", "mcp__x__read_aloud"):
+        assert re.fullmatch(matcher, name), name
+    assert not re.fullmatch(matcher, "mcp__irodori__list_voices")
+
+
+def test_a_reading_read_aloud_asks_for_ready_and_then_says_one_short_line():
+    from app.cli import mcp_server
+    rule = mcp_server.READING_QUESTIONS[mcp_server.READING_QUESTIONS.index("Read aloud"):]
+    assert "type ready" in rule and "voicing nothing" in rule
+    assert rule.index("type ready") < rule.index("voice it") < rule.index("one short line")
 
 
 def test_a_dictations_rules_ask_for_ready_before_the_player_opens():

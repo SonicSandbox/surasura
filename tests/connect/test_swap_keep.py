@@ -496,6 +496,14 @@ def test_the_mend_never_takes_a_card_the_learner_suspended_and_never_a_lone_card
     assert swap.status_of(ledger.conn, lang)["pairs"] == []
     assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 0, "cards": 0}
     assert anki.cards_[9000]["queue"] == 2
+    # (review, user-data lens) the new card suspended by the learner: the old one is the word's only card in reviews
+    ledger.conn.execute("DELETE FROM meta WHERE key LIKE 'swap_mend%'")
+    anki.add(950, "surasura::connect::x", CASES[lang][0], 1, cards=[{"reps": 0, "type": 0, "queue": -1}])
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert swap.status_of(ledger.conn, lang)["pairs"] == []
+    swap._set_meta(ledger, swap.MEND_FOUND + lang, {"rows": [row["id"]], "ids": [row["id"]]})   # (found before)
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 0, "cards": 0}
+    assert anki.cards_[9000]["queue"] == 2
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
@@ -513,6 +521,30 @@ def test_the_mends_cross_is_never_asked_again_and_its_undo_asks_again(ledger, la
     other = "zh" if lang == "ja" else "ja"
     assert swap.mend_answer(ledger, other, swap.MEND_NO) is True        # one language's answer is its own
     assert [p["id"] for p in swap.status_of(ledger.conn, lang)["pairs"]] == [row["id"]]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_mend_whose_suspend_anki_refused_stays_on_the_line_and_the_next_press_finishes_it(ledger, lang, tmp_path,
+                                                                                           monkeypatch):
+    # Why (review, failures lens): `took` is written before Anki's suspend; a suspend that fails must never strand the
+    # pair — the line stays, and the next press suspends it and records the answer
+    anki = _theirs(lang)
+    row = _pair(ledger, lang, anki, monkeypatch)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    real = anki.suspend
+
+    def refused(ids):
+        raise RuntimeError("Anki didn't take suspend")
+    monkeypatch.setattr(anki, "suspend", refused)
+    with pytest.raises(RuntimeError):
+        swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path))
+    assert anki.cards_[9000]["queue"] == 2
+    assert [p["id"] for p in swap.status_of(ledger.conn, lang)["pairs"]] == [row["id"]]
+    assert swap.mend_answer(ledger, lang, swap.MEND_NO) is False       # (mid-press: not a ✕'s to take)
+    monkeypatch.setattr(anki, "suspend", real)
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 1, "cards": 1}
+    assert anki.cards_[9000]["queue"] == -1 and swap.status_of(ledger.conn, lang)["pairs"] == []
+    assert swap.mend_undo(anki, ledger, lang) == 1 and anki.cards_[9000]["queue"] == 2
 
 
 @pytest.mark.parametrize("kind, why, by", [(swap.IN_PLACE, None, swap.BY_SWAP),

@@ -1740,6 +1740,7 @@ def act_undo(settings, language, swap_id):
 MEND_FOUND = "swap_mend:"       # the ledger's meta + language: {"rows": [the made rows looked at], "ids": [the pairs]}
 MEND_DONE = "swap_mend_done:"   # ... {"answer": MENDED / MEND_NO / MEND_BACK, "ids": [the rows it took], "at"}
 MENDED, MEND_NO, MEND_BACK = "mended", "dismissed", "undone"
+MENDING = "mending"             # the press's rows recorded, their suspend not yet answered: a press again finishes them
 
 
 def _meta(ledger, key):
@@ -1778,17 +1779,20 @@ def _find_pairs(ledger, language, anki):
         rows = _pair_rows(ledger, language)
         ids = [r["id"] for r in rows]
         found = _meta(ledger, MEND_FOUND + language)
+        found = found if isinstance(found, dict) else None    # (a value of another shape: looked at again)
         if (found or {}).get("rows") == ids or (not rows and found is None):
             return                          # nothing new since the last look: no Anki read (S19)
         pairs = []
         if rows:
             notes = sorted({int(r["old_note"]) for r in rows} | {int(r["new_note"]) for r in rows})
             infos = {int(n["noteId"]): n for n in anki.notes(notes) or () if isinstance(n, dict) and n.get("noteId")}
-            cards = sorted({int(c) for r in rows for c in (infos.get(int(r["old_note"])) or {}).get("cards") or ()})
+            def of(note):
+                return {int(c) for c in (infos.get(int(note)) or {}).get("cards") or ()}
+            cards = sorted({c for r in rows for c in of(r["old_note"]) | of(r["new_note"])})
             live = {int(c["cardId"]) for c in (anki.cards(cards) if cards else []) or ()
                     if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
-            pairs = [r["id"] for r in rows if int(r["new_note"]) in infos
-                     and live & {int(c) for c in infos.get(int(r["old_note"]), {}).get("cards") or ()}]
+            pairs = [r["id"] for r in rows if live & of(r["old_note"]) and live & of(r["new_note"])]   # (both in
+            #                                     reviews: never the word's only card in reviews)
         with ledger.transaction():
             _set_meta(ledger, MEND_FOUND + language, {"rows": ids, "ids": pairs})
     except Exception:
@@ -1798,12 +1802,14 @@ def _find_pairs(ledger, language, anki):
 def pairs_of(conn, language):
     """*Needs you*'s mend line: [{"id", "word"}] — the pairs the look found, each still a pair on record (made, never
     taken since), while the mend is unanswered; read-only on `conn`."""
-    got = conn.execute("SELECT value FROM meta WHERE key IN (?, ?)", (MEND_FOUND + language, MEND_DONE + language)
-                       ).fetchall()
-    if len(got) != 1:
-        return []                           # none found, or answered
     try:
-        ids = [int(i) for i in (json.loads(got[0][0]) or {}).get("ids") or ()]
+        values = {k: json.loads(v) for k, v in conn.execute(
+            "SELECT key, value FROM meta WHERE key IN (?, ?)", (MEND_FOUND + language, MEND_DONE + language))}
+        done, found = values.get(MEND_DONE + language), values.get(MEND_FOUND + language)
+        mending = isinstance(done, dict) and done.get("answer") == MENDING
+        if done is not None and not mending:
+            return []                       # answered
+        ids = [int(i) for i in ((done if mending else found) or {}).get("ids") or ()]
     except (ValueError, TypeError, AttributeError):
         return []
     if not ids:
@@ -1812,28 +1818,38 @@ def pairs_of(conn, language):
         else "word"
     marks = ",".join("?" * len(ids))
     return [{"id": r[0], "word": r[1]} for r in conn.execute(
-        f"SELECT id, {shown} FROM swaps WHERE language = ? AND state = ? AND took IS NULL AND id IN ({marks}) "
-        "ORDER BY id", [language, MADE, *ids])]
+        f"SELECT id, {shown} FROM swaps WHERE language = ? AND state = ? "
+        f"{'' if mending else 'AND took IS NULL '}AND id IN ({marks}) ORDER BY id", [language, MADE, *ids])]
 
 
 def mend(anki, ledger, language, ids, keep_dir):
     """The mend's press -> {"words": how many swaps it took, "cards": how many cards it suspended}: under Anki's write
     lock and never while you review, the pairs `ids` names that are still pairs (both notes in Anki) — their cards kept
     first (`keep_dir/keep-mend-<language>-<time>/snapshot.json`; OSError: nothing written) — then `_take_old` (their
-    `took` recorded, then one suspend), then the answer recorded (`MEND_DONE`). Answered already: tidy.Refused."""
+    `took` recorded, then one suspend), then the answer recorded (`MEND_DONE`; MENDING in between, so a suspend Anki
+    refused is finished by the next press on the same line). Answered already: tidy.Refused."""
     ensure(ledger)
-    if _meta(ledger, MEND_DONE + language) is not None:
+    done = _meta(ledger, MEND_DONE + language)
+    mending = isinstance(done, dict) and done.get("answer") == MENDING
+    if done is not None and not mending:
         raise tidy.Refused(MEND_ANSWERED)
     want = {int(i) for i in ids or ()}
     with anki.writer(VERB):
         if anki.reviewing():
             raise tidy.Reviewing()
         rows = [r for r in _pair_rows(ledger, language) if r["id"] in want]
+        if mending:                         # a press whose suspend failed: its own rows again (`took` set already)
+            again = {int(i) for i in done.get("ids") or ()} & want
+            rows += [r for r in _rows(ledger, "language = ? AND state = ?", (language, MADE)) if r["id"] in again]
         notes = sorted({int(r["old_note"]) for r in rows} | {int(r["new_note"]) for r in rows})
         got = {int(n["noteId"]): n for n in (anki.notes(notes) if notes else []) or ()
                if isinstance(n, dict) and n.get("noteId")}
-        rows = [r for r in rows if int(r["new_note"]) in got and int(r["old_note"]) in got]   # (a card deleted since:
-        infos = [got[n] for n in sorted({int(r["old_note"]) for r in rows})]                  # no pair, nothing taken)
+        new = sorted({int(c) for r in rows for c in (got.get(int(r["new_note"])) or {}).get("cards") or ()})
+        live = {int(c["cardId"]) for c in (anki.cards(new) if new else []) or ()
+                if isinstance(c, dict) and c.get("cardId") and c.get("queue") != -1}
+        rows = [r for r in rows if int(r["old_note"]) in got and live & {   # (its new card deleted or out of reviews
+            int(c) for c in got.get(int(r["new_note"]), {}).get("cards") or ()}]   # since: no pair, nothing taken)
+        infos = [got[n] for n in sorted({int(r["old_note"]) for r in rows})]
         folder = os.path.join(keep_dir, f"{KEEP_PREFIX}mend-{language}-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}")
         os.makedirs(folder, exist_ok=True)
         snap = {"language": language, "at": _now(), "swaps": [{k: r.get(k) for k in (
@@ -1845,6 +1861,9 @@ def mend(anki, ledger, language, ids, keep_dir):
         os.replace(tmp, os.path.join(folder, SNAPSHOT))
         taken = set()
         if rows:
+            with ledger.transaction():      # recorded before Anki is written: a suspend that fails is finished later
+                _set_meta(ledger, MEND_DONE + language, {"answer": MENDING, "ids": [r["id"] for r in rows],
+                                                        "at": _now()})
             _take_old(anki, ledger, rows, infos)
             taken = {c for r in rows for c in _took(r)}
         with ledger.transaction():

@@ -1955,6 +1955,7 @@ NEEDS_SWAP_MEND_DONE = "⏸ Older cards suspended: {n:,}"
 NEEDS_SWAP_MEND_UNDO = ("Undo all", "Every older card back in your reviews")
 NEEDS_SWAP_MEND_BACK = "Older cards back in your reviews: {n:,}"
 NEEDS_SWAP_MEND_NO = "Both cards kept · not asked again"
+NEEDS_SWAP_MEND_NONE = "Nothing to suspend · the older cards are out of your reviews already"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
 NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
 NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"

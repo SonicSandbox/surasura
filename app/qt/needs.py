@@ -3148,6 +3148,9 @@ class NeedsYou(QObject):
                 self._say(got["why"])
                 return
             self.refresh()
+            if not got.get("cards"):
+                self._say(strings.NEEDS_SWAP_MEND_NONE)     # (out of reviews already: nothing to undo)
+                return
             label, tip = strings.NEEDS_SWAP_MEND_UNDO
             self.win.toasts.show(strings.NEEDS_SWAP_MEND_DONE.format(n=got.get("cards") or 0), long=True, buttons=[(
                 label, tip, lambda: bridge.run_in_worker(lambda: self.mend_back(read_settings() or {}, lang),

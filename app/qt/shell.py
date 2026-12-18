@@ -2732,9 +2732,17 @@ class ShellWindow(QMainWindow):
         since = time.time_ns()                            # an earlier run's log is never this one's count
         self.ready_screen = getting_ready.GettingReady(__version__, count=lambda: setup_load.read_count(log, since),
                                                        run=bridge.run_in_worker, parent=self.pages)
-        self.ready_screen.settings.connect(lambda: self.show_tab("settings"))
+        self.ready_screen.settings.connect(lambda: self._reread_to_side("settings"))
+        self.ready_screen.tools.connect(lambda: self._reread_to_side("tools"))
         self.ready_screen.anyway.connect(self._reread_open_anyway)
         self.pages.addWidget(self.ready_screen)
+
+    def _reread_to_side(self, side):
+        """*⚙ Settings* / *Tools* on the slab: the Settings page on that side (both work while the re-read runs)."""
+        self.show_tab("settings")
+        page = getattr(self, "settings_page", None)
+        if page is not None and hasattr(page, "set_side"):
+            page.set_side(side)
 
     def _reread_open_anyway(self):
         self._reread_anyway = True

@@ -96,17 +96,21 @@ def test_the_whole_post_update_start_shows_the_slab_reads_first_then_gives_way_t
         # the indexer's count, as its log says it (the slab reads it on a worker every half second)
         win.ready_screen._count = lambda: (500, 2000)
         assert wait_until(lambda: "500 / 2,000" in win.ready_screen.stones.text(), 5)
-        assert win.ready_screen.bar.maximum() == 2000 and win.ready_screen.bar.value() == 500
-        # Settings stays open meanwhile: its tab is Settings, the list tabs the slab
+        assert win.ready_screen.bar.total == 2000 and win.ready_screen.bar.done == 500, "the well's gem a quarter in"
+        # Settings and Tools stay open meanwhile: their tab is Settings, the list tabs the slab
         QTest.mouseClick(win.ready_screen.settings_button, Qt.MouseButton.LeftButton)
         assert wait_until(lambda: win.current_tab() == "settings" and not _slab_on(win), 5)
+        win.show_tab("current")
+        assert _slab_on(win)
+        QTest.mouseClick(win.ready_screen.tools_button, Qt.MouseButton.LeftButton)
+        assert wait_until(lambda: win.current_tab() == "settings" and win.settings_page.side == "tools", 5)
         win.show_tab("current")
         assert _slab_on(win)
         QTest.keyClick(win, Qt.Key.Key_Escape)                     # the Qt guide: Esc never closes the main window
         assert win.isVisible() and _slab_on(win)
         indexer.finish(ok=True)
         assert wait_until(lambda: generate.state == J.RUNNING and gen_started, 5), "then the one warm Generate"
-        assert wait_until(lambda: win.ready_screen.figures.text() == strings.READY_LIST, 5)
+        assert wait_until(lambda: win.ready_screen.words.text() == strings.READY_LIST, 5)
         assert sync.state == J.WAITING, "the rest still waits for the fresh list"
         generate.finish(ok=True)
         assert wait_until(lambda: not _slab_on(win), 5), "the slab gives way to the list by itself"
@@ -173,4 +177,44 @@ def test_the_estimate_waits_for_a_rate_then_counts_the_list_too():
     stalled = [(100.0, 1000), (120.0, 1000)]
     assert getting_ready.estimate(stalled, 2000, 120.0) == (1000, None), "no files read: no time told"
     assert getting_ready.say_took(274) == "4 min 34 s" and getting_ready.say_took(38) == "38 s"
-    assert getting_ready.say_left(30) == "under a minute" and getting_ready.say_left(185) == "3 min"
+    assert getting_ready.say_left(30) == "< 1 min" and getting_ready.say_left(185) == "≈ 3 min"
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+@pytest.mark.parametrize("size", ["S", "L"])
+def test_the_slab_shows_each_stage_as_the_mock_draws_it(qapp, language, size):
+    """The mock's A: the stones move cut -> ring -> rock as the stages go, the well fills with the count, the two
+    figures only once a time can be told (never a guess before READY_GUESS_AFTER_S), the list's stage in words; it
+    paints at the smallest and largest text size in both languages' fonts."""
+    from app.qt import style
+    was = style.current()
+    style.apply(qapp, was[0], size, language)
+    now = [100.0]
+    screen = getting_ready.GettingReady("3.0.29", clock=lambda: now[0])
+    try:
+        screen.resize(900, 700)
+        assert screen.stones.marks == ("cut", "ring", "rock", "rock") and screen.bar.total == 0
+        assert screen.words.text() == strings.READY_READING and screen.figures.isHidden()
+        screen.counted((400, 2000))
+        assert "400 / 2,000" in screen.stones.text() and screen.bar.share() == pytest.approx(0.2)
+        assert screen.words.text() == strings.READY_READING_N.format(total=2000), "no guess before 15 s"
+        for i in range(1, 21):                                   # the indexer's line every second: 50 files a second
+            now[0] = 100.0 + i
+            screen.counted((400 + 50 * i, 2000))
+        assert not screen.figures.isHidden() and screen.words.isHidden()
+        assert screen.percent.text() == "70 %" and screen.left.text() == getting_ready.say_left(600 / 50 + 1000 / 50)
+        now[0] = 150.0                                           # a stall (one big file), then one more file
+        screen.counted((1401, 2000))
+        assert not screen.figures.isHidden(), "a stall never takes the figures back to *Reading N files*"
+        assert screen.left.text() == getting_ready.say_left(600 / 50 + 1000 / 50), "the last time told is kept"
+        screen.grab()                                            # paints: the stones, the well and its gem
+        screen.show_stage(getting_ready.LIST)
+        assert screen.stones.marks == ("cut", "cut", "ring", "rock") and screen.bar.share() == 1.0
+        assert screen.words.text() == strings.READY_LIST and screen.figures.isHidden()
+        screen.counted((2000, 2000))
+        assert screen.stones.marks[2] == "ring", "a late count never takes the list's stage back"
+        assert [c.toolTip() for c in screen.chips] == [strings.READY_WAITS_TIP] * 4
+        screen.grab()
+    finally:
+        screen.deleteLater()
+        style.apply(qapp, *was)

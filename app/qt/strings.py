@@ -599,9 +599,14 @@ TOP_UP_SHOW_TIP = ("Make cards for the words that joined your list since its epi
 TOP_UP_ASKED = {True: "{label}: its new words' cards come next",
                 False: "{n} episodes: their new words' cards come next"}
 TOP_UP_NOTHING = "Nothing new to mine: every word of it on your list has a card, or had one"
+# NOTHING-WHY (§ 58 d ⭐ 2026-11-22, a tester's report #PZW73B; PROVISIONAL words): the words with no card from it,
+# counted — Anki Miner turned them down, or their card is from another episode — listed in the ⋯'s window
+TOP_UP_NOTHING_WHY = "Nothing new to mine · {parts} — see ⋯"
+TOP_UP_TURNED = "{n} couldn't be made"
+TOP_UP_CARDED = "{n} carded elsewhere"
 TOP_UP_FAILED = "Its new words couldn't be asked for: {why}"
 UNMINED_ENTRY = "Words it won't mine again…"
-UNMINED_ENTRY_TIP = "This episode's words with no card: deleted, or ones it couldn't make"
+UNMINED_ENTRY_TIP = "This episode's words with no card from it: deleted, carded elsewhere, or ones it couldn't make"
 # Kantan-MA (a tester's report 2026-11-21: *Mine again* made no card and said nothing; PROVISIONAL words): the words of
 # an episode Connect couldn't make a card for, each with why (`ledger.left_of`)
 UNMINED_LEFT = "Not made from this episode"

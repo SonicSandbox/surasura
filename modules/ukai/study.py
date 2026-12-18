@@ -73,21 +73,23 @@ def open_page(path):
     webbrowser.open(f"file://{os.path.abspath(launched or path)}")
 
 
-def _ask(client, path, title, scope, wait):
+def _ask(client, path, title, scope, wait, facts=None):
     done, box = threading.Event(), {}
 
     def told(answer):
         box["answer"] = answer
         done.set()
-    client.study(path, title, scope, callback=told)
+    client.study(path, title, scope, callback=told, facts=facts)
     return box["answer"] if done.wait(wait) else None
 
 
 def _library_file(held, site, video):
-    """(item id, its file's path, its title) of the video in the open library (also New arrivals or Removed), or
-    None."""
+    """(item id, its file's path, its title, its facts) of the video in the open library (also New arrivals or
+    Removed), or None. Its facts: what the journey's head reads of that one item (`_item_facts`; None for a removed
+    one: no stone, as on the journey)."""
     from modules.ukai import stats
     store = held.opener.handle()
+    facts = None
     try:
         if store is None:
             return None
@@ -95,6 +97,7 @@ def _library_file(held, site, video):
         if item is not None:
             with store._reading():
                 row = store.item(item)
+                facts = _item_facts(store, item, row)
             rel, title = (row or {}).get("rel_path"), (row or {}).get("title")
         else:
             gone = stats.removed_of(store, site, video)
@@ -105,7 +108,39 @@ def _library_file(held, site, video):
         held.opener.close()
     if not rel:
         return None
-    return item, os.path.join(held.opener.data_dir, *rel.split("/")), title
+    return item, os.path.join(held.opener.data_dir, *rel.split("/")), title, facts
+
+
+def _item_facts(store, item, row):
+    """One item's facts as `journey_render.store_facts` reads them for every item (its row's head fields, its work, its
+    cards, its pre-studied mark and that mark's words), as JSON for the worker's `study` op: the page's one episode
+    is then the journey's own, its stone pressable and its pre-studied dots drawn (the lead's ruling, 12-17). Read
+    inside the caller's read; a part that fails is left out alone (the page draws without it), never raised."""
+    from app import journey_render
+    if not row:
+        return None
+    out = {"item": {k: row.get(k) for k in journey_render._ITEM_FIELDS}, "work": None, "cards": 0, "pre": None,
+           "seen": None}
+    try:
+        got = store.conn.execute("SELECT id, media_type, title, youtube_channel FROM works WHERE id = ?",
+                                 (row.get("work_id"),)).fetchone()
+        if got is not None:
+            out["work"] = dict(zip(journey_render._WORK_FIELDS, got))
+    except Exception:
+        pass
+    try:
+        out["cards"] = len(store.cards_of([item]).get(item) or ())
+    except Exception:
+        pass
+    try:
+        mark = store.prestudied_marks([item], by=True).get(item)
+        if mark is not None:
+            out["pre"] = list(mark)
+            seen = store.prestudy_rows([item]).get(item)
+            out["seen"] = [[list(k) for k in seen[0]], [list(k) for k in seen[1]]] if seen is not None else []
+    except Exception:
+        out["pre"] = out["seen"] = None
+    return out
 
 
 def routes(writer, arrivals, scores, wait=WAIT_S, opener=None):
@@ -127,16 +162,16 @@ def routes(writer, arrivals, scores, wait=WAIT_S, opener=None):
             raise door.RouteError("Surasura can't count it now: try again in a moment.", "busy", 503)
         mine = _library_file(held, site, video)
         if mine is not None:
-            item, path, title = mine
+            item, path, title, facts = mine
             in_library = True
         else:
             kept = scores.get((held.language, site, video))
             if kept is None or not kept.get("path") or not (kept.get("answer") or {}).get("study"):
                 raise door.RouteError(NONE, "none", 409)
-            item, path, title, in_library = None, kept["path"], kept.get("title") or video, False
+            item, path, title, in_library, facts = None, kept["path"], kept.get("title") or video, False, None
         scope = {"site": site, "video": video, "title": title, "url": url_of(site, video), "in_library": in_library,
                  "item": item, "site_name": SITE_NAMES.get(site, site)}
-        got = _ask(client, path, title, scope, wait)
+        got = _ask(client, path, title, scope, wait, facts)
         if got is None:
             return {"pending": "counting"}
         if got.get("reason") == "no-plan":

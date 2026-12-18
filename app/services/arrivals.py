@@ -103,11 +103,12 @@ class ArrivalsWorker:
         placed = [os.fspath(p) if not isinstance(p, dict) else dict(p, path=os.fspath(p["path"])) for p in placed]
         return self._ask({"op": "estimate", "path": os.fspath(path), "placed": placed}, callback, pressed)
 
-    def study(self, path, title, scope, callback=None):
+    def study(self, path, title, scope, callback=None, facts=None):
         """鵜 Ukai's ▶ *Study this now* (UKAI-SCORE §8): the journey page's data for the file at `path` alone, as if
-        first in NOW (`arrivals_worker.Worker.study`), asked as a press (never held for a turn). -> the request's id."""
-        return self._ask({"op": "study", "path": os.fspath(path), "title": title, "scope": dict(scope)}, callback,
-                         True)
+        first in NOW (`arrivals_worker.Worker.study`), asked as a press (never held for a turn). `facts`: the library
+        item's own (`modules.ukai.study._item_facts`), or None for a title outside it. -> the request's id."""
+        return self._ask({"op": "study", "path": os.fspath(path), "title": title, "scope": dict(scope),
+                          "facts": facts}, callback, True)
 
     def reload(self, callback=None):
         """Build the view again (it does so by itself when the plan or the known words change)."""

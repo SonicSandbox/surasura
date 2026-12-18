@@ -373,19 +373,21 @@ class Worker:
                     picked = arrivals_pick(view, lines, self._list_of(warm), self.send_grammar)
                 except Exception as e:              # the page still shows the words, with their first lines
                     print(f"arrivals worker: no pick for {os.path.basename(path)}: {e}", file=sys.stderr)
-        rows = study_rows(est, rec, view, picked, lines, request.get("title") or os.path.basename(path))
+        facts = study_facts(request.get("facts"))
+        title = request.get("title") or os.path.basename(path)
+        rows = study_rows(est, rec, view, picked, lines, title,
+                          facts.items[facts.order[0]]["rel_path"].replace("\\", "/") if facts else None)
         listed = self._list_of(warm)
         priority = sorted(({"Word": r["Word"], "Reading": r["Reading"]} for r in rows),
                           key=lambda r: listed.get((r["Word"], r["Reading"]), len(listed)))
-        name = rows[0]["Source File"]
         try:
             settings = settings_manager.load_settings()
         except Exception:
             settings = {}
         if self._pitch is None:
             self._pitch = journey_render.Pitch(self.language)
-        out = journey_render.build(self.language, rows, [{"File": name, "Path": name}], priority, settings=settings,
-                                   pitch=self._pitch)
+        out = journey_render.build(self.language, rows, [{"File": title, "Path": rows[0]["Source Path"]}], priority,
+                                   facts=facts, settings=settings, pitch=self._pitch)
         scope = dict(request.get("scope") or {}, kind="study", words=len(rows), new=est.get("n_new_top"),
                      pct=est.get("known_pct"), known=est.get("known"), counted=est.get("counted"), ks=est.get("ks"),
                      exact=bool(est.get("exact")),
@@ -422,14 +424,37 @@ def arrivals_pick(view, lines, listed, send_grammar):
 STUDY_LINES = 3                 # the lines a word shows on ▶'s page: the pick's, then its next ones in the title
 
 
-def study_rows(est, rec, view, picked, lines, title):
+def study_facts(given):
+    """▶'s one library item's facts (`modules.ukai.study._item_facts`' JSON) as `journey_render.StoreFacts` with that
+    item alone, or None (a title outside the library, or facts unreadable): the page's episode is then the journey's
+    own — its id, so its stone presses and its pre-studied mark shows (the lead's ruling, 12-17)."""
+    from app import journey_render
+    try:
+        row = dict(given["item"])
+        item = row["id"]
+        if item is None or not row.get("rel_path"):
+            return None
+        work = given.get("work")
+        pre, seen = given.get("pre"), given.get("seen")
+        return journey_render.StoreFacts(
+            {item: row}, {work["id"]: work} if work else {}, [item], {item: given["cards"]} if given.get("cards") else {},
+            {item: tuple(pre)} if pre else {}, {}, "", None, None,
+            {item: (frozenset(map(tuple, seen[0])), frozenset(map(tuple, seen[1])))} if pre and seen else
+            ({} if pre and seen == [] else None))
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+
+
+def study_rows(est, rec, view, picked, lines, title, source=None):
     """▶'s rows, one per new word of the estimate (`est["words"]`, the score's), as the journey's list rows read:
     `Word`, `Reading`, `Orth`, its uses here, `Src 1…` = the title, `Context 1` = the line its card would be cut from
     (the pick's; a word the pick didn't offer — its line taken, too long — its first line met), `Context 2–3` its next
     lines here; `_times`: each line's start, seconds (the page's ▶ watch-it-there: the head's `scope.times`,
     "<Word>\t<Reading>" -> [s, …] in the `Context n` order). Lines are the title's cues
-    (`lines`), found by the word's spellings in this file (the record's `spc`) or its listed form."""
+    (`lines`), found by the word's spellings in this file (the record's `spc`) or its listed form. `source`: the
+    library item's path from the data folder (its episode's key on the page), else the title."""
     name = title
+    where = source or title
     spc = rec.get("spc") or {}
     index = getattr(view, "index", {}) or {}
     offered = {(w.get("word"), w.get("reading")): w for w in (picked or {}).get("words") or ()}
@@ -450,7 +475,7 @@ def study_rows(est, rec, view, picked, lines, title):
                 break
             if all(t != c[0] for c in chosen):
                 chosen.append((t, at))
-        row = {"Source File": name, "Source Path": name, "Word": word, "Reading": reading,
+        row = {"Source File": name, "Source Path": where, "Word": word, "Reading": reading,
                "Orth": (first or {}).get("orth") or word, "Occurrences (File)": uses or 0,
                "Occurrences": uses or 0, "_times": [round(at, 1) for _t, at in chosen]}
         for n, (t, _at) in enumerate(chosen, 1):

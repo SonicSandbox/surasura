@@ -490,7 +490,8 @@ class Services:
         """(Under the quit's lock.) The start's look — or, Anki's circle paused (Kantan-G, Sonic 2026-11-19: a pause
         stops all a circle runs by itself), none: no Anki opened, no AnkiWeb sync; it waits for the first focus look
         after the circle's resume (`_focus_look`). Connect is still kicked as the look's end would (Haya-CL): its own
-        Anki steps read the pause."""
+        Anki steps read the pause. While an update reads every file again (FIRST-START), the look, its sync and Connect's
+        kick are held whole and run at the re-read's end (`reread_changed`)."""
         from app.services import gentle as gentle_module
         if gentle_module.rereading() is not None:     # FIRST-START: the look, its sync and Connect's kick after the
             self._look_after_reread = True            # whole re-read (`reread_changed`)
@@ -513,9 +514,16 @@ class Services:
                 held, self._look_after_reread = self._look_after_reread, False
                 if not held or not self.started or self.closing.is_set():
                     held = False
-                session = self._session_settings() if held and not self.setup_open.is_set() else None
+                if held and self.setup_open.is_set():
+                    self._look_after_setup = True     # the wizard up: its close runs the look (B-10, `setup_ended`)
+                    held = False
+                session = self._session_settings() if held else None
                 if session is not None:
                     self._opening_look_unless_paused(session)
+                    held = False
+            if held and self._sync_owed:              # Connect switched off meanwhile: no look, the owed sync goes
+                self._sync_owed = False
+                self.automation.session_began(True)
             if self.started and not self.closing.is_set():
                 self.activated()
         threading.Thread(target=go, name="reread-ended", daemon=True).start()

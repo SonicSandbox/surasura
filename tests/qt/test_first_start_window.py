@@ -167,6 +167,29 @@ def test_the_start_look_at_anki_and_connect_wait_for_the_reread(qapp, tmp_path, 
         w.close()
 
 
+def test_a_look_held_by_the_reread_goes_to_the_wizard_when_setup_is_up_at_its_end(qapp, tmp_path, fast, monkeypatch):
+    # why: the re-read ending while the setup wizard is up dropped the held look (and the start's owed sync) — the
+    # wizard's close (B-10, `setup_ended`) now runs it, once
+    w = World(qapp, "ja", tmp_path)
+    looks = []
+    try:
+        monkeypatch.setattr(w.services, "_opening_look", lambda session: looks.append(session))
+        monkeypatch.setattr(w.services, "_session_settings", lambda: {"connect_enabled": True})
+        w.services.started = True
+        w.services._opening_look_unless_paused({"connect_enabled": True})
+        w.services.setup_open.set()                               # the wizard came up meanwhile
+        w.boot()
+        indexer, _ = w.submit("indexer")
+        indexer.finish(ok=True)
+        assert wait_until(lambda: G.rereading() is None, 5)
+        assert wait_until(lambda: w.services._look_after_setup, 5), "handed to the wizard's close, never dropped"
+        assert looks == [] and not w.services._look_after_reread
+        w.services.setup_ended()
+        assert looks and len(looks) == 1, "the wizard's close runs the start's look, once"
+    finally:
+        w.close()
+
+
 def test_the_estimate_waits_for_a_rate_then_counts_the_list_too():
     assert getting_ready.estimate([], 2000, 100.0) == (0, None)
     early = [(100.0, 0), (105.0, 300)]

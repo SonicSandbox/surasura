@@ -63,7 +63,8 @@ def journey_pending(language):
     """The start's and a focus's look: the store's `journey_pending()` (the order moved since the last Generate), or the
     report isn't current (`analyzer.report_is_current`, the keeper's own report half: a stone with *Keep studying* on
     moves no `order_version`, so one marked just before a quit, or before the window's services were made, still shows
-    at the next start, JSW-A2) — False with no store. A worker's (the report half reads the settings and the marks)."""
+    at the next start, JSW-A2), or the list was written by another engine or plan format (`engine_moved`: the first start
+    after an update, FIRST-START) — False with no store. A worker's (the report half reads the settings and the marks)."""
     from app import library_store
     from app.path_utils import get_data_path, get_user_files_path
     store = library_store.open_store(language, get_data_path(language), get_user_files_path(language), role="window",

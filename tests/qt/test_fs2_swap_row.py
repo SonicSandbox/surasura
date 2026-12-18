@@ -90,16 +90,16 @@ def test_swap_in_place_is_in_no_signature_so_switching_it_never_re_analyses(lang
 
 
 def test_cards_surasura_didnt_make_sits_under_swap_gives_and_shows_only_while_it_gives_the_same_card():
-    # SWAP-ASK (Sonic 2026-12-08), SWAP-KEEP (12-17; PROVISIONAL words): ⏸ Suspend it (first: the default) · ✎ Edit
-    # it · Ask (kept for now); with *A new card* every swap is ⏸ already (nothing to choose), so the row goes
+    # SWAP-KEEP (12-17; PROVISIONAL words): ⏸ Suspend it (first: the default) · ✎ Edit it — SWAP-ASK's *Ask* retired;
+    # with *A new card* every swap is ⏸ already (nothing to choose), so the row goes
     from app.connect import swap
     row = catalog.ROW["swap_not_ours"]
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("swap_not_ours") == ids.index("swap_in_place") + 1
     assert (row.section, row.kind, row.keys, row.sub, row.options) == ("flags", "choice", (swap.NOT_OURS,), True,
-                                                                       (swap.SUSPEND, swap.SAME, swap.ASK))
-    assert S.OPTIONS["swap_not_ours"] == {"suspend": "⏸ Suspend it", "same": "✎ Edit it", "ask": "Ask"}
-    assert set(S.OPTION_TIPS["swap_not_ours"]) == {"suspend", "same", "ask"} and len(row.tip.split()) <= 12
+                                                                       (swap.SUSPEND, swap.SAME))
+    assert S.OPTIONS["swap_not_ours"] == {"suspend": "⏸ Suspend it", "same": "✎ Edit it"}
+    assert set(S.OPTION_TIPS["swap_not_ours"]) == {"suspend", "same"} and len(row.tip.split()) <= 12
     on = {"connect_enabled": True}
     assert row.when(on, "ja", set()) and row.when(dict(on, swap_in_place=True), "zh", set())
     assert not row.when(dict(on, swap_in_place=False), "ja", set()) and not row.when({}, "ja", set())

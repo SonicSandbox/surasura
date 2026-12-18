@@ -320,14 +320,13 @@ ROWS = {
                       "Same card keeps its reviews; a new card starts the word again.",
                       "swap in place same card new sentence keep reviews due date rewrite full swap better sentence "
                       "new card daily loop"),
-    # SWAP-ASK (Sonic 2026-12-08), SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card
-    # Surasura didn't make — ⏸ suspend it (the default), ✎ edit it, or ask (kept for now)
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card Surasura didn't make — ⏸ suspend it
+    # (the default) or ✎ edit it (SWAP-ASK's *Ask* retired)
     "swap_not_ours": ("Cards Surasura didn't make",
                       "⏸ adds a new card and suspends yours; Undo brings it back. ✎ changes only its sentence, "
-                      "audio and picture, kept as a backup. Works only in Surasura's note type; otherwise ⏸. "
-                      "Ask: Needs you asks each time.",
-                      "Suspend yours for a new card, edit it, or ask.",
-                      "swap cards you made yourself another tool not made by surasura suspend edit ask same card "
+                      "audio and picture, kept as a backup. Works only in Surasura's note type; otherwise ⏸.",
+                      "Suspend yours for a new card, or edit it.",
+                      "swap cards you made yourself another tool not made by surasura suspend edit same card "
                       "new card keep reviews backup undo old cards daily loop"),
     "loop_ignore_flag": ("✕ Ignore",
                          "At the next sync its word goes on your Ignore list; once synced, delete freely",
@@ -842,7 +841,7 @@ OPTIONS = {
     "loop_ignore_flag": {n: f"Suspend + {colour} flag" for n, colour in enumerate(
         ("Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"), 1)},
     "swap_in_place": {True: "Same card, new sentence", False: "A new card"},          # FS-2 (PROVISIONAL)
-    "swap_not_ours": {"suspend": "⏸ Suspend it", "same": "✎ Edit it", "ask": "Ask"},     # SWAP-KEEP (PROVISIONAL)
+    "swap_not_ours": {"suspend": "⏸ Suspend it", "same": "✎ Edit it"},     # SWAP-KEEP (PROVISIONAL)
     "study_order": {"content": "As I’ll meet it", "priority": "By leverage"},
     "connect_sentence_dial": {"best": "Best", "nearest": "Nearest"},
     "spoilers": {"allowed": "Any", "next": "Next episode", "none": "None"},       # S7: r7's tiles     # SPOILER-SAFE (Sonic's words)
@@ -883,8 +882,7 @@ OPTION_TIPS = {
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
     "swap_not_ours": {"suspend": "A new card; yours is suspended. Undo brings it back.",            # SWAP-KEEP
-                      "same": "Your card keeps its reviews; sentence, audio and picture change.",
-                      "ask": "Needs you asks at each one: same card or a new card."},
+                      "same": "Your card keeps its reviews; sentence, audio and picture change."},
     "open_video": {"default": "▶ opens a video in the program Windows opens it with",
                    "program": "▶ opens a video in a program you choose"},       # once chosen: its path
     "open_book": {"default": "▶ opens an EPUB in the program Windows opens it with",

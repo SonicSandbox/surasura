@@ -625,11 +625,10 @@ ROWS = (
     # FS-2 (the full Swap, SCOPE § 4; PROVISIONAL words): what Swap gives the card — Swap's own setting (ROLES.md):
     # *Same card, new sentence* rewrites it in place, *A new card* is the simple Swap
     _row("swap_in_place", "flags", "choice", ("swap_in_place",), options=(True, False), adv=True, when=_CONNECT),
-    # SWAP-ASK (Sonic 2026-12-08), SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card Surasura
-    # didn't make — ⏸ *Suspend it* (the default: a new card, theirs suspended), ✎ *Edit it* (in place, kept as a backup),
-    # *Ask* (kept for now: *Needs you* asks; dropping it is this tuple and `swap.NOT_OURS_CHOICES`); shown while *Swap
-    # gives* is *Same card* (with *A new card* every swap is ⏸)
-    _row("swap_not_ours", "flags", "choice", ("swap_not_ours",), options=("suspend", "same", "ask"), adv=True, sub=True,
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): what Swap does to a card Surasura didn't make — ⏸ *Suspend it*
+    # (the default: a new card, theirs suspended), ✎ *Edit it* (in place, kept as a backup); SWAP-ASK's *Ask* retired
+    # (this tuple is `swap.NOT_OURS_CHOICES`); shown while *Swap gives* is *Same card* (with *A new card* every swap is ⏸)
+    _row("swap_not_ours", "flags", "choice", ("swap_not_ours",), options=("suspend", "same"), adv=True, sub=True,
          when=_all(_CONNECT, _on("swap_in_place"))),
     # Kantan-B2 (PROVISIONAL): the words whose cards you deleted in Anki, never made again — each with *Allow again*
     _row("unmined_words", "flags", "door", adv=True, when=_CONNECT, door=("unmined-words",)),

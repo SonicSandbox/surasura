@@ -94,7 +94,7 @@ def _made(ledger, lang, anki, row, note=950):
 
 
 # --------------------------------------------------------------------------- #
-# s1: ⏸ the default, ✎, Ask kept
+# s1: ⏸ the default, ✎; Ask retired
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_loop_swap_on_a_card_surasura_didnt_make_suspends_it_by_default_and_undo_brings_it_back(ledger, lang,
@@ -186,10 +186,10 @@ def test_edit_in_place_on_another_note_type_suspends_it_and_says_so(ledger, lang
 
 
 def test_saved_ask_or_new_reads_as_suspend_and_same_stays():
-    # Why: SWAP-ASK's *A new card* was already ⏸ (SWAP-GREEN c): it reads as ⏸; a learner who picked Ask keeps it
-    # (Sonic is asked whether to retire it); the key is unchanged, so an export carries it and an import reads it
+    # Why: SWAP-ASK's *A new card* was already ⏸ (SWAP-GREEN c) and its *Ask* is retired (Sonic, 12-17): both read as
+    # ⏸; the key is unchanged, so an export carries it and an import reads it
     assert settings_manager.DEFAULT_SETTINGS[swap.NOT_OURS] == swap.SUSPEND
-    for saved, read in (("new", swap.SUSPEND), ("ask", swap.ASK), ("same", swap.SAME), ("suspend", swap.SUSPEND),
+    for saved, read in (("new", swap.SUSPEND), ("ask", swap.SUSPEND), ("same", swap.SAME), ("suspend", swap.SUSPEND),
                         (None, swap.SUSPEND)):
         h.write_settings(**({} if saved is None else {swap.NOT_OURS: saved}))
         loaded = settings_manager.load_settings()
@@ -198,18 +198,23 @@ def test_saved_ask_or_new_reads_as_suspend_and_same_stays():
 
 
 @pytest.mark.parametrize("lang", ["ja", "zh"])
-def test_a_swap_waiting_on_the_old_question_is_decided_by_the_setting_at_its_next_look(ledger, lang, monkeypatch):
-    # Why: a swap held for *Needs you*'s answer when the learner picks ⏸ goes on at the next look, its question gone
-    _setting(monkeypatch, swap.ASK)
+@pytest.mark.parametrize("held", [swap.ASK, swap.ONLY_NEW])
+def test_a_swap_waiting_on_the_old_question_is_decided_by_the_setting_at_its_next_look(ledger, lang, held,
+                                                                                      monkeypatch):
+    # Why: a swap SWAP-ASK held for *Needs you*'s answer (a ledger from before Ask was retired) is never stranded: the
+    # next look decides it by the setting, its question gone — and no card asks about it any more
+    _setting(monkeypatch, None)
     anki = _ours(_theirs(lang), ledger, lang)
+    start = swap._start
+    monkeypatch.setattr(swap, "_start", lambda *a, **k: None)          # (the look that held it, before the retire)
     _entry, row = _to_job(ledger, lang, anki, monkeypatch)
-    assert (row["state"], row["answer"]) == (swap.ASKED, swap.ASK)
-    _setting(monkeypatch, swap.SUSPEND)
+    swap._set(ledger, row["id"], state=swap.ASKED, answer=held)
+    monkeypatch.setattr(swap, "_start", start)
     swap.look(Steps(), ledger, lang, anki=anki, files=5)
     row = _row(ledger, row["id"])
     assert (row["state"], row["kind"], row["kind_why"], row["answer"]) == (
         swap.QUEUED, swap.NEW_CARD, swap.NOT_CONNECTS, None)
-    assert swap.status_of(ledger.conn, lang)["asks"] == []
+    assert swap.status_of(ledger.conn, lang) == {"made": [], "waits": [], "pairs": []}
 
 
 # --------------------------------------------------------------------------- #
@@ -403,12 +408,132 @@ def test_a_swaps_own_job_is_never_settled_by_its_word_having_a_card(ledger, tmp_
 
 
 # --------------------------------------------------------------------------- #
+# s4: earlier swaps' pairs, put away once on the learner's press
+# --------------------------------------------------------------------------- #
+def _pair(ledger, lang, anki, monkeypatch, queue=2):
+    """A loop swap made before the old card was taken (LOOP_TAKES_OLD came in 3.0.23): its new card beside the old one,
+    the old card tagged, still in reviews (`queue`), never taken (`took` NULL)."""
+    _setting(monkeypatch, None)
+    _entry, row = _to_job(ledger, lang, anki, monkeypatch)
+    row = _made(ledger, lang, anki, row)
+    swap._set(ledger, row["id"], took=None)
+    anki.cards_[9000]["queue"] = queue
+    return _row(ledger, row["id"])
+
+
+def _reads(anki, monkeypatch):
+    """Counts the look's Anki reads (notesInfo, cardsInfo)."""
+    got = []
+    for name in ("notes", "cards"):
+        real = getattr(anki, name)
+        monkeypatch.setattr(anki, name, lambda ids, real=real, name=name: (got.append(name), real(ids))[1])
+    return got
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_earlier_pairs_are_put_away_once_on_the_press_with_undo_and_never_asked_again(ledger, lang, tmp_path,
+                                                                                     monkeypatch):
+    # Why (Sonic 12-17): swaps from before the old card was taken left two cards of one word in reviews. The look only
+    # finds them (never acts by itself); ONE *Needs you* line asks; the press suspends each older card — kept first,
+    # recorded in `took` — and *Undo all* gives back exactly those; answered once, never asked again
+    word = CASES[lang][0]
+    anki = _theirs(lang)
+    row = _pair(ledger, lang, anki, monkeypatch)
+    mark = len(anki.log)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert anki.cards_[9000]["queue"] == 2 and not any(op[0] == "suspend" for op in anki.log[mark:])
+    pairs = swap.status_of(ledger.conn, lang)["pairs"]
+    assert pairs == [{"id": row["id"], "word": word}]
+    [entry] = [e for e in needs._swap_entries({"swaps": {"pairs": pairs}}, set()) if e.kind == needs.SWAP_MEND]
+    assert entry.title == f"「{word}」 has two cards: suspend the older one?" and entry.data["ids"] == [row["id"]]
+    assert entry.actions == ("swap_mend", "swap_mend_drop") and needs.SWAP_MEND in needs.NO_LATER
+    reads = _reads(anki, monkeypatch)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert reads == []                                                  # nothing new: no Anki read at each look
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 1, "cards": 1}
+    assert anki.cards_[9000]["queue"] == -1 and json.loads(_row(ledger, row["id"])["took"]) == [9000]
+    assert anki.cards_[9500]["queue"] != -1                             # (its new card stays in reviews)
+    [kept] = [os.path.join(tmp_path, d) for d in os.listdir(tmp_path) if d.startswith(f"keep-mend-{lang}-")]
+    with open(os.path.join(kept, swap.SNAPSHOT), encoding="utf-8") as f:
+        snap = json.load(f)
+    assert [s_["id"] for s_ in snap["swaps"]] == [row["id"]] and snap["notes"] == [{"noteId": 900, "cards": [9000]}]
+    assert swap.status_of(ledger.conn, lang)["pairs"] == []
+    with pytest.raises(tidy.Refused):
+        swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path))      # pressed twice: nothing more
+    del reads[:]                                                        # (the press's own reads)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert reads == [] and swap.status_of(ledger.conn, lang)["pairs"] == []
+    assert swap.mend_undo(anki, ledger, lang) == 1
+    assert anki.cards_[9000]["queue"] == 2 and _row(ledger, row["id"])["took"] is None
+    with pytest.raises(tidy.Refused):
+        swap.mend_undo(anki, ledger, lang)
+    del reads[:]
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)                # never asked again, though a pair once more
+    assert reads == [] and swap.status_of(ledger.conn, lang)["pairs"] == []
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_mend_never_takes_a_card_the_learner_suspended_and_never_a_lone_card(ledger, lang, tmp_path, monkeypatch):
+    # Why: a card the learner suspended stays theirs (Undo all must not bring it back), and an old card whose new card
+    # was deleted is the word's only card: never a pair
+    anki = _theirs(lang)
+    row = _pair(ledger, lang, anki, monkeypatch, queue=-1)              # suspended by the learner
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert swap.status_of(ledger.conn, lang)["pairs"] == []
+    anki.cards_[9000]["queue"] = 2                                      # back in reviews: found at the next change
+    swap._set_meta(ledger, swap.MEND_FOUND + lang, None)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert [p["id"] for p in swap.status_of(ledger.conn, lang)["pairs"]] == [row["id"]]
+    anki.cards_[9000]["queue"] = -1                                     # suspended again before the press
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 0, "cards": 0}
+    assert swap.mend_undo(anki, ledger, lang) == 0 and anki.cards_[9000]["queue"] == -1
+    # a fresh ledger: the new card deleted — no pair at the look, nothing taken at a press
+    ledger.conn.execute("DELETE FROM meta WHERE key LIKE 'swap_mend%'")
+    anki.cards_[9000]["queue"] = 2
+    swap._set(ledger, row["id"], took=None)
+    del anki.notes_[950]
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert swap.status_of(ledger.conn, lang)["pairs"] == []
+    assert swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path)) == {"words": 0, "cards": 0}
+    assert anki.cards_[9000]["queue"] == 2
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_the_mends_cross_is_never_asked_again_and_its_undo_asks_again(ledger, lang, tmp_path, monkeypatch):
+    anki = _theirs(lang)
+    row = _pair(ledger, lang, anki, monkeypatch)
+    swap.look(Steps(), ledger, lang, anki=anki, files=5)
+    assert swap.mend_answer(ledger, lang, swap.MEND_NO) is True
+    assert swap.mend_answer(ledger, lang, swap.MEND_NO) is False       # (twice: nothing more)
+    assert swap.status_of(ledger.conn, lang)["pairs"] == [] and anki.cards_[9000]["queue"] == 2
+    with pytest.raises(tidy.Refused):
+        swap.mend(anki, ledger, lang, [row["id"]], str(tmp_path))
+    assert swap.mend_answer(ledger, lang, None) is True                 # its Undo: asked again
+    assert [p["id"] for p in swap.status_of(ledger.conn, lang)["pairs"]] == [row["id"]]
+    other = "zh" if lang == "ja" else "ja"
+    assert swap.mend_answer(ledger, other, swap.MEND_NO) is True        # one language's answer is its own
+    assert [p["id"] for p in swap.status_of(ledger.conn, lang)["pairs"]] == [row["id"]]
+
+
+@pytest.mark.parametrize("kind, why, by", [(swap.IN_PLACE, None, swap.BY_SWAP),
+                                           (swap.NEW_CARD, swap.WORD_EDITED, swap.BY_SWAP),
+                                           (swap.NEW_CARD, None, swap.BY_BAD_CARD)])
+def test_only_a_new_card_swap_from_the_flag_or_the_journey_is_a_pair(ledger, monkeypatch, kind, why, by):
+    # Why: ✎ is one card; a card edited to another word is two words; a *Bad card*'s old card was deleted
+    anki = _theirs("ja")
+    row = _pair(ledger, "ja", anki, monkeypatch)
+    swap._set(ledger, row["id"], kind=kind, kind_why=why, by=by)
+    swap.look(Steps(), ledger, "ja", anki=anki, files=5)
+    assert swap.status_of(ledger.conn, "ja")["pairs"] == []
+
+
+# --------------------------------------------------------------------------- #
 # The Settings row
 # --------------------------------------------------------------------------- #
 def test_the_rows_choices_are_swaps_own_in_order_with_suspend_first_and_their_words():
     # Why: dropping Ask is one tuple — the row and Swap's reader move together; every choice has its words and tile
     (row,) = [r for r in settings_catalog.ROWS if r.id == swap.NOT_OURS]
-    assert row.options == swap.NOT_OURS_CHOICES and row.options[0] == swap.SUSPEND
+    assert row.options == swap.NOT_OURS_CHOICES == (swap.SUSPEND, swap.SAME)       # Ask retired (Sonic, 12-17)
     assert (row.section, row.sub, row.adv) == ("flags", True, True)
     for key in ("OPTIONS", "OPTION_TIPS"):
         table = getattr(settings_strings, key)

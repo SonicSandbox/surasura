@@ -313,12 +313,11 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
-    # SWAP-ASK (Sonic 2026-12-08), SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): a swap on a card Surasura didn't
-    # make — "suspend" (⏸ the default: a new card, theirs suspended, Undo brings it back), "same" (✎ rewritten in
-    # place, its reviews kept, its old values kept for good) or "ask" (*Needs you* asks; kept for now). A saved "new"
-    # (SWAP-ASK's *A new card*) reads as "suspend" (`load_settings`; nothing rewritten until a pick). The ask's *Use
-    # this every time* writes the answer here. Read through `swap.not_ours` when a swap's job is made; never in a
-    # signature.
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): a swap on a card Surasura didn't make — "suspend" (⏸ the
+    # default: a new card, theirs suspended, Undo brings it back) or "same" (✎ rewritten in place, its reviews kept, its
+    # old values kept for good). SWAP-ASK's saved "new" and "ask" (its *Ask*, retired) read as "suspend"
+    # (`load_settings`; nothing rewritten until a pick). Read through `swap.not_ours` when a swap's job is made; never
+    # in a signature.
     "swap_not_ours": "suspend",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
@@ -555,8 +554,9 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
             # FS-2: *Swap gives* saved off without a pick (a first save wrote every default) reads as today's default
             if user_settings.get("swap_in_place") is False and not user_settings.get("swap_in_place_chosen"):
                 settings["swap_in_place"] = DEFAULT_SETTINGS["swap_in_place"]
-            # SWAP-KEEP: SWAP-ASK's *A new card* is ⏸ *Suspend it* (the one it always was since SWAP-GREEN c), read here
-            if user_settings.get("swap_not_ours") == "new":
+            # SWAP-KEEP: SWAP-ASK's *A new card* is ⏸ *Suspend it* (the one it always was since SWAP-GREEN c), and its
+            # *Ask* (retired) reads as the default, read here
+            if user_settings.get("swap_not_ours") in ("new", "ask"):
                 settings["swap_not_ours"] = "suspend"
             # Kantan-B3: the old default of *Count as known in Anki*, saved without a pick (a first save wrote every
             # default), reads as today's default; a learner's own pick carries `known_from_anki_chosen`

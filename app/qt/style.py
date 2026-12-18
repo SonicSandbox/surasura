@@ -387,6 +387,29 @@ QLabel#settingskbd {{ color: {t['kbd']}; border: 1px solid {c['line-hi']}; borde
 QWidget#settingsslab {{ background: {c['slab']}; border: 0; border-top: 1px solid {c['line-hi']};
   border-bottom: 1px solid {c['groove']}; border-radius: {theme.RADII['r']}px; }}
 QWidget#settingsslab[tint="true"] {{ background: {c['settings-slab-tint']}; }}
+/* the Stats tab (STATS-ADAPT, 2026-12-17): Settings' frame and words; its own names below */
+QLabel#statsname {{ color: {c['ink']}; {font('settings-row-body')} }}
+QLabel#statsdim {{ color: {c['ink-dim']}; {font('settings-row-body')} }}
+QLabel#statsfig {{ color: {c['ink-dim']}; {font('settings-state')} }}
+QLabel#statsfaint {{ color: {c['ink-faint']}; {font('settings-row-body')} }}
+QLabel#statshead {{ color: {t['group']}; {font('settings-act')} letter-spacing: 0.1em; }}
+QLabel#statstag {{ color: {c['ink-dim']}; border: 1px solid {c['line-hi']}; border-radius: {px(7)};
+  padding: {px(3)} {px(10)}; {font('settings-state')} }}
+QPushButton[kind="statschip"] {{ background: transparent; color: {c['ink-dim']}; border: 1px solid {c['line-hi']};
+  border-radius: {theme.RADII['settings-chip']}px; min-height: {px(theme.SIZES['settings-chip-h'])}; padding: 0 {px(10)};
+  {font('settings-state')} }}
+QPushButton[kind="statschip"]:hover {{ color: {c['ink']}; border-color: {c['accent']}; }}
+QPushButton[kind="statschip"]:checked {{ background: {c['settings-tablet-on']}; color: {c['ink']}; }}
+QPushButton[kind="statsrail"] {{ background: transparent; color: {c['ink-dim']}; border: 0; padding: 0 {px(14)};
+  {font('settings-state')} }}
+QPushButton[kind="statsrail"]:hover {{ color: {c['ink']}; }}
+QPushButton[kind="statsrail"]:checked {{ color: {c['ink']}; }}
+QPushButton[kind="statschip"]:focus {{ border: 2px solid {c['accent']}; padding: 0 {round(9 * f)}px; }}
+QTreeWidget#statstable {{ background: transparent; border: 0; color: {c['ink']}; {font('settings-row-body')} }}
+QTreeWidget#statstable::item {{ border-bottom: 1px solid {c['line']}; }}
+QTreeWidget#statstable::item:selected {{ background: {c['settings-nav-lit']}; color: {c['ink']}; }}
+QTreeWidget#statstable QHeaderView::section {{ background: transparent; color: {c['ink-dim']}; border: 0;
+  border-bottom: 1px solid {c['line-hi']}; padding: {px(6)} {px(10)}; {font('settings-state')} }}
 QLabel#settingshead {{ color: {t['label']}; {font('settings-head')} }}
 QLabel#settingslabel {{ color: {t['label']}; {font('settings-label')} }}
 QLabel#settingssublabel {{ color: {t['sub-label']}; {font('settings-label')} font-weight: 500; }}

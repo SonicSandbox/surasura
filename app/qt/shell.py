@@ -63,7 +63,7 @@ from app.services import standing as standing_service
 from app.services import window_idle
 from app.qt import covers as qcovers                      # --- W3.2 Q6: the titles' own pictures
 
-TABS = ("current", "finished", "needs", "settings")
+TABS = ("current", "finished", "stats", "needs", "settings")
 STATE_FILE = "window_state.json"
 STATE_VERSION = 1
 DEFAULT_SIZE = (1280, 800)
@@ -206,6 +206,44 @@ class Services:
         chips = getattr(library, "chips", None)
         if chips is not None and getattr(chips, "language", None) == language:
             chips.known_moved()
+        self._rebank_stats(language)
+
+    _bank_lock = threading.Lock()
+    _bank_running = False
+    _bank_again = False
+    _bank_language = None
+
+    def _rebank_stats(self, language):
+        """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
+        the learner has opened Stats), on its own thread — one at a time; asked again meanwhile, it reads once more
+        after. Never on the window's thread, never at a quit."""
+        if self.closing.is_set():
+            return
+        with self._bank_lock:
+            self._bank_language = language                # asked again meanwhile: the newest language is read
+            if self._bank_running:
+                self._bank_again = True
+                return
+            self._bank_running = True
+
+        def run():
+            from app.services import stats
+            while True:
+                with self._bank_lock:
+                    language = self._bank_language
+                try:
+                    if not self.closing.is_set():
+                        stats.rebank(language, self.settings.get(),
+                                     stats.live_numbers(getattr(self, "writer", None), language))
+                except Exception as e:
+                    applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
+                with self._bank_lock:
+                    if not self._bank_again:
+                        self._bank_running = False
+                        return
+                    self._bank_again = False
+
+        threading.Thread(target=run, name="stats-bank", daemon=True).start()
 
     def has_duties(self):
         return None not in (self.controller, self.updates, self.automation, self.chores)
@@ -2061,6 +2099,8 @@ class ShellWindow(QMainWindow):
     def _page(self, name):
         if name == "settings":
             return self._settings_holder()
+        if name == "stats":
+            return self._stats_holder()
         if self.services.library is None or name not in screens.PAGES:
             return self._waiting_page(name)
         return screens.make_page(name, language=self.language)
@@ -2073,6 +2113,29 @@ class ShellWindow(QMainWindow):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         self.settings_page = None
+        return page
+
+    # --- the Stats tab (the user's mock, 2026-12-17): mounted the first time its tab shows, as Settings ------------- #
+    def _stats_holder(self):
+        page = QWidget()
+        page.setObjectName("page-stats")
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.stats_page = None
+        return page
+
+    def mount_stats(self):
+        """The Stats page in its tab (once), following the window's language from then on (`_show_switched` asks each
+        page's `set_language`: the holder hands it on). -> the page."""
+        if self.stats_page is not None:
+            return self.stats_page
+        from app.qt import stats_page
+        holder = self.page_widgets["stats"]
+        page = stats_page.StatsPage(self, self.language, parent=holder)
+        holder.layout().insertWidget(0, page, 1)          # above the bottom edge every page carries
+        holder.set_language = page.set_language
+        self.stats_page = page
         return page
 
     def mount_settings(self):
@@ -2647,6 +2710,8 @@ class ShellWindow(QMainWindow):
             button.setChecked(True)
         if name == "settings":
             self.mount_settings()                              # W3.3 P7: made the first time it shows
+        elif name == "stats":
+            self.mount_stats()
         self.vein.go(button)                                   # W3.1a: the vein travels; the page is there at once
         self.pages.setCurrentWidget(self.page_widgets[name])
         if self.services.library is not None:                 # W2.2: the other tabs' first screens, ahead
@@ -3158,6 +3223,8 @@ class ShellWindow(QMainWindow):
         self._words_anki()                                 # Hover-W: Anki's standing read once, after the first paint
         if self.current_tab() == "settings":
             self.mount_settings()                             # W3.3 P7: the window came back on its Settings tab
+        elif self.current_tab() == "stats":
+            self.mount_stats()                                # ... or on its Stats tab
         from app.qt import first_run                          # W3.5 part 3: the setup wizard over the window, first run
         first_run.host(self)                                  # (never raises; nothing when setup is finished)
 

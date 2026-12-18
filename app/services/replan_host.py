@@ -73,9 +73,32 @@ def journey_pending(language):
     with store:
         if store.journey_pending():
             return True
+    if engine_moved(language):
+        return True
     from app import analyzer, run_args, settings_manager
     args = run_args.analyzer_args(settings_manager.load_settings(strict=True), language)
     return not analyzer.report_is_current(args, language)
+
+
+def engine_moved(language):
+    """FIRST-START (Sonic's yes, 2026-12-18): the list was written by another engine or plan format — the first start
+    after every update (UPDATE-START's `stale: engine` / `stale: format`, read the same way: the plan's first line,
+    `plan_engine.check` asked of the header alone). The keeper then runs its one warm Generate by itself, as it does for
+    a moved order; before, the list showed *out of date* until a press. False with no plan, another language's, or one
+    that can't be read. A worker's."""
+    try:
+        from app import analyzer, plan_engine
+        from app.path_utils import get_user_file
+        import os
+        header = plan_engine.read_header(os.path.join(get_user_file("results"), analyzer.PLAN_FILE),
+                                         formats=plan_engine.FORMATS, whole=False)
+        if header is None or header.get("language") != language:
+            return False
+        light = plan_engine.Plan(header, [], [], [], [], None)
+        verdict = plan_engine.check(light, language, analyzer.engine_id(), None, None)
+        return verdict is not None and verdict[0] == "generate-first" and verdict[1] in ("format", "engine")
+    except Exception:
+        return False
 
 
 def _automation_on(settings, language):

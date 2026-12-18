@@ -177,6 +177,7 @@ class Services:
         self.restarted = False            # alpha 4 M6: this start is *Restart now*'s (`RESTARTED`): Anki isn't opened
         self._look_after_setup = False    # B-10: the start's look held while the setup wizard is up (AD-8)
         self._look_after_pause = False    # Kantan-G: the start's look held while Anki's circle is paused (its resume)
+        self._look_after_reread = False   # FIRST-START: the start's look held while every file is read again
         self._sync_owed = False           # the start's forced known-words sync, owed to the start's look (IK-2)
         self._session_lock = threading.Lock()
         self._session_running = False     # a session look under way (one at a time)
@@ -490,11 +491,34 @@ class Services:
         stops all a circle runs by itself), none: no Anki opened, no AnkiWeb sync; it waits for the first focus look
         after the circle's resume (`_focus_look`). Connect is still kicked as the look's end would (Haya-CL): its own
         Anki steps read the pause."""
+        from app.services import gentle as gentle_module
+        if gentle_module.rereading() is not None:     # FIRST-START: the look, its sync and Connect's kick after the
+            self._look_after_reread = True            # whole re-read (`reread_changed`)
+            return
         if phase_service.ANKI in self.paused:
             self._look_after_pause = True
             threading.Thread(target=self._kick_connect, name="connect-kick", daemon=True).start()
             return
         self._opening_look(session)
+
+    def reread_changed(self, stage):
+        """(The scheduler's watcher; FIRST-START.) The whole re-read ended (`stage` None): the start's look it held —
+        Anki's look and sync, Connect's kick (B-10's and Kantan-G's way, on the settings as they are now) — then
+        everything a return to the window asks. Returns at once."""
+        if stage is not None:
+            return
+
+        def go():
+            with self._quit_lock:
+                held, self._look_after_reread = self._look_after_reread, False
+                if not held or not self.started or self.closing.is_set():
+                    held = False
+                session = self._session_settings() if held and not self.setup_open.is_set() else None
+                if session is not None:
+                    self._opening_look_unless_paused(session)
+            if self.started and not self.closing.is_set():
+                self.activated()
+        threading.Thread(target=go, name="reread-ended", daemon=True).start()
 
     def _kick_connect(self):
         try:
@@ -5304,9 +5328,28 @@ def open_services(settings=None, freeze_gc=False, **kw):
             from app.services import gentle as gentle_module
             services.gentle = gentle_module.Gentle(services.registry,
                                                    lambda: settings_service.thaw(settings.get())).attach()
+            services.gentle.on_reread(services.reread_changed)
+            threading.Thread(target=reread_check, args=(services.gentle, language, settings), name="reread-check",
+                             daemon=True).start()
         except Exception as e:
             applog.log("shell", f"the gentle scheduler: {e!r}")
     return services
+
+
+def reread_check(gentle, language, settings):
+    """(A thread, before the boot.) FIRST-START: the token store must be read whole (`token_index.whole_read_needed`:
+    an update's schema, or another tokenizer identity) → the scheduler's re-read (`Gentle.reread`). A read-only PRAGMA
+    and one meta row; the first writable open (the indexer's check, 1.5 s after the boot) drops an old schema's store,
+    and a store so emptied still answers yes. Never raises."""
+    try:
+        from app import token_index
+        from app.zh_script import effective
+        now = settings_service.thaw(settings.get())
+        script = effective(language, now.get("zh_script", "asis"))
+        if token_index.whole_read_needed(language, token_index.build_signature(language, script=script, settings=now)):
+            gentle.reread(language)
+    except Exception as e:
+        applog.log("shell", f"the re-read check: {e!r}")
 # --- end W3.2 P0 ---------------------------------------------------------------------------------------------------- #
 
 

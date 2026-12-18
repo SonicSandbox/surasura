@@ -5468,6 +5468,11 @@ def _backfill_sidecars(results_dir):
 # (E1.3, E3.1). Written last, just before the run's stamp, atomically: a run that dies between the two leaves a plan
 # whose run_signature no stamp matches. Never fails a Generate.
 PLAN_FILE = "plan.json.gz"
+# FIRST-START (3.0.29): when a run read the known words and the lists, kept in the token store's meta as
+# "<run signature>|<time.time_ns()>" — never in the plan (its bytes stay the same for the same inputs). The window's
+# numbers leave out a word marked after it (`moves.Numbers._marks_since`): a ✓ made while a Generate ran no longer
+# shows as new again once that Generate's list lands, until the follow-up Generate.
+MARKS_READ_META = "marks_read"
 PLAN_FORMAT = 5 if plan_rules.SENTENCE_TABLE >= 2 else 4
                                 # 2 (E2.2, D8): every list word's spelling counts (`spell`), its phrase rows' entries;
                                 # 3 (F7): the rows' example-sentence pools, so the order's re-pick is the Generate's;
@@ -7974,6 +7979,7 @@ def main():
     # known-words (a ~3 MB JSON), the ignore lists, or the frequency-list CSVs. A "nothing changed"
     # skip needs none of those, and on a big library that content-loading is the bulk of a skip's
     # wasted time. (They're loaded further down, only once we know a real run is happening.)
+    _marks_read_ns = time.time_ns()     # FIRST-START: a mark after this is newer than this run's list (MARKS_READ_META)
     _known_sig = _token_index.known_signature(known_file, script)   # stat only (no tokenizer, no 3MB read)
     print(f"Scanning for {language} frequency lists in {user_files_dir}...")
     available_freq_lists = discover_yomitan_frequency_lists(user_files_dir, language)   # paths only
@@ -10419,6 +10425,7 @@ def main():
         try:
             if _run_sig:
                 _store.set_meta("last_run_signature", _run_sig)
+                _store.set_meta(MARKS_READ_META, f"{_run_sig}|{_marks_read_ns}")
             if args.static:
                 _store.set_meta("last_render_sig", signed_render(args, _drawn, not _report_failed, _made, _settings))
         except Exception:

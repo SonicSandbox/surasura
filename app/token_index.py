@@ -697,6 +697,32 @@ def open_reader(language, path=None):
     return store
 
 
+def whole_read_needed(language, signature, path=None):
+    """FIRST-START (3.0.29): must every file of `language` be read again — the store there, but built by another schema
+    (`PRAGMA user_version`; the first writable open drops it whole) or under another tokenizer identity than
+    `signature` (`build_signature`; none yet: a store the drop emptied, or a re-read a quit cut short — `reconcile` is one
+    transaction)? One PRAGMA and one meta row, read only: the store is never made, dropped nor written. False with no
+    store (a first install: setup's own load screen) or one that can't be read (the store's own heal)."""
+    db_path = path or store_path_for(language)
+    if not os.path.exists(db_path):
+        return False
+    try:
+        from pathlib import Path
+        c = sqlite3.connect(Path(os.path.abspath(db_path)).as_uri() + "?mode=rw", uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return False
+    try:
+        c.execute("PRAGMA query_only=ON")
+        if c.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            return True
+        row = c.execute("SELECT value FROM meta WHERE key='build_sig'").fetchone()
+        return row is None or row[0] != signature
+    except sqlite3.Error:
+        return False
+    finally:
+        c.close()
+
+
 # SQLite's primary result codes (Python 3.11's sqlite3.SQLITE_*), read from an error's `sqlite_errorcode`.
 _BUSY_CODES = (5, 6, 15)        # SQLITE_BUSY, SQLITE_LOCKED, SQLITE_PROTOCOL
 _DAMAGE_CODES = (11, 26)        # SQLITE_CORRUPT, SQLITE_NOTADB
@@ -3998,9 +4024,16 @@ def _free_memory_mb():
         return None
 
 
+EVERY_CORE_ENV = "SURASURA_EVERY_CORE"     # FIRST-START: the window's whole re-read, for that one indexer run
+
+
 def every_core():
     """K5 C4 (alpha 4): Settings' *Use every core* (`use_every_core`, off): the indexer's and a look's pools take every
-    logical CPU instead of half. Unreadable settings: off."""
+    logical CPU instead of half. Unreadable settings: off. FIRST-START (3.0.29): the indexer the window starts for a
+    whole re-read after an update takes every core whatever the setting says (EVERY_CORE_ENV in its environment: the
+    rest of Surasura waits for it), the learner's setting untouched."""
+    if os.environ.get(EVERY_CORE_ENV) == "1":
+        return True
     try:
         from app import settings_manager
         return bool(settings_manager.load_settings().get("use_every_core", False))

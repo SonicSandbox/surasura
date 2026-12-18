@@ -577,8 +577,8 @@ OPENERS += [
 ]
 
 # row 4: Koe and YouTube — each module's own window, imported only when its door is pressed; shown as the Tk dashboard
-# showed them: the downloader with `enable_youtube_transcripts`, the preview with `enable_youtube_preview`, Speech
-# whenever revealed (the reveal line in settings.json, `modules.koe`, true or false).
+# showed them: the downloader with `enable_youtube_transcripts`, Speech whenever revealed (the reveal line in
+# settings.json, `modules.koe`, true or false). The preview's door retired with it (PREVIEW-RETIRE, 3.0.28).
 
 
 def _koe_door(settings, _language):
@@ -774,19 +774,9 @@ def _arrived(shell, relay, counts, then=None, quiet=False):
 # --- end W3.2 B
 
 
-def _open_preview(shell):
-    from modules.youtube_downloader import open_preview
-    services = getattr(shell, "services", None)
-    if services is not None:
-        services.journey_brought("youtube-preview")   # A: it scores against the list: a catch-up owed to moves now
-    return open_preview(shell)
-
-
 OPENERS += [
     Opener("youtube-downloader", strings.DOOR_TRANSCRIPTS, strings.DOOR_TRANSCRIPTS_TIP,
            lambda s, _l: bool(s.get("enable_youtube_transcripts")), _open_downloader, module="youtube_downloader"),
-    Opener("youtube-preview", strings.DOOR_PREVIEW, strings.DOOR_PREVIEW_TIP,
-           lambda s, _l: bool(s.get("enable_youtube_preview")), _open_preview, module="youtube_downloader"),
     Opener("koe", strings.DOOR_SPEECH, strings.DOOR_SPEECH_TIP, _koe_door, _open_koe, module="koe"),
 ]
 

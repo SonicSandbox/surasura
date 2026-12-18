@@ -1,15 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # YouTube module (optional)
 
-Two opt-in YouTube features (which also take **bilibili.tv** links), in one self-contained,
-**lazy-imported** module — Surasura runs normally if this folder is absent:
+The **Transcript Downloader** (it also takes **bilibili.tv** links), in one self-contained, **lazy-imported** module —
+Surasura runs normally if this folder is absent: it pulls clean `.txt` transcripts into the active language's
+**Processed** folder.
 
-1. **Transcript Downloader** — pull clean `.txt` transcripts into the active language's **Processed** folder.
-2. **Preview Against Library** — paste a link and see its Vocab Journey scored against your existing library, fast, without a full re-run.
-
-> This module is intentionally **not tracked by git** (`modules/*` in `.gitignore`)
-> and is **excluded from the build** unless `enable_youtube_transcripts` or
-> `enable_youtube_preview` is on.
+> The **Preview Against Library** (a link scored against your library before you add it) was retired in 3.0.28; a
+> video's score is planned for 鵜 Ukai instead.
+>
+> The module is bundled when the build config's `youtube_downloader` is on (`packaging/Surasura.spec`).
 
 ## Transcript Downloader (red ▶, in Library Content)
 - Drives the official **standalone `yt-dlp`** binary via its CLI. The binary is managed in
@@ -61,37 +60,17 @@ Two opt-in YouTube features (which also take **bilibili.tv** links), in one self
   first video, the rest and a video added later all land in the list's order. Setup reads a `watch?v=X&list=Y` link as
   its list (X's place known; X alone when the list can't be read).
 
-## Preview Against Library (red ▷, next to Generate Journey)
-- Scores one video (or playlist) against your **last full run** — no library re-scan. Reuses
-  the analyzer's tokenizer + your known/ignore/blacklist/graduated sets, then overlays each
-  word's **library leverage** from the cached frequency map.
-- **Threshold-aware:** keeps a word if `library + in-video` counts meet your min-frequency, so
-  below-threshold words the video pushes over still appear.
-- **Example sentences:** the video's own sentence first, then the curated i+1 sentences your
-  last run already found for that word (from `priority_learning_list.csv`) fill the rest.
-- **Low-leverage cue:** words scoring under 10 get the report's example-sentence left line
-  recolored red (see `templates/web_app.html`).
-- Opens in the **same report UX** (cached ignore / completed / sort), honoring "open in app window".
-- Optional **"add to front"** (off by default): copies the transcript to HighPriority position 1
-  and prepends the manifest — file only, never marks words known.
-- **Guards:** refuses a video already in the library (by `[id]`, filename scan); one self-cleaning
-  temp workspace; on-brand playlist prompt (full vs. single); auto-runs a full analysis first if no cache.
-
 ## Layout
 | File | Purpose |
 |---|---|
 | `gui.py` | Downloader Toplevel (Surasura-branded, threaded, queue-logged) |
 | `downloader.py` | Core: caption parsing, naming, grouping, CLI driving |
 | `ytdlp_manager.py` | Locate / download / self-update the yt-dlp binary |
-| `preview.py` | Preview engine: scoring, library-context merge, report generation, commit-to-front |
-| `preview_gui.py` | Preview Toplevel (link input, branded playlist prompt) |
 | `tests/` | Pure-logic unit tests (no network): `pytest modules/youtube_downloader/tests` |
 
 ## Settings & build
 - `enable_youtube_transcripts` (default **true**) — shows the red **▶ YouTube** button in the
   Content Manager.
-- `enable_youtube_preview` (default **false**) — shows the red ▷ preview button, **and** makes a
-  full run write `results/library_frequency.json` (the compact, below-threshold-inclusive cache the
-  preview scores against). Writing it is gated on this toggle, so normal runs are unaffected.
 - `youtube_risk_acknowledged` (default **false**) — remembers the one-time acknowledgment.
-- Either feature toggle being on bundles the module at build time (`packaging/Surasura.spec`).
+- `enable_youtube_preview` is retired (3.0.28): a settings.json that still holds it is read as before and the key
+  ignored — no run, window or build reads it.

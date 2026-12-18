@@ -394,11 +394,11 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
         return real(fn, *a, then=then, failed=failed, **k)
     monkeypatch.setattr(st.bridge, "run_in_worker", held)
     # (1400 wide: the column takes Space's head at the test platform's wide font metrics)
-    page, store = make_page(dict(ALL_ON, enable_youtube_preview=False), "ja", size=(1400, 500))
+    page, store = make_page(dict(ALL_ON, youtube_hear_auto=False), "ja", size=(1400, 500))
     st.open_tool(page, "youtube")
     for _ in range(3):
         QApplication.processEvents()
-    slab, view = page.slabs["tools"], page.rows["enable_youtube_preview"]
+    slab, view = page.slabs["tools"], page.rows["youtube_hear_auto"]
     assert len(asks) == 1 and slab.space.space is None
     vp, bar = page.scroll.viewport(), page.scroll.verticalScrollBar()
     bar.setValue(view.mapTo(page.body, QPoint(0, 0)).y() - vp.height() // 2)
@@ -417,7 +417,8 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
     watch = Watch()
     view.installEventFilter(watch)
     if flipped:
-        change(view.controls[0], True)                    # its door shown (it keeps its room: the row never grows)
+        change(view.controls[0], True)                    # its switch flipped (PREVIEW-RETIRE: the row was the
+        #                                                   preview's, its door shown; now YouTube's next switch)
         store.land()
     found = tools_space.Space({"covers": FOUND.sizes["covers"], "hato": FOUND.sizes["hato"]}, FOUND.free, 0.4)
     asks[0](found)

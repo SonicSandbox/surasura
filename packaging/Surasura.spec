@@ -69,7 +69,7 @@ enable_irodori = modules.get("irodori") is True
 print("BUILD CONFIG: Excluding Immersion Architect module (sunset, RD-D9)")
 excluded_modules.append('modules.immersion_architect')
 
-# YouTube Downloader (transcripts and the preview both live in modules.youtube_downloader): bundled when the build
+# YouTube Downloader (the transcripts; the preview retired in 3.0.28): bundled when the build
 # config names it; its runtime toggles still hide it from a user who hasn't turned it on.
 if not enable_youtube:
     print("BUILD CONFIG: Excluding YouTube Downloader module (build_config: youtube_downloader off)")
@@ -216,10 +216,6 @@ if enable_irodori:
     datas.append((os.path.join(irodori_dir, 'voices'), 'modules/irodori/voices'))
     hiddenimports += ['modules.irodori.' + m for m in ('runtime', 'server', 'voice', 'make', 'queue', 'writer',
                                                        'listen', 'hear', 'setup', 'sound', 'qt_setup')]
-
-# The transcripts preview's scoring child (`youtube_preview`, app_entry.py): the 3.0 window runs it as its own process.
-if enable_youtube:
-    hiddenimports.append('modules.youtube_downloader.preview')
 
 tmp_ret = collect_all('unidic_lite')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

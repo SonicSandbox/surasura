@@ -518,8 +518,6 @@ SHARED_READERS = {
     ("the list file", "app/services/journey.py", "_lists"): "the journey reads both lists",
     ("the list file", "app/static_html_generator.py", "<module>"): "the report's pages read the list",
     ("the list file", "modules/junban/reposition.py", "<module>"): "Junban's order reads the list",
-    ("the list file", "modules/youtube_downloader/preview.py", "library_contexts_path"):
-        "the YouTube preview ranks by the list",
     # --- the deck
     ("the deck", "app/cli/verbs.py", "deck_aside"): "the CLI's re-sort: 順's scope check",
     ("the deck", "app/cli/verbs.py", "_junban_auto"): "the CLI's re-sort: the deck's new cards a day",
@@ -553,8 +551,6 @@ SHARED_READERS = {
                                                          "not a card's word",
     ("the known test", "app/sentence_corpus.py", "collect._is_known"):
         "a word key known or readable by the list's view (`LearningView.readable`) — the list's test, not a card's",
-    ("the known test", "modules/youtube_downloader/preview.py", "analyze_transcript.is_known"):
-        "a word key known by the analyzer's rule — the list's test, not a card's",
     ("the known test", "app/cli/verbs.py", "_known_test"): "a word key (lemma, reading) known by the analyzer's rule "
                                                            "(the YouTube preview's) — the list's test, not a card's",
     # --- the review check: a look in the same request as the cards it guards (one answer), judged by the owner

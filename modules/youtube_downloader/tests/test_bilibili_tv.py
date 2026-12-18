@@ -30,7 +30,6 @@ from unittest.mock import patch
 import pytest
 
 from modules.youtube_downloader import downloader as core
-from modules.youtube_downloader import preview as pv
 
 EP_URL = "https://www.bilibili.tv/en/play/2410703/30646923"
 SEASON_URL = "https://www.bilibili.tv/en/play/2410703"
@@ -300,38 +299,3 @@ def test_a_season_gets_its_own_folder_and_loose_episodes_no_unknown_folder(tmp_p
     assert targets["LINK CLICK 3 (playlist)"] == [SEASON_URL]
     assert sorted(targets["<Processed>"]) == sorted([EP_URL, "https://www.bilibili.tv/en/play/2410703/30646924"])
     assert "Unknown" not in targets
-
-
-# ---- Preview ---------------------------------------------------------------------------------- #
-
-@pytest.mark.parametrize("url, vid", [
-    (EP_URL, "bilibili-30646923"),
-    ("https://www.bilibili.tv/en/video/2044137234?bstar_from=bstar-web", "bilibili-2044137234"),
-    (SEASON_URL, None),                         # a season is a playlist, not one video
-    (YT_URL, "dQw4w9WgXcQ"),
-])
-def test_preview_recognises_the_link(url, vid):
-    assert pv.extract_video_id(url) == vid
-
-
-def test_preview_refuses_an_episode_already_in_the_library(tmp_path):
-    folder = tmp_path / "zh" / "Processed" / "LINK CLICK 3 (playlist)"
-    folder.mkdir(parents=True)
-    (folder / "E7 [bilibili-30646923].txt").write_text("欢迎光临时光照相馆。", encoding="utf-8")
-    with patch.object(pv, "get_data_path", lambda language: str(tmp_path / language)):
-        assert pv.video_in_library(pv.extract_video_id(EP_URL), "zh")
-        assert not pv.video_in_library(pv.extract_video_id(EP_URL.replace("923", "924")), "zh")
-
-
-def test_preview_badge_opens_the_episode_page(tmp_path, monkeypatch):
-    transcript = tmp_path / "E7 [bilibili-30646923].txt"
-    transcript.write_text("欢迎光临时光照相馆。", encoding="utf-8")
-    with open(core.sidecar_path(str(transcript)), "w", encoding="utf-8") as f:
-        json.dump({"video_id": "30646923", "url": EP_URL, "cues": [["欢迎光临时光照相馆", 1]]}, f)
-    monkeypatch.setattr("app.static_html_generator._load_source_map", lambda: {})
-    words = [{"Word": "照相馆", "Context 1": "欢迎光临时光照相馆。", "Src 1": pv.VIDEO_SOURCE}]
-
-    table = pv._resolve_preview_sources([(transcript.name, words, str(transcript))],
-                                        {"target_language": "zh", "source_display": "icon"})
-    assert table[words[0]["Src 1"]][1] == "bilibili"
-    assert table[words[0]["Src 1"]][4] == EP_URL

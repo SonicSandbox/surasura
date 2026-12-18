@@ -6906,7 +6906,8 @@ def settings_signature(settings, language):
         "anki_sync_delay_min",
         # Optional-module switches that change what the app SHOWS, never what a run computes.
         # (`enable_youtube_preview` joined them at ENGINE_REVISION 11: every run now writes the
-        # library_frequency.json it used to switch on.)
+        # library_frequency.json it used to switch on. Retired with the YouTube preview, PREVIEW-RETIRE 3.0.28: out
+        # of every default, kept here so a settings.json that still holds it — either value — signs the same run.)
         "hide_satoru", "enable_youtube_transcripts", "youtube_risk_acknowledged",
         "bilibili_cookies", "bilibili_risk_acknowledged",      # BILIBILI: the downloader's sign-in, never a run
         "youtube_hear_auto",            # Michi-YT3: a video heard before it comes in — a run reads the files, not it

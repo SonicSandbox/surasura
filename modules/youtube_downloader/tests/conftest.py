@@ -44,7 +44,7 @@ def network_guard():
 @pytest.fixture(autouse=True)
 def _isolate_library_store(tmp_path, monkeypatch):
     """The library store (2.5) keys its database by SURASURA_TEST_ROOT, which this suite's tests never set: they
-    patch only the preview's own paths (Library_Store_Spec K5). Without one, a store opened under pytest refuses.
+    patch only their own paths (Library_Store_Spec K5). Without one, a store opened under pytest refuses.
     The variable also moves the bundled resources (get_base_path), so the report templates come along, as in the
     core suite's conftest."""
     import shutil
@@ -55,15 +55,3 @@ def _isolate_library_store(tmp_path, monkeypatch):
         shutil.copytree(src, str(root / "templates"))
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(root))
 
-
-@pytest.fixture(autouse=True)
-def _preview_workspaces_in_the_tests_folder(tmp_path, monkeypatch):
-    """A preview's workspaces are made in the test's own folder, never %TEMP%: a test never touches (or removes) the
-    workspace of a preview the user has open (AD4-6)."""
-    import tempfile
-    from modules.youtube_downloader import preview
-    folder = tmp_path / "preview_workspaces"
-    folder.mkdir()
-    monkeypatch.setattr(preview, "new_workspace", lambda: tempfile.mkdtemp(prefix="surasura_preview_", dir=str(folder)),
-                        raising=False)
-    monkeypatch.setattr(preview, "workspace", lambda: str(folder / "surasura_preview"))

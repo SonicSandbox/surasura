@@ -190,7 +190,7 @@ def test_the_loop_renders_again_after_a_failed_render_and_adds_the_card_beside_t
 @pytest.mark.parametrize("lang", ["ja", "zh"])
 def test_a_render_that_fails_twice_fails_the_job_as_any_and_never_mines(ledger, tmp_path, monkeypatch, lang):
     # Why: a failure that stays (a video that can't be read) ends as any job's second failure does — named once in
-    # *Needs you* as Anki Miner's failure, *Try again* renders again — never as `mine`'s refused duplicate.
+    # *Needs you* (its word's line: UKAI-FOLLOW), *Try again* renders again — never as `mine`'s refused duplicate.
     anki = _card(Anki(), lang)
     row = _simple_swap(ledger, lang, anki, monkeypatch)
     real = _steps(tmp_path, monkeypatch, anki, None)
@@ -210,3 +210,43 @@ def test_a_render_that_fails_twice_fails_the_job_as_any_and_never_mines(ledger, 
     assert got["state"] in (swap.ASKED, swap.QUEUED) and got["new_note"] is None
     assert row["item_id"] in json.loads(got["tried"] or "[]"), "the failed episode counted as tried"
     assert not any(op[0] == "add_note" for op in anki.log)
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+@pytest.mark.parametrize("named", [True, False])
+def test_a_swap_failed_twice_names_its_word_and_the_next_episode_in_needs_you(ledger, tmp_path, monkeypatch, lang,
+                                                                              named):
+    # Why: a swap's second failure is not an episode's cards stopped half way (*Try again makes the rest*): it is one
+    # word's new sentence, and the swap asks another episode next by itself — the line says which word and what comes
+    # next (UKAI-FOLLOW item 4; PROVISIONAL words). A pick that kept no word reads "Its".
+    anki = _card(Anki(), lang)
+    row = _simple_swap(ledger, lang, anki, monkeypatch)
+    real = _steps(tmp_path, monkeypatch, anki, None)
+    _renders(monkeypatch, _rendered(tmp_path, lang), fails=99)
+    word = _words(lang)[0]["word"]
+    steps = _LoopSteps(str(tmp_path / "loop"), real, word)
+    job = _mining(ledger, lang, row, steps)
+    if not named:
+        ledger.set_state(job["id"], "mining", picked=dict(ledger.picked(job["id"]), words=[]))
+        job = ledger.job_by_id(job["id"])
+    with pytest.raises(runner._Finished):
+        runner._fail_mining(steps, ledger, lang, job)
+    [need] = [n for n in ledger.needs(lang) if n["job_id"] == row["job_id"]]
+    title = steps.title(lang, job) or "An episode"
+    assert need["kind"] == "mine-failed", "Try again stays the row's way on"
+    assert need["say"] == runner.SWAP_FAILED_SAY.format(title=title, whose=f"{word}'s" if named else "Its")
+    assert ("⇄ " + word + "'s new sentence" in need["say"]) is named and "another episode is tried next" in need["say"]
+    assert "Anki Miner stopped twice" not in need["say"]
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_an_episodes_job_failed_twice_keeps_anki_miners_own_line(ledger, tmp_path, lang):
+    # Why: only a swap's job reads as a word's new sentence; any other episode's second failure keeps its line.
+    steps = FakeSteps(str(tmp_path))
+    job = ledger.job_by_id(ledger.queue(lang, 7, "user", None, store_id="store-1"))
+    ledger.set_state(job["id"], "mining", picked=dict(PICKED, words=_words(lang)))
+    job = ledger.job_by_id(job["id"])
+    with pytest.raises(runner._Finished):
+        runner._fail_mining(steps, ledger, lang, job)
+    [need] = [n for n in ledger.needs(lang) if n["job_id"] == job["id"]]
+    assert need["say"] == runner.MINE_FAILED_SAY.format(title=steps.title(lang, job) or "An episode")

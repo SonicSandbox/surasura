@@ -58,6 +58,9 @@ OFF = "Surasura's YouTube downloader is off: turn on YouTube transcripts in Sett
 TICK = ("Surasura's YouTube downloader needs your OK first: open + Add → YouTube… in Surasura and tick "
         "“I understand the risks”.")
 RISK_KEY = "youtube_risk_acknowledged"          # the downloader's own tick: one setting, also set from Ukai (v8)
+# Ukai ⚙'s line under that tick, what the OK is for there (UKAI-FOLLOW, Sonic 2026-12-17: a line of its own — the
+# tip's first line named bilibili.tv, which Ukai never sends; PROVISIONAL)
+RISK_NOTE = "⏳ YouTube videos from Ukai wait for this tick"
 RUNNING = "These links are being downloaded already: their transcripts come into New arrivals as they're read."
 NO_LIBRARY = "No library is open in Surasura: send them again once one is."
 STARTED = "YouTube links from Ukai: downloading their transcripts ({n} links)…"
@@ -83,6 +86,10 @@ STILL_ADDING = "its transcript is still coming: send it again later"
 KEPT_BRIEF = "in Removed: watched too briefly to bring back"
 PUT_BACK_LABEL = "鵜 Watched {minutes} min or more: {title} put back"      # (PROVISIONAL)
 AUTO_OFF = "Add YouTube videos I open is off in Surasura's Settings."             # (PROVISIONAL)
+# ↩ Put back from Ukai (UKAI-FOLLOW, contract 9; Sonic's yes 2026-12-17): the Put back's label in the bar and its Undo,
+# and the 409's words for a video in no Removed (PROVISIONAL)
+PUT_BACK_ASKED = "鵜 ↩ Put back from Ukai: {title}"
+NOT_REMOVED = "This video isn't in Surasura's Removed any more."
 NOT_JAPANESE = "Surasura's open library isn't Japanese: Ukai adds only Japanese videos."
 LANDING_GRACE = 30.0                    # seconds after a run ends while its items may still be landing (`running`)
 
@@ -130,12 +137,18 @@ def watch_id(url):
     return ids[0]
 
 
-def report(body):
-    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended). Raises Bad."""
-    video, seconds, ended = body.get("video"), body.get("seconds"), body.get("ended", False)
+def video_of(body):
+    """A body's `video`: a YouTube video's id (11 of A-Z a-z 0-9 - _), under schema 1. Raises Bad."""
+    video = body.get("video")
     if body.get("schema") != SCHEMA or not isinstance(video, str) or len(video) != 11 or \
             not all(c.isascii() and (c.isalnum() or c in "-_") for c in video):
         raise Bad("video must be a YouTube video's id")
+    return video
+
+
+def report(body):
+    """`POST /v1/youtube/watched`'s body -> (video, seconds, ended). Raises Bad."""
+    video, seconds, ended = video_of(body), body.get("seconds"), body.get("ended", False)
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= MAX_SECONDS:
         raise Bad("seconds must be the seconds watched")
     if not isinstance(ended, bool):
@@ -245,11 +258,13 @@ def short_watch(store, language, video, seconds, ended, minutes, landed):
     return (row["id"], row["title"] or video, seen[1]), None
 
 
-def removed(held, video):
+def removed(held, video, unless_here=False):
     """`video`'s entry in `held`'s library's Removed (`stats.removed_of`: taken out by his Remove or the short watch,
     not put back, its file still able to come back), or None — an automatic add never runs the downloader for it: Ukai
-    follows it instead, and a real watch puts it back (`watched_route`). Read on this thread (a handle of its own,
-    closed after). Raises door.RouteError 503 *busy* when the store can't be read now."""
+    follows it instead, and a real watch puts it back (`watched_route`). `unless_here`: None too while the video is in
+    the library again (downloaded since under a new name: the stats' own rule, never put back beside itself). Read on
+    this thread (a handle of its own, closed after). Raises door.RouteError 503 *busy* when the store can't be read
+    now."""
     from app import door
     from modules.ukai import stats
     if getattr(held.opener, "data_dir", None) is None:
@@ -258,6 +273,9 @@ def removed(held, video):
     try:
         if store is None:
             raise door.RouteError(NO_LIBRARY, "busy", 503)
+        if unless_here and (store.paired_item(f"youtube:{video}") is not None
+                            or stats.item_of(store, "youtube", video) is not None):
+            return None
         return stats.removed_of(store, "youtube", video)
     except sqlite3.Error:
         raise door.RouteError("Surasura is busy: try again later", "busy", 503) from None
@@ -395,18 +413,11 @@ def risk_words():
         return None
 
 
-def risk_note(tip):
-    """What the tick lets through, in the downloader's own words: its tip's first "•" line (Ukai's ⚙ page shows it
-    under the tick, Sonic 2026-12-17; PROVISIONAL) -> str, or None when the tip has none."""
-    lines = [line[1:].strip() for line in (tip or "").split("\n") if line.startswith("•")]
-    return lines[0] if lines else None
-
-
 def risk_routes(settings, change):
     """`GET` and `POST /v1/youtube/risk` (paired; UKAI-TIDY, CONTRACT.md v8) -> (get, post): the downloader's risk
     tick, Surasura's one setting (`youtube_risk_acknowledged`), read and set from Ukai — Ukai keeps no copy. Each
     answers {"ticked", "words", "tip", "note", "why"}: the tick, the downloader's own words for it (`risk_words`: one
-    source; `note`, its tip's line of what it lets through: `risk_note`),
+    source; `note`, Ukai ⚙'s line of what it lets through: `RISK_NOTE`),
     and why Surasura would still refuse YouTube links (`refused`'s words; None when it would take them: Ukai offers
     *Send* only then). The POST's body {"schema": 1, "ticked": true|false} sets it as the downloader's window does,
     compared and queued in one step (`change`: `SettingsService.set_if`). 409 without the downloader; 400 a body it
@@ -417,7 +428,7 @@ def risk_routes(settings, change):
         words = risk_words()
         if words is None:
             raise door.RouteError(ABSENT, "refused", 409)
-        return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "note": risk_note(words[1]),
+        return {"ticked": held.get(RISK_KEY) is True, "words": words[0], "tip": words[1], "note": RISK_NOTE,
                 "why": refused(held)}
 
     def get(_call):
@@ -508,3 +519,37 @@ def watched_route(writer, settings, runs, landed=None):
         return {"removed": True, "why": None}
     return watched
 
+
+def put_back_route(writer, landed=None):
+    """`POST /v1/youtube/put-back` (paired; UKAI-FOLLOW, CONTRACT.md v9; Sonic's yes 2026-12-17, UKAI-TIDY Q2): his
+    *↩ Put back* in Ukai's YouTube popup, for a video in his Removed (`removed`: his Remove or the short watch's, its
+    file still in the trash) -> {"put_back": true}. The store's own Put back, as Removed's button (the writer's
+    `restore`, queued: its Undo sends it to Removed again), never the downloader run again. A press sent again before
+    the first lands queues nothing more (`claim_put_back`, the watch report's own). Back by his press, it is no longer
+    the automatic add the short watch acts on (`landed.forget`). 400 a body it can't take; 409 *refused* a video in no
+    Removed (`NOT_REMOVED`: in the library, never in it, or purged); 503 *busy* no library open, its store busy, or
+    read-only now. `landed`: the automatic adds seen landing (None: `LANDED`, the window's)."""
+    from app import door
+    landed = LANDED if landed is None else landed
+
+    def put_back(call):
+        try:
+            video = video_of(call.json(limit=MAX_REPORT))
+        except Bad as e:
+            raise door.RouteError(str(e), "body", 400) from None
+        held = writer()
+        if held is None:
+            raise door.RouteError(NO_LIBRARY, "busy", 503)
+        gone = removed(held, video, unless_here=True)   # (503 *busy*: no library, or its store busy)
+        if gone is None:
+            raise door.RouteError(NOT_REMOVED, "refused", 409)
+        key = (held.opener.data_dir, gone["trash_id"])
+        if not claim_put_back(key):
+            return {"put_back": True}               # (its Put back already queued)
+        if held.restore([gone["trash_id"]], label=PUT_BACK_ASKED.format(title=gone["title"] or video)) is None:
+            with _PUTTING_LOCK:
+                PUTTING.pop(key, None)
+            raise door.RouteError("Surasura's library is read-only now: try again later", "busy", 503)
+        landed.forget(held.language, video)
+        return {"put_back": True}
+    return put_back

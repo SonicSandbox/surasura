@@ -103,7 +103,7 @@ def test_ukai_reads_the_tick_with_the_downloaders_own_words_and_why_send_would_b
     status, got = _ask(door_, "GET", "/v1/youtube/risk")
     assert status == 200
     assert got == {"ok": True, "ticked": False, "words": qt_strings.RISK, "tip": qt_strings.RISK_TIP,
-                   "note": youtube.risk_note(qt_strings.RISK_TIP), "why": youtube.TICK}
+                   "note": youtube.RISK_NOTE, "why": youtube.TICK}
     door_.settings["enable_youtube_transcripts"] = False                  # the switch off: the tick alone won't do
     assert _ask(door_, "GET", "/v1/youtube/risk")[1]["why"] == youtube.OFF
     door_.settings.update(enable_youtube_transcripts=True, youtube_risk_acknowledged=True)
@@ -125,7 +125,7 @@ def test_a_tick_in_ukai_is_surasuras_own_setting_and_its_links_are_taken_at_once
     assert _ask(door_, "POST", "/v1/youtube", {"schema": 1, "urls": [LINK]}) == (200, {"ok": True, "queued": 1})
     assert door_.started == [[LINK]]
     hello = _ask(door_, "GET", "/v1/hello", token=None, origin=None)[1]
-    assert hello["contract"] == ukai.CONTRACT == 8
+    assert hello["contract"] == ukai.CONTRACT >= 8          # (v8 or later)
     assert not any("risk" in key for key in hello) and not any("risk" in key for key in hello["settings"])
 
 
@@ -170,14 +170,15 @@ def test_without_the_downloader_there_is_no_tick_to_give(door_, monkeypatch):
     assert door_.writes == []
 
 
-def test_the_note_under_ukais_tick_is_the_downloaders_own_line_of_what_it_lets_through(door_):
-    """Ukai's ⚙ page shows one line of what the OK is for (Sonic, 2026-12-17): the tip's first "•" line, never
-    Ukai's own wording — so an edit of the downloader's tip moves it too."""
+def test_the_note_under_ukais_tick_is_a_short_line_of_its_own_about_ukais_videos(door_):
+    """Ukai's ⚙ page shows one line of what the OK is for there (Sonic, 2026-12-17: its own short line). The
+    downloader's tip's first line named bilibili.tv, which Ukai never sends: the note now names only YouTube and Ukai,
+    starts with a glyph, and is short; still Surasura's words (Ukai keeps none of its own)."""
     got = _ask(door_, "GET", "/v1/youtube/risk")[1]
-    first = next(line for line in qt_strings.RISK_TIP.split("\n") if line.startswith("•"))
-    assert got["note"] == first[1:].strip() and got["note"] in qt_strings.RISK_TIP
-    assert "YouTube" in got["note"]
-    assert youtube.risk_note("no bullet here") is None and youtube.risk_note(None) is None
+    assert got["note"] == youtube.RISK_NOTE
+    assert "bilibili" not in got["note"].lower() and "YouTube" in got["note"] and "Ukai" in got["note"]
+    assert not got["note"][0].isalnum() and len(got["note"]) <= 60
+    assert got["note"] not in qt_strings.RISK_TIP, "a line of its own, not the tip's"
 
 
 def test_a_downloader_whose_words_cant_load_takes_no_links_from_ukai(door_, monkeypatch):

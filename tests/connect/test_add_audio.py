@@ -748,6 +748,19 @@ def _place_before(sentence, form, found):
     return hits[0] if len(hits) == 1 else None
 
 
+def _place_near_before(sentence, form, found):
+    """`place` since LINEUP-NEAREST, as passes over every cue — the reference: the three passes, but where the
+    sentence's own cues in a row say it whole (`near_walk`), only they answer, before a cue holding it."""
+    from tests.connect.test_lineup_nearest import near_walk
+    want = lineup.clean(sentence)
+    near = near_walk(found, want) if want else []
+    if not near or near[0][1] - near[0][0] < len(want) or any(c.text == want for c in found):
+        return _place_before(sentence, form, found)
+    hold = lineup.clean(form) if form else ""
+    hits = [found[k] for _a, _b, ks in near for k in ks if not hold or hold in found[k].text]
+    return hits[0] if len(hits) == 1 else None
+
+
 @pytest.mark.parametrize("language,names", [
     ("ja", ["placed_episode.srt", "repeated_lines.ja.srt", "utterances_sample.srt", "verses_sample.srt"]),
     ("zh", ["night_market.srt", "repeated_lines.zh.srt", "utterances_sample.srt"])])
@@ -776,7 +789,7 @@ def test_place_by_the_books_index_answers_as_the_three_passes_ja_and_zh(language
     for s in sentences:
         clean = lineup.clean(s)
         for form in (None, clean[:2], clean[-3:-1], "存在しない", "「" + clean[:2] + "」"):
-            want = _place_before(s, form, found)
+            want = _place_near_before(s, form, found)
             assert add_audio.place(s, form, book) == want, (s, form)
             assert add_audio.place(s, form, found) == want, (s, form)
             checked += want is not None

@@ -68,6 +68,8 @@ GOOD = ("A", "B")               # AB-Q4: grades whose cues cut cards (C / D: ano
 OWN = "transcript"              # Kura-AB3: a line-up that is the audiobook's own timed subtitle (`own`), never graded
 TRIES = 3                       # a line-up that failed this many times running is given up (the book mined as it is)
 MIN_CHARS = 8                   # a sentence this long (clean characters) or longer is found inside a longer one
+PLACE_RULE = 2                  # where `_first` puts a line (LINEUP-NEAREST: 2); a change places every line kept in
+                                # the journey's memo again (`play.book_lines`' stamp)
 # AB-Q5 (PROVISIONAL): SAMPLES places through the subtitle, ONE line each (review B-13: a 30 s window passed a subtitle
 # 10 s off — one line's clip holds another line's words once it is off by more than about a line), each a line of
 # SAMPLE_CHARS clean characters or more (a short line is too little to hear); MATCHES of them heard at MATCH or more
@@ -543,21 +545,56 @@ def place(line_text, spelling, found, unit=None):
 
 
 def _first(book, want):
-    """`place`'s look: the index of the book's first cue that is the clean line `want`, holds it (MIN_CHARS or longer)
-    or sits inside it (MIN_CHARS or longer), or None."""
+    """`place`'s look: the index of the cue that says the clean line `want` -> an index or None. LINEUP-NEAREST: the
+    book's first place that says it and nothing else — a cue that is it, or its cues in a row (a cue inside it,
+    MIN_CHARS or longer, with the cues around it saying the rest); else the first cue holding it (MIN_CHARS or longer:
+    the line with another's words); else, of the cues inside it, the one whose neighbours say the most of it
+    (`_near`), when one place does. Never a cue only because it comes first in the book — a name said alone chapters
+    before the line, another line that holds the line's words before the line's own cue —, and two places each saying
+    only the same part of it are no answer: no clip rather than another line's."""
     if not want:
         return None
-    firsts = []                                 # the first cue that is it or holds it, the first inside it
+    whole = []                                  # the first cue that is it, the first of its cues in a row
     exact = book.by_text.get(want)
     if exact:
-        firsts.append(exact[0])
+        whole.append(exact[0])
+    best = _near(book, want)
+    if best and best[0][1] - best[0][0] == len(want):
+        whole.append(best[0][2][0])
+    if whole:
+        return min(whole)
     held = book.holders(want, more=False) if len(want) >= MIN_CHARS else None
     if held is not None:
-        firsts.append(held[0])
-    inside = book.inside(want)
-    if inside:
-        firsts.append(min(inside))
-    return min(firsts) if firsts else None
+        return held[0]
+    return best[0][2][0] if len(best) == 1 else None
+
+
+def _near(book, want):
+    """LINEUP-NEAREST: where the clean line `want` is said over cues -> the best places, in the book's order:
+    [(a, b, ks)] — the part of `want` its stretch says ([a, b)) and the stretch's cues inside it (MIN_CHARS or longer,
+    in order: the first is `_run`'s start). A stretch: a cue inside `want` (MIN_CHARS or longer) with the cues next to
+    it in its own audio file (any length) that go on saying `want`'s letters before and after it, in order. The best
+    say the most of it. A look per cue inside it (`Book.inside`) and each step a cue's letters: never a pass over the
+    book."""
+    found, places = book.found, {}
+    for k in sorted(book.inside(want)):
+        text, audio, at, top = found[k].text, found[k].audio, want.find(found[k].text), None
+        while at >= 0:                          # (each place the cue's letters sit in the line)
+            a, b, lo, hi = at, at + len(text), k, k
+            while lo > 0 and found[lo - 1].audio == audio and found[lo - 1].text and \
+                    want.endswith(found[lo - 1].text, 0, a):
+                lo -= 1
+                a -= len(found[lo].text)
+            while hi + 1 < len(found) and found[hi + 1].audio == audio and found[hi + 1].text and \
+                    want.startswith(found[hi + 1].text, b):
+                hi += 1
+                b += len(found[hi].text)
+            if top is None or b - a > top[1] - top[0]:
+                top = (a, b, lo, hi)
+            at = want.find(text, at + 1)
+        places.setdefault(top[2:], (top[0], top[1], []))[2].append(k)      # (sorted: each stretch's in order)
+    most = max((b - a for a, b, _ks in places.values()), default=0)
+    return sorted((p for p in places.values() if p[1] - p[0] == most), key=lambda p: p[2][0])
 
 
 def _run(book, k, want):

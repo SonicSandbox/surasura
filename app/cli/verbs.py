@@ -1243,7 +1243,8 @@ def _counted(lang):
 
 
 def _known_test(lang, tokenizer, script):
-    """`is_known((lemma, reading))` by the analyzer's rule (the YouTube preview's): known, or on an ignore list."""
+    """`is_known((lemma, reading))` by the analyzer's rule (the retired YouTube preview's): known, or on an ignore
+    list."""
     from app import analyzer
     from app.path_utils import get_user_files_path
     folder = get_user_files_path(lang)

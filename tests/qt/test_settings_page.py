@@ -565,35 +565,6 @@ def test_a_choice_never_moves_the_page_in_chinese(qapp, every_door):
     assert checked > 60 and problems == [], "; ".join(problems)
 
 
-def test_a_switch_that_shows_its_own_door_stays_under_the_hand_in_the_switch_column(qapp, every_door):
-    """a9.1: *Preview a video…* follows YouTube preview's own switch. The door stands before the switch and keeps its
-    room while hidden: flipped on and off, the switch never slides sideways under the cursor, the row never grows, and
-    it stays in the same column as every other switch on the page."""
-    if style.current()[1] != "M":
-        style.apply(QApplication.instance(), "night", "M", "ja")
-    page, store = make_page(dict(ALL_ON, enable_youtube_preview=False), "ja")
-    open_all_folds(page)
-    view = page.rows["enable_youtube_preview"]
-    switch, door = view.controls[0], view.doors["youtube-preview"]
-    other = page.rows["enable_youtube_transcripts"].controls[0]     # (S3: a switch on Tools' own screen beside it)
-
-    def right(w):
-        return w.mapTo(page.body, QPoint(w.width(), 0)).x()
-    open_tool(page, "youtube")                            # (S13: its rows in its tool's panel, opened)
-    QApplication.processEvents()
-    assert not door.isVisibleTo(page)
-    before = (switch.mapTo(page.body, QPoint(0, 0)).x(), view.height())
-    assert right(switch) == right(other)                       # the switch column, door hidden
-    for on in (True, False):
-        change(switch, on)
-        store.land()
-        QApplication.processEvents()
-        assert door.isVisibleTo(page) is on
-        assert (switch.mapTo(page.body, QPoint(0, 0)).x(), view.height()) == before
-    assert right(door) < switch.mapTo(page.body, QPoint(0, 0)).x()   # the door before it, never after
-    page.close()
-
-
 @pytest.mark.parametrize("scale", ["1.5", "1.75"])
 def test_a_choice_never_moves_the_page_at_150_and_175_percent(scale, tmp_path):
     # Windows' scaling stood in for by QT_SCALE_FACTOR, each scale in its own process (tests/qt/capture.py's way)

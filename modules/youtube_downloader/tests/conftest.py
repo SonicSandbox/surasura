@@ -54,4 +54,3 @@ def _isolate_library_store(tmp_path, monkeypatch):
     if os.path.isdir(src):
         shutil.copytree(src, str(root / "templates"))
     monkeypatch.setenv("SURASURA_TEST_ROOT", str(root))
-

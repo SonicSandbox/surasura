@@ -377,8 +377,9 @@ def test_a_measure_landing_never_moves_the_open_panels_row_under_the_hand(qapp, 
     # why: Space's sizes come on a worker's answer while the learner may be at a switch in an open panel above it. Its
     # lines grew Space inside the page's pass, which (Space's boxes not watched) laid the page out again at the old
     # body height: YouTube's door row, its switch just flipped, squeezed 62 -> 49 px and painted so for a turn, then
-    # sprang back, the shelf's tiles with it (L5f: in company only, as the real measure's timing fell). The answer has
-    # no AI voice in it (its size moves a foot the pass watches, which hid the bug) and is delivered by hand, in the
+    # sprang back, the shelf's tiles with it (L5f: in company only, as the real measure's timing fell; that row, the
+    # preview's, retired in 3.0.28: YouTube's next switch stands in — the re-layout never needed the door). The answer
+    # has no AI voice in it (its size moves a foot the pass watches, which hid the bug) and is delivered by hand, in the
     # same turn as the flip, the page scrolled to that row.
     from PyQt6.QtCore import QEvent, QObject, QPoint
     from app.qt import style

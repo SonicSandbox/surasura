@@ -495,7 +495,8 @@ def test_the_retired_youtube_preview_switch_never_changes_the_run_signature(libr
     for value in (False, True):
         _write({"target_language": "ja", "enable_youtube_preview": value})
         assert {lang: _run_sig(lang) for lang in LANGUAGES} == plain, value
-    _write({"target_language": "ja"})          # (a file holding it keeps it: the save drops nothing from the file)
+    _write({"target_language": "ja"})          # (a file still holding it keeps it: the save drops nothing from the
+    #                                            file, test_the_dashboards_save_drops_nothing_from_the_file)
     assert "enable_youtube_preview" not in _dashboard_saved(), "the 2.x dashboard's save no longer adds it"
 
 

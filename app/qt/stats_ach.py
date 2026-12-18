@@ -362,9 +362,8 @@ class AchievementsSection(Slab):
         self.pace = tooltip.AboutMark(strings.HELP_MARK, self.inner)
         road_head.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
         self.body.addLayout(road_head)
-        from app.qt.stats_board import LIFT
         from app.qt.stats_road import NextRoad
-        self.road = NextRoad(self.inner, big=True, with_bird=LIFT == "warmer")
+        self.road = NextRoad(self.inner, big=True)
         self.body.addWidget(self.road)
         self.body.addWidget(style.separator(self.inner))
         self.done_head = label("", "statshead", self.inner)

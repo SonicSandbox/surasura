@@ -3129,8 +3129,8 @@ STATS_ROAD_MORE_TIP = "Earlier: {names}"
 # --- round 3 (STATS-ADAPT, Sonic 12-17; DESIGN3.md) -------------------------------------------------------------- #
 STATS_KNOWN_WORDS = "words you know"
 STATS_IMMERSED_VALUE = "≈ {h:,.0f} h"
-STATS_IMMERSED = "you put in"
-STATS_IMMERSED_HEAD = "Time you put in"
+STATS_IMMERSED = "immersed"
+STATS_IMMERSED_HEAD = "Time immersed"
 STATS_IMMERSED_TIP = ("Shows, audio and reading, counted once a title. A title's time is the longer of its own length "
                       "(reading from your reading speed) and the minutes Ukai timed on it; videos only Ukai saw are added.")
 STATS_QUIET_LINE = "You know {pct} % of every word in your library · you have heard and read ≈ {v}"

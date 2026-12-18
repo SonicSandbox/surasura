@@ -15,8 +15,6 @@ from app.qt import motion, rows, strings, style
 from app.qt.stats_parts import label, outline, px, size, stone
 
 ROAD_BANDS = ("wide", "mid", "small", "tiny")
-BIRD_BACK = 54                  # round 5 B: the bird's centre this far left of the next stone's (logical px)
-BIRD_ROOM = 30                  # under this much string left of the ring, the bird is hidden, never squeezed
 
 
 def band_of(width):
@@ -151,7 +149,7 @@ class NextRoad(QWidget):
     the count (*17 so far*) and the newest under the earned stones (the opened milestone says them in its label row).
     `big`: the opened milestone's arc (72)."""
 
-    def __init__(self, parent=None, big=False, board=False, with_bird=False):
+    def __init__(self, parent=None, big=False, board=False):
         super().__init__(parent)
         self.big = big
         self.board = board
@@ -171,9 +169,6 @@ class NextRoad(QWidget):
         self.names[2].setObjectName("statsdim")
         self.count.full = self.latest.full = ""
         self.glow = Glow(big, self)
-        self.bird = bird(26, self) if with_bird else None     # round 5 B: you, on the string before the next stone
-        if self.bird is not None:
-            self.bird.setVisible(False)
         self.made = None
         self.setMouseTracking(True)
 
@@ -252,8 +247,6 @@ class NextRoad(QWidget):
         if n:
             c = stones[len(earned)][0]
             self.glow.move(round(c.x() - arc / 2), round(c.y() - arc / 2))
-        if self.bird is not None:
-            self._perch(stones[len(earned)][0] if n else None, zone, step)
         # the texts
         y = top + arc + px(2)
         bottom = y
@@ -334,23 +327,6 @@ class NextRoad(QWidget):
                 if w.isVisible() and w.text()]
 
     # --- the shapes --------------------------------------------------------------------------------------------- #
-    def _perch(self, ring, zone, step):
-        """The bird on the string `BIRD_BACK` left of the next stone, heading for it — hidden when the string left of
-        the ring is under `BIRD_ROOM` or the bird would touch the newest earned stone."""
-        b = self.bird
-        if ring is None:
-            b.setVisible(False)
-            return
-        x = ring.x() - px(BIRD_BACK)
-        left_of_ring = ring.x() - self.glow.arc / 2 - zone
-        earned_edge = zone - (step / 2 - size("stats-road-stone") / 2 if self.earned else 0)
-        fits = left_of_ring >= px(BIRD_ROOM) and x - b.bird / 2 >= earned_edge + px(4) and \
-            x + b.bird / 2 <= ring.x() - self.glow.arc / 2
-        b.setVisible(fits)
-        if fits:                                          # its feet on the string: the bird's foot is its lower third
-            b.move(round(x - b.width() / 2), round(ring.y() - b.height() * 0.62))
-            b.raise_()
-
     def paintEvent(self, _event):
         if not self.stones:
             return

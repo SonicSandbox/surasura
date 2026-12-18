@@ -1,6 +1,6 @@
-"""Stats round 5 (STATS-ADAPT, Sonic 12-17: "a surasura progress tracker", DESIGN5.md): Surasura's bird as *you* —
-on the road before the next stone (warmer) or at How far's line end (quiet), two beats then at rest, never squeezed —,
-Piyo's chick on its tile, the greeting in three states, one *this month* fact in three places, the road's warmer counts,
+"""Stats round 5 (STATS-ADAPT, Sonic 12-17: "a surasura progress tracker", DESIGN5.md): Surasura's bird as *you* at
+How far's line end, two beats then at rest — never on the road (Sonic 12-18: the mix of look 5's A and B) —, Piyo's
+chick on its tile, the greeting in three states, one *this month* fact in three places, the road's warmer counts,
 and the reading mark drawn (the font has no 📖)."""
 import pytest
 
@@ -50,7 +50,7 @@ def test_the_greeting_names_a_milestone_earned_this_month_and_is_empty_before_a_
 
 def _road(qapp, width, big=False):
     from app.qt.stats_road import NextRoad
-    road = NextRoad(big=big, board=True, with_bird=True)
+    road = NextRoad(big=big, board=True)
     road.resize(width, 200)
     road.show()
     earned = [(f"{n} words · Dec 2025", n == 2, 21 + n) for n in range(5)]
@@ -63,20 +63,28 @@ def _road(qapp, width, big=False):
 
 
 @pytest.mark.parametrize("width", [1116, 892, 722, 420, 360])
-def test_the_roads_bird_never_touches_the_ring_or_a_stone_and_hides_rather_than_squeeze(qapp, width):
-    # Why: the bird is *you* just before the next stone; where the string is too short it goes, never overlaps
-    road = _road(qapp, width)
-    bird = road.bird
-    ring = QRectF(road.glow.geometry()).center()
-    if bird.isHidden():
-        assert road.band in ("small", "tiny") or width < 800, "a wide road always has room for it"
-        return
-    body = QRectF(bird.geometry()).center()
-    assert body.x() + bird.bird / 2 <= ring.x() - road.glow.arc / 2, "clear of the ring"
-    for centre, kind, *_rest in road.stones:
-        if kind == "earned":
-            assert body.x() - bird.bird / 2 > centre.x(), "right of every earned stone"
-    assert 0 <= bird.x() and bird.geometry().right() <= width
+def test_the_road_carries_no_bird_at_any_width(qapp, width):
+    # Why: Sonic 12-18 — one bird on the board, at How far's line end; the road keeps only its stones and glow
+    from app.qt.sort_screen import Mark
+    for big in (False, True):
+        road = _road(qapp, width, big)
+        assert not road.findChildren(Mark) and not hasattr(road, "bird")
+        road.close()
+
+
+@pytest.mark.parametrize("width", [1116, 722, 520, 360])
+def test_the_charts_bird_stays_inside_the_chart_at_every_width(qapp, width):
+    # Why: the perch column is placed from the chart's right edge: a narrow board must never push the bird off it
+    from app.qt.stats_page import KnownChart
+    chart = KnownChart()
+    chart.resize(width, 104)
+    chart.set_perch(True)
+    chart.set_data([["2025-01", 690], ["2025-09", 2100], ["2026-12", 4492]], [], [])
+    chart.show()
+    g = chart.bird.geometry()
+    assert chart.bird.isVisibleTo(chart)
+    assert 0 <= g.left() and g.right() < chart.width() and g.top() >= 0, (width, g)
+    chart.close()
 
 
 def test_the_bird_beats_twice_then_rests_and_is_still_under_the_freeze(qapp, monkeypatch):
@@ -100,24 +108,29 @@ def test_the_bird_beats_twice_then_rests_and_is_still_under_the_freeze(qapp, mon
     host.close()
 
 
-@pytest.mark.parametrize("lift", ["warmer", "quiet"])
-def test_each_lift_puts_one_bird_on_the_board_and_piyo_where_it_says(qapp, monkeypatch, lift):
-    # Why: one bird on the board (two would stop meaning *you*); warmer swaps Piyo's tile gem for its chick
+def test_the_board_has_one_bird_at_how_fars_line_end_and_piyos_chick_on_its_tile(qapp):
+    # Why: Sonic 12-18 — the bird at the end of the first graph, Piyo on Piyo; two birds would stop meaning *you*
     from app.qt import stats_board
     from app.qt.sort_screen import Mark
     from app.qt.stats_parts import Face, Gem
-    monkeypatch.setattr(stats_board, "LIFT", lift)
+    assert not hasattr(stats_board, "LIFT"), "one look, no switch"
     board = stats_board.Board()
     birds = board.findChildren(Mark)
-    assert len(birds) == 1
-    assert (board.road.bird is not None) == (lift == "warmer")
-    assert (board.chart.bird is not None) == (lift == "quiet")
+    assert birds == [board.chart.bird]
     piyo = board.tiles["piyo"]
-    assert bool(piyo.findChildren(Face)) == (lift == "warmer") and bool(piyo.findChildren(Gem)) == (lift == "quiet")
+    assert piyo.findChildren(Face) and not piyo.findChildren(Gem)
+
+
+def test_piyos_section_wears_its_chick(qapp):
+    # Why: B's Piyo by the section's question is kept with the mix
+    from app.qt.stats_parts import Face
+    from app.qt.stats_piyo import PiyoSection
+    section = PiyoSection(False)
+    assert section.findChildren(Face)
 
 
 def test_the_charts_perch_keeps_the_plot_out_from_under_the_bird(qapp):
-    # Why: quiet's bird stands in a column of its own: no bar or grid line runs under it
+    # Why: the bird stands in a column of its own: no bar or grid line runs under it
     from app.qt.stats_page import KnownChart
     chart = KnownChart()
     chart.resize(800, 120)

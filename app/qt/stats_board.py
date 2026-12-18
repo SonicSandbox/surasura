@@ -18,9 +18,6 @@ from app.qt import settings_controls as sc
 from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
 
 HOURS_TILE = "covers"           # Hours' tile picture (round 4, for Sonic to pick): "covers" (the seven newest) · "shelf"
-LIFT = "warmer"                 # round 5 (DESIGN5 § 2, for Sonic to pick): "quiet" — Surasura's bird as *you are here*
-                                # at How far's line end · "warmer" — the bird on the road before the next stone, and
-                                # Piyo's chick on its tile and by its question. The warm words are both's.
 
 
 class Tile(QAbstractButton):
@@ -223,8 +220,7 @@ class Board(QWidget):
         self.chart = KnownChart(a)
         self.chart.setMinimumHeight(size("stats-board-chart"))
         self.chart.setFixedHeight(size("stats-board-chart"))
-        if LIFT == "quiet":                               # round 5 A: the bird is *you are here* at the line's end
-            self.chart.set_perch(True)
+        self.chart.set_perch(True)                        # round 5 (Sonic 12-18): the bird is *you are here* at the line's end
         a.box.addWidget(self.chart)
         self.a_quiet = label("", "statsfig", a)
         a.box.addWidget(self.a_quiet)
@@ -232,7 +228,7 @@ class Board(QWidget):
         b = self.tiles["achievements"] = Tile("achievements", True, self)
         b.glow_ring = True
         from app.qt.stats_road import NextRoad
-        self.road = NextRoad(b, board=True, with_bird=LIFT == "warmer")
+        self.road = NextRoad(b, board=True)
         b.box.addWidget(self.road)
         # C–F
         self.small = QGridLayout()
@@ -242,10 +238,8 @@ class Board(QWidget):
             t = self.tiles[key] = Tile(key, False, self)
             name_line = QHBoxLayout()
             name_line.setSpacing(px(8))
-            if key == "piyo" and LIFT == "warmer":         # round 5 B: Piyo's chick in the corner, in place of its gem
+            if key == "piyo":                              # round 5 (Sonic 12-18): Piyo's chick in the corner, in place of its gem
                 t.corner = Face("piyo", 40, t)
-            elif key == "piyo":
-                name_line.addWidget(Gem("piyo", t), 0, Qt.AlignmentFlag.AlignVCenter)
             name_line.addWidget(label(strings.STATS_TILES[key], "statsdim", t))
             name_line.addStretch(1)
             t.box.addLayout(name_line)

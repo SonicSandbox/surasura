@@ -17,7 +17,6 @@ import json
 import os
 import queue
 import re
-import threading
 import types
 
 import pytest
@@ -325,8 +324,8 @@ def test_make_its_cards_with_no_library_or_a_bad_body_says_so():
 
 def test_make_its_cards_never_places_a_removed_video_and_a_youtube_video_lands_as_send_lands_it(monkeypatch):
     """🃏 on a video in Removed: refused in words (its trash row is no item to place); on a YouTube video not in, it
-    lands as Ukai's Send does (spec §8.4): the day's fetched transcript under the learner's `youtube_hear_auto` rule,
-    else the downloader's own run of its link — under its risk tick — then first in NOW."""
+    lands as Ukai's Send does (spec §8.4): the Send's own run of its link (today's fetch landed by it, under the
+    learner's `youtube_hear_auto` rule), refused as the Send is without the risk tick — then first in NOW."""
     held = types.SimpleNamespace(language="ja", opener=types.SimpleNamespace(data_dir="x"), place=lambda *a, **k: 1)
     values = {"youtube_hear_auto": True, "placing_rules": {}}
     app = types.SimpleNamespace(services=types.SimpleNamespace(writer=held, settings=types.SimpleNamespace(
@@ -335,14 +334,13 @@ def test_make_its_cards_never_places_a_removed_video_and_a_youtube_video_lands_a
     with pytest.raises(door.RouteError) as e:
         study.door_route({"site": "youtube", "video": YT}, app)
     assert e.value.kind == "removed"
-    asked, started, placed = [], [], []
+    started, placed = [], []
     monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: None)
-    monkeypatch.setattr(score, "land_kept", lambda video, processed, settings=None: asked.append(settings))
     monkeypatch.setattr(study, "SEND", {})
     with pytest.raises(door.RouteError) as e:                           # no Send here (no window): said, no add
         study.door_route({"site": "youtube", "video": YT}, app)
-    assert asked == [values] and e.value.kind == "refused"
-    # Not landed from today's fetch (none, or machine captions he has heard): the Send's own run of its link
+    assert e.value.kind == "refused"
+    # The Send's own run of its link (it lands today's fetched transcript itself, `qt_youtube._landed_kept`)
     from modules.ukai import youtube as links
     runs = links.LinkRuns()
     monkeypatch.setattr(study, "SEND", {"start": lambda urls, release: (started.append(urls), release()),

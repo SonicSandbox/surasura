@@ -78,6 +78,8 @@ CALL_SITES = {
     "app/updater.py": 3,
     "modules/irodori/hear.py": 1,     # Iro-P: one listen-back's clips (install: irodori-heard/, removed after)
     "modules/irodori/runtime.py": 1,  # ... the voice's runtime (local: irodori/, stays)
+    "modules/ukai/score.py": 1,       # UKAI-SCORE: the score's scratch (install: ukai/score/, swept)
+    "modules/ukai/study.py": 1,       # ... ▶'s pages (install: ukai/study/, 5 kept)
     "modules/irodori/voice.py": 1,    # Iro-P: the learner's own voice packs (local: irodori-voices/, stays)
     "modules/junban/__init__.py": 1,
     "modules/junban/backlog_shows.py": 1,

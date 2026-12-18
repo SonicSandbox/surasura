@@ -961,6 +961,7 @@ PARTS = (
     ("install", "irodori-runs-*.json", "ai_audio_runs", MOVES, STAYS),       # ... each run's Undo (with Connect's ledger)
     ("install", "irodori-heard", "ai_audio_listen", STAYS, STAYS),   # Iro-P: one listen-back's clips for Anki Miner, removed after
     ("install", "youtube", "youtube_hearing", MOVES, STAYS),     # Michi-YT3: machine-captioned videos waiting to be heard
+    ("install", "ukai", "ukai_scratch", STAYS, STAYS),           # UKAI-SCORE: Ukai's scored lines and ▶ pages, swept by age
     ("roaming", "settings.json", "settings", MOVES, STAYS),      # installed: here; portable: in the library folder
     ("roaming", "telemetry_id.json", "telemetry_id", STAYS, STAYS),     # P7: one install counts once
     ("roaming", "telemetry_url.json", "telemetry_url", STAYS, STAYS),   # stays with the id

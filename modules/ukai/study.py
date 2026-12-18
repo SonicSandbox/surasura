@@ -12,8 +12,8 @@ this video its card would be cut from — opened in the browser as *Your journey
 - **The text:** a video not in the library — the last score's scratch file (`score.Scores`); one in it (also New
   arrivals, Removed) — its own file, with `in_library` true: the page keeps the stone and ⇄.
 - **🃏 Make its cards** (S2-5, the page's press; the journey door's `study/cards`, `door_route`): Sends it (when not
-  in: Netflix / Disney+ as Ukai's subtitle lands, YouTube as Ukai's *Send* lands it — the transcript the score
-  fetched today, else the downloader's own run of its link) and puts it first in NOW (`Writer.place(top)`, one
+  in: Netflix / Disney+ as Ukai's subtitle lands, YouTube by Ukai's *Send*'s own run, which lands the transcript the
+  score fetched today or else fetches it) and puts it first in NOW (`Writer.place(top)`, one
   command, undone as a move). Connect then mines it as any title at the top.
 """
 import os
@@ -193,44 +193,35 @@ SEND_WAIT = 180.0                       # 🃏's wait for the downloader's run (
 LAND_WAIT = 15.0                        # ... then for its item (the run's transcripts register after it ends)
 
 
-def _land_youtube(held, video, rules, values, timeout=30.0):
-    """The video into the open library as Ukai's *Send* lands it (spec §8.4): the transcript the score fetched today
-    (D3, `score.land_kept`, under the learner's `youtube_hear_auto` rule) registered as the downloader's arrivals
-    are, else the downloader's own run of its link (`SEND["start"]`, the window's: its risk tick and switch, one run a
-    link) -> its item id, or None. Raises the run's refusals as the Send's route words them."""
+def _land_youtube(held, video, values):
+    """The video into the open library as Ukai's *Send* lands it (spec §8.4): the window's own run of its link
+    (`SEND["start"]`, set by `modules.ukai.routes`; its risk tick and switch, one run a link) — which lands the
+    transcript the score fetched today instead of fetching again (D3, `qt_youtube._landed_kept`, under the learner's
+    `youtube_hear_auto` rule) -> its item id once it has landed, or None. Raises the run's refusals as the Send's route
+    words them."""
     from app import door
-    from modules.ukai import score, stats, youtube as links
-    processed = os.path.join(held.opener.data_dir, "Processed")
-    path = score.land_kept(video, processed, values)
-    if path is not None:
-        from app.qt.windows import youtube_record
-        landed = threading.Event()
-        seq = held.register([path], lambda p: youtube_record(p, held.language), rules=rules,
-                            done=lambda *_counts: landed.set())
-        if seq is None or not landed.wait(timeout):
-            return None
-    else:
-        start, runs = SEND.get("start"), SEND.get("runs")
-        if start is None or runs is None:
-            raise door.RouteError(links.ABSENT, "refused")
-        why = links.refused(values)
-        if why:
-            raise door.RouteError(why, "risk" if why == links.TICK else "refused")
-        urls = [url_of("youtube", video)]
-        if not runs.claim(urls):
-            raise door.RouteError(links.RUNNING, "busy")
-        ended = threading.Event()
+    from modules.ukai import stats, youtube as links
+    start, runs = SEND.get("start"), SEND.get("runs")
+    if start is None or runs is None:
+        raise door.RouteError(links.ABSENT, "refused")
+    why = links.refused(values)
+    if why:
+        raise door.RouteError(why, "risk" if why == links.TICK else "refused")
+    urls = [url_of("youtube", video)]
+    if not runs.claim(urls):
+        raise door.RouteError(links.RUNNING, "busy")
+    ended = threading.Event()
 
-        def release():
-            runs.release(urls)
-            ended.set()
-        try:
-            start(urls, release)
-        except BaseException:
-            runs.release(urls)
-            raise
-        if not ended.wait(SEND_WAIT):
-            return None
+    def release():
+        runs.release(urls)
+        ended.set()
+    try:
+        start(urls, release)
+    except BaseException:
+        runs.release(urls)
+        raise
+    if not ended.wait(SEND_WAIT):
+        return None
     deadline = time.monotonic() + LAND_WAIT
     while True:
         store = held.opener.handle()
@@ -269,7 +260,7 @@ def door_route(body, app):
         kept = SCORES.get((held.language, site, video)) or {}
         title = kept.get("title") or video
         if site == "youtube":
-            item = _land_youtube(held, video, rules, values)
+            item = _land_youtube(held, video, values)
         else:
             sent = dict(kept.get("body") or {})
             if not sent.get("cues"):

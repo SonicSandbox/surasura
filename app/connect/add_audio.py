@@ -77,10 +77,12 @@ def _form(sentence_value, word):
 
 def place(sentence, form, found):
     """The cue a card's clip is cut from -> a Cue, or None (unheard). Across the WHOLE book (review A1 S1: an earlier
-    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else the
-    one cue holding it whole (MIN_CHARS or longer); else, of the cues inside it (MIN_CHARS or longer each: the sentence
-    said over several cues), the one holding `form` (any of them when `form` is None) — two answers at any step is no
-    answer (B-14), never a guess. `found`: the book's cues, or their `Book` (built once a book: a caller placing many
+    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else,
+    unless its own cues in a row say it whole, the one cue holding it whole (MIN_CHARS or longer); else, of the cues
+    inside it (MIN_CHARS or longer each: the sentence said over several cues) — only those of its cues in a row when
+    they say it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a
+    name said alone chapters before) —, the one holding `form` (any of them when `form` is None) — two answers at any
+    step is no answer (B-14), never a guess. `found`: the book's cues, or their `Book` (built once a book: a caller placing many
     cards passes it)."""
     from app.connect import lineup
     want = lineup.clean(sentence)
@@ -90,11 +92,14 @@ def place(sentence, form, found):
     exact = book.by_text.get(want)
     if exact:                                   # its words word for word (r3 S1: a longer line holding them elsewhere
         return book.found[exact[0]] if len(exact) == 1 else None      # is never this one's rival)
-    held = book.holders(want) if len(want) >= lineup.MIN_CHARS else None
+    near = lineup._near(book, want)             # (LINEUP-NEAREST: where its cues say the most of it)
+    whole = bool(near) and near[0][1] - near[0][0] == len(want)          # (its own cues in a row say it whole)
+    held = book.holders(want) if len(want) >= lineup.MIN_CHARS and not whole else None
     if held is not None:
         return None if held[1] else book.found[held[0]]
     hold = lineup.clean(form) if form else ""
-    hits = [k for k in book.inside(want) if not hold or hold in book.found[k].text]
+    inside = [k for p in near for k in p[2]] if whole else book.inside(want)
+    hits = [k for k in inside if not hold or hold in book.found[k].text]
     return book.found[hits[0]] if len(hits) == 1 else None
 
 

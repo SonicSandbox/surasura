@@ -5,8 +5,8 @@ Pulls clean .txt transcripts from YouTube into the active language's YouTube fol
 (one folder a channel; bilibili.tv's into Processed). Lazy-imported behind a settings toggle;
 the app runs normally if absent.
 
-This package owns its own settings (SETTINGS_DEFAULTS) and its launch entry points
-(open_downloader / open_preview), so the core app only needs thin, generic hooks —
+This package owns its own settings (SETTINGS_DEFAULTS) and its launch entry point
+(open_downloader), so the core app only needs thin, generic hooks —
 mirroring how the Immersion Architect module attaches.
 """
 
@@ -16,7 +16,8 @@ mirroring how the Immersion Architect module attaches.
 SETTINGS_DEFAULTS = {
     "enable_youtube_transcripts": True,   # shows the transcript downloader button — ON by default when
                                           # the module is bundled (users can turn it off in Settings)
-    "enable_youtube_preview": False,      # shows the "Preview against library" button + freq-map cache
+    # (`enable_youtube_preview` retired with the preview, PREVIEW-RETIRE 3.0.28: no default, so no window writes it
+    # back; a settings.json that still holds it is ignored — `analyzer.settings_signature` keeps it out of the run)
     "youtube_risk_acknowledged": False,   # one-time acknowledgment for the downloader
     # (BILIBILI, 3.0.27) bilibili.com, signed in as the learner: a browser's name ("firefox") yt-dlp reads the sign-in
     # from, or a cookies.txt file's place ("" = none chosen) — never a cookie or a password; and its own tick
@@ -137,53 +138,3 @@ def bring_in_rest(shell, language, playlists=()):
 def _qt_host(host):
     """The 3.0 main window (it carries the window's services and its bridge), not a Tk host (which has a `root`)."""
     return not hasattr(host, "root") and hasattr(host, "services") and hasattr(host, "bridge")
-
-
-def open_preview(app):
-    """Open the 'preview against library' flow, running a full analysis first if there's no cache.
-
-    On 3.0 `app` may be the main window (Qt): the window is `qt_preview`'s, imported only here; it opens at once and
-    asks for a Generate itself when there is no list for its language yet."""
-    if _qt_host(app):
-        from modules.youtube_downloader import qt_preview
-        return qt_preview.open(app)
-    from tkinter import messagebox
-    try:
-        from modules.youtube_downloader import preview as yt_preview
-    except Exception as e:
-        messagebox.showerror("Error", f"Could not load the Preview module:\n{e}")
-        return
-    if yt_preview.has_library_cache():
-        _launch_preview_dialog(app)
-        return
-    # No cache yet: run a full analysis first, then open the preview when it's ready.
-    messagebox.showinfo("Preparing preview",
-                        "No analysis cache yet — running a full analysis first.\n"
-                        "The preview will open automatically when it's ready.")
-    app.run_analyzer()
-    _poll_preview_cache(app)
-
-
-def _poll_preview_cache(app, tries=0):
-    try:
-        from modules.youtube_downloader import preview as yt_preview
-    except Exception:
-        return
-    if yt_preview.has_library_cache():
-        _launch_preview_dialog(app)
-    elif tries < 600:  # poll up to ~10 minutes while the analysis runs
-        app.root.after(1000, lambda: _poll_preview_cache(app, tries + 1))
-
-
-def _launch_preview_dialog(app):
-    from tkinter import messagebox
-    try:
-        from modules.youtube_downloader.preview_gui import PreviewGui
-        win = getattr(app, "preview_window", None)
-        if win is None or not win.winfo_exists():
-            app.preview_window = PreviewGui(app.root, app=app)
-        else:
-            win.lift()
-    except Exception as e:
-        print(f"Error launching Preview: {e}")
-        messagebox.showerror("Error", f"Could not launch Preview:\n{e}")

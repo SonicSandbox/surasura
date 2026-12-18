@@ -378,10 +378,13 @@ ANKI_WRITERS = {
     ("app/connect/swap.py", "_take_old"): ("Swap", _SWAP, "a journey ⇄'s old card, and the loop's flag's with A new "
                                            "card, suspended once its new card is made (only the cards in reviews, "
                                            "recorded first), under _tag_waiting's writer"),
-    ("app/connect/swap.py", "_old_back"): ("Swap", _SWAP, "Undo: only the old card the swap suspended and flagged, "
-                                           "with the cards Swap took (a journey ⇄: the cards its press took, no "
+    ("app/connect/swap.py", "_old_back"): ("Swap", _SWAP, "Undo: only the cards the swap suspended (`took`, "
+                                           "recorded before it acted; the loop's: its flag off too; a journey ⇄: no "
                                            "flag), back in reviews unless a "
                                            "journey ⇄ still holds it, its tag off unless the note is still swapped"),
+    ("app/connect/swap.py", "mend_undo"): ("Swap", _SWAP, "the mend's Undo all (SWAP-KEEP s4): only the cards its "
+                                           "press took (`took`) and still suspended, never one another made swap "
+                                           "holds, under the writer, never while reviewing"),
     ("app/connect/sentence_audio.py", "AnkiConnectNotes.tag"): (
         "the one sentence-field writer (Add audio, the AI audio, Piyo's translations)",
         "Backfill: fills fields of existing cards; Piyo: writes cards only when asked",
@@ -518,8 +521,6 @@ SHARED_READERS = {
     ("the list file", "app/services/journey.py", "_lists"): "the journey reads both lists",
     ("the list file", "app/static_html_generator.py", "<module>"): "the report's pages read the list",
     ("the list file", "modules/junban/reposition.py", "<module>"): "Junban's order reads the list",
-    ("the list file", "modules/youtube_downloader/preview.py", "library_contexts_path"):
-        "the YouTube preview ranks by the list",
     # --- the deck
     ("the deck", "app/cli/verbs.py", "deck_aside"): "the CLI's re-sort: 順's scope check",
     ("the deck", "app/cli/verbs.py", "_junban_auto"): "the CLI's re-sort: the deck's new cards a day",
@@ -553,8 +554,6 @@ SHARED_READERS = {
                                                          "not a card's word",
     ("the known test", "app/sentence_corpus.py", "collect._is_known"):
         "a word key known or readable by the list's view (`LearningView.readable`) — the list's test, not a card's",
-    ("the known test", "modules/youtube_downloader/preview.py", "analyze_transcript.is_known"):
-        "a word key known by the analyzer's rule — the list's test, not a card's",
     ("the known test", "app/cli/verbs.py", "_known_test"): "a word key (lemma, reading) known by the analyzer's rule "
                                                            "(the YouTube preview's) — the list's test, not a card's",
     # --- the review check: a look in the same request as the cards it guards (one answer), judged by the owner

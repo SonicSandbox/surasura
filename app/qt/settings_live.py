@@ -41,7 +41,7 @@ import time
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
+from PyQt6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout
 
 from app import ankiconnect_addon, settings_manager, theme
 from app.qt import addon_steps, applog, bridge, confirm, motion, shadow, strings, style, windows
@@ -175,6 +175,24 @@ def read_piyo(language):
     (`practice_rounds.last_round`: one folder listing and a small read)."""
     from app import practice_rounds
     return practice_rounds.last_round(language)
+
+
+def read_speech(settings, language):
+    """(A worker.) YT3-ROW: Anki Miner's speech model as YT3's gate finds it (`hearing.model_missing`: its own kept
+    answers, never a download) -> the page's ctx token that dims *Hear auto-captions* (`catalog.SPEECH`), None (it
+    hears; the module absent), or SPEECH_UNASKED (it couldn't be asked now: the row stays as it was)."""
+    try:
+        from modules.youtube_downloader import hearing
+    except ImportError:
+        return None
+    why = hearing.model_missing(settings, language)
+    if why == hearing.UNASKED:
+        return SPEECH_UNASKED
+    return catalog.SPEECH["speech_large" if why == hearing.SMALL else "speech"] if why else None
+
+
+SPEECH_UNASKED = "speech:unasked"
+SPEECH_AGAIN_S = 60     # an ask that couldn't reach Anki Miner (busy mining) waits this long before the next show asks
 
 
 def read_tidies(language):
@@ -587,6 +605,30 @@ LEVEL_AFTER_MS = 500    # BRIDGE-2: the level read this long after the first new
 
 
 # --- the live rows ------------------------------------------------------------------------------------------------- #
+def ukai_steps(found):
+    """*Add Ukai to your browser*'s ? (UKAI-SETUP): the steps for the first browser found (`found`: its ids, Chrome
+    first), a picture of its extensions page (Developer mode → Load unpacked, `app/assets/ukai_setup/`) and what to do
+    after an update; no browser: the steps for Chrome, said to need Chrome or Edge."""
+    from PyQt6.QtCore import QUrl
+    from app import path_utils
+    from app.services import ukai_setup
+    browser = found[0] if found else "chrome"
+    picture = path_utils.get_resource(os.path.join("app", "assets", "ukai_setup", f"{browser}.png"))
+    head = S.UKAI_STEPS_HEAD.format(browser=S.UKAI_BROWSERS[browser]) if found else S.UKAI_STEPS_NO_BROWSER
+    steps = [line.format(page=ukai_setup.PAGES[browser]) for line in S.UKAI_STEPS]
+    out = [f"<p style='margin:0'><b>{html.escape(head)}</b></p>",
+           f"<p style='margin:4px 0 0 0'>1. {steps[0]}</p>", f"<p style='margin:2px 0 0 0'>2. {steps[1]}</p>"]
+    if os.path.isfile(picture):
+        url = QUrl.fromLocalFile(picture).toString()
+        out.append(f"<p style='margin:4px 0'><img src='{url}' width='{UKAI_PICTURE_W}'></p>")
+    out += [f"<p style='margin:2px 0 0 0'>{n}. {line}</p>" for n, line in enumerate(steps[2:], 3)]
+    out.append(f"<p style='margin:6px 0 0 0'>{html.escape(S.UKAI_STEPS_AFTER)}</p>")
+    return "".join(out)
+
+
+UKAI_PICTURE_W = 260            # the ?'s picture: inside the bubble's 300 px (its files are drawn at twice this)
+
+
 def _ukai_waits():
     """(A worker.) How many lines wait for Ukai to record (`connect.browser.waiting_lines`: one listing, one file a
     waiting job); 0 when none can be read."""
@@ -595,6 +637,18 @@ def _ukai_waits():
         return browser.waiting_lines()
     except Exception:
         return 0
+
+
+def _want_ukai(shell, on):
+    """(A worker.) The learner's choice of Ukai kept and said to the door (`ShellWindow.want_ukai`); a window without
+    it (a test's) skips it. Never fails the press it follows: logged."""
+    want = getattr(shell, "want_ukai", None)
+    if want is None:
+        return
+    try:
+        want(on)
+    except Exception as e:
+        applog.log("settings", f"Ukai's door: {e!r}")
 
 
 def _let_go(signal, slot):
@@ -648,6 +702,10 @@ class Live(QObject):
         b.generate_changed.connect(self._generated)                         # BRIDGE-2: a Generate's remembered band
         b.update_changed.connect(self._update_changed)
         page.installEventFilter(self)               # Kantan-B2: Piyo's last round read again as Settings shows
+        self._speech = self._speech_asked = None    # YT3-ROW: (language, ctx token or None) once answered
+        self._speech_asking = False                 # (one ask at a time: two Anki Miner checks side by side say busy)
+        self._speech_unasked = None                 # (when the last ask couldn't reach it: `SPEECH_AGAIN_S`)
+        page.looked.connect(self._paint_speech)     # (the look's ctx replaced: the kept answer put back, or asked)
         page.takes["text_size"] = self._text_size
         page.takes["app_motion"] = self._motion
         self._read_known()
@@ -785,6 +843,24 @@ class Live(QObject):
                 signal.connect(slot)
                 self.destroyed.connect(lambda _o=None: _let_go(signal, slot))  # (the window's bridge outlives a page)
             self._read_ukai()
+        elif row_id == "ukai_setup":                    # 鵜 Ukai inside Surasura (UKAI-SETUP): a browser's button, the folder
+            from app.services import ukai_setup
+            slot = self._slot(row_id).layout()
+            parts = {}
+            for browser, name in S.UKAI_BROWSERS.items():
+                door = qpress.room(sc.Door(name, tooltip=S.UKAI_BROWSER_TIP.format(browser=name,
+                                                                                  page=ukai_setup.PAGES[browser]),
+                                           name=f"{S.ROWS[row_id][0]}: {name}"))
+                door.clicked.connect(lambda _c=False, b=browser: self.ukai_browser(b))
+                door.setVisible(False)                  # until the look finds that browser here
+                slot.addWidget(door)
+                parts[browser] = door
+            folder = qpress.room(sc.Door(S.UKAI_FOLDER, tooltip=S.UKAI_FOLDER_TIP,
+                                         name=f"{S.ROWS[row_id][0]}: {S.UKAI_FOLDER}"))
+            folder.clicked.connect(lambda _c=False: self.ukai_folder())
+            slot.addWidget(folder)
+            self.parts[row_id] = {**parts, "folder": folder, "found": []}
+            self._run(ukai_setup.browsers, then=self._ukai_browsers)
         elif row_id in COMING:
             hint = QLabel(COMING[row_id])
             hint.setObjectName("settingshint")
@@ -951,7 +1027,48 @@ class Live(QObject):
         self._read_piyo()
         self._read_tidies()
         self._read_sound()
+        self._read_speech()
         self._paint_setup()
+
+    # --- *Hear auto-captions* dimmed while YT3's gate finds no speech model (YT3-ROW, Sonic 12-17) ---------------- #
+    def _read_speech(self):
+        """Asked on a worker as Settings shows and its language moves, once the look has found the YouTube module
+        (before it, the look's answer asks: `_paint_speech`). The stored switch is never written."""
+        if "modules.youtube_downloader" not in self.page._ctx():
+            return
+        language = self._speech_asked = self.page.language
+        if self._speech_asking:
+            return                                       # (the ask under way answers; another language's asks again)
+        if self._speech_unasked is not None and time.monotonic() - self._speech_unasked < SPEECH_AGAIN_S:
+            return                                       # (busy a moment ago: a show now would only find it busy)
+        self._speech_asking = True
+        self._run(read_speech, settings_service.thaw(self._settings()), language,
+                  then=lambda token, lang=language: self._spoke(lang, token),
+                  failed=lambda _info: self._spoke(language, SPEECH_UNASKED))
+
+    def _spoke(self, language, token):
+        self._speech_asking = False
+        if language != self.page.language:
+            self._read_speech()                          # the language moved meanwhile: asked for this one
+            return
+        self._speech_unasked = time.monotonic() if token == SPEECH_UNASKED else None
+        if token != SPEECH_UNASKED:
+            self._speech = (language, token)
+        elif self._speech is None or self._speech[0] != language:
+            self._speech = (language, None)              # couldn't be asked: this language's row as it was — lit,
+                                                         # never the other language's answer, never a guess
+        self._paint_speech()
+
+    def _paint_speech(self):
+        """The kept answer as the page's ctx tokens (`set_found`: the row greyed or lit only when one moved); none yet
+        for this language: asked."""
+        language = self.page.language
+        if self._speech is None or self._speech[0] != language:
+            if self._speech_asked != language:
+                self._read_speech()
+            return
+        for token in catalog.SPEECH.values():
+            self.page.set_found(token, token == self._speech[1])
 
     def _status(self, snap):
         connect = getattr(snap, "connect", None)
@@ -1004,6 +1121,7 @@ class Live(QObject):
         if kind == QEvent.Type.Show and obj is self.page:
             self._read_piyo()
             self._read_hato_update()
+            self._read_speech()                          # YT3-ROW: a speech model installed meanwhile lights the row
             if self._level["stale"]:
                 self._read_level()                       # BRIDGE-2: the library moved while Settings was out of sight
         elif kind == QEvent.Type.WindowActivate and self._alive() and self.page.isVisible():
@@ -1311,8 +1429,60 @@ class Live(QObject):
         pairing = getattr(self.shell, "ukai_pairing", None)
         if pairing is None:
             return
-        self._press("ukai", "forget", pairing.forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
-                    failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[1]), "ukai"))
+
+        def forget():                   # then the door stops listening for Ukai (UKAI-SETUP): no pairing left
+            pairing.forget()
+            _want_ukai(self.shell, False)
+        self._press("ukai", "forget", forget, then=lambda _answer: self.say(S.UKAI_FORGOTTEN, "ukai"),
+                    failed=lambda info: self.say(S.UKAI_FORGET_STUCK.format(why=info[0]), "ukai"))
+
+    def _ukai_browsers(self, found):
+        """The browsers the look found: their buttons shown, the steps behind the row's ? for the first."""
+        part = self.parts.get("ukai_setup")
+        if part is None:
+            return
+        part["found"] = list(found)
+        here = {browser for browser, _program in found}
+        for browser in S.UKAI_BROWSERS:
+            if part[browser].isHidden() == (browser in here):
+                part[browser].setVisible(browser in here)
+        view = self.page.row("ukai_setup")
+        if view is not None:
+            view.set_words(view.label.text(), ukai_steps([b for b, _p in found]))
+
+    def ukai_browser(self, browser):
+        """A browser's button: Ukai's folder made ready and the browser started on a worker (`ukai_setup.open_browser`);
+        its extensions page's address copied (no program can open that page for it) and the bar says paste it."""
+        from app.services import ukai_setup
+        part = self.parts.get("ukai_setup") or {}
+        name = S.UKAI_BROWSERS[browser]
+
+        def started(got):
+            QApplication.clipboard().setText(got[1])
+            self.say(S.UKAI_PAGE_COPIED.format(page=got[1], browser=name), "ukai_setup")
+        def start(*args):               # the learner chose Ukai: the door listens for it now (UKAI-SETUP)
+            got = ukai_setup.open_browser(*args)
+            _want_ukai(self.shell, True)
+            return got
+        self._press("ukai_setup", browser, start, browser, part.get("found"), then=started,
+                    failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
+                    key=f"settings:ukai_setup:{browser}")
+
+    def ukai_folder(self):
+        """*⎘ Folder*: Ukai's folder made ready and shown in Explorer on a worker (`ukai_setup.open_folder`); its path
+        copied for *Load unpacked*."""
+        from app.services import ukai_setup
+
+        def shown(path):
+            QApplication.clipboard().setText(path)
+            self.say(S.UKAI_FOLDER_COPIED, "ukai_setup")
+        def show():
+            got = ukai_setup.open_folder()
+            _want_ukai(self.shell, True)
+            return got
+        self._press("ukai_setup", "folder", show, then=shown,
+                    failed=lambda info: self.say(S.UKAI_SETUP_FAILED.format(why=info[0]), "ukai_setup"),
+                    key="settings:ukai_setup:folder")
 
     def find_hato(self):
         """*Find hato…*: hato's folder picked (the system's dialog; never while a press of it is live), `open_hato` on a

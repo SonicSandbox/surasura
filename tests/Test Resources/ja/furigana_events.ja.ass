@@ -1,0 +1,73 @@
+[Script Info]
+; Fansub-style ruby (KOTOBA-32 find 4): each word or kanji its own event at one Start/End, placed by \pos, its reading
+; a separate event of the same time in a small "Furigana" style (27 vs the dialogue's 78; no \fscx / \fscy, scale 100),
+; drawn 17 px above — before or after its kanji in the file. Synthetic lines in a real file's shape.
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Jpn,Noto Sans JP SemiBold,78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1.6,1.6,0,0,0,0,0
+Style: Furigana,Noto Sans JP SemiBold,27,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1.1,0.6,0,0,0,0,0
+Style: Opening,Kiwi Maru Medium,80,&H00FFFFFF,&H00FFFFFF,&H001AAADA,&H001AAADA,0,-1,0,0,100,100,0,0,1,2.7,2.5,0,0,0,0,0
+Style: Opening furigana,Kiwi Maru Medium,30,&H00FFFFFF,&H00FFFFFF,&H001AAADA,&H001AAADA,0,-1,0,0,100,100,0,0,1,1.5,1,0,0,0,0,0
+Style: CN,Microsoft YaHei,72,&H00FFFFFF,&H000000FF,&H00373737,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,10,10,54,1
+Style: JP,Yu Gothic,54,&H00FFFFFF,&H000000FF,&H00373737,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,10,10,5,1
+Style: Note,Noto Sans JP SemiBold,30,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1.1,0.6,0,0,0,0,0
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(585,840)}《
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(641,840)}森
+Dialogue: 0,0:00:01.00,0:00:03.50,Furigana,,0,0,0,,{\an7\pos(649,823)}もり
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(697,840)}の
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(753,840)}奥
+Dialogue: 0,0:00:01.00,0:00:03.50,Furigana,,0,0,0,,{\an7\pos(762,823)}おく
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(809,840)}に
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(865,840)}洞窟
+Dialogue: 0,0:00:01.00,0:00:03.50,Furigana,,0,0,0,,{\an7\pos(882,823)}どうくつ
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(977,840)}が
+Dialogue: 0,0:00:01.00,0:00:03.50,Jpn,,0,0,0,,{\an7\pos(1033,840)}ある》
+Dialogue: 0,0:00:04.20,0:00:06.80,Furigana,,0,0,0,,{\an7\pos(639,823)}わたし
+Dialogue: 0,0:00:04.20,0:00:06.80,Jpn,,0,0,0,,{\an7\pos(640,840)}私
+Dialogue: 0,0:00:04.20,0:00:06.80,Jpn,,0,0,0,,{\an7\pos(697,840)}は　まだ
+Dialogue: 0,0:00:04.20,0:00:06.80,Furigana,,0,0,0,,{\an7\pos(905,823)}あきら
+Dialogue: 0,0:00:04.20,0:00:06.80,Jpn,,0,0,0,,{\an7\pos(921,840)}諦
+Dialogue: 0,0:00:04.20,0:00:06.80,Jpn,,0,0,0,,{\an7\pos(977,840)}めない
+Dialogue: 0,0:00:07.10,0:00:09.90,Furigana,,0,0,0,,{\an7\pos(1014,714)}ぼく
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1015,731)}僕
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1072,731)}の
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1015,840)}剣
+Dialogue: 0,0:00:07.10,0:00:09.90,Furigana,,0,0,0,,{\an7\pos(1032,823)}けん
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1072,840)}を
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1128,840)}返
+Dialogue: 0,0:00:07.10,0:00:09.90,Furigana,,0,0,0,,{\an7\pos(1137,823)}かえ
+Dialogue: 0,0:00:07.10,0:00:09.90,Jpn,,0,0,0,,{\an7\pos(1184,840)}せ
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(641,840)}今日
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(658,823)\fs26}きょう
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(753,840)}は　いい
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(921,840)}天気
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(938,823)\fs26}てんき
+Dialogue: 0,0:00:10.30,0:00:12.60,Jpn,,0,0,0,,{\an7\pos(1033,840)}だね
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening,,0,0,0,,{\an7\pos(600,100)}空
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening furigana,,0,0,0,,{\an7\pos(608,80)}そら
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening,,0,0,0,,{\an7\pos(680,100)}を
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening,,0,0,0,,{\an7\pos(760,100)}越
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening furigana,,0,0,0,,{\an7\pos(768,80)}こ
+Dialogue: 0,0:00:13.00,0:00:16.00,Opening,,0,0,0,,{\an7\pos(840,100)}えて
+Dialogue: 0,0:00:16.50,0:00:18.20,Furigana,,0,0,0,,{\an7\pos(649,823)}ゆめ
+Dialogue: 0,0:00:16.51,0:00:18.20,Jpn,,0,0,0,,{\an7\pos(641,840)}夢
+Dialogue: 0,0:00:16.51,0:00:18.20,Jpn,,0,0,0,,{\an7\pos(697,840)}を　見た
+Dialogue: 0,0:00:19.00,0:00:21.00,CN,,0,0,0,,我开动了
+Dialogue: 0,0:00:19.00,0:00:21.00,JP,,0,0,0,,いただきます
+Dialogue: 0,0:00:22.00,0:00:24.00,Note,,0,0,0,,{\an8\pos(960,60)}つづく
+Dialogue: 0,0:00:24.50,0:00:27.00,Jpn,,0,0,0,,{\an7\pos(641,840)}よし　行こう
+Dialogue: 0,0:00:28.00,0:00:30.50,Jpn,,0,0,0,,{\an7\pos(641,840)}魔法
+Dialogue: 0,0:00:28.00,0:00:30.50,Furigana,,0,0,0,,{\an7\pos(658,823)}まほう
+Dialogue: 0,0:00:28.00,0:00:30.50,Jpn,,0,0,0,,{\an7\pos(753,840)}陣
+Dialogue: 0,0:00:28.00,0:00:30.50,Furigana,,0,0,0,,{\an7\pos(758,823)}じん
+Dialogue: 0,0:00:28.00,0:00:30.50,Jpn,,0,0,0,,{\an7\pos(865,840)}描
+Dialogue: 0,0:00:28.00,0:00:30.50,Furigana,,0,0,0,,{\an7\pos(874,823)}か
+Dialogue: 0,0:00:28.00,0:00:30.50,Jpn,,0,0,0,,{\an7\pos(809,840)}を
+Dialogue: 0,0:00:28.00,0:00:30.50,Jpn,,0,0,0,,{\an7\pos(921,840)}け

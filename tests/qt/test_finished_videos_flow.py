@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from app import library_store as ls
+from app import library_store as ls, no_subs
 from app.qt import bridge, strings
 from tests.qt.conftest import wait_until
 from tests.qt.test_drag import real  # noqa: F401 (the fixture, by name)
@@ -71,14 +71,19 @@ def test_real_window_a_finished_folder_of_videos_waits_fills_and_undoes_whole(re
     src, show, videos = _finished_folder()
     filled = []
 
+    asked = []
+
     def hato(s):                                            # writes ep 2's subtitle beside its video, once
-        if filled:
-            return {}
+        asked.append(1)
+        if filled or not no_subs.waiting(s):                # as hato: only for videos already waiting (a fill asks
+            return {}                                       # ... it after every look, the folder's or not)
         _write(os.path.splitext(videos[1])[0] + ".ja.srt", _text("ja", 2))
         filled.append(1)
         root = next(r for r in s.sources(counts=False) if r["placement"] == ls.FINISHED_PLACEMENT)
         return {"asked": 1, "found": 1, "roots": {root["id"]: root["path"]}}
     looks = _looks(win, monkeypatch, hato)
+    looks._ask_tracks()                                     # an ask before the folder is picked (GitHub: an earlier
+    assert wait_until(lambda: asked and looks.idle(1), 10)  # ... look's fill came that late; tests/FLAKES.md)
     before = set(store.ids("graduated"))
     _pick_folder(win, monkeypatch, src)
     toast = strings.FIN_IMPORTED_WAITING.format(n="3", w="2")
@@ -180,3 +185,36 @@ def test_a_drop_of_a_folder_of_videos_alone_is_accepted(tmp_path):
     actions.import_paths = lambda paths: asked.append(paths) or actions.reading.update({paths[0]: object()})
     assert drop(actions, None) is True
     assert len(asked) == 2
+
+
+def test_real_window_finished_copies_from_before_find_their_videos_and_undo_takes_them_off(real, monkeypatch):
+    """FINISHED-COPIES (Sonic 12-17): a season copied into Finished before FINISHED-VIDEOS (no video known), then its
+    videos' folder through Finished › *A folder…*: no new row, the toast *▶ 3 finished episodes found their videos*
+    with *Undo*, each copy's lines now with its video (Connect's and ▶'s record); Undo takes the videos off again,
+    the copies stay in Finished with their text, the folder no longer read, his videos untouched."""
+    from app.connect.library import pairing_of
+    store, win, writer = real()
+    show = names("ja")[91]
+    old = os.path.join(_drive("old-subs"), show)
+    for e in (1, 2, 3):
+        _write(os.path.join(old, f"{show}.S01E{e:02d}.ja.srt"), _text("ja", e))
+    rels = ls.copy_into_finished(store.data_dir, [old], language="ja")
+    store.import_finished([os.path.join(store.data_dir, *r.split("/")) for r in rels])
+    copies = sorted(store.ids("graduated"))
+    assert len(copies) == 3 and all(pairing_of(store, i) is None for i in copies)
+    src = _drive("finished-videos")
+    videos = [_video(os.path.join(src, show, f"[Grp] {show} - {e:02d} (1080p).mkv"),
+                     body=b"\x1a\x45\xdf\xa3 fake %d " % e) for e in (1, 2, 3)]
+    _looks(win, monkeypatch)
+    _pick_folder(win, monkeypatch, src)
+    toast = strings.FIN_IMPORT_PAIRED.format(n="3")
+    assert wait_until(lambda: win.toasts.shown and win.toasts.card.base == toast, 20), win.bar_line.full()
+    assert sorted(store.ids("graduated")) == copies                               # never a second row
+    assert sorted((pairing_of(store, i) or {}).get("video_path") for i in copies) == sorted(
+        os.path.abspath(v) for v in videos)
+    win.toasts.card.buttons[0].click()                                            # Undo
+    assert wait_until(lambda: all(pairing_of(store, i) is None for i in copies), 15)
+    assert wait_until(lambda: store.sources(all=True, counts=False) == [], 5)
+    assert sorted(store.ids("graduated")) == copies
+    assert all(os.path.isfile(os.path.join(store.data_dir, *store.item(i)["rel_path"].split("/"))) for i in copies)
+    assert all(os.path.isfile(v) for v in videos)

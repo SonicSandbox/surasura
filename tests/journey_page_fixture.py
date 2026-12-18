@@ -292,7 +292,7 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     pn = {str(k): [o for o in range(e[7]) if (e[8] + o) % 3 == 1] for k, e in enumerate(eps) if e[11] and e[7] >= 2}
     pn = {k: v for k, v in pn.items() if v}
     head = {
-        "v": 1, "minor": 2, "lang": lang, "stamp": stamp, "library": library,
+        "v": 1, "minor": 3, "lang": lang, "stamp": stamp, "library": library,
         "settings": dict({"sentences": sentences, "meanings": meanings_set},
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
                          **({} if known_score is None else {"known_score": known_score}),
@@ -306,6 +306,11 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     }
     if pn:
         head["pn"] = pn
+    # SHAPE 1.3: Ready to watch's list, shaped as the render's (`journey_render._ready_list`; the fixture has no plan,
+    # so a stand-in count): the unwatched episodes there, fewest new words first (a ready one none; another its own
+    # new words, at least one), then the higher %
+    head["ready_list"] = [[k, n] for n, _p, k in sorted(
+        (0 if e[10] & 8 else max(e[7], 1), -e[6], k) for k, e in enumerate(eps) if not e[10] & 3)[:5]]
     return {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
 
 

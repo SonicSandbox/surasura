@@ -63,6 +63,11 @@ def verb(monkeypatch, tmp_path):
     return run
 
 
+def _waiting(out):
+    """The words that wait for a line of their own (`line-taken`: one card a line, ONE-LINE)."""
+    return {n["word"] for n in out["not_offered"] if n["reason"] == "line-taken"}
+
+
 def test_a_list_word_said_only_inside_a_rare_compound_is_sent_from_that_line(verb, episode):
     # why: the report's case — the list names this episode for 大衆 (Generate counted 大衆食堂, said once, as 大衆);
     # the pick found only 大衆食堂, so the word was never sent, at the first mining, a level job or *Mine again*
@@ -106,10 +111,11 @@ def test_the_compounds_line_counts_its_parts_as_the_lines_new_words(verb, episod
 
 
 def test_with_cards_for_every_new_word_the_part_is_sent_beside_the_compound(verb, episode):
-    # why: the `unknown` mode sends every new word of the episode; 大衆 is one of them as the list counts it
+    # why: the `unknown` mode sends every new word of the episode; 大衆 is one of them as the list counts it (one card
+    # a line, ONE-LINE: a word whose lines another word's card took waits for one of its own — it is still asked)
     _results(verb.results, {DAISHU: 30, SHOKUDOU: 40, DAISHU_SHOKUDOU: 1})
     out = verb(episode, None, {DAISHU, DAISHU_SHOKUDOU}, mode="unknown")
-    assert {"大衆", "大衆食堂"} <= {w["word"] for w in out["words"]}
+    assert {"大衆", "大衆食堂"} <= {w["word"] for w in out["words"]} | _waiting(out)
 
 
 def test_a_line_where_the_word_stands_on_its_own_is_taken_first(tmp_path):
@@ -179,7 +185,8 @@ def test_a_one_character_part_the_list_never_offers_is_never_credited(tmp_path, 
     known = lambda key: key not in new                                          # noqa: E731
     view = analyzer.LearningView({("出版社", "シュッパンシャ"): 1}, 5, known=known)
     out = pick.pick(read, tokens, "ja", known, mode="unknown", view=view, skip_single=skip_single)
-    assert {w["word"] for w in out["words"]} == offered
+    assert {w["word"] for w in out["words"]} | _waiting(out) == offered and len(out["words"]) == 1, \
+        "one card from the line (ONE-LINE), the rest asked and waiting"
 
 
 def test_a_piece_read_otherwise_never_lends_its_reading_to_the_part():

@@ -177,6 +177,45 @@ def test_the_gate_holds_only_with_the_switch_the_tick_and_a_model_it_has(monkeyp
     assert gate.why == why
 
 
+@pytest.mark.parametrize("settings,miner,ready,model,language,missing", [
+    (ON, MINER, True, "large-v3", "ja", None),                      # it hears: the row lit
+    (ON, MINER, True, "small", "ja", hearing.SMALL),                # Japanese hears with a large one only
+    (ON, MINER, True, "small", "zh", None),
+    (ON, MINER, False, "large-v3", "ja", hearing.NO_MODEL),
+    (ON, MINER, False, "large-v3", "zh", hearing.NO_MODEL),
+    (ON, None, True, "large-v3", "ja", hearing.NO_MODEL),           # no Anki Miner that hears: no model either
+    (ON, MINER, "busy", "large-v3", "ja", hearing.UNASKED),         # couldn't be asked now: never dimmed on a guess
+    (ON, MINER, True, "busy", "ja", hearing.UNASKED),               # (its export busy: never "the small one")
+    (ON, MINER, "crashed", "large-v3", "ja", hearing.UNASKED),
+    # the stored switch and tick never decide it: a learner who turns them on later finds the row as it will be
+    ({"youtube_hear_auto": False, "youtube_risk_acknowledged": False}, MINER, False, "large-v3", "ja", hearing.NO_MODEL),
+    ({"youtube_hear_auto": False}, MINER, True, "large-v3", "ja", None),
+])
+def test_model_missing_is_the_gates_own_answer_about_the_speech_model_alone(monkeypatch, settings, miner, ready, model,
+                                                                            language, missing):
+    """YT3-ROW: Settings dims *Hear auto-captions* by the gate's own answer (never a second check), asked with the switch
+    and the tick read as on; the settings handed in are never changed and nothing is downloaded (`_anki_miner`)."""
+    _anki_miner(monkeypatch, miner, ready, model)
+    before = dict(settings)
+    assert hearing.model_missing(settings, language) == missing
+    assert settings == before
+
+
+def test_model_missing_never_reads_a_failed_anki_miner_look_up_as_no_anki_miner(monkeypatch):
+    """`can_make`'s None is no Anki Miner here, or one whose look-up failed (busy beside a mine, crashed): only an
+    answer it kept (`no_subs._MINERS`) or no program at all says "no model"; a failed look-up is no answer."""
+    from app import no_subs
+    from app.connect import anki_miner
+    _anki_miner(monkeypatch, None)
+    monkeypatch.setattr(no_subs, "_MINERS", {})
+    monkeypatch.setattr(anki_miner, "find", lambda settings: MINER[0])
+    assert hearing.model_missing(ON, "ja") == hearing.UNASKED            # its look-up failed: nothing kept
+    monkeypatch.setattr(no_subs, "_MINERS", {MINER[0]: {"stamp": 1, "miner": None}})
+    assert hearing.model_missing(ON, "ja") == hearing.NO_MODEL           # kept: it makes no subtitles from audio
+    monkeypatch.setattr(anki_miner, "find", lambda settings: None)
+    assert hearing.model_missing(ON, "ja") == hearing.NO_MODEL           # no Anki Miner here
+
+
 def test_the_switch_is_on_by_default(monkeypatch):
     from modules import youtube_downloader
     assert youtube_downloader.SETTINGS_DEFAULTS[hearing.SETTING] is True

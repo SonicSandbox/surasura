@@ -313,20 +313,22 @@ def test_an_older_level_answer_never_moves_the_slider(world, monkeypatch):
     import threading
     _rare_by_hand(world)
     gate = threading.Event()
-    answers = iter([("core", False), ("very_rare", False)])
 
-    def level():
-        band = next(answers)
-        if band[0] == "core":
-            gate.wait(5)                                   # the older read is slow
-        return band
-    monkeypatch.setattr(world.services, "level", level)
+    def older():
+        gate.wait(5)                                       # the older read is slow
+        return ("core", False)
+    # each read asks its own: the pool's workers may start the two in either order (GitHub's core 7/8 once)
+    landed, answer = [], world.win._level_answer
+    monkeypatch.setattr(world.win, "_level_answer", lambda got: landed.append(got[1][0]) or answer(got))
+    monkeypatch.setattr(world.services, "level", older)
     world.win._read_level()
+    monkeypatch.setattr(world.services, "level", lambda: ("very_rare", False))
     world.win._read_level()
-    assert wait_until(lambda: world.d.pop.level is not None and world.d.pop.level[0] == "very_rare")
+    # past the older read's 5 s: on a crowded pool (a small CI runner) the two reads run one after the other, the
+    # newer only once the older is let go — the older then lands first and is dropped all the same
+    assert wait_until(lambda: world.d.pop.level is not None and world.d.pop.level[0] == "very_rare", 10)
     gate.set()
-    for _ in range(30):
-        QApplication.processEvents()
+    assert wait_until(lambda: "core" in landed)            # the older answer landed, after the newer one
     assert world.d.pop.slider.value() == "very_rare"
 
 

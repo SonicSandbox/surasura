@@ -81,7 +81,7 @@ def lib(request, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: writer, settings=lambda: settings, youtube=start),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield SimpleNamespace(door=d, store=store, writer=writer, language=language, settings=settings, started=started,
                           landed=landed, data_dir=data_dir)
     d.stop()
@@ -327,6 +327,7 @@ def test_a_removed_videos_line_carries_the_figures_of_the_item_it_was(lib):
     assert h.until(lambda: lib.store.item(item) is None)
     status, after = _ask(lib, "GET", f"/v1/stats/youtube/{VIDEO}")
     assert status == 200 and after.pop("removed") is True and after.pop("in_library") is False
+    assert after.pop("can_put_back") is True        # (v9: Ukai offers ↩ Put back, test_put_back.py)
     before.pop("in_library")
     assert after == before
 

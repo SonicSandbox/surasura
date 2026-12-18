@@ -173,6 +173,18 @@ def _space_not_measured(request, monkeypatch):
     monkeypatch.setattr(bridge, "run_in_worker", held)
 
 
+@pytest.fixture(autouse=True)
+def _speech_not_read(monkeypatch):
+    """YT3-ROW: a Settings page a test builds never asks Anki Miner about its speech model (`settings_live.read_speech`:
+    YT3's gate, the computer's own Anki Miner found by `anki_miner.find`) — its answer lands whenever that check ends
+    and greys *Hear auto-captions* under another file's assertions (a toggle pressed, Tab's chain), as Space's did.
+    The row stays lit; `test_settings_hear_row.py` hands the page its own answers."""
+    if not HAVE_QT:
+        return
+    from app.qt import settings_live
+    monkeypatch.setattr(settings_live, "read_speech", lambda settings, language: None)
+
+
 def _kept(w):
     """A top-level a file keeps for its next test (`wc_keep`), or a popup / bubble parented to one."""
     while w is not None:

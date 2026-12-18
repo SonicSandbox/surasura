@@ -21,6 +21,8 @@ What it does is read from the plan file named by FAKE_ANKI_MINER_PLAN (JSON; eve
      "forms": {"<word>": "<mined_form>"},                  # a word Anki Miner placed by another form
      "from_line": ["<word>"],                              # (word-from-line) made from its named line
      "filter": {"<word>": "duplicate-expression"},         # (filter-names) why a not_found word was dropped
+     "ties": true,                                         # an .ass file's word made only on the event Anki Miner
+                                                           # names (`line_start`: a tie's earlier one), else not_found
      "replay": {"<command>": {...}},                       # answer a command with a recorded verdict, as it is
      "progress": [[1, 5, 0, 0], [3, 5, 2, 6], …],         # each episode's progress.json, written in turn …
      "progress_every": 0.3,                                # … this many seconds apart (API.md's stage/stages/done/total)
@@ -262,6 +264,35 @@ def _unit_of(request, units):
                                                or "".join(u["text"].split()) in line)), None)
 
 
+def _ass_events(path):
+    """[(start s, text)] of an .ass file's Dialogue events in the file's order, markup ({…}, \\N, \\n, \\h) out."""
+    out = []
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            if line.startswith("Dialogue:"):
+                parts = line.rstrip("\r\n").split(",", 9)
+                h, m, s = parts[1].strip().split(":")
+                text = re.sub(r"\{[^}]*\}|\\[Nnh]", "", parts[9])
+                out.append((int(h) * 3600 + int(m) * 60 + float(s), "".join(text.split())))
+    return out
+
+
+def _on_named_line(episode, request, events):
+    """CONNECT-28 s2 (plan "ties"): Anki Miner's own rule for an .ass / .ssa file's line — `line_text` names the first event
+    holding it, `line_start` the nearest event, a tie going to the EARLIER one (3.14 `cli/api/lines.py:109`
+    `nearest_line`); the word is made there only if that event holds it (its `surface`, else the word)."""
+    if not str(episode.get("subtitle_file", "")).lower().endswith((".ass", ".ssa")) or not events:
+        return True
+    if request.get("line_text"):
+        needle = "".join(re.sub(r"\{[^}]*\}|\\[Nnh]", "", request["line_text"]).split())
+        line = next((text for _start, text in events if needle and needle in text), "")
+    elif request.get("line_start") is not None:
+        line = min(events, key=lambda e: abs(e[0] - request["line_start"]))[1]
+    else:
+        return True
+    return any(w and w in line for w in (request.get("surface"), request["word"]))
+
+
 def _mine(argv, plan):
     how = plan.get("mine", "ok")
     if how == "busy":
@@ -297,6 +328,7 @@ def _mine(argv, plan):
                 for e in data["episodes"]]
         return {**_ok("mine", runs=runs), "ok": False}
     readings = {e["run_id"]: _units(e["reading_file"], plan) for e in data["episodes"] if "reading_file" in e}
+    ties = {}                                       # (plan "ties") run id -> its .ass file's events, read once
     if how == "source-unreadable" or any(units is None for units in readings.values()):
         runs = [{"run_id": e["run_id"], "ok": False, "error": "SOURCE_UNREADABLE",
                  "message": "The book has no readable text (DRM?)", "file": None} for e in data["episodes"]]
@@ -344,6 +376,13 @@ def _mine(argv, plan):
                                  "message": "Cancelled.", "file": None})
                     break
             status = plan.get("statuses", {}).get(request["word"], "created")
+            if plan.get("ties") and status == "created" and episode["run_id"] not in readings:
+                if episode["run_id"] not in ties:
+                    ties[episode["run_id"]] = _ass_events(episode["subtitle_file"]) \
+                        if str(episode.get("subtitle_file", "")).lower().endswith((".ass", ".ssa")) else []
+                events = ties[episode["run_id"]]
+                if not _on_named_line(episode, request, events):
+                    status = "not_found"            # named the tie's earlier event, where the word isn't
             if cancelled:
                 status = "not_attempted"
             if how == "mining-failed" and n >= plan.get("fail_after", 0):

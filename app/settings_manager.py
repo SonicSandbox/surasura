@@ -10,11 +10,13 @@ from app import locks, plan_rules
 from app.path_utils import get_settings_path, read_text
 
 # *Length* (logic.context min_chars / preferred_max_chars, the length a learner likes best: the sentence choice's zone,
-# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–25 once the
-# sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before, which a saved file may still hold unchosen
-# (`load_settings` reads it as today's; a learner's own pick carries `sentence_length_chosen`).
+# its spec § 4.6): its default's one home — every reader's fall-back asks `sentence_length_default()`. 14–30 (Medium,
+# the Settings revamp S7) once the sentence table is on (plan_rules.SENTENCE_TABLE >= 1); 10–50 before. A saved file
+# may still hold an earlier default unchosen (`OLD_SENTENCE_LENGTHS`: 10–50, and 14–25 until S7): `load_settings`
+# reads it as today's; a learner's own pick carries `sentence_length_chosen`.
 OLD_SENTENCE_LENGTH = (10, 50)
-SENTENCE_LENGTH = (14, 25)
+OLD_SENTENCE_LENGTHS = (OLD_SENTENCE_LENGTH, (14, 25))
+SENTENCE_LENGTH = (14, 30)
 SENTENCE_LENGTH_CHOSEN = "sentence_length_chosen"
 
 
@@ -220,6 +222,24 @@ DEFAULT_SETTINGS = {
     # in User Files/<lang>/practice/ so the learner can do it again, and what they ask to keep is read back to later
     # rounds. On by default (PROVISIONAL A6P-6): nothing leaves; off, nothing is saved or read back. Never in a signature.
     "practice_keep_rounds": True,
+    # 鵜 Ukai's options Surasura can decide (UKAI-YT-AUTO; Settings → Connections, Ukai's rows; PROVISIONAL): "ukai" =
+    # Ukai's own box decides (hello says null), "on" / "off" = Surasura's say (hello's true / false). *Record by
+    # itself* (`auto_record`) and *Add YouTube videos I open* (`youtube_add`, Y6: off by default, Ukai's own box off
+    # too). Never in a signature.
+    "ukai_auto_record": "ukai",
+    "ukai_youtube_add": "ukai",
+    # UKAI-SYNC-2WAY: *% on the icon* (Ukai's `badge`, on in Ukai by default) the same way, and each option's last
+    # change time (ms since 1970; 0 = not changed since v6), written by its Settings row or Ukai's post: the newer
+    # change wins on either side (`modules/ukai/say.py`). Never in a signature.
+    "ukai_badge": "ukai",
+    "ukai_auto_record_at": 0, "ukai_youtube_add_at": 0, "ukai_badge_at": 0,
+    # Y4, the short-watch rule: a YouTube video Ukai added by itself and watched less than this many minutes goes to
+    # Removed (`modules/ukai/youtube.py` `short_watch`); 0 = never. On by default (2 minutes). Never in a signature.
+    "ukai_short_watch_minutes": 2,
+    # UKAI-SETUP (3.0.28, the lead's ruling): the learner pressed *Add Ukai to your browser* (Tools › Ukai): only then
+    # (or with a pairing on record) does the door listen for Ukai on 127.0.0.1 (`app/door.py`); *Forget Ukai* sets it
+    # back. Off by default: nothing listens for a learner who never chose Ukai. Never in a signature.
+    "ukai_chosen": False,
     # The version whose setup pages the learner has seen (the setup wizard, WZ-8): "" never — a profile set up in 2.x
     # sees 3.0's wizard once. Never in a signature.
     "setup_seen": "",
@@ -297,11 +317,12 @@ DEFAULT_SETTINGS = {
     # holding `swap_in_place: false` with no pick is a first save's old default, read as today's (`load_settings`), so
     # decision 1's flip reaches every install that never picked. State: no row, no signature.
     "swap_in_place_chosen": False,
-    # SWAP-ASK (Sonic 2026-12-08, decision 6 asks; PROVISIONAL words): a swap on a card Surasura didn't make — "ask"
-    # (*Needs you* asks, *A new card* first), "same" (rewritten in place, its reviews kept) or "new" (a new card beside
-    # it). The ask's *Use this every time* writes the answer here. Read through `swap.not_ours` when a swap's job is
-    # made; never in a signature.
-    "swap_not_ours": "ask",
+    # SWAP-KEEP (Sonic 2026-12-17; PROVISIONAL words): a swap on a card Surasura didn't make — "suspend" (⏸ the
+    # default: a new card, theirs suspended, Undo brings it back) or "same" (✎ rewritten in place, its reviews kept, its
+    # old values kept for good). SWAP-ASK's saved "new" and "ask" (its *Ask*, retired) read as "suspend"
+    # (`load_settings`; nothing rewritten until a pick). Read through `swap.not_ours` when a swap's job is made; never
+    # in a signature.
+    "swap_not_ours": "suspend",
     "logic": {
         # D29 (3.0): the automation's switch. Off stops exactly three things: the re-order host (Anki re-ordered as
         # you move, with its AnkiWeb sync), the journey keeper's background Generate and AutoJunban's re-order. The
@@ -468,8 +489,8 @@ _OLD_ZH_BOUNDARIES = "\u3002\uff01\uff1f!?\n\uff1b;\u2026\u2026"
 
 def _read_length(settings, held):
     """E-LENGTH (spec § 4.6), only once the sentence table is on: *Length* as the file `held` (settings.json's dict)
-    says it — a pair it doesn't hold is today's default, and the old default saved unchosen (exactly 10 and 50 with no
-    `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
+    says it — a pair it doesn't hold is today's default, and an old default saved unchosen (exactly 10 and 50, or 14
+    and 25, with no `sentence_length_chosen`: a first save wrote every default) reads as today's; any other pair is the learner's
     own, kept. Read so, never written (settings criteria 11). At level 0 nothing changes."""
     if plan_rules.SENTENCE_TABLE < 1:
         return
@@ -480,12 +501,12 @@ def _read_length(settings, held):
         return
     own = own if isinstance(own, dict) else {}
     low, high = sentence_length_default()
-    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) == OLD_SENTENCE_LENGTH
+    unchosen = (own.get("min_chars"), own.get("preferred_max_chars")) in OLD_SENTENCE_LENGTHS
     if unchosen and not held.get(SENTENCE_LENGTH_CHOSEN):
         own = {}
     def number(value):
         return isinstance(value, int) and not isinstance(value, bool)
-    # an end the file holds past the default's other end pulls it along (14–25 is narrower than 10–50: a held low end
+    # an end the file holds past the default's other end pulls it along (14–30 is narrower than 10–50: a held low end
     # of 30 must not sit above a high end of 25); a held value that isn't a number is left to its readers, as today
     if "min_chars" not in own:
         held_high = own.get("preferred_max_chars")
@@ -537,6 +558,10 @@ def load_settings(strict: bool = False) -> Dict[str, Any]:
             # FS-2: *Swap gives* saved off without a pick (a first save wrote every default) reads as today's default
             if user_settings.get("swap_in_place") is False and not user_settings.get("swap_in_place_chosen"):
                 settings["swap_in_place"] = DEFAULT_SETTINGS["swap_in_place"]
+            # SWAP-KEEP: SWAP-ASK's *A new card* is ⏸ *Suspend it* (the one it always was since SWAP-GREEN c), and its
+            # *Ask* (retired) reads as the default, read here
+            if user_settings.get("swap_not_ours") in ("new", "ask"):
+                settings["swap_not_ours"] = "suspend"
             # Kantan-B3: the old default of *Count as known in Anki*, saved without a pick (a first save wrote every
             # default), reads as today's default; a learner's own pick carries `known_from_anki_chosen`
             if user_settings.get("known_from_anki") == ["suspended"] and not user_settings.get("known_from_anki_chosen"):
@@ -900,6 +925,26 @@ class SettingsWriter:
                     self.on_saved(settings)
                 except Exception:
                     pass
+
+
+# UKAI-SYNC-2WAY: Ukai's three options are kept the same in Ukai (`modules/ukai/say.py`, the newer change winning), so
+# every change of one in Surasura writes its time beside it (`<key>_at`): a Settings row's pick, its Undo, *Reset
+# section*, an import.
+UKAI_SYNCED = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add")
+
+
+def ukai_stamped(before, changes):
+    """`changes` (a new dict) with the time of the change (ms since 1970) beside each of Ukai's options in it whose
+    value differs from `before`'s — never at or below the time `before` holds, so a clock set back still makes the
+    newer change. A time already in `changes` for such an option is replaced: an Undo's is the old one."""
+    out = dict(changes)
+    now = int(time.time() * 1000)
+    for key in UKAI_SYNCED:
+        if key in out and out[key] != before.get(key):
+            held = before.get(key + "_at")
+            held = held if isinstance(held, int) and not isinstance(held, bool) else 0
+            out[key + "_at"] = max(now, held + 1)
+    return out
 
 
 def automation(settings) -> bool:

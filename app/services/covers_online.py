@@ -6,7 +6,9 @@ network call, specified there and named in `CLAUDE.md` §1. Qt-free, Tk-free, st
 again before every request). What is sent, and nothing else: an AniList id (`id_in`, up to `BATCH` a query), or — only
 when no id is known — a cleaned title (`clean_title`: no release group, episode, resolution, hash or path; asked again
 without its season when that finds no sure answer, `search_text`); YouTube gets
-a video id (`i.ytimg.com/vi/<id>/hqdefault.jpg`: a video already in the library, C5). Every request says
+a video id (`i.ytimg.com/vi/<id>/hqdefault.jpg`: a video already in the library, C5); a bilibili.com title (BILIBILI s2,
+SCOPE P7) its video's thumbnail from bilibili's image server (`BILIBILI_IMAGES`, over https: `bilibili_image`), the
+address yt-dlp gave the downloader, kept in the transcript's cue sidecar (`thumbnail`). Every request says
 `User-Agent: Surasura/<version>` and sends no `Referer` (AniList's image server refuses some by it) and no cookie.
 TMDB is skipped in 3.0's first cut (no key in source, CI or tests: the seam is `paste`'s *no_key*).
 
@@ -48,12 +50,13 @@ from collections import OrderedDict, deque, namedtuple
 from urllib.parse import parse_qs, urlsplit
 
 from app import path_utils
-from app.episode_names import show_key
+from app.episode_names import season_folder, show_key
 from app.services import airing, covers
 
 ANILIST_API = "https://graphql.anilist.co"
 YTIMG = "https://i.ytimg.com"
 IMAGE_HOSTS = ("anilist.co",)       # where an AniList cover's image may come from (s4.anilist.co), and its subdomains
+BILIBILI_IMAGES = ("hdslb.com",)    # (BILIBILI s2) bilibili's image server (i0.hdslb.com …): a bilibili.com thumbnail
 BATCH = 50                          # ids a query (`id_in`)
 PER_MINUTE = 30                     # AniList's API while degraded
 IMAGES_PER_MINUTE = 60              # its image server (and YouTube's), gently
@@ -123,6 +126,7 @@ _BRACKETS = re.compile(r"\[[^\]]*\]|【[^】]*】|\{[^}]*\}")
 _TECH = re.compile(r"(?i)\b(?:\d{3,4}p|[48]k|x26[45]|h\.?26[45]|hevc|avc|aac|flac|10-?bit|bd(?:rip)?|"
                    r"blu-?ray|web-?(?:dl|rip)|dvd(?:rip)?|hdtv|dual[- ]audio|multi-?subs?|[0-9a-f]{8})\b")
 _PARENS = re.compile(r"\(([^)]*)\)")
+_RANGE = re.compile(r"\s*(?:ep?\.?\s*)?\d{1,3}\s*[-~–]\s*\d{1,4}\s*", re.I)   # `(01-13)`: a release's episodes
 _SXXEXX = re.compile(r"(?i)\bs(\d{1,2})\s?e\d{1,4}\b.*$")
 _EPISODE = re.compile(r"(?i)(?:\s[-–—]\s*\d{1,4}(?:v\d)?\b|(?<!\S)(?:ep?\.?|episode|#)\s?\d{1,4}\b|第\s*\d+\s*[話回])"
                       r".*$")
@@ -142,7 +146,8 @@ LONG_SEASON = 30                            # episodes: a season longer (a long-
 def clean_title(raw):
     """(title, year) of a work's name as AniList may be asked it: its last path part only, without the file's
     extension, release group, hash, resolution, codec or episode (`[SubsPlease] Sousou no Frieren - 01 (1080p)
-    [ABCD1234].mkv` → `Sousou no Frieren`); an `S02E05` becomes `Season 2`. `year`: one the name holds in brackets
+    [ABCD1234].mkv` → `Sousou no Frieren`), or a release's episode range and tag in brackets (`Overlord S1 (01-13)
+    (Webrip)` → `Overlord S1`, FINISHED-ROWS); an `S02E05` becomes `Season 2`. `year`: one the name holds in brackets
     (`(2013)`), else None (never sent: the gate's)."""
     s = unicodedata.normalize("NFKC", str(raw or ""))
     s = re.split(r"[\\/]", s)[-1]
@@ -151,7 +156,8 @@ def clean_title(raw):
     year = int(m.group(1)) if m else None
     s = _YEAR.sub(" ", s)
     s = _BRACKETS.sub(" ", s)
-    s = _PARENS.sub(lambda p: " " if _TECH.search(p.group(1)) or not p.group(1).strip() else p.group(0), s)
+    s = _PARENS.sub(lambda p: " " if _TECH.search(p.group(1)) or _RANGE.fullmatch(p.group(1)) or
+                    not p.group(1).strip() else p.group(0), s)
     if "_" in s and " " not in s.strip("_"):
         s = s.replace("_", " ")
     if " " not in s.strip() and s.count(".") >= 2:
@@ -266,6 +272,23 @@ def _sequel(media, base, season, year):
         number, length = number + 1, count
         if number == season:
             return at if year is None or _year_of(at) == year else None
+
+
+def folder_name(w, name):
+    """FINISHED-ROWS (Sonic's Finished, 12-13: `Go-toubun no Hanayome - 01.mkv` in a source folder `5-toubun no
+    Hanayome`, AniList's own romaji): (cleaned name, year) of the first folder a title's originals sit in alone
+    (`covers.originals`' own folders — never a season folder: the show's is next to it), when it names another show
+    than `name` (`show_key`) — the third name `Fetcher._search` asks, once; else None."""
+    for folder in w.own_folders or ():
+        base = os.path.basename(os.path.normpath(str(folder)))
+        if not base or season_folder(base) is not None:
+            continue
+        other, year = clean_title(base)
+        key = show_key(other)
+        if key and key != show_key(name) and key != show_key(search_text(name)):
+            return other, year
+        return None
+    return None
 
 
 def gate(name, media, year=None):
@@ -435,7 +458,7 @@ def _open(request, allowed):
 class Fetcher:
     def __init__(self, language, writer, settings=None, api=ANILIST_API, ytimg=YTIMG, image_hosts=IMAGE_HOSTS,
                  per_minute=PER_MINUTE, images_per_minute=IMAGES_PER_MINUTE, retry_s=RETRY_S, clock=time.monotonic,
-                 sleep=None, background=True, data_dir=None):
+                 sleep=None, background=True, data_dir=None, bilibili_hosts=BILIBILI_IMAGES):
         self.language = language
         self.data_dir = data_dir            # the library's data folder (None: `path_utils`' for the language)
         self.writer = writer
@@ -443,6 +466,7 @@ class Fetcher:
         self.api = api
         self.ytimg = ytimg
         self.image_hosts = tuple(image_hosts)
+        self.bilibili_hosts = tuple(bilibili_hosts)
         self.retry_s = retry_s
         self.clock = clock
         self.background = background        # False (tests): no thread — the caller runs `run_once()` itself
@@ -575,6 +599,8 @@ class Fetcher:
         for w in todo:
             if not w.anilist_id and w.video_id:
                 landed += self._video(w)
+            elif not w.anilist_id and w.kind == "bilibili":
+                landed += self._bilibili(w)
             elif not w.anilist_id:
                 landed += self._search(w)
         return landed
@@ -637,6 +663,9 @@ class Fetcher:
             return 0
         try:
             match = self._lookup(name, year)
+            other = folder_name(w, name) if match is None else None
+            if other is not None:                   # FINISHED-ROWS: its source folder's own name, asked once
+                match = self._lookup(*other)
         except _Failed:
             self._failed(w)
             return 0
@@ -652,6 +681,20 @@ class Fetcher:
         if cached is not None and "cache:" + cached != w.cover_path:
             return self._record(w, "youtube", w.video_id, cached)
         return self._land(w, "youtube", w.video_id, f"{self.ytimg}/vi/{w.video_id}/hqdefault.jpg")
+
+    def _bilibili(self, w):
+        """(BILIBILI s2, P7) A bilibili.com title's cover: its first video's thumbnail, the address its cue sidecar
+        kept, from bilibili's image server only (`_image` refuses any other); none kept: nothing asked."""
+        if not self._go():
+            return 0
+        found = bilibili_video(w)
+        url = found and _sidecar_thumbnail(self.data_dir or path_utils.get_data_path(self.language), found[0])
+        url = url and bilibili_image(url)
+        host = (urlsplit(url or "").hostname or "").lower()
+        if not url or not any(host == h or host.endswith("." + h) for h in self.bilibili_hosts if h):
+            self._finished(w)
+            return 0                                # (an address off bilibili's image server: never asked)
+        return self._land(w, "bilibili", found[1], url)
 
     def _cached_video(self, video_id):
         """The covers cache's file of a YouTube video's thumbnail in this language — the name `_land` gives it — or
@@ -762,7 +805,8 @@ class Fetcher:
         over https (plain http only to this machine: the tests' fake server)."""
         parts = urlsplit(url or "")
         host = (parts.hostname or "").lower()
-        hosts = self.image_hosts + tuple((urlsplit(u).hostname or "").lower() for u in (self.ytimg, self.api))
+        hosts = self.image_hosts + self.bilibili_hosts + tuple((urlsplit(u).hostname or "").lower()
+                                                               for u in (self.ytimg, self.api))
         scheme_ok = parts.scheme == "https" or (parts.scheme == "http" and host == "127.0.0.1")
         return scheme_ok and any(host == h or host.endswith("." + h) for h in hosts if h)
 
@@ -875,11 +919,47 @@ def fetchable(want):
     calls something other than anime)."""
     if want.cover_locked:
         return False
-    if want.cover_source not in _OPEN and not (want.cover_source in ("anilist", "youtube") and _gone(want.cover_path)):
+    if want.cover_source not in _OPEN and not (want.cover_source in ("anilist", "youtube", "bilibili")
+                                               and _gone(want.cover_path)):
         return False
     if want.anilist_id or want.video_id:
         return True
+    if want.kind == "bilibili":                     # (BILIBILI s2) a bilibili.com video's thumbnail; never bilibili.tv's
+        return bilibili_video(want) is not None
     return want.kind == "subtitle" and by_title(want.title, want.media_type)
+
+
+def bilibili_video(want):
+    """(BILIBILI s2) A bilibili.com title's first video -> (its transcript's rel path, its id `BV…`), or None (a
+    bilibili.tv title — its id all digits —, or none named by the downloader's `[bilibili-<id>]`)."""
+    for rel in want.rel_paths or ():
+        m = path_utils._BILIBILI_ID_RE.search(os.path.splitext(str(rel).rsplit("/", 1)[-1])[0])
+        if m and m.group(1).startswith("BV"):
+            return rel, m.group(1)
+    return None
+
+
+def _sidecar_thumbnail(data_dir, rel):
+    """The thumbnail address the downloader kept in a transcript's cue sidecar, or None."""
+    try:
+        with open(os.path.splitext(os.path.join(data_dir, *str(rel).split("/")))[0] + path_utils.SIDECAR_SUFFIX,
+                  encoding="utf-8") as f:
+            url = json.load(f).get("thumbnail")
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return None
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")) or any(c <= " " for c in url):
+        return None
+    return url
+
+
+def bilibili_image(url):
+    """bilibili's image server asked over https (yt-dlp gives its thumbnails as http://i0.hdslb.com/…); any other
+    address as it is, for the gate (`Fetcher._allowed`) to refuse."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    if parts.scheme == "http" and any(host == h or host.endswith("." + h) for h in BILIBILI_IMAGES):
+        return "https://" + url[len("http://"):]
+    return url
 
 
 def by_title(title, media_type):

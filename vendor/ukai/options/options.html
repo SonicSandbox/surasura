@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ukai – settings</title>
+<link rel="icon" href="../icons/icon-32.png">
+<link rel="stylesheet" href="../ui/ukai.css">
+<style>.page{max-width:520px;margin:24px auto} section #pair{border:0;padding:0;margin:6px 0 0;background:none}</style>
+<div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>Surasura's watch companion</span></div>
+<div class="page">
+<section>
+<h2>Surasura</h2>
+<p id="state" class="line"></p>
+<div id="pair" hidden></div>
+<button id="forget">Disconnect</button> <span id="msg" class="ok"></span>
+</section>
+<section>
+<h2>Icon</h2>
+<label class="check"><input type="checkbox" id="badge"><span id="badgeLabel">% known on Ukai's icon</span></label>
+</section>
+<section>
+<h2>Clips</h2>
+<label class="check"><input type="checkbox" id="autoRecord"><span id="autoLabel">🎬 Record by itself</span></label>
+</section>
+<section>
+<h2>YouTube</h2>
+<label class="check" id="riskRow" hidden><input type="checkbox" id="risk"><span id="riskLabel"></span></label>
+<p id="riskNote" class="line muted" hidden></p>
+<span id="riskMsg" class="line"></span>
+<label class="check"><input type="checkbox" id="youtubeAdd"><span id="youtubeLabel">▶ Add YouTube videos I open</span></label>
+</section>
+<section>
+<h2>Help</h2>
+<button id="copyLog">📋 Copy run log</button> <span id="logMsg" class="line"></span>
+</section>
+</div>
+<script src="../ui/hint.js"></script>
+<script src="../src/delivery.js"></script>
+<script src="../src/stats.js"></script>
+<script src="../popup/pair.js"></script>
+<script src="options.js"></script>

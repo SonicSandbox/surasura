@@ -1,5 +1,5 @@
 """鵜 Ukai's row in Settings › Connections › Houseki tools (UKAI-S2, Ukai SPEC U9): whether Ukai is paired, and
-*Forget Ukai* — shown only while the door's Ukai class is on (`door.EXTENSION_ON`, off until Ukai 1.0) and its module
+*Forget Ukai* — shown only while the door's Ukai class is on (`door.EXTENSION_ON`, on since 3.0.28) and its module
 is here.
 
 What a wrong answer would cost a learner: a row for an extension that can't pair yet (off, it must not show at all); a
@@ -66,14 +66,16 @@ def _forget(page):
 
 
 def test_while_off_the_row_never_shows_and_the_page_finds_no_ukai(qapp, monkeypatch):
-    """Off (the default until Ukai 1.0): the page's own look finds no `ukai_on`, so the row's `when` hides it — and
-    with the module gone, the same even while on."""
-    assert door.EXTENSION_ON is False
-    assert sp._ukai_on() == set()
+    """On as shipped (3.0.28: Ukai inside) the page's own look finds `ukai_on` and the row shows (the press that
+    chooses Ukai is on its panel); switched off, the row's `when` hides it — and with the module gone, the same even
+    while on."""
+    assert door.EXTENSION_ON is True
     row = next(r for r in catalog.ROWS if r.id == "ukai")
+    assert sp._ukai_on() == {"ukai_on"} and catalog.visible(row, {}, "ja", ON)
+    monkeypatch.setattr(door, "EXTENSION_ON", False)
+    assert sp._ukai_on() == set()
     assert not catalog.visible(row, {}, "ja", frozenset(EVERYTHING) | sp._ukai_on())
     monkeypatch.setattr(door, "EXTENSION_ON", True)
-    assert sp._ukai_on() == {"ukai_on"} and catalog.visible(row, {}, "ja", ON)
     import importlib.util
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "modules.ukai" else real(name, *a))
@@ -106,9 +108,8 @@ def test_houseki_tools_is_named_once_above_hatos_row(qapp, fakes, tmp_path, lang
     name = S.GROUPS["houseki"].upper()
     shown = [g for g in page.findChildren(QLabel, "settingsgroup") if g.text() == name and not g.isHidden()]
     assert len(shown) == 1, f"{len(shown)} headings say {name}"
-    hato = page.row("hato")
-    box = hato.parentWidget().layout()
-    assert box.indexOf(shown[0]) == box.indexOf(hato) - 1, "the name stands right above hato's row"
+    # S13: hato's and Ukai's rows now sit in their own panels under the shelf's tiles, so the name no longer stands
+    # right above hato's row; what this test guards (the name never twice) holds as it was
     assert page.row("ukai").isHidden() == (found is EVERYTHING)
     page.close()
 
@@ -144,10 +145,13 @@ def test_forget_unpairs_at_once_says_so_and_the_row_turns(qapp, fakes, tmp_path)
     pairing = up.Pairing(None, where=str(where))
     page, shell = _make(fakes, tmp_path, pairing)
     pairing._changed = shell.bridge.ukai_changed            # the window's wiring (`ShellWindow.ukai_extension`)
+    chosen = []
+    shell.want_ukai = chosen.append                         # (UKAI-SETUP: the door stops listening for Ukai)
     assert wait_until(lambda: not _forget(page).isHidden())
     _forget(page).click()
     assert wait_until(lambda: S.UKAI_FORGOTTEN in shell.bar_line.lines)
     assert pairing.pairing() is None and not where.exists()
+    assert chosen == [False], "no pairing left: the learner's choice of Ukai let go, the door's listener closed"
     assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED and _forget(page).isHidden())
     page.close()
 
@@ -166,9 +170,12 @@ def test_a_forget_whose_file_cant_go_says_unpaired_until_surasura_closes(qapp, f
         return real(path)
 
     monkeypatch.setattr(up.os, "remove", held)
+    chosen = []
+    shell.want_ukai = chosen.append
     _forget(page).click()
     assert wait_until(lambda: any(line.startswith(S.UKAI_FORGET_STUCK.split("{")[0]) for line in shell.bar_line.lines))
     assert S.UKAI_FORGOTTEN not in shell.bar_line.lines
+    assert chosen == [], "the pairing's file is still there: the next start still listens (Ukai stays paired)"
     assert pairing.pairing() is None, "this session is unpaired all the same"
     assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
     page.close()
@@ -220,4 +227,49 @@ def test_the_row_says_how_many_lines_wait_for_ukai_to_record(qapp, fakes, tmp_pa
     pairing = up.Pairing(None, where=str(_paired_file(tmp_path)))
     page, _shell = _make(fakes, tmp_path, pairing)
     assert wait_until(lambda: _mark(page).words() == words), _mark(page).words()
+    page.close()
+
+
+# UKAI-TIDY Q3 / Q4 (Sonic's yes, 2026-12-17): Ukai's four sub-rows only while it is paired (before, nothing acts on
+# them); ⏱ *Watched less than* only while *Add YouTube videos I open* isn't Off here (it acts only on Ukai's own adds)
+SUBROWS = ("ukai_badge", "ukai_auto_record", "ukai_youtube_add", "ukai_short_watch_minutes")
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_ukais_sub_rows_wait_for_the_pairing_and_the_short_watch_for_the_youtube_add(language):
+    def shown(row_id, settings, ctx):
+        return catalog.visible(catalog.ROW[row_id], settings, language, frozenset(ctx))
+    assert not any(shown(r, {}, ON) for r in SUBROWS), "not paired: none of the four"
+    paired = ON | {"ukai_paired"}
+    assert all(shown(r, {}, paired) for r in SUBROWS), "paired: all four (the add's default is In Ukai)"
+    assert not any(shown(r, {}, EVERYTHING | {"ukai_paired"}) for r in SUBROWS), "Ukai's class off: never"
+    for add, short in (("ukai", True), ("on", True), ("off", False)):
+        assert shown("ukai_short_watch_minutes", {"ukai_youtube_add": add}, paired) is short, add
+        assert shown("ukai_youtube_add", {"ukai_youtube_add": add}, paired), "the add's own row stays"
+
+
+def _row_shown(page, row_id):
+    view = page.row(row_id)
+    return view is not None and not view.isHidden()
+
+
+def test_on_the_page_the_sub_rows_come_with_the_pairing_and_go_with_forget(qapp, fakes, tmp_path):
+    """Through the row's own read (`settings_live._ukai` → `set_ukai_paired`): paired, the four show; *Forget Ukai*,
+    they go at once — the row's *not paired* and its ? stay."""
+    pairing = up.Pairing(None, where=str(_paired_file(tmp_path)))
+    page, shell = _make(fakes, tmp_path, pairing)
+    pairing._changed = shell.bridge.ukai_changed
+    assert wait_until(lambda: all(_row_shown(page, r) for r in SUBROWS))
+    _forget(page).click()
+    assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
+    assert wait_until(lambda: not any(_row_shown(page, r) for r in SUBROWS))
+    assert _row_shown(page, "ukai")
+    page.close()
+
+
+def test_not_paired_the_page_shows_ukais_row_alone(qapp, fakes, tmp_path):
+    page, _shell = _make(fakes, tmp_path, up.Pairing(None, where=str(tmp_path / "roaming" / up.FILE)))
+    assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
+    QApplication.processEvents()
+    assert _row_shown(page, "ukai") and not any(_row_shown(page, r) for r in SUBROWS)
     page.close()

@@ -419,6 +419,10 @@ def build_sidecar(info, cues, place=None):
     }
     if place:
         payload['playlist'] = dict(place)
+    # (BILIBILI-P7) a bilibili.com video's thumbnail address, its title's cover (`covers_online._bilibili`, which
+    # asks bilibili's image server only); a YouTube one's is built from its id, bilibili.tv's isn't asked
+    if isinstance(info.get('thumbnail'), str) and site_of(payload['url']) == 'bilibili.com':
+        payload['thumbnail'] = info['thumbnail']
     return payload
 
 
@@ -931,8 +935,51 @@ def fetch_video(url, here, language, login, ffmpeg, on_progress=None, should_sto
     return video, subtitle
 
 
+# --- (Michi-YT3) one YouTube video's sound, to hear its words before it comes in (`hearing.py`) ------------------- #
+# The sound only, in the library's language (YouTube's ~50–70 kbps Opus, else its best sound in that language): an
+# untagged track or only another language's (an auto-dub) is never downloaded — Anki Miner would hear the wrong words
+# (Michi-YT4's measurement, finding 1). Paced and held as every YouTube call (`_run_ytdlp`); deleted once heard.
+SOUND_FORMAT = "ba[abr<=80][language~='^{code}(-|$)']/ba[language~='^{code}(-|$)']"
+SOUND_S = 30 * 60                       # one video's sound (2–16 MB measured): far past it, something is wrong
+NO_SOUND = 'no-sound'                   # Unfetched's kind: no sound track in the library's language
+_NO_FORMAT = ('requested format is not available', 'no video formats found')
+
+
+def fetch_sound(url, here, language, video_id, should_stop=None, timeout=SOUND_S):
+    """(Michi-YT3) The sound of one YouTube video (`video_id`) in the library's language (`language`: the app's code)
+    into `here` -> its path. Raises Unfetched (HELD, OFFLINE, GONE, NO_SOUND, TOO_LONG, FAILED), or
+    ytdlp_manager.Stopped (`should_stop()` true: the child ended within a poll)."""
+    os.makedirs(here, exist_ok=True)
+    args = (['--no-playlist', '-f', SOUND_FORMAT.format(code=re.escape(language)), '--no-write-playlist-metafiles',
+             '--quiet', '--no-warnings', '-o', os.path.join(here.replace('%', '%%'), '%(id)s.%(ext)s')]
+            + SLEEP_REQUESTS + [url])
+    try:
+        with stopping(should_stop):
+            res = _run_ytdlp(args, timeout=timeout)
+    except Held as e:
+        raise Unfetched(HELD, str(e)) from None
+    except subprocess.TimeoutExpired:
+        raise Unfetched(TOO_LONG) from None
+    sound = _video_in(here, video_id)
+    if sound is not None:
+        return sound
+    said = str(getattr(res, 'stderr', '') or '')
+    errors = _errors(said)
+    message = errors[0][1] if errors else said.strip()[:200]
+    until = youtube_hold.held()
+    if until and youtube_hold.refused(said):
+        raise Unfetched(HELD, youtube_hold.words(until))
+    if any(n in message.lower() for n in _NO_FORMAT):
+        raise Unfetched(NO_SOUND, message)
+    for kind, (needles, _plain) in ((OFFLINE, _PLAIN[0]), (GONE, _PLAIN[1])):
+        if any(n in message for n in needles):
+            raise Unfetched(kind, message)
+    raise Unfetched(FAILED, message[:200])
+
+
 def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, summary, should_stop=None,
-                     counts=None, single=False, skip=None, written=None, places=None, reverse=(), login=None):
+                     counts=None, single=False, skip=None, written=None, places=None, reverse=(), login=None,
+                     hearing=None):
     """Download captions for a bucket into target_dir, writing clean .txt files. `should_stop()` true (the window
     that asked closed) skips the bucket's yt-dlp calls not yet started. `counts`: the videos behind each link (a
     playlist's, from its probe), for the progress lines. `single` (setup's first videos): each link is its one video,
@@ -942,7 +989,9 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
     (a playlist's rest records it at once: a crash after it never leaves it out of the library). `places`: {video id:
     its playlist place} (`series_places`), written into its sidecar; `reverse`: the playlist links read newest first
     (`series_reversed`), fetched from their end (`--playlist-reverse`): a run stopped half-way keeps the series' start.
-    `login` (BILIBILI): `bilibili_cookies`, on the bilibili.com call only."""
+    `login` (BILIBILI): `bilibili_cookies`, on the bilibili.com call only. `hearing` (Michi-YT3, `hearing.Gate`): a
+    YouTube video whose captions are YouTube's own speech recognition (`native auto`; never a machine translation,
+    never bilibili's) is held to be heard while it is wanted — its transcript waits in the hearing queue, not here."""
     made, up = [], os.path.abspath(target_dir)      # the folders this call makes (a channel's and its playlist's)
     while not os.path.isdir(up) and os.path.dirname(up) != up:
         made.append(up)
@@ -1059,6 +1108,12 @@ def _download_bucket(urls, target_dir, spec, lang, keep_ts, channel_first, log, 
                     out_stem = f"{head} {token}"
                 out_name = out_stem + '.txt'
                 out_path = os.path.join(target_dir, out_name)
+                if hearing is not None and site == 'youtube' and kind == 'native auto' and hearing.wanted():
+                    hearing.hold(info, build_text(info, body, lang, kind),
+                                 build_sidecar(info, cues, (places or {}).get(vid)), out_path)
+                    summary['waiting'] = summary.get('waiting', 0) + 1
+                    log(f"  [waits] (hearing) {out_name}")
+                    continue
                 with open(out_path, 'w', encoding='utf-8') as f:
                     f.write(build_text(info, body, lang, kind))
                 # Cue times, so the report can link a sentence to its moment in the video.
@@ -1394,7 +1449,7 @@ def first_video(url, info, reverse=None):
 
 def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
             channel_first=True, log=print, should_stop=None, first_only=False, new_only=False, written=None,
-            bilibili=None):
+            bilibili=None, hearing=None):
     """Download transcripts for the given URLs into processed_dir (grouped). `should_stop()` true (the window that
     asked closed, 3.0) ends the run between lookups and between downloads: what finished stays. `first_only` (alpha
     8, setup): each link brings in one video — its own, or its playlist's first in learning order (`first_video`) —
@@ -1405,7 +1460,9 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
     name, `ids_in`) — is never read again: a run stopped half-way goes on where it stopped, and a video the learner
     removed never comes back. `written(path)`: each transcript as it is written. `bilibili` (BILIBILI): the learner's
     {"cookies", "acknowledged"} (`bilibili_access`) — a bilibili.com link is read only with both, signed in; None (a
-    caller that never asks, Tk's) turns every bilibili.com link away. A line of bilibili's Share text is its link."""
+    caller that never asks, Tk's) turns every bilibili.com link away. A line of bilibili's Share text is its link.
+    `hearing` (Michi-YT3, `hearing.Gate`): machine-captioned YouTube videos held to be heard (`_download_bucket`); the
+    videos waiting there count as in already for `new_only`."""
     stopped = (lambda: False) if should_stop is None else should_stop
     urls = [link_in(u) for u in urls if u and u.strip()]
     if first_only:                  # (setup's bare `www.…` made a link before the gate, so bilibili.com's is asked too)
@@ -1463,6 +1520,8 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
         probe_results = [found for found in (first_video(u, info, turned.get(u)) for u, info in probe_results)
                          if found]
     have = ids_in(os.path.dirname(os.path.abspath(processed_dir))) if new_only else set()
+    if new_only and hearing is not None:            # (Michi-YT3) waiting to be heard: in already, never read again
+        have |= hearing.waiting_ids()
     counts = {u: len([e for e in info.get('entries') or () if not e or e.get('id') not in have]) or 1
               for u, info in probe_results if info}
     buckets = plan_buckets(probe_results, processed_dir)
@@ -1482,10 +1541,14 @@ def extract(urls, processed_dir, lang=DEFAULT_LANG, keep_timestamps=False,
             return summary
         _download_bucket(bucket_urls, target_dir, spec, lang,
                          keep_timestamps, channel_first, log, summary, should_stop, counts=counts, single=first_only,
-                         skip=have, written=written, places=places, reverse=reverse,
+                         skip=have, written=written, places=places, reverse=reverse, hearing=hearing,
                          **({'login': login} if any(site_of(u) == 'bilibili.com' for u in bucket_urls) else {}))
+    said = hearing.said() if hearing is not None else None
+    if said:
+        log(said)
 
     log(f"\nDone — {summary['written']} written, "
-        f"{summary['no_transcript']} without {lang} captions, "
+        + (f"{summary['waiting']} waiting to be heard, " if summary.get('waiting') else "")
+        + f"{summary['no_transcript']} without {lang} captions, "
         f"{summary['errors']} error(s).")
     return summary

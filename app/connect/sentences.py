@@ -184,6 +184,26 @@ def _heard_line(hear, line_text, ai):
     return hear
 
 
+def item_rows(store, only=None, titles=False):
+    """The library's items as `_library` reads them, in one read transaction — (id, rel_path, tier, watched, work_id,
+    parent_folder, source_type, media_type, anilist_id, tmdb_id, ord[, its work's title with `titles`]): every item, or
+    `only` these paths ([rel_path], either slash), 500 a query. The one place this read is written (S12: Settings'
+    examples ask it too, `settings_examples._kinds`)."""
+    query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
+             "w.anilist_id, w.tmdb_id, i.ord" + (", w.title" if titles else "") +
+             " FROM items i LEFT JOIN works w ON w.id = i.work_id")
+    with store._reading():
+        if only is None:
+            return store.conn.execute(query).fetchall()
+        asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
+        rows = []
+        for at in range(0, len(asked), 500):
+            batch = asked[at:at + 500]
+            rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
+                                       batch).fetchall()
+        return rows
+
+
 def _library(language, store=None, ai=False, only=None, scored=False):
     """{normalised path: (item id, context, how it is heard, a book or a text)} for the library's items, read once:
     the store's items, their show's dates (`seen_dates`), their own (`watched_dates`; a watched mark with no date and
@@ -219,18 +239,7 @@ def _library(language, store=None, ai=False, only=None, scored=False):
         # *parts) for parts that are neither empty nor a drive — the others take os.path.join itself)
         head = os.path.join(root, "x")[:-1] if scored else None
         out = {}
-        query = ("SELECT i.id, i.rel_path, i.tier, i.watched, i.work_id, i.parent_folder, i.source_type, w.media_type, "
-                 "w.anilist_id, w.tmdb_id, i.ord FROM items i LEFT JOIN works w ON w.id = i.work_id")
-        with store._reading():
-            if only is None:
-                rows = store.conn.execute(query).fetchall()
-            else:
-                asked = sorted({form for rel in only for form in (rel.replace("\\", "/"), rel.replace("/", "\\"))})
-                rows = []
-                for at in range(0, len(asked), 500):
-                    batch = asked[at:at + 500]
-                    rows += store.conn.execute(f"{query} WHERE i.rel_path IN ({','.join('?' * len(batch))})",
-                                               batch).fetchall()
+        rows = item_rows(store, only)
         now = datetime.now(timezone.utc)
         kinds = _kinds(rows) if scored else {}
         safe = _safe(rows, shows, place, before) if scored else {}
@@ -667,7 +676,7 @@ def _table_files(language, words):
     return out
 
 
-def _from_list(language, kept, listed, here_key, never, young, files, reach, books, ai, store, window):
+def _from_list(language, kept, listed, here_key, never, young, files, reach, books, ai, store, window, used=()):
     """`choose` for the words that are rows of the list (`listed`: {key: its row}) -> {key: [Choice, …]}, at most TOP
     a word (and the mined episode's own line, when it is a candidate): each row's kept candidates (`_listed`) of a
     good length, in Best's order (`_rank`, then the list's own), each checked as it is taken — its file as the
@@ -772,7 +781,7 @@ def _from_list(language, kept, listed, here_key, never, young, files, reach, boo
                 is_here = at == here_key
                 if allowed is not None and at not in allowed:
                     continue
-                if same_line(row[plan_rules.TEXT], banned):
+                if same_line(row[plan_rules.TEXT], banned) or (used and norm_line(row[plan_rules.TEXT]) in used):
                     continue
                 hear = _heard_line(hear, row[plan_rules.TEXT], ai)
                 if not is_here and text_only and not (books and (hear is not SILENT or reach is None)):
@@ -1120,7 +1129,7 @@ def _unnamed_of(ai):
 
 
 def _scored(language, keys, here_key, never, young, files, reach, books, ai, settings, only=None, top=TOP,
-            spoilers=True):
+            spoilers=True, used=()):
     """`choose` for the keys that are rows of the table, by the score (`sentence_score.choose`: one cost a line, the
     lowest first; every line of the word, not a kept few) -> {key: [Choice, …]} at most `top` a word, plus the mined
     episode's own best line (`here_key`) when it is not among them; None at level 0 or with no table for `language`
@@ -1168,7 +1177,14 @@ def _scored(language, keys, here_key, never, young, files, reach, books, ai, set
                 reached[spot] = False
         return reached[spot]
 
+    spent = {}                              # ONE-LINE: each line's text tested once a pick (the grow loop asks again)
+
     def as_choice(line):
+        if used:
+            if line.text not in spent:
+                spent[line.text] = norm_line(line.text) in used
+            if spent[line.text]:
+                return None                 # a line another card holds (asked for more, as a cut can't)
         at = os.path.normcase(os.path.abspath(line.file))
         placed = info.get(at)
         if placed is None:                  # outside the store (or none): a book or a text by its own extension
@@ -1249,7 +1265,7 @@ def lines_in(language, keys, path, *, young=None):
 
 
 def choose(language, keys, *, here=None, dial=None, never=None, young=None, files=None, reach=None, store=None,
-           books=True, top=TOP, runs=None):
+           books=True, top=TOP, runs=None, used=None):
     """The sentences each word's card can be cut from -> {(lemma, reading): [Choice, …]}, best first by the dial
     (the module's docstring); a word with no sentence: []. `keys`: [(lemma, reading)]; `here`: the episode's subtitle
     (Nearest: its lines first; Best: one candidate, kept on a tie); `dial`: NEAREST / BEST, None = the learner's
@@ -1273,7 +1289,9 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     score's lines a word gets back at most (the card reads its first and the mined episode's own, Swap the first it can
     use: each asks for 1 — every line returned is read from the token store); the score's lines only. `runs`: {key:
     its lemmas} for keys that are several words (Swap's set phrase, `phrase_runs`) — the library search finds such a
-    key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`)."""
+    key as that run of words, however each is inflected (`sentence_corpus.collect`'s `phrases`). `used` (ONE-LINE,
+    Sonic 2026-12-17: `ledger.used_lines`, a set of `norm_line` texts): the lines Connect's cards hold now — never
+    any word's choice (a line that gave a card is never another word's sentence), each tested once by its text."""
     from app import settings_manager, sentence_corpus, analyzer, token_index
     keys = list(dict.fromkeys(tuple(k) for k in keys or ()))
     if not keys:
@@ -1301,13 +1319,16 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
     nearest = dial == NEAREST and here_key
     try:
         scored = _scored(language, keys, here_key, never, young, files, reach, books, ai, settings,
-                         only=[here_key] if nearest else None, top=top)
+                         only=[here_key] if nearest else None, top=top, used=used)
     except Exception:                       # the score's path never makes a pick worse than today's: today's
         log.info("Connect: the sentence score wasn't asked (%s)", language, exc_info=True)
         scored = None
     if scored:                              # (at level 0 None: nothing here runs)
-        got = {key: c for key, c in scored.items() if c or not nearest}  # Nearest: an episode it holds no line of
-        out.update(got)                                                   # is read as today
+        # a row with no line the score can use (Nearest: the episode holds none of the word; a line past the
+        # learner's Length, where media can't be cut, `never`) is read as a word that is no row is: the list and the
+        # library search below (CONNECT-28 s3: under Best it was the answer, no sentence at all)
+        got = {key: c for key, c in scored.items() if c}
+        out.update(got)
         keys = [key for key in keys if key not in got]
         if not keys:
             return out
@@ -1320,7 +1341,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
             try:
                 out.update(_from_list(language, kept, listed, here_key, never, young,
                                       files if files is not None or allowed is None else sorted(allowed), reach,
-                                      books, ai, store, sentence_corpus.length_range(settings)))
+                                      books, ai, store, sentence_corpus.length_range(settings), used))
             except Exception as e:          # a plan damaged inside its tables: its words go to the library search
                 log.info("Connect: the list's sentences not read (%s): %s", language, e)
                 listed = {}
@@ -1387,7 +1408,7 @@ def choose(language, keys, *, here=None, dial=None, never=None, young=None, file
         found = []
         for position, (rank, text, fidx, _surface) in enumerate(word.best.result() if word and word.best else ()):
             path = holding[fidx]
-            if same_line(text, never.get(key)):
+            if same_line(text, never.get(key)) or (used and norm_line(text) in used):
                 continue
             item_id, ctx, hear, text_only = info[path]
             hear = _heard_line(hear, text, ai)

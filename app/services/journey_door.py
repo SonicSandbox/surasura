@@ -67,6 +67,7 @@ READERS = {
     "settings": ("app.services.journey_settings", "door_state"),
     "swaps": ("app.connect.door_routes", "swaps_state"),
     "cards": ("app.connect.door_routes", "cards_state"),
+    "helps": ("app.journey_render", "helps_door_state"),                # 順's unlocking words (JOURNEY-STUDY-ORDER s2)
 }
 
 # The newest render's stamp for `hello` (J-DATA): `fn(lang)` -> its write time in ms since the epoch, or None

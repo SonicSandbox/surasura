@@ -45,7 +45,10 @@ calls a fixed address, so it has a listener of its own on the same door (`Extens
   EXT_CHUNK at a time, never whole in memory, in place only once whole (`Call.save`); no length 411, over 413 (a
   small body read and dropped first: unread, Windows resets the socket before the answer is read), cut short 400; a
   socket silent EXT_TIMEOUT ends. Answers `{"ok", "why", "kind"}` with a status the extension reads (CONTRACT.md).
-- **Off until Ukai's pairing exists** (U-S1): `EXTENSION_ON`. While it's False nothing listens for the extension.
+- **Only for a learner who chose Ukai** (UKAI-SETUP, 3.0.28: Ukai ships inside Surasura): `EXTENSION_ON` is the
+  build's switch (on); the listener itself opens only once the learner pressed *Add Ukai to your browser* (the
+  window's `ukai_chosen`) or with a pairing on record — `start(..., listen=)`, and `want_ukai` for the presses while
+  the window runs (*Forget Ukai* closes it). A learner who never chose Ukai has nothing listening on EXT_PORT.
 """
 import hmac
 import json
@@ -69,7 +72,7 @@ CLIPS_KEPT = 40                 # the clips a page may still play (`serve_file`)
 STOP_WAIT_S = 3.0               # the quit waits this long at most for the calls already in a route
 
 # Ukai's caller class (`Extension`; #474's numbers)
-EXTENSION_ON = False            # off until Ukai's pairing (U-S1) exists: until then nothing listens on EXT_PORT
+EXTENSION_ON = True             # the build's switch (3.0.28: Ukai inside); its listener only once chosen
 EXT_PORT = 27631                # where Ukai says hello first (its CONTRACT.md) ...
 EXT_PORTS_MORE = 4              # ... then on the next few, when another program holds it
 EXT_ORIGIN = "chrome-extension://"
@@ -439,9 +442,10 @@ def _ext_handler(door):
 
 class Door:
     """One door: `routes` {name: fn(body dict) -> dict}; `folder` where its one-time pages go (the report's folder);
-    `extension` Ukai's caller class (`Extension`), listening only while EXTENSION_ON."""
+    `extension` Ukai's caller class (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose
+    Ukai: `open_extension` / `close_extension` while it runs)."""
 
-    def __init__(self, routes, folder, on_error=None, extension=None):
+    def __init__(self, routes, folder, on_error=None, extension=None, listen=False):
         self.routes = dict(routes)
         self.routes.setdefault("hello", lambda _body: {"version": VERSION})
         self.folder = folder
@@ -452,6 +456,8 @@ class Door:
         self.extension = extension
         self.ext_port = None
         self._ext_server = None
+        self.listen = listen
+        self._ext_lock = threading.Lock()           # one open / close of Ukai's listener at a time
         self._pages = {}                            # this door's one-time pages still holding its token: path -> fragment
         self._pages_lock = threading.Lock()
         self._clips = OrderedDict()                 # name -> (path, content type): `serve_file`'s, the newest last
@@ -495,10 +501,27 @@ class Door:
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, name="journey-door", daemon=True)
         self._thread.start()
-        if EXTENSION_ON and self.extension is not None:
-            self._listen_for_extension()
+        if self.listen:
+            self.open_extension()
         self._sweep()
         return self
+
+    def open_extension(self):
+        """Ukai's listener opened, once (nothing without the class or the switch, or on a stopped door)."""
+        if not EXTENSION_ON or self.extension is None:
+            return
+        with self._ext_lock:
+            if self._server is not None and self._ext_server is None:
+                self._listen_for_extension()
+
+    def close_extension(self):
+        """Ukai's listener closed (*Forget Ukai* with no pairing left); the page's class goes on."""
+        with self._ext_lock:
+            with self._pages_lock:
+                ext, self._ext_server, self.ext_port = self._ext_server, None, None
+            if ext is not None:                     # (inside the lock: its port is free before another open)
+                ext.shutdown()
+                ext.server_close()
 
     def _listen_for_extension(self):
         """Ukai's listener on the first free port of EXT_PORT and the EXT_PORTS_MORE after it; none free: said once
@@ -508,7 +531,13 @@ class Door:
                 server = _ExtServer((HOST, port), _ext_handler(self))
             except OSError:
                 continue
-            self.ext_port, self._ext_server = port, server
+            with self._pages_lock:                  # (a stop meanwhile took the door down: this one goes too)
+                stopped = self._server is None
+                if not stopped:
+                    self.ext_port, self._ext_server = port, server
+            if stopped:
+                server.server_close()
+                return
             threading.Thread(target=server.serve_forever, name="ukai-door", daemon=True).start()
             return
         self.on_error("extension", OSError(f"ports {EXT_PORT}–{EXT_PORT + EXT_PORTS_MORE} are all taken"))
@@ -597,6 +626,7 @@ def _remove(path):
 
 
 _door = None
+_start_lock = threading.Lock()  # a start, a stop and `want_ukai` one at a time
 
 
 def current():
@@ -624,16 +654,32 @@ def serve_file(path, kind):
     return d.serve_file(path, kind)
 
 
-def start(routes, folder, on_error=None, extension=None):
+def start(routes, folder, on_error=None, extension=None, listen=False):
     """The window's door (one a process); a second start replaces the first. `extension`: Ukai's caller class
-    (`Extension`), listening only while EXTENSION_ON."""
+    (`Extension`), listening only while EXTENSION_ON and `listen` (the learner chose Ukai)."""
     global _door
-    stop()
-    _door = Door(routes, folder, on_error, extension).start()
-    return _door
+    with _start_lock:
+        _stop()
+        _door = Door(routes, folder, on_error, extension, listen).start()
+        return _door
+
+
+def want_ukai(on):
+    """The learner's choice said to the running door: *Add Ukai to your browser* (True: Ukai's listener opens now) or
+    *Forget Ukai* with no pairing left (False: it closes now). The choice kept across starts is the window's
+    (`ukai_chosen`), which the window reads again once its door is up (a press while it started)."""
+    with _start_lock:
+        d = _door
+        if d is not None:
+            (d.open_extension if on else d.close_extension)()
 
 
 def stop():
+    with _start_lock:
+        _stop()
+
+
+def _stop():
     global _door
     if _door is not None:
         _door.stop()

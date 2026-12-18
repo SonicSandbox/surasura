@@ -159,10 +159,12 @@ _SHOWS = {
 
 
 def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings="en", stamp="1763700000000",
-          library="lib-fixture", first_meeting=None, long_names=None, known_score=None):
+          library="lib-fixture", first_meeting=None, long_names=None, known_score=None, study_order=None,
+          helps=None):
     """SHAPE v1's parts for a library of `n_eps` episodes: {"head", "chunks", "meanings", "kanji", "yours", "stones"}.
     `long_names` ("ja" / "zh" / "en"): the first two shows get LONG_NAMES' titles (JOURNEY-NAMES)."""
     rng = random.Random(seed)
+    meanings_set = meanings                           # the Meanings setting (the name is the glosses' below)
     vocab = _ja_vocab() if lang == "ja" else _zh_vocab()
     shows_src = list(_SHOWS[lang])
     files = {}                                        # a show's title in its file names, where it differs from its own
@@ -280,10 +282,9 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
         chunks.append({"w0": p["w0"], "src": p["src"], "w": p["w"]})
     freq = list(range(total))
     rng.shuffle(freq)
-    yours = {}
-    if meanings != "en":
-        for k in list(meanings)[:50]:
-            yours[k] = ["大辞林", "（名）" + "；".join(meanings[k][0][1])]
+    yours = {}                                        # every fixture carries a Yours blob (Anki Miner's dictionaries)
+    for k in list(meanings)[:50]:
+        yours[k] = ["大辞林", "（名）" + "；".join(meanings[k][0][1])]
     finished = [[shows[0][0] + "f", shows_src[-1][0] + "（完）", shows_src[-1][1], shows_src[-1][2], 12, True]] \
         if n_eps > 10 else []
     # SHAPE 1.2 (PRESTUDY-NEW): each pre-studied episode's words new since its mark, as offsets in its words — every
@@ -291,10 +292,12 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     pn = {str(k): [o for o in range(e[7]) if (e[8] + o) % 3 == 1] for k, e in enumerate(eps) if e[11] and e[7] >= 2}
     pn = {k: v for k, v in pn.items() if v}
     head = {
-        "v": 1, "minor": 2, "lang": lang, "stamp": stamp, "library": library,
-        "settings": dict({"sentences": sentences, "meanings": meanings},
+        "v": 1, "minor": 3, "lang": lang, "stamp": stamp, "library": library,
+        "settings": dict({"sentences": sentences, "meanings": meanings_set},
                          **({} if first_meeting is None else {"first_meeting": first_meeting}),
-                         **({} if known_score is None else {"known_score": known_score})),
+                         **({} if known_score is None else {"known_score": known_score}),
+                         **({} if study_order is None else {"study_order": study_order})),
+        **({} if helps is None else {"helps": helps}),
         "shows": shows, "eps": eps, "finished": finished, "orders": {"freq": freq},
         "chunks": [[c["w0"], len(c["w"])] for c in chunks],
         "dirs": ["file:///H:/Surasura-usage/tmp/journey-media"],     # (as the render writes it: no "/" at its end)
@@ -303,6 +306,11 @@ def build(lang="ja", n_eps=40, seed=7, words_per_ep=None, sentences=3, meanings=
     }
     if pn:
         head["pn"] = pn
+    # SHAPE 1.3: Ready to watch's list, shaped as the render's (`journey_render._ready_list`; the fixture has no plan,
+    # so a stand-in count): the unwatched episodes there, fewest new words first (a ready one none; another its own
+    # new words, at least one), then the higher %
+    head["ready_list"] = [[k, n] for n, _p, k in sorted(
+        (0 if e[10] & 8 else max(e[7], 1), -e[6], k) for k, e in enumerate(eps) if not e[10] & 3)[:5]]
     return {"head": head, "chunks": chunks, "meanings": meanings, "kanji": kanji, "yours": yours, "stones": {}}
 
 

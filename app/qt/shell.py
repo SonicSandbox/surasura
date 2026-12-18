@@ -1527,16 +1527,21 @@ def _choice_keys():
 def settings_attaches():
     """The packages that fill Settings' slots, each with the rows whose slots it fills (`SettingsPage.attach_later`:
     run just before the first row of those rows' sections is built) -> [(attach, rows)], in this order: Connect's three
-    rows, the placing rules, the store's lines and *Set up again*, *Library folders* (SRC W1b), *Your settings* (a6),
+    rows, the placing rules, the store's lines, *Library folders* (SRC W1b), *Your settings* (a6),
     the AI voice's beta row (Iro-AA, when its module is here). A test runs each on a page and holds it to its rows."""
     from app.qt import settings_connect, settings_io, settings_rules, settings_sources, settings_store
-    from app.qt import settings_word_list
+    from app.qt import settings_ch_cards, settings_ch_flags, settings_ch_sentences, settings_ch_shelf, settings_ch_words, settings_word_list
     attaches = [(settings_connect.attach, ("connect_enabled", "anki_miner", "new_cards_a_day")),
                 (settings_rules.attach, (settings_rules.ROW_ID,)),
-                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from", "set_up_again")),
+                (settings_store.attach, settings_store.LINES + ("keep_watched", "new_cards_from")),
                 (settings_sources.attach, (settings_sources.ROW_ID, settings_sources.FRESH_ID)),
                 (settings_io.attach, (settings_io.ROW_ID,)),
-                (settings_word_list.attach, (settings_word_list.ROW_ID,))]      # WL-4: *Your word list*
+                (settings_word_list.attach, (settings_word_list.ROW_ID,)),      # WL-4: *Your word list*
+                (settings_ch_shelf.attach, settings_ch_shelf.ROWS),             # S11: Your shelf's chapters
+                (settings_ch_words.attach, settings_ch_words.ROWS),             # S5: *Your words*' chapters
+                (settings_ch_sentences.attach, settings_ch_sentences.ROWS),     # S7: *Your sentences*' chapters
+                (settings_ch_cards.attach, (settings_ch_cards.PICTURE,)),   # S8: Card look
+                (settings_ch_flags.attach, (settings_ch_flags.PICTURE, settings_ch_flags.SWAP_ROW))]   # S10: Ahead, Flags
     try:
         from modules.irodori import qt_settings
         attaches.append((qt_settings.attach, (qt_settings.ROW_ID,)))
@@ -2072,7 +2077,7 @@ class ShellWindow(QMainWindow):
 
     def mount_settings(self):
         """The Settings page in its tab (once): the page, then the rows other packages fill — Connect's three, the
-        placing rules, the store's two lines and *Set up again* (`settings_store`), … (`settings_attaches`) — each
+        placing rules, the store's two lines (`settings_store`), … (`settings_attaches`) — each
         attached just before the first row of its sections is built (`attach_later`). -> the page."""
         if self.settings_page is not None:
             return self.settings_page
@@ -2715,6 +2720,8 @@ class ShellWindow(QMainWindow):
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
         if self.anki_mark.set_waiting(getattr(snap, "backlog", None)):     # W31A-2: *Anki · N waiting*
             self.status_paints[self.anki_mark] = self.status_paints.get(self.anki_mark, 0) + 1
+            if self.settings_page is not None:                             # S12: *Waiting at most*'s *N now*
+                self.settings_page.waiting_seen.emit(self.anki_mark.waiting)
         if self.duties is not None:
             self._paint_journey_dot()
         needs_page = self.page_widgets.get("needs")
@@ -3876,11 +3883,30 @@ class ShellWindow(QMainWindow):
         from app.services import ukai_pairing
         services = self.services
         routes = ukai.routes(writer=lambda: getattr(services, "writer", None), settings=services.settings.get,
-                             youtube=self.bridge.run_ukai_youtube)
+                             youtube=self.bridge.run_ukai_youtube,
+                             arrivals=lambda: getattr(self, "arrival_numbers", None),    # (UKAI-YT-AUTO-5)
+                             change=getattr(services.settings, "set_if", None))   # Ukai's changes (UKAI-SYNC-2WAY)
         self.bridge.ukai_asked.connect(self._ukai_allow, Qt.ConnectionType.QueuedConnection)
         self.bridge.ukai_youtube.connect(self._ukai_youtube, Qt.ConnectionType.QueuedConnection)
         self.ukai_pairing = ukai_pairing.Pairing(ask=self.bridge.ask_ukai, changed=self.bridge.ukai_changed)
         return self.ukai_pairing.extension(routes)
+
+    def ukai_chosen(self):
+        """(The door's starting thread.) Did the learner choose Ukai: *Add Ukai to your browser* pressed
+        (`ukai_chosen`), or a pairing on record (one made before that key)? Only then does the door listen for Ukai
+        (UKAI-SETUP: nothing listens for a learner who never chose it)."""
+        if self.services.settings.get().get("ukai_chosen"):
+            return True
+        pairing = getattr(self, "ukai_pairing", None)
+        return pairing is not None and pairing.paired() is not None
+
+    def want_ukai(self, on):
+        """(A worker: *Add Ukai to your browser*'s presses, True; *Forget Ukai*, False.) The learner's choice kept
+        (`ukai_chosen`, read at the next start) and said to the running door now (`door.want_ukai`: Ukai's listener
+        opened or closed)."""
+        from app import door
+        self.services.settings.set({"ukai_chosen": bool(on)})
+        door.want_ukai(on)
 
     def _ukai_allow(self, request):
         from app.qt import ukai_allow
@@ -4807,6 +4833,13 @@ class ShellWindow(QMainWindow):
                 self._when_booted(self._warm_settings)         # SETTINGS-OPEN 2: Settings' first open made lighter
         else:
             self.scan_covers()
+        # YT-DOOR: the doors' modules looked for (+ Add's *YouTube or bilibili…* reads them). Only Settings, the Anki
+        # window and setup asked before: a start on another tab left the entry out until one of them was opened.
+        from app.qt import windows
+        if self._framed:
+            self._when_booted(windows.look)
+        else:
+            windows.look()
         self._start_looks()                                    # --- SRC W1b: the first look after start (full)
 
     def _warm_settings(self):
@@ -5446,14 +5479,23 @@ def start_door(window):
         try:
             from app import door
             from app.path_utils import get_user_file
-            extension = None
-            if door.EXTENSION_ON:               # 鵜 Ukai's class: off until Ukai 1.0 ships with it
+            extension, listen = None, False
+            if door.EXTENSION_ON:               # 鵜 Ukai's class (its listener only for a learner who chose Ukai)
                 try:
                     extension = window.ukai_extension()
+                    listen = extension is not None and window.ukai_chosen()
                 except Exception as e:          # (the journey's door opens all the same)
                     applog.log("shell", f"Ukai's pairing: {e!r}")
             door.start(routes, get_user_file("results"), on_error=lambda path, e: applog.log("door", f"{path}: {e!r}"),
-                       extension=extension)
+                       extension=extension, listen=listen)
+            if extension is not None:           # a press (or Forget) while it started: followed now
+                try:
+                    if window.ukai_chosen() != listen:
+                        door.want_ukai(not listen)
+                except Exception as e:
+                    applog.log("shell", f"Ukai's door: {e!r}")
+            if door.ukai_on():                  # 鵜 Ukai's folder brought to this program's Ukai (UKAI-SETUP), after the door
+                refresh_ukai()
             if _door_quit.is_set():             # (the quit came while it started, and waited past its join)
                 door.stop()
         except Exception as e:
@@ -5463,6 +5505,20 @@ def start_door(window):
     _door_starting = threading.Thread(target=run, name="journey-door-start", daemon=True)
     _door_starting.start()
     return _door_starting
+
+
+def refresh_ukai():
+    """(The door's starting thread.) The folder the learner's browser loads Ukai from, brought to the Ukai inside this
+    Surasura (`ukai_setup.refresh`: only once set up; a checked swap, the old one kept whole on any failure). Never
+    raises; logged when it changed something or failed."""
+    try:
+        from app.services import ukai_setup
+        done = ukai_setup.refresh()
+    except Exception as e:
+        done = f"failed: {e!r}"
+    if done not in ("absent", "same"):
+        applog.log("shell", f"Ukai's folder: {done}")
+    return done
 
 
 def stop_door():

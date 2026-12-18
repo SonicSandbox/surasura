@@ -41,7 +41,7 @@ window.JourneyRail = function (page, box) {
   }
   function lineHtml() {
     const f = page.filter();
-    return `<button class="ofb" data-rs="order" data-tip="Order and filter (this view only: your order in Surasura stays)\nFilter: ${esc(page.keyOf("filter") || "not set")}">${f.order === "freq" ? "Most frequent" : "In order"} · ${esc(f.name)} ▾</button><span class="sp"></span>` +
+    return `<button class="ofb" data-rs="order" data-tip="Order and filter (this view only: your order in Surasura stays)\nFilter: ${esc(page.keyOf("filter") || "not set")}">${f.order === "freq" ? "By leverage" : "In order"} · ${esc(f.name)} ▾</button><span class="sp"></span>` +
       `<button class="ib" data-rs="picker" aria-label="Episodes and chapters" data-tip="Episodes and chapters${page.keyOf("picker") ? " (" + esc(page.keyOf("picker")) + ")" : ""}">☰</button>` +
       `<button class="q" data-rs="help" aria-label="About the rail" data-tip="About the rail">?</button>`;
   }
@@ -114,8 +114,9 @@ window.JourneyRail = function (page, box) {
   function pre(i) {                                     // a stone's mark: that stone, its row, its show's mark
     if (i === drawnEp) { const st = headEl.querySelector(`[data-pre="${i}"], .st`); if (st) { swap(st, page.stone(i, true)); headEl.__h = null; } }
     if (P.open) {
-      const row = P.rows.get("e" + i);
-      if (row) { const st = row.querySelector(".st"); if (st) swap(st, page.stone(i, i === page.where().ep)); }
+      const rows = [P.rows.get("e" + i)];                // its row, and its Ready to watch row: the same stone twice
+      (P.ready || []).forEach(([j], k) => { if (j === i) rows.push(P.rows.get("r" + k)); });
+      for (const row of rows) { const st = row && row.querySelector(".st"); if (st) swap(st, page.stone(i, i === page.where().ep)); }
       const s = page.ep(i).show;
       SHOW_INFO.delete(s);
       const srow = P.rows.get("s" + s);
@@ -150,6 +151,8 @@ window.JourneyRail = function (page, box) {
   }
   function buildList() {                                // the rows, as keys: groups, shows, the open shows' episodes
     const out = [], byTier = [[], [], []], cur = page.where().ep;
+    P.ready = page.readyList ? page.readyList() : [];   // Ready to watch: the fewest new words first, on top
+    if (P.ready.length) { out.push("gr"); P.ready.forEach((_r, k) => out.push("r" + k)); }
     for (const s of SHOW_EPS.keys()) byTier[Math.min(2, showInfo(s).tier)].push(s);
     for (let t = 0; t < 3; t++) {
       if (!byTier[t].length) continue;
@@ -166,10 +169,18 @@ window.JourneyRail = function (page, box) {
     P.list = out;
     P.curRow = out.indexOf("e" + cur);
   }
+  function readyRow(key, top, [i, nw]) {               // a Ready to watch row: its show and part, its new words; opens it
+    const e = page.ep(i), show = page.shows()[e.show], many = showEps(e.show).length > 1;
+    const name = many && show ? `${show[1]} · ${e.part}` : e.title;
+    const said = nw === 0 ? `<span class="rdy">ready</span>` :
+      `<span class="nw"><b>${nw}</b> new word${nw === 1 ? "" : "s"}</span> · <span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>`;
+    return `<div class="pr e one rl ${i === page.where().ep ? "cur" : ""}" ${top} data-key="${key}" data-ep="${i}" data-tip="${esc(name)}"><span class="car"></span>${page.kindIcon(e.kind, e.gem)}<span class="tt">${esc(name)}</span><span class="r">${said}${page.stone(i, i === page.where().ep)}</span></div>`;
+  }
   function rowFor(key, idx) {
     const top = `style="top:${idx * ROW}px"`;
     const t = key[0], n = key.slice(1);
-    if (t === "g") return `<div class="pr g" ${top} data-key="${key}">${n === "f" ? "Finished" : esc(page.tiers[Number(n)])}</div>`;
+    if (t === "g") return `<div class="pr g" ${top} data-key="${key}">${n === "f" ? "Finished" : n === "r" ? "Ready to watch" : esc(page.tiers[Number(n)])}</div>`;
+    if (t === "r") return readyRow(key, top, P.ready[Number(n)]);
     if (t === "s") {
       const s = Number(n), show = page.shows()[s], first = page.ep(showEps(s)[0]);
       return `<div class="pr s" ${top} data-key="${key}" data-show="${s}" data-tip="${esc(show[1])}"><span class="car">${P.shows.has(s) ? "▾" : "▸"}</span>${page.kindIcon(first.kind, first.gem)}<span class="tt">${esc(show[1])}</span>${showRight(s)}</div>`;

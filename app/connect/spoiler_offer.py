@@ -142,9 +142,11 @@ def check(ledger, language, settings, url, store=None):
         if outside and not url:
             return                              # no Anki to ask: the next look with one
         cards, none = [], 0
+        used = ledger.used_lines(language) if fresh else None     # (ONE-LINE: read once for every word asked)
         for note, card in sorted(fresh.items()):
             word, reading, sentence, _item = outside[note]
-            if swap.choose_line(language, word, avoid=[sentence] if sentence else (), reading=reading) is None:
+            if swap.choose_line(language, word, avoid=[sentence] if sentence else (), reading=reading,
+                                used=used) is None:
                 none += 1
                 continue
             cards.append({"note": note, "card": card, "word": word, "reading": reading})

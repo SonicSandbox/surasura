@@ -82,8 +82,9 @@ WHATIF_CLOSE_TIP = "Close: nothing moves (Esc)"
 WHATIF_CLOSE_NAME = "Close"
 FIN_IMPORT = "Add what you finished before…"
 FIN_IMPORT_TIP = "Add what you finished before Surasura. Its sentences can be your examples."
-FIN_IMPORT_FILES = ("Files…", "Choose subtitle or text files you finished")
-FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished (it keeps its name)")
+FIN_IMPORT_FILES = ("Files…", "Choose subtitles, texts or books (EPUB) you finished")   # (HELP-1213: books too)
+FIN_IMPORT_FOLDER = ("A folder…", "Choose a folder of what you finished: videos stay where they are, and their "
+                                   "subtitles are found")   # (FINISHED-VIDEOS, PROVISIONAL words)
 FIN_IMPORT_PICK = "Add what you finished before"
 FIN_IMPORT_STOP = "Stop adding"
 FIN_IMPORT_STOP_TIP = "Stop adding: what was copied goes to the trash."
@@ -95,6 +96,25 @@ FIN_IMPORT_LATER = "Still saving what you finished before: it's added once the l
 FIN_IMPORT_FAILED = "Couldn't add it to Finished: {why}"
 FIN_IMPORT_IN_LIBRARY = "{name} is in your library already: finish it from its row, with the choice for its cards"
 FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them from their rows"
+# HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
+FIN_IMPORT_FILTER = "Subtitles, texts and books ({patterns});;All files (*)"
+FIN_IMPORT_CANT = "Can't add {name}: {why}"
+# FINISHED-VIDEOS (PROVISIONAL words): a folder of videos is read where it is, into Finished; a video picked alone
+FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
+FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
+FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
+FIN_IMPORT_READING = "Reading {name} into Finished…"
+# FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
+# their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
+FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"
+FIN_IMPORT_PAIRED_TOO = "{line} · ▶ {n} found their videos"
+FIN_IMPORT_UNREADABLE = "Couldn't read {name}: nothing was added"
+FIN_IMPORT_UNREADABLE_LEFT = "Couldn't read all of {name}"
+FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
+FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
+                       "locked": "the book is locked by its shop (DRM)",
+                       "text": "it holds no text in this library's language",
+                       "empty": "no subtitles, texts or books in it"}
 # --- end W3.2 Q4
 # --- W3.2 Q8: the rest of Current's ⋯ (app/qt/item_menu.py), the ✂ seam and drop-to-join -------------------------- #
 ITEM_MENU = {
@@ -241,8 +261,8 @@ def store_reason(reason):
 
 
 PLAY_FAILED = "Couldn't open {name}: {why}"
-PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Content: choose its .exe)"
-PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Content › Videos open in / Books open in)"
+PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Library: choose its .exe)"
+PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Library › Videos open in / Books open in)"
 GOAL_ACCESSIBLE = "{name}: {line}"
 ROWS_PCT = "{pct}%"
 ROWS_MORE_CHIP = "+{n}"
@@ -691,8 +711,8 @@ WORDS_ALL_KNOWN_TIP = "Mark every New here word of this title known\n• Undo pu
 WORDS_ALL_UNDO = "Undo · {n} marked known"
 WORDS_ALL_UNDO_TIP = "Put back the words I know all of these marked"
 WORDS_MARK_FAILED = "Nothing was marked: {why}"
-ROWS_TOP_LINE_WHERE = "{tip}\n• Click to change it: Settings → Anki & mining"     # P4.1 L2 (row 4.1.14)
-ROWS_SOON_LINE_WHERE = "{tip}\nWhere Soon starts is a setting: Settings → Content"
+ROWS_TOP_LINE_WHERE = "{tip}\n• Click to change it: Settings → Ahead"     # P4.1 L2 (row 4.1.14)
+ROWS_SOON_LINE_WHERE = "{tip}\nWhere Soon starts is a setting: Settings → Library"
 ROWS_ACCESSIBLE_STRING = "{line} · {string}"
 
 # --- W3.1a footer (W31A-2): the cards waiting in Anki beside the emerald. (The re-order's and Connect's lines left
@@ -731,7 +751,7 @@ PHASE_LAST_WHY = "{last} · {line}"
 # try a9 #5 (Sonic: "How about an Icon for what is running at the right side to the left of Anki? … Like the windows
 # that you can still get back by clicking it"): the bottom bar's icons, one per open tool window (`app/qt/tool_icons.py`)
 TOOL_ICONS_NAME = "Open windows"
-TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶", "youtube-preview": "見",
+TOOL_MARKS = {"junban": "順", "put-back": "戻", "backfill": "補", "youtube-downloader": "▶",
               "koe": "声", "anki": "A", "report": "報", "frequency-lists": "頻", "sentence-dictionary": "辞",
               "word-lists": "除", "library-folders": "棚", "removed": "削"}    # else its name's first letter
 TOOL_WORKING = "Working"
@@ -1329,7 +1349,7 @@ EXTRACT_ADD_NEW = "Add as new"
 EXTRACT_ADD_NEW_TIP = "Add as a new title\n• The removed one stays in Removed."
 EXTRACT_ADD_NEW_FREE_TIP = "Add as a new title “{name}”.\n• The removed one stays in Removed as “{proposal}”"
 EXTRACT_PUT_BACK_DONE = "「{title}」 is back in your library"
-EXTRACT_PUT_BACK_FAILED = "「{title}」 wasn't put back: open 🗑 Removed… in Settings › Content › Library folders"
+EXTRACT_PUT_BACK_FAILED = "「{title}」 wasn't put back: open 🗑 Removed… in Settings › Library › Library folders"
 EXTRACT_FREED = " · the removed one is “{freed}” in Removed"
 EXTRACT_REMOVED_GONE = "“{name}” was a title you removed; its files have left Removed since"
 EXTRACT_PUTTING_BACK = "Putting 「{title}」 back…"
@@ -1459,8 +1479,6 @@ ANKI_RESTORE_CHANGED = "Your known words changed since you asked; here are the n
 # qt_strings.py)
 DOOR_TRANSCRIPTS = "Video transcripts"
 DOOR_TRANSCRIPTS_TIP = "Download YouTube and bilibili.tv transcripts into your library folder"
-DOOR_PREVIEW = "Preview a video"
-DOOR_PREVIEW_TIP = "See a video's vocab journey against your library before adding it"
 DOOR_SPEECH = "Speech"
 DOOR_SPEECH_TIP = "Speech (声): Gemini key, voice and daily limit."
 # --- W3.2 Q3: search your library (app/qt/search.py) and + Add (app/qt/add_menu.py) ----------------------------------- #
@@ -1657,23 +1675,23 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "skip_words": ("Skip this word", "Leave it out: the rest of the part is done, and it's never asked again"),
     "first_cards": ("Make cards",
     "Make cards for these episodes now, and for what comes into your top 20 from now on.\n"
-                                  "• Change it any time: Settings › Anki & mining"),
+                                  "• Change it any time: Settings › Ahead"),
     "not_now": ("Not now", "No cards are made until you say yes.\n"
                            "• This question stays on Needs you"),
     # … the same line once setup's page 5 turned *Make cards for me as I watch* on: it asks only about these episodes
     "first_cards_on": ("Make cards", "Make cards for these episodes now.\n"
-                                     "• What comes into your top 20 later gets its cards already: Settings › Anki & mining"),
+                                     "• What comes into your top 20 later gets its cards already: Settings › Ahead"),
     "not_now_on": ("Not now", "No cards are made until you say yes.\n"
                               "• This question stays on Needs you"),
     # ONB-4 (PROVISIONAL words): a small start's one-time *Ready for more?*
     "more_cards": ("Next 20 episodes", "Cards for your next 20 episodes are made by themselves, up to 300 waiting.\n"
-                                       "• Change it any time: Settings › Anki & mining"),
+                                       "• Change it any time: Settings › Ahead"),
     "keep_small": ("Keep it small", "Cards stay a few episodes at a time, and this isn't asked again.\n"
-                                    "• Change it any time: Settings › Anki & mining"),
+                                    "• Change it any time: Settings › Ahead"),
     # VOICE-SETUP (PROVISIONAL words): cards first wait for the AI voice
     "voice_setup": ("Set it up", "Opens the AI voice's setup: its size first, the voices, your choices and a test here"),
     "voice_not_now": ("Not now", "Those cards stay without sound, and this isn't asked again.\n"
-                                 "• Settings › Anki & mining › Card sound has it any time"),
+                                 "• Settings › Tools › AI voice has it any time"),
     "mark_known": ("Mark them known", "Their words count as known from now on: your list and journey follow at the "
                                       "next Generate"),
     "leave_known": ("Leave them", "Their words stay as they are, and these cards stop asking. Cards you suspend or "
@@ -1694,7 +1712,7 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     "add_sound": ("Add sound", "Cut each card's line from your own episodes and books and put it on the card. "
                                "Your own audio is never touched.\n• Undo: the message's Undo"),
     "sound_not_now": ("Not now", "They stay as they are, and this asks again only when more cards can get sound.\n"
-                                 "• Settings › Anki & mining › Card sound has it any time"),
+                                 "• Settings › Card look has it any time"),
     # Michi-DK (PROVISIONAL): Connect's cards outside the deck Surasura shows (the button names the deck)
     "move_cards": ("Move them", "Put these cards in the deck Surasura keeps in order. Their reviews stay as they "
                                 "are.\n• Undo: the message's Undo"),
@@ -1741,13 +1759,16 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
-    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): a swap on a card Surasura didn't make asks
-    "swap_ask_new": ("A new card", "A new card from the better sentence, beside it; the old one leaves your reviews"),
-    "swap_ask_same": ("Same card, new sentence",
-                      "The card keeps its reviews and due date; its sentence, audio and picture change"),
-    "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
+    # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17): earlier swaps' pairs, once
+    "swap_mend": ("⏸ Suspend", "Suspend each older card: its new card stays in your reviews. Nothing is deleted"),
+    "swap_mend_drop": ("Dismiss", "Leave both cards; never asked again"),     # a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
+    # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
+    "undo_swap_row": ("Undo",
+                      "Put this one back: the old sentence on the same card, or the new card out (a copy is kept)"),
+    "undo_swap_all": ("Undo all", "Put every one back, each its own way (Surasura keeps a copy of each new card)"),
+    "leave_swap_all": ("Keep all", "Keep every new sentence and new card"),
     "open_logs": ("Open the logs folder",
     "Open the folder where Surasura keeps its logs, to look at them or send them"),
     "save_logs": ("Save logs to a file…", "Save the last week's logs into one zip file you can send"),
@@ -1810,7 +1831,7 @@ NEEDS_ICONS = {
     "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
                                  "lines match what's said?"),
     "dismiss": ("✕", "Dismiss: take this off the list"),
-    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3: the same ✕
+    "swap_mend_drop": ("✕", "Dismiss: leave both cards; never asked again"),      # SWAP-KEEP s4: the same ✕
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
@@ -1858,7 +1879,7 @@ NEEDS_STOPPED_READING = "Stopped reading {name}: its {n:,} episodes stay in your
 NEEDS_STOPPED_READING_ONE = "Stopped reading {name}: its episode stays in your library"
 NEEDS_STOPPED_READING_NONE = "Stopped reading {name}"
 NEEDS_KEEP_WAITING = "Waiting for {name}: Needs you asks again if it comes back and goes again"
-NEEDS_FIRST_CARDS_MADE = "Cards are made by themselves from now on · change it in Settings › Anki & mining"
+NEEDS_FIRST_CARDS_MADE = "Cards are made by themselves from now on · change it in Settings › Ahead"
 # Kantan-B2b (Sonic 2026-11-19: Not now is no yes — nothing mines by itself until *Make cards*; PROVISIONAL words)
 NEEDS_FIRST_CARDS_LATER = "No cards until you say yes · Make cards stays on Needs you"
 NEEDS_FIRST_CARDS_MADE_ON = "Cards are being made for them"
@@ -1866,11 +1887,11 @@ NEEDS_FIRST_CARDS_MADE_PAUSED = "Their cards are made once you resume Anki Miner
 NEEDS_FIRST_CARDS_LATER_ON = NEEDS_FIRST_CARDS_LATER
 NEEDS_FIRST_CARDS_NOT_ON = "No cards were made: {why}"
 # ONB-4 (PROVISIONAL words): a small start's *Ready for more?*
-NEEDS_MORE_MADE = "Cards for your next 20 episodes are on their way · change it in Settings › Anki & mining"
+NEEDS_MORE_MADE = "Cards for your next 20 episodes are on their way · change it in Settings › Ahead"
 NEEDS_MORE_MADE_PAUSED = "Cards for your next 20 episodes are made once you resume Anki Miner"
 NEEDS_MORE_NOT_NOW = "Your library can't be changed right now: try again in a moment"
-NEEDS_KEPT_SMALL = "Kept small · change it any time in Settings › Anki & mining"
-NEEDS_VOICE_NOT_NOW = "Not now · the AI voice is in Settings › Anki & mining › Card sound any time"
+NEEDS_KEPT_SMALL = "Kept small · change it any time in Settings › Ahead"
+NEEDS_VOICE_NOT_NOW = "Not now · the AI voice is in Settings › Tools › AI voice any time"
 NEEDS_KNOWN_MARKED = "{n} words are known now · your list follows at the next Generate"
 NEEDS_KNOWN_MARKED_NONE = "Their words were known already"
 NEEDS_KNOWN_LEFT = "Left as they are · cards you suspend or mark from now on still count"
@@ -1933,16 +1954,17 @@ NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY 
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
 # SWAP-ASK (PROVISIONAL): the ask's tick and its answers' done lines
-NEEDS_SWAP_ASK_EVERY = "Use this every time"
-NEEDS_SWAP_ASK_EVERY_TIP = "Your answer becomes Settings › Anki & mining › Cards Surasura didn't make"
-NEEDS_SWAP_ASK_NEW = "A new card · Surasura makes it from a better sentence"
-NEEDS_SWAP_ASK_SAME = "Same card · Surasura gives it a better sentence and keeps its reviews"
-NEEDS_SWAP_ASK_KEPT = " · from now on too (Settings › Anki & mining › Cards Surasura didn't make)"
-NEEDS_SWAP_ASK_GONE = "Already answered · nothing changed"
-NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"         # SWAP-ASK s3: the ✕ (Undo asks again)
-NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
-NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Anki & mining)"
+NEEDS_SWAP_MEND_BUSY = "Suspending…"                   # SWAP-KEEP s4 (PROVISIONAL): earlier swaps' pairs
+NEEDS_SWAP_MEND_DONE = "⏸ Older cards suspended: {n:,}"
+NEEDS_SWAP_MEND_UNDO = ("Undo all", "Every older card back in your reviews")
+NEEDS_SWAP_MEND_BACK = "Older cards back in your reviews: {n:,}"
+NEEDS_SWAP_MEND_NO = "Both cards kept · not asked again"
+NEEDS_SWAP_MEND_NONE = "Nothing to suspend · the older cards are out of your reviews already"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
+NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
+NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"
+NEEDS_SWAPS_PART_UNDONE = "Undone {n:,} of {total:,} · not undone: {why}"
+NEEDS_SWAPS_LEFT = "OK · every swap stays"
 # FS-2, decision 11 (PROVISIONAL): after *Bad card*, while Swap gives the same card — a deleted card's reviews are gone
 NEEDS_BAD_CARD_FLAG = " · Next time, flag it instead: the same card keeps its reviews"
 NEEDS_SHOWS_NOT_ADDED = "Nothing was added: your library can't be changed just now · try again in a moment"
@@ -1965,7 +1987,7 @@ NEEDS_SOUND_SOME = "Sound is on {n:,} cards now · {m:,} couldn't be cut: they'r
 NEEDS_SOUND_NONE = "No card here can get sound right now"
 NEEDS_SOUND_UNDONE = "The sound is off {n:,} cards again"
 NEEDS_SOUND_UNDONE_KEPT = "The sound is off {n:,} cards again · {k:,} you changed since keep yours"
-NEEDS_SOUND_NOT_NOW = "Not now · Settings › Anki & mining › Card sound has it any time"
+NEEDS_SOUND_NOT_NOW = "Not now · Settings › Card look has it any time"
 NEEDS_AUDIOBOOK_LINE = "{title} · {n} files"
 NEEDS_AUDIOBOOK_ELSEWHERE = " · now with 「{book}」"        # Kura-AB4 (PROVISIONAL): picked, it leaves that book
 NEEDS_AUDIOBOOK_GONE = "Surasura couldn't find that book in your library just now"
@@ -2035,7 +2057,7 @@ NEEDS_SUBS_NONE = "No subtitle was made: {why}"
 NEEDS_SUBS_NO_SPEECH = "Anki Miner heard no speech in them"
 NEEDS_SUBS_FAILED = "Anki Miner couldn't make them now (its log says why); press again to try"
 NEEDS_SUBS_STOPPED = "Stopped: the episodes made so far are kept"
-NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: Settings → Anki & mining"
+NEEDS_SUBS_NO_MINER = "Anki Miner 3.11 or later makes subtitles from the audio: Settings → Ahead"
 NEEDS_SUBS_BUSY = "Anki Miner is busy (its setup, or another one being made): press again in a moment"
 NEEDS_SUBS_MODEL_FAILED = "Anki Miner's speech model didn't download: {why}"
 NEEDS_SUBS_BESIDE = "Kept in Surasura's library only: their video folder took no copy beside the video"
@@ -2081,7 +2103,7 @@ COVER_LOOKUP_BROKE = "The cover lookup for {title} stopped with an error: {why}"
 COVER_PASTE_NOT_A_LINK = ("Paste a link takes an AniList or YouTube link. For a book's cover, save the "
                           "picture, then use Choose an image…")
 COVER_PASTE_WHY = {
-    "off": "Download covers is off in Settings › Content: nothing was fetched.",
+    "off": "Download covers is off in Settings › Library: nothing was fetched.",
     "no_key": "TMDB covers aren't available yet: copy an AniList or YouTube link instead",
     "failed": "That cover couldn't be fetched. Check the link, or try again later",
 }
@@ -2275,7 +2297,7 @@ NEEDS_RELINK_LEFT = "{n:,} of them weren't pointed at: {why}"
 NEEDS_RELINK_WHY = "{why} ({n:,})"
 # fix2 (A4B-4): a folder picked outside the library folder — the store points an item only at a file inside it
 NEEDS_RELINK_OUTSIDE = ("{n:,} of them are in {folder}, outside your library folder, so they can't be pointed at. "
-                        "To read them where they are, add that folder in Settings › Content › Library folders")
+                        "To read them where they are, add that folder in Settings › Library › Library folders")
 NEEDS_RELINK_WHY_OUTSIDE = "outside your library folder"
 NEEDS_RELINK_NONE_TAKEN = ("None of them were pointed at: each file found is another item's already, in the trash, "
                            "or not there any more")
@@ -2414,7 +2436,7 @@ HELP_ALSO = {
 # *Open its settings* goes to the switch (`help_cards.live`)
 HELP_CARDS_OFF = {"current": "What you're watching or reading now, in order.",
                   "cards": "On: Anki Miner makes cards for your top episodes by itself."}
-HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Anki & mining"
+HELP_CARDS_OFF_ALSO = "Cards made for you is off · Settings › Ahead"
 HELP_CARDS_AUTO_OFF_ALSO = "Nothing runs by itself: the setting Run things by themselves is off."
 # The tour's first card: the seven, one line each
 HELP_AUTOMATION_LIST = ("Cards made for you: your top episodes", "Known words from Anki", "Your journey catching up",
@@ -2444,7 +2466,7 @@ HELP_NEXT_TIP = "The next card"
 HELP_DONE = "Done"
 HELP_DONE_TIP = "End the tour"
 HELP_STEP = "{n} of {total}"
-HELP_TOUR_FOOT = "Turn any off: Settings › Anki & mining."
+HELP_TOUR_FOOT = "Turn any off: Settings › Ahead."
 HELP_LIT = "Now"                                          # the strip's card: every lit circle and its *Why*
 HELP_LIT_NONE = "Nothing is running now"
 HELP_LIT_LINE = "{name}: {line}"
@@ -2559,7 +2581,7 @@ PATH_STEPS = {           # id -> (title, the line behind its ?)
     "audiobook": ("Line up a book with its audiobook",
     "Its cards get the narrator's voice: the book's ⋯ → Its audiobook…"),
     "hato": ("Get subtitles for a video that has none", "hato finds them, on your yes."),
-    "piyo": ("Practise your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
+    "piyo": ("Practice your words with your AI", "Piyo ぴよ chats with you using the words you're learning."),
 }
 # each step's own press (§0.2: it does the step, from the card or the panel) -> (words, its hover)
 PATH_PRESS = {
@@ -2674,10 +2696,9 @@ ROWS_STONE_SEEN = "Seen before: its sentences can be used"           # a title m
 # --- 鵜 Ukai's pairing: the Allow card (UKAI-S1, Ukai SPEC §0 U4; shown only while `door.EXTENSION_ON`; words
 #     PROVISIONAL)
 UKAI_ALLOW_TITLE = "Allow 鵜 Ukai to send to Surasura?"
-UKAI_ALLOW_CODE = "Ukai's menu shows {code}. If it shows the same code, press Allow."
 UKAI_ALLOW_STORE = "Ukai from the {store}."
-UKAI_ALLOW_UNLISTED = ("⚠ This Ukai isn't one a store gave (its id: {ext_id}). Allow it only if you put it in "
-                       "your browser yourself.")
+UKAI_ALLOW_UNPACKED = ("⚠ Ukai loaded unpacked (Developer mode): allow it only if you loaded it yourself and just "
+                       "asked to pair it from Ukai's menu.")
 UKAI_ALLOW_REPLACES = "It takes the place of the Ukai paired now."
 UKAI_ALLOW_YES = "Allow"
 UKAI_ALLOW_YES_TIP = ("Ukai sends the subtitles you watch to your library, on this computer only\n"

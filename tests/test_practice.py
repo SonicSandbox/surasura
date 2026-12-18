@@ -663,3 +663,90 @@ def test_a_text_past_the_cap_with_targets_says_what_to_check_and_reads_as_before
             checker.check(text, mode, targets=targets, avoid=avoid)
     assert "targets" not in checker.check(text, "reading")       # no targets: the old check, uncapped
     assert "targets" in checker.check(text[:practice.LOOK_CHARS], "reading", targets=["跳躍"])
+
+
+# --- a drill's or a quiz's prompt against its own answers (PIYO-FLUENT, 2026-12-12): the answer-leak check in code --- #
+# Real lines (tests/Test Resources/ja/context_test.txt, zh/context_test.txt)
+LINE = "冒険は危険だが、価値がある。"
+ZH_LINE = "冒险总是伴随着巨大的挑战。"
+
+
+def _prompt(text, answers, language="ja", known=(TALK, LINE)):
+    return _checker(language, list(known)).check(text, practice.PROMPT, answers=answers)
+
+
+def test_a_cloze_prompt_that_hides_its_word_passes_and_one_that_shows_it_fails_with_what_to_do():
+    hidden = _prompt("＿＿は危険だが、価値がある。", ["冒険"])
+    assert hidden == {"mode": "prompt", "pass": True, "reasons": [], "text": "＿＿は危険だが、価値がある。",
+                      "answers": [{"word": "冒険", "found": False}]}
+    shown = _prompt("＿＿は危険だが、価値がある。冒険が好き？", ["冒険"])
+    assert shown["pass"] is False and shown["answers"] == [{"word": "冒険", "found": True, "how": "lemma",
+                                                            "form": "冒険"}]
+    assert shown["reasons"] == ["The prompt shows its own answer 冒険 (as 冒険): a drill's prompt ends at the "
+                                "question. Rewrite it without the answer."]
+    # in kana alone it is still the word (its reading shown)
+    assert _prompt("＿＿は危険だが、ぼうけんは楽しい。", ["冒険"])["pass"] is False
+
+
+def test_a_meaning_asked_for_fails_the_prompt_in_any_case_but_never_inside_another_word():
+    """A recognition prompt shows the word and asks its meaning: the meaning in the learner's language is the answer.
+    "Adventure?" gives it away; "adventurer" and "misadventure" are other words."""
+    assert _prompt("「冒険」はどういう意味？", ["adventure"])["pass"] is True
+    leak = _prompt("「冒険」はどういう意味？ (Adventure?)", ["adventure"])
+    assert leak["pass"] is False and leak["answers"] == [{"word": "adventure", "found": True, "how": "written",
+                                                          "form": "adventure"}]
+    assert _prompt("「冒険」は adventurer の仕事？ a misadventure?", ["adventure"])["pass"] is True
+    # two accepted meanings: the one shown is named, the other not
+    both = _prompt("「冒険」— a quest?", ["adventure", "quest"])
+    assert [a["found"] for a in both["answers"]] == [False, True] and both["pass"] is False
+
+
+def test_a_reading_asked_for_is_given_away_only_by_its_kana_never_by_the_word_a_reading_question_shows():
+    """A quiz's reading question shows 冒険 on purpose: its answer ぼうけん leaks only when the prompt writes it."""
+    assert _prompt("「冒険は危険だが、価値がある。」冒険の読み方は？", ["ぼうけん"])["pass"] is True
+    leak = _prompt("冒険（ぼうけん）は危険だが、価値がある。", ["ぼうけん"])
+    assert leak["pass"] is False and leak["answers"][0] == {"word": "ぼうけん", "found": True, "how": "reading",
+                                                            "form": "ぼうけん"}
+    # in katakana it is the same reading, and in half-width katakana too
+    assert _prompt("冒険（ボウケン）の読み方は？", ["ぼうけん"])["answers"][0]["form"] == "ボウケン"
+    assert _prompt("冒険（ﾎﾞｳｹﾝ）の読み方は？", ["ぼうけん"])["pass"] is False
+    # a short reading is no part of another word nor a particle: か of 蚊 isn't ですか's, はし of 橋 isn't in はしる
+    assert _prompt("これは何ですか？", ["か"])["pass"] is True
+    assert _prompt("毎日はしるのが好きです。", ["はし"])["pass"] is True
+    assert _prompt("「橋」の読み方は？ はし？", ["はし"])["pass"] is False
+
+
+def test_a_prompt_showing_a_kanji_that_gives_its_answer_away_fails_and_a_common_one_passes():
+    checker = _checker("ja", [TALK, "跳ぶのは禁止です。", "その時は、本当に驚いた。"])
+    rare = checker.check("跳ぶのは禁止です。＿＿の練習をしよう。", practice.PROMPT, answers=["跳躍"])
+    assert rare["pass"] is False and rare["reasons"] == [
+        "The prompt shows 跳, a kanji of its answer 跳躍 that gives it away: write that word in kana, or ask otherwise."]
+    assert checker.check("その時は、＿＿がなかった。", practice.PROMPT, answers=["時間"])["pass"] is True
+
+
+def test_a_prompt_is_never_judged_for_new_words_a_quiz_line_is_the_learners_content_as_it_is():
+    """議事録 is new to the learner: a chat draft fails on it, a cloze prompt on another word doesn't."""
+    checker = _checker("ja", [TALK, "会議の議事録を確認してください。"], unknown={"議事録"})
+    text = "会議の議事録を＿＿してください。"
+    assert checker.check(text, "chat")["pass"] is False
+    assert checker.check(text, practice.PROMPT, answers=["確認"])["pass"] is True
+
+
+def test_a_prompt_without_answers_or_too_long_says_what_to_send():
+    checker = _checker("ja", [TALK])
+    with pytest.raises(ValueError, match="pass answers"):
+        checker.check("＿＿は危険だ。", practice.PROMPT)
+    with pytest.raises(ValueError, match="at most 4,000 characters"):
+        checker.check("あ" * (practice.LOOK_CHARS + 1), practice.PROMPT, answers=["冒険"])
+    with pytest.raises(ValueError, match="At most 10"):
+        checker.check("＿＿は危険だ。", practice.PROMPT, answers=[f"w{n}" for n in range(11)])
+
+
+def test_chinese_a_cloze_prompt_hides_its_word_and_a_meaning_asked_for_is_looked_for_too():
+    checker = _checker("zh", [ZH_LINE])
+    assert checker.check("＿＿总是伴随着巨大的挑战。", practice.PROMPT, answers=["冒险"])["pass"] is True
+    shown = checker.check("＿＿总是伴随着巨大的挑战。我喜欢冒险。", practice.PROMPT, answers=["冒险"])
+    assert shown["pass"] is False and shown["answers"][0]["found"] is True
+    assert checker.check("“冒险”是什么意思？(an adventure)", practice.PROMPT, answers=["adventure"])["pass"] is False
+    # a Chinese draft's checks stand as they were: no kanji rule of Japanese's
+    assert checker.check("“冒险”是什么意思？", practice.PROMPT, answers=["adventure"])["pass"] is True

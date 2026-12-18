@@ -64,6 +64,11 @@ PLACED = {
     "open_book": "neither", "open_book_program": "neither",     # what ▶ opens an EPUB with (Content): never a run
     "finish_cards": "neither",               # When you finish something (Content): its cards' choice, never a run
     "practice_keep_rounds": "neither",       # A6: the practice server keeps its rounds, never a run
+    "ukai_auto_record": "neither", "ukai_youtube_add": "neither",   # 鵜 Ukai's options, Surasura's say: never a run
+    "ukai_badge": "neither", "ukai_auto_record_at": "neither", "ukai_youtube_add_at": "neither",
+    "ukai_badge_at": "neither",              # UKAI-SYNC-2WAY: the icon's %, each option's change time: never a run
+    "ukai_short_watch_minutes": "neither",   # Y4: an auto-added YouTube video's short watch, never a run
+    "ukai_chosen": "neither",                # UKAI-SETUP: *Add Ukai to your browser* pressed (the door listens), no run
     "setup_seen": "neither",                 # the setup pages seen (the setup wizard, WZ-8): never a run
     "hints_seen": "neither",                 # W-1: the one-time hints shown, each per library: never a run
     "setup_passed": "neither",               # the setup pages saved before setup finished (IK2-2): never a run
@@ -109,8 +114,8 @@ PLACED = {
     "logic.modality.min_lib_count": "analysis", "logic.modality.min_library_series": "analysis",
     "logic.importer.split_overflow": "neither",
     # The optional modules' switches and their own tunables (each module's SETTINGS_DEFAULTS).
-    "enable_youtube_transcripts": "neither", "enable_youtube_preview": "neither", "youtube_risk_acknowledged": "neither",
-    "bilibili_cookies": "neither", "bilibili_risk_acknowledged": "neither",
+    "enable_youtube_transcripts": "neither", "youtube_risk_acknowledged": "neither",
+    "bilibili_cookies": "neither", "bilibili_risk_acknowledged": "neither", "youtube_hear_auto": "neither",
     "enable_koe": "neither", "koe_port": "neither", "koe_voice": "neither", "koe_model": "neither", "koe_style": "neither",
     "koe_temperature": "neither", "koe_daily_cap": "neither",
     "enable_reels": "neither", "reels_context_cues": "neither", "reels_exclude_numerals": "neither",

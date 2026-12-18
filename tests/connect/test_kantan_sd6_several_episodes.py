@@ -29,14 +29,21 @@ FILES = {"ja": (os.path.join(RESOURCES, "ja", "library_episode.ass"), os.path.jo
 APP = "3.13.0"          # a Chinese call needs 3.12 or newer (`anki_miner.ZH_FROM`)
 
 
-def _words(path, lang, count):
-    """The first `count` words a pick of a real subtitle offers (every word unknown but the commonest grammar)."""
+def _words(path, lang, count, every=False):
+    """The first `count` words a pick of a real subtitle offers (every word unknown but the commonest grammar);
+    `every`: each word that waits for a line of its own (`line-taken`: one card a line, ONE-LINE) asked alone too, as
+    its own job would pick it — for the tests of where a word's line is, not of the line's one card."""
     analyzer.SANITIZE_JA = lang == "ja"
     try:
         read = cues.read(path, lang)
         common = {"だ", "です", "為る", "の", "は", "を", "に", "が", "て", "た", "も", "と", "ます", "ない", "か", "よ", "で",
                   "的", "了", "是", "我", "你", "在", "不", "这", "那", "吗", "呢", "啊", "吧"}
-        chosen = pick.pick(read, cues.tokens(read, lang), lang, lambda key: key[0] in common, mode="unknown")
+        tokens, known = cues.tokens(read, lang), (lambda key: key[0] in common)
+        chosen = pick.pick(read, tokens, lang, known, mode="unknown")
+        if every:
+            for n in [n for n in chosen["not_offered"] if n["reason"] == "line-taken"]:
+                chosen["words"] += pick.pick(read, tokens, lang, known, mode="unknown",
+                                             allowed={(n["word"], n["reading"])})["words"]
     finally:
         analyzer.SANITIZE_JA = False
     return chosen["words"][:count]

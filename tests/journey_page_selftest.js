@@ -165,9 +165,9 @@
        way to `offline` (SPEC §3.5); a route not yet built drops the group that is only that route */
     const OFFLINE = MODE !== "on";
     const CONTRACT = Q.get("rail") === "contract";      // another rail plugged in: the page's own groups + `contract`
-    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
-      : OFFLINE ? ["marks", "pre", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
-    if (NOTYET.has("episode/prestudied")) SKIP.add("pre");
+    const SKIP = new Set(CONTRACT ? ["word", "marks", "pre", "busy", "pn", "picker", "door", "queue", "player", "flag", "asks", "settings", "meet", "carry", "list", "choose", "focus", "search", "lookup", "notyet", "a11y", "offline", "layout"]
+      : OFFLINE ? ["marks", "pre", "busy", "flag", "asks", "door", "queue", "settings", "meet", "carry", "choose", "contract"] : ["offline", "contract"]);
+    if (NOTYET.has("episode/prestudied")) { SKIP.add("pre"); SKIP.add("busy"); }
     if (NOTYET.has("line/flag")) SKIP.add("flag");
     if (NOTYET.has("swap/queue") || NOTYET.has("card/make")) SKIP.add("asks");
     const group = (g) => { const on = only.size ? only.has(g) : !SKIP.has(g); if (on) GROUPS.push([performance.now(), g]); return on; };
@@ -530,6 +530,41 @@
         ok("another show's episode (90 % down) = 3 presses (the title, its show, the episode), each ≤ 50 ms", J.S.ep === other && p2 <= 50 && p3 <= 50, `${p2.toFixed(1)} · ${p3.toFixed(1)} ms`);
         if (rail.isOpen()) rail.close();
       }
+      { /* Ready to watch (Sonic's feature 2): on the picker's top, the episodes with the fewest new words; a row opens it */
+        if (rail.isOpen()) rail.close();
+        await press(() => rail.picker());
+        const P = rail._p, list = page.readyList();
+        ok("ready to watch: the picker's top is its group and one row an episode of the list, at most 5", list.length > 0 && list.length <= 5 && P.list[0] === "gr" && list.every((_r, k) => P.list[k + 1] === "r" + k) && list.every(([i]) => !page.ep(i).watched), `${list.length} · ${P.list.slice(0, 7).join(" ")}`);
+        P.scroll.scrollTop = 0; P.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
+        const head = P.rows.get("gr"), rows = list.map((_r, k) => P.rows.get("r" + k));
+        ok("…its header says Ready to watch", !!head && head.textContent === "Ready to watch", head ? head.textContent : "none");
+        const said = rows.map((el, k) => { const n = list[k][1], t = el ? el.querySelector(".r").textContent : ""; return n === 0 ? /^ready/.test(t) : new RegExp(`^${n} new word${n === 1 ? "" : "s"} · `).test(t); });
+        ok("…a row with none left says ready, another its new words and % known", rows.every(Boolean) && said.every(Boolean), said.join(" "));
+        const [i0] = list[list.length - 1];
+        r = await press(() => rows[rows.length - 1].click());
+        ok("…and a click on a row opens that episode, the picker closed", J.S.ep === i0 && !rail.isOpen(), `${J.S.ep} vs ${i0}`);
+        const H = page.head, kept = H.ready_list, [w0] = kept[0];
+        H.eps[w0][10] |= 1;                              /* watched on the page since the Generate: its row goes */
+        await press(() => rail.picker());
+        ok("…an episode marked watched since leaves the list", !page.readyList().some(([i]) => i === w0) && page.readyList().length === kept.length - 1 && rail._p.list.filter((k) => k[0] === "r").length === kept.length - 1, rail._p.list.slice(0, 7).join(" "));
+        rail.close(); H.eps[w0][10] &= ~1;
+        const twin = page.readyList().map(([i]) => i).find((i) => page.canPre(i) && !page.ep(i).pre.on);
+        if (twin != null) {                              /* its stone pressed in the list: its show's row shows the same */
+          await press(() => rail.picker());
+          const P2 = rail._p, k = page.readyList().findIndex(([i]) => i === twin);
+          P2.scroll.scrollTop = 0; P2.scroll.dispatchEvent(new Event("scroll")); await new Promise((res) => requestAnimationFrame(() => res())); await settle();
+          const rrow = P2.rows.get("r" + k);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          const want = page.stone(twin, twin === page.where().ep), got = rrow.querySelector(".st").outerHTML;
+          ok("…a stone pressed on a Ready to watch row is marked there at once", page.ep(twin).pre.on && got === (new DOMParser().parseFromString(want, "text/html").body.firstElementChild || {}).outerHTML, `${page.ep(twin).pre.on}`);
+          await press(() => rrow.querySelector("[data-pre]").click());
+          rail.close();
+        }
+        delete H.ready_list;                             /* a page from before any Generate: no list in its head */
+        await press(() => rail.picker());
+        ok("…with no list (no Generate yet) the picker has no such group", !rail._p.list.includes("gr") && rail._p.list[0] !== "r0", rail._p.list.slice(0, 3).join(" "));
+        rail.close(); H.ready_list = kept;
+      }
       r = await press(() => { rail.picker(); rail.close(); });
       budget(ok, "open then close the picker with no press inside", r, ["doc", "picker"]);
       const pres = (() => { for (const s of page.shows().keys()) { /* any show folded with a pre-studied ep */ } return null; })();
@@ -537,6 +572,44 @@
     }
 
     /* ---- the door: closed, by hand, not yet (SPEC §3.4, §3.5) ---- */
+    /* ---- a busy library (RR-5ZAX2G): a mark the door answers busy waits ⧗ and is sent again by itself on a timer that
+       slows while it stays busy — never only at the next focus or press (an end card's mark sat ⧗ while the learner
+       read on, and Connect, mining only pre-studied episodes, waited on it) ---- */
+    if (group("busy")) {
+      const B = big.find((i) => !page.ep(i).pre.on && !PREBY[page.ep(i).id] && i !== E && page.canPre(i));
+      ok("the busy checks have an episode never marked", B != null);
+      ok("(no asks look waiting: every timer this group lands is the retry's, never ASK_POLL_MS's)", ![...J.ASKS.values()].some((x) => x.state === "pending" || x.state === "running"));
+      if (B != null) try {
+        const id = page.ep(B).id, queued = () => J.QUEUE().filter((q) => q.tag === "p:" + id);
+        let busy = true, sent = 0;
+        window.__J_DOOR_HOOK = (rt) => {
+          if (rt === "episode/prestudied" || rt === "episode/seen") sent++;     // the queue's head goes first: its words, then the mark
+          return busy && (rt === "episode/prestudied" || rt === "episode/seen") ? { ok: false, kind: "busy", error: "Surasura's library is busy: try again in a moment." } : null;
+        };
+        await goWord(B, J.seq(B).length); await settle(6);
+        ok("busy: the end card's mark waits ⧗ in the queue (drawn as marked)", queued().length === 1 && page.ep(B).pre.on && page.ep(B).pre.wait === "queued", JSON.stringify(page.ep(B).pre));
+        const n0 = sent;
+        ok("…a retry is set while the library is busy (no focus, no press needed)", landNow(J.BUSY_RETRY_MS));
+        await settle(8);
+        ok("…still busy at the retry: asked again, still waiting ⧗", sent > n0 && queued().length === 1 && page.ep(B).pre.wait === "queued", `${sent - n0} sent`);
+        ok("…and not again at the first wait (it slows: the next is twice it, below)", !landNow(J.BUSY_RETRY_MS) && J.QUEUE().length > 0);
+        busy = false;
+        ok("(the next retry, twice the wait)", landNow(2 * J.BUSY_RETRY_MS));
+        await settle(8);
+        ok("…the library free: the retry sends it, marked at the end card, ⧗ gone, nothing left queued", !queued().length && page.ep(B).pre.on && page.ep(B).pre.by === "end" && !page.ep(B).pre.wait && !J.QUEUE().length, JSON.stringify(page.ep(B).pre));
+        ok("…and no retry left set once the queue is empty", !landNow(4 * J.BUSY_RETRY_MS) && !landNow(J.BUSY_RETRY_MS));
+        // a word's Known answered busy (no list of words goes after it): its own retry, short again after that success
+        const W = J.seq(B)[0], word = J.wordNow(W)[0];
+        busy = true;
+        window.__J_DOOR_HOOK = (rt) => (busy && rt === "words/mark" ? { ok: false, kind: "busy", error: "Your word lists are busy." } : null);
+        J.markWord("known", W); await settle(6);
+        ok("a Known answered busy waits ⧗ and sets its own retry, the wait short again after the last success", J.MWAIT.get(word) === "queued" && J.MARK.get(word) === "known" && landNow(J.BUSY_RETRY_MS), J.MWAIT.get(word));
+        await settle(8); busy = false;
+        ok("…sent at its next retry once free: ⧗ gone, nothing queued", landNow(2 * J.BUSY_RETRY_MS) && (await settle(8), !J.MWAIT.has(word) && J.MARK.get(word) === "known" && !J.QUEUE().length), J.MWAIT.get(word));
+        J.markWord("known", W); await settle(6);      // (back to no mark)
+      } finally { window.__J_DOOR_HOOK = null; }
+    }
+
     if (group("door")) {
       await goWord(E, 0);
       window.__J_DOOR_MODE = "off"; J.setDoor("off");
@@ -975,7 +1048,7 @@
       ok("› Only on hover: the source hidden but in its place", $$("#stage .ln").length === 1 || getComputedStyle($("#stage .ln:not(.sel) .src")).visibility === "hidden");
       J.setSetting("where_from", "icon"); await settle();
       r = await press(() => J.setSetting("pitch", "hidden"));
-      ok("Pitch and tones › Hidden until F", H.lang === "zh" ? !$(".rd .tones") : !$(".rd svg.pitch"));
+      ok("Pitch and tones › Hidden · press F", H.lang === "zh" ? !$(".rd .tones") : !$(".rd svg.pitch"));
       budget(ok, "a setting: pitch", r, ["word", "reading", "layer"]);
       J.closeLayer();                                  // the key is the page's, not the open sheet's
       key(keyName("pitch")); await settle();

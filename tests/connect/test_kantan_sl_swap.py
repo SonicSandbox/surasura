@@ -51,8 +51,8 @@ SHOWN = "Surasura::日本語"      # the deck Surasura shows for new cards (Sett
 @pytest.fixture(autouse=True)
 def _a_run(monkeypatch):
     analyzer.SANITIZE_JA = True             # as analyzer.main sets it (conftest restores the global)
-    # SWAP-ASK: these cards are mostly ones Connect didn't make; the simple Swap's rules here are *A new card*'s (the
-    # ask itself: tests/connect/test_swap_ask.py)
+    # FS-1: these cards are mostly ones Connect didn't make; the simple Swap's rules here are ⏸'s (the
+    # setting itself: tests/connect/test_swap_ask.py)
     monkeypatch.setattr(swap, "not_ours", lambda settings=None: swap.NEW)
 
 

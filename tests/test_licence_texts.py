@@ -177,6 +177,21 @@ def test_a_dll_or_module_from_nowhere_stops_the_build_and_fails_the_check(tmp_pa
     assert len(package_app.check_licences(str(folder))) == 1
 
 
+def test_ukais_bundled_build_is_surasuras_own_and_never_stops_the_build(tmp_path, site):
+    """UKAI-SETUP (3.0.28): `_internal/vendor/ukai` (Ukai's learner build, its LICENSE inside) is Surasura's own, as
+    `app` is — the first package run stopped at it as a part from nowhere. A name beside it still stops the build."""
+    folder = _built(tmp_path)
+    ukai = folder / "_internal" / "vendor" / "ukai"
+    ukai.mkdir(parents=True)
+    (ukai / "manifest.json").write_text('{"name": "鵜 Ukai"}', encoding="utf-8")
+    (ukai / "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE\nVersion 3\n", encoding="utf-8")
+    (folder / "_internal" / "vendor" / "ukai.json").write_text("{}", encoding="utf-8")       # its record
+    assert package_app.unclaimed(str(folder)) == []
+    assert package_app.gather_licences(str(folder)) == []
+    (folder / "_internal" / "vendored").mkdir()
+    assert package_app.unclaimed(str(folder)) == ["vendored"]
+
+
 def test_a_module_frozen_into_the_command_line_alone_is_carried_and_a_pth_folders_modules_are_its_packages(tmp_path,
                                                                                                           site):
     # surasura-cli.exe has its own Analysis: a library frozen only there ships too. pywin32 puts win32/lib on the path

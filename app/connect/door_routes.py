@@ -5,9 +5,10 @@ learner pressed (SPEC row 11: no second card maker), and Connect's next look mak
 - `swap/queue` {lang, word, line_id, item, line} — ⇄ on a word that has a card: a new card for it from this line (the simple
   Swap: a new card; one out, one in — once the new one is made, Swap suspends and tags the old one, and its Undo puts
   it back as it was: `swap.JOURNEY_TAKES_OLD`, the one place that turns, PROVISIONAL).
-  The old card is the newest one Connect made for the word that may still be in Anki (`deleted._newer_cards`); a card
-  of your own Connect didn't make is none (its line isn't known to Swap, so it isn't avoided or tagged), and a card you
-  edited to another word in Anki is that word's (`anki_sync.note_words`: the sync's own read of it).
+  The old card is the newest one Connect made for the word that may still be in Anki (`deleted._newer_cards`), else
+  the newest card of your own the known sync reads as the word (SWAP-KEEP s2, `swap.old_card_of`: *Cards Surasura
+  didn't make* decides — ⏸ suspended, or ✎ edited); a card you edited to another word in Anki is that word's
+  (`anki_sync.note_words`: the sync's own read of it).
 - `card/make` {lang, word, line_id, item, line} — *Add now* on a word with no card: its card from this line. Pinned as every
   swap's card is (`tidy.asked_for` reads Swap's record), and it counts in the cap as any Connect card (D3).
 
@@ -146,7 +147,7 @@ def _asked(lang, word, line_id, picked, journey, page_line=None):
     """The ask recorded through Swap's one maker -> `make_card`'s answer, or the word's ask still open (`new` False).
     `page_line`: the line's key as the page sent it, kept on the ask for its pending mark."""
     from app import anki_sync, door
-    from app.connect import deleted, ledger as ledger_mod, sentences, swap
+    from app.connect import ledger as ledger_mod, sentences, swap
     try:
         with ledger_mod.Ledger() as ledger:
             swap.ensure(ledger)
@@ -155,9 +156,9 @@ def _asked(lang, word, line_id, picked, journey, page_line=None):
             if open_:
                 return {"id": open_[-1]["id"], "state": open_[-1]["state"], "new": False}
             # the card's word now, as the last sync read it: a card the learner edited to another word is that
-            # word's (CONNECT-KEYS: *Add now* on 棘 never swaps their 毒棘 card; ⇄ on 毒棘 swaps it)
-            notes = deleted._newer_cards(ledger.conn, lang, {word}, anki_sync.note_words(lang)).get(word) or set()
-            old_note = max(notes) if notes else None
+            # word's (CONNECT-KEYS: *Add now* on 棘 never swaps their 毒棘 card; ⇄ on 毒棘 swaps it); none of
+            # Connect's: the learner's own the sync reads as the word (SWAP-KEEP s2: the setting decides ⏸ / ✎)
+            old_note = swap.old_card_of(ledger.conn, lang, word, anki_sync.note_words(lang))
             swapped = not journey and old_note is not None
             if swapped:
                 journey = True                  # *Add now* on a word with Connect's card: the press is ⇄ (`card_route`)
@@ -284,30 +285,22 @@ ASK_NEXT_START = "Card asked: Connect makes it at its next start."
 ASK_WAITING = "Card asked. {}"                  # the job's wait, in Connect's own words (Anki closed, no video …)
 ASK_MAKING = "Connect is making its card now."
 ASK_NONE = "No card yet: {}."                   # Swap's wait, in Needs you's words (`needs._swap_wait_why`)
-# SWAP-ASK (PROVISIONAL words): a card Surasura didn't make — held for *Needs you*'s answer, never "on its way"
-ASK_ANSWER = "Card asked: Surasura didn't make its card. Same card or a new one? Answer on Needs you."
-ASK_ANSWER_NEW = "Card asked: Surasura didn't make its card. Make a new one? Answer on Needs you."   # (its note type)
 
 
 def swaps_state(lang, since_ns, app):
     """`state`'s `swaps` (SPEC §3.4, JOURNEY-PENDING): the page's ⇄ / *Add now* asks read back from Swap's own record
     (`swap.journey_asks`: no second store) -> [{"id", "word", "line" (the key the page sent), "state", "why"}]:
-    `pending` (asked, or its job waiting, or held for *Needs you*'s answer — SWAP-ASK: `why` says for what), `running`
+    `pending` (asked, or its job waiting), `running`
     (Connect making its card now), `waits` (no line can make it: Needs you's reason and words) or `made` (made since
     the page's render from the line pressed: the page marks that line its card's). A pending one whose card waits for
     Connect's next start (`ASK_NEXT_START`) also says `retry`: True (19c) — the page lets a press again through, and the
     door answers the ask still open and tries Connect's start again (F4, `_start_connect`). [] when there are none;
     raises when the record can't be read now (left out: the page keeps what it shows)."""
     from app.connect import ledger as ledger_mod, swap
-    out, running, asking = [], None, None
+    out, running = [], None
     for r in swap.journey_asks(lang, since_ns):
         state, why = "pending", ""
-        held = r["state"] == swap.ASKED and r.get("answer") in swap.WAITING_ANSWER     # SWAP-ASK: *Needs you* asks
-        if held and asking is None:
-            asking = swap.not_ours() == swap.ASK        # (the setting, read once a call and only when one is held)
-        if held and asking:
-            why = ASK_ANSWER_NEW if r["answer"] == swap.ONLY_NEW else ASK_ANSWER
-        elif r["state"] == swap.MADE:
+        if r["state"] == swap.MADE:
             pressed = swap._parse_line_id(r["line_id"])
             item = pressed[0] if pressed else swap._parse_book_id(r["line_id"])
             if item is None or r["item_id"] != item:

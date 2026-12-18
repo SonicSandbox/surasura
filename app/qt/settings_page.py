@@ -3,16 +3,17 @@
 Settings*, §4: the page on the ground, its sections layer-0 slabs, the top hairline lit, the lower edge darker, no side
 edges).
 
-`SettingsPage(shell_or_services, language)`: the nav on the left (each section's icon and name, the one in view lit; a
-click glides the page there on the motion clock, reduced motion jumps); on the right one scroll area holding the big
-search first, then the section slabs in order, every other one tinted. A slab: its head, its rows, its *More options ·
-N* fold (opened in place; *Fewer options*). The page **decides nothing**: what a row shows, when it shows and what a
+`SettingsPage(shell_or_services, language)`: on the left the switch (Settings · Tools) over the quiet list of
+chapters under their acts' heads (the one in view lit; a click glides the page there on the motion clock, reduced
+motion jumps); on the right one scroll area holding the search, the setup route (*Your setup*'s stones), then each
+act's lead over its chapter slabs. A slab: its question head, its rows, its ⁂ fold (opened in place; its tip *More
+options*, *Fewer options* when open). The page **decides nothing**: what a row shows, when it shows and what a
 change writes are `settings_catalog`'s; the page paints it and hands every change to the settings service.
 
 - **Rows** from the catalog, one widget each (`RowView`): its label in bold and its one-line help under it, its control
   on the right (`settings_controls`); a `sub` row indented, group names above their rows. A door row's buttons open
   `windows.OPENERS` (each shown only while its opener is registered and `windows.available` says so; the modules looked
-  for on a worker, as `windows._Doors` does). Status, summary, custom and action rows are laid out with an empty slot
+  for on a worker, as `windows._Doors` does). Status, custom and action rows are laid out with an empty slot
   their own package fills (`custom_row(row_id)`: P4, P5, P8, P9, P11).
 - **Saving:** a control's `changed(v)` → `catalog.change(row, settings, language, v)` → `services.settings.set(changes)`
   — only when there is something to write; nothing at build, search, fold or reveal, nothing for the same value. A
@@ -51,15 +52,17 @@ from PyQt6 import sip
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetricsF, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
-                             QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QFileDialog, QGridLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from app import scrub, theme
+from app import scrub, settings_manager, theme
 from app.qt import applog, bridge, logos, motion, style, windows
 from app.qt import press as qpress
 from app.qt import settings_catalog as catalog
 from app.qt import settings_controls as sc
+from app.qt import settings_frame as frame
 from app.qt import settings_live
+from app.qt import settings_walk
 from app.qt import settings_strings as S
 from app.qt.tooltip import AboutMark
 from app.services import settings as settings_service
@@ -69,15 +72,25 @@ SLICE_MS = 4.0                  # the GUI thread's step (charter §4): what a sl
 BUILD_MS = 2.5                  # rows built and shown until then; the section's layout fills the rest
 BIG = 10 ** 6                   # a number field's ceiling where the catalog names none
 # What a store line reveals until P6 draws it (the RUNBOOK: until then, the switch's row / the Content section)
-FALLBACK = {"mine_line": "connect_enabled", "soon_line": "content", "connect_enabled": "connect_needs_miner"}
-PLACEHOLDER_KINDS = ("summary", "status", "custom", "action")
+FALLBACK = {"mine_line": "connect_enabled", "soon_line": "library", "connect_enabled": "connect_needs_miner",
+            # a chapter that shows nothing now: Card look with 順 off (its fills are 順's) -> 順's own switch
+            "card": "enable_junban"}
+PLACEHOLDER_KINDS = ("status", "custom", "action")
+_STACKED = catalog.STACKED + catalog.PICTURES   # rows stacked always (a chapter's picture: its slot alone, S5)
 TITLE_ASIDE = ("slider", "levels")     # rows whose title line holds controls too (`RowView.aside`), the rest under it
 LINE_ROWS = ("known_from_anki", "connect_needs_miner", "junban_scope")   # rows whose line `catalog.help_line` writes
+# S8a (the Settings revamp, BUILD-PLAN § 6): a chapter's own control for one of its value rows — row id ->
+# `factory(row, value, settings, page)` -> a control with `value()`, `set_value(v)` and `changed(v)` (or None: the
+# kind's own). Filled by the chapter files from their `attach`; the row keeps its kind, so its writes, *Reset this
+# chapter*, `_show_value`, export and search go on as for any row of that kind
+CONTROLS = {}
 SETTLE_MORE = 4                 # `hold`: layout passes after the first settle while the held row still moves
 # `_settle`'s passes: one per level a size change climbs, from the deepest widget under the body (a field's edit, 8
 # down) to the body the scroll area resizes. Fewer and a line re-flowed deep in a row (Your setup's, 5 down) reached
 # the body a turn late: the page squeezed a row to fit, then slid once it grew (AD-1). Each empty pass costs nothing.
-SETTLE_PASSES = 10
+# (S13: a Tools row sits in its tool's panel, under the shelf's board and its holder: one level deeper. S14: and in
+# its panel's picture or fold: one more.)
+SETTLE_PASSES = 12
 
 # The sections' icons: the old mock's line icons (mock-g16 `<symbol id="i-…">`, 16 × 16), drawn in a text colour.
 ICONS = {
@@ -106,6 +119,15 @@ ICONS = {
     "app": (1.4, '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 5.5h12"/>'
                  '<circle cx="4" cy="4" r=".5" fill="currentColor"/><circle cx="5.6" cy="4" r=".5" fill="currentColor"/>'),
     "search": (1.6, '<circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/>'),
+    # S12: *What are you practicing?*'s four tiles (r7's: the scale, and the kinds' drama · book · anime marks)
+    "scale": (1.15, '<path d="M8 2.5v11M5 13.5h6M3 4.8h10M3 4.8L1.5 9a1.7 1.7 0 0 0 3 0zM13 4.8L11.5 9a1.7 1.7 0 0 0 3 0z"/>'),
+    "k-drama": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<circle cx="8" cy="6.4" r="1.35"/><path d="M5.5 10.6c.5-1.25 1.35-1.9 2.5-1.9s2 .65 2.5 1.9"/>'),
+    "k-book": (1.15, '<path d="M3 3.1a1.3 1.3 0 0 1 1.3-1.3h8.4v10.4H4.3A1.3 1.3 0 0 0 3 13.5z"/>'
+                     '<path d="M3 13.5a1.3 1.3 0 0 0 1.3 1.3h8.4v-2.6"/>'),
+    "k-anime": (1.15, '<rect x="1.8" y="3.2" width="12.4" height="8.8" rx="1.8"/><path d="M6 14.4h4"/>'
+                      '<path d="M8 5.2l.75 1.55 1.7.22-1.25 1.17.32 1.68L8 9l-1.52.82.32-1.68-1.25-1.17 1.7-.22z"'
+                      ' fill="currentColor" stroke="none"/>'),
     "chev": (1.8, '<path d="M6 3.5L10.5 8 6 12.5"/>'),
     "chev-open": (1.8, '<path d="M3.5 6L8 10.5 12.5 6"/>'),
 }
@@ -171,20 +193,15 @@ def _above(row, widget):
 
 def warm_icons():
     """(The GUI thread, the window's idle after its start: SETTINGS-OPEN 2.) What the page's first open draws, one
-    piece a step: QIcon's enums made (its first look-up makes all of them, 150 theme icons among them), then every
-    section's nav icon unlit and lit, its head's, *More options*' two and the search's (`icon_pixmap` keeps each) — ~100
-    ms of the click's frame at the first open. -> the steps, each a call of a few ms."""
+    piece a step: QIcon's enums made (its first look-up makes all of them, 150 theme icons among them), then the
+    search's icon (`icon_pixmap` keeps it; S3's list and fold draw no icon) — ~100 ms of the click's frame at the first
+    open. -> the steps, each a call of a few ms."""
     def enums():
         QIcon.__dict__                          # (sip: the type's lazy attributes at once, its enums among them)
 
     def drawn(name, colour, size_name):
         return lambda: icon_pixmap(name, colour, size_name)
     steps = [enums]
-    for section in catalog.SECTIONS:
-        steps += [drawn(section.icon, theme.SETTINGS_TEXT["nav-unlit"], "settings-nav-icon"),
-                  drawn(section.icon, theme.SETTINGS_TEXT["nav-lit"], "settings-nav-icon"),
-                  drawn(section.icon, "accent", "settings-head-icon")]
-    steps += [drawn(name, theme.SETTINGS_TEXT["more"], "settings-more-icon") for name in ("chev", "chev-open")]
     steps.append(drawn("search", theme.SETTINGS_TEXT["placeholder"], "settings-search-icon"))
     return steps
 
@@ -277,8 +294,8 @@ class Search(QWidget):
         self.kbd.setToolTip(S.SEARCH_KEY_TIP)
         row.addWidget(self.icon)
         row.addWidget(self.edit, 1)
-        row.addWidget(self.kbd)
-        self.setFocusProxy(self.edit)
+        row.addWidget(self.kbd, 0, Qt.AlignmentFlag.AlignVCenter)     # S12 (S3 #18): r7's small inset key, not
+        self.setFocusProxy(self.edit)                                  # the field's full height
         self.restyle()
 
     def restyle(self):
@@ -304,12 +321,12 @@ class Search(QWidget):
 
 
 class Slab(QWidget):
-    """A section: a layer-0 slab (the stylesheet's `settingsslab`, tinted every other one), its head, its rows, its
-    *More options · N* fold and the rows under it. S1 (Kantan-S1, PROVISIONAL): a section that hides value
-    (`S.SECTION_WHY`) has its module's name small beside its plain name (`tag`), its line on what you get behind the
-    head's ? (`why`, a `HelpMark`: Kantan-S2, Sonic 2026-11-13 — no subtitles) and, only while something is missing,
-    its needs line with *Show me* under the head (`set_needs`: a state and its action, kept in sight; the page reveals
-    where it points)."""
+    """A chapter (S3; DESIGN-LANGUAGE § 2.1): a layer-0 slab (the stylesheet's `settingsslab`, tinted every other one)
+    holding ① its question as its title, the ? beside it (`why`: what you get, Kantan-S2 — no subtitles) · ② its picture
+    (the chapter's first row, a slot its chapter file fills) · ③ its rows · ④ the fold: the glyph, its count and a
+    chevron (`more`); opened in place, its rows in two columns on a ground a little darker (`adv`), and *↺ Reset this
+    chapter* its last line (`reset`). Only while something is missing, its needs line with *Show me* under the question
+    (`set_needs`). A chapter without a question (App, Tools) takes its name."""
 
     def __init__(self, section, tint, parent=None):
         super().__init__(parent)
@@ -321,33 +338,17 @@ class Slab(QWidget):
         box.setSpacing(0)
         self.head = QWidget(self)
         head = QHBoxLayout(self.head)
-        self.icon = QLabel(self.head)
-        self.name = QLabel(self.head)
-        self.name.setObjectName("settingshead")
-        self.name.setText(section.name.upper())
-        self.name.setAccessibleName(section.name)
-        self.tag = QLabel(self.head)
-        self.tag.setObjectName("settingshelp")
-        self.tag.setText(S.SECTION_TAGS.get(section.id, ""))
-        self.tag.setVisible(bool(self.tag.text()))
-        if self.tag.text():                            # a screen reader hears the module's name too
-            self.name.setAccessibleName(S.SECTION_NAMED.format(name=section.name, tag=self.tag.text()))
-        self.why = HelpMark(self.head)                 # S1's what you get, behind its ? (Kantan-S2)
+        self.name = Words(self.head)
+        self.name.setObjectName("settingsquestion")
+        self.name.setWordWrap(True)
+        self.name.setText(S.QUESTIONS.get(section.id, section.name))
+        self.name.setAccessibleName(S.QUESTIONS.get(section.id, section.name))
+        self.why = HelpMark(self.head)                 # what you get, behind its ? (Kantan-S2)
         self.why.set_about(section.name, S.SECTION_WHY.get(section.id, ""))
-        head.addWidget(self.icon)
-        head.addWidget(self.name)
-        head.addWidget(self.tag)
+        self.why.setVisible(bool(S.SECTION_WHY.get(section.id)))
+        head.addWidget(self.name, 1000)
         head.addWidget(self.why, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addStretch(1)
-        # Fine-tune (EZ-4): *↺ Reset section*, on a section with a row it can put back — always lit, so a row's change
-        # never repaints the head (S19); with nothing to put back it says so. Its room is kept, so a section's head is
-        # one height whatever it holds (a choice never moves the page)
-        self.reset = sc.Door(S.RESET_SECTION, tooltip=S.RESET_SECTION_TIP, parent=self.head)
-        policy = self.reset.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.reset.setSizePolicy(policy)
-        self.reset.setVisible(any(catalog.resets(row) for row in catalog.rows(section.id)))
-        head.addWidget(self.reset, 0, Qt.AlignmentFlag.AlignVCenter)
         box.addWidget(self.head)
         self.about = QWidget(self)                     # S1: what it needs while that's missing (shown only then)
         about = QVBoxLayout(self.about)
@@ -365,7 +366,7 @@ class Slab(QWidget):
         box.addWidget(self.about)
         self.about.setVisible(False)
         self.main = QWidget(self)
-        # (Mado-LT 5) its rows' container and *More options*' paint nothing, as the column: resized (a row's height
+        # (Mado-LT 5) its rows' container and the fold's paint nothing, as the column: resized (a row's height
         # changed: a folder list's second line gone), only what moved repaints — never the rows above in view
         self.main.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
         self.main_box = QVBoxLayout(self.main)
@@ -374,36 +375,56 @@ class Slab(QWidget):
         self.main_box.addStretch(1)                    # (rows go in before it: `place`) — and below: the slack a box laid
         #                                                out inside its old height goes to a stretch, never to a row
         #                                                (Mado-LT 5: one row's height changed moved every row above it)
+        self.main_layout = catalog.MAIN_LAYOUT.get(section.id)     # S11a: "beside" / "grid" (`flow_main`), or None
+        self.main_grid = None
+        self.main_items = []                           # [(catalog index, widget)] of a laid-out chapter, in order
+        self.main_flowed, self.main_split, self.main_flowed_width = (), None, None
+        self.main_picture_least = None                 # the picture's least width at the last flow (`_picture_filled`)
+        if self.main_layout:
+            self.main_grid = QGridLayout()
+            self.main_grid.setContentsMargins(0, 0, 0, 0)
+            self.main_grid.setVerticalSpacing(0)
+            self.main_box.insertLayout(0, self.main_grid)
+            self.main.installEventFilter(self)         # its width moved (`eventFilter`): laid again
         box.addWidget(self.main)
         self.more_row = QWidget(self)
         more = QHBoxLayout(self.more_row)
-        self.more = QPushButton(self.more_row)
-        self.more.setObjectName("settingsmore")
-        self.more.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.more = frame.FoldGlyph(self.more_row)
         more.addWidget(self.more)
-        self.folded = Elided(self.more_row)            # EZ2-9: the closed fold's values, on one line beside it
-        self.folded.setObjectName("settingshelp")
-        more.addWidget(self.folded, 1)
+        more.addStretch(1)
         box.addWidget(self.more_row)
         self.more_row.setVisible(False)
         self.adv = QWidget(self)
-        self.adv.setObjectName("settingsadv")
+        self.adv.setObjectName("settingsfold")
+        self.adv.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.adv.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)          # (as `main`, above)
         adv = QVBoxLayout(self.adv)
-        adv.setContentsMargins(0, 0, 0, 0)
         adv.setSpacing(0)
-        adv.addWidget(style.separator(self.adv))
-        self.adv_box = QVBoxLayout()
+        self.adv_box = QGridLayout()                   # two columns, in place (`flow`)
         self.adv_box.setContentsMargins(0, 0, 0, 0)
-        self.adv_box.setSpacing(0)
+        self.adv_box.setVerticalSpacing(0)
+        self.adv_box.setColumnStretch(0, 1)
+        self.adv_box.setColumnStretch(1, 1)
         adv.addLayout(self.adv_box)
+        # *↺ Reset this chapter*: the fold's last line (the changed mark ruled B, 2026-12-15) — always lit, so a row's
+        # change never repaints it (S19); with nothing to put back it says so
+        self.reset_line = QWidget(self.adv)
+        reset = QHBoxLayout(self.reset_line)
+        reset.setContentsMargins(0, 0, 0, 0)
+        self.reset = sc.Door(S.RESET_SECTION, tooltip=S.RESET_SECTION_TIP, parent=self.reset_line)
+        reset.addWidget(self.reset)
+        reset.addStretch(1)
+        adv.addWidget(self.reset_line)
+        self.reset_line.setVisible(any(catalog.resets(row) for row in catalog.rows(section.id)))
         adv.addStretch(1)
         box.addWidget(self.adv)
         box.addStretch(1)
         self.adv.setVisible(False)
         self.placed = {"main": [], "adv": []}          # catalog index of each widget placed, per container
-        self._fold = None
+        self.adv_items = []                            # [(catalog index, widget)] in the fold, in order (`flow`)
+        self.flowed = ()                               # the fold's widgets as laid in its two columns now
+        self.flowed_wide = frozenset()                 # ... and those of them laid across both (`_wide`)
+        self.flowed_width = None                       # ... at this rows' width (None: ask the rows again)
         # resized (a row shown or hidden in it), only what changed repaints: the part it gained and the edge its
         # rounded corners and bottom border move to (`resizeEvent`) — never its head and rows above (WC F1, F2)
         self.setAttribute(Qt.WidgetAttribute.WA_StaticContents, True)
@@ -418,13 +439,147 @@ class Slab(QWidget):
                 self.update(0, min(old.height(), new.height()) - edge, new.width(), edge)
             if old.width() != new.width():
                 self.update(min(old.width(), new.width()) - edge, 0, edge, new.height())
+                if self.flowed:
+                    self.flow()                        # a row that no longer fits half the fold goes across (and back)
+
+    def eventFilter(self, obj, event):
+        # S11a: `main`'s own width, not the slab's — a paused page (`SettingsPage._paused`) resizes the slab with its
+        # layouts off, and `main` takes its width only as they resume
+        if obj is self.main and event.type() == QEvent.Type.Resize and self.main_items \
+                and event.oldSize().width() != event.size().width():
+            self.flow_main()
+        elif event.type() == QEvent.Type.LayoutRequest and obj is not self.main and self.main_items:
+            # S12: a picture filled after its rows (its chapter's drawing put in its slot, its layout asked again):
+            # when its least width moved, the split is asked again — the turn after, the drawing laid
+            QTimer.singleShot(0, self._picture_filled)
+        return False
+
+    def _picture_filled(self):
+        if not _alive(self):
+            return
+        pictures = [w for _i, w in self.main_items if not w.isHidden()        # (shown ones, as `flow_main` measures)
+                    and getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        least = pictures[0].minimumSizeHint().width() if pictures else None
+        if least != self.main_picture_least:
+            self.main_flowed_width = None
+            self.flow_main()
 
     def place(self, widget, index, adv):
-        """`widget` into its container at the place of its catalog `index` (a slice may build out of order)."""
+        """`widget` into its container at the place of its catalog `index` (a slice may build out of order); a fold
+        row waits for `flow` to give it its column, a laid-out chapter's row for `flow_main`."""
         placed = self.placed["adv" if adv else "main"]
         at = bisect.bisect(placed, index)
         placed.insert(at, index)
-        (self.adv_box if adv else self.main_box).insertWidget(at, widget)
+        if adv:
+            self.adv_items.insert(at, (index, widget))
+        elif self.main_grid is not None:
+            self.main_items.insert(at, (index, widget))
+            if getattr(getattr(widget, "row", None), "id", None) in catalog.PICTURES:
+                widget.slot.installEventFilter(self)    # (its drawing may come after: `_picture_filled`)
+        else:
+            self.main_box.insertWidget(at, widget)
+
+    def flow(self):
+        """The fold's shown rows laid in two columns, in order: a group's name, a stacked row and a block of links
+        across both; the rest two to a line. Only when what shows (or its order) moved. -> True when laid again."""
+        shown = tuple(w for _i, w in self.adv_items if not w.isHidden())
+        if (shown, self.main.width()) == (self.flowed, self.flowed_width):
+            return False                               # (no row asked its size: a refresh that moved nothing)
+        wide = self._wide(shown)
+        self.flowed_width = self.main.width()
+        if (shown, wide) == (self.flowed, self.flowed_wide):
+            return False
+        for w in self.flowed:
+            if _alive(w):
+                self.adv_box.removeWidget(w)
+        line = col = 0
+        for w in shown:
+            row = getattr(w, "row", None)
+            across = row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED or w in wide
+            if across:
+                if col:
+                    line, col = line + 1, 0
+                self.adv_box.addWidget(w, line, 0, 1, 2)
+                line += 1
+            else:
+                self.adv_box.addWidget(w, line, col)
+                line, col = (line + 1, 0) if col else (line, 1)
+        self.flowed, self.flowed_wide = shown, wide
+        return True
+
+    def flow_main(self):
+        """S11a: a `catalog.MAIN_LAYOUT` chapter's shown rows laid again, in order — "beside": its picture left, its
+        rows right, centred on it (stacked, picture above, when the width can't hold the picture's least width and the
+        widest row's); "grid": two to a line (one column when a row's least width is more than half), a group's name,
+        a stacked row and a block of links across both, as the fold's. Only once `main` has a width of its own, and
+        only when what shows or the split moved (asked again as what shows, `main`'s width or the text size moves).
+        -> True when laid again."""
+        if self.main_grid is None or not self.main.testAttribute(Qt.WidgetAttribute.WA_Resized):
+            return False                               # (not laid out yet: its first width asks, `eventFilter`)
+        shown = tuple(w for _i, w in self.main_items if not w.isHidden())
+        if (shown, self.main.width()) == (self.main_flowed, self.main_flowed_width):
+            return False                               # (no row asked its size: a refresh that moved nothing)
+        self.main_flowed_width = self.main.width()
+        pictures = [w for w in shown if getattr(getattr(w, "row", None), "id", None) in catalog.PICTURES]
+        rows = [w for w in shown if w not in pictures]
+        self.main_picture_least = pictures[0].minimumSizeHint().width() if pictures else None
+        m, gap = self.main_box.contentsMargins(), self.main_grid.horizontalSpacing()
+        room = self.main.width() - m.left() - m.right()
+        least = max((w.minimumSizeHint().width() for w in rows), default=0)
+        one = m.left() + m.right() + max([least] + [w.minimumSizeHint().width() for w in pictures])
+        if self.main_layout == "beside":
+            split = bool(pictures and rows) and pictures[0].minimumSizeHint().width() + gap + least <= room
+        else:
+            split = len(rows) > 1 and least <= (room - gap) / 2
+        laid = (shown, split) != (self.main_flowed, self.main_split)
+        if laid:
+            self._lay_main(shown, pictures, rows, split)
+        # its least width the one column's, whatever it shows now: split, it never holds the page wider than a
+        # stacked chapter would (the window narrowed, `main` narrows and stacks it). Set last: growing `main` here
+        # resizes it at once, and that resize lays it again (`eventFilter`) — after this pass, never inside it
+        if self.main.minimumWidth() != one:
+            self.main.setMinimumWidth(one)
+        return laid
+
+    def _lay_main(self, shown, pictures, rows, split):
+        g = self.main_grid
+        for w in self.main_flowed:
+            if _alive(w):
+                g.removeWidget(w)
+        for line in range(g.rowCount()):
+            g.setRowStretch(line, 0)
+        beside = split and self.main_layout == "beside"
+        g.setColumnStretch(0, 0 if beside else 1)
+        g.setColumnStretch(1, 1 if split else 0)
+        self.main_flowed, self.main_split = shown, split
+        if beside:                                     # a stretch line above and below: the rows centred (r7)
+            g.addWidget(pictures[0], 0, 0, len(rows) + 2, 1, Qt.AlignmentFlag.AlignVCenter)
+            g.setRowStretch(0, 1)
+            g.setRowStretch(len(rows) + 1, 1)
+            for line, w in enumerate(rows, 1):
+                g.addWidget(w, line, 1)
+            return
+        line = col = 0                                 # (a picture is `_STACKED`: across, above its rows)
+        for w in shown:
+            row = getattr(w, "row", None)
+            if not split or row is None or row.kind in ("links",) + TITLE_ASIDE or row.id in _STACKED:
+                if col:
+                    line, col = line + 1, 0
+                g.addWidget(w, line, 0, 1, 2)
+                line += 1
+            else:
+                g.addWidget(w, line, col)
+                line, col = (line + 1, 0) if col else (line, 1)
+
+    def _wide(self, shown):
+        """The fold's rows whose least width is more than half the slab's rows' width: laid across both columns, so an
+        open fold never asks the page for more than its column (large text, the window's least width)."""
+        m = self.adv.layout().contentsMargins()
+        width = self.main.width() - m.left() - m.right()
+        if width <= 0:
+            return frozenset()
+        half = (width - self.adv_box.horizontalSpacing()) / 2
+        return frozenset(w for w in shown if w.minimumSizeHint().width() > half)
 
     def set_needs(self, need, where=""):
         """S1: the needs line — `need` (its words, the row *Show me* reveals) shown, None hidden; only when it moved."""
@@ -439,36 +594,30 @@ class Slab(QWidget):
             self.about.setVisible(need is not None)
 
     def set_open(self, opened, count):
-        if self._fold == (opened, count):
-            return                                           # repainted only when its words change (S19)
-        self._fold = (opened, count)
-        name = "chev-open" if opened else "chev"
-        self.more.setText(S.FEWER_OPTIONS if opened else S.MORE_OPTIONS.format(n=count))
-        self.more.setToolTip(S.FEWER_TIP if opened else S.MORE_TIP)
-        self.more.setIcon(QIcon(icon_pixmap(name, theme.SETTINGS_TEXT["more"], "settings-more-icon")))
+        self.more.set_state(opened, count)                 # repainted only when it changes (S19)
 
     def restyle(self):
         f = _f()
-        top, side, bottom = theme.SPACING["settings-head"]
-        self.head.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(bottom * f))
+        top, side = theme.SPACING["settings-slab-pad"]
+        gap = theme.SPACING["settings-chapter-gap"]
+        row_x = theme.SPACING["settings-row"][1]       # a row's own side margin: the slab's padding less it
+        self.head.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(gap * f))
         self.head.layout().setSpacing(round(10 * f))
-        self.icon.setPixmap(icon_pixmap(self.section.icon, "accent", "settings-head-icon"))
-        self.about.layout().setContentsMargins(round(side * f), 0, round(side * f), round(bottom * f))  # (the head's)
+        self.about.layout().setContentsMargins(round(side * f), 0, round(side * f), round(gap * f))
         self.about.layout().setSpacing(round(8 * f))
         self.needs.layout().setSpacing(round(8 * f))
-        top, side, bottom = theme.SPACING["settings-more"]
-        self.more_row.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(bottom * f))
-        icon = round(theme.size("settings-more-icon", style.current()[1]))
-        self.more.setIconSize(QSize(icon, icon))
-        self.more_row.layout().setSpacing(round(12 * f))
-        self.folded.restyle()
-        self.setMaximumWidth(round(theme.size("settings-card-max", style.current()[1])))
-
-    def set_folded(self, words):
-        """The closed fold's line (EZ2-9): its rows' values, or "" while the fold is open (only when it moved: S19)."""
-        if self.folded.text() != words:
-            self.folded.setText(words)
-            self.folded.setToolTip(words.replace(S.FOLDED_SEP, "\n"))
+        inner = round((side - row_x) * f)
+        self.main.layout().setContentsMargins(inner, 0, inner, 0)
+        self.more_row.layout().setContentsMargins(round(side * f), round(8 * f), round(side * f), round(14 * f))
+        self.adv.layout().setContentsMargins(inner, round(4 * f), inner, round(top * f))
+        self.adv_box.setHorizontalSpacing(round((theme.SPACING["settings-fold-gap"] - 2 * row_x) * f))
+        self.reset_line.layout().setContentsMargins(round(row_x * f), round(10 * f), 0, 0)
+        self.more.updateGeometry()
+        self.setMaximumWidth(round(theme.size("settings-column-max", style.current()[1])))
+        self.flowed_width = None                       # a text size: the rows' least widths asked again at the next flow
+        if self.main_grid is not None:
+            self.main_grid.setHorizontalSpacing(self.adv_box.horizontalSpacing())   # (the fold's two columns apart)
+            self.main_flowed_width = None              # (as the fold's: the rows' least widths asked again)
 
 
 # a9.1 (Sonic: "the subtitles unless it's absolutely needed, to be hidden with a ? hover icon instead. To keep settings
@@ -478,7 +627,7 @@ class Slab(QWidget):
 # live line in its place — a state, a warning, a readout — always shows (`described`).
 HELP_SHOWN = frozenset((
     "known_import",              # may replace your known words
-    "update_check_enabled",      # asks GitHub at start
+    "updates",                   # asks GitHub at start (S11: the check and its install, one choice)
     "telemetry_enabled",         # what the counts never hold
     "covers_download",           # what goes to AniList and YouTube
     "remove_downloaded_covers",  # deletes for good: what stays
@@ -506,8 +655,56 @@ def described(row, text):
 # Help cards (§4.1, §6.4): the rows whose ? opens their area's help card on a click (its description stays the hover)
 ROW_CARDS = {"connect_enabled": "cards", "mine_line": "current", "anki_sync_auto": "known", "automation": "automation",
              "placing_rules": "arrivals", "keep_watched": "stones", "finish_cards": "finished",
-             "enable_junban": "junban", "backfill_patterns": "backfill",
+             "enable_junban": "junban", "card_adds": "backfill",
              "level": "level"}
+
+
+# S12: r7's glyph boxes before the three Anki moves' names (Flags): the name's own first glyph, drawn in its colour in
+# a small cut square (the strings keep the glyph: search, export and the screen reader read it there)
+GLYPH_BOXES = {"loop_swap_flag": ("⇄", theme.STATUS["ok"]), "loop_ignore_flag": ("✕", theme.ANKI_FLAG[1]),
+               "known_from_anki": ("✓", theme.STATUS["ok"])}
+
+
+class GlyphBox(QWidget):
+    """A row name's glyph in a small square (`GLYPH_BOXES`): the cut's ground, the glyph in the colour of the flag its
+    row's control holds (Anki's flag colours, as the flag picker draws them: the lead, S12 review #5) — `colour` only
+    while no flag is picked."""
+
+    def __init__(self, glyph, colour, parent=None):
+        super().__init__(parent)
+        self.glyph, self.colour = glyph, colour
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.restyle()
+
+    def picked(self):
+        """The flag (1 … 7) its row's control holds — Swap's or Ignore's pick, *I know it*'s flag — or None."""
+        controls = getattr(self.parentWidget(), "controls", None) or ()
+        control = controls[0] if controls else None
+        try:
+            n = control.flag() if hasattr(control, "flag") else control.value() if control is not None else None
+        except Exception:                      # noqa: BLE001 — a control mid-build: the row's own colour
+            return None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n in theme.ANKI_FLAG else None
+
+    def restyle(self):
+        side = _px(30)
+        if self.width() != side or self.height() != side:
+            self.setFixedSize(side, side)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(style.qcolor(style.colours()["cut"]))
+        p.drawRoundedRect(QRectF(self.rect()), _px(7), _px(7))
+        font = self.font()
+        font.setPixelSize(_px(16))
+        font.setBold(True)
+        p.setFont(font)
+        flag = self.picked()
+        p.setPen(style.qcolor(theme.ANKI_FLAG[flag] if flag is not None else self.colour))
+        p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), scrub.shown(self.glyph))
+        p.end()
 
 
 class HelpMark(AboutMark):
@@ -589,38 +786,6 @@ class Elided(QLabel):
         p.end()
 
 
-class ChangedDot(QAbstractButton):
-    """EZ-4 / EZ2-9: the dot at a changed row's left, in its margin (it never moves the row's words): its hover says
-    the default, a click (or Enter / Space) puts the row back to it."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("settingsdot")
-        self.setAccessibleName(S.CHANGED_NAME)
-        self.setToolTip(S.CHANGED_NAME)             # (its default's words once the row differs: `RowView.set_dot`)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.hide()
-
-    def sizeHint(self):
-        side = round(theme.size("settings-dot-hit", style.current()[1]))
-        return QSize(side, side)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        side = theme.size("settings-dot", style.current()[1])
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(style.qcolor(style.colours()["accent"]))
-        p.drawEllipse(QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side))
-        if self.hasFocus():
-            ring = style.qcolor(style.colours()["accent"])
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(ring)
-            p.drawEllipse(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1))
-        p.end()
-
-
 class RowView(QWidget):
     """One setting row (the mock's `.srow`): its label (its ? beside it: `HelpMark`) and help on the left, its control
     (and doors) on the right, in `slot`; when the row is too narrow for both side by side (text size L in a narrow
@@ -638,6 +803,9 @@ class RowView(QWidget):
         self.doors = {}                       # opener name -> Door
         self.links = {}                       # a `links` block's page name -> its button (a9.1)
         self.stacked = None                   # the words above the control (True) or beside it (False)
+        # its slot alone, no label, ? or line: a chapter's picture (S5), or tiles that are its chapter's picture when
+        # the chapter's own control draws them (S12, `catalog.UNTITLED`; a page without the chapter keeps its title)
+        self.bare = row.id in catalog.PICTURES or row.id in catalog.UNTITLED and row.id in CONTROLS
         self.label = Words(self)
         self.label.setObjectName("settingssublabel" if row.sub else "settingslabel")
         self.label.setWordWrap(True)
@@ -646,10 +814,15 @@ class RowView(QWidget):
         self.help.setWordWrap(True)
         self.mark = HelpMark(self)
         self.mark.card = ROW_CARDS.get(getattr(row, "id", None))
+        self.quiet_why = None                     # YT3-ROW: a quiet row's why behind its ? (`catalog.QUIET_ASIDE`)
         self.tag = QLabel(S.ROW_TAGS.get(getattr(row, "id", None), ""), self)    # S1: its tool's name, small
         self.tag.setObjectName("settingshelp")
         self.tag.setVisible(bool(self.tag.text()))
         self.title = QHBoxLayout()                # the label, its tool's name, its ?, room after
+        self.glyph = None
+        if getattr(row, "id", None) in GLYPH_BOXES:   # S12: r7's glyph box before the name
+            self.glyph = GlyphBox(*GLYPH_BOXES[row.id], parent=self)
+            self.title.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.label, 1000)    # (as wide as its words, `_fit_title`; the room after takes the rest)
         self.title.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignVCenter)
         self.title.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -660,7 +833,7 @@ class RowView(QWidget):
         slot = QHBoxLayout(self.slot)
         slot.setContentsMargins(0, 0, 0, 0)
         self.aside = self.words = None
-        if row.kind in TITLE_ASIDE:            # the level; *Sentences from*'s presets beside its title, its lines under
+        if row.kind in TITLE_ASIDE and not self.bare:   # the level; a "levels" row's presets beside its title
             line = QVBoxLayout(self)
             top = QHBoxLayout()
             top.addLayout(self.title, 1)
@@ -670,6 +843,12 @@ class RowView(QWidget):
             self.title_line, self.aside_under = top, False     # (the aside under the title when both don't fit)
             line.addWidget(self.slot)
             line.addWidget(self.help)
+            self.stacked = True
+        elif self.bare:                       # a chapter's picture (S5) or its tiles (S12): its slot alone across the
+            line = QVBoxLayout(self)          # row — the slab's question is its title, so no label, ? or help
+            self.words = QVBoxLayout()        # (never laid out)
+            line.addWidget(self.slot)
+            line.addWidget(self.help)         # (a live line only, under it: *Card sentences*' quiet line, S12)
             self.stacked = True
         elif row.kind == "links" or row.id in catalog.STACKED:
             if row.kind != "links":               # the choices packed from the left at their own size, never spread
@@ -691,7 +870,6 @@ class RowView(QWidget):
             # a list grows downward from the row's top (a folder added never moves the control the click was on)
             line.addWidget(self.slot, 0, self._slot_align(False))
         line.setSizeConstraint(QBoxLayout.SizeConstraint.SetNoConstraint)
-        self.dot = ChangedDot(self) if catalog.holds_value(row) else None   # EZ-4: in the left margin (`_place_dot`)
         self.set_words(row.label, row.help)
         self.restyle()
 
@@ -710,7 +888,19 @@ class RowView(QWidget):
         # a custom slot that narrows further once stacked says what it needs beside the words (`slot_needs`)
         needs = next((w.slot_needs for w in self.slot.children() if getattr(w, "slot_needs", None)), None)
         slot = needs() if needs is not None else self.slot.minimumSizeHint().width()
-        return m.left() + m.right() + self._words_min() + self.layout().spacing() + slot
+        return m.left() + m.right() + self._words_least() + self.layout().spacing() + slot
+
+    def _words_least(self):
+        """The words' least width beside the control: `settings-words-min`, or less for a short name with no line in
+        sight (S12: r7's half columns put *Motion*, *Updates* on the left of their controls) — its name, tool tag and ?
+        on one line."""
+        least = self._words_min()
+        if not self.help.isHidden() or not self.label.text():
+            return least
+        title = [w for w in (self.glyph, self.tag, self.mark) if w is not None and not w.isHidden()]
+        one_line = (self.label.maximumWidth() + sum(w.sizeHint().width() for w in title)
+                    + self.title.spacing() * len(title))
+        return min(least, one_line)
 
     def minimumSizeHint(self):
         """As narrow as the stacked row: the page never cuts a control at its right edge, it stacks the row (B4); a
@@ -722,7 +912,8 @@ class RowView(QWidget):
             slot = max((b.minimumSizeHint().width() for b in self.links.values()), default=0)
         if self.aside is not None:              # (its title's controls, on their own line under the words: `arrange`)
             slot = max(slot, self.aside.minimumSize().width())
-        return QSize(m.left() + m.right() + max(slot, self._words_min() // 2), hint.height())
+        words = 0 if self.bare else self._words_min() // 2    # (a picture shows no words)
+        return QSize(m.left() + m.right() + max(slot, words), hint.height())
 
     def arrange(self, width=None):
         """Side by side when `width` (the row's own) holds both, else the words above the control; a `links` block's
@@ -730,10 +921,10 @@ class RowView(QWidget):
         if self.row.kind == "links":
             self._arrange_links(self.width() if width is None else width)
             return
-        if self.row.kind in TITLE_ASIDE:
+        if self.aside is not None:
             self._arrange_aside(self.width() if width is None else width)
             return
-        if self.row.id in catalog.STACKED:
+        if self.row.id in _STACKED:
             return                                      # (stacked always: the words, then the control under them)
         width = self.width() if width is None else width
         stacked = width < self.side_by_side()
@@ -743,7 +934,7 @@ class RowView(QWidget):
         line = self.layout()
         line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         line.setAlignment(self.slot, self._slot_align(stacked))
-        least = 0 if stacked else self._words_min()
+        least = 0 if stacked else self._words_least()
         self._least = least
         self.help.setMinimumWidth(least)
         self._fit_title()
@@ -800,29 +991,15 @@ class RowView(QWidget):
         super().resizeEvent(event)
         self.arrange(event.size().width())
 
-    def _place_dot(self):
-        """The dot centred in the row's left margin, on its label's first line (the words stand at the row's top)."""
-        if self.dot is None:
-            return
-        side = round(theme.size("settings-dot-hit", style.current()[1]))
-        self.dot.resize(side, side)
-        m = self.layout().contentsMargins()
-        line = QFontMetricsF(self.label.font()).height()
-        self.dot.move(max(0, (m.left() - side) // 2), round(m.top() + (line - side) / 2))
-
-    def set_dot(self, default_words):
-        """The dot shown with its default's words (`default_words`), or hidden (None) — only when that moved."""
-        shows = default_words is not None
-        if shows:
-            tip = S.CHANGED_TIP.format(default=default_words)
-            if self.dot.toolTip() != tip:
-                self.dot.setToolTip(tip)
-        if self.dot.isHidden() == shows:
-            self.dot.setVisible(shows)
-
     def set_words(self, label, help_):
         """The label, and the line under it: a live line, or a description on a `HELP_SHOWN` row (the level's readout
-        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row)."""
+        too), in sight; any other description behind the ? (its text kept in `help`, hidden: one rule, every row). A
+        chapter's picture shows none of them (its question is the slab's title)."""
+        if self.bare:                         # (a tile row's live line stays: why its tiles are quiet — never a
+            live = self.row.id in catalog.UNTITLED and help_ and not described(self.row, help_)    # description)
+            label, help_ = "", help_ if live else ""
+        if self.glyph is not None and label.startswith(self.glyph.glyph):    # (its glyph in the box, not twice)
+            label = label[len(self.glyph.glyph):].lstrip()
         self.label.setText(label)
         self.label.setVisible(bool(label))
         self._fit_title()
@@ -834,7 +1011,7 @@ class RowView(QWidget):
         # (shown, its ? stays only when it opens the row's help card: S1's *Cards made for you*)
         about = (help_ if self.mark.card else "") if shown and own else help_ if own else \
             self.row.help if "{" not in self.row.help else ""
-        self.mark.set_about(label, about if label else "")
+        self.mark.set_about(label, (self.quiet_why or about) if label else "")
 
     def restyle(self):
         f = _f()
@@ -843,10 +1020,11 @@ class RowView(QWidget):
         self.layout().setContentsMargins(round(left * f), round(pad_y * f), round(pad_x * f), round(pad_y * f))
         self.layout().setSpacing(round((6 if self.row.kind in TITLE_ASIDE else 14) * f))
         self.slot.layout().setSpacing(round(8 * f))
-        self.title.setSpacing(round(6 * f))
+        self.title.setSpacing(round((10 if self.glyph is not None else 6) * f))
+        if self.glyph is not None:
+            self.glyph.restyle()
         self._fit_title()                         # a new text size: the label's words measured again
         self.label.ensurePolished()
-        self._place_dot()
         if self.aside is not None:
             self.aside.setSpacing(round(8 * f))
         else:
@@ -859,7 +1037,7 @@ class RowView(QWidget):
             self._arrange_links(self.width())
         elif self.aside is not None:                                    # a new size: the title's controls too
             self._arrange_aside(self.width())
-        elif self.row.kind not in TITLE_ASIDE and self.row.id not in catalog.STACKED and self.stacked is not None:
+        elif self.row.kind not in TITLE_ASIDE and self.row.id not in _STACKED and self.stacked is not None:
             #                                                           a new text size: asked again (a row not
             self.stacked = None                                         # yet laid out is asked at its first resize)
             self.arrange()
@@ -925,7 +1103,7 @@ class _TwoParts(QWidget):
 
 class SourceLevels(QWidget):
     """*Sentences from* (SOURCE-PREF): a line per kind of content (`catalog.source_kinds`: *What is it?*'s names, then
-    Video) — its changed dot (*default: Normal*; a click puts the line back), its name (Video's ? says what Video is)
+    Video) — its name (Video's ? says what Video is)
     and its ▲ — ▼ (`sc.Levels`) — and `head`, which the row puts beside its title: the presets (`sc.Choice`; the lit
     one worked out from the lines, *Custom* an option only while it is the lit one, so never picked) and *Spoken words
     count double* (Japanese only; greyed while every line is Normal). One value, as the catalog's: {lines key: {kind:
@@ -941,15 +1119,9 @@ class SourceLevels(QWidget):
             self.setAccessibleName(name)
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.lines, self.dots = {}, {}
+        self.lines = {}
         for n, kind in enumerate(catalog.source_kinds()):
             words = self._name(kind)
-            dot = ChangedDot(self)
-            dot.setToolTip(S.CHANGED_TIP.format(default=S.SOURCE_NORMAL))
-            policy = dot.sizePolicy()
-            policy.setRetainSizeWhenHidden(True)        # (a line's dot never moves its name)
-            dot.setSizePolicy(policy)
-            dot.clicked.connect(lambda _c=False, k=kind: self._set_line(k, "normal"))
             title = QHBoxLayout()
             label = QLabel(words, self)
             label.setObjectName("settingssublabel")
@@ -962,11 +1134,10 @@ class SourceLevels(QWidget):
             line = sc.Levels([(level, "", S.SOURCE_LEVELS[level]) for level in catalog.SOURCE_LEVELS], "normal",
                              name=words)
             line.changed.connect(lambda level, k=kind: self._set_line(k, level))
-            self.grid.addWidget(dot, n, 0)
-            self.grid.addLayout(title, n, 1)
-            self.grid.addWidget(line, n, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.lines[kind], self.dots[kind] = line, dot
-        self.grid.setColumnStretch(1, 1)
+            self.grid.addLayout(title, n, 0)
+            self.grid.addWidget(line, n, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.lines[kind] = line
+        self.grid.setColumnStretch(0, 1)
         self.head = _TwoParts()                         # the presets, then the tick (under them on a narrow page)
         pick, spoken = self.head.parts
         words = QLabel(S.SOURCE_PRESETS_NAME, self.head)
@@ -1029,9 +1200,6 @@ class SourceLevels(QWidget):
             level = lines.get(kind, "normal")
             if line.value() != level:
                 line.set_value(level)
-            dot = self.dots[kind]
-            if dot.isHidden() == (level != "normal"):
-                dot.setVisible(level != "normal")
         lit = catalog.source_preset(self._value, self.language)
         self.presets.set_options(self._preset_options(lit), lit)
         self.tick.blockSignals(True)
@@ -1091,6 +1259,7 @@ class SettingsPage(QWidget):
     door_asked = pyqtSignal(str)              # a door's opener name, when the page has no shell to open it in
     row_built = pyqtSignal(str)               # a row's widget placed (P4: its live words filled then)
     language_set = pyqtSignal(str)            # `set_language` done (P4: the live rows read again)
+    waiting_seen = pyqtSignal(object)         # S12: the new cards waiting in Anki, as the footer's mark heard them
     looked = pyqtSignal()                     # row 13: the tools' gates answered or moved (the rules row follows)
 
     def __init__(self, shell_or_services, language=None, parent=None, found=None):
@@ -1106,8 +1275,10 @@ class SettingsPage(QWidget):
         self.language = language or self.store.get().get("target_language") or "ja"
         self._found = frozenset(found) if found is not None else None     # None: still being looked for
         self._road = None                     # the known-words road the user chose (page state, never a key)
+        self._ukai_paired = False             # Ukai paired, as its row read it (UKAI-TIDY Q3: its sub-rows' `when`)
         self._query = ""
         self._open = set()                    # the sections whose More options the user opened
+        self.side = "settings"                # the switch's side shown: "settings" (the chapters) or "tools" (S3)
         self._overlay = {}                    # per-language key -> [the whole value shown, landings when written]
         self._landings = 0
         self._last = None                     # the control the last change came from: what a later relayout keeps
@@ -1119,6 +1290,7 @@ class SettingsPage(QWidget):
         self._revealed = None                 # a reveal made while the build goes on: aimed at again after each slice
         self.rows = {}                        # row id -> RowView, once built
         self.slabs = {}                       # section id -> Slab, once built
+        self.held_rows = frozenset()          # row ids their chapter holds hidden for now (`hold_rows`)
         self.nav = {}                         # section id -> its nav button
         self.slots = {row.id: self._slot(row) for row in catalog.ROWS if row.kind in PLACEHOLDER_KINDS}
         self.paints = Counter()               # row id -> times a refresh repainted it (S19)
@@ -1136,6 +1308,9 @@ class SettingsPage(QWidget):
         self.takes = {}                       # row id -> fn(value) -> True when it handled the change itself (P4)
         self.bridge.settings_written.connect(self._written)
         self.live = settings_live.Live(self)  # P4: the live rows (after `_written`: its repaint comes second)
+        seen = getattr(self.shell, "sources_seen", None)
+        if seen is not None:
+            seen.connect(self._sources_seen)  # S3: the route's *Shelf* counts the folders once a listing landed
         windows._ROWS.add(self)               # told when the doors' modules have been looked for (`refresh`)
         if self._found is None:
             QTimer.singleShot(0, self._look)
@@ -1143,7 +1318,7 @@ class SettingsPage(QWidget):
             self.after_first_build(lambda: bridge.run_in_worker(_warm, then=_warmed, failed=_warm_failed))
         QTimer.singleShot(0, self._slice)
 
-    # --- the frame: the nav and the search, at once -------------------------------------------------------------- #
+    # --- the frame: the switch, the quiet list, the search and the route, at once --------------------------------- #
     def _build_frame(self):
         line = QHBoxLayout(self)
         line.setContentsMargins(0, 0, 0, 0)
@@ -1151,30 +1326,52 @@ class SettingsPage(QWidget):
         self.nav_panel = style.styled(QWidget(self), "settingsnav")
         self.nav_panel.setAccessibleName(S.NAV_NAME)
         nav = QVBoxLayout(self.nav_panel)
-        nav.setSpacing(round(2 * _f()))
-        self.nav_heads = {}                   # Fine-tune (EZ-4): head id -> its name above its sections
-        for section in catalog.SECTIONS:
-            head = catalog.HEAD_OF.get(section.id)
-            if head is not None and head not in self.nav_heads:
-                label = QLabel(S.HEADS[head].upper(), self.nav_panel)
-                label.setObjectName("settingsnavhead")
-                label.setAccessibleName(S.HEADS[head])
-                self.nav_heads[head] = label
-                nav.addWidget(label)
-            words = S.SECTION_NAMED.format(name=section.name, tag=S.NAV_TAGS[section.id]) \
-                if section.id in S.NAV_TAGS else section.name                 # S1: 順 beside Card order (mock 03)
-            named = S.SECTION_NAMED.format(name=section.name, tag=S.SECTION_TAGS[section.id]) \
-                if section.id in S.SECTION_TAGS else section.name
-            b = QPushButton(words.replace("&", "&&"), self.nav_panel)    # "&" shown, never a mnemonic (S2)
-            b.setObjectName("settingsnavitem")
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(S.CHANGE_TIP.format(section=named))
-            b.setAccessibleName(named)
-            b.clicked.connect(lambda _c=False, s=section.id: self.go_to(s))
-            self.nav[section.id] = b
-            nav.addWidget(b)
+        # S3 (Tools r2): *Settings* · *Tools* above the list — Tools on its own screen (`set_side`)
+        self.switch = QWidget(self.nav_panel)
+        self.switch.setAccessibleName(S.SWITCH_NAME)
+        self.switch.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)    # never squeezed (L, short)
+        switch = QHBoxLayout(self.switch)
+        switch.setContentsMargins(0, 0, 0, 0)
+        self.side_tabs = {"settings": frame.SwitchTab(S.SWITCH_SETTINGS, S.SWITCH_SETTINGS_TIP, self.switch),
+                          "tools": frame.SwitchTab(S.SWITCH_TOOLS, S.SWITCH_TOOLS_TIP, self.switch)}
+        for side, tab in self.side_tabs.items():
+            tab.setChecked(side == self.side)
+            tab.clicked.connect(lambda _c=False, s=side: self.set_side(s))
+            switch.addWidget(tab)
+        switch.addStretch(1)
+        nav.addWidget(self.switch)
+        # the quiet list (r7): the acts' heads and the chapters' names, nothing else; the answer on hover. It scrolls
+        # under the switch when the page is shorter than it (Large text, a short window): never the window's least height
+        self.list_scroll = QScrollArea(self.nav_panel)
+        self.list_scroll.setObjectName("settingslistscroll")
+        self.list_scroll.setWidgetResizable(True)
+        self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        listed = QWidget()
+        listed.setObjectName("settingslistbody")
+        self.list_scroll.setWidget(listed)
+        nav.addWidget(self.list_scroll, 1)
+        from app.qt import settings_tools       # S13: the Tools side's own list (its tools), in the list's place there
+        self.tools_list = settings_tools.ToolsList(self, self.nav_panel)
+        self.tools_list.setVisible(False)
+        nav.addWidget(self.tools_list, 1)
+        nav = QVBoxLayout(listed)
+        nav.setContentsMargins(0, 0, 0, 0)
+        self.nav_heads = {}                   # act id -> its head above its chapters
+        for act, chapters in catalog.ACTS:
+            label = QLabel(S.HEADS[act].upper(), self.nav_panel)
+            label.setObjectName("settingslisthead")
+            label.setAccessibleName(S.HEADS[act])
+            self.nav_heads[act] = label
+            nav.addWidget(label)
+            for chapter in chapters:
+                name = S.SECTIONS[chapter]
+                b = frame.ListLine(chapter, name, self.answer_of, self.nav_panel)
+                b.setToolTip(S.CHANGE_TIP.format(section=name))
+                b.setAccessibleName(name)
+                b.clicked.connect(lambda _c=False, s=chapter: self.go_to(s))
+                self.nav[chapter] = b
+                nav.addWidget(b)
         nav.addStretch(1)
         line.addWidget(self.nav_panel)
         line.addWidget(style.separator(self, vertical=True))
@@ -1183,6 +1380,7 @@ class SettingsPage(QWidget):
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
+        self.right = right                    # (S4: walking pins the route here, in the search's place)
         self.top = QWidget(self)
         top = QHBoxLayout(self.top)
         self.search = Search(self.top)
@@ -1208,6 +1406,20 @@ class SettingsPage(QWidget):
         self.nothing.setVisible(False)
         self.column_box.addWidget(self.nothing)
         self.column_box.addStretch(1)
+        # the setup route first (r7: *Your setup*, eight stones; S4 walks it), then each act's lead over its chapters
+        self.route = frame.Route(catalog.ROUTE, self.column)
+        self.route.pressed.connect(self._route_pressed)
+        self._column_insert(self.route, (-1, 0))
+        self.walk = settings_walk.Walk(self)  # S4: *▶ Walk it again* walks the route here, a chapter at a time
+        self.route.walk.connect(self.walk.start)
+        self.after_first_build(self.walk.load)     # (its progress: local data, read on a worker)
+        order = {section.id: i for i, section in enumerate(catalog.SECTIONS)}
+        self.leads = {}
+        for act, chapters in catalog.ACTS:
+            lead = frame.ActLead(act, self.column)
+            lead.setVisible(False)
+            self.leads[act] = lead
+            self._column_insert(lead, (order[chapters[0]], 0))
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
         line.addLayout(right, 1)
@@ -1217,42 +1429,142 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().rangeChanged.connect(self._ranged)      # a layout's clamp is nobody's scroll
         self._apply_sizes()
         settings, ctx = self._settings(), self._ctx()
-        for section in catalog.SECTIONS:
-            self.nav[section.id].setVisible(self._section_shows(section.id, settings, ctx))
+        for chapter, b in self.nav.items():
+            b.setVisible(self._section_shows(chapter, settings, ctx))
         self._show_heads()
+        self._show_route()
+
+    def _column_insert(self, widget, key):
+        """`widget` into the column at its place in the page's order (`key`: (the section's order, 0 for an act's lead
+        or the route, 1 for a slab)) — among the keyed widgets there; the search's *No setting matches* stays under."""
+        widget.column_key = key
+        at = sum(1 for i in range(self.column_box.count())
+                 if (w := self.column_box.itemAt(i).widget()) is not None and getattr(w, "column_key", key) < key)
+        self.column_box.insertWidget(at, widget)
 
     def _show_heads(self):
-        """A head shown while any of its sections is (EZ-4); only when that moved."""
-        for head, sections in catalog.HEADS:
-            label = self.nav_heads[head]
-            shows = any(not self.nav[s].isHidden() for s in sections)
+        """An act's head in the list shown while any of its chapters' lines is (EZ-4); only when that moved."""
+        for act, chapters in catalog.ACTS:
+            label = self.nav_heads[act]
+            shows = any(not self.nav[c].isHidden() for c in chapters)
             if label.isHidden() == shows:
                 label.setVisible(shows)
+
+    def _show_leads(self):
+        """An act's lead on the page shown while any of its chapters' slabs is; only when that moved."""
+        for act, chapters in catalog.ACTS:
+            shows = self.walk.chapter is None and any((slab := self.slabs.get(c)) is not None and not slab.isHidden()
+                                                      for c in chapters)
+            lead = self.leads[act]
+            if lead.isHidden() == shows:
+                _unsized(lead, shows)
+                lead.setVisible(shows)
+
+    # --- Settings · Tools (S3; Tools r2): two screens over one page ------------------------------------------------ #
+    def on_side(self, section_id):
+        """Whether `section_id`'s slab belongs to the side shown now (Tools' rows on Tools, the chapters on Settings)."""
+        return (section_id == "tools") == (self.side == "tools")
+
+    def set_side(self, side):
+        """*Settings* or *Tools*: that side's slabs shown (a search shows its matches on both), the list and the route
+        with Settings only; the page from its top. Only when the side moved."""
+        for name, tab in self.side_tabs.items():
+            if tab.isChecked() != (name == side):
+                tab.setChecked(name == side)
+        if side == self.side:
+            return
+        self.walk.leave()                     # (a Tools row revealed from elsewhere: the walk is left where it is)
+        self.side = side
+        self._let_go()
+        self.list_scroll.setVisible(side == "settings")
+        self.tools_list.setVisible(side == "tools")
+        if side == "tools":
+            self._finish_build_of("tools")
+        self._refresh_visibility(anchor=None, fallback=False)
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def _show_route(self):
+        """The route shown on the Settings side while nothing is searched (or the search names setup: `WALK_FINDS`)
+        and no walk is on, its answers read again and its stones as the route's progress says (each stone repainted
+        only when its own moved); walking, the pinned route's stones. -> the chapters repainted."""
+        shows = self.side == "settings" and self.walk.chapter is None and (not self._query.strip()
+                                                                           or self._walk_found())
+        if self.route.isHidden() == shows:
+            _unsized(self.route, shows)
+            self.route.setVisible(shows)
+        try:
+            if not shows:
+                self.walk.show_route()
+                return []
+            answers = catalog.route_answers(self._settings(), self.language, self._figures())
+            carry_on, states = self.walk.route_view()
+            self.route.set_walk(carry_on)
+        except Exception as e:                                    # noqa: BLE001 — an answer never stops the page
+            applog.log("settings", f"the route's answers: {type(e).__name__}: {e}")
+            return []
+        return self.route.show_answers(answers, states)
+
+    def _route_pressed(self, chapter):
+        """A route stone: its chapter — a search standing (one for setup shows the route) cleared first, so the chapter
+        it hid shows."""
+        if self._query:
+            self.search.edit.clear()
+        self.go_to(chapter)
+
+    def _walk_found(self):
+        """S4: a search for setup (*set up again*, *wizard*, *walk*: `S.WALK_FINDS`) shows the route and its button —
+        where *Set up again* was found before."""
+        q = self._query.strip().casefold()
+        words = S.WALK_FINDS.split()
+        return len(q) >= 3 and (any(w.startswith(q) for w in words) or (" " in q and q in S.WALK_FINDS))
+
+    def _figures(self):
+        """What the answers read beyond the settings (`catalog.answers`): the known-words count the live rows read,
+        the library's folders the shell holds — nothing read here."""
+        figures = {}
+        live = getattr(self, "live", None)
+        known = getattr(live, "facts", {}).get("known") if live is not None else None
+        if known is not None:
+            figures["known"] = known
+        sources = getattr(self.shell, "sources", None)
+        if sources is not None and getattr(self.shell, "sources_listed", False):     # () before a listing is unread
+            figures["folders"] = len(tuple(sources))
+        return figures
+
+    def _sources_seen(self, _summary):
+        """(The shell's `sources_seen`.) A listing landed: *Shelf*'s answer read again."""
+        if _alive(self):
+            self._show_route()
+
+    def answer_of(self, chapter):
+        """A chapter's answer for its list line's hover (pure; "" when its words can't be read)."""
+        try:
+            return catalog.answers(self._settings(), self.language, self._figures()).get(chapter, "")
+        except Exception:                                         # noqa: BLE001 — a hover never stops the page
+            return ""
 
     def _apply_sizes(self):
         f = _f()
         size = style.current()[1]
         top, right, bottom, left = theme.SPACING["settings-nav"]
         self.nav_panel.layout().setContentsMargins(round(left * f), round(top * f), round(right * f), round(bottom * f))
-        self.nav_panel.setFixedWidth(round(theme.size("settings-nav", size)))
-        icon = round(theme.size("settings-nav-icon", size))
-        for section in catalog.SECTIONS:
-            b = self.nav[section.id]
-            ic = QIcon()
-            ic.addPixmap(icon_pixmap(section.icon, theme.SETTINGS_TEXT["nav-unlit"], "settings-nav-icon"),
-                         QIcon.Mode.Normal, QIcon.State.Off)
-            ic.addPixmap(icon_pixmap(section.icon, theme.SETTINGS_TEXT["nav-lit"], "settings-nav-icon"),
-                         QIcon.Mode.Normal, QIcon.State.On)
-            b.setIcon(ic)
-            b.setIconSize(QSize(icon, icon))
+        self.nav_panel.layout().setSpacing(round(2 * f))
+        self.list_scroll.widget().layout().setSpacing(round(2 * f))
+        self.switch.layout().setSpacing(round(19 * f))
+        self.switch.layout().setContentsMargins(round(9 * f), 0, 0, round(10.5 * f))     # r7: the list's text edge
+        self.nav_panel.setFixedWidth(round(theme.size("settings-list-w", size)))
         top, side, bottom = theme.SPACING["settings-main"]
-        gap = round(theme.SPACING["settings-card-gap"] * f)
+        gap = round(theme.SPACING["settings-slab-gap"] * f)
         # the page's top margin above the pinned search; the scrolled body starts a slab's gap under it
         self.top.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), gap)
         self.body.layout().setContentsMargins(round(side * f), 0, round(side * f), round(bottom * f))
-        self.column.setMaximumWidth(round(theme.size("settings-card-max", size)))
-        self.column_box.setSpacing(round(theme.SPACING["settings-card-gap"] * f))
+        self.column.setMaximumWidth(round(theme.size("settings-column-max", size)))
+        self.column_box.setSpacing(gap)
         self.search.restyle()
+        self.route.restyle()
+        self.walk.restyle()
+        for part in [*getattr(self, "leads", {}).values(), *self.side_tabs.values()]:   # their height: a live text
+            part.updateGeometry()                                                       # size sends no FontChange
 
     def restyle(self):
         """A text size applied live (the shell's `set_look`; Qt sends no event the painted parts could catch): every
@@ -1263,6 +1575,8 @@ class SettingsPage(QWidget):
                 slab.restyle()
             for view in self.rows.values():
                 view.restyle()
+            for slab in self.slabs.values():
+                slab.flow_main()                    # S11a: split or stacked at the new size's least widths
 
     # --- the settings as the page shows them ---------------------------------------------------------------------- #
     def _settings(self):
@@ -1281,7 +1595,16 @@ class SettingsPage(QWidget):
             ctx.add("looked")                 # row 13: a "needs <tool>" line waits for the look, never shown before it
         if self._road:
             ctx.add(self._road)
+        if self._ukai_paired:
+            ctx.add("ukai_paired")
         return frozenset(ctx)
+
+    def set_ukai_paired(self, on):
+        """Ukai paired or not, as its row reads it (`settings_live._ukai`): its four sub-rows show only while it is
+        (UKAI-TIDY Q3) — shown or hidden when it moved."""
+        if self._ukai_paired != bool(on):
+            self._ukai_paired = bool(on)
+            self._refresh_visibility()
 
     def set_found(self, token, on):
         """Row 13: a tool's gate seen again since the look (Anki Miner's card checked: `miner_found`) — the rows shown
@@ -1301,7 +1624,14 @@ class SettingsPage(QWidget):
         wanted = sorted({op.module for op in windows.OPENERS if op.module} - set(windows._FOUND) - windows._LOOKING)
         windows._LOOKING.update(wanted)
         bridge.run_in_worker(_look_for, wanted, self._settings(), then=self._looked,
-                             failed=lambda info: applog.log("settings", f"looking for the modules: {info[1]}"))
+                             failed=lambda info: self._look_failed(wanted, info))
+
+    def _look_failed(self, wanted, info):
+        """The page's look failed (its tools, its lists): the doors' modules looked for again by the window's own look,
+        alone (YT-DOOR: kept as looking, + Add's YouTube entry stayed out for the session)."""
+        applog.log("settings", f"looking for the modules: {info[1]}")
+        windows._LOOKING.difference_update(wanted)
+        windows.look()
 
     def _looked(self, answer):
         if not _alive(self):
@@ -1326,6 +1656,14 @@ class SettingsPage(QWidget):
         """The empty slot a status, summary, custom or action row lays out on its right (P4 / P5 / P8 / P9 / P11 fill
         it: add widgets to its layout). Made with the page, placed when the row is built. KeyError for another row."""
         return self.slots[row_id]
+
+    def hold_rows(self, row_ids, on, anchor=None):
+        """`row_ids` hidden by their chapter for now — something of its own stands in their place (Card look's fill
+        list, S9) — or (`on` False) shown again as their rules say. `anchor` keeps its place in the viewport."""
+        held = self.held_rows | frozenset(row_ids) if on else self.held_rows - frozenset(row_ids)
+        if held != self.held_rows:
+            self.held_rows = held
+            self._refresh_visibility(anchor=anchor)
 
     def row(self, row_id):
         """The row's widget (`RowView`: its `label`, `help`, `slot`, `controls`, `doors`), or None until built."""
@@ -1424,8 +1762,8 @@ class SettingsPage(QWidget):
         self._attach_for()                    # (a package whose sections built no row: attached all the same)
         self.built = True
         self._revealed = None
-        if self.built_order != [s.id for s in catalog.SECTIONS if s.id in self.slabs]:
-            self._tab_order()                 # built out of order (a reveal first): Tab follows the page, not the build
+        self._tab_order()                     # Tab follows the page, not the build (a reveal first; S3: each slab's fold
+                                              # handle and Reset are made with it, before its rows)
         self._light_nav()
         self.ready.emit()
 
@@ -1435,14 +1773,21 @@ class SettingsPage(QWidget):
             slab = self.slabs.get(section.id)
             if slab is None:
                 continue
+            if hasattr(slab, "tab_chain"):                        # S13: Tools' tiles, then each row's panels
+                chain += slab.tab_chain(self.rows)
+                continue
+            handle = [slab.more]                                  # S3: the fold's handle above its rows, as drawn
             for row in catalog.rows(section.id):
+                if row.adv and handle:
+                    chain.append(handle.pop())
                 view = self.rows.get(row.id)
                 if view is not None:
                     chain += [w for w in view.findChildren(QWidget)
                               if w.focusPolicy() & Qt.FocusPolicy.TabFocus and w.parentWidget() is not None]
-            chain.append(slab.more)
+            chain += handle + [slab.reset]                        # *↺ Reset this chapter*: the fold's last line
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
+        self.walk.order_tabs()                                    # S4: walking, Back and Next after the chapter
 
     def _section_built(self, section_id):
         return not any(row.section == section_id for _i, row in self._queue)
@@ -1522,12 +1867,15 @@ class SettingsPage(QWidget):
         if slab is None:
             order = [s.id for s in catalog.SECTIONS]
             index = order.index(section_id)
-            slab = Slab(catalog.SECTIONS[index], tint=False, parent=self.column)
+            if section_id == "tools":                  # S13: the shelf, each tool's rows in its panel
+                from app.qt import settings_tools
+                slab = settings_tools.ToolsSlab(catalog.SECTIONS[index], False, self.column, self)
+            else:
+                slab = Slab(catalog.SECTIONS[index], tint=False, parent=self.column)
             slab.more.clicked.connect(lambda _c=False, s=section_id: self.fold(s))
             slab.show_me.clicked.connect(lambda _c=False, s=slab: s.needs_now and self.reveal(s.needs_now[1]))
             slab.reset.clicked.connect(lambda _c=False, s=section_id: self.reset_section(s))
-            before = sum(1 for s in self.slabs if order.index(s) < index)
-            self.column_box.insertWidget(before, slab)             # among the slabs in order
+            self._column_insert(slab, (index, 1))                  # among the slabs and leads, in order
             self.slabs[section_id] = slab
             self.built_order.append(section_id)
             slab.setVisible(False)
@@ -1561,16 +1909,7 @@ class SettingsPage(QWidget):
             label, tip = S.ROW_DOORS.get(row.id, {}).get(name) or S.DOORS[name]
             door = sc.Door(label, tooltip=tip, name=label, parent=view.slot)
             door.clicked.connect(lambda _c=False, n=name: self.open_door(n))
-            if row.kind == "toggle":
-                # a9.1: a switch that opens its own door (*Preview a video…* on YouTube preview's switch): the door
-                # stands before the switch and keeps its room while hidden — the flip never moves the switch under
-                # the hand, nor grows the row (a choice never moves the page)
-                policy = door.sizePolicy()
-                policy.setRetainSizeWhenHidden(True)
-                door.setSizePolicy(policy)
-                view.slot.layout().insertWidget(len(view.doors), door)
-            else:
-                view.slot.layout().addWidget(door)
+            view.slot.layout().addWidget(door)      # (a9.1's switch with its own door went with the YouTube preview)
             view.doors[name] = door
         self._show_doors(view, settings)
         if row.group:
@@ -1584,9 +1923,6 @@ class SettingsPage(QWidget):
             view.group = None
         slab.place(view, index, row.adv)
         self.rows[row.id] = view
-        if catalog.holds_value(row):
-            view.dot.clicked.connect(lambda _c=False, r=row: self.back_to_default(r))
-            self._show_dot(view, settings)
         if row.id in catalog.QUIET:
             self._quiet(view, settings, self._ctx())
         view.ensurePolished()                 # the style's work done in this slice, not when its slab first shows
@@ -1626,10 +1962,13 @@ class SettingsPage(QWidget):
         if control is None:
             return
         control.changed.connect(lambda v, r=row, c=control: self._changed(r, v, c))
+        if view.glyph is not None:               # (its box takes the picked flag's colour: S12)
+            control.changed.connect(lambda _v, g=view.glyph: g.update())
         view.controls.append(control)
         view.slot.layout().addWidget(control)
         if kind == "levels":                     # *Sentences from*: the presets and the tick beside its title
-            view.aside.addWidget(control.head)
+            if view.aside is not None:       # (none on a bare row: S12's *Sentences from*)
+                view.aside.addWidget(control.head)
         if row.id in catalog.PROGRAM_ROWS:       # *Videos open in* / *Books open in*: the program's picker
             self._program_controls(view, row, control, settings)
         if kind == "slider":                     # *Automatic* beside the slider: the row's other key
@@ -1648,7 +1987,13 @@ class SettingsPage(QWidget):
             view.arrange()
 
     def _control(self, row, value, settings, tip, name):
-        """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take)."""
+        """`row`'s value control showing `value` (raises ValueError / TypeError for a value it can't take): its
+        chapter's own (`CONTROLS`), else its kind's."""
+        own = CONTROLS.get(row.id)
+        if own is not None:
+            control = own(row, value, settings, self)
+            if control is not None:
+                return control
         kind = row.kind
         if kind == "toggle":
             control = sc.Toggle(value, tooltip=tip, name=name)
@@ -1700,15 +2045,20 @@ class SettingsPage(QWidget):
     def _quiet(self, view, settings, ctx):
         """WL-4 (WHITELIST § 3.3): a row the choice silences — its controls greyed, its line *Off while … picks your
         words* (the level's readout is `settings_live`'s) — or lit again as it was; only what changed is touched. Its
-        value is kept and never written."""
+        value is kept and never written. YT3-ROW: a `catalog.QUIET_ASIDE` mode's line stands behind the row's ?
+        instead (*Needs Anki Miner's speech model*), its description back there once lit."""
         row = view.row
-        lit = catalog.quiet(row, settings, self.language, ctx) is None
+        mode = catalog.quiet(row, settings, self.language, ctx)
+        lit = mode is None
         for control in view.controls:
             if control.isEnabled() != lit:
                 control.setEnabled(lit)
         if row.kind != "slider":
             line = catalog.help_line(row, settings, self.language, ctx)
-            if view.help.text() != line:
+            why = S.QUIET[mode] if mode in catalog.QUIET_ASIDE else None    # YT3-ROW: its why behind the ? only,
+            if view.help.text() != line or view.quiet_why != why:              # its name greyed with its switch (as
+                view.quiet_why = why                                           # Tools' tile name: not here yet)
+                view.label.setEnabled(why is None)
                 view.set_words(row.label, line)
 
     def _show_value(self, view, settings):
@@ -1748,6 +2098,8 @@ class SettingsPage(QWidget):
                 applog.log("settings", f"{row.id}: {e}")
             finally:
                 control.blockSignals(False)
+        if moved and view.glyph is not None:
+            view.glyph.update()
         return moved
 
     def _show_decks(self, view, settings):
@@ -1876,6 +2228,7 @@ class SettingsPage(QWidget):
 
     def _write(self, settings, changes):
         """`changes` to the service, and what such a write sets going."""
+        changes = settings_manager.ukai_stamped(settings, changes)      # UKAI-SYNC-2WAY: an Undo's time is now
         self.store.set(changes)
         if "known_score" in changes:                # COMPREHENSION-1: the rows and the journey repaint at once
             painted = getattr(self.shell, "score_changed", None)
@@ -1931,39 +2284,6 @@ class SettingsPage(QWidget):
         toasts = getattr(self.shell, "toasts", None)
         if toasts is not None:
             toasts.show(message, undo=undo)
-
-    def _show_dot(self, view, settings):
-        """A value row's dot (EZ-4): shown while it differs from its default, its hover naming the default."""
-        row = view.row
-        try:
-            changed = bool(view.controls) and not catalog.is_default(row, settings, self.language)
-            view.set_dot(catalog.words_of(row, catalog.defaults(), self.language) if changed else None)
-        except (ValueError, TypeError, KeyError, AttributeError) as e:     # a hand-edited value: no dot, the page goes on
-            applog.log("settings", f"{row.id}: its dot: {e}")
-            view.set_dot(None)
-
-    def back_to_default(self, row):
-        """A dot's click: `row` back to its default, as its control's change writes it — its owner's first (`takes`) —
-        with *✓ Saved* and its Undo."""
-        view = self.rows.get(row.id)
-        self._last = view
-        self._let_go()
-        default = catalog.default_value(row, self.language)
-        take = self.takes.get(row.id)
-        if take is not None and take(default):
-            return
-        before = self._settings()
-        written = catalog.unchoose(row, before)             # *Meanings*: back to not chosen, never a saved value
-        if written is not None:
-            if not written:
-                return
-            self._write(before, written)
-        else:
-            written = self._write_row(row, default, before)
-        if written is None:
-            return
-        self._refresh_visibility(anchor=view)
-        self._saved(row, before, written)
 
     def reset_section(self, section_id):
         """*↺ Reset section*: every row shown here that it puts back (`catalog.resets`: never usage counts, updates,
@@ -2034,8 +2354,6 @@ class SettingsPage(QWidget):
                 continue
             if self._show_value(view, settings):
                 self.paints[row_id] += 1
-            if catalog.holds_value(view.row):
-                self._show_dot(view, settings)
         self._refresh_visibility(anchor=self._last, doors=windows._moves_doors(keys))
 
     def set_language(self, language):
@@ -2047,8 +2365,6 @@ class SettingsPage(QWidget):
         for view in self.rows.values():
             if self._show_value(view, settings):
                 self.paints[view.row.id] += 1
-            if catalog.holds_value(view.row):
-                self._show_dot(view, settings)
         self._refresh_visibility(anchor=self._last, doors=True)
         self.language_set.emit(language)
 
@@ -2056,13 +2372,20 @@ class SettingsPage(QWidget):
     def _matches(self, settings, ctx):
         if not self._query.strip():
             return None
-        return set(catalog.find(self._query, settings, self.language, ctx))
+        found = set(catalog.find(self._query, settings, self.language, ctx))
+        pictures = found & set(catalog.PICTURES)
+        if pictures:                 # S11: a picture comes with a row the page shows (a door row with no door: hidden)
+            openers = {op.name: op for op in windows.OPENERS}
+            shown = {catalog.ROW[r].section for r in found - pictures
+                     if self._visible(catalog.ROW[r], settings, ctx, openers)}
+            found -= {r for r in pictures if catalog.ROW[r].section not in shown}
+        return found
 
     def _visible(self, row, settings, ctx, openers=None):
         """The catalog's `when`, and for a door row at least one of its doors there (registered in `windows.OPENERS`
         and available): a door row with no door never shows as a bare label (RUNBOOK 🧭 2). `openers`: the
-        registry by name, made once per pass by the caller (else here)."""
-        if not catalog.visible(row, settings, self.language, ctx):
+        registry by name, made once per pass by the caller (else here). A row its chapter holds (`hold_rows`) never shows."""
+        if row.id in self.held_rows or not catalog.visible(row, settings, self.language, ctx):
             return False
         if row.kind != "door":
             return True
@@ -2094,6 +2417,7 @@ class SettingsPage(QWidget):
             for section in catalog.SECTIONS:
                 self._show_section(section.id, settings, ctx, matches, openers, tint=False)
             self._tint()
+            self._show_route()
             self._show_nothing(matches)
         self._light_nav()
 
@@ -2111,9 +2435,10 @@ class SettingsPage(QWidget):
             return
         layouts = []
         for slab in self.slabs.values():
-            layouts += [slab.main_box, slab.adv.layout(), slab.layout()]
+            layouts += [slab.main_box, slab.adv.layout(), slab.layout()] + list(getattr(slab, "inner_boxes", ()))
         layouts += [self.column_box, self.body.layout()]
         watched = layouts + [slab.adv_box for slab in self.slabs.values()]     # (the options' rows: nested in adv)
+        watched += [slab.main_grid for slab in self.slabs.values() if slab.main_grid is not None]   # (S11a: in main)
         before = _shown_in(watched)
         self._pausing = True
         for layout in layouts:
@@ -2144,9 +2469,9 @@ class SettingsPage(QWidget):
         if openers is None:
             openers = {op.name: op for op in windows.OPENERS}
         visible = {row.id: self._visible(row, settings, ctx, openers) for row in catalog.rows(section_id)}
-        nav = self.nav[section_id]
+        nav = self.nav.get(section_id)                       # (Tools has no line in the list: its own screen)
         nav_shows = any(visible.values())
-        if nav.isHidden() == nav_shows:
+        if nav is not None and nav.isHidden() == nav_shows:
             nav.setVisible(nav_shows)
             self._show_heads()
         slab = self.slabs.get(section_id)
@@ -2179,26 +2504,32 @@ class SettingsPage(QWidget):
                 continue
             shows = shows and matches is None                # group names hidden while searching
             _show(group, shows)
-        opened = adv_count > 0 and (section_id in self._open or matches is not None)
+        slab.flow()                                          # the fold's shown rows into its two columns
+        slab.flow_main()                                     # S11a: beside its picture / two to a line
+        # the fold: its rows, and *↺ Reset this chapter* as its last line (a chapter with no fold rows still has it)
+        folds = adv_count > 0 or (not slab.reset_line.isHidden() and (matches is None or section_id in self._open))
+        folds = folds and self.walk.chapter is None          # S4: walking shows the chapter's own rows, its fold shut
+        opened = folds and (section_id in self._open or (matches is not None and adv_count > 0))
         if slab.adv.isHidden() == opened:
             _unsized(slab.adv, opened)
             slab.adv.setVisible(opened)
-        if slab.more_row.isHidden() == (adv_count > 0):
-            _unsized(slab.more_row, adv_count > 0)
-            slab.more_row.setVisible(adv_count > 0)
+        if slab.more_row.isHidden() == folds:
+            _unsized(slab.more_row, folds)
+            slab.more_row.setVisible(folds)
         slab.set_open(opened, adv_count)
-        # Fine-tune (EZ2-9): a closed fold's values on one line
-        slab.set_folded("" if opened else S.FOLDED_SEP.join(
-            S.FOLDED_VALUE.format(label=row.label, value=self._words(row, settings)) for row in catalog.rows(section_id)
-            if row.adv and shown.get(row.id) and catalog.holds_value(row) and "{" not in row.label))
-        slab_shows = bool(any_main or adv_count)
+        named = getattr(slab, "named", None)                # S13: a tool found by its name alone (tsubasa)
+        found = bool(any_main or adv_count) or (matches is not None and named is not None and named(self._query))
+        slab_shows = found and (matches is not None or self.on_side(section_id)) \
+            and self.walk.chapter in (None, section_id)      # S4: walking, the chapter walked alone
         if slab.isHidden() == slab_shows:
             slab.setVisible(slab_shows)
         if tint:
             self._tint()
 
     def _tint(self):
-        """Every other shown section tinted (the mock's `nth-of-type(even)`), counted over the slabs shown."""
+        """Every other shown section tinted (the mock's `nth-of-type(even)`), counted over the slabs shown; each act's
+        lead shown with its chapters."""
+        self._show_leads()
         n = 0
         for section in catalog.SECTIONS:
             slab = self.slabs.get(section.id)
@@ -2213,7 +2544,7 @@ class SettingsPage(QWidget):
                 slab.update()
 
     def _show_nothing(self, matches):
-        none = matches is not None and not matches
+        none = matches is not None and not matches and self.route.isHidden()     # (S4: setup found: the route)
         if none:
             self.nothing.setText(S.SEARCH_NONE.format(q=self._query.strip()))
         if self.nothing.isHidden() == none:
@@ -2242,7 +2573,10 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
 
     def focus_search(self):
-        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is)."""
+        """`/`: the search focused (it stands above the scroll: always in view, the page stays where it is). Walking:
+        nothing (the search is the walk's head's place)."""
+        if self.walk.chapter is not None:
+            return
         self._let_go()
         self.search.edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search.edit.selectAll()
@@ -2269,13 +2603,24 @@ class SettingsPage(QWidget):
                 continue
             if lit is None or self._y_in_body(slab) <= line:
                 lit = section.id
+        lit = lit if self.side == "settings" else None
+        lit = self.walk.chapter or lit                # S4: walking, the chapter walked
         for section_id, b in self.nav.items():       # one lit, by hand: a QButtonGroup takes Tab from all but one
             if b.isChecked() != (section_id == lit):
                 b.setChecked(section_id == lit)
+                if section_id == lit:
+                    self.list_scroll.ensureWidgetVisible(b, 0, 0)     # a list taller than the page: the lit line in it
 
     def go_to(self, section_id):
-        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump)."""
+        """The nav's click: the page glides so the section's slab stands at the top (reduced motion: a jump). A walk
+        on is left first, where it is."""
+        self.walk.leave()
         self._let_go()
+        if section_id in FALLBACK and not self._section_shows(section_id, self._settings(), self._ctx()):
+            self.reveal(FALLBACK[section_id])         # a route stone on a chapter that shows nothing (Card, 順 off)
+            return
+        if not self.on_side(section_id):
+            self.set_side("tools" if section_id == "tools" else "settings")
         self._light_nav()                     # a click toggled its button: the lit one is the section in view until the glide
         self._finish_build_of(section_id)
         slab = self.slabs.get(section_id)
@@ -2332,16 +2677,23 @@ class SettingsPage(QWidget):
         located = catalog.locate(target)
         if located is None:
             return False
+        self.walk.leave()                             # S4: a setting shown from elsewhere: the walk left where it is
         section_id, row_id = located
         settings, ctx = self._settings(), self._ctx()
         if row_id in FALLBACK:
             self._attach_for(frozenset((catalog.ROW[row_id].section,)))     # (its slot filled before it is read)
+        if row_id is None and section_id in FALLBACK and not self._section_shows(section_id, settings, ctx):
+            section_id, row_id = catalog.locate(FALLBACK[section_id])     # a chapter with nothing shown: its fallback
         if row_id is not None and (not self._visible(catalog.ROW[row_id], settings, ctx)
                                    or (row_id in FALLBACK and not self.slots[row_id].layout().count())):
             fallback = FALLBACK.get(row_id, section_id)
             section_id, row_id = catalog.locate(fallback)
             if row_id is not None and not self._visible(catalog.ROW[row_id], settings, ctx):
                 row_id = None
+        if not self.on_side(section_id):              # S3: a Tools row on Tools' own screen, a chapter's on Settings'
+            if self._query and self._section_built(section_id):
+                self.search.edit.clear()              # (first: one visibility pass, not the side's and then the clear's)
+            self.set_side("tools" if section_id == "tools" else "settings")
         if not self._section_built(section_id):
             if self._reveal_wanted is None:
                 QTimer.singleShot(0, self._build_wanted)    # the turn after: the tab and its frame painted first
@@ -2354,9 +2706,14 @@ class SettingsPage(QWidget):
         if row is not None and row.adv and section_id not in self._open:
             self._open.add(section_id)
             self._refresh_visibility(anchor=self.slabs[section_id].more)
-        self._settle()
         slab = self.slabs.get(section_id)
-        view = self.rows.get(row_id) if row_id else self._first_shown_row(section_id)
+        if row_id and hasattr(slab, "show_row"):
+            slab.show_row(row_id)                     # S13: a tool's row: its panel opened first
+        self._settle()
+        if row_id:
+            view = self.rows.get(row_id)
+        else:                                         # S13: Tools' rows sit in shut panels: the shelf is the landing
+            view = None if hasattr(slab, "show_row") else self._first_shown_row(section_id)
         widget = view if view is not None else slab
         if widget is None or widget.isHidden():
             return False
@@ -2458,7 +2815,7 @@ class SettingsPage(QWidget):
                 view = self.rows.get(row.id)
                 if view is not None and view.isVisible() and view.mapTo(vp, QPoint(0, 0)).y() + view.height() > 0:
                     return view
-            return slab
+            return slab.top_in_view(vp) if hasattr(slab, "top_in_view") else slab    # S13: the shelf's rows
         return None
 
     @contextmanager
@@ -2561,8 +2918,9 @@ def lists_found():
 
 
 def _ukai_on():
-    """(A worker.) 鵜 Ukai's row (UKAI-S2) shows only while the door's Ukai class is on (`door.EXTENSION_ON`, off
-    until Ukai 1.0) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or none."""
+    """(A worker.) 鵜 Ukai's row (UKAI-S2) shows only while the door's Ukai class is on (`door.EXTENSION_ON`, on
+    since 3.0.28: Ukai inside) and its module is here (`door.ukai_on`, the rule Connect reads too) -> {"ukai_on"} or
+    none."""
     from app import door
     return {"ukai_on"} if door.ukai_on() else set()
 

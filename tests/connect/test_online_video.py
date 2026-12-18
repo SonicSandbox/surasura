@@ -287,7 +287,8 @@ def test_online_of_reads_the_link_and_names_from_the_item(monkeypatch):
     monkeypatch.setattr(play, "online_link", lambda language, rel, record=None: (LINK, None))
     item = {"source_type": "youtube", "rel_path": "Processed/日本語の練習/会話 第1話 [dQw4w9WgXcQ].txt"}
     assert online.of("ja", item) == {"site": "youtube", "url": LINK,
-                                     "names": ["日本語の練習", "会話 第1話 [dQw4w9WgXcQ]"], "captions": None}
+                                     "names": ["日本語の練習", "会話 第1話 [dQw4w9WgXcQ]"], "captions": None,
+                                     "heard": False}
     assert online.of("ja", {"source_type": "subtitle", "rel_path": "Library/Show/01.srt"}) is None
     assert online.of("ja", {"source_type": "youtube", "rel_path": "会話 [dQw4w9WgXcQ].txt"})["names"] == \
         ["会話 [dQw4w9WgXcQ]", "会話 [dQw4w9WgXcQ]"]
@@ -759,3 +760,59 @@ def test_the_model_speech_ready_set_is_the_one_that_listens(fake_miner):
     anki_miner._SPEECH[key] = (True, time.monotonic(), "large-v3")
     assert anki_miner.listens_large(*key, export)
     assert not anki_miner.listens_large(*key, {"settings": {"asr_model": "small"}}), "the export says small"
+
+
+# --- UKAI-FOLLOW (Sonic's yes 2026-12-17): YouTube's HTTP 403 on a video's download, in one plain line --------------- #
+# The live run's own words (Anki Miner's managed yt-dlp, 2026-12-17 00:40): the JS-runtime warning, the format it took,
+# then the 403 — per video and per format (the next video downloaded), so the video's own trouble, tried again later.
+FORBIDDEN_RUN = ("WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default\n"
+                 "[info] bvD6PuJMzpc: Downloading 1 format(s): 398+251\n"
+                 "ERROR: unable to download video data: HTTP Error 403: Forbidden")
+
+
+@pytest.mark.parametrize("transient", [False, True], ids=["said-final", "said-transient"])
+def test_youtubes_403_is_one_plain_line_for_the_video_and_its_raw_words_go_to_the_log(fake_miner, monkeypatch,
+                                                                                      caplog, transient):
+    # why: the learner saw "Its video couldn't be downloaded (ERROR: unable to download video data: HTTP Error 403:
+    # Forbidden)": yt-dlp's words. Now one plain line (a glyph, no "Connect"), the video's own (the next video still
+    # downloads: never the language's hold, never "is this computer online?"), and the raw error in the log
+    import logging
+    caplog.set_level(logging.INFO, logger="surasura-cli")
+    with pytest.raises(online.Trouble) as raised:
+        _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=FORBIDDEN_RUN, transient=transient)
+    assert raised.value.say == online.FORBIDDEN and not raised.value.standing
+    assert "403" not in raised.value.say and "ERROR" not in raised.value.say and "Connect" not in raised.value.say
+    assert not raised.value.say[0].isalnum(), "a glyph first"
+    assert "HTTP Error 403: Forbidden" in caplog.text, "the raw error kept for whoever reads the log"
+
+
+def test_a_403_for_a_chinese_video_says_the_same_line(fake_miner, monkeypatch):
+    monkeypatch.setattr(anki_miner, "POLL_S", 0.1)
+    fake_miner.plan(app="3.11.0", features=["fetch"], fetch={"error": "FETCH_FAILED", "message": FORBIDDEN_RUN})
+    with pytest.raises(online.Trouble) as raised:
+        online.fetch(fake_miner.path, "p-surasura", "zh", 8, "https://www.youtube.com/watch?v=bvD6PuJMzpc")
+    assert raised.value.say == online.FORBIDDEN and not raised.value.standing
+
+
+def test_the_403_line_is_said_with_its_episodes_title_in_needs_you(steps, fake_miner):
+    # why: Needs you names which video; counted once while it stands, tried again at the next start (the job waits)
+    fake_miner.plan(app="3.11.0", features=["fetch"], fetch={"error": "FETCH_FAILED", "message": FORBIDDEN_RUN})
+    with pytest.raises(runner.Needs) as raised:
+        steps.download("ja", JOB, WEB)
+    assert raised.value.say == f"ゆっくり日本語 - 第3話: {online.FORBIDDEN}" and not raised.value.standing
+    assert raised.value.once and raised.value.kind == online.KIND
+
+
+@pytest.mark.parametrize("message, words", [
+    ("ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age. HTTP Error 403: Forbidden", online.AGE),
+    ("ERROR: [youtube] dQw4w9WgXcQ: Private video. HTTP Error 403: Forbidden", online.PRIVATE),
+    ("ERROR: unable to download webpage: HTTP Error 403: Forbidden", online.FORBIDDEN),
+    ("ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. The uploader has not made this video available in your country. HTTP Error 403: "
+     "Forbidden", online.REMOVED),
+    ("ERROR: unable to download video data: HTTP Error 404: Not Found", online.FAILED.format(
+        why="ERROR: unable to download video data: HTTP Error 404: Not Found")),
+], ids=["age-first", "private-first", "403-not-offline", "not-here-first", "404-unchanged"])
+def test_the_403_row_takes_its_place_among_the_others(message, words):
+    # why: a video's own lasting reason still wins (age-restricted, private: trying again won't help); a 403 is never
+    # read as offline ("unable to download webpage"); another HTTP error keeps the raw tail
+    assert online.plain(message)[0] == words

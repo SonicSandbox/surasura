@@ -432,10 +432,12 @@ def known_args(parser):
     add_language(parser)
 
 
-def _cached_known(lang, script):
+def _cached_known(lang, script, missed=None):
     """The token store's known-words cache, read `mode=ro`, when it matches KnownWord.json as it is: (tuples, lemmas)
     or None. A store of another schema is read as not built (`token_index.open_reader`): an older one passes the start
-    check, and its cache was read by that schema's rules."""
+    check, and its cache was read by that schema's rules. `missed` (a list): on a miss, the store's per-term cache (G8,
+    `Store.known_terms`) is appended to it, so the caller tokenizes only the terms the last read didn't (REVIEW-LAG:
+    Connect's look after a Generate read every ~14k known terms again, 6-9 s on a laptop, for a word or two)."""
     import pathlib
     import sqlite3
     from app import token_index
@@ -453,7 +455,14 @@ def _cached_known(lang, script):
             return None
         reader = token_index.Store.__new__(token_index.Store)     # its reads, over this read-only connection
         reader.conn, reader.language = conn, lang
-        return reader.get_cached_known(signature)
+        suffix = reader.known_suffix()
+        cached = reader.get_cached_known(signature, suffix)
+        if cached is None and missed is not None:
+            try:
+                missed.append(reader.known_terms(script, suffix))
+            except Exception:           # a blob it can't read: the whole file is read, as before
+                pass
+        return cached
     except sqlite3.Error:
         return None
     finally:
@@ -1234,14 +1243,17 @@ def _counted(lang):
 
 
 def _known_test(lang, tokenizer, script):
-    """`is_known((lemma, reading))` by the analyzer's rule (the YouTube preview's): known, or on an ignore list."""
+    """`is_known((lemma, reading))` by the analyzer's rule (the retired YouTube preview's): known, or on an ignore
+    list."""
     from app import analyzer
     from app.path_utils import get_user_files_path
     folder = get_user_files_path(lang)
-    cached = _cached_known(lang, script)
+    missed = []
+    cached = _cached_known(lang, script, missed)
     if cached is None:
         try:
-            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer)
+            cached = analyzer.load_known_words(os.path.join(folder, "KnownWord.json"), tokenizer,
+                                               missed[0] if missed else None)
         except (ValueError, UnicodeDecodeError) as e:
             raise CliError("bad-data", "Your known words (KnownWord.json) can't be read; nothing was changed.",
                            detail=str(e), need="known-words-unreadable") from None
@@ -1360,15 +1372,20 @@ def _anki_miner_setup(loaded, lang, run_dir, held=None):
             kept = None                 # read from Anki Miner, which writes the file itself
     if kept is not None:
         info, profile, mapping, export = kept
+        anki_miner.card_program(miner, info)
     else:
         name = loaded.get("connect_anki_miner_profile") or "Surasura"
         try:
             while True:
                 info, listed = looked or (anki_miner.version(miner), anki_miner.profiles(miner))
+                anki_miner.card_program(miner, info)
                 try:
                     profile = anki_miner.choose_profile(info, listed, name)    # 3.7: else your active one
                     os.makedirs(run_dir, exist_ok=True)
-                    export = anki_miner.settings_export(miner, lang, export_path, profile)
+                    if "settings-export-no-keys" in (info.get("features") or ()):
+                        export = anki_miner.settings_export(miner, lang, export_path, profile, no_keys=True)
+                    else:
+                        export = anki_miner.settings_export(miner, lang, export_path, profile)
                 except anki_miner.AnkiMinerError:
                     if looked is None:
                         raise
@@ -1569,6 +1586,14 @@ def pick(args):
     if "view" not in kept:
         kept["view"] = (analyzer.LearningView(*_counted(lang), known=is_known), sentences.young_weights(lang))
     view, young = kept["view"]
+    # ONE-LINE (Sonic, 2026-12-17): the lines Connect's cards hold now, read once a job (the ledger's one query), and
+    # this job's own picks as it picks ({line: its word}) — so `_borrow`'s picks in other episodes never give another
+    # word a line it took (the word asked there may say its own line again)
+    if "used" not in kept:
+        from app.connect import ledger as ledger_mod
+        kept["used"], kept["mine"] = ledger_mod.used_lines(lang), {}
+    asked = {tuple(key) for key in only or ()}
+    used = kept["used"] | {line for line, key in kept["mine"].items() if key not in asked}
     chosen = picking.pick(read, tokens, lang, is_known, mode=mode, listed=listed, carded=keys, carded_source=source,
                           allowed=allowed,
                           readable=view.readable if lang == "ja" else None,
@@ -1585,10 +1610,12 @@ def pick(args):
                           # (its old card's lines join `never`)
                           young=young, never=getattr(args, "never", None), swap=swap,
                           # PRESTUDY-NEW: the words waiting for a look, held (never on the command line: Connect's)
-                          waiting=getattr(args, "waiting", None),
+                          waiting=getattr(args, "waiting", None), used=used,
                           # the sentence choice (level >= 1): the score's lines of the words in this file, which the
                           # cut takes first (None at level 0: the cut's own rule)
                           ranked=lambda asked: sentences.lines_in(lang, asked, args.file, young=young))
+    kept["mine"].update((sentences.norm_line(w["line_text"]), (w["word"], w["reading"])) for w in chosen["words"]
+                        if w.get("line_text"))
     out.update(chosen, cards_from=source)
     if setup is not None:
         info, profile, mapping = setup

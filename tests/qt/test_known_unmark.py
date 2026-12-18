@@ -92,7 +92,8 @@ def test_a_burst_of_presses_turns_each_row_at_once_and_lands_every_word_in_two_w
         _click_mark(w, word)
         assert dict(_shown(w))[word] == "learning"                         # at its press, never after a write
         assert not _grey(w, word)                                          # (never "not now" for a mark)
-    assert len(calls) == 1 and w.busy()
+    # the first write runs on a worker: on a loaded machine it may not have reached mark_words yet (GitHub, once)
+    assert wait_until(lambda: len(calls) == 1, 5) and w.busy()
     gate.set()
     assert wait_until(lambda: not w.busy() and not w.pending and len(w.cleared) == 8, 15)
     assert len(calls) == 2 and w.writes == 2

@@ -100,6 +100,7 @@ body.focus .hd { opacity:.35; } body.focus .hd:hover { opacity:1; }
 .wrow { display:flex; align-items:center; gap:12px; margin:6px 0 0; flex-wrap:wrap; }
 .w { font:700 var(--wsz)/1.15 var(--f-ja); letter-spacing:.01em; }
 .zh .w { font-family:var(--f-zh); }
+.hp { font:600 12px var(--f-ui); color:var(--ink-dim); border:1px solid var(--line-hi); border-radius:99px; padding:2px 9px; white-space:nowrap; }
 .mk { font:600 15px var(--f-ui); } .mk.p { color:var(--m-p); } .mk.l { color:var(--m-l); } .mk.r { color:var(--m-r); }
 .ah { color:var(--ink-dim); font:500 17px var(--f-ui); }
 .anki { display:inline-grid; place-items:center; width:20px; height:20px; border:1.5px solid var(--ok); border-radius:4px; color:var(--ok); font:700 11px var(--f-ui); }
@@ -300,7 +301,7 @@ $("lname").textContent = (LANG === "zh" ? "中文" : "日本語") + " · Journey
 const SETTINGS = [
   { k: "sentences", key: "logic.context.max_contexts", data: true, name: "Sentences per word", def: 3, opts: [[1, "1"], [2, "2"], [3, "3"], [5, "5"], [10, "10"], [0, "All"]],
     help: ["How many of the word's sentences show, best first.", "Each extra sentence makes the page about 0.4 MB bigger at 20,000 episodes.", "More than the page holds now arrive at the next Generate."] },
-  { k: "pitch", key: "journey_pitch", name: "Pitch and tones", def: "shown", opts: [["shown", "Shown"], ["hidden", "Hidden until F"]],
+  { k: "pitch", key: "journey_pitch", name: "Pitch and tones", def: "shown", opts: [["shown", "Shown"], ["hidden", "Hidden · press F"]],
     help: ["Japanese: the pitch graph over the reading.", "Chinese: the tone marks and the tones line.", "Hidden: F shows it for the word you are on."] },
   { k: "meanings", key: "journey_meanings", data: true, name: "Meanings", def: "en", opts: [["en", "English"], ["yours_en", "Yours, then English"], ["yours", "Yours only"]],
     help: ["English: JMdict (Japanese) or CC-CEDICT (Chinese).", "Yours: your own dictionaries in Anki Miner, first, as your card will say it.", "Yours only: the kanji hover shows readings, no English.", "Your dictionaries' text never leaves this PC."] },
@@ -551,11 +552,16 @@ const smeta = (id) => { const c = chunkOfWord(id); return SMETA[c] ? SMETA[c][id
 /* ---- view state (not learning facts): in this browser, written after the first word ---- */
 const LIB = `${HEAD.library || "nolib"}_${LANG}`;
 const VIEW_KEY = `surasura_journey_view_${LIB}`;
-const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: "meet", open: {}, line: 0, pitchShown: false, back: null };
+/* JOURNEY-STUDY-ORDER: the page opens on Settings' study order (the head at the render, the door's state answer after it):
+   As I'll meet it → "meet", By leverage → "freq", Junban's one list across the journey. The ⇅ choice stays this view's
+   own while the study order it was saved under ("so") is the one in Settings; a change there opens on the new one */
+const studyView = (o) => o === "priority" ? "freq" : "meet";
+let STUDY = studyView(HEAD.settings && HEAD.settings.study_order);
+const S = { ep: 0, wi: 0, list: false, focus: false, filter: 0, order: STUDY, open: {}, line: 0, pitchShown: false, back: null };
 let VIEW_OK = false;
 function saveView() {
   if (!VIEW_OK) return;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, open: S.open, seen: STEPPED.size ? [String(HEAD.stamp), [...STEPPED]] : undefined })); } catch (e) {}   // seen: the steps, this render's only
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ id: epId(S.ep), name: EPS[S.ep] && EPS[S.ep][1], wi: S.wi, list: S.list, focus: S.focus, filter: S.filter, order: S.order, so: STUDY, st: String(HEAD.stamp), open: S.open, seen: STEPPED.size ? [String(HEAD.stamp), [...STEPPED]] : undefined })); } catch (e) {}   // seen: the steps, this render's only
 }
 let saveTimer = 0;
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 300); };
@@ -564,13 +570,23 @@ const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveVie
 const MARK = new Map();                                // word -> "known" | "ignore" (the app's, or a sent press)
 const MWAIT = new Map();                               // word -> "send" (in flight) | "wait" (slow) | "queued"
 const FILTERS = [["All words", 0], ["✦ only", 1], ["⚖ only", 2], ["文 only", 4]];
-let RANKS = null;
-function freqRank() {
-  if (RANKS) return RANKS;
-  RANKS = new Int32Array(HEAD.counts.words || 0);
-  const f = HEAD.orders && HEAD.orders.freq || [];
-  for (let i = 0; i < f.length; i++) RANKS[f[i]] = i;
-  return RANKS;
+/* By leverage (JOURNEY-STUDY-ORDER): every word on one list across the journey, the order Junban gives Anki — the
+   priority list's rows (orders.freq: Score, then its row; Junban's journey_sort("priority")); a word not on it after
+   them, as met. FPOS: word -> its place; WORD_EP: word -> its episode. Made once, on the first use */
+let FLIST = null, FPOS = null, WORD_EP = null;
+function freqList() {
+  if (FLIST) return FLIST;
+  const n = HEAD.counts.words || 0, f = HEAD.orders && HEAD.orders.freq || [];
+  FPOS = new Int32Array(n).fill(-1); WORD_EP = new Int32Array(n).fill(-1); FLIST = [];
+  for (const id of f) if (id >= 0 && id < n && FPOS[id] < 0) { FPOS[id] = FLIST.length; FLIST.push(id); }
+  for (let id = 0; id < n; id++) if (FPOS[id] < 0) { FPOS[id] = FLIST.length; FLIST.push(id); }
+  for (let i = 0; i < EPS.length; i++) for (let k = 0; k < EPS[i][7]; k++) if (EPS[i][8] + k < n) WORD_EP[EPS[i][8] + k] = i;
+  return FLIST;
+}
+function freqStart() {                                 // By leverage's first word not in a watched episode: its episode
+  const L = freqList();
+  for (const id of L) { const i = WORD_EP[id]; if (i >= 0 && !isWatched(i)) return i; }
+  return -1;
 }
 const SEQ = new Map();                                 // ep -> word ids in view (order + filter)
 function seq(i) {
@@ -584,7 +600,7 @@ function seq(i) {
     if (bit) { const w = wordNow(id); if (!w) return null; if (!(w[6] & bit)) continue; }
     s.push(id);
   }
-  if (S.order === "freq") { const r = freqRank(); s.sort((a, b) => r[a] - r[b]); }
+  if (S.order === "freq") { freqList(); s.sort((a, b) => FPOS[a] - FPOS[b]); }
   SEQ.set(i, s);
   return s;
 }
@@ -597,6 +613,7 @@ function nextEp(i, dir, withNothing) {                 // the next episode not w
   return -1;
 }
 function startEp() {
+  if (S.order === "freq") { const j = freqStart(); if (j >= 0) return j; }
   for (let i = 0; i < EPS.length; i++) if (!isWatched(i) && EPS[i][7] > 0) return i;
   return EPS.length ? 0 : -1;
 }
@@ -646,10 +663,15 @@ function okEntry(q) {                                  // a stored press is repl
   const m = Array.isArray(q.body.marks) && q.body.marks[0];
   return !!m && typeof m.word === "string" && (m.mark === "" || !!RANK[m.mark]);
 }
+const BUSY_RETRY_MS = 5000, BUSY_RETRY_MAX = 60000;
+let BUSY_T = 0, BUSY_WAIT = BUSY_RETRY_MS;
 let QUEUE = [], QN = 0;
 try { QUEUE = JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { QUEUE = []; }
 QUEUE = (Array.isArray(QUEUE) ? QUEUE : []).filter(okEntry).map((q) => Object.assign(q, { id: ++QN, sent: false }));
-function saveQueue() { try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {} }
+function saveQueue() {                                // (an empty queue: the busy wait starts short again, however it emptied)
+  if (!QUEUE.length) BUSY_WAIT = BUSY_RETRY_MS;
+  try { QUEUE.length ? localStorage.setItem(QKEY, JSON.stringify(QUEUE)) : localStorage.removeItem(QKEY); } catch (e) {}
+}
 function enqueue(q) {                                  // a newer press on the same thing replaces the waiting one, never an older
   const cur = QUEUE.find((x) => x.tag === q.tag);
   if (cur && cur.id > q.id) return false;
@@ -657,6 +679,14 @@ function enqueue(q) {                                  // a newer press on the s
   QUEUE.push(q);
   saveQueue();
   return true;
+}
+/* a busy library (RR-5ZAX2G): the waiting queue is sent again by itself, on a timer that slows while it stays busy (as
+   the asks' look does) — never only at the next focus or press: an end card's mark kept ⧗ while he read on, and Connect,
+   mining only pre-studied episodes, waited on it. Hidden or not: the window reads the mark, not this page */
+function retryBusy() {
+  if (BUSY_T || !QUEUE.length) return;
+  BUSY_T = setTimeout(() => { BUSY_T = 0; flushQueue(); }, BUSY_WAIT);
+  BUSY_WAIT = Math.min(BUSY_RETRY_MAX, BUSY_WAIT * 2);
 }
 function dequeue(q) { const n = QUEUE.length; QUEUE = QUEUE.filter((x) => x !== q); if (QUEUE.length !== n) saveQueue(); return QUEUE.length !== n; }
 const queuedTag = (tag) => QUEUE.some((q) => q.tag === tag);
@@ -689,6 +719,7 @@ async function write(route, body, tag, done, slow) {
   if (a && (a.offline || a.kind === "closed" || a.kind === "busy" || a.kind === "not_yet")) {
     if (a.offline) setDoor(a.why === "unopened" ? "unopened" : "off");
     if (LAST.get(tag) === q.id) enqueue(q);           // a newer press (taken, or waiting) replaces it: never queued behind
+    if (a.kind === "busy") retryBusy();
     fin({ queued: true, kind: a.kind }); return;
   }
   try { fin({ refused: a ? (a.error || "Surasura couldn't take that.") : "No answer.", kind: a && a.kind }); }   // one waiting before still waits
@@ -714,7 +745,7 @@ async function flushQueue() {
   if (!live() || D.sending || !QUEUE.length) return;
   if (D.library && HEAD.library && D.library !== HEAD.library) return;     // another library's Surasura (D31)
   D.sending = true;
-  let sent = false, refused = false;
+  let sent = false, refused = false, busy = false;
   try {
     while (QUEUE.length && live()) {
       const first = QUEUE[0];
@@ -726,7 +757,7 @@ async function flushQueue() {
         : seen ? { id: first.body.id, keys: batch.flatMap((q) => q.body.keys) } : first.body);
       const keep = () => { for (const q of batch) q.sent = false; };
       if (a && a.offline) { keep(); setDoor("off"); break; }
-      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); break; }
+      if (a && !a.ok && (a.kind === "busy" || a.kind === "closed")) { keep(); busy = a.kind === "busy"; break; }
       if (a && !a.ok && a.kind === "not_yet") { keep(); D.notyet.add(first.route); continue; }   // kept: it goes once the route is built
       const out = new Set(batch);                     // by identity: a press made during the wait stays
       QUEUE = QUEUE.filter((q) => !out.has(q));
@@ -736,7 +767,11 @@ async function flushQueue() {
     }
     settleWaits();
     if (refused) await readState();                   // refused or stale: what the app has, drawn
-  } finally { D.sending = false; settleWaits(); saveQueue(); if (sent) { drawWord(); rail.update("all"); } else redrawMarks(); }
+  } finally {
+    D.sending = false; settleWaits(); saveQueue();
+    if (busy) retryBusy();
+    if (sent) { drawWord(); rail.update("all"); } else redrawMarks();
+  }
 }
 
 function setDoor(state) {
@@ -849,8 +884,16 @@ async function readState() {                              // true when an answer
   }
   if (a.settings && typeof a.settings === "object") {
     if (a.settings.known_score === "words" || a.settings.known_score === "sentences") SCORE = a.settings.known_score;
+    if (a.settings.study_order === "content" || a.settings.study_order === "priority") {   // Settings' study order changed: the view follows
+      const o = studyView(a.settings.study_order);
+      if (o !== STUDY) { STUDY = o; if (S.order !== o) { S.order = o; resetSeq(); rail.update("filter"); go(startEp(), 0); } else saveSoon(); }   // at its start, as an open on it
+    }
     for (const s of SETTINGS) if (a.settings[s.key] != null && !SET_WAIT[s.k] && (typeof s.def !== "boolean" || typeof a.settings[s.key] === "boolean")) SET[s.k] = a.settings[s.key];   // a switch only a switch
     applyLook();
+  }
+  if (a.helps && typeof a.helps === "object") {         // 順's last re-order: its words ({} when made from another plan)
+    const nu = a.helps.words && typeof a.helps.words === "object" ? a.helps.words : {};
+    if (JSON.stringify(nu) !== JSON.stringify(HELPS)) { HELPS = nu; drawWord(); }
   }
   if (Array.isArray(a.swaps)) for (const w of setAsks(a.swaps, seq)) drawPart("lines", w);   // only the lines whose asks changed
   return stateKey() !== was;
@@ -1140,6 +1183,16 @@ function marksHtml(m) {
     (m & 4 ? `<span class="mk r" data-tip="文 A reading word: more in books than in speech">文</span>` : "");
 }
 const ankiHtml = (m) => m & 8 ? `<span class="anki" data-tip="It has a card in Anki">★</span>` : "";
+/* 順's unlocking word (§17; JOURNEY-STUDY-ORDER s2): a word 順 brings forward in Anki, to just before the card whose
+   sentence needs it — the head's helps at the render, the door's state answer after it (the app checks the plan);
+   none with no 順 (PROVISIONAL words) */
+let HELPS = HEAD.helps && typeof HEAD.helps === "object" ? HEAD.helps : {};
+function helpsHtml(w) {
+  const k = Object.prototype.hasOwnProperty.call(HELPS, w[0]) ? w[0] : w[1] && Object.prototype.hasOwnProperty.call(HELPS, w[1]) ? w[1] : null;
+  if (k == null) return "";
+  const t = String(HELPS[k]);
+  return `<span class="hp" data-tip="Early in Anki, for ${esc(t)}\n順 puts its card just before ${esc(t)}'s, whose sentence needs it">⇡ for <span class="jp" lang="${LANG}">${esc(t)}</span></span>`;
+}
 function hl(text, w) {
   const forms = [w[1], w[0], ...(w[4] || [])].filter(Boolean).sort((a, b) => b.length - a.length);
   for (const f of forms) { const i = text.indexOf(f); if (i >= 0) return esc(text.slice(0, i)) + "<b>" + esc(f) + "</b>" + esc(text.slice(i + f.length)); }
@@ -1235,7 +1288,7 @@ function linesPart(id, w, list) {
 function wordHtml(id, w, list) {
   const s = seq(S.ep) || [];
   const head = list ? "" : `<div class="meta">Word ${S.wi + 1} of ${s.length} <span class="ml" data-tip="${esc(epTitle(S.ep))}">${kindIcon(EPS[S.ep][5], gemOf(S.ep))} ${esc(epTitle(S.ep))}</span>${navHtml()}</div>`;
-  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}</div>
+  return `${head}<div class="wrow"><span class="w jp" lang="${LANG}">${esc(w[1] || w[0])}</span>${marksHtml(w[6])}<span class="ah" data-tip="Its count in this episode and the next two">×${w[7]}</span>${ankiHtml(w[6])}${helpsHtml(w)}</div>
 ${readingPart(w)}${actsPart(w)}
 ${linesPart(id, w, list)}`;
 }
@@ -1277,9 +1330,19 @@ function moreHtml(w) {
   return (forms.length ? `<div class="mrow" data-open="forms">▸ Forms you'll meet <span class="c">${forms.length}</span></div>${S.open.forms ? `<div class="forms">${forms.map(esc).join("　")}</div>` : ""}` : "") +
     (chars.length && kj ? `<div class="mrow">▸ Kanji <span class="c">${chars.map((c) => `<span class="kj" data-kanji="${esc(c)}">${esc(c)}</span>`).join("")}</span></div>` : "");
 }
+/* the shown pane's dictionaries: asked for by the pane itself, however it came to be shown — the meaning key, a tab,
+   the Meanings setting, or a view that comes back with it shown — and drawn again as each arrives, once a blob; only
+   the ones its Meanings shows (English: never Yours; Yours only: never JMdict). Before the first word: none
+   (afterFirstWord asks at idle) */
+const WANT = new Set();
+function wantMeanings() {
+  const need = SET.meanings === "en" ? ["meanings"] : SET.meanings === "yours" ? ["yours"] : ["meanings", "yours"];
+  for (const b of need) if (!WANT.has(b)) { WANT.add(b); blob(b).then(() => drawDesk()); }
+}
 /* the meaning pane: its frame stays; only its two slots change, and only when their content does */
 function drawDesk() {
   const id = curWordId(), w = id != null ? wordNow(id) : null;
+  if (S.open.meaning && VIEW_OK) wantMeanings();
   setCls($("desk"), "idle", !w);
   setText($("k-meaning"), keyOf("meaning"));
   setText($("b-meaning"), S.open.meaning ? "Hide" : "Show");
@@ -1457,7 +1520,32 @@ function go(i, wi) {
   saveSoon();
   idle(() => { const n = nextEp(i, 1, false); if (n >= 0) loadEp(n); });
 }
+let FSTEP = 0;                                         // the newest By-leverage step: an older one, still loading, gives way
 function step(d) {
+  if (!EPS[S.ep]) return;                              // an empty journey: no word to step from
+  if (S.order === "freq" && !S.list && curWordId() != null) { const me = ++FSTEP; freqStep(d, me); return; }   // at either end of the list: nothing further
+  stepIn(d);
+}
+async function freqStep(d, me) {                       // By leverage, word by word: the next word on the one list, in any episode
+  const L = freqList(), at = [S.ep, S.wi, S.order, S.list].join();
+  for (let p = FPOS[curWordId()] + d; p >= 0 && p < L.length; p += d) {
+    const id = L[p], i = WORD_EP[id];
+    if (i < 0 || isWatched(i)) continue;
+    let s = seq(i);
+    for (let tries = 0; !s && tries < 2; tries++) {   // the filter reads the word: its episode loaded first
+      await loadEp(i);
+      if (me !== FSTEP || [S.ep, S.wi, S.order, S.list].join() !== at) return true;   // the learner moved meanwhile
+      s = seq(i);
+    }
+    const k = s ? s.indexOf(id) : -1;
+    if (k < 0) continue;                               // the filter leaves it out
+    if (i === S.ep) { S.wi = k; S.pitchShown = false; drawWord(); rail.update("where"); saveSoon(); stepOn(S.ep, curWordId()); }
+    else go(i, k);
+    return true;
+  }
+  return false;
+}
+function stepIn(d) {                                   // within the episode: its words, its end card, the next one
   const s = seq(S.ep);
   if (!s) return;
   if (EPS[S.ep][7] === 0) {                          // a nothing-new card: ↑ the end of the one before, ↓ on
@@ -1524,7 +1612,7 @@ const HELP = {
   lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
-  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
+  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "Ready to watch, on its top: the episodes with the fewest new words.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
 };
 function helpHtml(name) { return (HELP[name] || []).map(([h, items]) => `<h5>${esc(h)}</h5><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join(""); }
 function openHelp(name) { sheet("help-sheet", `<h3>${esc((HELP[name] || [["Help"]])[0][0])}</h3>${helpHtml(name)}`); }
@@ -1556,7 +1644,7 @@ function openMenu(name, anchor) {
   const r = anchor.getBoundingClientRect();
   let h = "";
   if (name === "order") {
-    h = `<div class="mg">Order</div><button class="mi" data-order="meet" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "meet" ? "✓" : ""}</span>As you'll meet them</button><button class="mi" data-order="freq" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "freq" ? "✓" : ""}</span>Most frequent first</button><hr><div class="mg">Show</div>` +
+    h = `<div class="mg">Order</div><button class="mi" data-order="meet" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "meet" ? "✓" : ""}</span>As you'll meet them</button><button class="mi" data-order="freq" data-tip="This view only: your order in Surasura stays"><span class="ck">${S.order === "freq" ? "✓" : ""}</span>By leverage</button><hr><div class="mg">Show</div>` +
       FILTERS.map(([t], k) => `<button class="mi" data-filter="${k}"><span class="ck">${S.filter === k ? "✓" : ""}</span>${esc(t)}</button>`).join("");
   }
   $("layer").innerHTML = `<div class="scrim" style="background:none" data-close="1"><div class="menu" role="menu" style="left:${r.left}px;top:${r.bottom + 4}px">${h}</div></div>`;
@@ -1672,6 +1760,7 @@ const page = {
   count: () => EPS.length,
   ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: epPct(i), new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
   shows: () => SHOWS, finished: () => HEAD.finished || [], tiers: TIER,
+  readyList: () => (HEAD.ready_list || []).filter(([i]) => i >= 0 && i < EPS.length && !isWatched(i)),   // Ready to watch: [[episode, new words]], watched here dropped
   where: () => { const s = seq(S.ep); return { ep: S.ep, wi: S.wi, end: !!s && S.wi >= s.length }; },
   filter: () => ({ index: S.filter, name: FILTERS[S.filter][0], order: S.order }),
   words: (i) => {                                     // this episode's words in view, or null until its chunk is in
@@ -1741,7 +1830,7 @@ $("b-list").onclick = () => toggleList();
 $("q").addEventListener("input", (e) => search(e.target.value));
 $("q").addEventListener("focus", () => buildSearch());
 $("stage").addEventListener("scroll", () => { if (S.list) requestAnimationFrame(listScrolled); }, { passive: true });
-function toggleMeaning() { S.open.meaning = !S.open.meaning; if (S.open.meaning) Promise.all([blob("meanings"), blob("yours")]).then(() => drawDesk()); drawDesk(); saveSoon(); }
+function toggleMeaning() { S.open.meaning = !S.open.meaning; drawDesk(); saveSoon(); }
 function toggleFocus(on) { S.focus = on == null ? !S.focus : on; document.body.classList.toggle("focus", S.focus); $("b-focus").classList.toggle("on", S.focus); saveSoon(); }
 function toggleList() { S.list = !S.list; $("b-list").classList.toggle("on", S.list); $("b-list").dataset.tip = S.list ? "Word view: one word at a time" : "List view: the episode's words as cards"; drawWord(); saveSoon(); }
 document.addEventListener("keydown", (e) => {
@@ -1845,16 +1934,22 @@ const TIMES = { start: T0 };
 function restoreView() {
   let v = null;
   try { v = JSON.parse(localStorage.getItem(VIEW_KEY) || "null"); } catch (e) {}
-  let i = -1;
-  if (v) { if (v.id != null && ID_IX.has(v.id)) i = ID_IX.get(v.id); else if (v.name) i = EPS.findIndex((e) => e[1] === v.name); }
+  let i = -1, fresh = false;
+  if (v) {
+    const so = v.so === "freq" ? "freq" : "meet";        // a view from before JOURNEY-STUDY-ORDER: the page opened on "meet"
+    if (v.st === String(HEAD.stamp) && so !== STUDY) STUDY = so;   // this render's view, a newer study order since (the door's)
+    fresh = so !== STUDY;                              // Settings' study order changed: it opens on it, at its start
+    if (!fresh) { if (v.id != null && ID_IX.has(v.id)) i = ID_IX.get(v.id); else if (v.name) i = EPS.findIndex((e) => e[1] === v.name); }
+  }
+  S.order = v && !fresh ? (v.order === "freq" ? "freq" : "meet") : STUDY;
   if (location.hash.startsWith("#file=")) {                // the window's ↗: an episode's item (two shows' 第01集 are two), else its name
     const [file, ...more] = location.hash.slice(6).split("&"), name = decodeURIComponent(file), id = Number((more.find((p) => p.startsWith("id=")) || "").slice(3) || NaN);
     const j = ID_IX.size && !Number.isNaN(id) ? (ID_IX.has(id) ? ID_IX.get(id) : -1) : EPS.findIndex((e) => e[1] === name);   // (an item it lacks: never its namesake)
-    if (j >= 0) { i = j; v = null; }
+    if (j >= 0) { i = j; v = null; S.order = STUDY; }
   }
-  if (i < 0) { i = startEp(); v = null; }
+  if (i < 0) { if (!fresh) { v = null; S.order = STUDY; } i = startEp(); }
   S.ep = i;
-  if (v) { S.wi = v.wi || 0; S.filter = v.filter || 0; S.order = v.order === "freq" ? "freq" : "meet"; S.open = v.open || {}; S.list = !!v.list; S.focus = !!v.focus; }
+  if (v) { S.wi = fresh ? 0 : v.wi || 0; S.filter = v.filter || 0; S.open = v.open || {}; S.list = !!v.list; S.focus = !!v.focus; }
   const seen = v && Array.isArray(v.seen) && v.seen[0] === String(HEAD.stamp) && Array.isArray(v.seen[1]) ? v.seen[1] : [];   // a newer render: dropped
   for (const k of seen) if (typeof k === "string") STEPPED.add(k);
 }
@@ -1885,13 +1980,13 @@ function afterFirstWord() {
   setDoor(D.state);
   hello();                                             // §3.4: nothing is asked before the first word is drawn
   idle(() => { const n = nextEp(S.ep, 1, false); if (n >= 0) loadEp(n); });
-  idle(() => blob("meanings"));
+  idle(() => (S.open.meaning ? wantMeanings() : blob("meanings")));   // shown from the start (a view kept): its dictionaries now
   idle(() => blob("kanji").then(() => drawDesk()));
   window.addEventListener("focus", () => { if (D.state !== "unopened") hello(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && D.state !== "unopened") hello(); });
   if (window.JSELFTEST && /[?&]selftest=/.test(location.search)) setTimeout(() => window.JSELFTEST(window.__J), 50);
 }
-window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
+window.__J = { S, page, rail: () => rail, TIMES, D, HS, MARK, MWAIT, PRE, PN, PNWAIT, STEPPED, isNew, newCount, FLAGGED, ASKS, setAsks, readSwaps, ASK_POLL_MS, BUSY_RETRY_MS, QUEUE: () => QUEUE, SET, SET_WAIT, SETTINGS, KEYS: () => KEYS, ACTIONS, PRESETS,
   RC, go, step, epStep, markWord, pickLine, selLine, srcOf, shownLines, drawPart, drawDesk, redrawMarks, prestudied, setSetting, setFilter, setOrder, toggleFocus, toggleList, search, jumpTo, hello, readState, flushQueue, drawWord,
   openSettings, openKeys, openFlag, flagLine, closeLayer, doAction, curWordId, wordNow, seq, loadEp, epReady, blob, blobNow, kanjiTip, lineId, lineItem, stoneSvg, setDoor, mediaUrl,
   CHUNKS, SIDX, buildSearch, tipText, nextEp, listScrolled, D14_MS, SWAP_SHOWN };

@@ -303,28 +303,28 @@ WAKAMONO = "唐の都洛陽の西の門の下に、ぼんやり空を仰いで�
 HIGURE = "或春の日暮です。"                                                          # 8 (a short line), 17.882 s
 
 
-def _own_with(tmp_path, sentence, written):
-    """The audiobook's own timed subtitle (the real 杜子春 SRT) with the cue that is `sentence` written as `written`
-    (markup a subtitle may carry), admitted as the book's line-up as Connect admits it (`lineup.own`)."""
+def _own_with(tmp_path, sentence, written, source=os.path.join(SYNCED, "toshisyun_01.srt")):
+    """The audiobook's own timed subtitle (the real 杜子春 SRT, or `source`) with the cue that is `sentence` written as
+    `written` (markup a subtitle may carry, its rows), admitted as the book's line-up as Connect admits it
+    (`lineup.own`)."""
     audio = _audio_files(tmp_path, n=1)[0]
-    with open(os.path.join(SYNCED, "toshisyun_01.srt"), encoding="utf-8-sig") as f:
+    with open(source, encoding="utf-8-sig") as f:
         text = f.read()
     assert text.count("\n" + sentence + "\n") == 1
-    srt = tmp_path / "toshisyun_01.srt"
+    srt = tmp_path / os.path.basename(source)
     srt.write_text(text.replace("\n" + sentence + "\n", "\n" + written + "\n"), encoding="utf-8")
     return lineup.own("k", audio, str(srt))
 
 
 @pytest.mark.parametrize("written", [WAKAMONO, f"<i>{WAKAMONO}</i>", "{\\an8}" + WAKAMONO,
-                                     '<font color="#ffffff">' + WAKAMONO + "</font>", "{\\an8} " + WAKAMONO,
-                                     "<i>" + WAKAMONO.replace("、ぼんやり", "、</i>\n<i>ぼんやり") + "</i>"],
-                         ids=["plain", "italic", "an8", "font", "an8-space", "italic-rows"])
+                                     '<font color="#ffffff">' + WAKAMONO + "</font>", "{\\an8} " + WAKAMONO],
+                         ids=["plain", "italic", "an8", "font", "an8-space"])
 def test_markup_in_an_audiobooks_own_subtitle_never_counts_toward_never_longer_than(tmp_path, written):
     """L1 (LONGSENT-FIX s7): an audiobook's own timed subtitle may wrap a line in markup (italics, an ASS position
     override, a colour, each row on its own); Anki Miner strips it before the card shows the line, so it is never part
     of the line's length nor of the text it is matched by. 若者's 37-character sentence AT a cap of 37 keeps its clip
-    from the same cue however it is written — before, `<i>` made it 44 (the book's card, no clip) and rows wrapped one
-    by one were never placed. Its punctuation still counts: 37, never the 34 letters."""
+    from the same cue however it is written — before, `<i>` made it 44 (the book's card, no clip). Its punctuation
+    still counts: 37, never the 34 letters. (Rows, each in its own markup: the rows' test below.)"""
     state = _own_with(tmp_path, WAKAMONO, written)
     word = {"word": "若者", "reading": "ワカモノ", "surface": "若者", "line_text": WAKAMONO}
     cue = lineup.place(WAKAMONO, "若者", lineup.cues(state))
@@ -396,6 +396,60 @@ def test_a_cue_made_elsewhere_with_no_size_is_never_sent_as_the_book_for_its_len
     monkeypatch.setattr(lineup, "cues", lambda s: [c._replace(size=None) for c in real(s)])
     groups, rest = lineup.split(words, state, cap=100)
     assert rest == [] and [w["word"] for ws in groups.values() for w in ws] == ["魔性"]
+
+
+# A cue's rows (a subtitle wrapped at its width): Anki Miner's card keeps them apart until it folds every run of white
+# space to one space (`clean_subtitle_text` → `collapse_whitespace`, v3.14.0) — so the card shows one space where a row
+# breaks, and a cue of n rows is n − 1 characters longer there than its rows' own text
+NIGHT = os.path.join(RESOURCES, "zh", "night_market.srt")
+NIGHT_ROWS = ["這家店的牛肉麵非常有名，", "每天都有很多人排隊。"]          # cue 3 of the real SRT: two rows, 07.90 s
+NIGHT_LINE = "".join(NIGHT_ROWS)                                                    # 22
+
+
+@pytest.mark.parametrize("language, rows", [
+    ("ja", [WAKAMONO]),
+    ("ja", ["唐の都洛陽の西の門の下に、", "ぼんやり空を仰いでゐる、一人の若者がありました。"]),
+    ("ja", ["唐の都洛陽の西の門の下に、", "ぼんやり空を仰いでゐる、", "一人の若者がありました。"]),
+    ("ja", ["<i>唐の都洛陽の西の門の下に、</i>", "<i>ぼんやり空を仰いでゐる、一人の若者がありました。</i>"]),
+    ("ja", ["{\\an8}唐の都洛陽の西の門の下に、 ", " ぼんやり空を仰いでゐる、一人の若者がありました。"]),
+    ("zh", [NIGHT_LINE]),
+    ("zh", NIGHT_ROWS),
+    ("zh", ["這家店的牛肉麵", "非常有名，", "每天都有很多人排隊。"]),
+    ("zh", ["<i>這家店的牛肉麵非常有名，</i> ", "<i>每天都有很多人排隊。</i>"]),
+], ids=["ja-one-row", "ja-two-rows", "ja-three-rows", "ja-italic-rows", "ja-spaced-rows", "zh-one-row",
+        "zh-two-rows-as-the-file", "zh-three-rows", "zh-italic-rows"])
+def test_a_cue_of_several_rows_is_as_long_as_its_card_one_space_a_row_break(tmp_path, language, rows):
+    """CONNECT-28 s1: a cue's rows were joined with nothing, so *Never longer than* read a two-row cue AT the cap as
+    within it while its card (one space at the break) was one past it, and kept its clip. Now `size` is the card's
+    length — one space a row break, however many spaces or markup sit at the row's ends (Anki Miner's fold) — so a
+    two-row and a three-row cue at the cap ±1 go as the card's length says: past it, the book's card (cut to the
+    sentence); at it or over, the clip. One row is as before. The text the cue is matched by is the same however its
+    rows wrap: the same cue, the same start, never another line."""
+    sentence, source, start = (WAKAMONO, os.path.join(SYNCED, "toshisyun_01.srt"), 20.84) if language == "ja" else \
+        (NIGHT_LINE, NIGHT, 7.9)
+    written = "\n".join(rows)
+    state = _own_with(tmp_path, WAKAMONO if language == "ja" else "\n".join(NIGHT_ROWS), written, source)
+    word = {"word": "若者", "reading": "ワカモノ", "surface": "若者", "line_text": sentence} if language == "ja" else \
+        {"word": "排隊", "reading": "pai2 dui4", "surface": "排隊", "line_text": sentence}
+    card = len(sentence) + len(rows) - 1
+    cue = lineup.place(sentence, word["surface"], lineup.cues(state))
+    assert cue is not None and cue.start == start and cue.text == lineup.clean(sentence)
+    assert cue.size == card, "the cue's length is its card's: one space a row break"
+    for cap, clip in ((card - 1, len(rows) == 1), (card, True), (card + 1, True)):
+        groups, rest = lineup.split([word], state, cap=cap)
+        placed = [w["line_start"] for ws in groups.values() for w in ws]
+        assert (placed, [w["word"] for w in rest]) == (([start], []) if clip else ([], [word["word"]])), cap
+    groups, rest = lineup.split([word], state, cap=0)
+    assert ([w["line_start"] for ws in groups.values() for w in ws], rest) == ([start], []), "no cap: its clip"
+
+
+def test_the_other_readers_of_an_srt_still_read_a_cues_rows_joined_with_nothing():
+    """s1 changes the length `cues` reads, nothing else: the spot-check's lines and the transcript's text
+    (`srt_cues`, `heard_lines`) read the real night-market cue's two rows as one line with nothing between, as
+    before."""
+    said = [t for _s, _e, t in lineup.srt_cues(NIGHT)]
+    assert said[2] == NIGHT_LINE and [t for _s, _e, t in lineup.heard_lines(NIGHT, "zh")] == said
+    assert [t for _s, _e, t in lineup.srt_cues(NIGHT, "\n")][2] == "\n".join(NIGHT_ROWS)
 
 
 def test_mine_hands_the_learners_never_longer_than_to_the_line_ups_cut(tmp_path, monkeypatch):

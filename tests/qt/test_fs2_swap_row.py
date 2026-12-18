@@ -16,13 +16,13 @@ from tests.qt.test_settings_page import ALL_ON, make_page  # noqa: F401
 from tests.qt.test_settings_page_fixes import _written
 
 
-def test_the_swap_row_lives_under_swap_in_your_daily_loop_and_writes_its_one_key():
-    """One row for `swap_in_place`, in Anki & mining right after ⇄ Swap's flag (the loop's group), indented under it,
+def test_the_swap_row_opens_the_flags_fold_and_writes_its_one_key():
+    """One row for `swap_in_place`, the first of the Flags chapter's fold (S2; was under ⇄ Swap's flag in Anki & mining),
     a choice of two — *Same card, new sentence* first — that writes only its own key; never left in NOT_SHOWN."""
     row = catalog.ROW["swap_in_place"]
-    ids = [r.id for r in catalog.ROWS]
-    assert ids.index("swap_in_place") == ids.index("loop_swap_flag") + 1
-    assert (row.section, row.kind, row.keys, row.sub, row.adv) == ("anki", "choice", ("swap_in_place",), True, False)
+    folded = [r.id for r in catalog.rows("flags") if r.adv]
+    assert folded[0] == "swap_in_place"
+    assert (row.section, row.kind, row.keys, row.sub, row.adv) == ("flags", "choice", ("swap_in_place",), False, True)
     assert row.options == (True, False)
     assert "swap_in_place" not in catalog.NOT_SHOWN and "swap_in_place" in catalog.reachable()
     assert S.OPTIONS["swap_in_place"] == {True: "Same card, new sentence", False: "A new card"}
@@ -49,9 +49,11 @@ def test_swaps_flag_row_no_longer_promises_a_new_card():
 def test_the_swap_row_shows_only_with_cards_made_for_you_as_swaps_flag_does(qapp, language):
     """Swap's flag is read only while Connect is on: the row follows it, hidden with *Cards made for you* off."""
     page, _store = make_page(dict(ALL_ON, connect_enabled=False), language)
+    page.fold("flags")                                  # (open, so hiding is the switch's doing, not the fold's)
     page._settle()
     assert not page.rows["swap_in_place"].isVisibleTo(page)
     page, _store = make_page(dict(ALL_ON), language)
+    page.fold("flags")                                  # S2: in the Flags chapter's fold
     page._settle()
     assert page.rows["swap_in_place"].isVisibleTo(page) and page.rows["loop_swap_flag"].isVisibleTo(page)
 
@@ -88,16 +90,16 @@ def test_swap_in_place_is_in_no_signature_so_switching_it_never_re_analyses(lang
 
 
 def test_cards_surasura_didnt_make_sits_under_swap_gives_and_shows_only_while_it_gives_the_same_card():
-    # SWAP-ASK (Sonic 2026-12-08; PROVISIONAL words): the learner's answer to the ask, kept — Ask · Same card · A new
-    # card; with *A new card* every swap is a new card already (nothing to ask), so the row goes
+    # SWAP-KEEP (12-17; PROVISIONAL words): ⏸ Suspend it (first: the default) · ✎ Edit it — SWAP-ASK's *Ask* retired;
+    # with *A new card* every swap is ⏸ already (nothing to choose), so the row goes
     from app.connect import swap
     row = catalog.ROW["swap_not_ours"]
     ids = [r.id for r in catalog.ROWS]
     assert ids.index("swap_not_ours") == ids.index("swap_in_place") + 1
-    assert (row.section, row.kind, row.keys, row.sub, row.options) == ("anki", "choice", (swap.NOT_OURS,), True,
-                                                                       (swap.ASK, swap.SAME, swap.NEW))
-    assert S.OPTIONS["swap_not_ours"] == {"ask": "Ask", "same": "Same card", "new": "A new card"}
-    assert set(S.OPTION_TIPS["swap_not_ours"]) == {"ask", "same", "new"} and len(row.tip.split()) <= 12
+    assert (row.section, row.kind, row.keys, row.sub, row.options) == ("flags", "choice", (swap.NOT_OURS,), True,
+                                                                       (swap.SUSPEND, swap.SAME))
+    assert S.OPTIONS["swap_not_ours"] == {"suspend": "⏸ Suspend it", "same": "✎ Edit it"}
+    assert set(S.OPTION_TIPS["swap_not_ours"]) == {"suspend", "same"} and len(row.tip.split()) <= 12
     on = {"connect_enabled": True}
     assert row.when(on, "ja", set()) and row.when(dict(on, swap_in_place=True), "zh", set())
     assert not row.when(dict(on, swap_in_place=False), "ja", set()) and not row.when({}, "ja", set())

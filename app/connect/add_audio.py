@@ -77,10 +77,12 @@ def _form(sentence_value, word):
 
 def place(sentence, form, found):
     """The cue a card's clip is cut from -> a Cue, or None (unheard). Across the WHOLE book (review A1 S1: an earlier
-    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else the
-    one cue holding it whole (MIN_CHARS or longer); else, of the cues inside it (MIN_CHARS or longer each: the sentence
-    said over several cues), the one holding `form` (any of them when `form` is None) — two answers at any step is no
-    answer (B-14), never a guess. `found`: the book's cues, or their `Book` (built once a book: a caller placing many
+    short line inside the sentence never wins over the sentence's own cue): the one cue that IS the sentence; else,
+    unless its own cues in a row say it whole, the one cue holding it whole (MIN_CHARS or longer); else, of the cues
+    inside it (MIN_CHARS or longer each: the sentence said over several cues) — only those of its cues in a row when
+    they say it whole (LINEUP-NEAREST, `lineup._near`: never another line's cue that only sits inside the sentence, a
+    name said alone chapters before) —, the one holding `form` (any of them when `form` is None) — two answers at any
+    step is no answer (B-14), never a guess. `found`: the book's cues, or their `Book` (built once a book: a caller placing many
     cards passes it)."""
     from app.connect import lineup
     want = lineup.clean(sentence)
@@ -90,11 +92,14 @@ def place(sentence, form, found):
     exact = book.by_text.get(want)
     if exact:                                   # its words word for word (r3 S1: a longer line holding them elsewhere
         return book.found[exact[0]] if len(exact) == 1 else None      # is never this one's rival)
-    held = book.holders(want) if len(want) >= lineup.MIN_CHARS else None
+    near = lineup._near(book, want)             # (LINEUP-NEAREST: where its cues say the most of it)
+    whole = bool(near) and near[0][1] - near[0][0] == len(want)          # (its own cues in a row say it whole)
+    held = book.holders(want) if len(want) >= lineup.MIN_CHARS and not whole else None
     if held is not None:
         return None if held[1] else book.found[held[0]]
     hold = lineup.clean(form) if form else ""
-    hits = [k for k in book.inside(want) if not hold or hold in book.found[k].text]
+    inside = [k for p in near for k in p[2]] if whole else book.inside(want)
+    hits = [k for k in inside if not hold or hold in book.found[k].text]
     return book.found[hits[0]] if len(hits) == 1 else None
 
 
@@ -207,7 +212,7 @@ def plan(anki, steps, lang, epub, mapping):
     return out
 
 
-def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll=None, below=False):
+def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll=None, below=False, audio_only=False):
     """The clips of `can` ({note id: Cue}) -> {note id: clip path}: Anki Miner's `media`, CUT_LINES cues a call (S6), an
     episode per audio (or video: J-CLIP's one line, `clips.cut`) file, each cue once (two cards of one cue share its clip). Each answered line is matched back to
     its cue only when its `line_start` and its length are the cue's (within `anki_miner.LINE_TOLERANCE`: two cues of
@@ -242,6 +247,8 @@ def cut(miner, lang, profile, can, run_dir, timeout=None, troubles=None, on_poll
                              "subtitle_file": os.path.abspath(sub),
                              "lines": [{"line_start": cue.start, "line_expansion": [0, 0]} for cue in cues]}
                             for run_id, (audio, sub, cues) in runs.items()]}
+        if audio_only:
+            job["audio_only"] = True
         if profile:
             job["profile"] = profile
         path = os.path.join(run_dir, f"media-{c}.json")
@@ -394,7 +401,7 @@ def _add(settings, language, book, confirm, anki, ledger):
         setup = _anki_miner_setup(settings, language, run_dir, held={})
         if setup is None:
             return {"language": language, "skipped": NO_MINER}
-        _version, profile, mapping = setup
+        info, profile, mapping = setup
         found = plan(anki, steps, language, book, mapping)
         counts = {"language": language, "book": found["title"], "can": len(found["can"]),
                   "unheard": len(found["unheard"]), "has_audio": len(found["has_audio"]), "gone": len(found["gone"])}
@@ -406,7 +413,8 @@ def _add(settings, language, book, confirm, anki, ledger):
             seen = sorted(set(found["has_audio"]) | set(found["unheard"]) | set(found["gone"]))
             return dict(counts, confirm=False, **({"looked": seen} if confirm else {}))
         troubles = []
-        clips = cut(anki_miner.find(settings), language, profile, found["can"], run_dir, troubles=troubles)
+        clips = cut(anki_miner.find(settings), language, profile, found["can"], run_dir, troubles=troubles,
+                    audio_only="media-audio-only" in (info.get("features") or ()))
         done = sa.fill(anki, ledger, clips, field=found["field"], tag=TAG, by=BY)
         if done["filled"]:
             from app.connect import undo as undoing

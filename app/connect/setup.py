@@ -53,7 +53,7 @@ RELEASES = "https://github.com/0xzerolight/anki_miner/releases"
 # A4M1-2: the `do` of a setup Surasura finishes itself (`check["setup"]`: the wizard's *Finish its setup*)
 SETUP_DO = "Surasura finishes it for you: Anki Miner downloads them by itself, nothing to open"
 SETUP_DO_SOME = ("Surasura finishes what it can for you; the rest ({rest}) comes with Anki Miner's installer: update "
-                 "Anki Miner from Surasura (Settings → Anki & mining)")
+                 "Anki Miner from Surasura (Settings → Tools)")
 # A4M1-2b: the deck, note type and fields Surasura sets itself (Anki Miner's settings-import, `connect.miner_settings`)
 SETTINGS_SAY = "Anki Miner doesn't know where your {language} cards go yet ({named})."
 SETTINGS_DO = "Surasura sets it for you from your own decks, nothing to open"
@@ -66,9 +66,9 @@ ADDRESS_SAY = "Anki Miner can't reach Anki, though Surasura can: its AnkiConnect
 ADDRESS_DO = "Surasura sets Anki Miner to its own address for you, nothing to open"
 PROFILE_SAY = "Anki Miner has no profile called \"{name}\", the one Surasura's Anki Miner profile setting names."
 PROFILE_DO = "Surasura makes it for you, a copy of your Anki Miner settings, nothing to open"
-UPDATE_DO = ("Update Anki Miner from Surasura (Settings → Anki & mining): its installer brings what's missing, and "
+UPDATE_DO = ("Update Anki Miner from Surasura (Settings → Tools): its installer brings what's missing, and "
              "Surasura finishes the rest for you")
-UPDATE_PROFILE_DO = ("Choose a profile Anki Miner has in Surasura's settings (Anki & mining → Anki Miner profile), or "
+UPDATE_PROFILE_DO = ("Choose a profile Anki Miner has in Surasura's settings (Tools → Anki Miner profile), or "
                      "update Anki Miner from Surasura so Surasura can make it")
 ITEM_WORDS = {"ffmpeg": "not found", "ffprobe": "not found", "yt_dlp": "not installed", "speech_model": "not installed",
               "ocr": "not installed", "video_ocr": "not installed"}
@@ -385,7 +385,7 @@ def _miner_error(id_, e):
     if e.kind == "needs-you":
         return _check(id_, NEEDS_YOU, e.message, UPDATE_PROFILE_DO)
     return _check(id_, NEEDS_YOU, f"Anki Miner didn't answer Surasura's question: {e.message}", "Check again in a "
-                  "moment; if it still doesn't answer, update Anki Miner from Surasura (Settings → Anki & mining)")
+                  "moment; if it still doesn't answer, update Anki Miner from Surasura (Settings → Tools)")
 
 
 def _named(items, language=None):

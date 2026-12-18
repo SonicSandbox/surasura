@@ -158,7 +158,7 @@ DELETED = "deleted"                   # Kyou-DW (PROVISIONAL): cards you deleted
 OLD_DELETES = "old-deletes"           # Kyou-DW (PROVISIONAL): the deletes from before it asked — forget them, once
 SWAPPED = "swapped"                   # Kantan-SL (PROVISIONAL): Swap made a card from another line — said, Undo
 SWAP_WAITS = "swap-waits"             # Kantan-SL (PROVISIONAL): a swap's word has no other line yet — said once
-SWAP_ASK = "swap-ask"                 # SWAP-ASK (PROVISIONAL): a swap on a card Surasura didn't make — same card or new?
+SWAP_MEND = "swap-mend"               # SWAP-KEEP s4 (PROVISIONAL): words with two cards from earlier swaps — suspend?
 MORE_CARDS = "more-cards"             # ONB-4 (PROVISIONAL): a small start's cards nearly studied — *Ready for more?*, once
 MORE_AT = 10                    # new cards waiting in Anki (the bar's *Anki · N waiting*) at most: "nearly studied"
 VOICE_SETUP = "voice-setup"           # VOICE-SETUP (PROVISIONAL): cards first wait for the AI voice — *set it up*, once
@@ -169,7 +169,7 @@ LIBRARY_MIN = 20                # gone files (of two shows or more) before the l
 KINDS = (BULK, GONE, NO_VIDEO, ASK, OFFLINE, FAILURE, GAP, FIRST_CARDS, KNOWN_OFFER, ANKI_WAIT, FOLDER_GONE,
          FILES_FOLDER, LIBRARY_GONE, LIBRARY_EMPTIED, AUDIOBOOK_ASK, AUDIOBOOK_FIND, AUDIOBOOK_TRANSCRIPT, SETTINGS_FOLDER,
          BACKLOG_SHOWS, AUDIOBOOK_LINEUP, MINER_UPDATE, NO_SUBS, DECK_STRAYS, SHELVED, TIDIED, DELETED, OLD_DELETES,
-         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_ASK, SPOILER_OFFER)
+         SWAPPED, SWAP_WAITS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED, SWAP_MEND, SPOILER_OFFER)
 # action names the window hides until P4.1 sets their callable (RUNBOOK §2). Alpha 4 M1: *Mine the text only* is gone
 # (it opened Anki Miner's own window — Sonic 2026-10-27: "I honestly don't want to ever have to open anki miner. Ever.")
 WIRED_LATER = frozenset(("make_cards", "try_again", "change_video"))   # (K1's *Start fresh*: `SourceLooks.fresh`)
@@ -322,7 +322,7 @@ STRINGS = {
     "voice_say_one": "1 of your cards has no real sound to cut from. The AI voice can read its sentence, made on this "
                      "computer.",
     "more_say": "Next {to} episodes makes cards for your next {to} episodes by themselves, up to {cap} waiting. Keep "
-                "it small keeps {n} at a time. Either way this isn't asked again: Settings › Anki & mining changes "
+                "it small keeps {n} at a time. Either way this isn't asked again: Settings › Ahead changes "
                 "it any time.",
     "known_title": "You'd already {states} {n} cards in Anki: mark their words known?",
     "known_title_one": "You'd already {states} a card in Anki: mark its word known?",
@@ -416,30 +416,30 @@ STRINGS = {
     "swapped_why_render": "Update Anki Miner to keep the same card: this time it got a new card.",   # decision 12
     # CONNECT-KEYS (PROVISIONAL): its old card had been changed to another word in Anki — never rewritten or taken
     "swapped_why_word": "You'd changed its old card to another word in Anki, so it got a new card.",
+    "swapped_why_gone": "Its card was gone from Anki, so it got a new card.",                    # SWAP-KEEP s0
+    "swapped_why_no_field": "Its note type has no sentence field, so it got a new card.",         # SWAP-KEEP s0
     # CONNECT-KEYS (PROVISIONAL): *Add now*'s own line — the word had no card to flag, suspend or put back
     "swapped_say_add_now": "You asked for a card for this word. Undo deletes it (a copy is kept).",
     # ADDNOW-TITLE (PROVISIONAL): *Add now*'s own title — the card was asked for; its sentence isn't "another"
     "swapped_title_add_now": "A new card for 「{word}」, as you asked.",
     # #817 (PROVISIONAL): "no new card", true for every reason a line names (Anki Miner's answer among them)
+    "swapped_many_title": "Swapped {n:,} words' sentences",                       # RR-G2HMMV (2): one card for many
+    "swapped_many_line": "「{word}」 · {how}",
+    "swapped_how": {"same": "same card", "new": "new card", "add_now": "Add now"},
+    "swapped_many_say": "Each row's Undo puts that one back; Undo all puts every one back. Keep all keeps them.",
     "swap_waits_title": "No new card for 「{word}」 yet.",
     "swap_waits_title_many": "No new card yet for {n:,} words you swapped.",
     "swap_waits_say": ("Each new card is made once a new episode or book says its word again, or after your next "
                        "Generate finds it."),
     # NEEDS-FIX (PROVISIONAL): each word's own reason (Connect's `sentences.why_none`, Swap's TRIED)
     "swap_waits_line": "「{word}」: {why}",
-    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08: decision 6 asks, *A new card* preselected, the answer kept): a swap on
-    # a card Surasura didn't make waits for this card's answer; its line behind the ?
-    "swap_ask_title": "Surasura didn't make 「{word}」's card: keep it, with a new sentence?",
-    "swap_ask_title_many": "Surasura didn't make the cards of {n:,} words you swapped: keep them, with new sentences?",
-    "swap_ask_title_new": "Surasura didn't make 「{word}」's card: make a new one from a better sentence?",
-    "swap_ask_title_new_many": ("Surasura didn't make the cards of {n:,} words you swapped: make new ones from better "
-                                "sentences?"),
-    "swap_ask_say": ("Same card, new sentence: the card keeps its reviews; its sentence, audio and picture change. "
-                     "A new card: made beside it from the better sentence; the old one leaves your reviews."),
-    "swap_ask_say_only_new": ("Its note type isn't the one Surasura's cards are made in, so only a new card can be "
-                              "made: beside it, from the better sentence; the old one leaves your reviews."),
-    "swap_ask_line": "「{word}」",
-    "swap_ask_line_only_new": "「{word}」: only a new card (its note type isn't the one Surasura's cards use)",
+    # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17: once, on his press): earlier swaps left an old card in reviews
+    # beside its new one; its line behind the ?
+    "swap_mend_title": "「{word}」 has two cards: suspend the older one?",
+    "swap_mend_title_many": "{n:,} words have two cards: suspend the older ones?",
+    "swap_mend_say": ("An earlier swap made a new card and left the old one in your reviews. Suspend puts each "
+                      "older card away: nothing is deleted, and Undo all brings them back. Asked once."),
+    "swap_mend_line": "「{word}」",
     # SWAP-ASK (PROVISIONAL): several swaps stopped by one cause are one card (Connect's `error` needs, folded)
     "swaps_stopped": "{n} swaps stopped: {say}",
     "swap_why": {"one line": "your library says it in one sentence only, the one on its card",
@@ -486,7 +486,7 @@ REASON_AT = 3                       # cards of one reason that bring its line (t
 # the cards whose own two answers both end them: no ⋯ (its *Not now* would say the same as their own)
 NO_LATER = frozenset((FIRST_CARDS, KNOWN_OFFER, BACKLOG_SHOWS, MINER_UPDATE,   # (Michi-U: the rows' tip points here)
                       DECK_STRAYS, MORE_CARDS, VOICE_SETUP, CARD_SOUND, GREEN_OFFER, AUTO_MOVED,
-                      SWAP_ASK, SPOILER_OFFER))  # (SWAP-ASK: a later or a *Stop asking* would strand its swaps)
+                      SWAP_MEND, SPOILER_OFFER))  # (SWAP-KEEP s4: asked once; its ✕ is the *no*)
 
 
 # --- small pieces ---------------------------------------------------------------------------------------------------- #
@@ -820,6 +820,24 @@ def _anki_waits(connect):
     return out
 
 
+def _fresh_waits(waits, look):
+    """RR-G2HMMV (4): `waits` with Connect's *isn't open* episodes taken off when the window's own look (`read_connect`'s
+    `anki_look`, taken only while that reason shows) found Anki answering — usable, or open and busy: no line for them,
+    they go once Connect looks again. One that answered but kept Surasura out (a version, no permission: `probe`) is
+    open and needs you: those episodes count as a permission prompt's (`anki_session.UNUSABLE`). No answer (refused,
+    or no look) keeps them."""
+    look = look or {}
+    closed = _anki_closed()
+    if closed not in waits or not (look.get("ok") or look.get("timed_out") or look.get("version") is not None):
+        return waits
+    waits = dict(waits)
+    n = waits.pop(closed)
+    if not (look.get("ok") or look.get("timed_out")):
+        from app.connect import anki_session
+        waits[anki_session.UNUSABLE] = waits.get(anki_session.UNUSABLE, 0) + n
+    return waits
+
+
 def _anki_entry(connect, seen):
     """A3W-6: ONE line while Connect's episodes wait on Anki for you — *Anki isn't open: 19 episodes wait for it* (with
     *Open Anki* where Surasura can start it: `anki_openable`, `read_connect`'s), or *Anki needs you* with Anki's own
@@ -831,8 +849,10 @@ def _anki_entry(connect, seen):
     the process list together) and Mado-A's one rule (`ankiconnect_addon.needs_addon`): an Anki seen running is *Anki is open, but AnkiConnect isn't answering* with
     *Copy code* and the three steps (`data["steps"]` "no_addon"; no *Open Anki*: it is open), one it can't tell is
     *Anki isn't open, or AnkiConnect isn't answering* with *Open Anki* first in the steps ("unsure"), one seen closed
-    the plain line. The key stays the reason's: the words changing never count it again."""
-    waits = _anki_waits(connect)
+    the plain line. The key stays the reason's: the words changing never count it again.
+    RR-G2HMMV (4): Connect's closed reason can be minutes old (its run busy elsewhere: a Generate let in, its swaps);
+    that look answering is the fresher word (`_fresh_waits`)."""
+    waits = _fresh_waits(_anki_waits(connect), (connect or {}).get("anki_look"))
     if not waits:
         return None
     n = sum(waits.values())
@@ -905,11 +925,14 @@ def _miner_entry(update, rows, seen):
 
 def _no_subs_all(view):
     """Every waiting video of the view, once (its audiobooks and files gone left out): what the card's key holds, so
-    the card keeps its key while one of them is being made (alpha 4 D2: *Not now* holds until a NEW video waits)."""
+    the card keeps its key while one of them is being made (alpha 4 D2: *Not now* holds until a NEW video waits).
+    FINISHED-VIDEOS (Q4, PROVISIONAL): Finished's too — a finished folder's videos wait there, and this one card is
+    where the learner says yes to hato or makes them from the audio."""
     if view is None or view.mode != "store":
         return []
     out, seen = [], set()
-    for r in tuple(view.rows) + tuple(getattr(view, "arrivals", None) or ()):
+    finished = tuple(r for m in getattr(view, "finished", None) or () for r in getattr(m, "rows", None) or ())
+    for r in tuple(view.rows) + tuple(getattr(view, "arrivals", None) or ()) + finished:
         for e in getattr(r, "episodes", None) or ():
             if e.id not in seen and getattr(e, "waiting", False) and not e.missing and not view_rows._heard(e):
                 seen.add(e.id)
@@ -919,7 +942,7 @@ def _no_subs_all(view):
 
 def no_subs_waiting(view):
     """Michi-NS: the view's waiting videos a way could get a subtitle for -> [(row, episode)] (Current's rows, then New
-    arrivals', each once): never an audiobook's own item, a file gone, one being made now, or one Anki Miner already
+    arrivals', then Finished's — FINISHED-VIDEOS —, each once): never an audiobook's own item, a file gone, one being made now, or one Anki Miner already
     heard no speech in or couldn't open (`no_subs.DONE_NOTES`: offered again once a subtitle file comes)."""
     from app import no_subs
     out = []
@@ -1746,7 +1769,8 @@ def _swap_why(why):
     key of its words here; None for no reason, or one this version doesn't know."""
     s = _swap()
     return {s.HAND_EDITED: "swapped_why_hand", s.NOT_CONNECTS: "swapped_why_not_ours", s.NOT_FITS: "swapped_why_not_fits",
-            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word"}.get(why)
+            s.NO_RENDER: "swapped_why_render", s.WORD_EDITED: "swapped_why_word", s.CARD_GONE: "swapped_why_gone",
+            s.NO_SENTENCE_FIELD: "swapped_why_no_field"}.get(why)
 
 
 def _swap_entries(connect, seen, answered=frozenset()):
@@ -1754,11 +1778,13 @@ def _swap_entries(connect, seen, answered=frozenset()):
     is `swap.act_undo` with `data["id"]`, *OK* holds for that swap — and ONE quiet card for every swap whose word has no
     other line yet (`swaps.waits`; its key names them, so a new one asks again)."""
     swaps = (connect or {}).get("swaps") or {}
-    out = _swap_ask_entries(swaps, seen)              # SWAP-ASK: a decision first
-    for made in swaps.get("made") or ():
-        key = f"{SWAPPED}:{made['id']}:{made.get('at') or ''}"
-        if key in answered:
-            continue
+    out = _swap_mend_entries(swaps, seen)             # SWAP-KEEP s4: a decision first
+    made_left = [(f"{SWAPPED}:{m['id']}:{m.get('at') or ''}", m) for m in swaps.get("made") or ()]
+    made_left = [(key, m) for key, m in made_left if key not in answered]
+    if len(made_left) > 1:
+        out.append(_swaps_made_entry(made_left, seen))
+        made_left = []
+    for key, made in made_left:
         word = made.get("word") or ""
         if made.get("kind") == _swap().IN_PLACE:       # FS-2: the same card, its own Undo (the old sentence back)
             title, actions = STRINGS["swapped_same_title"].format(word=word), ("undo_swap_same", "leave_swap_same")
@@ -1792,30 +1818,45 @@ def _swap_entries(connect, seen, answered=frozenset()):
     return out
 
 
-def _swap_ask_entries(swaps, seen):
-    """SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): ONE card while swaps on cards Surasura didn't make wait for the
-    learner's answer (`swaps.asks`, `swap.status_of`) — *A new card* (first: preselected, as before) · *Same card, new
-    sentence* (only while one of them can be rewritten: its note type) — each answer for every word the card lists
-    (`swap.act_answer` with `data["ids"]`); the window's *Use this every time* tick (on; only with both answers)
-    writes it to *Cards Surasura didn't make* too; its ✕ (SWAP-ASK s3) drops them (`swap.act_drop`; Undo asks again).
-    Its line behind the ?. Its key names the swaps, so a new one asks again."""
-    asks = list(swaps.get("asks") or ())
-    if not asks:
+def _swaps_made_entry(made_left, seen):
+    """RR-G2HMMV (2; Sonic 2026-12-17): two or more swaps made are ONE card — *Swapped N words' sentences*, a row each
+    (「word」 · same card / new card / Add now) with its own Undo (`undo_swap_row`: the row's `number` is its swap),
+    *Undo all* (each undone its own way, `swap.act_undo`) and *Keep all* (each row's own key answered:
+    `answer_keys`, so none comes back as a card of its own). Its key names the swaps: one made later joins and
+    counts again. `made_left`: [(the swap's own card key, its record)], newest first."""
+    s = _swap()
+    lines = []
+    for key, made in made_left:
+        how = ("same" if made.get("kind") == s.IN_PLACE else
+               "add_now" if made.get("by") == s.BY_ADD_NOW else "new")
+        word = made.get("word") or ""
+        text = STRINGS["swapped_many_line"].format(word=word, how=STRINGS["swapped_how"][how])
+        lines.append(NeedLine(key=key, text=text, item_id=None, label=word, number=int(made["id"]), rel_path=None,
+                              actions=("undo_swap_row",)))
+    key = f"{SWAPPED}:many:" + ",".join(k for k, _m in made_left)
+    unseen = key not in seen and not all(k in seen for k, _m in made_left)    # a row gone (its Undo) is no news
+    return Entry(key=key, kind=SWAPPED, title=STRINGS["swapped_many_title"].format(n=len(lines)), lines=tuple(lines),
+                 actions=("undo_swap_all", "leave_swap_all"), unseen=unseen, say=STRINGS["swapped_many_say"],
+                 data={"ids": [ln.number for ln in lines], "rows": [ln.key for ln in lines]})
+
+
+def _swap_mend_entries(swaps, seen):
+    """SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17): ONE card while earlier swaps' pairs wait (`swaps.pairs`,
+    `swap.pairs_of`) — *Suspend* (`swap.act_mend` with `data["ids"]`: each older card suspended, the toast's *Undo all*)
+    and its ✕ (`swap.act_mend_answer`: never asked again; its Undo asks again). Its line behind the ?. Answered, it
+    never comes back (the ledger's record, not the seen file)."""
+    pairs = list(swaps.get("pairs") or ())
+    if not pairs:
         return []
-    key = f"{SWAP_ASK}:" + ",".join(str(a["id"]) for a in asks)
-    same = any(not a.get("only_new") for a in asks)
-    head = "swap_ask_title" if same else "swap_ask_title_new"
-    title = (STRINGS[head].format(word=asks[0].get("word") or "") if len(asks) == 1 else
-             STRINGS[head + "_many"].format(n=len(asks)))
-    lines = () if len(asks) == 1 else tuple(NeedLine(
-        key=f"{SWAP_ASK}:{a['id']}", text=STRINGS["swap_ask_line_only_new" if a.get("only_new") and same else
-                                                  "swap_ask_line"].format(word=a.get("word") or ""),
-        item_id=None, label=a.get("word") or "", number=None, rel_path=None, actions=()) for a in asks)
-    return [Entry(key=key, kind=SWAP_ASK, title=title, lines=lines,
-                  actions=("swap_ask_new", "swap_ask_same", "swap_ask_drop") if same else ("swap_ask_new", "swap_ask_drop"),
-                  unseen=key not in seen,
-                  say=STRINGS["swap_ask_say" if same else "swap_ask_say_only_new"],
-                  data={"ids": [int(a["id"]) for a in asks], "words": [a.get("word") for a in asks]})]
+    key = f"{SWAP_MEND}:" + ",".join(str(p["id"]) for p in pairs)
+    title = (STRINGS["swap_mend_title"].format(word=pairs[0].get("word") or "") if len(pairs) == 1 else
+             STRINGS["swap_mend_title_many"].format(n=len(pairs)))
+    lines = () if len(pairs) == 1 else tuple(NeedLine(
+        key=f"{SWAP_MEND}:{p['id']}", text=STRINGS["swap_mend_line"].format(word=p.get("word") or ""), item_id=None,
+        label=p.get("word") or "", number=None, rel_path=None, actions=()) for p in pairs)
+    return [Entry(key=key, kind=SWAP_MEND, title=title, lines=lines, actions=("swap_mend", "swap_mend_drop"),
+                  unseen=key not in seen, say=STRINGS["swap_mend_say"],
+                  data={"ids": [int(p["id"]) for p in pairs], "words": [p.get("word") for p in pairs]})]
 
 
 def _swap_wait_why(why):
@@ -1839,6 +1880,8 @@ def answer_keys(thing):
         return list((thing.data or {}).get("left") or ()) or [thing.key]       # one per show it held
     if thing.kind == DELETED:
         return [deleted_line_key(n) for n in (thing.data or {}).get("notes") or ()]    # each card: never asked again
+    if thing.kind == SWAPPED and (thing.data or {}).get("rows"):
+        return list(thing.data["rows"])                 # RR-G2HMMV (2): *Keep all*, each swap's own key
     return [thing.key]
 
 
@@ -2111,7 +2154,8 @@ def keep_to_library(language, library):
 def mark_all_seen(language, entries_, connect_path=None):
     """Every unseen entry shown, marked seen where it lives: the store's here, Connect's through `status.mark_seen`
     (failures are the status service's own: `StatusService.mark_seen`). A worker's call -> (here, Connect's)."""
-    mine = [e.key for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")]
+    mine = [k for e in entries_ if e.unseen and e.kind not in (FAILURE,) and not (e.data or {}).get("connect")
+            for k in (e.key, *(((e.data or {}).get("rows") or ()) if e.kind == SWAPPED else ()))]   # (2): each row
     theirs = [i for e in entries_ if e.unseen and (e.data or {}).get("connect")
               for i in (e.data.get("need_ids") or (e.data["need_id"],))]      # SWAP-ASK: a folded card's every need
     n_connect = 0

@@ -187,7 +187,8 @@ def test_a_books_word_with_a_sentence_within_never_longer_than_never_gets_one_pa
     # why (LONGSENT-FIX, a tester's 154-character card; RR-LONGSENT F2): *Never longer than* is the learner's own
     # "never", so it goes before "a line no other word took". 芥川「蜘蛛の糸」: 血の池 is in three sentences, 59, 84
     # and 102 characters; 甲斐 and 這い上る take the 59 and the 84 first — today 血の池 then got the 102. With a cap
-    # of 100 it shares the 59 (a shared sentence is a preference); with no cap (0) the pick is as before
+    # of 100 it waits (CARDS-1213, 2026-12-13: one card per line — it shared the 59 before); with no cap (0) the
+    # pick is as before
     read, tokens = cues.reading(SPIDER, "ja")
     keys = {t.lemma: (t.lemma, t.reading) for t in tokens if t.lemma in ("甲斐", "這い上る", "血の池")}
     listed = {keys["甲斐"]: 0, keys["這い上る"]: 1, keys["血の池"]: 2}
@@ -196,13 +197,16 @@ def test_a_books_word_with_a_sentence_within_never_longer_than_never_gets_one_pa
     lines = {w["word"]: w["line_text"] for w in got["words"]}
     assert [len(lines["甲斐"]), len(lines["這い上る"])] == [59, 84], "the setup: they took the two within 100"
     assert sorted(len(pick.book_line(read[t.cue].text)) for t in tokens if t.lemma == "血の池") == [59, 84, 102]
-    assert len(lines["血の池"]) == (102 if past else 59)
+    if past:
+        assert len(lines["血の池"]) == 102
+    else:
+        assert "血の池" not in lines and [w["reason"] for w in got["not_offered"] if w["word"] == "血の池"] == ["too-long"]
 
 
 def test_a_chinese_books_word_with_a_sentence_within_never_longer_than_never_gets_one_past_it(tmp_path):
     # why (LONGSENT-FIX): the cap reads a book's sentence in either language — 图书馆 is in a 42-character sentence
-    # and a 14-character one that 老朋友 took first; with a cap of 20 it shares the short one, without a cap it takes
-    # the line no other word took, as before
+    # and a 14-character one that 老朋友 took first; with a cap of 20 it waits (one card per line, CARDS-1213: it
+    # shared the short one before), without a cap it takes the line no other word took, as before
     book = tmp_path / "图书馆.txt"
     book.write_text("　他说图书馆旁边新开了一家咖啡店，每天下午都有很多学生坐在窗边一边喝咖啡一边复习功课。\n"
                     "　昨天我在图书馆遇到了老朋友。\n", encoding="utf-8")
@@ -214,7 +218,7 @@ def test_a_chinese_books_word_with_a_sentence_within_never_longer_than_never_get
         got = pick.pick(read, tokens, "zh", lambda k: k not in listed, mode="list", listed=listed,
                         sentence_length=lengths)
         return {w["word"]: w["line_text"] for w in got["words"]}
-    assert line((5, 15, 20)) == {"老朋友": "昨天我在图书馆遇到了老朋友。", "图书馆": "昨天我在图书馆遇到了老朋友。"}
+    assert line((5, 15, 20)) == {"老朋友": "昨天我在图书馆遇到了老朋友。"}
     assert line((5, 15, 0))["图书馆"].startswith("他说图书馆"), "no cap: the line no other word took"
     assert line(None)["图书馆"].startswith("他说图书馆")
 
@@ -274,21 +278,24 @@ def test_a_word_held_for_its_long_sentences_is_sent_from_a_later_file_with_a_sho
 def test_no_book_card_goes_past_never_longer_than_and_each_word_it_holds_back_says_so():
     # why (B2 on RR-LONGSENT's real case): 蜘蛛の糸's two parts, every word new — at Length 14–25 and a cap of 100,
     # 34 + 16 cards went past 100 without the cap, 32 + 15 of them words with no shorter sentence in their part: no
-    # card past 100 now, each of those held as too long; every other word sent as before
-    for path, waits in ((SPIDER_1, 32), (SPIDER, 15)):
+    # card past 100 now, each of those held as too long. One card a line (ONE-LINE, 2026-12-17: *every new word* too):
+    # a word held as too long has no sentence within 100 that another word's card doesn't already hold
+    for path in (SPIDER_1, SPIDER):
         read, tokens = cues.reading(path, "ja")
-        lengths = {}
+        lines = {}
         for t in tokens:
-            lengths.setdefault((t.lemma, t.reading), []).append(len(pick.book_line(read[t.cue].text or "")))
+            lines.setdefault((t.lemma, t.reading), set()).add(pick.book_line(read[t.cue].text or ""))
         uncapped = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 0),
                              skip_single=False)
         got = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 100),
                         skip_single=False)
         assert max(len(w["line_text"]) for w in got["words"]) <= 100
-        held = _too_long(got)
-        assert len(held) == waits and all(min(lengths[(w["word"], w["reading"])]) > 100 for w in got["not_offered"]
-                                           if w["reason"] == "too-long")
-        assert {w["word"] for w in uncapped["words"]} - set(held) == {w["word"] for w in got["words"]}
+        assert _too_long(got) and not _too_long(uncapped)
+        carded = {w["line_text"] for w in got["words"]}
+        assert all(len(line) > 100 or line in carded for w in got["not_offered"] if w["reason"] == "too-long"
+                   for line in lines[(w["word"], w["reading"])])
+        named = lambda out: {w["word"] for w in out["words"]} | {w["word"] for w in out["not_offered"]}  # noqa: E731
+        assert named(uncapped) == named(got), "every word is sent or says why, with the cap or without"
 
 
 def test_a_154_character_sentence_makes_no_card_past_a_cap_of_100(tmp_path):

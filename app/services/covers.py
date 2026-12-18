@@ -515,7 +515,7 @@ def image_path(language, work, data_dir=None):
     return None
 
 
-_ONLINE = ("anilist", "tmdb", "youtube")
+_ONLINE = ("anilist", "tmdb", "youtube", "bilibili")
 
 
 def _may_write(work):

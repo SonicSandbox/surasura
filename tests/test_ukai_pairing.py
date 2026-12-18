@@ -1,11 +1,13 @@
 """鵜 Ukai's pairing (app/services/ukai_pairing.py; Ukai SPEC §0 U4, §6 U-S1; the token's file adapted from #474):
-`POST /v1/pair` -> the window's Allow card with a 4-digit code -> `GET /v1/pair/<id>` hands the token over once.
+`POST /v1/pair` from one of Ukai's pinned ids -> the window's Allow card (no code since contract 7, UKAI-PAIR-1)
+-> `GET /v1/pair/<id>` hands the token over once; any other extension is refused before a card.
 
 What a wrong answer would cost a learner: a web page, another extension or a replayed request getting the token (and
 with it posting into their library or reading what waits to be recorded); a pairing nobody allowed; a *Not now* that
-pairs anyway; *Forget Ukai* that still lets the old token in until a restart; the token in settings.json (it ships in
-the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and,
-until Ukai 1.0 ships with it, any of this switched on.
+pairs anyway; another extension (not Ukai) getting as far as a card the learner might allow; *Forget Ukai* that
+still lets the old token in until a restart; the token in settings.json (it ships in
+the release and leaves with every export) or a log; a card opened again and again by one Ukai asking in a loop; and
+(UKAI-SETUP, 3.0.28: the switch on, Ukai inside) a door listening for Ukai on a learner's PC who never chose it.
 
 Through the real door on a free loopback port (EXT_PORT moved off 27631 whenever the class is on). Ukai's own
 requests carry no lines of a language: the paired route is fed real ja / zh subtitle lines from `tests/Test Resources`.
@@ -21,9 +23,19 @@ import pytest
 from app import door
 from app.services import ukai_pairing as up
 
-ID = "kbmfpngjjgdllneeigpgjifpgocmfgmb"
+ID = up.DEV_ID                                       # every unpacked Ukai's id (its manifest's "key")
 ORIGIN = "chrome-extension://" + ID
-OTHER = "chrome-extension://aapbdbdomjkkjkaonfhkkikfgjllcleb"
+OTHER_ID = "aapbdbdomjkkjkaonfhkkikfgjllcleb"        # a second Ukai: pinned as a store's id by the fixture
+OTHER = "chrome-extension://" + OTHER_ID
+FOREIGN = "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"   # an extension that isn't Ukai (or an older Ukai,
+                                                                  # its id from its folder)
+NOT_UKAI = up.NOT_UKAI
+# Ukai's manifest.json "key" (the public half; the private one is in the keystore, never a repo): Chrome's id is the
+# first 32 hex of sha256(its DER bytes), 0-f written a-p. Ukai's test/pack.test.js checks its manifest gives DEV_ID too.
+UKAI_KEY = ("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuso/7A6a2cRTdzRIxFpreoHSxx1SDevNahvjQ3g6o0C13H3pbTd4Bm21"
+            "o4H0v4AlaZXvh3nvoA2v/ARJHSFzUX82FHcOnDA8TaZEsVKXIZc7GwclaB1bT5G8gMJnQhAR6qTXSctI/cikqXnWj8R7LophYvhg"
+            "P5Q/LiZKFn3RUlSVhYENT7vOdmXZvQxP+NqlycWK55sWFVB+FJ8QerxCyWkUesL9XU2XHYjS+lFIPffKa1WJuoPsZvIMkzy/31Qx"
+            "7lEyE7sjeYHk5QiBSiS/4BV5TJzXEwySGoZUXnfqcgbV0tJy3RUG1onbkxSoofYdGqbG1HoLfR/5qZZCvVbNVwIDAQAB")
 
 
 class Clock:
@@ -47,6 +59,7 @@ def ukai(tmp_path, monkeypatch):
     window was asked to open; `clock` the pairing's."""
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    monkeypatch.setitem(up.STORE_IDS, OTHER_ID, "Edge Add-ons")
     asked, clock = [], Clock()
     pairing = up.Pairing(asked.append, where=str(tmp_path / "roaming" / up.FILE), clock=clock)
     echoed, errors = [], []
@@ -57,7 +70,7 @@ def ukai(tmp_path, monkeypatch):
         return {"echo": body}
 
     d = door.Door({}, str(tmp_path / "results"), on_error=lambda path, e: errors.append((path, e)),
-                  extension=pairing.extension({"POST /v1/echo": echo})).start()
+                  listen=True, extension=pairing.extension({"POST /v1/echo": echo})).start()
     d.pairing, d.asked, d.clock, d.echoed, d.errors = pairing, asked, clock, echoed, errors
     d.file = tmp_path / "roaming" / up.FILE
     yield d
@@ -96,20 +109,24 @@ def _cues(resources, lang, name):
     return [[s.start.ordinal / 1000, s.end.ordinal / 1000, s.text] for s in subs[:3]]
 
 
-# --- still off ----------------------------------------------------------------------------------------------------- #
-def test_the_door_class_stays_off_so_nothing_pairs_until_ukai_ships():
-    """Sonic's condition (U12): Ukai 1.0 and Surasura's half ship in one go, so the pairing lands switched off."""
-    assert door.EXTENSION_ON is False
+# --- on as shipped, listening only for a learner who chose Ukai (UKAI-SETUP) --------------------------------------- #
+def test_the_door_class_is_on_as_shipped_so_ukai_inside_can_pair():
+    """3.0.28 ships Ukai inside Surasura (Sonic, 2026-12-17): the build's switch is on; whether anything listens is
+    the learner's choice (below)."""
+    assert door.EXTENSION_ON is True
 
 
-def _start_door_with(monkeypatch, on):
-    """`shell.start_door` with a stand-in window and door.start recorded -> (the extension it was handed, asked)."""
+def _start_door_with(monkeypatch, on, chosen=False):
+    """`shell.start_door` with a stand-in window and door.start recorded -> ([(the extension it was handed,
+    listen)], built)."""
     from app.qt import shell
     from app.services import journey_door
     monkeypatch.setattr(door, "EXTENSION_ON", on)
     monkeypatch.setattr(journey_door, "enabled", lambda: True)
+    monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
     started, built = [], []
-    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None: started.append(extension))
+    monkeypatch.setattr(door, "start", lambda routes, folder, on_error=None, extension=None, listen=True:
+                        started.append((extension, listen)))
 
     class Window:
         def door_routes(self):
@@ -119,28 +136,174 @@ def _start_door_with(monkeypatch, on):
             built.append(True)
             return "ukai's class"
 
+        def ukai_chosen(self):
+            return chosen
+
     shell.start_door(Window()).join(10)
     return started, built
 
 
 def test_while_off_the_window_hands_the_door_no_ukai_class_and_builds_no_pairing(monkeypatch):
-    started, built = _start_door_with(monkeypatch, False)
-    assert started == [None] and built == [], "off: no pairing made, no card possible, nothing on 27631"
+    """The switch off (a build without Ukai): no pairing made, no card possible, nothing on 27631."""
+    started, built = _start_door_with(monkeypatch, False, chosen=True)
+    assert started == [(None, False)] and built == []
 
 
-def test_once_on_the_window_hands_the_door_ukais_class_with_its_pairing(monkeypatch):
-    started, built = _start_door_with(monkeypatch, True)
-    assert started == ["ukai's class"] and built == [True]
+def test_on_the_window_hands_the_door_ukais_class_listening_only_once_chosen(monkeypatch):
+    """On: the class and its pairing are built (no socket: the pairing is a file read), and the door is told to
+    listen only when the learner chose Ukai."""
+    assert _start_door_with(monkeypatch, True) == ([("ukai's class", False)], [True])
+    assert _start_door_with(monkeypatch, True, chosen=True) == ([("ukai's class", True)], [True])
+
+
+class _Settings:
+    """The window's settings service as `ukai_chosen` / `want_ukai` use it (`get()`, `set(changes)`)."""
+
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+
+    def get(self):
+        return dict(self.values)
+
+    def set(self, changes):
+        self.values.update(changes)
+
+
+def _chooser(tmp_path, settings):
+    """A stand-in window with the real `ShellWindow.ukai_chosen` / `want_ukai` and a real pairing in `tmp_path`."""
+    from types import SimpleNamespace
+
+    from app.qt import shell
+
+    class Window:
+        ukai_chosen = shell.ShellWindow.ukai_chosen
+        want_ukai = shell.ShellWindow.want_ukai
+
+        def __init__(self):
+            self.services = SimpleNamespace(settings=settings)
+
+        def door_routes(self):
+            return {}
+
+        def ukai_extension(self):
+            self.ukai_pairing = up.Pairing(lambda request: None, where=str(tmp_path / "roaming" / up.FILE))
+            return self.ukai_pairing.extension({})
+
+    return Window()
+
+
+def _real_door(monkeypatch, window):
+    """`shell.start_door` with the real door on a free port -> the door (stopped by the caller)."""
+    from app.qt import shell
+    from app.services import journey_door
+    monkeypatch.setattr(door, "EXT_PORT", _free_port())
+    monkeypatch.setattr(journey_door, "enabled", lambda: True)
+    monkeypatch.setattr(shell, "refresh_ukai", lambda: None)
+    shell.start_door(window).join(10)
+    return door.current()
+
+
+def test_a_fresh_profile_has_nothing_listening_for_ukai_until_the_press_opens_it(tmp_path, monkeypatch):
+    """The lead's rule (3.0.28): a learner who never pressed *Add Ukai to your browser* and holds no pairing has no
+    listener on EXT_PORT — then the press (`want_ukai(True)`, as Tools' buttons call it) opens it at once, keeps the
+    choice in settings, and Ukai's hello is answered; *Forget Ukai* (`want_ukai(False)`) closes it at once."""
+    settings = _Settings()
+    window = _chooser(tmp_path, settings)
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d is not None and d.port is not None, "the page's class opens all the same"
+        assert d.ext_port is None and not [t for t in threading.enumerate() if t.name == "ukai-door"]
+        window.want_ukai(True)
+        assert settings.values == {"ukai_chosen": True}
+        assert d.ext_port is not None
+        assert _ask(d, "GET", "/v1/hello")[0] == 200
+        port = d.ext_port
+        window.want_ukai(False)
+        assert settings.values == {"ukai_chosen": False} and d.ext_port is None
+        import socket
+        with pytest.raises(OSError):
+            socket.create_connection((door.HOST, port), timeout=2).close()
+        window.want_ukai(True)                          # pressed again: open again (once)
+        assert d.ext_port is not None
+        window.want_ukai(True)
+        assert len([t for t in threading.enumerate() if t.name == "ukai-door"]) == 1
+    finally:
+        door.stop()
+
+
+def test_after_a_restart_the_choice_or_a_pairing_on_record_opens_the_listener(tmp_path, monkeypatch):
+    """The next start reads what the learner did: `ukai_chosen` kept by the press, or a pairing on record from
+    before that key (a learner who paired) — either opens the listener; Forget left neither, so the start after it
+    has none."""
+    window = _chooser(tmp_path, _Settings({"ukai_chosen": True}))
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d.ext_port is not None
+    finally:
+        door.stop()
+    keystore = tmp_path / "roaming" / up.FILE
+    keystore.parent.mkdir(parents=True)
+    keystore.write_text(json.dumps({"origin": ORIGIN, "token": "t" * 32, "version": "1.0.0", "at": 0}),
+                        encoding="utf-8")
+    window = _chooser(tmp_path, _Settings())
+    d = _real_door(monkeypatch, window)
+    try:
+        assert d.ext_port is not None, "paired before the key: still listening"
+        window.ukai_pairing.forget()
+        window.want_ukai(False)
+        assert d.ext_port is None
+    finally:
+        door.stop()
+    d = _real_door(monkeypatch, _chooser(tmp_path, window.services.settings))
+    try:
+        assert not keystore.exists() and d.ext_port is None, "forgotten: nothing listens at the next start"
+    finally:
+        door.stop()
+
+
+def test_a_press_while_the_door_was_starting_is_followed_once_it_is_up(tmp_path, monkeypatch):
+    """The press can land between the start's read of the choice and the door opening: the window reads the choice
+    again once its door is up and follows it — both ways (a press opens it, a Forget closes it)."""
+    settings = _Settings()
+    window = _chooser(tmp_path, settings)
+    real = window.ukai_chosen
+    reads = []
+
+    def chosen():                                       # the press lands right after the start's first read
+        reads.append(real())
+        if len(reads) == 1:
+            settings.values["ukai_chosen"] = True
+        return reads[-1]
+    window.ukai_chosen = chosen
+    d = _real_door(monkeypatch, window)
+    try:
+        assert reads == [False, True] and d.ext_port is not None
+    finally:
+        door.stop()
+    reads.clear()
+    settings.values["ukai_chosen"] = True
+
+    def forgot():
+        reads.append(real())
+        if len(reads) == 1:
+            settings.values["ukai_chosen"] = False
+        return reads[-1]
+    window.ukai_chosen = forgot
+    d = _real_door(monkeypatch, window)
+    try:
+        assert reads == [True, False] and d.ext_port is None
+    finally:
+        door.stop()
 
 
 # --- one Allow ----------------------------------------------------------------------------------------------------- #
 @pytest.mark.parametrize("lang, name", [("ja", "phrases_sample.srt"), ("zh", "night_market.srt")])
 def test_it_pairs_in_one_allow_and_the_token_then_opens_the_paired_routes(ukai, test_resources_dir, lang, name):
     asked = _pair_asked(ukai)
-    assert set(asked) == {"ok", "pair", "code", "wait_s"} and len(asked["code"]) == 4 and asked["code"].isdigit()
+    assert set(asked) == {"ok", "pair", "wait_s"}, "no code to match: Surasura knows Ukai by its id"
     [card] = ukai.asked
-    assert (card.id, card.code, card.origin, card.ext_id, card.version) == (asked["pair"], asked["code"], ORIGIN, ID,
-                                                                             "1.0.0")
+    assert (card.id, card.origin, card.ext_id, card.store, card.version) == (asked["pair"], ORIGIN, ID, None, "1.0.0")
+    assert not hasattr(card, "code")
     assert _claim(ukai, asked["pair"]) == (200, {"ok": True, "state": "waiting"}), "no token before the Allow"
     assert ukai.pairing.answer(card.id, True) is True
     status, got = _claim(ukai, asked["pair"])
@@ -176,10 +339,10 @@ def test_a_guessed_or_malformed_id_gets_nothing(ukai):
 
 
 @pytest.mark.parametrize("origin", [None, "https://www.netflix.com", "null", "chrome-extension://",
-                                    "chrome-extension://KBMFPNGJJGDLLNEEIGPGJIFPGOCMFGMB",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgm",
-                                    "chrome-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb/",
-                                    "moz-extension://kbmfpngjjgdllneeigpgjifpgocmfgmb"])
+                                    "chrome-extension://" + up.DEV_ID.upper(),
+                                    "chrome-extension://" + up.DEV_ID[:-1],
+                                    "chrome-extension://" + up.DEV_ID + "/",
+                                    "moz-extension://" + up.DEV_ID])
 def test_only_an_extensions_own_origin_may_ask_to_pair(ukai, origin):
     status, got = _ask(ukai, "POST", "/v1/pair", {"version": "1.0.0"}, origin=origin)
     assert status == 403 and ukai.asked == [], origin
@@ -440,17 +603,74 @@ def test_two_ukais_asking_at_once_open_one_card(ukai):
 
 
 # --- the card's words ---------------------------------------------------------------------------------------------- #
-def test_a_store_id_is_named_and_any_other_id_gets_a_warning(ukai, monkeypatch):
+def test_the_card_names_where_ukai_came_from_and_shows_no_code(ukai):
     from app.qt import strings, ukai_allow
-    monkeypatch.setitem(up.STORE_IDS, ID, "Chrome Web Store")
     _pair_asked(ukai)
-    listed = ukai_allow.words(ukai.asked[-1])
-    assert "Chrome Web Store" in listed and ukai.asked[-1].code in listed and "⚠" not in listed
+    built = ukai_allow.words(ukai.asked[-1])
+    assert built == strings.UKAI_ALLOW_UNPACKED, "one line: loaded unpacked, its key is public: the caution"
     ukai.pairing.answer(ukai.asked[-1].id, False)
     _claim(ukai, ukai.asked[-1].id)
     _pair_asked(ukai, origin=OTHER)
-    unlisted = ukai_allow.words(ukai.asked[-1])
-    assert "⚠" in unlisted and OTHER.split("//")[1] in unlisted and strings.UKAI_ALLOW_REPLACES not in unlisted
+    listed = ukai_allow.words(ukai.asked[-1])
+    assert "Edge Add-ons" in listed and strings.UKAI_ALLOW_REPLACES not in listed and "⚠" not in listed
+    assert not any(ch.isdigit() for ch in built + listed), "no code anywhere on the card"
+    assert "⚠" in built, "anyone can load an extension unpacked with Ukai's public key: the card says so"
+
+
+# --- UKAI-PAIR-1: only Ukai's pinned ids ----------------------------------------------------------------------- #
+def test_ukais_manifest_key_gives_the_pinned_dev_id():
+    """Chrome's rule over this test's copy of Ukai's manifest key gives DEV_ID (Ukai's test/pack.test.js checks its
+    manifest's key gives the same id: a new key means both change)."""
+    import base64
+    import hashlib
+    digest = hashlib.sha256(base64.b64decode(UKAI_KEY)).hexdigest()[:32]
+    assert "".join(chr(ord("a") + int(h, 16)) for h in digest) == up.DEV_ID
+    assert up.ukai_ids()[up.DEV_ID] is None, "the card says: loaded unpacked, with its caution"
+
+
+def test_a_foreign_id_is_refused_before_any_card_and_blocks_nobody(ukai):
+    """Another extension (any 32 letters a-p but Ukai's) gets 403 with words, no card, no pairing waiting: Ukai can
+    still ask at once (no 409)."""
+    status, got = _ask(ukai, "POST", "/v1/pair", {"version": "1.0.0"}, origin=FOREIGN)
+    assert (status, got["kind"], got["why"]) == (403, "refused", NOT_UKAI) and "pair" not in got
+    assert ukai.asked == [] and ukai.pairing._pending is None and not ukai.file.exists()
+    assert _pair_asked(ukai)["pair"] and len(ukai.asked) == 1
+
+
+def test_a_pinned_store_id_pairs_in_one_allow_and_forget_cuts_it_off(ukai):
+    token = _paired(ukai, origin=OTHER)
+    assert ukai.asked[-1].store == "Edge Add-ons"
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token=token, origin=OTHER)[0] == 200
+    ukai.pairing.forget()
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token=token, origin=OTHER)[0] == 401
+
+
+def test_an_older_ukai_already_paired_keeps_working_until_forget_but_cant_pair_again(ukai):
+    """An older Ukai (no key: its id from its folder) the learner allowed with the code keeps its pairing (the lead's
+    call: valid until Forget); asking anew, it gets the 403 and its words."""
+    ukai.file.parent.mkdir(parents=True, exist_ok=True)
+    ukai.file.write_text(json.dumps({"origin": FOREIGN, "token": "o" * 32, "version": "0.2.0", "at": 1}),
+                         encoding="utf-8")
+    assert ukai.pairing.paired() == {"origin": FOREIGN, "version": "0.2.0"}
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token="o" * 32, origin=FOREIGN)[0] == 200
+    status, got = _ask(ukai, "POST", "/v1/pair", {"version": "0.2.0"}, origin=FOREIGN)
+    assert (status, got["why"]) == (403, NOT_UKAI) and ukai.asked == []
+    ukai.pairing.forget()
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token="o" * 32, origin=FOREIGN)[0] == 401
+    status, _got = _ask(ukai, "POST", "/v1/pair", {"version": "0.2.0"}, origin=FOREIGN)
+    assert status == 403, "after Forget it can't pair again"
+
+
+def test_the_keyed_ukai_replacing_an_older_pairing_takes_one_allow(ukai):
+    """Updating to the keyed Ukai changes its id: its old token is the older Ukai's, so it pairs once again."""
+    ukai.file.parent.mkdir(parents=True, exist_ok=True)
+    ukai.file.write_text(json.dumps({"origin": FOREIGN, "token": "o" * 32, "version": "0.2.0", "at": 1}),
+                         encoding="utf-8")
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 1}, token="o" * 32)[0] == 403, "the old token, the new id: refused"
+    token = _paired(ukai)
+    assert ukai.asked[-1].replaces is True and len(ukai.asked) == 1
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 2}, token="o" * 32, origin=FOREIGN)[0] == 401
+    assert _ask(ukai, "POST", "/v1/echo", {"n": 3}, token=token)[0] == 200
 
 
 # --- UKAI-S2: what Settings' row reads, and the module's routes on the window's class ---------------------------- #
@@ -461,7 +681,7 @@ def test_changed_is_told_after_a_claim_and_after_a_forget_even_one_that_cant_rem
     pairing = up.Pairing(lambda request: None, where=str(tmp_path / up.FILE), changed=lambda: told.append(1))
     monkeypatch.setattr(door, "EXTENSION_ON", True)
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
-    d = door.Door({}, str(tmp_path / "results"), extension=pairing.extension()).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=pairing.extension()).start()
     try:
         d.pairing = pairing
         asked = _pair_asked(d)

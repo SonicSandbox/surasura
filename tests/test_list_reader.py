@@ -100,15 +100,11 @@ def test_junbans_index_and_the_exports_read_the_big_list(tmp_path):
     assert exports._count("csv", path) == len(rows)
 
 
-def test_backfill_and_the_youtube_preview_read_the_big_list(monkeypatch, tmp_path):
+def test_backfill_reads_the_big_list(tmp_path):
     backfill = pytest.importorskip("modules.junban.backfill")
-    preview = pytest.importorskip("modules.youtube_downloader.preview")
     path, _rows = _write_big_list(str(tmp_path))
     rank_of, words, _orths = backfill.list_index(path)
     assert rank_of and words[0] == _first(REAL)
-    monkeypatch.setattr(preview, "library_contexts_path", lambda: path)
-    by_lr, _by_lemma = preview.load_library_contexts()
-    assert _first(REAL) in by_lr
 
 
 def test_no_list_reader_goes_around_the_shared_one():

@@ -303,7 +303,21 @@ ENSURE_AUDIO_EXAMPLE = False
 # 68 (67 is COVERAGE-SPEED's): a row break (§ A row break; KOTOBA-ROWBREAK): an ASCII space or tab before kanji,
 #     katakana, でも or a cry cuts the Japanese tagger's reading, set against the glued read (焦るな␣階段 is 焦る + な,
 #     ミジャ␣君 キミ); the transcript splitter reads glued. SCHEMA_VERSION 43.
-ENGINE_REVISION = 68
+# 69: a set phrase whose spelling writes an inner 無い as 〜き (亡き父, 亡き者, 完膚なきまで) is found only where the text
+#     writes 〜き too, with 亡 where the spelling has it — 僕じゃない父 and 穢れ無き者 are no 亡き父 / 亡き者 (KOTOBA-29,
+#     decision PHRASE-INNER-FORM; phrases.MATCHER_VERSION 9). No SCHEMA_VERSION: the token store counts phrases again.
+# 70: a transcript whose header names its captions `transcribed` (a YouTube video's words heard by Anki Miner's speech
+#     model at arrival, Michi-YT3) is machine-made (`AUTO_CAPTIONS`): its names never teach the library a story's
+#     words — such files may exist already where #457's branch ran. SCHEMA_VERSION 44.
+# 71: fansub ruby is no speech (caption_clean § Fansub ruby; KOTOBA-32): a .ja.ass that draws each kanji's reading as a
+#     separate event of its line's time in a small "Furigana" style (no \fscx / \fscy) — Mushoku Tensei S2 13–24 —
+#     read every reading as words (空洞くうどう gave the list くう and どう), and its one-event-a-word rows read with a
+#     cut between each piece (魔法 + 陣) and the bottom row first. The readings go, and in such a file a row's pieces are
+#     one text, in \pos x order, rows top first. Every other .ass reads as before (257 real files: 12 change).
+#     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
+#     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
+#     Connect's card front; phrases.MATCHER_VERSION 10).
+ENGINE_REVISION = 71
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -4786,7 +4800,10 @@ _CAPTION_KIND_RE = re.compile(r'\(([^()]*)\)$')
 # The header's caption kinds that no person wrote, as the transcript downloader names them: YouTube's own speech
 # recognition, and its machine translation of another language's captions. The recognizer misspells a word the same
 # way every time, so its text never tells the library what a story's own words are (names.Record).
-AUTO_CAPTIONS = frozenset(("native auto", "auto-translated"))
+# "transcribed" (#457 by mattias, taken in by Michi-YT3): a video's words heard by Anki Miner's speech model at arrival
+# — machine-made too; never heard again: mining reuses its text
+TRANSCRIBED = "transcribed"
+AUTO_CAPTIONS = frozenset(("native auto", "auto-translated", TRANSCRIBED))
 
 # Markdown (CommonMark) marks structure and emphasis with ASCII punctuation — # headings, > quotes, - / 1. list
 # items, **strong** / *emphasis* / _emphasis_ (not inside a word), `code`, ~~strike~~, [text](url) links and
@@ -6869,6 +6886,10 @@ def settings_signature(settings, language):
         "open_video", "open_video_program", "open_book", "open_book_program",   # what ▶ opens a file with: never a run
         "finish_cards",                 # When you finish something: its cards' choice (D14), never a run
         "practice_keep_rounds",         # A6: the practice server keeps its rounds, never a run
+        "ukai_auto_record", "ukai_youtube_add",     # 鵜 Ukai's options, Surasura's say (UKAI-YT-AUTO): never a run
+        "ukai_badge", "ukai_auto_record_at", "ukai_youtube_add_at", "ukai_badge_at",   # UKAI-SYNC-2WAY: never a run
+        "ukai_short_watch_minutes",     # Y4: an auto-added YouTube video's short watch (UKAI-YT-AUTO), never a run
+        "ukai_chosen",                  # UKAI-SETUP: *Add Ukai to your browser* pressed (the door listens), no run
         "setup_seen",                   # the setup pages seen (the setup wizard, WZ-8): never a run
         "setup_passed",                 # the setup pages saved before setup finished (IK2-2): never a run
         "hints_seen",                   # W-1: the window's one-time hints shown, each per library: never a run
@@ -6882,7 +6903,7 @@ def settings_signature(settings, language):
         "loop_swap_flag",
         "swap_in_place_chosen",         # FS-2: whether *Swap gives* is the learner's pick, never a run
         "swap_in_place",                # FS-1: Swap rewrites a card in place or makes a new one, never a run
-        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
+        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make, never a run
         "connect_video_folders",        # P2.5: where Connect looks for a moved video, never what a run counts
         "connect_trust_timing",         # P-LF-9: whether Connect mines an episode nothing can time, never a run
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run
@@ -6894,9 +6915,11 @@ def settings_signature(settings, language):
         "anki_sync_delay_min",
         # Optional-module switches that change what the app SHOWS, never what a run computes.
         # (`enable_youtube_preview` joined them at ENGINE_REVISION 11: every run now writes the
-        # library_frequency.json it used to switch on.)
+        # library_frequency.json it used to switch on. Retired with the YouTube preview, PREVIEW-RETIRE 3.0.28: out
+        # of every default, kept here so a settings.json that still holds it — either value — signs the same run.)
         "hide_satoru", "enable_youtube_transcripts", "youtube_risk_acknowledged",
         "bilibili_cookies", "bilibili_risk_acknowledged",      # BILIBILI: the downloader's sign-in, never a run
+        "youtube_hear_auto",            # Michi-YT3: a video heard before it comes in — a run reads the files, not it
         "enable_youtube_preview", "enable_koe", "enable_junban", "enable_reels", "enable_irodori",
         # The app's own and the importers': telemetry, automatic updates, the welcome guide, the
         # EPUB importer's part size and how a book is split, the Content Manager's "Add Words on 'Graduate'". No run

@@ -321,6 +321,10 @@ def apply(plan, service=None, wait=settings_manager.LOCK_WAIT, flush_s=10):
             new[PAUSED] = sorted(paused)
         here = settings_manager._read_file_as_is() if os.path.exists(path) else {}   # (none: its fallback's defaults)
         new.update({key: here[key] for key in PER_PC if key in here})     # this PC's own, as the file holds it now
+        for key in settings_manager.UKAI_SYNCED:    # UKAI-SYNC-2WAY: Ukai's options imported are a change made now (the
+            if new.get(key) == here.get(key) and key + "_at" in here:   # newer wins); one left as it is keeps its time
+                new[key + "_at"] = here[key + "_at"]
+        new = settings_manager.ukai_stamped(here, new)
         if not settings_manager.save_settings(new):
             return Outcome(False, STRINGS["write_failed"], backup)
     finally:

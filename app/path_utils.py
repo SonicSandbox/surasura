@@ -792,31 +792,47 @@ TRASH_DAYS = 30                 # a file in a data folder's .trash is purged thi
                                 # its move: `restart_trash_clock`); the Removed list counts the days left by it
 
 
-def cleanup_trash_async(trash_path):
-    """Prunes files in the given trash directory that are older than 30 days asynchronously."""
+def cleanup_trash_async(trash_path, keep_prefix=None):
+    """Prunes files in the given trash directory that are older than 30 days asynchronously. `keep_prefix`: a folder
+    directly inside it whose name starts with it is never pruned (SWAP-KEEP: Swap's backups kept for good)."""
     def run_cleanup():
         try:
-            if not os.path.exists(trash_path):
-                return
-            now = time.time()
-            cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
-            for root, dirs, files in os.walk(trash_path, topdown=False):
-                for name in files:
-                    filepath = os.path.join(root, name)
-                    try:
-                        if os.path.getmtime(filepath) < cutoff:
-                            os.remove(filepath)
-                    except: pass
-                for name in dirs:
-                    dirpath = os.path.join(root, name)
-                    try:
-                        if not os.listdir(dirpath):
-                            os.rmdir(dirpath)
-                    except: pass
+            cleanup_trash(trash_path, keep_prefix)
         except Exception as e:
             print(f"Trash cleanup error: {e}")
 
     threading.Thread(target=run_cleanup, daemon=True).start()
+
+
+def cleanup_trash(trash_path, keep_prefix=None):
+    """`cleanup_trash_async`'s prune, on the caller's thread."""
+    try:
+        if not os.path.exists(trash_path):
+            return
+        now = time.time()
+        cutoff = now - (TRASH_DAYS * 24 * 60 * 60)
+
+        def kept(path):     # a path inside a top folder named `keep_prefix…` (or that folder itself)
+            top = os.path.relpath(path, trash_path).split(os.sep)[0]
+            return bool(keep_prefix) and top not in (".", "..") and top.startswith(keep_prefix)
+
+        for root, dirs, files in os.walk(trash_path, topdown=False):
+            if kept(root):
+                continue
+            for name in files:
+                filepath = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(filepath) < cutoff:
+                        os.remove(filepath)
+                except: pass
+            for name in dirs:
+                dirpath = os.path.join(root, name)
+                try:
+                    if not kept(dirpath) and not os.listdir(dirpath):
+                        os.rmdir(dirpath)
+                except: pass
+    except Exception as e:
+        print(f"Trash cleanup error: {e}")
 
 
 def restart_trash_clock(path):
@@ -837,7 +853,7 @@ def restart_trash_clock(path):
             pass
 
 
-def backup_to_trash(path, move=False):
+def backup_to_trash(path, move=False, into=None):
     """Keep a dated copy of a user-data file in the `.trash` folder beside it, before it is replaced.
 
     `KnownWord.json` -> `.trash/KnownWord.<YYYYmmdd-HHMMSS>.json` (`-1`, `-2`, ... if that name is
@@ -851,14 +867,18 @@ def backup_to_trash(path, move=False):
     A copy is whole or absent: it is written under a short `.part` name of this writer's own, flushed to
     disk and checked, and only then renamed to its dated name. Written in place, a copy cut off part way
     (the store's helper ended by Stop and quit, a crash, a power cut) left a short file that looked like a
-    good backup; now it can leave only a `.part`, which nothing reads."""
+    good backup; now it can leave only a `.part`, which nothing reads.
+
+    `into` (YT3): the folder whose `.trash` keeps it, when that isn't the file's own (a heard video's machine
+    transcript waits in the local data folder; its copy sits beside the transcript that replaced it). With `move`, the
+    file is copied, checked and only then removed — the two folders may be on two drives, where a rename can't go."""
     if not os.path.isfile(path):
         return None
-    trash = os.path.join(os.path.dirname(path), ".trash")
+    trash = os.path.join(into if into is not None else os.path.dirname(path), ".trash")
     os.makedirs(trash, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(path))
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    if move:
+    if move and into is None:
         return _rename_dated(path, trash, stem, stamp, ext)
     import tempfile
     fd, part = tempfile.mkstemp(prefix=".", suffix=".part", dir=trash)
@@ -870,13 +890,16 @@ def backup_to_trash(path, move=False):
         with open(path, "rb") as a, open(part, "rb") as b:
             if a.read() != b.read():
                 raise OSError("the backup copy did not match the original")
-        return _rename_dated(part, trash, stem, stamp, ext)
+        kept = _rename_dated(part, trash, stem, stamp, ext)
     except BaseException:
         try:
             os.remove(part)
         except OSError:
             pass
         raise
+    if move:
+        os.remove(path)
+    return kept
 
 
 def _rename_dated(src, trash, stem, stamp, ext):
@@ -933,9 +956,15 @@ PARTS = (
     ("install", PROFILE_JOURNAL, "journal", STAYS, STAYS),
     ("install", PROFILE_JOURNAL + ".tmp", "journal", STAYS, STAYS),
     ("install", BACKUPS, "backups", STAYS, STAYS),
+    ("install", "ukai", "ukai_folder", STAYS, STAYS),           # UKAI-SETUP: the folder the browser loads Ukai from:
+    ("install", "ukai.json*", "ukai_folder", STAYS, STAYS),     # the program's own, with its record, its lock and
+    ("install", "ukai.lock", "ukai_folder", STAYS, STAYS),      # a swap's two names (`app/services/ukai_setup.py`)
+    ("install", "ukai.new", "ukai_folder", STAYS, STAYS),
+    ("install", "ukai.old*", "ukai_folder", STAYS, STAYS),
     ("install", "connect", "connect", MOVES, PART),              # Connect's ledger, whitelist, known signal, folder times
     ("install", "window_state.json", "window_state", MOVES, STAYS),
     ("install", "guide.json", "window_state", MOVES, STAYS),     # the feature guide's state: one of the window's files
+    ("install", "settings_route.json", "window_state", MOVES, STAYS),   # S4: the settings route's progress (settings_walk)
     ("install", "window_cache_*.json", "window_cache", MOVES, STAYS),
     ("install", "window_pending_*.json", "window_pending", MOVES, STAYS),
     ("install", "needs_seen_*.json", "needs_seen", MOVES, STAYS),
@@ -943,6 +972,7 @@ PARTS = (
     ("install", "journey", "journey_own_memo", MOVES, STAYS),   # JOURNEY-SPEED: the page's own-dictionary answers (own_dicts.Memo)
     ("install", "airing_*.json", "airing", MOVES, STAYS),        # AniList's answers, kept as covers are
     ("install", "card_chip_*.json*", "card_chip", MOVES, STAYS),  # Michi-CK2: the ✓'s studied words + last answers
+    ("install", "settings_examples_*.json", "window_cache", MOVES, STAYS),   # S6: Settings' example lines, kept until the next Generate
     ("install", "settings_import.json", "settings_import", MOVES, STAYS),
     ("install", "backlog_shows_*.json", "junban_backlog_shows", MOVES, STAYS),
     ("install", "anki-miner-install", "staging", MOVES, STAYS),
@@ -951,6 +981,7 @@ PARTS = (
     ("install", "irodori-queue-*.json", "ai_audio_queue", MOVES, STAYS),     # Iro-AA: the book cards waiting for AI audio
     ("install", "irodori-runs-*.json", "ai_audio_runs", MOVES, STAYS),       # ... each run's Undo (with Connect's ledger)
     ("install", "irodori-heard", "ai_audio_listen", STAYS, STAYS),   # Iro-P: one listen-back's clips for Anki Miner, removed after
+    ("install", "youtube", "youtube_hearing", MOVES, STAYS),     # Michi-YT3: machine-captioned videos waiting to be heard
     ("roaming", "settings.json", "settings", MOVES, STAYS),      # installed: here; portable: in the library folder
     ("roaming", "telemetry_id.json", "telemetry_id", STAYS, STAYS),     # P7: one install counts once
     ("roaming", "telemetry_url.json", "telemetry_url", STAYS, STAYS),   # stays with the id
@@ -965,6 +996,7 @@ PARTS = (
     ("roaming", "report_sent", "reports", MOVES, STAYS),         # the sent zips, kept 90 days
     ("roaming", "report_send.json", "report_send", MOVES, STAYS),    # the Discord name and sender code: as settings
     ("roaming", "youtube_rest_*.json", "youtube_rest", MOVES, STAYS),
+    ("roaming", "youtube_hearing_*.json*", "youtube_hearing", MOVES, STAYS),   # ... their queue, in order
     ("roaming", "youtube_hold.json*", "youtube_hold", STAYS, STAYS),    # Yt-B: YouTube's answer to this computer
     ("roaming", "ukai_keystore.json*", "ukai_pairing", STAYS, STAYS),   # UKAI-S1: 鵜 Ukai's pairing (its token)
     ("local", "library.json", "library_note", STAYS, STAYS),     # P8: the installer's and the start gate's notes
@@ -982,6 +1014,7 @@ PARTS = (
     ("local", "libraries", "libraries", STAYS, STAYS),           # every install's stores: only this one's move (below)
     ("index", "token_store_*", "token_store", MOVES, STAYS),
     ("index", "library_*", "libraries", STAYS, STAYS),           # the stores' test folder: only this install's move
+    ("index", "watch_time_*", "libraries", STAYS, STAYS),        # 鵜 Ukai's watch-time log beside them: as its store
     ("index", BACKUPS, "backups", STAYS, STAYS),
     ("library", "User Files", "user_files", MOVES, PART),        # known words, lists, the manifest, its own backups
     ("library", "data", "data", MOVES, PART),
@@ -1006,9 +1039,11 @@ def profile_places():
 
 
 def _store_files():
-    """This install's library stores' file names (`library_store.library_db_path`, one per language)."""
+    """This install's library stores' file names (`library_store.library_db_path`, one per language), and 鵜 Ukai's
+    watch-time log beside each (`library_store.watch_log_path`): it goes where its store goes."""
     from app import library_store
-    return [os.path.basename(library_store.library_db_path(lang, get_data_path(lang))) for lang in ("ja", "zh")]
+    return [os.path.basename(where(lang, get_data_path(lang))) for lang in ("ja", "zh")
+            for where in (library_store.library_db_path, library_store.watch_log_path)]
 
 
 def _rule(place, name):

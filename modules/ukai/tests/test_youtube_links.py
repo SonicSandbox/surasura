@@ -47,7 +47,7 @@ def run(request, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: held["writer"], settings=lambda: held["settings"],
                                      youtube=start), lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield d, held, started
     d.stop()
 
@@ -92,12 +92,16 @@ def test_never_past_the_downloaders_switch_or_its_risk_tick(run, monkeypatch):
                           ({"enable_youtube_transcripts": True, "youtube_risk_acknowledged": "yes"}, youtube.TICK),
                           ({"youtube_risk_acknowledged": True}, youtube.OFF)):
         held["settings"] = values
-        assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": words, "kind": "refused"})
+        kind = "risk" if words == youtube.TICK else "refused"        # (v8: only the missing tick, offered in Ukai)
+        assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": words, "kind": kind})
     held["settings"] = dict(ON)
+    real = sys.modules["modules.youtube_downloader"]
     monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)      # (the downloader's folder gone)
     assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": youtube.ABSENT, "kind": "refused"})
     held["settings"] = "not settings"                                          # (unreadable: no switch, no tick)
-    monkeypatch.delitem(sys.modules, "modules.youtube_downloader")
+    # (its folder back: the same module, never a fresh import — `refused` reads its words now, and a second copy
+    # would leave the next tests patching one copy while the window imports the other)
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader", real)
     assert _ask(d, _links(LINKS))[1]["why"] == youtube.OFF
     assert started == []
 
@@ -168,21 +172,23 @@ def test_without_a_window_to_run_them_the_links_are_refused(tmp_path, monkeypatc
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: SimpleNamespace(language="ja"), settings=lambda: dict(ON)),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     try:
         assert _ask(d, _links(LINKS)) == (409, {"ok": False, "why": youtube.ABSENT, "kind": "refused"})
     finally:
         d.stop()
 
 
-def test_while_off_nothing_listens_for_the_links(tmp_path, monkeypatch):
-    """`door.EXTENSION_ON = False` (until Ukai 1.0): the class is handed in, yet no port answers for it."""
-    assert door.EXTENSION_ON is False
+@pytest.mark.parametrize("on, listen", [(False, True), (True, False)])
+def test_while_off_nothing_listens_for_the_links(tmp_path, monkeypatch, on, listen):
+    """`door.EXTENSION_ON = False` (a build without Ukai), or on as shipped (3.0.28) while the learner hasn't chosen
+    Ukai (`listen=False`, UKAI-SETUP): the class is handed in, yet no port answers for it."""
+    monkeypatch.setattr(door, "EXTENSION_ON", on)
     port = _free_port()
     monkeypatch.setattr(door, "EXT_PORT", port)
     ext = door.Extension(ukai.routes(writer=lambda: None, settings=dict, youtube=lambda u, r: pytest.fail("ran")),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), extension=ext, listen=listen).start()
     try:
         assert d.ext_port is None
         with pytest.raises(OSError):

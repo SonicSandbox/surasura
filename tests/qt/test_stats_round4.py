@@ -131,7 +131,7 @@ def test_the_reading_rows_mark_opens_reading_speed_by_click_and_by_key(qapp):
     hours.show_figures({"hours": {"total": 32.0, "undated": 0.0, "months": [["2026-12", 32.0]]}, "month": "2026-12",
                         "titles": titles})
     links = hours.kinds.findChildren(Link)
-    assert len(links) == 1 and links[0].text().endswith(strings.STATS_READING_MARK)
+    assert len(links) == 1 and links[0].icon == "book" and "📖" not in links[0].text()
     assert links[0].toolTip() == strings.STATS_READING_TIP and links[0].accessibleName().startswith("Reading")
     pressed = []
     hours.speed.connect(lambda: pressed.append(1))

@@ -15,9 +15,12 @@ from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayo
 from app import theme
 from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
-from app.qt.stats_parts import Gem, label, n, plural, px, set_text, show, size
+from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
 
 HOURS_TILE = "covers"           # Hours' tile picture (round 4, for Sonic to pick): "covers" (the seven newest) · "shelf"
+LIFT = "warmer"                 # round 5 (DESIGN5 § 2, for Sonic to pick): "quiet" — Surasura's bird as *you are here*
+                                # at How far's line end · "warmer" — the bird on the road before the next stone, and
+                                # Piyo's chick on its tile and by its question. The warm words are both's.
 
 
 class Tile(QAbstractButton):
@@ -64,6 +67,19 @@ class Tile(QAbstractButton):
             self.click()
             return
         super().keyPressEvent(event)
+
+    def enterEvent(self, event):
+        from app.qt.sort_screen import Mark
+        for bird in self.findChildren(Mark):              # round 5: the pointer coming in wakes its bird for two beats
+            if bird.isVisible() and hasattr(bird, "beat"):
+                bird.beat()
+        super().enterEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        corner = getattr(self, "corner", None)            # round 5 B: Piyo's chick, 16 px in from the top right
+        if corner is not None:
+            corner.move(self.width() - corner.width() - px(16), px(16))
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -189,7 +205,7 @@ class Board(QWidget):
         self.a_hours = label("", "settingscount", a)
         self.a_immersed = label(strings.STATS_IMMERSED, "statsfig", a)
         self.a_why = tooltip.AboutMark(strings.HELP_MARK, a)
-        self.a_why.set_about(strings.STATS_IMMERSED, strings.STATS_IMMERSED_TIP)
+        self.a_why.set_about(strings.STATS_IMMERSED_HEAD, strings.STATS_IMMERSED_TIP)
         for w, room in ((self.a_count, 0), (self.a_words, 7), (self.a_rib, None), (self.a_hours, 0), (self.a_immersed, 7)):
             if room is None:
                 figs.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -207,6 +223,8 @@ class Board(QWidget):
         self.chart = KnownChart(a)
         self.chart.setMinimumHeight(size("stats-board-chart"))
         self.chart.setFixedHeight(size("stats-board-chart"))
+        if LIFT == "quiet":                               # round 5 A: the bird is *you are here* at the line's end
+            self.chart.set_perch(True)
         a.box.addWidget(self.chart)
         self.a_quiet = label("", "statsfig", a)
         a.box.addWidget(self.a_quiet)
@@ -214,7 +232,7 @@ class Board(QWidget):
         b = self.tiles["achievements"] = Tile("achievements", True, self)
         b.glow_ring = True
         from app.qt.stats_road import NextRoad
-        self.road = NextRoad(b, board=True)
+        self.road = NextRoad(b, board=True, with_bird=LIFT == "warmer")
         b.box.addWidget(self.road)
         # C–F
         self.small = QGridLayout()
@@ -224,7 +242,9 @@ class Board(QWidget):
             t = self.tiles[key] = Tile(key, False, self)
             name_line = QHBoxLayout()
             name_line.setSpacing(px(8))
-            if key == "piyo":
+            if key == "piyo" and LIFT == "warmer":         # round 5 B: Piyo's chick in the corner, in place of its gem
+                t.corner = Face("piyo", 40, t)
+            elif key == "piyo":
                 name_line.addWidget(Gem("piyo", t), 0, Qt.AlignmentFlag.AlignVCenter)
             name_line.addWidget(label(strings.STATS_TILES[key], "statsdim", t))
             name_line.addStretch(1)
@@ -404,6 +424,36 @@ def quiet_line(figures):
     return strings.STATS_QUIET_LINE.format(pct=share, v=big_number(passed))
 
 
+def fresh(figures, all_):
+    """The newest earned when it was earned this month (round 5, DESIGN5 § 4: one fact, three places — the greeting,
+    the road's *✦ new*, the record's *you did this* — and all three go quiet together), else None. Months, not days:
+    an achievement keeps only its month."""
+    from app.services import achievements
+    newest = achievements.newest(all_, 1)
+    month = figures.get("month")
+    return newest[0] if newest and month and newest[0].get("month") == month else None
+
+
+def greeting(figures, all_):
+    """The line after *Your 日本語* (round 5, DESIGN5 § 3): *Month 1. It all counts from here.* in the first month,
+    *Month 23. You reached 200 hours in Finished.* in a month something was earned, else *Month 23, and you are still
+    here.*; from month 25, *Year 3*. Counted from the first month a word became known; "" before that."""
+    from app.qt.stats_ach import ach_words
+    months = (figures.get("known") or {}).get("months") or []
+    month = figures.get("month")
+    if not months or not month:
+        return ""
+    (y0, m0), (y1, m1) = (int(v) for v in months[0][0].split("-")[:2]), (int(v) for v in month.split("-")[:2])
+    k = max(1, (y1 - y0) * 12 + (m1 - m0) + 1)
+    if k == 1:
+        return strings.STATS_GREET_NEW
+    when = strings.STATS_GREET_MONTH.format(n=k) if k <= 24 else strings.STATS_GREET_YEAR.format(n=(k - 1) // 12 + 1)
+    one = fresh(figures, all_)
+    if one is not None:
+        return strings.STATS_GREET_MILESTONE.format(when=when, name=ach_words(one)[0])
+    return strings.STATS_GREET_STEADY.format(when=when)
+
+
 def road_show(road, figures, all_, board=False):
     """The road's words from the figures (board and opened milestone): the newest earned, the next three."""
     from app.services import achievements, stats
@@ -427,16 +477,17 @@ def road_show(road, figures, all_, board=False):
             line = strings.ACH_REACH.format(month=stats.month_name(x["when"])) if x["when"] else strings.ACH_REACH_NOW
         else:
             name = ach_words(x["a"])[0]
-            line = strings.ACH_HAVE_OF.format(have=n(int(x["have"])), need=n(x["need"]))
+            line = strings.ACH_TOGO_ONLY.format(togo=n(max(0, int(x["need"]) - int(x["have"]))))
         if k == 0:
             share = x["share"] or 0.0
         tip = strings.ACH_NEXT_STONE_TIP.format(name=name, line=line)
         if x["kind"] == "goal":
             tip += "\n" + strings.ACH_REACH_TIP.format(pct=stats.REACH_PCT)
         ahead.append((name, line, tip, x["kind"], tuple(x.get("cover") or ()) or None))
-    count = count_words(all_) if board else ""
+    count = count_words(all_, road=True) if board else ""
     newest = achievements.newest(all_, 1)
-    latest = strings.ACH_LATEST.format(name=ach_words(newest[0])[0]) if board and newest else \
+    new = strings.ACH_NEW if newest and fresh(figures, all_) is not None else strings.ACH_LATEST
+    latest = new.format(name=ach_words(newest[0])[0]) if board and newest else \
         (strings.ACH_FIRST_NEXT if board and figures and not newest else "")
     road.show_road(stones, more, strings.ACH_ROAD_MORE_TIP.format(n=more), ahead, share, count, latest)
 

@@ -63,6 +63,7 @@ class KnownChart(QWidget):
         self.marks = []
         self.hours = {}
         self.hover = None
+        self.bird = None                                  # round 5 A: Surasura's bird at the line's end (`set_perch`)
         self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
@@ -70,6 +71,33 @@ class KnownChart(QWidget):
 
     def sizeHint(self):
         return QSize(640, 220)
+
+    PERCH = 40                  # round 5 A: the column right of the plot the bird stands in (nothing runs under it)
+
+    def set_perch(self, on):
+        """Round 5 A (DESIGN5 § 2): the bird stands on today's point in place of the ring, in a column of its own."""
+        from app.qt.stats_road import bird
+        if on and self.bird is None:
+            self.bird = bird(28, self)
+            self.bird.setVisible(False)
+        elif not on and self.bird is not None:
+            self.bird.deleteLater()
+            self.bird = None
+        self._place_bird()
+        self.update()
+
+    def _place_bird(self):
+        if self.bird is None:
+            return
+        self.bird.setVisible(bool(self.months))
+        if self.months:
+            pt = self._point(len(self.months) - 1)
+            self.bird.move(round(pt.x() - self.bird.width() / 2 + self.bird.bird * 0.3),
+                           round(pt.y() - self.bird.height() / 2))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_bird()
 
     def set_data(self, months, marks, hours=None):
         """`hours` (round 3, the board's How far): the hours a month, as bars behind the line (no axis of their own;
@@ -80,6 +108,7 @@ class KnownChart(QWidget):
         self.hover = None
         self.setToolTip("")
         self.setAccessibleDescription("; ".join(self.tip(i) for i in range(len(self.months))))
+        self._place_bird()
         self.update()
 
     # --- reading it ------------------------------------------------------------------------------------------- #
@@ -92,7 +121,8 @@ class KnownChart(QWidget):
         return int(math.ceil(high / unit) * unit)
 
     def _plot(self):
-        return QRectF(self.LEFT, self.TOP, max(1.0, self.width() - self.LEFT - 6), max(1.0, self.height() - self.TOP - 9))
+        right = self.PERCH if self.bird is not None else 6
+        return QRectF(self.LEFT, self.TOP, max(1.0, self.width() - self.LEFT - right), max(1.0, self.height() - self.TOP - 9))
 
     def index_at(self, x):
         n = len(self.months)
@@ -199,7 +229,8 @@ class KnownChart(QWidget):
             w = p.fontMetrics().horizontalAdvance(words) + 4
             left = min(max(pt.x() - w / 2, plot.left()), plot.right() - w)
             p.drawText(QRectF(left, pt.y() - px(30), w, 16), int(Qt.AlignmentFlag.AlignCenter), words)
-        stone(p, points[-1], size("stats-stone") * 1.6, "ring", 7)     # today: the window's ring
+        if self.bird is None:
+            stone(p, points[-1], size("stats-stone") * 1.6, "ring", 7)     # today: the window's ring (A: the bird)
         if self.hover is not None:
             pt = points[self.hover]
             p.setPen(Qt.PenStyle.NoPen)
@@ -551,8 +582,11 @@ class StatsPage(QWidget):
         if self.painted_at is None:
             self.painted_at = time.perf_counter() - self.made_at
         months = (figures.get("known") or {}).get("months") or []
-        parts.set_text(self.since, strings.STATS_SINCE_SHORT.format(since=stats.month_name(months[0][0]))
-                       if months else "")
+        from app.services import achievements
+        from app.qt.stats_board import greeting
+        parts.set_text(self.since, greeting(figures, achievements.read(figures)))       # round 5: Surasura talking
+        self.head_why.set_about(strings.STATS_SECTIONS_NAME, strings.STATS_HEAD_WHY + (
+            "\n" + strings.STATS_HEAD_SINCE.format(month=stats.month_name(months[0][0])) if months else ""))
         for key in keys:
             self.sections[key].show_figures(figures)
             self.drawn[key] = self.drawn.get(key, 0) + 1

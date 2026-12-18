@@ -3,6 +3,7 @@ tracks/window/work/stats-adapt/DESIGN.md): a section's slab (its question, its ?
 the fold), the readout box, a picture beside its rows (stacked when the column is narrow), a stone, a thin bar, a
 title's bar row and a row of kind chips. Every word is a label or a tooltip; the painted parts paint shapes only, in the
 theme's colours by name."""
+from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import (QBoxLayout, QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
@@ -16,6 +17,9 @@ from app.qt import settings_frame as frame
 
 def f():
     return theme.text_factor(style.current()[1])
+
+
+READING_ICON = "book"            # Reading's hours mark (`rows.icon`): they come from your reading speed
 
 
 def px(value):
@@ -116,6 +120,29 @@ class Gem(QWidget):
         p.end()
 
 
+class Face(QLabel):
+    """A Houseki member's own picture (round 5, DESIGN5 § 2 B: Piyo's chick on its tile and by its question), `side`
+    logical px square, from its cleared logo (`logos.logo`: decoded once, on a worker); nothing drawn until it lands,
+    nothing at all when the file is missing. Still: a picture, never a moving or speaking mascot."""
+
+    def __init__(self, member, side, parent=None):
+        super().__init__(parent)
+        self.member = member
+        self.side = side
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.restyle()
+
+    def restyle(self):
+        from app.qt import logos
+        side = px(self.side)
+        self.setFixedSize(side, side)
+
+        def got(pixmap):
+            if not sip.isdeleted(self) and pixmap is not None:
+                self.setPixmap(pixmap)
+        logos.logo(self.member, side, got, dpr=self.devicePixelRatioF() or None)
+
+
 class Slab(QWidget):
     """A section (DESIGN-LANGUAGE § 2.1's chapter): a slab (`settingsslab`, every other one tinted) holding ① its
     question as its title, the ? beside it (one line, `STATS_WHY`), a big count at its right when it has one · ② its body
@@ -124,7 +151,7 @@ class Slab(QWidget):
 
     folded = pyqtSignal(bool)
 
-    def __init__(self, key, tint, parent=None, gem=None):
+    def __init__(self, key, tint, parent=None, gem=None, face=None):
         super().__init__(parent)
         style.styled(self, "settingsslab")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -139,7 +166,11 @@ class Slab(QWidget):
         self.head = QWidget(self)
         head = QHBoxLayout(self.head)
         self.gem = None
-        if gem:
+        if face:                                          # round 5 B: the member's face in place of its gem
+            self.gem = Face(face, 48, self.head)
+            head.addWidget(self.gem, 0, Qt.AlignmentFlag.AlignVCenter)
+            head.addSpacing(px(14) - head.spacing())
+        elif gem:
             self.gem = Gem(gem, self.head)
             head.addWidget(self.gem, 0, Qt.AlignmentFlag.AlignVCenter)
         self.question = label(question, "settingsquestion", self.head, wrap=True)
@@ -365,15 +396,30 @@ class Bar(QWidget):
 
 class Link(QLabel):
     """A figure that opens something (round 4: the reading hours' 📖 opens *Reading speed*): the hand over it, one Tab
-    stop, a click or Enter / Space emits `pressed`; its tooltip says where it goes."""
+    stop, a click or Enter / Space emits `pressed`; its tooltip says where it goes. `icon` (a `rows.icon` kind) is
+    drawn after the words, in the words' own dim ink — drawn, not a glyph: the app's font has no 📖 (round 5: tofu)."""
 
     pressed = pyqtSignal()
+    ICON = 14                   # the drawn icon's side, and the gap before it is a third of that
 
-    def __init__(self, text, name, parent=None):
+    def __init__(self, text, name, parent=None, icon=None):
         super().__init__(text, parent)
         style.styled(self, name)
+        self.icon = icon
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if icon:
+            self.setContentsMargins(0, 0, px(self.ICON + self.ICON // 3), 0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.icon:
+            return
+        side = px(self.ICON)
+        p = QPainter(self)
+        box = QRectF(self.width() - side, (self.height() - side) / 2, side, side)
+        rows.icon(p, self.icon, box, rows.c("ink-dim"), max(1.2, side / 10))
+        p.end()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -391,7 +437,7 @@ class Link(QLabel):
 class BarRows(QWidget):
     """Rows of a name, a thin bar (its share) and a figure: [(name, share 0–1, figure's words[, tip[, mark tip]])],
     made again only when they changed. A row with a mark tip (round 4: Reading's hours come from your reading speed)
-    shows its figure with `STATS_READING_MARK` as a `Link`: a press emits `marked(name)`."""
+    shows its figure as a `Link` with a drawn book (`READING_ICON`): a press emits `marked(name)`."""
 
     marked = pyqtSignal(str)
 
@@ -431,7 +477,7 @@ class BarRows(QWidget):
             bar.set_share(share)
             mark = line[4] if len(line) > 4 else ""
             if mark:
-                figure = Link(f"{words} {strings.STATS_READING_MARK}", "statsfig", self)
+                figure = Link(words, "statsfig", self, icon=READING_ICON)
                 figure.setToolTip(mark)
                 figure.setAccessibleName(f"{title}: {words}")
                 figure.setAccessibleDescription(mark)

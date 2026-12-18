@@ -19,12 +19,12 @@ ACH_COUNT = "so_far"            # round 3, a dev switch (Sonic 12-17: "may want 
                                 # *17 so far* (the lean) · "of_total" → *17 of 35*. PROVISIONAL, never in Settings
 
 
-def count_words(achievements, form=None):
-    """The record's count in ACH_COUNT's form: *17 so far* or *17 of 35*."""
+def count_words(achievements, form=None, road=False):
+    """The record's count in ACH_COUNT's form: *17 so far* or *17 of 35*; on the road (round 5) *17 behind you*."""
     earned = sum(1 for a in achievements if a["earned"])
     if (form or ACH_COUNT) == "of_total":
         return strings.ACH_OF_TOTAL.format(n=earned, of=len(achievements))
-    return strings.ACH_SO_FAR.format(n=earned)
+    return (strings.ACH_BEHIND if road else strings.ACH_SO_FAR).format(n=earned)
 
 
 def ach_words(a):
@@ -193,7 +193,7 @@ class _MonthLine(QWidget):
     """One month of the record: the year (on its first line), room for the stone the record paints on its string,
     the month, then what happened (`ink`) with the title in `ink-dim`."""
 
-    def __init__(self, year, month, ones, parent=None):
+    def __init__(self, year, month, ones, parent=None, did=None):
         super().__init__(parent)
         self.piyo = any(a["group"] == "piyo" for a in ones)
         self.seed = 51 + sum(int(a.get("need") or 0) for a in ones) % 23
@@ -214,6 +214,9 @@ class _MonthLine(QWidget):
             line.addWidget(label(name, "statsname", self))
             if a.get("what"):
                 line.addWidget(label(a["what"], "statsdim", self))
+            if a["key"] == did:                           # round 5: the newest, this month: a quiet *you did this*
+                line.addSpacing(px(6))
+                line.addWidget(label(strings.ACH_DID_THIS, "statsdim", self))
         line.addStretch(1)
         self.setFixedHeight(size("stats-record-row"))
         descs = "\n".join(ach_words(a)[1] for a in ones)
@@ -238,10 +241,12 @@ class Record(QWidget):
         self.lines = []
         self.made = None
 
-    def show_record(self, rec):
+    def show_record(self, rec, did=None):
+        """`did`: the key of the newest earned when it was earned this month (`stats_board.fresh`), tagged *you did
+        this* (round 5); None: no tag."""
         from app.services import stats
         made = [(m, [(a["key"], a.get("what")) for a in ones]) for m, ones in rec["months"]] + \
-            [("", [(a["key"], a.get("what")) for a in rec["earlier"]])]
+            [("", [(a["key"], a.get("what")) for a in rec["earlier"]])] + [did]
         if made == self.made:
             return
         self.made = made
@@ -256,7 +261,7 @@ class Record(QWidget):
             shown_year = month[:4] if month[:4] != year else ""
             year = month[:4]
             name = stats.month_name(month)
-            line = _MonthLine(shown_year, name.split(" ")[0] if " " in name else name, ones, self)
+            line = _MonthLine(shown_year, name.split(" ")[0] if " " in name else name, ones, self, did)
             self.box.addWidget(line)
             self.lines.append(line)
         if rec["earlier"]:
@@ -357,8 +362,9 @@ class AchievementsSection(Slab):
         self.pace = tooltip.AboutMark(strings.HELP_MARK, self.inner)
         road_head.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
         self.body.addLayout(road_head)
+        from app.qt.stats_board import LIFT
         from app.qt.stats_road import NextRoad
-        self.road = NextRoad(self.inner, big=True)
+        self.road = NextRoad(self.inner, big=True, with_bird=LIFT == "warmer")
         self.body.addWidget(self.road)
         self.body.addWidget(style.separator(self.inner))
         self.done_head = label("", "statshead", self.inner)
@@ -397,11 +403,13 @@ class AchievementsSection(Slab):
         self.pace.set_about(strings.ACH_ROAD, strings.ACH_PACE.format(n=n(round(ahead["pace"])))
                             if ahead and round(ahead["pace"]) > 0 else (strings.ACH_NO_PACE if ahead else ""))
         road_show(self.road, figures, self.all)
-        set_text(self.road_count, count_words(self.all) if self.all else "")
+        set_text(self.road_count, count_words(self.all, road=True) if self.all else "")
         rec = achievements.record(self.all)
         set_text(self.done_head, strings.ACH_DONE_HEAD.format(n=count_words(self.all)) if self.all else "")
         show(self.done_head, rec["count"])
-        self.record.show_record(rec)
+        from app.qt.stats_board import fresh
+        did = fresh(figures, self.all) if self.all else None
+        self.record.show_record(rec, did["key"] if did else None)
         reach = figures.get("reach") or []
         for k, r in enumerate(self.reach):
             title, when = reach[k][:2] if k < len(reach) else (None, None)

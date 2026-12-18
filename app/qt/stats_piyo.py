@@ -138,7 +138,8 @@ class PiyoSection(Slab):
     """*How is practice with Piyo going?*"""
 
     def __init__(self, tint, parent=None):
-        super().__init__("piyo", tint, parent, gem="piyo")
+        from app.qt.stats_board import LIFT
+        super().__init__("piyo", tint, parent, gem="piyo", face="piyo" if LIFT == "warmer" else None)
         self.progress = {}
         self.today = None
         self.mode = None

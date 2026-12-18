@@ -154,7 +154,10 @@ def test_the_tab_is_built_the_first_time_it_shows_and_draws_how_far(main, monkey
     assert asked == [main.language]
     assert page.figures == stats.plain(FIGURES)
     assert page.eyebrow.text() == strings.STATS_YOUR.format(language=strings.LANGUAGE_NAMES[main.language])
-    assert page.since.text() == strings.STATS_SINCE_SHORT.format(since="Oct 2026")
+    from app.qt.stats_board import greeting
+    from app.services import achievements
+    assert page.since.text() == greeting(page.figures, achievements.read(page.figures)) != "", "round 5: the greeting"
+    assert page.head_why.toolTip().endswith(strings.STATS_HEAD_SINCE.format(month="Oct 2026")), "the date moved into the ?"
     board = page.board
     assert board.a_count.text() == "1,234" and board.a_hours.text() == strings.STATS_IMMERSED_VALUE.format(h=12.5)
     assert board.a_quiet.text() == strings.STATS_QUIET_LINE.format(pct=86, v="1.2 M")
@@ -438,8 +441,9 @@ def test_hours_draws_its_readout_months_kinds_and_in_finished_by_title(main, mon
     assert hours.months.bars.months[-1] == ["2026-12", 2.5] and len(hours.months.bars.months) == 12
     assert [name.text() for name, _b, _f in hours.kinds.lines] == ["Reading", "Films", "Shows"], "a 0 left out"
     figures = [f.text() for _n, _b, f in hours.kinds.lines]
-    assert figures[0] == "≈ 3.0 h " + strings.STATS_READING_MARK
-    assert all(strings.STATS_READING_MARK not in f for f in figures[1:]), "only Reading's hours are a guess"
+    assert figures[0] == "≈ 3.0 h"
+    marks = [getattr(f, "icon", None) for _n, _b, f in hours.kinds.lines]
+    assert marks == ["book", None, None], "only Reading's hours are a guess (a drawn book, never 📖: tofu)"
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
     mark = hours.kinds.lines[0][2]
@@ -578,8 +582,10 @@ def test_achievements_draw_the_forecast_road_record_and_the_goal_line(main, monk
     names = [line.accessibleName() for line in a.record.lines]
     assert any(x.startswith("Nov: ") and "Every word known · 夜市の味" in x for x in names), names
     assert a.done_head.text() == strings.ACH_DONE_HEAD.format(n=count_words(a.all))
-    assert a.road_count.text() == count_words(a.all)
-    assert page.board.road.latest.full.startswith(strings.ACH_LATEST.format(name=""))
+    assert a.road_count.text() == count_words(a.all, road=True)
+    from app.qt.stats_board import fresh
+    new = strings.ACH_NEW if fresh(page.figures, a.all) is not None else strings.ACH_LATEST    # round 5: ✦ new this month
+    assert page.board.road.latest.full.startswith(new.format(name=""))
     assert a.next.cells and len(a.next.cells) <= 3 and not a.next_head.isHidden()
     found, _walked = problems(page)
     assert found == []

@@ -309,7 +309,15 @@ ENSURE_AUDIO_EXAMPLE = False
 # 70: a transcript whose header names its captions `transcribed` (a YouTube video's words heard by Anki Miner's speech
 #     model at arrival, Michi-YT3) is machine-made (`AUTO_CAPTIONS`): its names never teach the library a story's
 #     words — such files may exist already where #457's branch ran. SCHEMA_VERSION 44.
-ENGINE_REVISION = 70
+# 71: fansub ruby is no speech (caption_clean § Fansub ruby; KOTOBA-32): a .ja.ass that draws each kanji's reading as a
+#     separate event of its line's time in a small "Furigana" style (no \fscx / \fscy) — Mushoku Tensei S2 13–24 —
+#     read every reading as words (空洞くうどう gave the list くう and どう), and its one-event-a-word rows read with a
+#     cut between each piece (魔法 + 陣) and the bottom row first. The readings go, and in such a file a row's pieces are
+#     one text, in \pos x order, rows top first. Every other .ass reads as before (257 real files: 12 change).
+#     SCHEMA_VERSION 45. Also 71 (the same release): a set phrase said in a potential or ra-nuki form is named by
+#     its dictionary form (phrases.spellings: 顔を出せなかった is 顔を出す, never 顔を出せる — the list's spelling and
+#     Connect's card front; phrases.MATCHER_VERSION 10).
+ENGINE_REVISION = 71
 COVERAGE_SENTENCES_REV = 66    # the revision from which Coverage % counts sentences (a plan before it counted words)
 
 # Load Logic Settings from settings.json
@@ -6881,6 +6889,7 @@ def settings_signature(settings, language):
         "ukai_auto_record", "ukai_youtube_add",     # 鵜 Ukai's options, Surasura's say (UKAI-YT-AUTO): never a run
         "ukai_badge", "ukai_auto_record_at", "ukai_youtube_add_at", "ukai_badge_at",   # UKAI-SYNC-2WAY: never a run
         "ukai_short_watch_minutes",     # Y4: an auto-added YouTube video's short watch (UKAI-YT-AUTO), never a run
+        "ukai_chosen",                  # UKAI-SETUP: *Add Ukai to your browser* pressed (the door listens), no run
         "setup_seen",                   # the setup pages seen (the setup wizard, WZ-8): never a run
         "setup_passed",                 # the setup pages saved before setup finished (IK2-2): never a run
         "hints_seen",                   # W-1: the window's one-time hints shown, each per library: never a run
@@ -6894,7 +6903,7 @@ def settings_signature(settings, language):
         "loop_swap_flag",
         "swap_in_place_chosen",         # FS-2: whether *Swap gives* is the learner's pick, never a run
         "swap_in_place",                # FS-1: Swap rewrites a card in place or makes a new one, never a run
-        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make (or ask), never a run
+        "swap_not_ours",                # SWAP-ASK: the same for a card Surasura didn't make, never a run
         "connect_video_folders",        # P2.5: where Connect looks for a moved video, never what a run counts
         "connect_trust_timing",         # P-LF-9: whether Connect mines an episode nothing can time, never a run
         "connect_spot_every_episode",   # Michi-T1: when Connect hears a timed video's audio, never a run

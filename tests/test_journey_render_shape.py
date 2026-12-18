@@ -285,7 +285,7 @@ def test_the_render_never_imports_qt_or_tk():
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_study_pages_head_carries_its_scope_as_shape_1_3_and_a_plain_page_none(language):
     # UKAI-SCORE §8 (▶ Study this now): the head's `scope` is additive — a page without it is the 1.2 page as before;
-    # with it, `minor` 3, the title and the lines' times read back as written (Japanese never \u-escaped, a title that
+    # with it, `minor` 4 (1.4), the title and the lines' times read back as written (Japanese never \u-escaped, a title that
     # holds "</script>" never closes the page's script)
     plain = jr.build(language, _rows(language, 1), _stats(1), pitch=_NoPitch())
     assert "scope" not in plain.head and plain.head["minor"] == jr.SHAPE_MINOR < jr.SHAPE_SCOPE
@@ -302,4 +302,4 @@ def test_a_study_pages_head_carries_its_scope_as_shape_1_3_and_a_plain_page_none
     assert "\\u" not in text and "<\\/script>" in text
     assert page.count("</script>") == len(re.findall(r"<script ", page))
     head = json.loads(text)
-    assert head["minor"] == 3 and head["scope"] == out.head["scope"]
+    assert head["minor"] == jr.SHAPE_SCOPE and head["scope"] == out.head["scope"]

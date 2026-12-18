@@ -1,0 +1,81 @@
+/* Ukai 鵜飼's look: the Houseki family's night room (Surasura's palette, app/theme.py) with Ukai's own gem, citrine
+   #f5b73b, as its accent. The popup and the options page share it. */
+:root {
+  --bg: #04060a; --surface: #0a0e14; --raised: #101621; --frame: #0c1017;
+  --line: #161e2a; --line-hi: #243044;
+  --ink: #e6ecf5; --ink-dim: #7d8aa2; --ink-faint: #56627a;
+  --accent: #f5b73b; --accent-deep: #d9961f; --accent-ink: #1a1203; --accent-wash: #2a2210;
+  --ok: #7fcf9f; --warn: #e7bf72; --bad: #c02040; --bad-type: #f8f0e0;
+  --gem: linear-gradient(90deg, #ffd977 0%, #f5b73b 50%, #d9961f 100%);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+/* `hidden` always hides, also on an element whose class gives it a display (label.check, p.line) */
+[hidden] { display: none !important; }
+html, body { background: var(--bg); color: var(--ink); }
+body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; margin: 0; }
+
+.brand { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--frame);
+  border-bottom: 1px solid var(--line); }
+.brand img { width: 22px; height: 22px; }
+.brand b { font-size: 14px; font-weight: 600; background: var(--gem); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
+.brand i { font-style: normal; color: var(--ink-dim); font-size: 13px; }
+.brand span { color: var(--ink-faint); font-size: 12px; margin-left: auto; }
+
+.page { padding: 10px 12px 12px; }
+section, #mining, #yt, #pair { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin: 0 0 10px; }
+h2, h3 { margin: 0 0 6px; font-weight: 600; color: var(--ink); }
+h2 { font-size: 16px; } h3 { font-size: 13px; }
+p { margin: 4px 0; }
+
+label { display: block; margin: 6px 0; color: var(--ink-dim); font-size: 12px; }
+input, select { display: block; width: 100%; margin-top: 3px; padding: 6px 9px; font: inherit; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--line); border-radius: 9px; outline: none; }
+input:hover, select:hover { border-color: var(--line-hi); }
+input:focus, select:focus { border-color: var(--accent); }
+.row { display: flex; gap: 8px; } .row label { flex: 1; }
+label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 13px; }
+label.check input { width: auto; margin: 0; accent-color: var(--accent); }
+
+button { font: inherit; font-weight: 600; margin: 8px 6px 0 0; padding: 6px 14px; border-radius: 9px; cursor: pointer;
+  color: var(--ink); background: var(--raised); border: 1px solid var(--line-hi); }
+button:hover { border-color: var(--accent); }
+button:first-of-type, button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button:first-of-type:hover, button.primary:hover { background: #ffc85a; border-color: #ffc85a; }
+button:disabled { opacity: .5; cursor: default; }
+
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+code { color: var(--accent); background: var(--accent-wash); padding: 1px 5px; border-radius: 5px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+img, audio { max-width: 100%; }
+
+#main #msg { margin-top: 8px; padding: 7px 10px; border-radius: 9px; white-space: pre-wrap; background: var(--accent-wash);
+  border: 1px solid var(--line-hi); }
+.ok { color: var(--ok); } .removed { color: var(--ink-dim); } #main #msg.ok, p.ok { background: #10241a; border: 1px solid #1d3a2a; padding: 7px 10px; border-radius: 9px; }
+.bad { color: var(--bad-type); } #main #msg.bad, p.bad { background: #3a0f1a; border: 1px solid var(--bad); padding: 7px 10px;
+  border-radius: 9px; }
+.muted { color: var(--ink-dim); }
+details > summary { color: var(--ink-faint); cursor: pointer; font-size: 12px; }
+
+/* the ? hint (ui/hint.js): a short label, its explanation in a bubble on hover / focus / a press */
+.q { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px;
+  border-radius: 50%; border: 1px solid var(--line-hi); color: var(--ink-dim); font-size: 11px; font-weight: 600;
+  line-height: 1; cursor: help; vertical-align: middle; user-select: none; flex: none; }
+.q:hover, .q:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+.hint-bubble { position: fixed; z-index: 10; max-width: 300px; padding: 6px 9px; border-radius: 8px; background: var(--raised);
+  border: 1px solid var(--line-hi); color: var(--ink); font-size: 12px; line-height: 1.4; white-space: pre-line;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .5); pointer-events: none; }
+p.line { display: flex; align-items: center; flex-wrap: wrap; }
+/* the gear in the header and the result's ×: plain icons, never the accent fill of a first button */
+.brand button.icon, button.x { margin: 0; padding: 2px 6px; background: none; border: 1px solid transparent; color: var(--ink-dim);
+  font-size: 16px; font-weight: 400; line-height: 1; }
+.brand button.icon { margin-left: 8px; }
+.brand button.icon:hover, button.x:hover, .brand button.icon:focus-visible, button.x:focus-visible { background: none;
+  border-color: var(--line-hi); color: var(--accent); }
+/* the last run's result, one line in the mining box (× closes it; it goes by itself after a while) */
+.result { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; }
+.result > span:first-child { flex: 1; }
+.result button.x { font-size: 14px; }
+.tag { margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; color: var(--accent); background: var(--accent-wash); }

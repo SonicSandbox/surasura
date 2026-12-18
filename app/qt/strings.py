@@ -104,6 +104,12 @@ FIN_IMPORTED_WAITING = "Added {n} to Finished · {w} wait for subtitles"
 FIN_IMPORT_NONE_FOUND = "Nothing to add in {name}: no videos, subtitles or texts"
 FIN_IMPORT_VIDEO_FILE = "Add videos by their folder: A folder…"
 FIN_IMPORT_READING = "Reading {name} into Finished…"
+# FINISHED-COPIES (PROVISIONAL words): Finished rows copied in before that found their videos in the folder read (▶:
+# their lines play), and a folder that couldn't be read — one plain line, the error in the log (Q6a, Sonic 12-17)
+FIN_IMPORT_PAIRED = "▶ {n} finished episodes found their videos"
+FIN_IMPORT_PAIRED_TOO = "{line} · ▶ {n} found their videos"
+FIN_IMPORT_UNREADABLE = "Couldn't read {name}: nothing was added"
+FIN_IMPORT_UNREADABLE_LEFT = "Couldn't read all of {name}"
 FIN_IMPORT_CANT_N = "Can't add {n} of these. The first, {name}: {why}"
 FIN_IMPORT_CANT_WHY = {"kind": "not a subtitle, text or book (EPUB)",
                        "locked": "the book is locked by its shop (DRM)",
@@ -1753,11 +1759,9 @@ NEEDS_ACTIONS = {   # action name -> (label, tooltip)
     # FS-2 (PROVISIONAL): the full Swap, said — the same card
     "undo_swap_same": ("Undo", "Put the old sentence, audio and picture back on the same card"),
     "leave_swap_same": ("OK", "Keep the new sentence"),
-    # SWAP-ASK (PROVISIONAL; Sonic 2026-12-08): a swap on a card Surasura didn't make asks
-    "swap_ask_new": ("A new card", "A new card from the better sentence, beside it; the old one leaves your reviews"),
-    "swap_ask_same": ("Same card, new sentence",
-                      "The card keeps its reviews and due date; its sentence, audio and picture change"),
-    "swap_ask_drop": ("Dismiss", "No swap for these cards; nothing changes in Anki"),   # SWAP-ASK s3: a ✕ (NEEDS_ICONS)
+    # SWAP-KEEP s4 (PROVISIONAL; Sonic 2026-12-17): earlier swaps' pairs, once
+    "swap_mend": ("⏸ Suspend", "Suspend each older card: its new card stays in your reviews. Nothing is deleted"),
+    "swap_mend_drop": ("Dismiss", "Leave both cards; never asked again"),     # a ✕ (NEEDS_ICONS)
     # FS-2 2 (PROVISIONAL): *Bad card*'s swap — its old card was deleted
     "undo_swap_deleted": ("Undo", "Delete the new card (Surasura keeps a copy); the old one stays deleted"),
     # RR-G2HMMV (2; Sonic 2026-12-17): many swaps on one card
@@ -1827,7 +1831,7 @@ NEEDS_ICONS = {
     "play_timing": (SEARCH_PLAY, "Play: watch it in your player with this subtitle, where its timing looks off. Do the "
                                  "lines match what's said?"),
     "dismiss": ("✕", "Dismiss: take this off the list"),
-    "swap_ask_drop": ("✕", "Dismiss: no swap for these cards; nothing changes in Anki"),     # SWAP-ASK s3: the same ✕
+    "swap_mend_drop": ("✕", "Dismiss: leave both cards; never asked again"),      # SWAP-KEEP s4: the same ✕
 }
 NEEDS_KEPT_OLD = "Your old library is kept"
 NEEDS_LOOKING = "Looking…"
@@ -1950,15 +1954,12 @@ NEEDS_AUTO_OK = "OK · Automatic keeps choosing your level"          # AUTO-SAY 
 NEEDS_SWAP_SAME_UNDONE = "Undone · the card has its old sentence back"                      # FS-2 (PROVISIONAL)
 NEEDS_SWAP_SAME_LEFT = "OK · the new sentence stays"
 # SWAP-ASK (PROVISIONAL): the ask's tick and its answers' done lines
-NEEDS_SWAP_ASK_EVERY = "Use this every time"
-NEEDS_SWAP_ASK_EVERY_TIP = "Your answer becomes Settings › Flags › Cards Surasura didn't make"
-NEEDS_SWAP_ASK_NEW = "A new card · Surasura makes it from a better sentence"
-NEEDS_SWAP_ASK_SAME = "Same card · Surasura gives it a better sentence and keeps its reviews"
-NEEDS_SWAP_ASK_KEPT = " · from now on too (Settings › Flags › Cards Surasura didn't make)"
-NEEDS_SWAP_ASK_GONE = "Already answered · nothing changed"
-NEEDS_SWAP_ASK_DROPPED = "No swap for 「{word}」 · its card stays as it is"         # SWAP-ASK s3: the ✕ (Undo asks again)
-NEEDS_SWAP_ASK_DROPPED_N = "No swap for {n:,} cards · they stay as they are"
-NEEDS_SWAP_ASK_GONE_KEPT = "Already answered · your answer is kept for next time (Settings › Flags)"
+NEEDS_SWAP_MEND_BUSY = "Suspending…"                   # SWAP-KEEP s4 (PROVISIONAL): earlier swaps' pairs
+NEEDS_SWAP_MEND_DONE = "⏸ Older cards suspended: {n:,}"
+NEEDS_SWAP_MEND_UNDO = ("Undo all", "Every older card back in your reviews")
+NEEDS_SWAP_MEND_BACK = "Older cards back in your reviews: {n:,}"
+NEEDS_SWAP_MEND_NO = "Both cards kept · not asked again"
+NEEDS_SWAP_MEND_NONE = "Nothing to suspend · the older cards are out of your reviews already"
 NEEDS_SWAP_DELETED_UNDONE = "Undone · the new card is gone; the old one stays deleted"            # FS-2 2 (PROVISIONAL)
 NEEDS_SWAP_ROW_UNDONE = "Undone · 「{word}」 is back as it was"                                    # RR-G2HMMV (2)
 NEEDS_SWAPS_UNDONE = "Undone · {n:,} swaps are back as they were"

@@ -350,7 +350,7 @@ class Worker:
         NOW — `journey_render.build` over this file's estimate (its new words, the same as the score's) with, for each
         word, the line its card would be cut from (the pick's: the i+1 line first) and its next lines here. Read from
         the answers kept (the score asked this file already: nothing is worked out again) and the page's own tables;
-        **writes nothing** — the door's thread writes the page. `scope`: the head's `scope` (SHAPE 1.3) the request
+        **writes nothing** — the door's thread writes the page. `scope`: the head's `scope` (SHAPE 1.4) the request
         names ({"kind": "study", "site", "video", "title", "url", "in_library", "item"}). -> {"elements": the page's
         data elements as text (`journey_render.elements`), "words", "n_new_top", "known_pct", "known", "counted", "ks"}
         or {"reason": "no-plan"} (no Generate yet) / {"reason": "none"} (no new word)."""

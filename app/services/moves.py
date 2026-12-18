@@ -2227,7 +2227,7 @@ def _refused(change, out):
     if change.kind == "import_finished":
         return _skips(out) >= len(change.items) + len(change.added)
     if change.kind == "read_finished":              # FINISHED-VIDEOS E8: nothing of it left (taken out meanwhile)
-        return not out.items and not getattr(out, "roots", None)
+        return not out.items and not getattr(out, "roots", None) and not getattr(out, "unlinked", 0)
     if change.kind in ("split", "join", "ungroup"):
         return _skips(out) >= len(change.pieces["items"])
     if change.kind == "rename_piece":               # LM11: renamed again since

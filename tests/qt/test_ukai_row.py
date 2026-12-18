@@ -1,5 +1,5 @@
 """鵜 Ukai's row in Settings › Connections › Houseki tools (UKAI-S2, Ukai SPEC U9): whether Ukai is paired, and
-*Forget Ukai* — shown only while the door's Ukai class is on (`door.EXTENSION_ON`, off until Ukai 1.0) and its module
+*Forget Ukai* — shown only while the door's Ukai class is on (`door.EXTENSION_ON`, on since 3.0.28) and its module
 is here.
 
 What a wrong answer would cost a learner: a row for an extension that can't pair yet (off, it must not show at all); a
@@ -66,14 +66,16 @@ def _forget(page):
 
 
 def test_while_off_the_row_never_shows_and_the_page_finds_no_ukai(qapp, monkeypatch):
-    """Off (the default until Ukai 1.0): the page's own look finds no `ukai_on`, so the row's `when` hides it — and
-    with the module gone, the same even while on."""
-    assert door.EXTENSION_ON is False
-    assert sp._ukai_on() == set()
+    """On as shipped (3.0.28: Ukai inside) the page's own look finds `ukai_on` and the row shows (the press that
+    chooses Ukai is on its panel); switched off, the row's `when` hides it — and with the module gone, the same even
+    while on."""
+    assert door.EXTENSION_ON is True
     row = next(r for r in catalog.ROWS if r.id == "ukai")
+    assert sp._ukai_on() == {"ukai_on"} and catalog.visible(row, {}, "ja", ON)
+    monkeypatch.setattr(door, "EXTENSION_ON", False)
+    assert sp._ukai_on() == set()
     assert not catalog.visible(row, {}, "ja", frozenset(EVERYTHING) | sp._ukai_on())
     monkeypatch.setattr(door, "EXTENSION_ON", True)
-    assert sp._ukai_on() == {"ukai_on"} and catalog.visible(row, {}, "ja", ON)
     import importlib.util
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "modules.ukai" else real(name, *a))
@@ -143,10 +145,13 @@ def test_forget_unpairs_at_once_says_so_and_the_row_turns(qapp, fakes, tmp_path)
     pairing = up.Pairing(None, where=str(where))
     page, shell = _make(fakes, tmp_path, pairing)
     pairing._changed = shell.bridge.ukai_changed            # the window's wiring (`ShellWindow.ukai_extension`)
+    chosen = []
+    shell.want_ukai = chosen.append                         # (UKAI-SETUP: the door stops listening for Ukai)
     assert wait_until(lambda: not _forget(page).isHidden())
     _forget(page).click()
     assert wait_until(lambda: S.UKAI_FORGOTTEN in shell.bar_line.lines)
     assert pairing.pairing() is None and not where.exists()
+    assert chosen == [False], "no pairing left: the learner's choice of Ukai let go, the door's listener closed"
     assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED and _forget(page).isHidden())
     page.close()
 
@@ -165,9 +170,12 @@ def test_a_forget_whose_file_cant_go_says_unpaired_until_surasura_closes(qapp, f
         return real(path)
 
     monkeypatch.setattr(up.os, "remove", held)
+    chosen = []
+    shell.want_ukai = chosen.append
     _forget(page).click()
     assert wait_until(lambda: any(line.startswith(S.UKAI_FORGET_STUCK.split("{")[0]) for line in shell.bar_line.lines))
     assert S.UKAI_FORGOTTEN not in shell.bar_line.lines
+    assert chosen == [], "the pairing's file is still there: the next start still listens (Ukai stays paired)"
     assert pairing.pairing() is None, "this session is unpaired all the same"
     assert wait_until(lambda: _mark(page).words() == S.UKAI_NOT_PAIRED)
     page.close()

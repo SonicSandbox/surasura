@@ -278,21 +278,24 @@ def test_a_word_held_for_its_long_sentences_is_sent_from_a_later_file_with_a_sho
 def test_no_book_card_goes_past_never_longer_than_and_each_word_it_holds_back_says_so():
     # why (B2 on RR-LONGSENT's real case): 蜘蛛の糸's two parts, every word new — at Length 14–25 and a cap of 100,
     # 34 + 16 cards went past 100 without the cap, 32 + 15 of them words with no shorter sentence in their part: no
-    # card past 100 now, each of those held as too long; every other word sent as before
-    for path, waits in ((SPIDER_1, 32), (SPIDER, 15)):
+    # card past 100 now, each of those held as too long. One card a line (ONE-LINE, 2026-12-17: *every new word* too):
+    # a word held as too long has no sentence within 100 that another word's card doesn't already hold
+    for path in (SPIDER_1, SPIDER):
         read, tokens = cues.reading(path, "ja")
-        lengths = {}
+        lines = {}
         for t in tokens:
-            lengths.setdefault((t.lemma, t.reading), []).append(len(pick.book_line(read[t.cue].text or "")))
+            lines.setdefault((t.lemma, t.reading), set()).add(pick.book_line(read[t.cue].text or ""))
         uncapped = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 0),
                              skip_single=False)
         got = pick.pick(read, tokens, "ja", lambda k: False, mode="unknown", sentence_length=(14, 25, 100),
                         skip_single=False)
         assert max(len(w["line_text"]) for w in got["words"]) <= 100
-        held = _too_long(got)
-        assert len(held) == waits and all(min(lengths[(w["word"], w["reading"])]) > 100 for w in got["not_offered"]
-                                           if w["reason"] == "too-long")
-        assert {w["word"] for w in uncapped["words"]} - set(held) == {w["word"] for w in got["words"]}
+        assert _too_long(got) and not _too_long(uncapped)
+        carded = {w["line_text"] for w in got["words"]}
+        assert all(len(line) > 100 or line in carded for w in got["not_offered"] if w["reason"] == "too-long"
+                   for line in lines[(w["word"], w["reading"])])
+        named = lambda out: {w["word"] for w in out["words"]} | {w["word"] for w in out["not_offered"]}  # noqa: E731
+        assert named(uncapped) == named(got), "every word is sent or says why, with the cap or without"
 
 
 def test_a_154_character_sentence_makes_no_card_past_a_cap_of_100(tmp_path):

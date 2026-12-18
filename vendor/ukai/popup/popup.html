@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ukai</title>
+<link rel="stylesheet" href="../ui/ukai.css">
+<style>
+  body{width:360px}
+  #stats p{margin:0 0 8px}
+  .band-ok{color:var(--ok)} .band-warn{color:var(--warn)}
+  /* the season walk stays a plain button beside Send (its own box since the send's parts are wrapped) */
+  #found > #seasonBtn{background:var(--raised);border-color:var(--line-hi);color:var(--ink)}
+  #found > #seasonBtn:hover{background:var(--raised);border-color:var(--accent)}
+</style>
+<div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>to Surasura</span><button id="opts" class="icon" data-hint="Settings" aria-label="Settings">⚙</button></div>
+<div class="page">
+<div id="stats" hidden></div>
+<div id="pair" hidden></div>
+<div id="yt" hidden></div>
+<div id="mining" hidden></div>
+<div id="main">
+  <div id="none" hidden></div>
+  <section id="found" hidden>
+    <div id="sendParts">
+    <label>Subtitle track <select id="track"></select></label>
+    <label>Title <input id="title"></label>
+    <label>Show <input id="show" placeholder="(empty for a film)"></label>
+    <div class="row"><label>Season <input id="season" type="number" min="0"></label>
+    <label>Episode <input id="episode" type="number" min="0"></label></div>
+    <div id="detected" class="muted"></div>
+    <button id="send">Send to Surasura</button>
+    </div>
+    <button id="seasonBtn" hidden></button>
+  </section>
+  <div id="msg" hidden></div>
+  <div id="queue" class="muted"></div>
+</div>
+</div>
+<script src="../ui/hint.js"></script>
+<script src="../src/debug.js"></script>
+<script src="../src/delivery.js"></script>
+<script src="../src/youtube.js"></script>
+<script src="../src/stats.js"></script>
+<script src="../src/hosts.js"></script>
+<script src="../src/auto.js"></script>
+<script src="pair.js"></script>
+<script src="mining.js"></script>
+<script src="popup.js"></script>

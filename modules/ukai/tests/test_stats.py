@@ -321,7 +321,7 @@ def opened(run, at, tmp_path, monkeypatch):
     monkeypatch.setattr(door, "EXT_PORT", _free_port())
     ext = door.Extension(ukai.routes(writer=lambda: held["writer"], settings=lambda: held["settings"]),
                          lambda: (ORIGIN, TOKEN))
-    d = door.Door({}, str(tmp_path / "results"), extension=ext).start()
+    d = door.Door({}, str(tmp_path / "results"), listen=True, extension=ext).start()
     yield d, held
     d.stop()
 
@@ -476,7 +476,7 @@ def test_an_automatic_adds_line_is_new_arrivals_own_estimate_counted_once(run, a
     with pytest.MonkeyPatch.context() as mp:                            # the route wired as the window wires it
         mp.setattr(door, "EXTENSION_ON", True)
         mp.setattr(door, "EXT_PORT", _free_port())
-        d = door.Door({}, os.path.join(run.root, "door-results"), extension=ext).start()
+        d = door.Door({}, os.path.join(run.root, "door-results"), listen=True, extension=ext).start()
         try:
             status, line = _get(d, f"/v1/stats/youtube/{AUTO}")
             line.pop("settings")                        # (Ukai's options ride along: UKAI-SYNC-2WAY)
@@ -524,7 +524,7 @@ def test_while_an_automatic_adds_transcript_downloads_the_line_says_so(run, at):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(door, "EXTENSION_ON", True)
         mp.setattr(door, "EXT_PORT", _free_port())
-        d = door.Door({}, os.path.join(run.root, "door-results"), extension=ext).start()
+        d = door.Door({}, os.path.join(run.root, "door-results"), listen=True, extension=ext).start()
         try:
             assert _post(d, "/v1/youtube", {"schema": 1, "urls": [f"https://www.youtube.com/watch?v={coming}"]}) == \
                 (200, {"ok": True, "queued": 1})

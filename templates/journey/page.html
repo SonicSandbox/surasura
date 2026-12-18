@@ -235,7 +235,7 @@ button.st { cursor:pointer; border-radius:50%; } button.st:hover { background:va
 .flagp .why { font-size:11.5px; color:var(--ink-dim); }
 .empty { max-width:520px; margin:80px auto; text-align:center; color:var(--ink-dim); }
 .empty h2 { color:var(--ink); font:700 20px var(--f-ui); }
-/* ▶ Study this now (UKAI-SCORE §8, SHAPE 1.3's `scope`): one title's banner above the body, and each line's time in it */
+/* ▶ Study this now (UKAI-SCORE §8, SHAPE 1.4's `scope`): one title's banner above the body, and each line's time in it */
 .scope { flex:none; display:flex; align-items:center; gap:12px; padding:9px 18px; background:var(--accent-wash); border-bottom:1px solid var(--accent-deep); transition:opacity var(--slow) var(--ease); }
 .scope .sc { min-width:0; } .scope .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .scope .m { color:var(--ink-meta); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -295,7 +295,7 @@ const EPS = HEAD.eps, SHOWS = HEAD.shows, CH = HEAD.chunks;
 const STONES = JSON.parse(($("j-stones") || { textContent: "{}" }).textContent || "{}");
 const RANK = { known: 1, ignore: 2 };
 const TIER = ["Now", "Soon", "6+ Months"];
-/* ▶ Study this now (UKAI-SCORE §8; SHAPE 1.3, the head's `scope`): one title's page, opened from 鵜 Ukai. A title not
+/* ▶ Study this now (UKAI-SCORE §8; SHAPE 1.4, the head's `scope`): one title's page, opened from 鵜 Ukai. A title not
    in the library (OUTSIDE) has no stone, pre-studied, ⇄ or ⚑ (they belong to a library episode); ✓ Known / Ignore work
    as on the journey. A head without `scope` draws exactly as before. */
 const SCOPE = HEAD.scope && typeof HEAD.scope === "object" && HEAD.scope.kind === "study" ? HEAD.scope : null;
@@ -1642,7 +1642,7 @@ const HELP = {
   lines: [["Sentences", ["★ at a sentence's right: it is on your card — your Anki card holds it.", "☆ (dashed): Surasura's pick — the card to be made: the sentence it takes, while the word has no card.", "⧗ card asked · the spinner: making its card · ! in a ring: no card yet. Hover one for what it waits for.", "The rest follow in your list's ranking.", "▶ plays the line where your file can be played here.", "With Always include one with audio on, a line with no audio shows a muted speaker: its card takes one you can hear."]], ["Under each line", ["Its kind (anime, book, YouTube…), the show and the episode.", "⚑ flags a line for Send report: you see it before anything is sent."]]],
   more: [["More", ["Forms you'll meet: the forms of the word in your content.", "Kanji: hover one for its meaning and readings."]]],
   tones: [["Tones", ["1 high · 2 rising · 3 dipping · 4 falling.", "A dot a syllable, in its tone's colour."]]],
-  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
+  rail: [["The rail", ["‹ › the episode before and after (PgUp / PgDn).", "The title opens the picker: every show, one row each.", "Ready to watch, on its top: the episodes with the fewest new words.", "The stone is the episode's state in Surasura; click it to mark it pre-studied."]], ["Marks", ["✦ high leverage · ⚖ lots soon, rare later · 文 a reading word.", "✓ known · ⊘ ignored, greyed in the list."]], ["Stones", ["Rock: no cards yet · raw gem: cards in Anki · cut gem: watched or read.", "The sheen and sparkle: pre-studied."]]],
 };
 function helpHtml(name) { return (HELP[name] || []).map(([h, items]) => `<h5>${esc(h)}</h5><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join(""); }
 function openHelp(name) { sheet("help-sheet", `<h3>${esc((HELP[name] || [["Help"]])[0][0])}</h3>${helpHtml(name)}`); }
@@ -1790,6 +1790,7 @@ const page = {
   count: () => EPS.length,
   ep: (i) => { const e = EPS[i]; return { i, id: e[0], name: e[1], title: e[2], part: epPart(i), show: e[3], tier: e[4], kind: e[5], pct: epPct(i), new: e[7], state: e[9], watched: isWatched(i), missing: (e[10] & 2) === 2, cards: (e[10] & 4) === 4, ready: isReady(i), pre: preOf(i), gem: gemOf(i) }; },
   shows: () => SHOWS, finished: () => HEAD.finished || [], tiers: TIER,
+  readyList: () => (HEAD.ready_list || []).filter(([i]) => i >= 0 && i < EPS.length && !isWatched(i)),   // Ready to watch: [[episode, new words]], watched here dropped
   where: () => { const s = seq(S.ep); return { ep: S.ep, wi: S.wi, end: !!s && S.wi >= s.length }; },
   filter: () => ({ index: S.filter, name: FILTERS[S.filter][0], order: S.order }),
   words: (i) => {                                     // this episode's words in view, or null until its chunk is in

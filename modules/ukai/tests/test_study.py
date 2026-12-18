@@ -98,7 +98,7 @@ def test_a_title_outside_the_library_opens_the_journeys_page_on_the_scores_own_w
     assert _files(run.root, "local/") == before                         # nothing of his written
     assert os.listdir(study.folder()) == [os.path.basename(page)]       # the one page, no temp left
     head, words = _head(page)
-    assert len(head["eps"]) == 1 and head["minor"] >= 3
+    assert len(head["eps"]) == 1 and head["minor"] >= 4
     scope = head["scope"]
     assert scope["kind"] == "study" and scope["in_library"] is False and scope["item"] is None
     assert scope["site"] == "netflix" and scope["video"] == NF_OUT and scope["title"] == scored.title

@@ -520,8 +520,9 @@ def near_lines(subtitle, words, folder, tight=False):
                 return subtitle
             before, after = (list(w.get("line_expansion") or ()) + [0, 0])[:2]
             start, end = cues[named][2], cues[named][3]
-            keep.update(i for i, c in enumerate(cues) if ((c[3] > start and c[2] < end) if tight     # overlapping
+            keep.update(i for i, c in enumerate(cues) if ((c[2] == start or c[3] > start and c[2] < end) if tight
                                                            else (c[3] >= start - NEAR_S and c[2] <= end + NEAR_S)))
+            keep.add(named)                 # the named line itself, whatever its length or expansion
             keep.update(range(max(0, named - int(before) - rows), min(len(cues), named + int(after) + rows + 1)))
     except (TypeError, ValueError, AttributeError):      # an entry this can't read: the whole file, as before
         return subtitle

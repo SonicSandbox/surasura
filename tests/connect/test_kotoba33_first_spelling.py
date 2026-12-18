@@ -7,7 +7,9 @@ on the same file, with a copy holding only its own lines (`runfile.near_lines(ti
 place. The fake Anki Miner models the merge (plan "spellings"). Real lines from `tests/Test Resources/ja/first_spelling/`
 and the Chinese night market; never a live Anki.
 """
+import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,10 +76,10 @@ def mine(tmp_path, fake_miner, monkeypatch):
     video = tmp_path / "第01話.mkv"
     video.write_bytes(b"\x1aE\xdf\xa3")                 # the fake never opens it
 
-    def run(words, subtitle=SAMPLE):
-        return anki_miner.mine_batch(fake_miner.path, "ja", "job-1", str(video), subtitle, words,
+    def run(words, subtitle=SAMPLE, media=video, **kw):
+        return anki_miner.mine_batch(fake_miner.path, "ja", "job-1", str(media), subtitle, words,
                                      fields.from_export(LAPIS_EXPORT), "Surasura", str(tmp_path / "runs" / "job-1"),
-                                     "http://127.0.0.1:9")
+                                     "http://127.0.0.1:9", **kw)
     return run
 
 
@@ -125,3 +127,84 @@ def test_a_tight_copy_keeps_the_lines_its_expansion_adds():
         lines = [t for _a, _z, t in _srt_lines(got)]
     assert lines == [FIRST, "冷やした豆腐の上に、削りたての鰹節とねぎをたっぷりのせてください。",
                                 "最後に醤油をかけたら完成です。"]
+
+
+def test_a_tight_copy_keeps_a_zero_length_named_line_and_the_line_tied_at_its_start(tmp_path):
+    # why: a cue whose end is its start overlaps nothing, yet it is the card's line, and a cue starting at the same
+    # instant is the same moment on screen (a tie at one start) — the copy keeps both and nothing before or after
+    path = tmp_path / "tie.srt"
+    path.write_text("1\n00:00:01,000 --> 00:00:03,500\nかつお節を用意します。\n\n2\n00:00:06,500 --> 00:00:06,500\n"
+                    "削りたての鰹節です。\n\n3\n00:00:06,500 --> 00:00:09,000\nねぎもたっぷりのせてください。\n\n"
+                    "4\n00:00:11,000 --> 00:00:13,500\n最後に醤油をかけたら完成です。\n", encoding="utf-8")
+    got = runfile.near_lines(str(path), [{"word": "鰹節", "line_start": 6.5}], str(tmp_path / "out"), tight=True)
+    assert [t for _a, _z, t in _srt_lines(got)] == ["削りたての鰹節です。", "ねぎもたっぷりのせてください。"]
+
+
+def test_a_set_phrase_or_a_compounds_part_is_never_handed_apart():
+    # why: Anki Miner names a set phrase or a compound by itself, never merged into a word's other spelling — only a
+    # plain word's first plain use counts (a phrase use of かつお節 before it is not its first spelling)
+    def use(front, phrase=None, inside=False):
+        return SimpleNamespace(front=front, phrase=phrase, inside=inside)
+    plain, phrase, part = use("鰹節"), use("鰹節", phrase="鰹節を削る"), use("鰹節", inside=True)
+    assert pick.first_spelling([use("かつお節"), plain], plain) == "かつお節"
+    assert pick.first_spelling([use("かつお節"), phrase], phrase) is None
+    assert pick.first_spelling([use("かつお節"), part], part) is None
+    assert pick.first_spelling([use("かつお節", phrase="かつお節を削る"), plain], plain) is None
+
+
+def test_a_tight_copy_holds_no_earlier_line_writing_the_word_or_its_stem(tmp_path):
+    # why: the wide copy keeps the first line writing the word and the lines writing its stem before it (Anki Miner's
+    # first-met order); handed apart, those are the lines that would put another spelling before its own
+    path = tmp_path / "hiyasu.srt"
+    path.write_text("1\n00:00:01,000 --> 00:00:03,000\n冷やした麦茶もあります。\n\n2\n00:00:04,000 --> 00:00:06,000\n"
+                    "今日は冷奴を作ります。\n\n3\n00:00:06,500 --> 00:00:10,500\n豆腐をよく冷やしたら完成です。\n",
+                    encoding="utf-8")
+    words = [{"word": "冷やす", "surface": "冷やした", "line_start": 6.5}]
+    got = runfile.near_lines(str(path), words, str(tmp_path / "out"), tight=True)
+    assert [t for _a, _z, t in _srt_lines(got)] == ["豆腐をよく冷やしたら完成です。"]
+
+
+def test_the_apart_episode_takes_the_shows_tags_and_the_audio_file(mine, fake_miner, tmp_path):
+    # why: its card is the episode's like the others — the show's first-met and sentence tags, and an audiobook's or a
+    # podcast's sound file as audio (its clips cut from it), never sent as a video
+    fake_miner.plan(app=APP, features=["word-from-line", "audio-episodes"], spellings={"鰹節": ["かつお節"]})
+    words = _pick(SAMPLE, "ja", {"鰹節", "醤油"}, used=[FIRST])
+    sound = tmp_path / "第01話.mp3"
+    sound.write_bytes(b"ID3")
+    mine(words, media=sound, show="ごちそうさん", place=(1, 1))
+    own, apart = fake_miner.run_files()[0]["episodes"]
+    assert apart["tags"] == own["tags"] and len(own["tags"].split()) == 3
+    assert apart["audio_file"] == own["audio_file"] == str(sound) and "video_file" not in apart
+
+
+def test_a_books_reading_is_never_split(mine, fake_miner, tmp_path):
+    # why: a book or a text goes as one reading episode, each word by its sentence (no subtitle file to copy): the
+    # first spelling only matters to a subtitle's episode
+    fake_miner.plan(app=APP, features=["word-from-line", "reading"], spellings={"鰹節": ["かつお節"]})
+    words = _pick(SAMPLE, "ja", {"鰹節", "醤油"}, used=[FIRST])
+    assert any(w["first_spelling"] for w in words)
+    text = tmp_path / "cooking.txt"
+    text.write_text("かつお節を用意します。冷やした豆腐の上に、削りたての鰹節とねぎをたっぷりのせてください。"
+                    "最後に醤油をかけたら完成です。", encoding="utf-8")
+    mine(words, subtitle=None, media=text, reading=str(text))
+    (episode,) = fake_miner.run_files()[0]["episodes"]
+    assert "reading_file" in episode and len(episode["words"]) == 2
+
+
+def test_swaps_render_hands_the_word_its_line_apart(tmp_path, monkeypatch):
+    # why: Swap's new sentence is rendered by the same Anki Miner from the same file — with the earlier かつお節 in it
+    # the word would be merged away there too
+    monkeypatch.setattr(anki_miner, "preflight", lambda *a, **k: ({"app": APP, "features": ["render", "word-from-line"]},
+                                                                  "p1"))
+    sent = []
+
+    def api(path, args, **_kw):
+        with open(args[1], encoding="utf-8") as f:
+            sent.append(json.load(f))
+        return {"ok": True, "runs": [{"run_id": "j7-1", "ok": True, "file": "render-001.json"}]}
+    monkeypatch.setattr(anki_miner, "api", api)
+    monkeypatch.setattr(anki_miner, "read_result", lambda *a: {"words": []})
+    (word,) = _pick(SAMPLE, "ja", {"鰹節"}, used=[FIRST])
+    anki_miner.render_line("am.exe", "ja", "j7", str(tmp_path / "ep.mkv"), SAMPLE, [word],
+                           fields.from_export(LAPIS_EXPORT), "Surasura", str(tmp_path / "run"))
+    assert _sent_lines(sent[0]["episodes"][0]) == ["冷やした豆腐の上に、削りたての鰹節とねぎをたっぷりのせてください。"]

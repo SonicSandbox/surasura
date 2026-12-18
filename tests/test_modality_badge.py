@@ -42,6 +42,8 @@ def test_reading_is_a_filter_option_and_the_filter_key_reaches_it(page):
     be menu-only)."""
     assert 'const FILTERS = [["All words", 0], ["✦ only", 1], ["⚖ only", 2], ["文 only", 4]];' in page
     assert 'setFilter((S.filter + 1) % FILTERS.length)' in page
+    assert "if (bit) { const w = wordNow(id); if (!w) return null; if (!(w[6] & bit)) continue; }" in page, \
+        "the filter keeps only the words whose marks carry its bit"
 
 
 # --- end to end ------------------------------------------------------------------------------- #

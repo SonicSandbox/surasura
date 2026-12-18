@@ -285,3 +285,16 @@ def test_half_and_full_width_normalise_together():
     assert rs_norm("ＳＮＯＷ") == rs_norm("snow")
 
 
+
+
+def test_a_query_finds_a_word_by_any_part_of_its_spellings_readings_or_forms(project_root):
+    """The page's search: the query folded and trimmed, found inside each word's folded index line (its lemma,
+    spelling, reading, kana and Forms joined) — so 食べよ finds 食べる by its Forms, たべ by its reading."""
+    with open(os.path.join(project_root, "templates", "journey", "page.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert "q = fold(q).trim();" in page and "if (a[j].includes(q))" in page
+    assert 'fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])].join("\\u0001"))' in page
+    line = rs_norm("\u0001".join(["食べる", "", "タベル", "", "食べ", "食べよ"]))
+    for query in ("食べよ", " たべ ", "ﾀﾍﾞﾙ"):
+        assert rs_norm(query).strip() in line, query
+    assert rs_norm("飲む").strip() not in line

@@ -204,7 +204,8 @@ def test_a_memo_of_another_shape_is_placed_again_never_trusted(tmp_path):
 def test_a_memo_an_older_build_placed_is_placed_again_by_the_newer_rule(tmp_path):
     """LINEUP-NEAREST: a learner's memo kept by a build that placed lines by the older rule (its stamp the files' alone,
     the files unchanged since) — a line it put on another line's cue would keep that ▶ until the audiobook changed.
-    The stamp carries the rule (`lineup.PLACE_RULE`): such an entry is placed again, once."""
+    The stamp carries the rule (`lineup.PLACE_RULE`): such an entry is placed again, once. LINEUP-CUE (rule 3): a memo
+    LINEUP-NEAREST's build kept (rule 2: a line's short first clause cut off) is placed again too."""
     book = _book("ja", tmp_path)
     line = book["lines"][5]
     _render(tmp_path, "ja", book, [line])
@@ -213,12 +214,13 @@ def test_a_memo_an_older_build_placed_is_placed_again_by_the_newer_rule(tmp_path
     [key] = memo
     files, stats, rule = json.loads(memo[key]["stamp"])
     assert rule == lineup.PLACE_RULE
-    memo[key]["stamp"] = json.dumps([files, stats], ensure_ascii=False)        # (the stamp as the older build wrote it)
-    memo[key]["lines"] = {line: [book["files"][0], 1.0, 2.0]}               # (another line's cue, as it placed it)
-    path.write_text(json.dumps(memo, ensure_ascii=False), encoding="utf-8")
-    got = _lines_of(_render(tmp_path, "ja", book, [line]))[line]
-    assert got[0] == "0/02.mp3" and got[1:3] == _cue(book["srts"][1], line)
-    assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]
+    for older in ([files, stats], [files, stats, 2]):                      # (before LINEUP-NEAREST; LINEUP-NEAREST's)
+        memo[key]["stamp"] = json.dumps(older, ensure_ascii=False)          # (the stamp as the older build wrote it)
+        memo[key]["lines"] = {line: [book["files"][0], 1.0, 2.0]}           # (another line's cue, as it placed it)
+        path.write_text(json.dumps(memo, ensure_ascii=False), encoding="utf-8")
+        got = _lines_of(_render(tmp_path, "ja", book, [line]))[line]
+        assert got[0] == "0/02.mp3" and got[1:3] == _cue(book["srts"][1], line), older
+        assert json.loads(path.read_text(encoding="utf-8"))[key]["lines"][line][0] == book["files"][1]
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -249,3 +251,14 @@ def test_a_book_line_marked_silent_keeps_its_mark_with_its_own_play_row(tmp_path
             for line in word[9] or ():
                 marks[line[0]] = (line[2], line[4] if len(line) > 4 else None)
     assert marks[second] == (_cue(book["srts"][1], second)[0], 1)
+
+
+def test_book_lines_places_with_one_listener_a_render(tmp_path, monkeypatch):
+    """LINEUP-CUE: the render hands `span` the pause listener (a shared cue's edge snapped to the pause), one a render
+    (each stretch read once, ffmpeg looked for once)."""
+    book = _book("ja", tmp_path)
+    made, seen, span = [], [], lineup.span
+    monkeypatch.setattr(lineup, "listener", lambda settings=None: made.append(object()) or made[-1])
+    monkeypatch.setattr(lineup, "span", lambda line, found, hear=None: seen.append(hear) or span(line, found, hear))
+    _render(tmp_path, "ja", book, book["lines"][4:6])
+    assert len(made) == 1 and seen and all(h is made[0] for h in seen)

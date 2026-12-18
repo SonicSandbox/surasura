@@ -24,8 +24,8 @@ from app.connect import add_audio, lineup
 
 RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Test Resources")
 
-# The book's lines: (said alone early, said over four cues forty minutes in, in the book but never said, the cue the
-# second line's clip starts at (its first cue MIN_CHARS or longer), the one it ends at, a word of the second line)
+# The book's lines: (said alone early, said over four cues forty minutes in, in the book but never said, the second
+# line's first cue MIN_CHARS or longer, its last, a word of the second line)
 LINES = {
     "ja": ("「峨眉山に棲む鉄冠子！」", "しかし、なぜこの老人は『峨眉山に棲む鉄冠子』を名乗るのか。",
            "杜子春は『峨眉山に棲む鉄冠子』の弟子になりました。", 8, 8, "鉄冠子"),
@@ -44,13 +44,13 @@ def _cues(language):
 @pytest.mark.parametrize("language", ["ja", "zh"])
 def test_a_line_holding_a_name_said_alone_earlier_plays_its_own_cues_not_the_first_anywhere(language):
     """Red before: the line forty minutes in played cue 3 (9.0 s, the name shouted alone) — the book's first cue
-    inside it. Its own cues (6–9) say all of it; its clip is theirs (from its first cue MIN_CHARS or longer: how a
-    line's head is played is LINEUP-CUE's question, not this one)."""
+    inside it. Its own cues (6–9) say all of it; its clip is theirs, from its first to its last (LINEUP-CUE: the short
+    ones join whole)."""
     found = _cues(language)
     book = lineup.Book(found)
     alone, line, _skipped, first, last, _word = LINES[language]
     by_n = {c.unit: c for c in found}
-    assert lineup.span(line, book) == (by_n[first].audio, by_n[first].start, by_n[last].end)
+    assert lineup.span(line, book) == (by_n[6].audio, by_n[6].start, by_n[9].end)      # (all four: short ones too)
     assert lineup.span(line, found) == lineup.span(line, book)             # (a plain list: the same answer)
     assert lineup.span(line, book)[1] >= 2460.0                           # forty minutes in, never 9.0 s
     assert lineup.span(alone, book) == (by_n[3].audio, 9.0, 10.4)         # said alone: its first cue, as before
@@ -129,7 +129,7 @@ def test_a_line_said_whole_later_beats_a_part_of_it_said_earlier_ja_and_zh():
         assert lineup.span(whole, found) == ("a.m4b", 2.0, 2.9)
         head, tail = whole[:len(whole) - len(part)], part          # the line said over two cues, later
         found = _book_of(part, other, head, tail)
-        assert lineup.span(whole, found) == ("a.m4b", 3.0, 3.9)
+        assert lineup.span(whole, found) == ("a.m4b", 2.0, 3.9)     # (its short head joins: LINEUP-CUE)
 
 
 @pytest.mark.parametrize("language", ["ja", "zh"])
@@ -150,7 +150,7 @@ def test_a_line_that_is_its_own_cue_never_plays_an_earlier_line_holding_its_word
     earlier = {"ja": "おれこそが、峨眉山に棲む仙人の一番弟子、杜子春だ", "zh": "我就是峨眉山上仙人的大弟子杜子春"}[language]
     line = "「" + head + "、" + tail + "。」"
     found = _book_of(earlier, other, head, tail)
-    assert lineup.span(line, found) == ("a.m4b", 2.0, 2.9)
+    assert lineup.span(line, found) == ("a.m4b", 2.0, 3.9)             # (its short tail joins: LINEUP-CUE)
     assert add_audio.place(line, form, found) == found[2]                    # red before: the earlier line's cue
     assert add_audio.place(line, tail, found) is None                       # (its own cue is too short to hold alone)
 
@@ -162,18 +162,18 @@ def test_the_same_line_said_twice_whole_plays_the_first_and_a_part_said_twice_no
     head, name, tail = "しかし", "峨眉山に棲む鉄冠子", "を名乗るのか"
     line = head + name + tail
     found = _book_of(head, name, tail, "まったく関係のない文章です", head, name, tail)
-    assert lineup.span(line, found) == ("a.m4b", 1.0, 1.9)
+    assert lineup.span(line, found) == ("a.m4b", 0.0, 2.9)       # (its short cues join: LINEUP-CUE)
     found = _book_of("おれは", name, "まったく関係のない文章です", "ええ", name, "了解です")
     assert lineup.span(line, found) is None and lineup.place(line, name, found) is None
     found = _book_of(head, name, "まったく関係のない文章です", name, tail, audio={0: "b.m4b"})
-    assert lineup.span(line, found) == ("a.m4b", 3.0, 3.9)       # (cue 0, the head, is in another file: 3 says more)
+    assert lineup.span(line, found) == ("a.m4b", 3.0, 4.9)       # (cue 0, the head, is in another file: 3 says more)
     found = _book_of(name, tail, "まったく関係のない文章です", name, audio={1: "b.m4b"})
     assert lineup.span(line, found) is None                       # (cue 1's tail is in another file: a tie)
     found = _book_of(name, "まったく関係のない文章です")
     assert lineup.span(line, found) == ("a.m4b", 0.0, 0.9)        # one place says part of it: as before
     twice = name + "ああ" + name + tail                              # the name twice in the line: its cue is
     found = _book_of("まったく関係のない文章です", "ああ", name, tail, "全然別の話をしよう", name)   # the second
-    assert lineup.span(twice, found) == ("a.m4b", 2.0, 2.9)       # (where its neighbours go on with the line)
+    assert lineup.span(twice, found) == ("a.m4b", 1.0, 3.9)       # (where its neighbours go on with the line)
 
 
 def test_of_two_places_saying_the_line_whole_the_first_in_the_book_answers_its_own_cue_or_its_cues():
@@ -182,6 +182,6 @@ def test_of_two_places_saying_the_line_whole_the_first_in_the_book_answers_its_o
     head, rest = "しかし", "峨眉山に棲む鉄冠子を名乗るのか"
     line = head + rest
     found = _book_of(head, rest, "まったく関係のない文章です", line)
-    assert lineup.span(line, found) == ("a.m4b", 1.0, 1.9)
+    assert lineup.span(line, found) == ("a.m4b", 0.0, 1.9)       # (its short head joins: LINEUP-CUE)
     found = _book_of(line, "まったく関係のない文章です", head, rest)
     assert lineup.span(line, found) == ("a.m4b", 0.0, 0.9)

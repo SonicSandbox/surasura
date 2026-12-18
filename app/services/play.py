@@ -516,7 +516,7 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
         part = parts.get(ids.get(rel))
         if part is not None:
             books.setdefault(part[0], (part[1], part[2], {}))[2][rel] = lines
-    out, placed = {}, set()                     # placed: the line-up keys answered this render (the memo keeps those)
+    out, placed, hear = {}, set(), None      # placed: the line-up keys answered this render (the memo keeps those)
     trust = []
 
     def trusting():                             # (read once a render, only for an own subtitle's book)
@@ -559,8 +559,9 @@ def book_lines(language, asks, memo=None, library=None, trusted=None):
             missing = [line for line in want if line not in lines]
             if missing:
                 found = lineup.Book(lineup.cues(state))     # (read once: every line the memo lacks placed in it)
+                hear = hear or lineup.listener()        # (ffmpeg looked for at the first shared cue only)
                 for line in missing:
-                    where = lineup.span(line, found)
+                    where = lineup.span(line, found, hear)
                     lines[line] = list(where) if where else 0
             plays, ok = {}, {}                  # plays: {line: (audio, start, end)} a browser plays; ok: {audio file:
             for line in want:                   # it plays} — each file judged once a render, never once a line

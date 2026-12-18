@@ -374,6 +374,19 @@ def test_a_phrase_said_in_a_potential_form_is_named_by_its_dictionary_form(last,
     assert phrases.spellings(tokens, 0, 3, face.entry(0)) == (named, "顔を" + last[2])
 
 
+def test_a_phrase_the_dictionary_spells_in_a_potential_keeps_that_name(tokenizer):
+    """手間が省ける 'save trouble' is JMdict's own spelling, in the potential (UniDic's lemma is 省く): おかげで手間が省けた
+    stays 手間が省ける, never 手間が省く — while 顔を出す said 顔を出せなかった is 顔を出す."""
+    found_in = phrases.PhraseSet([["手間|が|省く", "テマ|ガ|ハブク", "cgc", "手間が省ける", "テマガハブケル"],
+                                  ["顔|を|出す", "カオ|ヲ|ダス", "cgc", "顔を出す", "カオヲダス"]])
+    named = []
+    for text in ("おかげで手間が省けた。", "ごめん、忙しくて顔を出せなかった。"):
+        sentence, tokens = next(tokenizer.tokenize_sentences(text))
+        ((start, end, index),) = found_in.find(tokens, sentence)
+        named.append(phrases.spellings(tokens, start, end, found_in.entry(index)))
+    assert named == [("手間が省ける", "手間が省け"), ("顔を出す", "顔を出せ")]
+
+
 def test_tally_and_table_count_what_the_list_counts():
     """One file's tally: each phrase's uses and spellings, and the uses its bound words give it; the table sums them
     under the rows' own keys, with the dictionary's spelling among the spellings."""

@@ -228,6 +228,7 @@ def test_a_fetch_is_pending_then_scored_and_never_twice_a_day(held, fetched):
     assert held["post"]("youtube", vid, {"schema": 1, "language": "ja"}) == {"pending": score.TRANSCRIPT}
     assert _settle(held, vid)["source"] == "download"
     held["post"]("youtube", vid, {"schema": 1, "language": "ja"})
+    _settle(held, vid)                                              # (a second fetch would run on its thread)
     assert len(fetched) == 1                                        # the day's fetch reused: no second call
     assert score.kept_transcript(vid) is not None                   # D3: Send lands this one
 
@@ -290,3 +291,68 @@ def test_the_routes_are_in_the_paired_set():
     assert any("/v1/score/" in k and k.startswith("POST") for k in table)
     assert any("/v1/score/" in k and k.startswith("GET") for k in table)
     assert any("/v1/study/" in k for k in table) and ukai.CONTRACT == 10
+
+
+def test_a_title_with_no_new_word_offers_no_study():
+    """▶ only when there is something to study: no new word (everything known) -> `study` false, the figure kept."""
+    got = score.shape(estimate([], [], n_new=0), 10, False, False, "page")
+    assert got["new"] == 0 and got["study"] is False and got["fresh"] is True and got["new_words"] == []
+
+
+def test_one_fetch_at_a_time_another_video_waits_and_the_same_one_is_pending(held, fetched, monkeypatch):
+    """Rung 3 runs one yt-dlp call at a time (the hold's pace): while one video's fetch runs, another's answers
+    *fetching another* (409), and the same video's ask again is the same `pending` — never *no captions* from the
+    record its own fetch claimed."""
+    import modules.youtube_downloader as yd
+    go, real = threading.Event(), yd.fetch_transcript
+
+    def slow(url, lang, folder):
+        go.wait(10)
+        return real(url, lang, folder)
+    monkeypatch.setattr(yd, "fetch_transcript", slow)
+    assert held["post"]("youtube", "Qm7xT2bLp9G", {"schema": 1, "language": "ja"}) == {"pending": score.TRANSCRIPT}
+    with pytest.raises(door.RouteError) as e:
+        held["post"]("youtube", "Qm7xT2bLp9H", {"schema": 1, "language": "ja"})
+    assert (e.value.status, e.value.message) == (409, score.RUNNING)
+    assert held["post"]("youtube", "Qm7xT2bLp9G", {"schema": 1, "language": "ja"}) == {"pending": score.TRANSCRIPT}
+    go.set()
+    assert _settle(held, "Qm7xT2bLp9G")["source"] == "download" and len(fetched) == 1
+
+
+def test_a_fetch_that_fails_still_counts_and_isnt_asked_again_today(held, fetched, monkeypatch):
+    """yt-dlp throwing is a call made all the same: the video's once-a-day and the day's cap count it, so a broken
+    video never runs a fetch at every popup open."""
+    import modules.youtube_downloader as yd
+    calls = []
+
+    def broken(url, lang, folder):
+        calls.append(url)
+        raise RuntimeError("yt-dlp exited 1")
+    monkeypatch.setattr(yd, "fetch_transcript", broken)
+    held["post"]("youtube", "Qm7xT2bLp9J", {"schema": 1, "language": "ja"})
+    _settle(held, "Qm7xT2bLp9J")
+    assert score.fetches(score.folder())["auto"] == 1
+    assert held["post"]("youtube", "Qm7xT2bLp9J", {"schema": 1, "language": "ja"}) == {"none": score.NO_CAPTIONS}
+    assert len(calls) == 1
+
+
+def test_a_hold_set_during_the_fetch_or_no_ytdlp_gives_the_claim_back(held, fetched, monkeypatch):
+    """No YouTube call made (the hold set meanwhile, yt-dlp not there): the video isn't spent for the day and the
+    day's count is as it was — the next open tries again."""
+    import modules.youtube_downloader as yd
+    for why in ("held", "no-ytdlp"):
+        monkeypatch.setattr(yd, "fetch_transcript", lambda url, lang, folder, why=why: ([], why))
+        held["post"]("youtube", "Qm7xT2bLp9K", {"schema": 1, "language": "ja"})
+        _settle(held, "Qm7xT2bLp9K")
+        record = score.fetches(score.folder())
+        assert record["auto"] == 0 and "Qm7xT2bLp9K" not in record["videos"]
+
+
+def test_todays_fetched_transcript_outlives_a_full_sweep(held, fetched):
+    """D3's transcript stays while the day's record names it, however many other videos are scored after it."""
+    held["post"]("youtube", "Qm7xT2bLp9L", {"schema": 1, "language": "ja"})
+    _settle(held, "Qm7xT2bLp9L")
+    for n in range(score.KEEP + 5):
+        held["post"]("netflix", f"7{n:07d}", body("ja"))
+    assert score.kept_transcript("Qm7xT2bLp9L") is not None
+    assert len([n for n in os.listdir(score.folder()) if n.endswith(".srt")]) <= score.KEEP

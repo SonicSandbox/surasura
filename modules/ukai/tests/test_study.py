@@ -323,6 +323,25 @@ def test_make_its_cards_with_no_library_or_a_bad_body_says_so():
             study.door_route(body, app)
 
 
+def test_make_its_cards_never_places_a_removed_video_and_a_youtube_send_keeps_the_hear_auto_rule(monkeypatch):
+    """🃏 on a video in Removed: refused in words (its trash row is no item to place); on a YouTube video not in, the
+    day's fetched transcript lands under the learner's `youtube_hear_auto` rule, as a Send from Ukai does."""
+    held = types.SimpleNamespace(language="ja", opener=types.SimpleNamespace(data_dir="x"), place=lambda *a, **k: 1)
+    values = {"youtube_hear_auto": True, "placing_rules": {}}
+    app = types.SimpleNamespace(services=types.SimpleNamespace(writer=held, settings=types.SimpleNamespace(
+        get=lambda: values)))
+    monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: (9, "x/a.txt", "a", None))
+    with pytest.raises(door.RouteError) as e:
+        study.door_route({"site": "youtube", "video": YT}, app)
+    assert e.value.kind == "removed"
+    asked = []
+    monkeypatch.setattr(study, "_library_file", lambda _h, _s, _v: None)
+    monkeypatch.setattr(score, "land_kept", lambda video, processed, settings=None: asked.append(settings))
+    with pytest.raises(door.RouteError):                                # nothing kept, no lines: nothing to add
+        study.door_route({"site": "youtube", "video": YT}, app)
+    assert asked == [values]
+
+
 def test_the_score_is_the_arrivals_estimate_and_after_send_the_arrivals_line_shows_the_same(run, at, tray, scored):
     """One source (spec §6's first bullet): the score's `new` and `pct` are the real worker's `n_new_top` and
     `known_pct` for the same file (its cached answer: never counted twice) — and once the same lines are sent (Ukai's

@@ -29,6 +29,7 @@ WAIT_S = 5.0                    # the route's wait (a cold worker's start fits)
 PLACE_LABEL = "鵜 ▶ Study this now: {title} first in NOW"         # (PROVISIONAL)
 NONE = "Nothing to study: score it first, or it has no new word."
 NO_PLAN = "Generate in Surasura once first."
+REMOVED = "It's in Removed: ↩ put it back first."                # (PROVISIONAL)
 SITE_NAMES = {"youtube": "YouTube", "netflix": "Netflix", "disneyplus": "Disney+"}
 
 
@@ -57,7 +58,7 @@ def write(elements, name, template=None):
     if at < 0 or template.find(journey_render.MARKER, at + 1) >= 0:
         raise ValueError("the journey's template must hold its data marker once")
     path = os.path.join(where, name)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"     # (two presses never share a temp file)
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(template[:at])
         f.write(elements)
@@ -202,20 +203,22 @@ def _transcript_from(kept, video, language, where):
         language, language), "browser")
     os.makedirs(where, exist_ok=True)
     stem = os.path.join(where, f"{downloader.slug(title)} [{video}]")
+    # The sidecar first, then the text, each whole then renamed: a scan that sees the .txt finds its cues beside it
+    with open(stem + SIDECAR_SUFFIX + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(downloader.build_sidecar(info, [(t, int(s)) for s, _e, t in cues]), f, ensure_ascii=False)
+    os.replace(stem + SIDECAR_SUFFIX + ".tmp", stem + SIDECAR_SUFFIX)
     with open(stem + ".txt.tmp", "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(stem + ".txt.tmp", stem + ".txt")
-    with open(stem + SIDECAR_SUFFIX, "w", encoding="utf-8") as f:
-        json.dump(downloader.build_sidecar(info, [(t, int(s)) for s, _e, t in cues]), f, ensure_ascii=False)
     return stem + ".txt"
 
 
-def _land_youtube(held, kept, video, rules, timeout=30.0):
+def _land_youtube(held, kept, video, rules, timeout=30.0, settings=None):
     """The video's transcript into the open library (the score's fetch of today, else one written from Ukai's lines),
     registered as the downloader's arrivals are (`windows.youtube_record`) -> its item id, or None."""
     from modules.ukai import score, stats
     processed = os.path.join(held.opener.data_dir, "Processed")
-    path = score.land_kept(video, processed)
+    path = score.land_kept(video, processed, settings)     # (its `youtube_hear_auto` rule, as a Send's)
     if path is None and (kept.get("body") or {}).get("cues"):
         path = _transcript_from(kept, video, held.language, os.path.join(processed, "YouTube", "Ukai"))
     if path is None:
@@ -245,18 +248,21 @@ def door_route(body, app):
     if site not in score.SITES or not isinstance(video, str) or not video:
         raise door.RouteError("site and video, please", "body")
     try:
-        rules = services.settings.get().get("placing_rules")
+        values = services.settings.get()
+        rules = values.get("placing_rules")
     except Exception:
-        rules = None
+        values, rules = {}, None
     rules = {str(k): v for k, v in rules.items()} if hasattr(rules, "items") else {}
     mine = _library_file(held, site, video)
     if mine is not None:
+        if mine[3] is None:                     # in Removed (its trash row's id): never placed from there
+            raise door.RouteError(REMOVED, "removed")
         item, title = mine[0], mine[2]
     else:
         kept = SCORES.get((held.language, site, video)) or {}
         title = kept.get("title") or video
         if site == "youtube":
-            item = _land_youtube(held, kept, video, rules)
+            item = _land_youtube(held, kept, video, rules, settings=values)
         else:
             sent = dict(kept.get("body") or {})
             if not sent.get("cues"):

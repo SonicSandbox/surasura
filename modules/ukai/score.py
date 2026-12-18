@@ -119,8 +119,9 @@ def _stamp(seconds):
 
 
 def write_srt(path, lines):
-    """The lines as one .srt, written whole then renamed (no half-written file is ever read)."""
-    tmp = path + ".tmp"
+    """The lines as one .srt, written whole then renamed (no half-written file is ever read; two writers of one video
+    never share a temp file)."""
+    tmp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         for n, (start, end, text) in enumerate(lines, 1):
             f.write(f"{n}\n{_stamp(start)} --> {_stamp(end)}\n{text}\n\n")
@@ -168,7 +169,7 @@ def fetches(where, now=None):
         got = None
     if not isinstance(got, dict) or got.get("day") != _today(now) or not isinstance(got.get("videos"), dict):
         return {"day": _today(now), "auto": 0, "videos": {}}
-    if isinstance(got.get("auto"), bool) or not isinstance(got.get("auto"), int):
+    if isinstance(got.get("auto"), bool) or not isinstance(got.get("auto"), int) or got["auto"] < 0:
         got["auto"] = 0
     return got
 
@@ -254,6 +255,7 @@ class Scores:
         self._lock = threading.Lock()
         self._kept = {}
         self._fetching = threading.Lock()       # one fetch at a time
+        self.fetching = None                    # ... the video it is for
 
     def put(self, key, answer, **facts):
         with self._lock:
@@ -287,15 +289,28 @@ def _ask(client, path, wait, on_late):
         return box.get("answer")
 
 
+def _spared(where, *names):
+    """What a sweep keeps besides the files it counts: `names` and today's fetched transcripts (D3 lands them at a
+    *Send*, and the day's record says they were found: never swept from under it)."""
+    return names + tuple(f"youtube-{v}" for v in fetches(where)["videos"])
+
+
 def score(scores, held, site, video, body, client, values, wait=WAIT_S, fetch=None):
     """The route's work: the scratch file written (or fetched), the worker asked, the answer shaped and kept."""
+    from app import door
     key = (held.language, site, video)
     sc = "sentences" if (values or {}).get("known_score") == "sentences" else "words"
-    where = folder()
+    try:
+        where = folder()
+    except OSError:
+        raise door.RouteError(NO_COUNTER, "busy", 503) from None
     if body["cues"] is not None:
         name = f"{site}-{video}.srt"
-        sweep(where, spare=(name,))
-        path = write_srt(os.path.join(where, name), body["cues"])
+        try:
+            sweep(where, spare=_spared(where, name))
+            path = write_srt(os.path.join(where, name), body["cues"])
+        except OSError:                         # (a disk full, the folder gone): busy, never a 500
+            raise door.RouteError(NO_COUNTER, "busy", 503) from None
         facts = dict(path=path, title=body["title"], body=body, source=body["source"])
         return _counted(scores, key, client, path, len(body["cues"]), body, sc, wait, facts)
     return (fetch or _fetch)(scores, key, video, body, client, values, sc, where, wait)
@@ -332,6 +347,8 @@ def _fetch(scores, key, video, body, client, values, sc, where, wait):
     until = youtube_hold.held(site=youtube_hold.YOUTUBE)
     if until:
         raise door.RouteError(youtube_hold.words(until), "refused", 409)
+    if scores.fetching == video:                # its fetch runs now: the same pending, never "no captions"
+        return {"pending": TRANSCRIPT}
     record = fetches(where)
     seen = record["videos"].get(video)
     if isinstance(seen, dict):                  # once a video a day: what the first fetch found
@@ -346,6 +363,7 @@ def _fetch(scores, key, video, body, client, values, sc, where, wait):
         raise door.RouteError(CAP.format(n=DAY_CAP), "cap", 409)
     if not scores._fetching.acquire(blocking=False):
         raise door.RouteError(RUNNING, "refused", 409)
+    scores.fetching = video
     pending = {"pending": TRANSCRIPT}
     scores.put(key, pending, title=body["title"], body=body, source="download")
 
@@ -353,14 +371,24 @@ def _fetch(scores, key, video, body, client, values, sc, where, wait):
         try:
             from modules.youtube_downloader import fetch_transcript
             here = os.path.join(where, f"youtube-{video}")
-            sweep(where, spare=(os.path.basename(here),))
+            sweep(where, spare=_spared(where, os.path.basename(here)))
             shutil.rmtree(here, ignore_errors=True)
-            txts, why = fetch_transcript(f"https://www.youtube.com/watch?v={video}", key[0], here)
-            got = fetches(where)
-            got["videos"][video] = {"found": bool(txts), "txt": os.path.relpath(txts[0], where).replace(os.sep, "/")
-                                    if txts else None}
+            got = fetches(where)                # claimed before the call: a fetch that fails still counts (once a
+            got["videos"][video] = {"found": False, "txt": None}       # video a day, the day's cap)
             if not body["press"]:
                 got["auto"] += 1
+            _keep_fetches(where, got)
+            try:
+                txts, why = fetch_transcript(f"https://www.youtube.com/watch?v={video}", key[0], here)
+            except Exception:
+                txts, why = [], "failed"
+            got = fetches(where)
+            if not txts and why in ("held", "no-ytdlp"):        # no YouTube call made: the claim given back
+                if got["videos"].pop(video, None) is not None and not body["press"]:
+                    got["auto"] = max(0, got["auto"] - 1)
+            else:
+                got["videos"][video] = {"found": bool(txts), "txt": os.path.relpath(txts[0], where).replace(
+                    os.sep, "/") if txts else None}
             _keep_fetches(where, got)
             if not txts:
                 scores.put(key, {"none": NO_CAPTIONS} if why != "held" else None, title=body["title"], body=body,
@@ -375,6 +403,7 @@ def _fetch(scores, key, video, body, client, values, sc, where, wait):
         except Exception:
             scores.put(key, None, title=body["title"], body=body, source="download")
         finally:
+            scores.fetching = None
             scores._fetching.release()
     threading.Thread(target=run, name="ukai-score-fetch", daemon=True).start()
     return pending

@@ -4,16 +4,18 @@ two newest, then Titles · Hours · Words & cards · Piyo — and the rail a pre
 section's name and figure, the vein under the open one, ‹ and ✕ back to the board. The page (`stats_page.StatsPage`)
 opens the section's slab under the rail; Esc and Back close it through the window's router (`register_overlay`),
 never the window. Every word is a label or a tooltip; the painted parts paint shapes only, in the theme's colours by
-name. No motion of its own: the swap is instant (the design's 260 ms fade is phase 2's, with its sweep entry)."""
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+name. No motion of its own: the swap is instant (the design's 260 ms fade is phase 2's, with its sweep entry); the
+milestone's glow is `stats_road.Glow`'s. Round 3 (DESIGN3.md): How far leads with the words known and the hours immersed,
+the milestone tile is the road (`stats_road.NextRoad`), Hours shows the newest finished covers."""
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
 from app import theme
-from app.qt import rows, strings, style
+from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
-from app.qt.stats_parts import Gem, Readout, label, n, outline, plural, px, set_text, show, size, stone
+from app.qt.stats_parts import Gem, label, n, plural, px, set_text, show, size
 
 
 class Tile(QAbstractButton):
@@ -49,10 +51,11 @@ class Tile(QAbstractButton):
             self.setAccessibleName(words)
 
     def sizeHint(self):
-        return self.box.sizeHint()
+        hint = self.box.sizeHint()
+        return hint.expandedTo(QSize(0, getattr(self, "floor", 0)))
 
     def minimumSizeHint(self):
-        return self.box.minimumSize()
+        return self.box.minimumSize().expandedTo(QSize(0, getattr(self, "floor", 0)))
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -67,7 +70,11 @@ class Tile(QAbstractButton):
         radius = theme.RADII["r"]
         p.setBrush(rows.c("settings-slab-tint" if self.tint else "slab"))
         hot = self.underMouse() or self.hasFocus()
-        p.setPen(QPen(rows.c("accent" if hot else "line-hi"), 2 if self.hasFocus() else 1))
+        rest = rows.c("line-hi")
+        if getattr(self, "glow_ring", False):             # the milestone's tile: the theme's glow ring at rest
+            from app.qt.stats_road import _glow
+            rest = _glow()[0]
+        p.setPen(QPen(rows.c("accent") if hot else rest, 2 if self.hasFocus() else 1))
         p.drawRoundedRect(r, radius, radius)
         p.end()
 
@@ -151,79 +158,11 @@ class WeekCells(QWidget):
         p.end()
 
 
-class MiniRoad(QWidget):
-    """The strip's road: the stones at 22 px on one string, no names (the tile's tooltip names them) — cut reached,
-    the ring today, an outline for the next."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.states = []
-        self.setFixedHeight(size("stats-road-small") + px(6))
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def set_states(self, states):
-        if list(states) != self.states:
-            self.states = list(states)
-            self.update()
-
-    def paintEvent(self, _event):
-        if not self.states:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        h = size("stats-road-small")
-        count = len(self.states)
-        step = (self.width() - h) / max(1, count - 1)
-        y = self.height() / 2
-        xs = [h / 2 + i * step for i in range(count)]
-        today = next((i for i, s in enumerate(self.states) if s == "ring"), count - 1)
-        p.setPen(QPen(style.qcolor(theme.ROW_COLOURS["string"]), 1))
-        p.drawLine(QPointF(xs[0], y), QPointF(xs[today], y))
-        if today < count - 1:
-            p.setPen(QPen(style.qcolor(theme.ROW_COLOURS["string"]), 1, Qt.PenStyle.DashLine))
-            p.drawLine(QPointF(xs[today], y), QPointF(xs[-1], y))
-        for i, state in enumerate(self.states):
-            if state == "rock":
-                outline(p, QPointF(xs[i], y), h * 0.9, 71 + i)
-            else:
-                stone(p, QPointF(xs[i], y), h, state, 21 + i)
-        p.end()
-
-
-class Entry(QWidget):
-    """The strip's record line: a stone (cut sapphire; Piyo's jade) and the entry's words · its month."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.piyo = False
-        self.seed = 51
-        line = QHBoxLayout(self)
-        line.setContentsMargins(px(26), 0, 0, 0)
-        line.setSpacing(px(10))
-        self.words = label("", "statsname", self)
-        self.month = label("", "statsfig", self)
-        line.addWidget(self.words, 1)
-        line.addWidget(self.month)
-        self.setFixedHeight(px(26))
-
-    def set_entry(self, words, month, piyo, seed):
-        set_text(self.words, words)
-        set_text(self.month, month)
-        if (piyo, seed) != (self.piyo, self.seed):
-            self.piyo, self.seed = piyo, seed
-            self.update()
-
-    def paintEvent(self, _event):
-        from app.qt.stats_ach import _record_stone
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        _record_stone(p, QPointF(px(9), self.height() / 2), size("stats-record-stone"), self.piyo, self.seed)
-        p.end()
-
-
 class Board(QWidget):
-    """The six tiles (DESIGN2 § 1.1): How far across, the strip under it, then the four small tiles in a row — two by
-    two under `stats-reflow` (150 % at 1280), when the strip stacks too. `opened(key)` on a press."""
+    """The six tiles (DESIGN2 § 1.1, round 3's DESIGN3 § 1): How far across — the words known and the hours immersed
+    side by side, the chart with the hours behind the line —, the milestone under it (the road, its next stone
+    glowing), then the four small tiles in a row — two by two under `stats-reflow` (150 % at 1280). `opened(key)` on a
+    press."""
 
     opened = pyqtSignal(str)
 
@@ -233,60 +172,48 @@ class Board(QWidget):
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.tiles = {}
-        # A · How far
+        # A · How far: the words known ┃ the hours immersed, the chart, one quiet line
         a = self.tiles["overview"] = Tile("overview", False, self)
-        head = QHBoxLayout()
-        head.addWidget(label(strings.STATS_QUESTIONS["overview"], "settingsquestion", a), 1)
+        self.a_head = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.a_head.setSpacing(px(10))
+        self.a_question = label(strings.STATS_QUESTIONS["overview"], "settingsquestion", a)
+        self.a_head.addWidget(self.a_question, 1)
+        figs = QHBoxLayout()
+        figs.setSpacing(px(14))
         self.a_count = label("", "settingscount", a)
-        self.a_count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        head.addWidget(self.a_count)
-        a.box.addLayout(head)
+        self.a_words = label(strings.STATS_KNOWN_WORDS, "statsfig", a)
+        self.a_rib = style.separator(a, vertical=True)
+        self.a_rib.setFixedHeight(px(28))
+        self.a_hours = label("", "settingscount", a)
+        self.a_immersed = label(strings.STATS_IMMERSED, "statsfig", a)
+        self.a_why = tooltip.AboutMark(strings.HELP_MARK, a)
+        self.a_why.set_about(strings.STATS_IMMERSED, strings.STATS_IMMERSED_TIP)
+        for w, room in ((self.a_count, 0), (self.a_words, 7), (self.a_rib, None), (self.a_hours, 0), (self.a_immersed, 7)):
+            if room is None:
+                figs.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+                continue
+            w.setContentsMargins(0, 0, 0, px(room))
+            figs.addWidget(w, 0, Qt.AlignmentFlag.AlignBottom)
+        figs.addWidget(self.a_why, 0, Qt.AlignmentFlag.AlignVCenter)
+        figs.addStretch(1)
+        self.a_figs = QWidget(a)
+        self.a_figs.setLayout(figs)
+        figs.setContentsMargins(0, 0, 0, 0)
+        self.a_head.addWidget(self.a_figs, 0)
+        a.box.addLayout(self.a_head)
         from app.qt.stats_page import KnownChart
         self.chart = KnownChart(a)
         self.chart.setMinimumHeight(size("stats-board-chart"))
         self.chart.setFixedHeight(size("stats-board-chart"))
         a.box.addWidget(self.chart)
-        self.a_readout = Readout(3, a, compact=True)
-        a.box.addWidget(self.a_readout)
-        # B · the milestone and the record's two newest
+        self.a_quiet = label("", "statsfig", a)
+        a.box.addWidget(self.a_quiet)
+        # B · the road: the newest earned, the next three, the very next glowing
         b = self.tiles["achievements"] = Tile("achievements", True, self)
-        self.b_line = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.b_line.setSpacing(px(22))
-        left = QHBoxLayout()
-        left.setSpacing(px(18))
-        from app.qt.stats_ach import Ring
-        self.ring = Ring(b, small=True)
-        left.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignVCenter)
-        words = QVBoxLayout()
-        words.setSpacing(px(4))
-        self.b_next = label("", "settingsrowname", b)
-        self.b_togo = label("", "settingsstate", b)
-        self.road = MiniRoad(b)
-        words.addWidget(self.b_next)
-        words.addWidget(self.b_togo)
-        words.addWidget(self.road)
-        left.addLayout(words, 1)
-        self.b_left = QWidget(b)
-        self.b_left.setLayout(left)
-        left.setContentsMargins(0, 0, 0, 0)
-        self.b_rib = style.separator(b, vertical=True)
-        right = QVBoxLayout()
-        right.setSpacing(px(4))
-        right.setContentsMargins(0, 0, 0, 0)
-        self.b_ach = label("", "statshead", b)
-        right.addWidget(self.b_ach)
-        self.entries = [Entry(b), Entry(b)]
-        for e in self.entries:
-            right.addWidget(e)
-        self.b_none = label(strings.STATS_STRIP_NONE, "settingsstate", b)
-        right.addWidget(self.b_none)
-        right.addStretch(1)
-        self.b_right = QWidget(b)
-        self.b_right.setLayout(right)
-        self.b_line.addWidget(self.b_left, 62)
-        self.b_line.addWidget(self.b_rib)
-        self.b_line.addWidget(self.b_right, 38)
-        b.box.addLayout(self.b_line)
+        b.glow_ring = True
+        from app.qt.stats_road import NextRoad
+        self.road = NextRoad(b, board=True)
+        b.box.addWidget(self.road)
         # C–F
         self.small = QGridLayout()
         self.small.setContentsMargins(0, 0, 0, 0)
@@ -318,6 +245,11 @@ class Board(QWidget):
             else:
                 picture = MiniBars(t)
             t.box.addWidget(picture)
+            if key == "hours":                            # round 3: the newest finished titles' covers
+                from app.qt.stats_road import CoverStrip
+                self.d_covers = CoverStrip(t, tile=True)
+                t.box.addWidget(self.d_covers)
+                self.d_covers.setVisible(False)
             state = label("", "settingsstate", t)
             t.box.addWidget(state)
             t.box.addStretch(1)
@@ -328,6 +260,7 @@ class Board(QWidget):
         for key, t in self.tiles.items():
             _transparent_children(t)
             t.clicked.connect(lambda _c=False, k=key: self.opened.emit(k))
+        self.a_why.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.columns = None
         self.restyle()
 
@@ -336,18 +269,20 @@ class Board(QWidget):
         self.box.setSpacing(gap)
         self.small.setHorizontalSpacing(gap)
         self.small.setVerticalSpacing(gap)
-        pads = {"overview": (12, 22), "achievements": (8, 22)}
+        pads = {"overview": (14, 22), "achievements": (8, 22)}
         for key, t in self.tiles.items():
             t.restyle(pads.get(key, (14, 18)))
             if key not in ("overview", "achievements"):
                 t.setMinimumHeight(size("stats-tile-h"))
-        self.tiles["overview"].setMinimumHeight(size("stats-tile-hero"))
-        self.tiles["achievements"].setMinimumHeight(size("stats-strip"))
+        # How far and the milestone: their content sets their height (an explicit minimum would let the scroll
+        # squeeze them under it: the road's words were cut at 150 %); `stats-tile-hero` / `stats-strip` are floors
+        self.tiles["overview"].floor = size("stats-tile-hero")
+        self.tiles["achievements"].floor = size("stats-strip")
         self.columns = None
         self._lay(self.width() or size("stats-board"))
 
     def _lay(self, width):
-        """Four in a row, or two by two (and the strip stacked) under `stats-reflow`."""
+        """Four in a row, or two by two under `stats-reflow`; How far's two figures under its question there too."""
         columns = 4 if width >= size("stats-reflow") else 2
         if columns == self.columns:
             return
@@ -358,59 +293,41 @@ class Board(QWidget):
             self.small.addWidget(t, k // columns, k % columns)
         for c in range(4):
             self.small.setColumnStretch(c, 1 if c < columns else 0)
-        stacked = columns == 2
-        self.b_line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
-        self.b_rib.setVisible(not stacked)
+        self.a_head.setDirection(QBoxLayout.Direction.LeftToRight if columns == 4 else QBoxLayout.Direction.TopToBottom)
+        for t in self.tiles.values():                     # a tile's own height follows what it now holds
+            t.box.invalidate()
+            t.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._lay(event.size().width())
 
     # --- the figures ------------------------------------------------------------------------------------------- #
-    def show_figures(self, figures, figure_of):
-        """Every tile from `stats.read`'s figures; `figure_of(key)` is the section's one figure (the rail's too)."""
-        from app.services import achievements, stats
+    def show_figures(self, figures, figure_of, keys=None):
+        """The tiles of `keys` (every tile: None) from `stats.read`'s figures; `figure_of(key)` is the section's one
+        figure (the rail's too)."""
         for key, t in self.tiles.items():
             t.set_figure(figure_of(key))
+        for key in keys if keys is not None else self.tiles:
+            getattr(self, "_tile_" + key)(figures)
+
+    def _tile_overview(self, figures):
         known = figures.get("known") or {}
-        months = known.get("months") or []
-        set_text(self.a_count, strings.STATS_ANSWER["overview"].format(n=n(known.get("total") or 0))
-                 if known.get("total") else "")
-        self.chart.set_data(months, figures.get("milestones") or [])
-        show(self.chart, months)
-        self.a_readout.set_cells(overview_cells(figures))
-        # B
-        month = figures.get("month")
+        hours = figures.get("hours") or {}
+        set_text(self.a_count, n(known.get("total") or 0) if known.get("total") else "")
+        show(self.a_words, known.get("total"))
+        set_text(self.a_hours, strings.STATS_IMMERSED_VALUE.format(h=float(hours.get("total") or 0)) if figures else "")
+        show(self.a_rib, known.get("total"))
+        self.chart.set_data(known.get("months") or [], figures.get("milestones") or [], hours.get("months") or [])
+        show(self.chart, known.get("months"))
+        set_text(self.a_quiet, quiet_line(figures))
+
+    def _tile_achievements(self, figures):
+        from app.services import achievements
         all_ = achievements.read(figures) if figures else []
-        ahead = achievements.next_milestone(known, month) if month else None
-        if ahead and ahead["next"]:
-            set_text(self.b_next, strings.STATS_STRIP_NEXT.format(n=n(ahead["next"])))
-            set_text(self.b_togo, strings.STATS_STRIP_TOGO.format(togo=n(ahead["togo"]),
-                                                                  when=stats.month_name(ahead["when"]))
-                     if ahead["when"] else strings.STATS_STRIP_TOGO_NO_PACE.format(togo=n(ahead["togo"])))
-            self.ring.set_ring("", ahead["share"], strings.ACH_RING_NAME.format(
-                now=n(ahead["now"]), pct=int(100 * ahead["share"]), next=n(ahead["next"])))
-        else:
-            set_text(self.b_next, strings.STATS_STRIP_PAST if ahead else "")
-            set_text(self.b_togo, "")
-            self.ring.set_ring("", 1.0 if ahead else 0.0, "")
-        road = achievements.road(figures, all_) if figures else []
-        from app.qt.stats_ach import ROAD_MOST
-        if len(road) > ROAD_MOST:
-            tail = 2 if road[-1][0] == "next" else 1
-            road = road[:1] + road[-(ROAD_MOST - 1):]
-        self.road.set_states(["rock" if s == "next" else ("ring" if s == "today" else "cut") for s, _m, _f in road])
-        rec = achievements.record(all_)
-        set_text(self.b_ach, strings.STATS_STRIP_ACH.format(n=rec["count"]))
-        newest = achievements.newest(all_, 2)
-        from app.qt.stats_ach import entry_words
-        for e, a in zip(self.entries, newest + [None] * 2):
-            show(e, a)
-            if a:
-                e.set_entry(entry_words(a), stats.month_name(a["month"]) if a["month"] else strings.ACH_EARLIER,
-                            a["group"] == "piyo", 51 + int(a.get("need") or 0) % 23)
-        show(self.b_none, figures and not newest)
-        # C · Titles
+        road_show(self.road, figures, all_, board=True)
+
+    def _tile_media(self, figures):
         titles = figures.get("titles") or []
         current = figures.get("current") or {}
         fig, bars, state = self.small_parts["media"]
@@ -421,17 +338,31 @@ class Board(QWidget):
         count = sum(1 for t in titles if t.get("status") == "current")
         set_text(state, then_now_line(figures) or (plural(strings.STATS_N_TITLES_GOING, count).format(n=count)
                                                    if count else strings.STATS_TILE_EMPTY))
-        # D · Hours
+
+    def _tile_hours(self, figures):
+        from app.services import stats
+        from app.qt.stats_road import cover_rows
         hours = figures.get("hours") or {}
+        month = figures.get("month")
         fig, bars, state = self.small_parts["hours"]
-        twelve = stats.last_months(hours, month) if month else []
         set_text(fig, strings.STATS_TILE_HOURS.format(h=stats.mean_lately(hours, month))
                  if month and hours.get("months") else "–")
+        covers = cover_rows(figures, 7)
+        show(self.d_covers, covers)
+        show(bars, not covers)
+        if covers:
+            self.d_covers.show_covers(covers)
+            newest = covers[0]
+            set_text(state, strings.STATS_TILE_NEWEST.format(title=newest[1], month=newest[3]) if newest[3]
+                     else newest[1])
+            return
+        twelve = stats.last_months(hours, month) if month else []
         bars.set_values([v for _m, v in twelve])
         best = max(twelve, key=lambda mv: mv[1]) if twelve and any(v for _m, v in twelve) else None
         set_text(state, strings.STATS_TILE_BEST.format(month=stats.month_name(best[0])) if best else
                  strings.STATS_TILE_EMPTY)
-        # E · Words & cards
+
+    def _tile_words(self, figures):
         made = figures.get("made") or {}
         fig, word, state = self.small_parts["words"]
         set_text(fig, n(made.get("total") or 0) if made.get("total") else "–")
@@ -439,7 +370,9 @@ class Board(QWidget):
         set_text(word, top[0] if top else "")
         set_text(state, plural(strings.STATS_NEEDED_TIMES, top[1]).format(n=n(top[1])) if top else
                  (strings.STATS_TILE_CARDS if made.get("total") else strings.STATS_TILE_NO_CARDS))
-        # F · Piyo
+
+    def _tile_piyo(self, figures):
+        from app.services import stats
         p = figures.get("piyo") or {}
         fig, cells, state = self.small_parts["piyo"]
         days = p.get("days_in_a_row") or 0
@@ -452,6 +385,55 @@ class Board(QWidget):
         lately = p.get("lately") or {}
         set_text(state, strings.STATS_TILE_RIGHT.format(right=lately.get("right", 0), of=lately.get("of", 0))
                  if working and lately.get("of") else strings.STATS_TILE_NO_PIYO)
+
+
+def quiet_line(figures):
+    """How far's one quiet line (round 3): W3 and W2, *86 % of every word in your library · ≈ 1.2 M words heard and
+    read*; "" before a read."""
+    lib = figures.get("library") or {}
+    passed = figures.get("passed") or 0
+    if not lib.get("counted") and not passed:
+        return ""
+    share = int(100 * lib["known"] / lib["counted"]) if lib.get("counted") else 0
+    return strings.STATS_QUIET_LINE.format(pct=share, v=big_number(passed))
+
+
+def road_show(road, figures, all_, board=False):
+    """The road's words from the figures (board and opened milestone): the newest earned, the next three."""
+    from app.services import achievements, stats
+    from app.qt.stats_ach import ach_words, count_words
+    earned, more = achievements.road_earned(all_)
+    stones = []
+    for k, a in enumerate(earned):
+        name = ach_words(a)[0]
+        tip = strings.ACH_ROAD_EARNED_TIP.format(name=name, month=stats.month_name(a["month"]) if a["month"]
+                                                 else strings.ACH_EARLIER)
+        stones.append((tip, a["group"] == "piyo", 21 + k))
+    ahead = []
+    share = 0.0
+    for k, x in enumerate(achievements.ahead(figures, all_) if figures else []):
+        if x["kind"] == "words":
+            name = strings.ACH_ROAD_STEPS["words"].format(n=n(x["need"]))
+            line = strings.ACH_NEXT_TOGO.format(togo=n(x["togo"]), when=stats.month_name(x["when"])) if x["when"] \
+                else strings.ACH_NEXT_TOGO_NO_PACE.format(togo=n(x["togo"]))
+        elif x["kind"] == "goal":
+            name = x["title"]
+            line = strings.ACH_REACH.format(month=stats.month_name(x["when"])) if x["when"] else strings.ACH_REACH_NOW
+        else:
+            name = ach_words(x["a"])[0]
+            line = strings.ACH_HAVE_OF.format(have=n(int(x["have"])), need=n(x["need"]))
+        if k == 0:
+            share = x["share"] or 0.0
+        tip = strings.ACH_NEXT_STONE_TIP.format(name=name, line=line)
+        if x["kind"] == "goal":
+            pct = (figures.get("current") or {}).get("pct")
+            tip += "\n" + strings.ACH_REACH_TIP.format(pct=int(pct or 0))
+        ahead.append((name, line, tip, x["kind"]))
+    count = count_words(all_) if board else ""
+    newest = achievements.newest(all_, 1)
+    latest = strings.ACH_LATEST.format(name=ach_words(newest[0])[0]) if board and newest else \
+        (strings.ACH_FIRST_NEXT if board and figures and not newest else "")
+    road.show_road(stones, more, strings.ACH_ROAD_MORE_TIP.format(n=more), ahead, share, count, latest)
 
 
 def _transparent_children(tile):
@@ -529,7 +511,7 @@ class Rail(QWidget):
         self.restyle()
 
     def _button(self, words, tip):
-        b = QPushButton(words, self)
+        b = QPushButton(words.replace("&", "&&"), self)
         b.setProperty("kind", "statsrail")
         b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -552,8 +534,9 @@ class Rail(QWidget):
             words = name if narrow or not figure else f"{name}  {figure}"
             if key == "piyo":
                 words = "     " + words                  # room for the gem painted at its left
+            words = words.replace("&", "&&")                # a mnemonic never eats "Words & cards"' ampersand
             if b.text() != words:
-                b.setText(words.replace("&", "&&"))
+                b.setText(words)
             tip = strings.STATS_RAIL_TIP.format(name=name, figure=figure) if figure else \
                 strings.STATS_TILE_TIP_BARE.format(name=name)
             if b.toolTip() != tip:

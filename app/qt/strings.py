@@ -2981,11 +2981,11 @@ ACH_FILTERS = (("all", "All", "Shows every achievement"), ("earned", "Earned", "
 ACH_GROUPS = {"words": "Words", "watching": "Watching", "cards": "Cards", "piyo": "Piyo"}
 ACH_GROUP_NONE = "None here."
 ACH_NAMES = {"words": "{need} words", "hours": "{need} hours", "finished": "{need} titles finished",
-             "finished-hours": "{need} hours in Finished", "sweep": "Clean sweep", "cards": "{need} cards",
+             "finished-hours": "{need} hours in Finished", "sweep": "Every word known", "cards": "{need} cards",
              "wide-net": "Wide net", "piyo-first": "First round", "piyo-answers": "{need} answers",
              "piyo-right": "{need} right", "piyo-week": "A week in a row"}
 ACH_DESCS = {"words": "Know {need} words", "hours": "Watch for {need} hours", "finished": "Move {need} titles to Finished",
-             "finished-hours": "{need} hours in finished titles", "sweep": "Watch an episode with no new words",
+             "finished-hours": "{need} hours in finished titles", "sweep": "An episode you watched with no new words left",
              "cards": "Make {need} cards", "wide-net": "Cards from {need} different titles",
              "piyo-first": "Finish a practice round with Piyo", "piyo-answers": "Answer {need} practice questions",
              "piyo-right": "{need} right answers with Piyo", "piyo-week": "Practise {need} days running"}
@@ -3110,7 +3110,7 @@ STATS_STRIP_TOGO_NO_PACE = "{togo} to go"
 STATS_STRIP_PAST = "Past every milestone"
 STATS_STRIP_ACH = "Achievements · {n}"
 STATS_STRIP_NONE = "Your first one shows here."
-ACH_DONE_HEAD = "What you have done · {n}"
+ACH_DONE_HEAD = "What you have done · {n}"     # {n}: *17 so far* or *17 of 35* (stats_ach.ACH_COUNT)
 ACH_EARLIER = "Earlier"
 ACH_NEXT = "Next"
 ACH_HAVE_OF = "{have} of {need}"
@@ -3125,3 +3125,38 @@ STATS_ACH_ROW_TIP = "{desc}\n{state}"
 STATS_ROAD_NAME = "Your road so far"
 STATS_ROAD_MORE = "＋{n}"
 STATS_ROAD_MORE_TIP = "Earlier: {names}"
+# --- round 3 (STATS-ADAPT, Sonic 12-17; DESIGN3.md) -------------------------------------------------------------- #
+STATS_KNOWN_WORDS = "words known"
+STATS_IMMERSED_VALUE = "≈ {h:,.0f} h"
+STATS_IMMERSED = "immersed"
+STATS_IMMERSED_TIP = ("Shows, audio and reading, counted once a title. A title's time is the longer of its own length "
+                      "(reading from your reading speed) and the minutes Ukai timed on it; videos only Ukai saw are added.")
+STATS_QUIET_LINE = "{pct} % of every word in your library · ≈ {v} words heard and read"
+STATS_CHART_HOURS_TIP = "{month}: ≈ {h:.0f} h"
+ACH_SO_FAR = "{n} so far"
+ACH_OF_TOTAL = "{n} of {of}"
+ACH_LATEST = "latest · {name}"
+ACH_FIRST_NEXT = "Your first is next ›"
+ACH_ROAD_HEAD = "YOUR ROAD"
+ACH_ROAD_EARNED_TIP = "{name} · {month}"
+ACH_ROAD_MORE_TIP = "{n} earlier: see What you have done"
+ACH_NEXT_TOGO = "{togo} to go · ≈ {when}"
+ACH_NEXT_TOGO_NO_PACE = "{togo} to go"
+ACH_REACH = "within reach ≈ {month}"
+ACH_REACH_NOW = "within reach now"
+ACH_REACH_LINE = "{title} · within reach about {month}"
+ACH_REACH_LINE_NOW = "{title} · within reach now"
+ACH_REACH_TIP = ("A 6+ Months title: at the pace its known share has risen, it would be as easy as your Current titles "
+                 "are today ({pct} %). From your Generates' own numbers.")
+ACH_NEXT_STONE_TIP = "{name}: {line}"
+STATS_FINISHED_HEAD = "What you finished · {n}"
+STATS_COVER_MONTH_BEFORE = "‹ {month}"
+STATS_COVER_TIP = "{title} · finished {month} · ≈ {h:.0f} h"
+STATS_COVER_TIP_BEFORE = "{title} · finished before {month}: it came in already finished · ≈ {h:.0f} h"
+STATS_COVER_TIP_UNDATED = "{title} · finished · ≈ {h:.0f} h"
+STATS_COVERS_MORE = "＋{n} ›"
+STATS_COVERS_MORE_TIP = "{n} more finished titles: open Titles"
+STATS_COVERS_NAME = "Titles you finished"
+STATS_TILE_NEWEST = "{title} · {month}"
+STATS_UKAI_ONLY = "{h:.0f} h only Ukai saw"
+STATS_READING_TIP = "From your reading speed (Settings)."

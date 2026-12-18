@@ -139,10 +139,11 @@ def _key(ref, shape, w, h, dpr):
     return (work, source, rel, path, shape, int(w), int(h), round(float(dpr), 3))
 
 
-def decoded(ref, w, h, dpr, shape="row", on_ready=None):
+def decoded(ref, w, h, dpr, shape="row", on_ready=None, ask=True):
     """The title's own picture at (w × h, dpr) in `shape`, or None — the generated cover is the caller's meanwhile
-    (the decode is asked for; `on_ready()` runs once on the GUI thread when it lands). GUI thread."""
-    if ref is not None and _online["fetcher"] is not None:      # --- W3.2 L3: a title first painted is asked online
+    (the decode is asked for; `on_ready()` runs once on the GUI thread when it lands). `ask` False: never asked online
+    (the Stats tab's covers: what is on disk only). GUI thread."""
+    if ask and ref is not None and _online["fetcher"] is not None:      # --- W3.2 L3: a title first painted is asked online
         ask((ref,))
     if not showable(ref) or w <= 0 or h <= 0:
         return None

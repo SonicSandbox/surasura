@@ -188,7 +188,7 @@ def test_with_no_store_the_reader_still_reads_the_known_words_and_the_rest_is_em
                    "hours": stats.EMPTY, "coverage": [], "store": False,
                    "current": {"pct": None, "titles": 0, "known": 0, "counted": 0}, "hours_finished": 0.0,
                    "milestones": [], "piyo_keeping": True, "titles": [], "sweep": {"count": 0, "first": None, "title": None},
-                   "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [],
+                   "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "reach": [], "kept_since": None,
                    "ukai": out["ukai"]}             # (round 2's figures: none without a store; Ukai's own log decides its)
     assert len(month) == 7 and (piyo is None or isinstance(piyo, dict)) and (history is None or "rounds" in history)
 

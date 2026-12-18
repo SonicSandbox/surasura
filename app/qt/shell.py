@@ -206,6 +206,40 @@ class Services:
         chips = getattr(library, "chips", None)
         if chips is not None and getattr(chips, "language", None) == language:
             chips.known_moved()
+        self._rebank_stats(language)
+
+    _bank_lock = threading.Lock()
+    _bank_running = False
+    _bank_again = False
+
+    def _rebank_stats(self, language):
+        """STATS-ADAPT round 3: the Stats tab's bank read again after a Generate or a sync (`stats.rebank`: only once
+        the learner has opened Stats), on its own thread — one at a time; asked again meanwhile, it reads once more
+        after. Never on the window's thread, never at a quit."""
+        if self.closing.is_set():
+            return
+        with self._bank_lock:
+            if self._bank_running:
+                self._bank_again = True
+                return
+            self._bank_running = True
+
+        def run():
+            from app.services import stats
+            while True:
+                try:
+                    if not self.closing.is_set():
+                        stats.rebank(language, self.settings.get(),
+                                     stats.live_numbers(getattr(self, "writer", None), language))
+                except Exception as e:
+                    applog.log("shell", f"the Stats bank after a Generate or a sync: {e!r}")
+                with self._bank_lock:
+                    if not self._bank_again:
+                        self._bank_running = False
+                        return
+                    self._bank_again = False
+
+        threading.Thread(target=run, name="stats-bank", daemon=True).start()
 
     def has_duties(self):
         return None not in (self.controller, self.updates, self.automation, self.chores)

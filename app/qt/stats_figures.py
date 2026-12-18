@@ -7,7 +7,7 @@ from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from app.qt import rows, strings, tooltip
-from app.qt.stats_parts import (Bar, BarRows, Beside, Gem, Readout, Slab, label, n, plural, px, set_text, show,
+from app.qt.stats_parts import (BarRows, Beside, Gem, Readout, Slab, label, n, plural, px, set_text, show,
                                  size)
 
 
@@ -175,6 +175,11 @@ class HoursSection(Slab):
         self.body.addWidget(self.beside)
         self.readout = Readout(4, self.inner)
         self.body.addWidget(self.readout)
+        from app.qt.stats_road import CoverStrip           # round 3: what you finished, its covers and months
+        self.covers_head = label("", "statshead", self.inner)
+        self.body.addWidget(self.covers_head)
+        self.covers = CoverStrip(self.inner)
+        self.body.addWidget(self.covers)
         self.ukai = QWidget(self.inner)                   # W5 (round 2): Ukai's timed hours, its citrine gem beside
         u = QHBoxLayout(self.ukai)
         u.setContentsMargins(px(22), 0, 0, 0)
@@ -183,6 +188,8 @@ class HoursSection(Slab):
         self.ukai_value = label("", "settingsrowname", self.ukai)
         u.addWidget(self.ukai_value)
         u.addWidget(label(strings.STATS_UKAI, "settingsstate", self.ukai))
+        self.ukai_only = label("", "settingsstate", self.ukai)
+        u.addWidget(self.ukai_only)
         u.addStretch(1)
         self.ukai.setToolTip(strings.STATS_UKAI_TIP)
         self.body.addWidget(self.ukai)
@@ -211,7 +218,8 @@ class HoursSection(Slab):
         finished = [t for t in titles if (t.get("finished_hours") or 0) > 0]
         self.readout.set_cells([
             (strings.STATS_HOURS_VALUE.format(h=float(hours.get("total") or 0)),
-             strings.STATS_ALL_TIME + (" · " + strings.STATS_SINCE_SHORT.format(since=since) if since else "")),
+             strings.STATS_ALL_TIME + (" · " + strings.STATS_SINCE_SHORT.format(since=since) if since else ""),
+             strings.STATS_IMMERSED_TIP),
             (strings.STATS_HOURS_VALUE.format(h=sum(t.get("hours") or 0 for t in current)),
              strings.STATS_IN_CURRENT + " · " + plural(strings.STATS_N_TITLES_GOING, len(current)).format(n=len(current))),
             (strings.STATS_HOURS_VALUE.format(h=float(figures.get("hours_finished") or 0)),
@@ -222,6 +230,14 @@ class HoursSection(Slab):
         timed = ukai and ukai[0] >= stats.UKAI_SHOWN_S
         set_text(self.ukai_value, strings.STATS_UKAI_VALUE.format(h=ukai[0] / 3600) if timed else "")
         show(self.ukai, timed)
+        only = (ukai[2] if ukai and len(ukai) > 2 else 0) / 3600
+        set_text(self.ukai_only, "· " + strings.STATS_UKAI_ONLY.format(h=only) if timed and only >= 0.5 else "")
+        from app.qt.stats_road import cover_rows
+        done = cover_rows(figures)
+        set_text(self.covers_head, strings.STATS_FINISHED_HEAD.format(n=len(done)))
+        show(self.covers_head, done)
+        show(self.covers, done)
+        self.covers.show_covers(done)
         twelve = stats.last_months(hours, month) if month else []
         best = max(twelve, key=lambda mv: mv[1]) if twelve and any(v for _m, v in twelve) else None
         line = strings.STATS_HOURS_YEAR.format(h=sum(v for _m, v in twelve), month=_month(best[0])) if best else ""

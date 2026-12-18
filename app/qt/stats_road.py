@@ -1,0 +1,526 @@
+"""The Stats tab's road and covers (STATS-ADAPT round 3, Sonic 12-17; TheForge tracks/window/work/stats-adapt/DESIGN3.md
+§ 3 and § 5): one `NextRoad` on the board's milestone tile and in the opened milestone — the newest earned stones (no
+words: tooltips), then the next three, the very next inside its progress arc with the theme's glow (`Glow`) — and the
+`CoverStrip` of what you finished (Hours). **No two words collide:** every text owns a cell of the road's own width and
+is never wider than it (a name wraps to two lines, then elides; the full words in the tooltip); under the mid band the
+stones stand alone on the string and the three texts are rows under it. Every word is a label or a tooltip; the
+painted parts paint shapes only, in the theme's colours by name."""
+from PyQt6 import sip
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PyQt6.QtWidgets import QLabel, QSizePolicy, QWidget
+
+from app import theme
+from app.qt import motion, rows, strings, style
+from app.qt.stats_parts import label, outline, px, size, stone
+
+ROAD_BANDS = ("wide", "mid", "small", "tiny")
+
+
+def band_of(width):
+    """The road's band by its own width (DESIGN3 § 3.3): wide ≥ 900 · mid ≥ 700 · small ≥ 400 · tiny."""
+    if width >= size("stats-road-band-wide"):
+        return "wide"
+    if width >= size("stats-road-band-mid"):
+        return "mid"
+    return "small" if width >= size("stats-road-band-small") else "tiny"
+
+
+def _glow():
+    held = theme.GLOW.get(style.current()[0], theme.GLOW[theme.DEFAULT_THEME])
+    return style.qcolor(held[0]), style.qcolor(held[1][4])       # CSS's #RRGGBBAA (QColor would read #AARRGGBB)
+
+
+def fit_lines(lbl, text, width, lines):
+    """`text` in `lbl` at most `lines` lines of `width` (wrapped), elided at its end past them; the label's width
+    fixed to `width`. -> its height."""
+    lbl.ensurePolished()                                  # the style sheet's font, not the default one
+    fm = lbl.fontMetrics()
+    width = max(1, int(width))
+    shown = text
+    if fm.horizontalAdvance(text) > width * lines:
+        shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, int(width * lines - fm.averageCharWidth() * 2 * lines))
+    if lbl.text() != shown:
+        lbl.setText(shown)
+    lbl.setWordWrap(lines > 1)
+    lbl.setFixedWidth(width)
+    used = 1 if fm.horizontalAdvance(shown) <= width else lines
+    h = fm.lineSpacing() * used + 2
+    lbl.setFixedHeight(h)
+    return h
+
+
+class Glow(motion.Spinner):
+    """The next milestone's stone inside its progress arc, with the theme's glow (`theme.GLOW`: its soft colour as a
+    halo round the arc, breathing 55 → 100 → 55 % once each `stats-breathe`; still at 80 % under reduced motion or the
+    freeze). On the clock only while shown and its window isn't minimised (the spinner's rules)."""
+
+    def __init__(self, big=False, parent=None):
+        arc = size("stats-road-next-big" if big else "stats-road-next")
+        super().__init__("pulse", parent, size=round(arc + 2 * size("stats-road-halo")), period="stats-breathe")
+        self.arc = arc
+        self.share = 0.0
+        self.seed = 43
+        self.set_running(True)
+
+    def set_share(self, share):
+        share = max(0.0, min(1.0, float(share or 0.0)))
+        if share != self.share:
+            self.share = share
+            self.update()
+
+    def strength(self):
+        """The halo's strength now: 0.8 still; on the clock 0.55 → 1 → 0.55 (ease-in-out each half)."""
+        if not self.on_clock:
+            return 0.8
+        half = self.phase * 2.0
+        rise = motion.ease(half, theme.EASE_IN_OUT) if half < 1.0 else 1.0 - motion.ease(half - 1.0, theme.EASE_IN_OUT)
+        return 0.55 + 0.45 * rise
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        c = QPointF(self.width() / 2, self.height() / 2)
+        r = self.arc / 2
+        _ring, soft = _glow()
+        k = self.strength()
+        halo = QRadialGradient(c, self.width() / 2)
+        inner = QColor(soft)
+        inner.setAlphaF(soft.alphaF() * k * 0.25)
+        edge = QColor(soft)
+        edge.setAlphaF(soft.alphaF() * k)
+        clear = QColor(soft)
+        clear.setAlphaF(0.0)
+        at = r / (self.width() / 2)
+        halo.setColorAt(0.0, inner)
+        halo.setColorAt(max(0.0, at - 0.01), inner)
+        halo.setColorAt(at, edge)
+        halo.setColorAt(1.0, clear)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, self.width() / 2, self.height() / 2)
+        w = max(3.0, self.arc * 0.09)
+        box = QRectF(c.x() - r + w / 2, c.y() - r + w / 2, 2 * r - w, 2 * r - w)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(rows.c("accent-wash"), w))
+        p.drawEllipse(box)
+        if self.share > 0:
+            p.setPen(QPen(rows.c("accent"), w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(box, 90 * 16, -int(360 * 16 * self.share))
+        stone(p, c, self.arc * 0.47, "rock", self.seed)
+        p.end()
+
+
+class NextRoad(QWidget):
+    """The road (DESIGN3 § 3): ＋N, the newest earned (cut sapphire; Piyo's jade), then the next three — the first in
+    its glowing arc, two outlines on a dashed string — each with its name and its line in a cell of its own. `board`:
+    the count (*17 so far*) and the newest under the earned stones (the opened milestone says them in its label row).
+    `big`: the opened milestone's arc (72)."""
+
+    def __init__(self, parent=None, big=False, board=False):
+        super().__init__(parent)
+        self.big = big
+        self.board = board
+        self.setAccessibleName(strings.STATS_ROAD_NAME)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.earned = []                                  # [(tip, piyo, seed)], oldest first
+        self.more = 0
+        self.more_tip = ""
+        self.ahead = []                                   # [(name, line, tip, kind)]
+        self.band = None
+        self.stones = []                                  # [(centre, kind, ...)] as last laid
+        self.plus = label("", "statsfaint", self)
+        self.count = label("", "statsdim", self)
+        self.latest = label("", "statsfig", self)
+        self.names = [label("", "statsname", self) for _ in range(3)]
+        self.lines = [label("", "statsfig", self) for _ in range(3)]
+        self.names[2].setObjectName("statsdim")
+        self.count.full = self.latest.full = ""
+        self.glow = Glow(big, self)
+        self.made = None
+        self.setMouseTracking(True)
+
+    # --- the words ---------------------------------------------------------------------------------------------- #
+    def show_road(self, earned, more, more_tip, ahead, share, count="", latest=""):
+        made = (tuple(earned), more, more_tip, tuple(ahead), share, count, latest)
+        if made == self.made:
+            return
+        self.made = made
+        self.earned, self.more, self.more_tip = list(earned), more, more_tip
+        self.ahead = list(ahead)[:3]
+        self.glow.set_share(share)
+        self.glow.setVisible(bool(self.ahead))
+        self.plus.setText(strings.STATS_ROAD_MORE.format(n=more) if more else "")
+        self.plus.setToolTip(more_tip)
+        self.count.full, self.latest.full = count, latest
+        for k in range(3):
+            if k < len(self.ahead):
+                name, line, tip, _kind = self.ahead[k]
+                self.names[k].setToolTip(tip)
+                self.lines[k].setToolTip(tip)
+                self.names[k].full, self.lines[k].full = name, line
+            else:
+                self.names[k].full = self.lines[k].full = ""
+        names = [f"{a[0]}: {a[1]}" for a in self.ahead]
+        self.setAccessibleDescription("; ".join(names))
+        self.band = None
+        self._lay(force=True)
+
+    # --- the cells ---------------------------------------------------------------------------------------------- #
+    def _lay(self, force=False):
+        width = self.width() or size("stats-board")
+        band = band_of(width)
+        if band == self.band and not force and getattr(self, "_laid_w", None) == width:
+            return
+        self.band, self._laid_w = band, width
+        arc = self.glow.width()
+        top = 0
+        cy = top + arc / 2
+        keep = 5 if band == "wide" else (3 if band in ("mid", "small") else 2)
+        earned = self.earned[-keep:]
+        hidden = self.more + len(self.earned) - len(earned)
+        self.plus.setText(strings.STATS_ROAD_MORE.format(n=hidden) if hidden else "")
+        step = size({"wide": "stats-road-step", "mid": "stats-road-step-mid"}.get(band, "stats-road-step-small"))
+        plus_w = size("stats-road-plus") if hidden else 0
+        x = 0.0
+        if hidden:
+            self.plus.adjustSize()
+            self.plus.setGeometry(0, round(cy - self.plus.height() / 2), round(plus_w), self.plus.height())
+        self.plus.setVisible(bool(hidden))
+        x = plus_w
+        stones = []
+        for k, (tip, piyo, seed) in enumerate(earned):
+            stones.append((QPointF(x + step * (k + 0.5), cy), "earned", piyo, seed, tip))
+        zone = x + step * len(earned)
+        rest = max(1.0, width - zone)
+        n = len(self.ahead)
+        cells = []
+        if band in ("wide", "mid") and n:
+            if band == "wide":
+                first = min(size("stats-road-next-cell"), rest * 0.45)
+            else:
+                first = rest * 0.4
+            widths = [first] + [(rest - first) / max(1, n - 1)] * (n - 1) if n > 1 else [rest]
+            cx = zone
+            for w in widths:
+                cells.append((cx, w))
+                cx += w
+        else:
+            gap = rest / max(1, n)
+            cells = [(zone + gap * k, gap) for k in range(n)]
+        for k, (cx, w) in enumerate(cells):
+            stones.append((QPointF(cx + w / 2 if band in ("wide", "mid") else cx + min(w / 2, arc),
+                                   cy), "next", k, 61 + k, self.ahead[k][2]))
+        self.stones = stones
+        if n:
+            c = stones[len(earned)][0]
+            self.glow.move(round(c.x() - arc / 2), round(c.y() - arc / 2))
+        # the texts
+        y = top + arc + px(2)
+        bottom = y
+        stacked = band in ("small", "tiny")
+        if not stacked:
+            for k in range(3):
+                shown = k < n
+                self.names[k].setVisible(shown)
+                self.lines[k].setVisible(shown)
+                if not shown:
+                    continue
+                cx, w = cells[k]
+                inner = w - px(12)
+                h1 = fit_lines(self.names[k], self.names[k].full, inner, 2)
+                h2 = fit_lines(self.lines[k], self.lines[k].full, inner, 1)
+                for lbl in (self.names[k], self.lines[k]):
+                    lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+                self.names[k].move(round(cx + px(6)), round(y))
+                self.lines[k].move(round(cx + px(6)), round(y + h1 + px(2)))
+                bottom = max(bottom, y + h1 + px(2) + h2)
+            on = self.board and zone > px(60)
+            self.count.setVisible(on and bool(self.count.full))
+            self.latest.setVisible(on and bool(self.latest.full))
+            if on:
+                inner = zone - px(12)
+                hc = fit_lines(self.count, self.count.full, inner, 1)
+                hl = fit_lines(self.latest, self.latest.full, inner, 1)
+                self.count.move(0, round(y))
+                self.latest.move(0, round(y + hc + px(2)))
+                bottom = max(bottom, y + hc + px(2) + hl)
+        else:
+            self.count.setVisible(False)
+            self.latest.setVisible(False)
+            rows_ = n if band == "small" else min(n, 2)
+            indent = px(26)
+            inner = width - indent
+            yy = y + px(6)
+            self.row_marks = []
+            for k in range(3):
+                shown = k < rows_
+                self.names[k].setVisible(shown)
+                self.lines[k].setVisible(shown)
+                if not shown:
+                    continue
+                h1 = fit_lines(self.names[k], self.names[k].full, inner, 2)
+                h2 = fit_lines(self.lines[k], self.lines[k].full, inner, 1)
+                for lbl in (self.names[k], self.lines[k]):
+                    lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+                self.names[k].move(indent, round(yy))
+                self.lines[k].move(indent, round(yy + h1 + px(2)))
+                self.row_marks.append(QPointF(px(9), yy + h1 / 2))
+                yy += max(px(44), h1 + px(2) + h2 + px(8))
+            bottom = yy
+        h = round(bottom + px(4))
+        if self.height() != h:
+            self.setFixedHeight(h)
+            QTimer.singleShot(0, self._grow)              # (after the layout pass that resized it)
+        self.update()
+
+    def _grow(self):
+        """The tile or the slab holding the road takes its new height."""
+        if sip.isdeleted(self):
+            return
+        w = self.parentWidget()
+        while w is not None and not w.isWindow():         # up to the scroll's page: each layout measures again
+            if w.layout() is not None:
+                w.layout().invalidate()
+            w.updateGeometry()
+            w = w.parentWidget()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._lay()
+
+    def text_rects(self):
+        """Every shown text's rectangle (the no-collision test's)."""
+        return [w.geometry() for w in [self.plus, self.count, self.latest] + self.names + self.lines
+                if w.isVisible() and w.text()]
+
+    # --- the shapes --------------------------------------------------------------------------------------------- #
+    def paintEvent(self, _event):
+        if not self.stones:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        string = style.qcolor(theme.ROW_COLOURS["string"])
+        y = self.stones[0][0].y()
+        earned = [s for s in self.stones if s[1] == "earned"]
+        nexts = [s for s in self.stones if s[1] == "next"]
+        x0 = (earned[0][0].x() if earned else (nexts[0][0].x() if nexts else 0))
+        if self.plus.isVisible():
+            p.setPen(QPen(string, 1, Qt.PenStyle.DotLine))
+            p.drawLine(QPointF(self.plus.geometry().right() + px(4), y), QPointF(x0, y))
+        if nexts:
+            p.setPen(QPen(string, 1))
+            p.drawLine(QPointF(x0, y), QPointF(nexts[0][0].x() - self.glow.arc / 2, y))
+            p.setPen(QPen(string, 1, Qt.PenStyle.DashLine))
+            for a, b in zip(nexts, nexts[1:]):
+                p.drawLine(QPointF(a[0].x() + (self.glow.arc / 2 if a is nexts[0] else size("stats-road-stone-2") / 2), y),
+                           QPointF(b[0].x() - size("stats-road-stone-2") / 2, y))
+        elif len(earned) > 1:
+            p.setPen(QPen(string, 1))
+            p.drawLine(QPointF(x0, y), QPointF(earned[-1][0].x(), y))
+        from app.qt.stats_ach import _record_stone
+        for centre, kind, a, seed, _tip in self.stones:
+            if kind == "earned":
+                _record_stone(p, centre, size("stats-road-stone"), a, seed)
+            elif a > 0:
+                outline(p, centre, size("stats-road-stone-2" if a == 1 else "stats-road-stone-3"), seed)
+        for k, c in enumerate(getattr(self, "row_marks", None) or () if self.band in ("small", "tiny") else ()):
+            outline(p, c, size("stats-road-stone-3"), 71 + k)
+        p.end()
+
+    def event(self, e):
+        if e.type() == e.Type.ToolTip:                   # a stone's words under the pointer
+            at = e.position() if hasattr(e, "position") else QPointF(e.pos())
+            for centre, kind, _a, _seed, tip in self.stones:
+                half = (self.glow.arc if kind == "next" else size("stats-road-stone") + px(8)) / 2
+                if abs(at.x() - centre.x()) <= half and abs(at.y() - centre.y()) <= half and tip:
+                    from PyQt6.QtWidgets import QToolTip
+                    QToolTip.showText(e.globalPos(), tip, self)
+                    return True
+        return super().event(e)
+
+
+class CoverStrip(QWidget):
+    """What you finished (DESIGN3 § 5): one row of covers, newest first, its month under each (*‹ Nov 26*: came in
+    already finished), as many whole ones as fit, then ＋N. The picture is the one the title's row shows when it is on
+    this computer (`covers.decoded`, never asked online: nothing is downloaded from here), else the app's generated
+    cover. `tile`: the board's small strip (seven, no months, no keys). One Tab stop: ← → move, Enter opens."""
+
+    opened = pyqtSignal(str)                              # a title's key (None-like "" for ＋N)
+
+    def __init__(self, parent=None, tile=False):
+        super().__init__(parent)
+        self.tile = tile
+        self.covers = []                                  # [(key, title, ref, month words, tip)]
+        self.shown = 0
+        self.focus_at = 0
+        self.months = []
+        self.setAccessibleName(strings.STATS_COVERS_NAME)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if not tile:
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setMouseTracking(True)
+        self.more = label("", "statsfig", self)
+        self.more.setVisible(False)
+        self._size()
+
+    def _size(self):
+        if self.tile:
+            self.cw, self.ch = size("stats-cover-tile-w"), size("stats-cover-tile-h")
+        else:
+            k = 1.0
+            if self.width() and self.width() < size("stats-cover-small-at"):
+                k = 44 / 72
+            elif self.width() and self.width() < size("stats-cover-narrow-at"):
+                k = 56 / 72
+            self.cw, self.ch = size("stats-cover-w") * k, size("stats-cover-h") * k
+        self.gap = px(6) if self.tile else size("stats-cover-gap")
+        month_h = 0 if self.tile or (self.width() and self.width() < size("stats-cover-small-at")) else px(22)
+        self.month_h = month_h
+        self.setFixedHeight(round(self.ch + month_h))
+
+    def show_covers(self, covers):
+        covers = [tuple(c) for c in covers]
+        if covers == self.covers:
+            return
+        self.covers = covers
+        self._lay()
+
+    def _lay(self):
+        self._size()
+        width = self.width() or size("settings-column-max")
+        fits = max(0, int((width + self.gap) // (self.cw + self.gap)))
+        count = len(self.covers)
+        if count > fits and not self.tile:
+            fits = max(0, int((width - px(44) + self.gap) // (self.cw + self.gap)))
+        self.shown = min(count, fits if not self.tile else min(fits, 7))
+        for w in self.months:
+            w.deleteLater()
+        self.months = []
+        if self.month_h:
+            for k in range(self.shown):
+                m = QLabel(self.covers[k][3], self)
+                m.setObjectName("statsfig")
+                m.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                m.setGeometry(round(k * (self.cw + self.gap)), round(self.ch + px(3)), round(self.cw), round(self.month_h - px(3)))
+                m.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+                m.show()
+                self.months.append(m)
+        left = count - self.shown
+        self.more.setVisible(bool(left) and not self.tile)
+        if left and not self.tile:
+            self.more.setText(strings.STATS_COVERS_MORE.format(n=left))
+            self.more.setToolTip(strings.STATS_COVERS_MORE_TIP.format(n=left))
+            self.more.adjustSize()
+            self.more.move(round(self.shown * (self.cw + self.gap)), round((self.ch - self.more.height()) / 2))
+        self.setAccessibleDescription("; ".join(c[4] for c in self.covers[:self.shown]))
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._lay()
+
+    def _rect(self, k):
+        return QRectF(k * (self.cw + self.gap), 0, self.cw, self.ch)
+
+    def _at(self, pos):
+        for k in range(self.shown):
+            if self._rect(k).contains(QPointF(pos)):
+                return k
+        return None
+
+    def paintEvent(self, _event):
+        if not self.shown:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        dpr = self.devicePixelRatioF()
+        from app.qt import covers as qcovers
+        from app.services.view_rows import CoverRef
+        radius = theme.RADII["cover-stack" if self.tile else "cover-tile"]
+        for k in range(self.shown):
+            key, title, ref, _month, _tip = self.covers[k]
+            r = self._rect(k)
+            held = CoverRef(*ref) if ref else None
+            pix = qcovers.decoded(held, round(r.width()), round(r.height()), dpr, "tile", on_ready=self.update, ask=False) \
+                if held is not None else None
+            if pix is None:
+                pix = rows.cover(title, round(r.width()), round(r.height()), dpr, large=True)
+            from PyQt6.QtGui import QPainterPath
+            path = QPainterPath()
+            path.addRoundedRect(r, radius, radius)
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(r.toRect(), pix)
+            p.restore()
+            hot = self.hasFocus() and k == self.focus_at
+            p.setPen(QPen(rows.c("accent" if hot else "line"), 2 if hot else 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+        p.end()
+
+    def event(self, e):
+        if e.type() == e.Type.ToolTip and not self.tile:
+            k = self._at(e.pos())
+            if k is not None:
+                from PyQt6.QtWidgets import QToolTip
+                QToolTip.showText(e.globalPos(), self.covers[k][4], self)
+                return True
+        return super().event(e)
+
+    def mousePressEvent(self, event):
+        k = self._at(event.position().toPoint()) if not self.tile else None
+        if k is not None:
+            self.opened.emit(self.covers[k][0])
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.tile or not self.shown:
+            return super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            step = -1 if event.key() == Qt.Key.Key_Left else 1
+            self.focus_at = max(0, min(self.shown - 1, self.focus_at + step))
+            self.setAccessibleName(self.covers[self.focus_at][4])
+            self.update()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.opened.emit(self.covers[self.focus_at][0])
+            return
+        super().keyPressEvent(event)
+
+
+def cover_rows(figures, count=None):
+    """The finished titles as the strip shows them -> [(key, title, cover record, month words, tooltip)]: newest
+    finished first, the undated last as *‹ <the month the library began>*."""
+    from app.services import stats
+    since = figures.get("kept_since")
+    done = [t for t in figures.get("titles") or () if t.get("status") == "finished"]
+    done.sort(key=lambda t: (t.get("done") is None, "" if t.get("done") is None else _neg(t["done"])))
+    out = []
+    for t in done[:count] if count else done:
+        h = float(t.get("hours") or 0.0)
+        if t.get("done"):
+            name = stats.month_name(t["done"])
+            words, tip = _short(t["done"]), strings.STATS_COVER_TIP.format(title=t["title"], month=name, h=h)
+        elif since:
+            name = stats.month_name(since)
+            words = strings.STATS_COVER_MONTH_BEFORE.format(month=_short(since))
+            tip = strings.STATS_COVER_TIP_BEFORE.format(title=t["title"], month=name, h=h)
+        else:
+            words, tip = "", strings.STATS_COVER_TIP_UNDATED.format(title=t["title"], h=h)
+        out.append((t.get("key") or "", t["title"], t.get("cover"), words, tip))
+    return out
+
+
+def _neg(month):
+    """A month as a key that sorts newest first."""
+    return "".join(chr(0x7f - ord(ch)) for ch in month)
+
+
+def _short(month):
+    """"2026-10" -> "Oct 26" (fits under a 72 px cover)."""
+    from app.services import stats
+    name = stats.month_name(month)
+    return f"{name[:3]} {name[-2:]}" if len(name) >= 8 else name

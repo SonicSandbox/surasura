@@ -1,11 +1,14 @@
 """The Stats tab (Sonic's feature 1, 2026-12-13; Mattias's #990, a main tab; redrawn in the design language by
 STATS-ADAPT, 2026-12-17 — TheForge tracks/window/work/stats-adapt/DESIGN.md, round 2 DESIGN2.md): how far the learner
-has come in this language, read only. Round 2 (PROVISIONAL, DESIGN2 § 7 call 1): **the board** — a head line, then six
+has come in this language, read only. **The board** (Sonic 12-17: board A, no left list) — a head line, then six
 tiles (`stats_board.Board`), each a section's one figure; a press folds them into the rail and opens that section's
-slab under it (Esc, Back, ‹ and ✕ give the board back, never close the window). `LAYOUT = "scroll"` keeps round 1's
-one scrolling page instead (the quiet list at the left, a press scrolls there). Either way the order is How far → the
-milestone and achievements → Titles → Hours → Words & cards → Piyo. The figures are `app.services.stats.read`'s, on a
-worker; this only draws them, and only when they changed (a return to the tab reads again, but draws nothing new).
+slab under it (Esc, Back, ‹ and ✕ give the board back, never close the window). The order: How far → the milestone and
+achievements → Titles → Hours → Words & cards → Piyo. The figures are `app.services.stats.read`'s, on a worker; this
+only draws them.
+
+**Banked** (round 3, Sonic 12-17: "so it feels instant and then updates"): the tab paints the last figures kept
+(`stats.banked`, one small file) at once, reads again on a worker, then W4 (the words you needed, the slow part) on its
+own, and redraws only the sections whose figures changed (`KEYS`): an equal read draws nothing. Each read is banked.
 
 Built the first time its tab shows (`shell.mount_stats`), never on the first frame's path. It reads when shown (again
 once REREAD_S has passed) and when the window's language changes (`set_language`): never another language's figures,
@@ -21,12 +24,18 @@ from PyQt6.QtWidgets import QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, 
 
 from app import theme
 from app.qt import bridge, rows, strings, style, tooltip
-from app.qt import settings_frame as frame
 from app.qt import stats_parts as parts
 
 REREAD_S = 2.0                  # shown again: read again, once this long after the last read
 SECTIONS = ("overview", "achievements", "media", "hours", "words", "piyo")    # the sections, in order (round 2)
-LAYOUT = "board"                # "board" (round 2's lean) · "scroll" (round 1's page): DESIGN2 § 7 call 1, PROVISIONAL
+# The figures each section (its slab and its tile) reads: a read redraws a section only when one of them changed
+KEYS = {"overview": ("known", "made", "hours", "current", "month", "milestones", "library", "passed"),
+        "achievements": ("known", "month", "hours", "titles", "sweep", "made", "piyo_history", "reach", "today",
+                         "current"),
+        "media": ("titles", "then_now", "current"),
+        "hours": ("hours", "hours_finished", "titles", "ukai", "month", "kept_since"),
+        "words": ("known", "made", "month", "needed", "titles"),
+        "piyo": ("piyo", "piyo_keeping", "piyo_history", "today", "month")}
 
 
 def _settings(shell):
@@ -52,6 +61,7 @@ class KnownChart(QWidget):
         super().__init__(parent)
         self.months = []
         self.marks = []
+        self.hours = {}
         self.hover = None
         self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -61,9 +71,12 @@ class KnownChart(QWidget):
     def sizeHint(self):
         return QSize(640, 220)
 
-    def set_data(self, months, marks):
+    def set_data(self, months, marks, hours=None):
+        """`hours` (round 3, the board's How far): the hours a month, as bars behind the line (no axis of their own;
+        a bar's month and hours in the line's tooltip)."""
         self.months = [list(m) for m in months]
         self.marks = [list(m) for m in marks]
+        self.hours = {m: float(h or 0) for m, h in (hours or ())}
         self.hover = None
         self.setToolTip("")
         self.setAccessibleDescription("; ".join(self.tip(i) for i in range(len(self.months))))
@@ -93,8 +106,12 @@ class KnownChart(QWidget):
         month, value = self.months[i]
         name = _month(month)
         if i == 0:
-            return strings.STATS_CHART_TIP.format(month=name, n=_n(value))
-        return strings.STATS_CHART_TIP_GAIN.format(month=name, n=_n(value), gain=_n(value - self.months[i - 1][1]))
+            tip = strings.STATS_CHART_TIP.format(month=name, n=_n(value))
+        else:
+            tip = strings.STATS_CHART_TIP_GAIN.format(month=name, n=_n(value), gain=_n(value - self.months[i - 1][1]))
+        if self.hours.get(month):
+            tip += "\n" + strings.STATS_CHART_HOURS_TIP.format(month=name, h=self.hours[month])
+        return tip
 
     def dots(self):
         """The milestones as drawn: one dot a month, named for the highest reached in it."""
@@ -144,6 +161,20 @@ class KnownChart(QWidget):
         if not self.months:
             return
         points = [self._point(i) for i in range(len(self.months))]
+        tallest = max((self.hours.get(m, 0.0) for m, _v in self.months), default=0.0)
+        if tallest > 0:                                   # round 3: the hours a month behind the line, 45 % high at most
+            n = len(self.months)
+            slot = plot.width() / max(1, n - 1) if n > 1 else plot.width()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(rows.c("accent-wash"))
+            for i, (m, _v) in enumerate(self.months):
+                h = self.hours.get(m, 0.0)
+                if h <= 0:
+                    continue
+                bar = plot.height() * 0.45 * h / tallest
+                w = max(2.0, slot * 0.55)
+                x = min(max(points[i].x() - w / 2, plot.left()), plot.right() - w)
+                p.drawRoundedRect(QRectF(x, plot.bottom() - bar, w, bar), 2, 2)
         if self.hover is not None:                        # the month under the pointer: a band behind it
             n = len(self.months)
             slot = plot.width() / max(1, n - 1)
@@ -243,40 +274,18 @@ class StatsPage(QWidget):
         self.setObjectName("statspage")
         self.shell = shell
         self.language = language
-        self.layout_kind = LAYOUT
         self.figures = None                               # the figures as last drawn (None: not read yet)
         self.reads = 0                                    # reads asked: only the newest answer is drawn
         self.read_at = 0.0
         self.draws = 0                                    # figures drawn (a read that changed nothing draws nothing)
+        self.drawn = {}                                   # section -> times it was drawn (a read redraws the changed)
+        self.painted_at = None                            # seconds from the page's making to its first figures
+        self.made_at = time.perf_counter()
         self.open_key = None                              # the board's open section (None: the board)
-        board = self.layout_kind == "board"
-        line = QHBoxLayout(self)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(0)
-        # --- the quiet list (the scroll only): the six names, the section's figure on hover
-        self.nav_panel = style.styled(QWidget(self), "settingsnav")
-        self.nav_panel.setAccessibleName(strings.STATS_SECTIONS_NAME)
-        nav = QVBoxLayout(self.nav_panel)
-        self.nav = {}
-        for section in SECTIONS:
-            name = strings.STATS_SECTIONS[section]
-            b = frame.ListLine(section, name, self.answer_of, self.nav_panel)
-            b.setToolTip(strings.STATS_LIST_TIP.format(section=name))
-            b.setAccessibleName(name)
-            b.clicked.connect(lambda _c=False, s=section: self.go_to(s))
-            self.nav[section] = b
-            nav.addWidget(b)
-        nav.addStretch(1)
-        line.addWidget(self.nav_panel)
-        self.nav_rule = style.separator(self, vertical=True)
-        line.addWidget(self.nav_rule)
-        self.nav_panel.setVisible(not board)
-        self.nav_rule.setVisible(not board)
-        right = QVBoxLayout()
+        right = QVBoxLayout(self)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
-        line.addLayout(right, 1)
-        # --- the rail (the board only): a section open under it
+        # --- the rail: a section open under it
         from app.qt.stats_board import Board, Rail
         self.rail_row = QWidget(self)
         rail_line = QHBoxLayout(self.rail_row)
@@ -289,7 +298,7 @@ class StatsPage(QWidget):
         self.rail_row.setVisible(False)
         self.registered = False
         right.addWidget(self.rail_row)
-        # --- the page: a head line, then the board or the six slabs
+        # --- the page: a head line, then the board (or the open section's slab)
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName("settingsscroll")
         self.scroll.setWidgetResizable(True)
@@ -297,11 +306,10 @@ class StatsPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.body = style.styled(QWidget(self.scroll), "settingsbody")
         outer = QHBoxLayout(self.body)
-        if board:
-            outer.addStretch(1)
+        outer.addStretch(1)
         self.column = QWidget(self.body)
-        outer.addWidget(self.column, 100 if board else 1)
-        outer.addStretch(1 if board else 0)
+        outer.addWidget(self.column, 100)
+        outer.addStretch(1)
         self.column_box = QVBoxLayout(self.column)
         self.column_box.setContentsMargins(0, 0, 0, 0)
         self.head = QWidget(self.column)
@@ -323,7 +331,6 @@ class StatsPage(QWidget):
         self.column_box.addWidget(self.status)
         self.board = Board(self.column)
         self.board.opened.connect(self.open_section)
-        self.board.setVisible(board)
         self.column_box.addWidget(self.board)
         from app.qt.stats_ach import AchievementsSection
         from app.qt.stats_figures import HoursSection, WordsSection
@@ -336,42 +343,34 @@ class StatsPage(QWidget):
             slab = made[key](k % 2 == 1, self.column)
             self.sections[key] = slab
             self.column_box.addWidget(slab)
-            slab.setVisible(not board)
+            slab.setVisible(False)
         self.overview = self.sections["overview"]
+        self.sections["hours"].covers.opened.connect(self._open_title)
         self.column_box.addStretch(1)
         self.scroll.setWidget(self.body)
         right.addWidget(self.scroll, 1)
-        self.scroll.verticalScrollBar().valueChanged.connect(self._light_nav)
         self.section = "overview"
         self._apply_sizes()
-        self._light_nav()
         self._blank()
+        self._from_bank()
 
     def _apply_sizes(self):
         f = parts.f()
-        top, right, bottom, left = theme.SPACING["settings-nav"]
-        self.nav_panel.layout().setContentsMargins(round(left * f), round(top * f), round(right * f), round(bottom * f))
-        self.nav_panel.layout().setSpacing(round(2 * f))
-        self.nav_panel.setFixedWidth(parts.size("settings-list-w"))
-        top, side, bottom = theme.SPACING["settings-main"]
-        gap = round(theme.SPACING["settings-slab-gap"] * f)
-        if self.layout_kind == "board":                   # the board: one screen at 100 and 125 % (DESIGN2 § 1.4)
-            top, bottom = theme.SPACING["settings-slab-gap"], 4
+        _top, side, _bottom = theme.SPACING["settings-main"]
+        top, bottom = theme.SPACING["settings-slab-gap"], 4          # one screen at 100 and 125 % (DESIGN2 § 1.4)
         self.body.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), round(bottom * f))
         self.rail_row.layout().setContentsMargins(round(side * f), round(top * f), round(side * f), 0)
         self.rail.setMaximumWidth(parts.size("settings-column-max"))
         self.head.layout().setSpacing(round(10 * f))
         self._column_width()
-        self.column_box.setSpacing(round(10 * f) if self.layout_kind == "board" else gap)
+        self.column_box.setSpacing(round(10 * f))
 
     def _column_width(self):
         """The board's column is wider (1,160) than a slab's (960: round 1's, so nothing in it is redrawn)."""
-        board = self.layout_kind == "board" and self.open_key is None
-        self.column.setMaximumWidth(parts.size("stats-board" if board else "settings-column-max"))
+        self.column.setMaximumWidth(parts.size("stats-board" if self.open_key is None else "settings-column-max"))
 
     def answer_of(self, section):
-        """A section's one figure (the list line's under the pointer, a tile's and the rail's): a pure read of what's
-        drawn."""
+        """A section's one figure (a tile's and the rail's): a pure read of what's drawn."""
         try:
             return self.sections[section].answer()
         except Exception:                                 # noqa: BLE001 — a hover never stops the page
@@ -381,7 +380,7 @@ class StatsPage(QWidget):
     def open_section(self, key):
         """A tile or a rail entry pressed: the board folds into the rail, `key`'s slab opens under it (the window's
         router closes the rail on Esc and Back: `close_section`)."""
-        if self.layout_kind != "board" or key not in self.sections:
+        if key not in self.sections:
             return
         if not self.registered:
             register = getattr(self.shell, "register_overlay", None)
@@ -406,6 +405,17 @@ class StatsPage(QWidget):
         if first and entry is not None and self.board.tiles.get(key) is not None and self.board.tiles[key].hasFocus():
             entry.setFocus(Qt.FocusReason.TabFocusReason)
 
+    go_to = open_section
+
+    def _open_title(self, key):
+        """A finished cover pressed (Hours): Titles opened with that title picked."""
+        self.open_section("media")
+        if key:
+            try:
+                self.sections["media"].pick(key)
+            except Exception:                             # noqa: BLE001 — a title filtered out: Titles as it is
+                pass
+
     def close_section(self):
         """The rail closed (‹, ✕, Esc, Back): the board again, the keyboard on the tile that was open."""
         if self.open_key is None:
@@ -422,62 +432,66 @@ class StatsPage(QWidget):
         if tile is not None and self.isVisible():
             tile.setFocus(Qt.FocusReason.TabFocusReason)
 
-    # --- the quiet list (the scroll) ------------------------------------------------------------------------------ #
-    def go_to(self, section):
-        """The scroll: `section`'s slab at the top (its line lit). The board: that section opened."""
-        if self.layout_kind == "board":
-            self.open_section(section)
-            return
-        slab = self.sections[section]
-        self.section = section
-        self.scroll.verticalScrollBar().setValue(slab.mapTo(self.body, slab.rect().topLeft()).y()
-                                                 - round(theme.SPACING["settings-slab-gap"] * parts.f()))
-        self._light_nav()
-
-    def _light_nav(self, *_args):
-        """The section in view lit: the last slab whose top is above the viewport's top third (Settings' rule)."""
-        if self.layout_kind == "board":
-            return
-        bar = self.scroll.verticalScrollBar()
-        at = bar.value() + self.scroll.viewport().height() / 3
-        lit = SECTIONS[0]
-        for key in SECTIONS:
-            slab = self.sections[key]
-            if slab.mapTo(self.body, slab.rect().topLeft()).y() <= at:
-                lit = key
-        if bar.value() >= bar.maximum() > 0:              # the page's end: the last slab, however short
-            lit = SECTIONS[-1]
-        for key, b in self.nav.items():
-            if b.isChecked() != (key == lit):
-                b.setChecked(key == lit)
-
     # --- reading ------------------------------------------------------------------------------------------------ #
+    def _from_bank(self):
+        """The last figures kept, drawn at once (the window's thread: one small file read); the read follows."""
+        from app.services import stats
+        try:
+            figures = stats.banked(self.language)
+        except Exception:                                 # noqa: BLE001 — no bank: the read draws it
+            figures = None
+        if figures:
+            self._show(self.language, self.reads, figures)
+
     def showEvent(self, event):
         super().showEvent(event)
         if self.reads == 0 or time.monotonic() - self.read_at >= REREAD_S:
             self.read()
 
     def read(self):
+        """Everything but W4 on a worker, drawn where it changed and banked; then W4 alone (`_read_needed`)."""
         from app.services import stats
         language = self.language
         self.reads += 1
         asked = self.reads
         self.read_at = time.monotonic()
-        bridge.run_in_worker(stats.read, language, None, None, _settings(self.shell), None, self._numbers(language),
-                             then=lambda figures: self._alive() and self._show(language, asked, figures),
+        settings = _settings(self.shell)
+        numbers = stats.live_numbers(getattr(getattr(self.shell, "services", None), "writer", None), language)
+
+        def work():
+            return stats.plain(stats.read(language, None, None, settings, None, numbers, needed_too=False))
+
+        bridge.run_in_worker(work, then=lambda figures: self._alive() and self._read_back(language, asked, figures),
                              failed=lambda info: self._alive() and self._failed(asked, info))
 
-    def _numbers(self, language):
-        """The window's live numbers for `language` ({item id: (known, counted, n_new, ks)}: the Current list's *N new*
-        and *Known sentences*), a copy taken here; None without them (another language's, or no library yet)."""
-        services = getattr(self.shell, "services", None)
-        numbers = getattr(getattr(services, "writer", None), "numbers", None)
-        if numbers is None or getattr(numbers, "language", language) != language:
-            return None
-        try:
-            return dict(numbers()[1] or {})
-        except Exception:
-            return None
+    def _read_back(self, language, asked, figures):
+        if language != self.language or asked != self.reads:
+            return
+        figures["needed"] = (self.figures or {}).get("needed") or []      # W4 kept as drawn until its own read
+        self._show(language, asked, figures)
+        self._read_needed(language, asked)
+
+    def _read_needed(self, language, asked):
+        from app.services import stats
+        settings = _settings(self.shell)
+        bridge.run_in_worker(lambda: stats.plain(stats.read_needed(language, None, settings)),
+                             then=lambda needed: self._alive() and self._needed_back(language, asked, needed),
+                             failed=lambda _info: self._alive() and self._bank(language, asked))
+
+    def _needed_back(self, language, asked, needed):
+        if language != self.language or asked != self.reads or self.figures is None:
+            return
+        if needed != self.figures.get("needed"):
+            self._show(language, asked, dict(self.figures, needed=needed))
+        self._bank(language, asked)
+
+    def _bank(self, language, asked):
+        """The figures drawn, kept for the next open (on a worker)."""
+        from app.services import stats
+        if language != self.language or asked != self.reads or not self.figures:
+            return
+        figures = self.figures
+        bridge.run_in_worker(lambda: stats.bank(language, figures))
 
     def _alive(self):
         return not sip.isdeleted(self)
@@ -494,6 +508,7 @@ class StatsPage(QWidget):
         self.language = language
         self.figures = None
         self._blank()
+        self._from_bank()
         self.read()
 
     def _blank(self):
@@ -506,6 +521,13 @@ class StatsPage(QWidget):
         self.board.show_figures({}, self.answer_of)
         self.rail.set_figures(self.answer_of)
 
+    def changed(self, figures):
+        """The sections whose figures differ from those drawn (all of them on the first draw)."""
+        if self.figures is None:
+            return list(SECTIONS)
+        moved = {k for k in set(figures) | set(self.figures) if figures.get(k) != self.figures.get(k)}
+        return [key for key in SECTIONS if moved.intersection(KEYS[key])]
+
     def _show(self, language, asked, figures):
         if language != self.language or asked != self.reads:
             return                                        # an older read, or another language's
@@ -513,13 +535,16 @@ class StatsPage(QWidget):
         if figures == self.figures:
             return                                        # nothing changed: nothing drawn again (the review's 5)
         from app.services import stats
+        keys = self.changed(figures)
         self.figures = figures
         self.draws += 1
+        if self.painted_at is None:
+            self.painted_at = time.perf_counter() - self.made_at
         months = (figures.get("known") or {}).get("months") or []
         parts.set_text(self.since, strings.STATS_SINCE_SHORT.format(since=stats.month_name(months[0][0]))
                        if months else "")
-        for key in SECTIONS:
+        for key in keys:
             self.sections[key].show_figures(figures)
-        self.board.show_figures(figures, self.answer_of)
+            self.drawn[key] = self.drawn.get(key, 0) + 1
+        self.board.show_figures(figures, self.answer_of, keys)
         self.rail.set_figures(self.answer_of)
-        self._light_nav()

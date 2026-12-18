@@ -15,6 +15,11 @@ Finished (`finished_hours`), a figure's this month (`this_month`), the known wor
 Piyo's progress (`practice_rounds.progress`, read only while rounds are kept).
 
 A month is "YYYY-MM"; a figure's months run from its first to its last with none skipped, so a chart's steps are even.
+
+Round 3 (STATS-ADAPT, Sonic 12-17): a title's time counts once — the larger of its own length (a timed file its
+seconds, a read file its characters at *Reading speed*) and the minutes 鵜 Ukai timed on it; Ukai's videos outside the
+library are added (`hours_watched`' `timed`, `ukai_split`). The one thing written is the **bank** (`bank`, `banked`): the
+last figures, a small JSON beside the library store, so the tab paints at once and only then reads again.
 """
 import math
 import time
@@ -130,26 +135,69 @@ def made_over_time(made_at):
     return {"total": total, "undated": undated, "months": _by_month(dated)}
 
 
-def hours_watched(items, hours_of):
+def hours_watched(items, hours_of, timed=None):
     """The library's items and `hours_of(rel_path)` -> hours or None -> {"total", "undated", "months": [[month, hours
-    watched in it], …]}: every watched item's hours (none known: 0), by the month it was marked watched."""
+    watched in it], …]}: every watched item's hours (none known: 0), by the month it was marked watched. `timed`: {item
+    id: [hours, month]} Ukai timed on it — the item counts once, the larger of the two (a rewatch or a part watched
+    never adds a second time), and an item Ukai timed but not marked watched counts its timed hours, in Ukai's month."""
     dated, total, undated = {}, 0.0, 0.0
     for item in items or ():
-        if not item.get("watched"):
+        clock = (timed or {}).get(item.get("id"))
+        if not item.get("watched") and not clock:
             continue
-        try:
-            hours = float(hours_of(item.get("rel_path")) or 0.0)
-        except (TypeError, ValueError):
-            hours = 0.0
-        if not math.isfinite(hours) or hours < 0:
-            hours = 0.0                                   # one file's odd length: none, never the figure's
+        hours = 0.0
+        if item.get("watched"):
+            try:
+                hours = float(hours_of(item.get("rel_path")) or 0.0)
+            except (TypeError, ValueError):
+                hours = 0.0
+            if not math.isfinite(hours) or hours < 0:
+                hours = 0.0                               # one file's odd length: none, never the figure's
+        m = month_of(item.get("watched_at")) if item.get("watched") else None
+        if clock:
+            hours = max(hours, float(clock[0] or 0.0))
+            m = m or clock[1]
         total += hours
-        m = month_of(item.get("watched_at"))
         if m is None:
             undated += hours
         else:
             dated[m] = dated.get(m, 0.0) + hours
     return {"total": total, "undated": undated, "months": _by_month(dated)}
+
+
+def ukai_split(sessions, item_of):
+    """Ukai's sessions [(content_key, started_ms, seconds)] and `item_of(content_key)` -> the library's item id or None
+    -> ({item id: [hours, month of its last session]}, {"total", "undated": 0, "months"}: the hours of videos outside
+    the library, by their session's month). One pass; `item_of` once per video."""
+    on, rest, ids = {}, {}, {}
+    for key, started, seconds in sessions or ():
+        if key not in ids:
+            ids[key] = item_of(key)
+        try:
+            hours = max(0.0, float(seconds or 0)) / 3600.0
+            m = datetime.fromtimestamp(int(started) / 1000.0, timezone.utc).strftime("%Y-%m")
+        except (OverflowError, OSError, TypeError, ValueError):
+            continue
+        item = ids[key]
+        if item is None:
+            rest[m] = rest.get(m, 0.0) + hours
+            continue
+        held = on.setdefault(item, [0.0, m])
+        held[0] += hours
+        held[1] = max(held[1], m)
+    return on, {"total": sum(rest.values()), "undated": 0.0, "months": _by_month(rest)}
+
+
+def add_hours(a, b):
+    """Two hours figures summed, month by month (the library's and Ukai's videos outside it)."""
+    if not (b or {}).get("total"):
+        return a
+    dated = {}
+    for fig in (a, b):
+        for m, v in fig.get("months") or ():
+            dated[m] = dated.get(m, 0.0) + v
+    return {"total": (a.get("total") or 0.0) + b["total"], "undated": a.get("undated") or 0.0,
+            "months": _by_month(dated)}
 
 
 def coverage_by_show(items, works, last):
@@ -211,9 +259,9 @@ def current_known(items, last):
     return {"pct": pct, "titles": len(titles), "known": known, "counted": counted}     # unrounded: the page rounds down
 
 
-def finished_hours(items, hours_of):
+def finished_hours(items, hours_of, timed=None):
     """The watched hours of the Finished tab's items (`hours_watched`' rule, its total only)."""
-    return hours_watched([it for it in items or () if it.get("tier") == FINISHED], hours_of)["total"]
+    return hours_watched([it for it in items or () if it.get("tier") == FINISHED], hours_of, timed)["total"]
 
 
 def this_month(figure, month, running=False):
@@ -258,7 +306,7 @@ def kind_of(media_type):
     return _KIND.get(media_type, "other")
 
 
-def titles(items, works, snaps, numbers, hours_of, cards):
+def titles(items, works, snaps, numbers, hours_of, cards, timed=None):
     """The library's titles for Media -> [{key, title, status, kind, episodes, pct, lines, new, eps, ready, hours,
     cards, finished_hours, done}], in library order. A title is a show as `coverage_by_show` groups them; New arrivals' aren't titles
     yet. `snaps`: {item id: newest-Generate {"known", "counted", "unknown"}}; `numbers`: the window's live numbers
@@ -272,9 +320,12 @@ def titles(items, works, snaps, numbers, hours_of, cards):
     - ready: Current's unwatched episodes with no new words; done: the month its last episode was finished, when
       finished.
     - finished_hours: the hours of its episodes in Finished (`finished_hours`' rule, by title: the titles' sum is it,
-      a show half in Finished included — STATS-ADAPT, Sonic 12-17: *In Finished* and its titles count one thing)."""
+      a show half in Finished included — STATS-ADAPT, Sonic 12-17: *In Finished* and its titles count one thing).
+    - seen: the newest month one of its episodes was marked watched (or Ukai timed it); cover: its work's cover record
+      (`view_rows.cover_of`, a list), None without a work — the covers strip paints what is cached, never asks.
+    `timed`: Ukai's {item id: [hours, month]} (`hours_watched`' rule: a title's time counts once)."""
     from app.library_store import media_type_guess
-    from app.services.view_rows import _show_key, _show_name, pct_of
+    from app.services.view_rows import _show_key, _show_name, cover_of, pct_of
     shows = {}
     for item in sorted(items or (), key=lambda it: (it.get("ord") is None, it.get("ord") or 0, it.get("id") or 0)):
         if item.get("tier") not in CURRENT + (FINISHED, "goal"):
@@ -312,11 +363,17 @@ def titles(items, works, snaps, numbers, hours_of, cards):
                 clear += ks[1]
         dates = [month_of(it.get("graduated_at")) for it in eps if it.get("tier") == FINISHED]
         dates = [d for d in dates if d]
+        seen = [month_of(it.get("watched_at")) for it in eps if it.get("watched")] + \
+            [((timed or {}).get(it.get("id")) or [0, None])[1] for it in eps]
+        seen = [d for d in seen if d]
+        ref = cover_of(work)
         out.append({"key": f"{key[0]}{key[1]}", "title": _show_name(work, eps[0]), "status": status,
                     "kind": kind_of(media), "episodes": len(eps), "pct": pct_of(known, counted),
                     "lines": pct_of(clear, sentences), "eps": new, "new": sum(new) / len(new) if new else None,
-                    "ready": ready, "hours": hours_watched(eps, hours_of)["total"],
-                    "finished_hours": hours_watched([it for it in eps if it.get("tier") == FINISHED], hours_of)["total"],
+                    "ready": ready, "hours": hours_watched(eps, hours_of, timed)["total"],
+                    "finished_hours": hours_watched([it for it in eps if it.get("tier") == FINISHED], hours_of,
+                                                    timed)["total"],
+                    "seen": max(seen) if seen else None, "cover": list(ref) if ref is not None else None,
                     "cards": sum(int((cards or {}).get(it.get("id")) or 0) for it in eps),
                     "done": max(dates) if status == "finished" and dates else None})
     return out
@@ -507,6 +564,41 @@ def then_now(items, growth, today):
     return out
 
 
+REACH_MONTHS = 12               # a 6+ Months title "within reach" only this many months ahead at your pace
+REACH_COUNT = 2
+
+
+def within_reach(rows, then, current, month, horizon=REACH_MONTHS, count=REACH_COUNT):
+    """Round 3 (Sonic 12-17: goal content on the road): the 6+ Months titles that come within reach at your pace ->
+    [[title, month]] soonest first — month None: within reach now. No ranker of its own, Generate's numbers only: the
+    title's then → now (`then_now`, the growth snapshots — its pace in points a month since the then) and the bar it
+    must reach, what you know of Current today (`current_known`'s pct: as easy as what you watch now). A title with no
+    then → now (under THEN_DAYS old or THEN_POINTS apart) or no pace is left out, never guessed. One pass."""
+    bar = (current or {}).get("pct")
+    if bar is None or not month:
+        return []
+    out = []
+    for t in rows or ():
+        if t.get("status") != "goal":
+            continue
+        tn = (then or {}).get(t.get("key"))
+        if not tn or tn[3] is None:
+            continue
+        now = t.get("pct") if t.get("pct") is not None else tn[1]
+        if now >= bar:
+            out.append([t["title"], None, 0])
+            continue
+        gone = (int(month[:4]) - int(tn[3][:4])) * 12 + int(month[5:7]) - int(tn[3][5:7])
+        pace = (tn[1] - tn[0]) / max(1, gone)
+        if pace <= 0:
+            continue
+        ahead = math.ceil((bar - now) / pace)
+        if ahead <= horizon:
+            y, m = int(month[:4]), int(month[5:7]) + ahead
+            out.append([t["title"], f"{y + (m - 1) // 12:04d}-{(m - 1) % 12 + 1:02d}", ahead])
+    return [[title, when] for title, when, _k in sorted(out, key=lambda r: r[2])[:count]]
+
+
 def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
     """W4: the words known in the last `months` months that your library uses most -> [[word, uses, month known]],
     the most used first. `entries`: KnownWord.json's (`known_over_time`'s rules: known, its earliest date); `counts`:
@@ -535,14 +627,13 @@ def needed(entries, counts, today, months=NEEDED_MONTHS, count=NEEDED_COUNT):
     return [[w, k, recent[w]] for w, k in heapq.nlargest(count, uses.items(), key=lambda wk: (wk[1], wk[0]))]
 
 
-def ukai_time(language):
-    """W5: (seconds, sessions) Ukai has timed in the browser for `language`, or None without the module or its log."""
+def ukai_sessions(language):
+    """Ukai's sessions for `language` [(content_key, started_ms, seconds)]; [] without the module or its log."""
     try:
         from modules.ukai import watch_log
     except Exception:
-        return None
-    seconds, sessions = watch_log.total(language)
-    return [round(float(seconds)), int(sessions)] if sessions else None
+        return []
+    return watch_log.kept(language)
 
 
 # --- Piyo ------------------------------------------------------------------------------------------------------- #
@@ -620,7 +711,7 @@ def month_name(month):
 
 
 # --- the reader --------------------------------------------------------------------------------------------------- #
-def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None, numbers=None):
+def read(language, data_dir=None, user_files_dir=None, settings=None, open_tokens=None, numbers=None, needed_too=True):
     """The four figures for `language`, read from what Surasura keeps -> {"known", "made", "hours", "coverage",
     "store"}: `store` False when there is no ready library store (the figures that need it then empty). Read only:
     KnownWord.json parsed (never written), the library store opened as a reader (its open's own look may mark a
@@ -636,7 +727,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
            "current": current_known((), {}), "hours_finished": 0.0, "milestones": [],
            "month": datetime.now().strftime("%Y-%m"), "today": datetime.now().date().isoformat(), "piyo": None, "piyo_keeping": True, "titles": [],
            "sweep": {"count": 0, "first": None, "title": None}, "piyo_history": None,
-           "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "ukai": None}
+           "library": {"known": 0, "counted": 0}, "passed": 0, "then_now": {}, "needed": [], "ukai": None,
+           "reach": [], "kept_since": None}
     TIMES.clear()
     entries = _alone("known words", lambda: _timed("known", _known_entries, user_files_dir, language), [])
     out["known"] = _alone("known words", lambda: known_over_time(entries), empty())
@@ -653,6 +745,8 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
         store = None
     if store is None:
         return out
+    sessions = _alone("Ukai's timed hours", lambda: _timed("ukai", ukai_sessions, language), [])
+    timed, rest = {}, empty()
     try:
         with store._reading():                  # one read: the figures describe the same store
             items, works = _alone("the library", lambda: _items(store), (None, {}))
@@ -665,6 +759,10 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
             cards = _alone("the cards made", store.made_by_item, {})
             growth = _alone("the coverage", lambda: _timed("growth", store.growth_of,
                                                            kinds=("last", "done", "added")) or {}, {})
+            out["kept_since"] = _alone("the store's start", lambda: month_of(store._meta().get("migrated_at")), None)
+            if sessions:
+                timed, rest = _alone("Ukai's timed hours", lambda: ukai_split(sessions, store.paired_item),
+                                     ({}, empty()))
     except Exception as e:
         print(f"Warning: the Stats page couldn't read the library store: {e}")
         items, works, growth, cards = None, {}, {}, {}
@@ -684,16 +782,30 @@ def read(language, data_dir=None, user_files_dir=None, settings=None, open_token
         hours_of = _alone("the hours watched", lambda: _hours_reader(language, data_dir, items, settings, open_tokens),
                           None)
         if hours_of is not None:
-            out["hours"] = _alone("the hours watched", lambda: hours_watched(items, hours_of), empty())
-            out["hours_finished"] = _alone("the hours watched", lambda: finished_hours(items, hours_of), 0.0)
+            out["hours"] = _alone("the hours watched", lambda: add_hours(hours_watched(items, hours_of, timed), rest),
+                                  empty())
+            out["hours_finished"] = _alone("the hours watched", lambda: finished_hours(items, hours_of, timed), 0.0)
         out["titles"] = _alone("the titles", lambda: titles(items, works, snaps, numbers or {},
-                                                            hours_of or (lambda _rel: None), cards), [])
+                                                            hours_of or (lambda _rel: None), cards, timed), [])
+        out["reach"] = _alone("the titles within reach", lambda: within_reach(
+            out["titles"], out["then_now"], out["current"], out["month"]), [])
         out["sweep"] = _alone("the clean sweeps", lambda: sweep(items, snaps, numbers or {}, works), out["sweep"])
-    if entries:
-        out["needed"] = _alone("the words you needed", lambda: _timed(
-            "needed", _needed, entries, language, settings, open_tokens), [])
-    out["ukai"] = _alone("Ukai's timed hours", lambda: _timed("ukai", ukai_time, language), None)
+    if entries and needed_too:
+        out["needed"] = read_needed(language, user_files_dir, settings, open_tokens, entries)
+    if sessions:
+        out["ukai"] = [round(sum(float(x[2] or 0) for x in sessions)), len(sessions), round(rest["total"] * 3600)]
     return out
+
+
+def read_needed(language, user_files_dir=None, settings=None, open_tokens=None, entries=None):
+    """W4 alone (round 3: its own read, after the rest has drawn — ≈ 0.4 s at 20k files): the words you needed most."""
+    if entries is None:
+        from app.path_utils import get_user_files_path
+        entries = _alone("known words", lambda: _known_entries(user_files_dir or get_user_files_path(language),
+                                                               language), [])
+    if not entries:
+        return []
+    return _alone("the words you needed", lambda: _timed("needed", _needed, entries, language, settings, open_tokens), [])
 
 
 TIMES = {}                      # the last read's seconds by part (measured for the design's costs; never drawn)
@@ -790,3 +902,80 @@ def _hours_reader(language, data_dir, items, settings, open_tokens):
             except Exception:
                 pass
     return lambda rel: word_selection.file_hours(lengths.get(rel), minutes, speed) if rel in full else None
+
+
+# --- the bank (round 3, Sonic 12-17: "stats banked / stored … so it feels instant and then updates") ------------- #
+BANK_SCHEMA = 1
+
+
+def bank_path(language, data_dir=None):
+    """`stats_<lang>_<key>.json` beside the library store (`library_store.library_db_path`: the local data folder,
+    keyed by the data folder through `path_utils`), never in User Files or the data folder."""
+    import os
+    from app import library_store
+    from app.path_utils import get_data_path
+    db = library_store.library_db_path(language, data_dir or get_data_path(language))
+    return os.path.join(os.path.dirname(db), "stats_" + os.path.basename(db)[len("library_"):-3] + ".json")
+
+
+def plain(figures):
+    """The figures as the bank holds them (tuples as lists, keys as text): a fresh read and a banked one compare equal
+    when nothing changed."""
+    import json
+    return json.loads(json.dumps(figures, ensure_ascii=False))
+
+
+def banked(language, data_dir=None):
+    """The last figures banked for `language`, or None (none yet, another schema or language, unreadable). The
+    window's thread: one small file read, no store opened."""
+    import json
+    try:
+        with open(bank_path(language, data_dir), encoding="utf-8") as f:
+            held = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict) or held.get("schema") != BANK_SCHEMA or held.get("language") != language:
+        return None
+    figures = held.get("figures")
+    return figures if isinstance(figures, dict) else None
+
+
+def bank(language, figures, data_dir=None):
+    """Keep `figures` as `language`'s last (written whole, then swapped in: a reader never sees half). False when it
+    can't be written (the page works on without it)."""
+    import json
+    import os
+    try:
+        path = bank_path(language, data_dir)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        part = f"{path}.{os.getpid()}.part"
+        with open(part, "w", encoding="utf-8") as f:
+            json.dump({"schema": BANK_SCHEMA, "language": language, "at": datetime.now().isoformat(timespec="seconds"),
+                       "figures": figures}, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(part, path)
+        return True
+    except (OSError, TypeError, ValueError) as e:
+        print(f"Warning: the Stats page couldn't keep its figures: {e}")
+        return False
+
+
+def live_numbers(writer, language):
+    """The window's live numbers for `language` ({item id: (known, counted, n_new, ks)}: the Current list's *N new* and
+    *Known sentences*), a copy; None without them (another language's, or no library yet)."""
+    numbers = getattr(writer, "numbers", None)
+    if numbers is None or getattr(numbers, "language", language) != language:
+        return None
+    try:
+        return dict(numbers()[1] or {})
+    except Exception:
+        return None
+
+
+def rebank(language, settings=None, numbers=None):
+    """After a Generate or a known-words sync (`shell.Services._known_moved`): read everything again and bank it — only
+    when a bank is there already (the learner has opened Stats once: nobody else pays for it). Off the window's
+    thread. -> True when banked."""
+    import os
+    if not os.path.isfile(bank_path(language)):
+        return False
+    return bank(language, plain(read(language, settings=settings, numbers=numbers)))

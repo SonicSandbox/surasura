@@ -416,7 +416,6 @@ def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the
     and never close the main window (the Qt guide's Esc rule); the rail lights the open section."""
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
-    monkeypatch.setattr(stats_page, "LAYOUT", "board")
     monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
     page = _show(main)
     assert page.board.isVisible() and not page.rail.isVisible()
@@ -439,12 +438,3 @@ def test_a_tile_opens_its_section_under_the_rail_and_esc_back_and_close_give_the
         assert page.open_key is None and page.board.isVisible()
     assert problems(page)[0] == [], "every tile and rail button tipped and connected"
 
-
-def test_the_scroll_layout_keeps_round_ones_list_in_the_new_order(main, monkeypatch):
-    """Why: DESIGN2 § 7 call 1 is still Sonic's — the scroll stays one switch away, in the new order."""
-    monkeypatch.setattr(stats_page, "LAYOUT", "scroll")
-    monkeypatch.setattr(stats, "read", lambda language, *a: FIGURES)
-    page = _show(main)
-    assert not page.board.isVisible() and page.nav_panel.isVisible()
-    assert [k for k in page.nav] == ["overview", "achievements", "media", "hours", "words", "piyo"]
-    assert all(page.sections[k].isVisible() for k in page.sections)

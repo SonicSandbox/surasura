@@ -226,3 +226,43 @@ def road(figures, achievements):
         if ahead["when"]:
             out.append(["next", ahead["when"], ahead["next"]])
     return out
+
+
+ROAD_EARNED = 5                 # round 3 (DESIGN3 § 3.1): the newest earned stones on the road; the rest are ＋N
+
+
+def ahead(figures, achievements):
+    """Round 3's next three on the road (DESIGN3 § 3.1) -> [{"kind": "words" | "ach" | "goal", "key", "have", "need",
+    "togo", "when", "share", "title", "a"}]: slot 1 the next known-words milestone (`next_milestone`: the one with a
+    pace and a month; past the last tier, the nearest other), slot 2 the nearest other not yet earned (`closest`),
+    slot 3 a 6+ Months title within reach (`stats.within_reach`, the figures' `reach`), else the next nearest."""
+    known = figures.get("known") or {}
+    month = figures.get("month")
+    out = []
+    nm = next_milestone(known, month) if month else None
+    if nm and nm["next"]:
+        out.append({"kind": "words", "key": f"words-{nm['next']}", "have": nm["now"], "need": nm["next"],
+                    "togo": nm["togo"], "when": nm["when"], "share": nm["share"], "title": None, "a": None})
+    others = [a for a in closest(achievements, 8) if a["group"] != "words"]
+
+    def one(a):
+        return {"kind": "ach", "key": a["key"], "have": a["have"], "need": a["need"], "togo": a["need"] - a["have"],
+                "when": None, "share": a["have"] / a["need"] if a["need"] else 0.0, "title": None, "a": a}
+
+    while others and len(out) < 2:
+        out.append(one(others.pop(0)))
+    reach = figures.get("reach") or []
+    if reach and len(out) < 3:
+        out.append({"kind": "goal", "key": "goal", "have": None, "need": None, "togo": None, "when": reach[0][1],
+                    "share": None, "title": reach[0][0], "a": None})
+    while others and len(out) < 3:
+        out.append(one(others.pop(0)))
+    return out
+
+
+def road_earned(achievements, count=ROAD_EARNED):
+    """The road's earned stones (round 3): the `count` newest, oldest of them first, and how many came before."""
+    rec = record(achievements)
+    newest_first = [a for _m, ones in rec["months"] for a in ones] + rec["earlier"]
+    shown = newest_first[:count]
+    return list(reversed(shown)), max(0, len(newest_first) - len(shown))

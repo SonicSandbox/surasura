@@ -5,7 +5,7 @@ newest first (a month a line, the title's name where there is one, Piyo's in its
 outlines with *have of need*, and the further ones behind the fold. No points, levels, totals to complete or bars on
 earned things. Rules in `app.services.achievements`; this only draws them. Counted from what you have now: an
 achievement can go away."""
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
@@ -13,8 +13,18 @@ from app import theme
 from app.qt import rows, strings, style, tooltip
 from app.qt.stats_parts import Slab, label, n, outline, px, set_text, show, size, stone
 
-ROAD_MOST = 8                   # stones on the road: the start, the newest ones, today and the next
+ROAD_MOST = 8                   # stones on the road: ＋N, the newest earned, the next three (round 3)
 ROAD_EVERY = False              # DESIGN2 § 7 call 4: every stone (7b) instead of eight (7a, the lean). PROVISIONAL
+ACH_COUNT = "so_far"            # round 3, a dev switch (Sonic 12-17: "may want to play around with"): "so_far" →
+                                # *17 so far* (the lean) · "of_total" → *17 of 35*. PROVISIONAL, never in Settings
+
+
+def count_words(achievements, form=None):
+    """The record's count in ACH_COUNT's form: *17 so far* or *17 of 35*."""
+    earned = sum(1 for a in achievements if a["earned"])
+    if (form or ACH_COUNT) == "of_total":
+        return strings.ACH_OF_TOTAL.format(n=earned, of=len(achievements))
+    return strings.ACH_SO_FAR.format(n=earned)
 
 
 def ach_words(a):
@@ -328,34 +338,28 @@ class NextUp(QWidget):
 
 
 class AchievementsSection(Slab):
-    """*What's your next milestone?* — the ring and the road, then the record, then *Next* and the fold."""
+    """*What's your next milestone?* (round 3, DESIGN3 § 3.4: one column, nothing beside anything) — the forecast
+    sentence, wrapped across the width, then *YOUR ROAD* with the count, the road (`stats_road.NextRoad`, its next
+    stone glowing), then the record, then *Next* (6+ Months titles within reach first) and the fold."""
 
     def __init__(self, tint, parent=None):
         super().__init__("achievements", tint, parent)
         self.all = []
         self.figures = {}
-        top = QHBoxLayout()
-        top.setSpacing(px(40))
-        self.ring = Ring(self.inner)
-        top.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignTop)
-        words = QVBoxLayout()
-        words.setSpacing(px(10))
-        forecast = QHBoxLayout()
-        forecast.setSpacing(px(10))
         self.togo = label("", "settingsroutehead", self.inner, wrap=True)
+        self.body.addWidget(self.togo)
+        self.body.addSpacing(px(12))
+        road_head = QHBoxLayout()
+        road_head.addWidget(label(strings.ACH_ROAD_HEAD, "statshead", self.inner))
+        road_head.addStretch(1)
+        self.road_count = label("", "statsfig", self.inner)
+        road_head.addWidget(self.road_count)
         self.pace = tooltip.AboutMark(strings.HELP_MARK, self.inner)
-        forecast.addWidget(self.togo, 1000)
-        forecast.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
-        forecast.addStretch(1)
-        words.addStretch(1)
-        words.addLayout(forecast)
-        words.addSpacing(px(8))
-        words.addWidget(label(strings.ACH_ROAD, "statshead", self.inner))
-        self.road = Road(self.inner)
-        words.addWidget(self.road)
-        words.addStretch(1)
-        top.addLayout(words, 1)
-        self.body.addLayout(top)
+        road_head.addWidget(self.pace, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.body.addLayout(road_head)
+        from app.qt.stats_road import NextRoad
+        self.road = NextRoad(self.inner, big=True)
+        self.body.addWidget(self.road)
         self.body.addWidget(style.separator(self.inner))
         self.done_head = label("", "statshead", self.inner)
         self.body.addWidget(self.done_head)
@@ -364,6 +368,9 @@ class AchievementsSection(Slab):
         self.body.addWidget(style.separator(self.inner))
         self.next_head = label(strings.ACH_NEXT, "statshead", self.inner)
         self.body.addWidget(self.next_head)
+        self.reach = [label("", "statsname", self.inner) for _ in range(2)]
+        for r in self.reach:
+            self.body.addWidget(r)
         self.next = NextUp(self.inner)
         self.body.addWidget(self.next)
         self.further = NextUp(self.fold)
@@ -376,6 +383,7 @@ class AchievementsSection(Slab):
 
     def show_figures(self, figures):
         from app.services import achievements, stats
+        from app.qt.stats_board import road_show
         self.figures = figures
         known = figures.get("known") or {}
         month = figures.get("month")
@@ -384,22 +392,27 @@ class AchievementsSection(Slab):
         if ahead and ahead["next"]:
             set_text(self.togo, strings.ACH_TOGO.format(togo=n(ahead["togo"]), when=stats.month_name(ahead["when"]))
                      if ahead["when"] else strings.ACH_TOGO_NO_PACE.format(togo=n(ahead["togo"])))
-            self.ring.set_ring(n(ahead["now"]), ahead["share"], strings.ACH_RING_NAME.format(
-                now=n(ahead["now"]), pct=int(100 * ahead["share"]), next=n(ahead["next"])))
         else:
-            now = ahead["now"] if ahead else 0
-            set_text(self.togo, strings.ACH_PAST_ALL.format(now=n(now)) if ahead else "")
-            self.ring.set_ring(n(now), 1.0 if ahead else 0.0, strings.ACH_RING_NAME_ALL.format(now=n(now)))
+            set_text(self.togo, strings.ACH_PAST_ALL.format(now=n(ahead["now"])) if ahead else "")
         self.pace.set_about(strings.ACH_ROAD, strings.ACH_PACE.format(n=n(round(ahead["pace"])))
                             if ahead and round(ahead["pace"]) > 0 else (strings.ACH_NO_PACE if ahead else ""))
-        self._show_road(achievements.road(figures, self.all) if figures else [])
+        road_show(self.road, figures, self.all)
+        set_text(self.road_count, count_words(self.all) if self.all else "")
         rec = achievements.record(self.all)
-        set_text(self.done_head, strings.ACH_DONE_HEAD.format(n=rec["count"]))
+        set_text(self.done_head, strings.ACH_DONE_HEAD.format(n=count_words(self.all)) if self.all else "")
         show(self.done_head, rec["count"])
         self.record.show_record(rec)
+        reach = figures.get("reach") or []
+        pct = (figures.get("current") or {}).get("pct")
+        for k, r in enumerate(self.reach):
+            title, when = reach[k] if k < len(reach) else (None, None)
+            set_text(r, "" if title is None else (strings.ACH_REACH_LINE.format(title=title, month=stats.month_name(when))
+                                                 if when else strings.ACH_REACH_LINE_NOW.format(title=title)))
+            r.setToolTip(strings.ACH_REACH_TIP.format(pct=int(pct or 0)) if title else "")
+            show(r, title)
         near = achievements.closest(self.all, 3) if self.all else []
         self.next.show_next(near)
-        show(self.next_head, near)
+        show(self.next_head, near or reach)
         further = self._further()
         self.set_fold(len(further))
         if self.opened:
@@ -412,25 +425,3 @@ class AchievementsSection(Slab):
 
     def _show_further(self):
         self.further.show_next(self._further(), columns=2)
-
-    def _show_road(self, road):
-        from app.services import stats
-        earlier = []
-        if len(road) > ROAD_MOST and not ROAD_EVERY:      # the start, then the newest: the road stays readable
-            tail = 2 if road[-1][0] == "next" else 1
-            keep = road[-(ROAD_MOST - 2):-tail]
-            earlier = road[1:len(road) - len(keep) - tail]
-            road = road[:1] + keep + road[-tail:]
-        steps = []
-        for k, (step, month, figure) in enumerate(road):
-            title = strings.ACH_ROAD_STEPS[step].format(n=n(figure or 0))
-            state = "rock" if step == "next" else ("ring" if step == "today" else "cut")
-            when = strings.ACH_ROAD_NEXT_WHEN.format(month=stats.month_name(month)) if step == "next" else \
-                stats.month_name(month)
-            steps.append((title, when, state, f"{title}: {when}"))
-            if k == 0 and earlier:
-                names = ", ".join(strings.ACH_ROAD_STEPS[s].format(n=n(fig or 0)) for s, _m, fig in earlier)
-                steps.append((strings.STATS_ROAD_MORE.format(n=len(earlier)), "", "",
-                              strings.STATS_ROAD_MORE_TIP.format(names=names)))
-        self.road.show_road(steps)
-        self.road_steps = road

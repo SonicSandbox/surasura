@@ -21,7 +21,7 @@ from tests.test_mcp_server import ZH_LIST, _data, _run, _set_up, _state, _write_
 
 pytest.importorskip("mcp")
 
-KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "workout")
+KINDS = ("chat", "reading", "quiz", "produce", "recognize", "cloze", "write", "workout", "review", "dictation", "passage")
 
 
 def _start(state, args):
@@ -42,8 +42,8 @@ def test_every_kinds_brief_carries_the_one_feedback_format_with_japanese_categor
     brief = _data(_start(_state(), {"words": 2, "kind": kind, "source": "soon"}))
     (rule,) = [r for r in brief["rules"] if r.startswith("Whenever you judge the learner's own words")]
     assert rule == mcp_server.feedback_rule("ja")
-    for words in ("✅ what was right", "what they wrote → the fix", "the whole sentence (or text) corrected",
-                  "a score out of 10", "🔴", "🟡", "🟢", "particles (は, が, を", "reading (the right word, read wrong)",
+    for words in ("**Corrections:**", '→ **"the fix"**', "the whole sentence (or text) corrected",
+                  "**Score: X/10**", "🔴", "🟡", "🟢", "particles (は, が, を", "reading (the right word, read wrong)",
                   "word_choice", "word_order", "grammar", "politeness", "spelling"):
         assert words in rule, words
     assert "measure_words" not in rule and "aspect" not in rule
@@ -234,7 +234,7 @@ def test_a_kept_drill_round_asks_for_scored_results_and_keeps_them():
             {"word": "散歩", "ok": True, "score": 12}]})
         return brief, saved, bad
     brief, saved, bad = _run(state, calls)
-    assert mcp_server.RESULTS in brief["rules"]
+    assert any(r.startswith(mcp_server.RESULTS) for r in brief["rules"])
     assert "results=[{word, ok, category, severity, score}]" in mcp_server.RESULTS
     assert saved["results_kept"] == 2
     assert "score is a whole number from 0 to 10" in _said(bad)
@@ -449,9 +449,10 @@ def test_the_profile_is_set_through_its_tool_read_back_and_carried_by_every_brie
                                                                          "source": "soon"}))
         return empty, saved, bad, read, brief
     empty, saved, bad, read, brief = _run(state, calls)
-    assert empty == {"language": language, "profile": {}}
+    assert empty["profile"] == {} and empty["set_up"] is False and "name" in empty["missing"]
     profile = {"explain_in": "English", "level": level, "interests": interests}
-    assert saved == {"language": language, "saved": True, "profile": profile} and read["profile"] == profile
+    assert saved["saved"] is True and saved["profile"] == profile and read["profile"] == profile
+    assert "Keeping practice rounds is off" in saved["note"]          # PIYO-FLUENT s3: setup says it
     assert "40 characters at most. Nothing was saved." in _said(bad)
     assert brief["profile"] == profile and mcp_server.PROFILE_RULE in brief["rules"]
     from app.path_utils import get_user_files_path
@@ -483,8 +484,9 @@ def test_the_instructions_and_the_tools_name_progress_and_the_profile_and_say_wh
     assert "surasura_profile keeps what they tell you" in mcp_server.INSTRUCTIONS
     assert "read only" in tools["surasura_progress"].description
     assert "Writes only Surasura's own profile file" in tools["surasura_profile"].description
-    assert set(tools["surasura_profile"].input_schema["properties"]) == {"explain_in", "level", "interests",
-                                                                        "language"}
+    assert set(tools["surasura_profile"].input_schema["properties"]) == {      # PIYO-FLUENT s3: the setup's fields
+        "explain_in", "level", "interests", "language", "name", "target_level", "target_date", "daily_minutes", "goal",
+        "style", "focus", "plan", "start_over"}
     assert "workout's step: recognize, cloze, produce, write" in tools["surasura_save_round"].description
 
 

@@ -368,6 +368,10 @@ NOT_AN_INSTALL = {
     ("app/names.py", "stamp_of"): "the name tables' content",
     ("app/plan_rules.py", "file_digest"): "one file's path with its stat: one per file, never one install's code",
     ("app/services/automation.py", "shows"): "the backlog record's content",
+    ("app/piyo_hooks.py", "plugin_version"): "Piyo's plugin files (its skills, its hooks and the CLI command they "
+                                             "run): the version Claude Code updates it by; it moves with every word "
+                                             "of a skill or hook, so it is no install's code, and no report or log "
+                                             "carries it",
     ("app/services/covers.py", "keep_user_bytes"): "a cover picture's bytes",
     ("app/services/needs.py", "_digest"): "a card list's values",
     ("app/token_index.py", "_digest"): "a JSON value's content",

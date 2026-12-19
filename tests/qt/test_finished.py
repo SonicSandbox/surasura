@@ -19,7 +19,7 @@ import time
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
@@ -481,6 +481,27 @@ def _finish_outside(store, win, row, keep_cards=False, pin=False):
     return ids
 
 
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_real_store_L1_a_finished_title_paints_the_pct_its_last_generate_counted(real, language):
+    """FRICTION-WINDOW L1, the whole way a learner meets it: a Generate counted a Current title's files (the store's
+    growth snapshots), the learner finishes it, and its Finished row paints that % before its date — never the
+    empty column it had (Generate counts no Finished file, so the plan holds none for it)."""
+    store, win, writer = real(language)
+    row = win.page_widgets["current"].view_model.rows[2]
+    ids = drag.ids_of(row)
+    store.record_growth({store.item(i)["rel_path"]: (80 + n, 100, 12) for n, i in enumerate(ids)})
+    win.moves.to_finished(row)
+    assert wait_until(lambda: _fin_row(win, ids) is not None, 10)
+    want = 100 * sum(80 + n for n in range(len(ids))) / (100 * len(ids))
+    assert wait_until(lambda: _fin_row(win, ids).pct is not None, 10), "the % from before the finish"
+    fin = _fin_row(win, ids)
+    assert fin.pct == pytest.approx(want, abs=0.5)
+    delegate = win.page_widgets["finished"].list.delegate
+    cols = {"date": QRect(600, 0, 64, 40), "stat": QRect(680, 0, 90, 40), "acts": QRect(780, 0, 60, 40),
+            "text_right": 590}
+    assert delegate.fin_pct_rect(fin, cols) is not None, "painted: its slot before the date"
+
+
 def test_real_store_put_back_brings_it_and_its_cards_back_and_one_undo_takes_both_back(real):
     store, win, writer = real()
     row = win.page_widgets["current"].view_model.rows[2]
@@ -646,13 +667,28 @@ def test_L1_S5_finisheds_writes_go_to_the_writer_and_language_open_now_never_the
     assert all(not e[3] for e in fa.menu_entries(row) if e[0] in ("put-back", "pin", "unpin"))
 
 
-def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_refused_with_a_line_never_imported(fin):
+def test_L1_N5_a_file_already_in_the_library_dropped_on_finished_is_never_imported(fin):
+    """L1 N5, with FRICTION-WINDOW L9: never an import dated *Earlier*; one the view doesn't hold keeps its line."""
     _seed, win, writer, _e = fin()
     from app.path_utils import get_data_path
-    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第01話.srt")
+    mine = os.path.join(get_data_path("ja"), "HighPriority", "海辺の図書室", "海辺の図書室 第99話.srt")
     _drop_on(win.tab_buttons["finished"], [mine])
     assert win.finished.import_job is None and calls(writer, "import_finished") == []
     assert win.bar_line.full() == strings.FIN_IMPORT_IN_LIBRARY.format(name=os.path.basename(mine))
+
+
+def test_L9_a_library_file_dropped_on_finished_is_finished_from_where_it_stands(fin):
+    """FRICTION-WINDOW L9 (Sonic 12-18: no dead ends): he said "this is finished" — it is: the drag's own finish
+    (`set_tier` to Finished, its toast and Undo), never a line sending him to find its row."""
+    _seed, win, writer, _e = fin()
+    from app.path_utils import get_data_path
+    row = win.page_widgets["current"].view_model.rows[-1]
+    ep = row.episodes[0]
+    mine = os.path.join(get_data_path("ja"), *ep.rel_path.split("/"))
+    _drop_on(win.tab_buttons["finished"], [mine])
+    assert win.finished.import_job is None and calls(writer, "import_finished") == []
+    assert wait_until(lambda: any(c[0] == "set_tier" and "graduated" in repr(c) and str(ep.id) in repr(c)
+                                  for c in calls(writer)), 5)
 
 
 def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):
@@ -673,7 +709,8 @@ def test_L1_N7_no_menu_is_left_behind_once_it_closes(fin):
 
 
 def test_L1_IK1_the_finish_toasts_choice_says_what_finisheds_menu_says_and_never_that_anki_changed():
-    assert strings.DRAG_TAKE_OUT == strings.FIN_MENU["cards-out"][0]
+    # FRICTION-WINDOW L5 (54 b): the toast's button is the ⋯'s words behind a glyph — one name for one action
+    assert strings.DRAG_TAKE_OUT == "⏸ " + strings.FIN_MENU["cards-out"][0]
     # P4.1 L2 (TF fix 10, IK #6): the take-out now suspends in Anki, so the tips say so (W1.2: "suspended and tagged,
     # never deleted") — the action's name still never claims Anki changed
     assert "Anki" not in strings.DRAG_TAKE_OUT

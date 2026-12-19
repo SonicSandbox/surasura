@@ -5,20 +5,21 @@ module that reaches the window."""
 import os
 
 
-def run(shell, urls, release, auto=False):
+def run(shell, urls, release, auto=False, captions=None):
     """(The window's thread.) The links run as the downloader's window runs pasted ones (`fetch_links`), the
     transcripts into New arrivals as its own do (`youtube_arrivals`, which says how many arrived). Its progress in the
     bar as it goes (`BarLines`), and said when it ends with none new; `release()` once it ends (or fails to start).
     `auto` (UKAI-YT-AUTO): Ukai's automatic add of the video a tab opened — its record says so (`AUTO_ADDED`), each new
     item is kept as it landed (`LANDED`, the short-watch rule's), its first line is its own and a video in already
-    says nothing."""
+    says nothing. `captions` (UKAI-CAPTIONS, v11): the video's own page captions, checked (`captions.of`) — written as
+    the downloader's transcript and landed as its run lands one, no yt-dlp run (`_from_page`); any failure there runs
+    the link as before."""
     from app.qt import applog, windows
     from modules.ukai.youtube import AUTO_ADDED, LANDED, NO_LIBRARY, NONE_NEW, STARTED, STARTED_AUTO, BarLines
 
     def say(line):
         windows.say_in_bar(shell, line)
     try:
-        from modules.youtube_downloader import fetch_links
         writer = shell.services.writer
         if writer is None:                          # (the library closed since the route's look)
             release()
@@ -29,7 +30,6 @@ def run(shell, urls, release, auto=False):
             say(STARTED_AUTO)
         else:
             arrived = windows.youtube_arrivals(shell)
-            say(STARTED.format(n=len(urls)))
 
         def ended(created, problems):
             release()
@@ -44,9 +44,21 @@ def run(shell, urls, release, auto=False):
                     applog.log("ukai", f"YouTube links' transcripts: {e!r}")
             elif not problems and not auto:         # (a video he opened again: in already, nothing to say)
                 say(NONE_NEW)
-        if not auto and len(urls) == 1 and _landed_kept(shell, writer, urls[0], ended):
-            return                                  # (D3: the transcript the score fetched today, no second call)
-        fetch_links(shell, list(urls), writer.language, BarLines(say), ended)
+
+        def fetch():
+            try:
+                from modules.youtube_downloader import fetch_links
+                if not auto:
+                    say(STARTED.format(n=len(urls)))
+                if not auto and len(urls) == 1 and _landed_kept(shell, writer, urls[0], ended):
+                    return                          # (D3: the transcript the score fetched today, no second call)
+                fetch_links(shell, list(urls), writer.language, BarLines(say), ended)
+            except Exception as e:                  # the downloader gone or broken: logged, the app goes on
+                release()
+                applog.log("ukai", f"YouTube links: {e!r}")
+        if captions is not None and _from_page(shell, writer, captions, release, ended, fetch):
+            return                                  # (UKAI-CAPTIONS: the page's captions, no YouTube call)
+        fetch()
     except Exception as e:                          # the downloader gone or broken: logged, the app goes on
         release()
         applog.log("ukai", f"YouTube links: {e!r}")
@@ -69,3 +81,83 @@ def _landed_kept(shell, writer, url, ended):
         return False
     ended([path], [])
     return True
+
+
+def _from_page(shell, writer, caps, release, ended, fetch):
+    """UKAI-CAPTIONS: the page's captions written where and as the downloader would write the video's transcript
+    (`captions.place` / `transcript` / `write`), then landed as its run lands one (`ended([path], [])`: New arrivals,
+    the automatic add's mark). A machine-captioned one whose hearing may run (`caps["hear"]`, the route's quick look)
+    asks Anki Miner on a thread of its own (`hearing.Gate.wanted`: slow): wanted → held to be heard, as the
+    downloader's run holds one (`Gate.hold`, then `hear_waiting`); else in at once with YouTube's captions. -> False
+    when nothing could be made of them (logged): the caller runs the link as before."""
+    import threading
+    from app.qt import applog
+    from modules.ukai import captions as page
+    video, kind = caps["video"], "asr" if caps["asr"] else "manual"
+    try:
+        target = page.place(writer.opener.data_dir, caps)
+        info, text, payload = page.transcript(caps, writer.language)
+    except Exception as e:
+        applog.log("ukai", f"youtube {video}: its page captions not used ({e!r}): downloaded instead")
+        return False
+
+    def written():
+        try:
+            page.write(target, text, payload)
+        except Exception as e:                      # (a full disk, a file held open, text no file takes: the download)
+            applog.log("ukai", f"youtube {video}: its page captions not written ({e!r}): downloaded instead")
+            return False
+        applog.log("ukai", f"youtube {video} from captions ({kind}), {len(payload['cues'])} lines")
+        return True
+    if not caps.get("hear"):
+        if not written():
+            return False
+        ended([target], [])
+        return True
+    try:
+        language, settings = writer.language, dict(shell.services.settings.get())
+        after = _on_window(shell, lambda how: (ended([target], []) if how == "in" else fetch() if how == "fetch"
+                                               else (release(), _hear(shell, language))))
+    except Exception as e:
+        applog.log("ukai", f"youtube {video}: hearing not asked ({e!r})")
+        if not written():
+            return False
+        ended([target], [])
+        return True
+
+    def work():
+        try:
+            from modules.youtube_downloader import hearing
+            gate = hearing.Gate(settings, language, hearing.PRESS)
+            if gate.wanted():
+                gate.hold(info, text, payload, target)
+                applog.log("ukai", f"youtube {video} from captions (asr): held to be heard")
+                return after("hear")
+            if gate.said():
+                applog.log("ukai", gate.said().strip())
+        except Exception as e:                      # (never a reason not to bring the video in)
+            applog.log("ukai", f"youtube {video}: hearing not asked ({e!r})")
+        after("in" if written() else "fetch")
+    threading.Thread(target=work, name="ukai-captions", daemon=True).start()
+    return True
+
+
+def _hear(shell, language):
+    try:
+        from modules.youtube_downloader import hear_waiting
+        hear_waiting(shell, language)
+    except Exception as e:
+        from app.qt import applog
+        applog.log("ukai", f"YouTube hearing: {e!r}")
+
+
+def _on_window(shell, fn):
+    """`fn(value)` on the window's thread, called from any (`bridge.Relay`, its parent the window: gone with it)."""
+    from app.qt import bridge
+    relay = bridge.Relay(parent=shell)
+
+    def said(value):
+        relay.deleteLater()
+        fn(value)
+    relay.said.connect(said)
+    return relay.call

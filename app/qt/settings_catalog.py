@@ -947,6 +947,9 @@ def _one(settings, key, language):
     if key == "sentence_target_by_language":
         from app import settings_manager
         return settings_manager.sentence_target(settings, language)
+    if key == "finish_cards":                   # L5 (54 b): as every finish reads it — an older "ask" is *Keep*
+        from app import settings_manager            # (a local name in this function: below)
+        return settings_manager.finish_cards(settings)
     if key == "connect_card_pace":              # SETTINGS-PASS: as Connect reads it, the two old keys while unset
         from app import settings_manager            # (a local name in this function: below)
         return settings_manager.card_pace(settings)

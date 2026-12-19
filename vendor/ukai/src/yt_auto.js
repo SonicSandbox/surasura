@@ -15,7 +15,7 @@
 //   token() -> string|null
 //   library(video) -> {contract, language, in} | null   // Surasura's hello (its contract) and the episode line's
 //                                 // figures for the video (the open library's language; already in it). null: not answering
-//   add(token, url) -> {status: 'ok', queued, removed} | {status: 'refused'|'busy'|'offline'|'badtoken'|'rejected'}
+//   add(token, url, {contract, tab, video}) -> {status: 'ok', queued, removed} (v11: with the page's captions) | {status: 'refused'|'busy'|'offline'|'badtoken'|'rejected'}
 //   report(token, body) -> {status: 'ok', put_back?}|{status: 'busy'|'offline'|'badtoken'|'rejected'}
 //   showing() -> Set of the video ids a YouTube tab shows now
 //   locked(fn) -> fn's result, run while nothing else changes 'ytAuto' / 'ytSkip'
@@ -109,7 +109,7 @@
       return true;
     });
     if (!claimed) return 'followed';
-    const r = await env.add(token, watchUrl(video));
+    const r = await env.add(token, watchUrl(video), { contract: lib.contract, tab: tabId, video }); // (v11: its page captions)
     return env.locked(async () => {
       const all = (await env.get('ytAuto')) || {};
       const added = r.status === 'ok' && r.queued > 0;

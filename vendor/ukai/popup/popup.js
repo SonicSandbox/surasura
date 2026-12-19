@@ -284,6 +284,14 @@ async function startSeason(m) {
   if (mining) mining.refresh(); // the running line and its Stop
 }
 
+// The Send's line when its page's captions went (UKAI-CAPTIONS, spec §1.6; words PROVISIONAL)
+const CAPTION_WORDS = {
+  manual: ['✓ Added to Surasura', 'ok', 'From this page\'s captions: nothing downloaded. In New arrivals.'],
+  asr: ['✓ Added · 🤖 YouTube\'s captions', 'ok', 'YouTube\'s automatic captions. Surasura hears the video later when it can.'],
+  hear: ['✓ Sent · 👂 heard first', 'ok', 'Surasura hears its words before it comes in.'],
+};
+const LANGUAGE_NAMES = { ja: 'Japanese', zh: 'Chinese' };
+
 // YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there. A button shows only when its
 // press can do something: paired (else the Connect box above is the one step), Surasura not refusing YouTube for a
 // reason other than the risk OK (its words instead), and — for this video's — not in Surasura already, nor just sent.
@@ -305,11 +313,15 @@ async function initYoutube() {
     b.textContent = text;
     b.onclick = async () => {
       b.disabled = true;
-      const r = await D.postYoutube(token, urls, fetch);
+      const page = b === video ? await pageCaptions() : { caps: null, asked: false }; // (v11: this video's own captions, no download)
+      const r = await D.postYoutube(token, urls, fetch, false, page.caps);
       // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
       const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
       const words = {
-        ok: ['✓ Sent to Surasura', 'ok', 'It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
+        ok: r.from === 'captions' ? (r.hear ? CAPTION_WORDS.hear : r.asr ? CAPTION_WORDS.asr : CAPTION_WORDS.manual)
+          : page.asked ? ['✓ Sent to Surasura', 'ok', 'This video has no ' + (LANGUAGE_NAMES[lineLanguage] || 'Japanese') +
+            ' captions on the page, so Surasura downloads them.']
+          : ['✓ Sent to Surasura', 'ok', 'It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
           ' in the background; the videos arrive in New arrivals (a playlist can take a few minutes).'],
         // a second press while the first run goes on: Surasura answers 409, shown as `refused`
         refused: ['✗ Surasura said no', 'bad', r.why],
@@ -325,6 +337,7 @@ async function initYoutube() {
         draw();
         if (!tickRow.hidden) return;
       }
+      if (r.status === 'ok' && r.in) { b.sent = true; draw(); showStats(); return; } // in already: its episode line
       say(...words);
       if (r.status === 'ok') { // on its way: never "Not in Surasura" (nor a score) meanwhile
         if (scoreNow) scoreNow.stop();
@@ -359,6 +372,26 @@ async function initYoutube() {
     }
     draw();
   };
+  // UKAI-CAPTIONS (CONTRACT.md v11): his Send carries the captions this page already loaded (the score's ask heard them:
+  // no second ask), so Surasura writes the transcript with no download; none heard, an older Surasura → the link alone
+  // -> {caps, asked}: `asked`, this press read the page for them (a Surasura at 11, the line's language known)
+  let lineLanguage = null;
+  async function pageCaptions() {
+    let v = null;
+    try { v = l.video ? new URL(l.video).searchParams.get('v') : null; } catch (e) { v = null; }
+    const hi = v && lineLanguage ? await D.hello(fetch).catch(() => null) : null;
+    if (!hi || !(hi.contract >= 11)) return { caps: null, asked: false };
+    const send = async (m) => { try { return await chrome.tabs.sendMessage(tab.id, m, { frameId: 0 }); } catch (e) { return null; } };
+    const got = await self.UkaiYtCaptions.forSend({
+      page: async () => ((await send({ type: 'ytPage' })) || {}).page || null,
+      heard: async (lang) => ((await send({ type: 'ytHeard', lang })) || {}).heard || null,
+    }, v, lineLanguage, {}).catch((e) => ({ none: 'error', log: [String(e)] }));
+    try {
+      chrome.runtime.sendMessage({ type: 'runLog', src: 'popup', ev: 'yt-captions', data: { video: v,
+        got: got.captions ? (got.captions.asr ? 'asr' : 'manual') : got.none, ladder: (got.log || []).join('; ') || undefined } }).catch(() => {});
+    } catch (e) { /* reloaded */ }
+    return { caps: got.captions || null, asked: true };
+  }
   const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
   const back = l.video ? document.createElement('button') : null;
   if (back) {
@@ -436,7 +469,7 @@ async function initYoutube() {
     const first = [video, back, playlist].find((b) => b && !b.hidden);
     for (const b of [video, back, playlist]) if (b) b.className = b === first ? 'primary' : '';
   }
-  statsHeard = (s) => { inLib = !!(s && s.in_library); canBack = !!(s && s.removed && s.can_put_back === true); draw(); };
+  statsHeard = (s) => { inLib = !!(s && s.in_library); canBack = !!(s && s.removed && s.can_put_back === true); lineLanguage = (s && s.language) || null; draw(); };
   chrome.storage.onChanged.addListener((ch) => { // paired meanwhile (the Connect box above), or a 401 took the token
     if (!('token' in ch)) return;
     token = ch.token.newValue || null;

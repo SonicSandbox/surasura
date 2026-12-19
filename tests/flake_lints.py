@@ -153,6 +153,9 @@ PARENTLESS_ALLOWED = {
         "the orphan the harness's hold is proven on: a parentless object in a cycle is the case itself",
     ("tests/qt/test_qt_thread_guard.py", "test_a_main_thread_collection_frees_as_ever"):
         "the orphan the harness's hold is proven to leave alone: freed by the main thread's own collection",
+    ("tests/qt/test_qt_thread_guard.py", "test_a_collection_that_starts_inside_a_paint_frees_nothing_until_the_"
+                                         "teardown.orphan"):
+        "the orphans the paint hold is proven on (FLAKE-GEM): a parentless object in a cycle is the case itself",
     ("tests/qt/test_hud.py", "_run_loop"): "a local event loop run here, freed by its refcount as the function returns",
     ("tests/qt/test_hud.py", "test_the_probe_start_runs_main_and_writes_every_phase"):
         "a local event loop run here, freed by its refcount as the test returns",

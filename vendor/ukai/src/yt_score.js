@@ -1,7 +1,7 @@
 // YouTube watch pages, in Ukai's own world: Ukai's score (CONTRACT.md v10; the ladder: src/yt_captions.js). The caption
 // answers the page hook heard (src/hook.js: YouTube's own /api/timedtext, no request of Ukai's), parsed and kept per
 // video for the popup — the last few videos only, a translated track (`tlang`) never; and the popup's asks, from Ukai's
-// popup only (never another page): the player's facts (`ytPage`), what was heard (`ytHeard`), the player asked for its
+// popup and its background only (never another page): the player's facts (`ytPage`), what was heard (`ytHeard`), the player asked for its
 // captions (`ytAsk`, rung 2: src/sites/youtube_page.js `captions`). Nothing is put on YouTube's page.
 (function () {
   const idOf = () => {
@@ -43,7 +43,12 @@
     heard.set(k.video, list);
     for (const v of Array.from(heard.keys()).slice(0, -HEARD_VIDEOS)) heard.delete(v);
   });
-  const heardNow = (lang) => C.best(heard.get(idOf()) || [], lang);
+  // the best track heard for the page's video in `lang`, with the script its text reads in (`script`: ja / zh / en or
+  // null, parsers.guessLanguage) — a creator's English filed as Japanese never goes as Japanese (UKAI-CAPTIONS)
+  const heardNow = (lang) => {
+    const b = C.best(heard.get(idOf()) || [], lang);
+    return b && Object.assign(b, { script: P.guessLanguage(b.cues) });
+  };
   try {
     chrome.runtime.onMessage.addListener((m, sender, reply) => {
       if (!m || (sender && sender.tab)) return false; // Ukai's popup only

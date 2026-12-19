@@ -446,14 +446,13 @@ class SearchCut(QWidget):
         self.edit.setObjectName("librarysearch")
         self.edit.setPlaceholderText(strings.SEARCH_PLACEHOLDER)
         self.edit.setAccessibleName(strings.SEARCH_NAME)
-        self.edit.setToolTip(strings.SEARCH_TIP)
         self.edit.setClearButtonEnabled(False)
         self.edit.installEventFilter(self)
         line.addWidget(self.edit, 1)
         self.kbd = QLabel(strings.SEARCH_KEY, self)
         self.kbd.setObjectName("searchkbd")
-        self.kbd.setToolTip(strings.SEARCH_TIP)
         line.addWidget(self.kbd)
+        self._tip()
         self.setFocusProxy(self.edit)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -561,6 +560,13 @@ class SearchCut(QWidget):
             if self.results is not None and self.results.isVisible():
                 self.results.hide()
 
+    def _tip(self):
+        """The field's tip in the open library's language (UXDEBT-WINDOW 14: a Chinese library has no kana or romaji;
+        its search folds traditional to simplified, `services/search.py`)."""
+        tip = strings.SEARCH_TIP_ZH if getattr(self.shell, "language", "ja") == "zh" else strings.SEARCH_TIP
+        for w in (self.edit, self.kbd):
+            w.setToolTip(tip)
+
     def _searcher(self):
         """The searcher, made from the window's library reader as it stands (N3: made again when the reader is another
         — a language switch; a given one is kept)."""
@@ -575,6 +581,7 @@ class SearchCut(QWidget):
             from app.services import search as search_service
             self.searcher = search_service.Searcher(library.opener, library.view)
             self._made_for = library
+            self._tip()                                  # (a language switch: its words)
         return self.searcher
 
     def _ask(self):

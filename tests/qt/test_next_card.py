@@ -257,7 +257,8 @@ def test_with_no_journey_on_disk_the_press_says_so_and_ticks_nothing(lib_world, 
     monkeypatch.setattr(win.services, "open_journey", lambda *file: False)
     c = _shown(win, facts())
     c.primary.click()
-    assert wait_until(lambda: win.bar_line.accessibleDescription() == strings.JOURNEY_NONE_TIP)
+    assert wait_until(lambda: win.bar_line.accessibleDescription() ==
+                      strings.by_itself(win, strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO))
     assert "journey" not in (guide.read_state().get("moments") or {})
 
 

@@ -636,7 +636,6 @@ class SortScreen(QWidget):
         self.rows = []
         self._shown = None
         self.heard = False          # a view with titles came (until then an empty list says nothing: not "All sorted")
-        self.question = None        # *Start sorting over*'s confirmation, while it is open
         self._over_waiting = None   # a *Start sorting over* waiting for a placement still being saved
         self._over_flight = None    # ... one given and not saved yet (the screen says *Putting N back…* meanwhile)
         self._over_undoing = None   # ... one whose Undo was pressed before it was saved (no other Undo goes ahead)
@@ -746,7 +745,7 @@ class SortScreen(QWidget):
         self.said = _label("sortsaid", "", self, lines=1)
         self.said.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         foot.addWidget(self.said, 1)
-        self.btn_over = _button(S.SORT_OVER, S.SORT_OVER_TIP, self.ask_over, self, name="sortquiet")
+        self.btn_over = _button(S.SORT_OVER, S.SORT_OVER_TIP, self.start_over, self, name="sortquiet")
         self.btn_over.setEnabled(False)
         foot.addWidget(self.btn_over)
         self.btn_undo = _button(S.SORT_UNDO, S.SORT_UNDO_TIP, self.undo, self, name="sortquiet")
@@ -1085,27 +1084,9 @@ class SortScreen(QWidget):
         return (self._over_flight is None and self._over_undoing is None and       # (a waiting one is in flight)
                 any(e["name"] in PLACE_OF or e["name"] == "ignore" for e in self.history))
 
-    def ask_over(self):
-        """*Start sorting over*: asked first (the one confirmation; No by default — it puts back), then `start_over`."""
-        n = sum(len(e["keys"]) for e in self._placed())
-        if not n or self.question is not None or not self._can_start_over():
-            return None
-        from app.qt import confirm
-
-        def answered(yes):
-            self.question = None
-            if yes and not sip.isdeleted(self):
-                self.start_over()
-        if any(e["name"] == "ignore" for e in self._placed()):     # (the ignored ones named only when there are)
-            body = S.SORT_OVER_BODY_ONE if n == 1 else S.SORT_OVER_BODY.format(n=n)
-        else:
-            body = S.SORT_OVER_BODY_PLAIN_ONE if n == 1 else S.SORT_OVER_BODY_PLAIN.format(n=n)
-        self.question = confirm.ask(self, S.SORT_OVER_ASK, body, S.SORT_OVER_YES, S.SORT_OVER_YES_TIP, default_no=True,
-                                    on_answer=answered)
-        return self.question
-
     def start_over(self):
-        """Every title this screen placed back in New arrivals in ONE command (`Writer.start_over`: each placement's
+        """*Start sorting over*, at once (UXDEBT-WINDOW 12: never asked — its one Undo puts the sorting back).
+        Every title this screen placed back in New arrivals in ONE command (`Writer.start_over`: each placement's
         own change, undone together — one moved since stays where it was put) and the screen from the top; one Undo
         (Ctrl+Z) puts the sorting back. The press shows at once; a placement still being saved is waited for (its
         change is what is put back). -> the history entry, or None."""

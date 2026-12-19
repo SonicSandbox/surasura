@@ -27,7 +27,6 @@ CURRENT_HEADING = "Current"
 CURRENT_HEADING_TIP = "What you're working through, in the order you'll watch and read it"
 CURRENT_EMPTY = ("Nothing in Current yet", "What you'll watch and read next shows here, in order")
 FINISHED_HEADING = "Finished"
-FINISHED_HELP = "?"
 FINISHED_HELP_NAME = "About Finished"
 FINISHED_HELP_TIP = ("<b>A record of what you've worked through.</b> Your list is ordered by how often a word turns up "
                      "in what you're <i>going</i> to watch and read. You won't meet a finished show again, so its words "
@@ -75,6 +74,7 @@ WHATIF_PCT = "{pct} %"
 WHATIF_WORDS = "The first new words you'd meet: {words}"
 WHATIF_NO_WORDS = "No new words in it: you know every word of it on your list"
 WHATIF_NO_PLAN = "Generate once and it can count the new words too"
+WHATIF_NO_PLAN_AUTO = "Once your list is ready, it counts the new words too"     # UXDEBT-WINDOW 6: D29 on (PROVISIONAL)
 WHATIF_NONE = "Can't count it right now"
 WHATIF_PUT_BACK_TIP = "Put back: top of Current, cards in your order."
 WHATIF_JOURNEY = "Open your journey"
@@ -258,17 +258,13 @@ PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Library › Vide
 GOAL_ACCESSIBLE = "{name}: {line}"
 ROWS_PCT = "{pct}%"
 ROWS_FIN_PCT_TIP = "{pct}% known · counted before you finished it"     # FRICTION-WINDOW L1 (PROVISIONAL)
-ROWS_MORE_CHIP = "+{n}"
 ROWS_DOT = "·"
 ROWS_NEW_WORD = "new"
-ROWS_DASH = "—"
 ROWS_UP_NEXT = "UP NEXT"
 ROWS_SOURCE = {"hato": "Hato", "youtube": "YouTube", "anilist": "AniList"}
-ROWS_HERO_STATS = "{pct}% known · {n} new words"
 ROWS_HERO_STATS_NONE = "not analysed yet"
 ROWS_HERO_WATCHED = "✓ Watched it · finished with it? Press Done"   # Fresh-U row 5: every file watched, still here
 ROWS_HERO_WATCHED_MIX = "✓ Watched it"                               # … hato's mix never finishes (G3.2)
-ROWS_VERB = {"video": "Watch", "audio": "Listen", "EPUB": "Read", "file": "Open"}
 ROWS_NO_MEDIA_BUTTON = "No {word}"
 ROWS_NO_MEDIA_LINK_BUTTON = "No {word} · Link…"    # Kantan-B2 (AUDIT A3, finding 15; PROVISIONAL): Up Next's, a press
 ROWS_ONLINE_BUTTON = "Online"
@@ -276,9 +272,6 @@ ROWS_LOOKING_BUTTON = "Looking…"                   # R55-A: Up Next before the
 ROWS_STUDYING = "Studying its cards first"         # after a painted up arrow (G2.3 R3)
 ROWS_SIDE_PILL = "side by side"                    # Kyou-D (PROVISIONAL): the pill on the two titles side by side has on
 ROWS_STUDYING_TIP = "Its new cards go first in Anki until they're studied"
-ROWS_TICK_WATCHED = "Watched"
-ROWS_TICK_NOT = "Not watched yet"
-ROWS_MORE_CHIPS = "{n} more"
 ROWS_FAILURE_LINE = "Its details are in the logs (Settings › App › Folders › Logs)"
 # The string of stones, read out for a screen reader (W3.1a; `stone_plan.words`): "8 of 12 watched, 3 in Anki".
 STRING_WORDS = {
@@ -330,16 +323,18 @@ GENERATE_QUEUED_TIP = "{line}\n• Click to cancel"
 GENERATE_RUNNING_TIP = "Generating your list: {step}\n• Click to stop before your list is written"
 GENERATE_WRITING_TIP = "Generating: {step}. It can't stop part-way and ends in a moment."
 GENERATE_FAILED_TIP = "Generate didn't finish: {message}\n• Click to try again"
-GENERATE_AUTO_TIP = "Generating by itself after new known words: {step}.\n• Click to run yours."
+GENERATE_AUTO_TIP = "Updating your list by itself: {step}.\n• Click to run yours."     # UXDEBT-WINDOW 2: any cause
 GENERATE_LOG = "Open the log"
 GENERATE_LOG_TIP = "The last Generate's log\n• Click: open it."
 GENERATE_PROGRESS_NAME = "Generate's progress"
 JOURNEY_TIP = "Your list with its sentences, in its own window.\n• Click to open."
 JOURNEY_NONE_TIP = "Your journey appears after your first Generate"
+JOURNEY_NONE_TIP_AUTO = "Your journey appears once your list is ready"          # UXDEBT-WINDOW 6: D29 on (PROVISIONAL)
 JOURNEY_FAILED = "Couldn't open your journey: {why}"
 JOURNEY_NOT_YET = "{ep} isn't in your journey yet: it comes in at the next Generate"    # JO-1 (Sonic 2026-10-24)
 JOURNEY_JOINS = "{ep} joins your journey in a moment"     # FRICTION-WINDOW L4 (PROVISIONAL): D29 on, the keeper asked
 JOURNEY_LOOK_LATER = "Your journey's new look shows after your next Generate"    # a6 #5, A6W-2 (PROVISIONAL)
+JOURNEY_LOOK_LATER_AUTO = "Your journey's new look shows once your list updates by itself"     # UXDEBT-WINDOW 6
 # The header's button beside the level ▾ (laptop fixes: the journey never opens by itself, only from here or a link)
 HEADER_JOURNEY = "Journey ↗"
 HEADER_JOURNEY_NAME = "Open your journey"
@@ -370,6 +365,13 @@ BAR_LEVEL_AUTO_NONE = "Auto"
 BAR_LEVEL_TIP = "Your level: your list holds the words at least as common as {band}"
 BAR_LEVEL_AUTO_TIP = "Your level, chosen for you: {band} now."
 BAR_LEVEL_AUTO_NONE_TIP = "Your level is chosen for you after your first Generate"
+BAR_LEVEL_AUTO_NONE_TIP_AUTO = "Your level is chosen for you once your list is ready"     # UXDEBT-WINDOW 6 (D29 on)
+
+
+def by_itself(win, pressed, auto):
+    """UXDEBT-WINDOW 6: the words for a step Surasura takes by itself while D29 (the automatic Generate) is on —
+    `auto` — else `pressed`, the Generate wording. `win`: the main window (its `_d29`, the journey dot's own flag)."""
+    return auto if getattr(win, "_d29", False) else pressed
 # Kantan-B1 (B1, Sonic ✅ 2026-11-12; PROVISIONAL): the list's size, never a band's name ("Native" to a beginner)
 BAR_LEVEL_AUTO_WORDS = "Auto · ≈{words:,} words"
 BAR_LEVEL_AUTO_WORDS_TIP = "Your level, chosen for you: ≈{words:,} words ({band})."
@@ -437,6 +439,12 @@ NEEDS_UPDATE_TITLE = "Install the update"
 NEEDS_UPDATE_LINE = "Surasura v{version} is ready to install"
 NEEDS_UPDATE_FAILED_TITLE = "The update didn't finish"
 UPDATED = "Updated to v{version} ✓"
+# BETA-AUTO: the start after a 🔥 preview went in by itself at the close (PROVISIONAL: OPEN 71's words)
+PREVIEW_UPDATED = "🔥 .{n} — what's new"
+PREVIEW_UPDATED_OPEN = "What's new"
+PREVIEW_UPDATED_TIP = "Each line's Show me takes you there."
+PREVIEW_UPDATED_BACK = "↩ Back to {version}"
+PREVIEW_UPDATED_BACK_TIP = "The program goes back; your words, cards and moves stay. A copy is in Backups."
 # The review loop's payoff (Kyou-LR; the WL mocks' 03-payoff-toast; PROVISIONAL): after a known-words sync that read
 # your moves in Anki — ✓ Known · ⇄ Swap · ✕ Ignore — once, with Undo (that sync's moves; your cards stay as they are)
 LOOP_PAYOFF = "From your phone: {known} known · {swap} to swap · {ignored} ignored"
@@ -755,7 +763,6 @@ PHASE_FAILED = "Last: {what} — failed {time}: {why}"
 PHASE_FAILED_NOW = "Failed: {why}"
 PHASE_NEEDS = "Needs you: {why}"
 PHASE_ENDED_WAITING = "Last: {what} — stopped {time}: {why}"   # a7: it ended waiting, with nothing for you to decide
-PHASE_TIME = "%H:%M"
 # Help cards (HG-2, *Why?* first; spec §5.1): under a job Surasura started by itself, why it did; an ended one keeps
 # its cause on its *Last:* line. The time is `causes.when`'s (today 14:02 · yesterday 21:14 · Oct 30, 21:14).
 PHASE_WHY = "Why: {line}"
@@ -776,7 +783,6 @@ TOOL_MENU_TIP = "Right-click: Show · Stop · Close"           # try a9.1: the i
 TOOL_SHOW = ("Show", "Bring the window back")
 TOOL_STOP = ("Stop", "Stop what it is doing — the window stays open")
 TOOL_CLOSE = ("Close", "Close the window — anything it is doing stops too")
-PHASE_PRESS = "• Click: its settings"         # the hover's last line, on a circle that has some (mouse or keys)
 # a7 (Sonic 2026-10-29): an amber circle's last line — what waits for your decision, and where a press takes you to it
 PHASE_PRESS_NEEDS = "• Click: decide it in Needs you"
 PHASE_PRESS_DECK = "• Click: pick your deck in 順's window"
@@ -790,7 +796,6 @@ PHASE_STARTING = "Starting…"                       # lit by a press whose job 
 # work is under way and can be seen somewhere — the title Anki Miner makes cards for, 順's window — opens there; its
 # right-click is the bottom bar's one icon menu (`tool_icons.menu_of`): *Show* · *Stop* (where a stop exists) ·
 # *Settings*
-PHASE_PRESS_SHOW = "• Click: see it"
 PHASE_MENU_TIP = "• Right-click: {items}"
 PHASE_SHOW = ("Show", "Go to where it is happening: the title Anki Miner is making cards for, or 順's window")
 PHASE_STOP = ("Stop", "Stop what it is doing now. Cards already made stay; one being written to Anki is finished first")
@@ -913,9 +918,8 @@ DONE_UPDATING_ALONE = "Updating your library… {title} follows once it's read"
 # un-mark
 DONE_LEFT = "✓ {ep} watched — its words left your list."
 DONE_KEEP = "Keep studying them"
-DONE_KEEP_TIP = "Opens Settings at Keep studying watched episodes"
-DONE_OK = "OK"
-DONE_OK_TIP = "Leave them off your list"
+DONE_KEEP_TIP = "Turns on Keep studying watched episodes · Undo turns it off"     # UXDEBT-WINDOW 11 (PROVISIONAL)
+DONE_KEPT = "✓ Keep studying watched episodes · on"                                 # its toast (PROVISIONAL)
 DONE_UNDONE_BACK = "{ep} not watched — its words are back."
 # --- end W-1
 # Surasura's star ask (Sonic 2026-10-31; `app/qt/star_ask.py`): once, ever, when cards from your own show first land
@@ -996,14 +1000,11 @@ TRAY_ICON = {
                    "already there joins it in episode order"),           # Kura-EO (PROVISIONAL)
     "finished": ("Finished", "Finished · Record it as finished: you've watched it already"),
 }
-TRAY_MORE_NAME = "More"
 TRAY_MORE_TIP = "More · Place it elsewhere, open its folder, or remove it"
 TRAY_MENU_NAME = "Where {title} goes"
-TRAY_NO_SHOW = "None of its show is in Current: Top of Current puts it there"                 # W3.2 fix round (N1)
 TRAY_MENU = {
     "top": ("Top of Current", "The top of Current: the next thing you watch or read. An episode of a show already "
                               "there joins it in episode order"),             # Kura-EO (PROVISIONAL)
-    "after-show": ("After its show", "Right after the episodes of its show already in Current"),
     "soon": ("Soon", "Soon: next in line in Current, after what's at its top"),
     "goal": ("Goal", "Goal: someday, in no order"),
     "finished": ("Finished", "Record it as finished: you've watched it already"),
@@ -1025,7 +1026,6 @@ TRAY_SORT_ALL_TIP = ("Every new title large, one at a time: Current, Soon, Goal,
                      "• Anything you don't sort stays here")
 TRAY_PLACED = {
     "top": "{title} is at the top of Current",
-    "after-show": "{title} placed after its show",
     "soon": "{title} → Soon",
     "goal": "{title} moved to Goal",
 }
@@ -1063,7 +1063,6 @@ TRAY_PICKS_MENU = {
 # --- end A4
 # --- W3.2 Q2: Goal's sheet (goal_sheet.py) ------------------------------------------------------------------------ #
 GOAL_SHEET_NAME = "Goal: everything you'll get to someday"
-GOAL_SHEET_TIP = "Goal: someday, no order. Drag a title to Current, or use ⋯."
 GOAL_SHEET_CLOSE = "✕"
 GOAL_SHEET_CLOSE_NAME = "Close Goal"
 GOAL_SHEET_CLOSE_TIP = "Close Goal (Esc, or click anywhere outside it)"
@@ -1636,6 +1635,7 @@ DOOR_SPEECH_TIP = "Speech (声): Gemini key, voice and daily limit."
 SEARCH_PLACEHOLDER = "Search your library"
 SEARCH_NAME = "Search your library"
 SEARCH_TIP = "Search titles by name (kana, kanji or romaji).\n• / or Ctrl+K."
+SEARCH_TIP_ZH = "Search titles by name (simplified or traditional).\n• / or Ctrl+K."     # UXDEBT-WINDOW 14
 SEARCH_KEY = "/"
 SEARCH_RESULTS_NAME = "What your library holds for “{query}”"
 SEARCH_NONE = "Nothing in your library matches “{query}”"
@@ -1755,7 +1755,6 @@ def arrivals_short(n, language="ja"):
 
 SOURCES_NO_LIBRARY = "your library isn't open"
 SOURCES_BUSY = "{name} wasn't added yet: " + STORE_BUSY_NOW          # P-1: nothing written, nothing copied in
-SOURCES_FROM = "from {name}"
 # --- end SRC W1b
 # --- W3.2 Q5: Needs you's cards, their buttons and what they say (app/qt/needs.py; the entries' own words are
 # `app/services/needs.STRINGS`) ------------------------------------------------------------------------------------- #
@@ -1996,7 +1995,8 @@ NEEDS_STOPPED_ONE = "It won't ask again · its item and words stay"
 NEEDS_STOPPED_N = "{n:,} cards won't ask again · their items and words stay"
 NEEDS_FORGET_TITLE = "Forget {n:,} missing files?"   # alpha 4 B: the line for every missing file
 NEEDS_FORGET_YES = "Forget {n:,} files"
-NEEDS_FORGOT = "Forgot {n:,} missing files · in the trash 30 days"
+NEEDS_FORGOT_FILES = "Forgot {n:,} missing files · in the trash 30 days"     # UXDEBT-WINDOW 3: its own name (was
+#   shadowed by the deleted cards' NEEDS_FORGOT below, so *Forget N files* toasted "deletes forgotten")
 NEEDS_LOOK_FAILED = "Couldn't look for its videos: {why}"
 NEEDS_REMOVE_TITLE_ONE = "Remove {name}?"
 NEEDS_REMOVE_TITLE = "Remove {n} files?"
@@ -2635,8 +2635,6 @@ HELP_TRY_MISSING = {
 HELP_TRY_BUSY = "Already running: your journey is being brought up to date"
 HELP_CAUSE_WHY = "{line}"                                  # the card's cause line (its heading says *Why*)
 HELP_CAUSE_WHY_AT = "{line} · {time}"
-HELP_TRY_FIX = "Open its settings"
-HELP_TRY_FIX_TIP = "Settings, where it is set up"
 # the doors (§6.6) and the one-time hints (HC-3; §6.7)
 HINT_CARD_WAIT = "Cards wait: {reason}"
 HINT_AMBER = "A decision waits for you: press the amber circle"
@@ -2828,6 +2826,13 @@ ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE[
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
 ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
                       True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
+ROWS_STONE_PRE_MINE = "\n• ⋯ ⛏ Mine these {n}"                # FIX-PRESTUDY: where the lit core's words are mined
+ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep}\n• Their cards are made now, with its other "
+                    "new words'")                    # (PROVISIONAL; on a mined part it is *Mine the new words* too)
+ITEM_EP_MINING = "⛏ Mining {n} new from {ep}…"                       # at the press: pending
+ITEM_EP_MINED = {"asked": "⛏ {n} new from {ep}: cards on their way", "none": "⛏ Nothing new waits in {ep}",
+                 "later": "⛏ {n} new from {ep}: gone through · cards when it’s mined"}   # (no job queued now)
+ITEM_EP_MINE_FAILED = "⛏ Couldn't mine the new words of {ep}: try again in a moment"
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
@@ -2890,7 +2895,6 @@ STATS_CATEGORY_NAMES = {"word_choice": "Word choice", "word_order": "Word order"
                         "politeness": "Politeness", "spelling": "Spelling", "particles": "Particles",
                         "reading": "Readings", "measure_words": "Measure words", "aspect": "Aspect"}
 # Achievements
-ACH_NEXT = "NEXT MILESTONE · {next} WORDS"
 ACH_TOGO = "{togo} words to go. At your pace, about {when}."
 ACH_TOGO_NO_PACE = "{togo} words to go."
 ACH_PAST_ALL = "{now} words: past the last milestone."

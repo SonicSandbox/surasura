@@ -859,9 +859,10 @@ class NewCardsRow(QWidget):
         bridge.run_in_worker(_write_new_cards, self.rows.settings(), reading.deck, value, reading.value,
                              self.rows.cancel, self.waits.call, then=written, failed=self._broke)
 
-    def _undo_to(self, was):
-        """C2: the toast's Undo — `was` written back through the same write (expecting the number now)."""
-        if not self.rows.alive() or self.busy or self.reading is None:
+    def _undo_to(self, was, deck):
+        """C2: the toast's Undo — `was` written back through the same write (expecting the number now), to the deck it
+        was written in only (another shown since: nothing)."""
+        if not self.rows.alive() or self.busy or self.reading is None or self.reading.deck != deck:
             return
         self.field.set_value(was)
         self._answered(True, self.reading, was)
@@ -877,7 +878,8 @@ class NewCardsRow(QWidget):
         """The write's end painted (the pace is saved beside it, page or not: `_save_pace`). `was` (C2): the number a
         write with no question replaced — Anki took it, so the toast's Undo writes `was` back the same way."""
         if was is not None and outcome.ok:
-            self.page._toast(outcome.message, lambda: self._undo_to(was))
+            deck = self.reading.deck if self.reading is not None else None
+            self.page._toast(outcome.message, lambda: self._undo_to(was, deck))
         else:
             self.rows.say(outcome.message)
         if outcome.value is not None and self.reading is not None:

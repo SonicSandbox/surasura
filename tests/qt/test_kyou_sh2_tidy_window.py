@@ -112,3 +112,14 @@ def test_tidy_now_runs_on_a_worker_and_says_what_it_did(qapp, monkeypatch):
     answer.update(cards=0, say=tidy.NOTHING)
     button.click()
     assert wait_until(lambda: shell_.bar_line.lines[-1:] == [S.TIDY_NONE.format(why=tidy.NOTHING)], 5)
+
+
+def test_a_tidy_seen_before_is_never_toasted_again(world, monkeypatch):  # noqa: F811
+    # C5: news already seen (an older version's card, looked at) is no news: no toast, and no card either
+    from app.qt import toast
+    toasted = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, **k: toasted.append(message))
+    service.mark_seen("ja", [f"{service.TIDIED}:4:2026-11-21T06:00:00Z"])
+    _seed, _win, _writer, ny = world(connect=CONNECT)
+    assert ny.gathers >= 1 and toasted == []
+    assert not any(e.kind == service.TIDIED for e in ny.entries)

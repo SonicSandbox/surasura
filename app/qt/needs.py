@@ -1419,8 +1419,7 @@ class NeedsYou(QObject):
                 out.append(e._replace(unseen=False) if how == "quiet" and e.unseen else e)
         if told:
             told.sort(key=lambda t: t[0] == "quiet")      # a swap's toast last: its Undo is the one with no other home
-            for _how, e in told:
-                self._toast_news(e)
+            told = [(how, e) for how, e in told if self._toast_news(e)]    # (answered only once it was said)
             lang = self.language
             gone = tuple(e for how, e in told if how == "gone")
             quiet = tuple(e for how, e in told if how == "quiet")
@@ -1436,13 +1435,14 @@ class NeedsYou(QObject):
     def _toast_news(self, entry):
         toasts = getattr(self.win, "toasts", None)
         if toasts is None or not self._alive():
-            return
+            return False
         about = entry.say or None                    # (the card's line behind its ?: the toast's own tip)
         if entry.kind == service.AUTO_MOVED:
             label, tip = strings.NEEDS_ACTIONS["auto_level"]
             toasts.show(entry.title, buttons=[(label, tip, lambda: self._do_auto_level(entry, None))], tip=about)
         else:
             toasts.show(entry.title, undo=lambda: self._undo_news(entry), tip=about)
+        return True
 
     def _undo_news(self, entry):
         """A toasted Tidy's or swap's *Undo*: the card's own work (`tidy.act_undo`, `swap.act_undo`) on a worker, said

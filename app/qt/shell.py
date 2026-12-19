@@ -1205,7 +1205,10 @@ class Services:
                 applog.log("shell", f"the store's close still runs after {QUIT_STORE_WAIT} s: quitting without it "
                                     f"(the store stays the truth; its copy is written at the next trigger)")
         if install and self.updates is not None:          # BETA-AUTO: a 🔥 preview staged meanwhile goes in now
-            self.updates.install_on_close()               # (never raises; anything short of it waits for the next close)
+            try:                                          # (anything short of it waits for the next close)
+                self.updates.install_on_close()
+            except Exception as e:
+                applog.log("shell", f"the 🔥 install at quit: {e}")
 
 
 def _junban_here():
@@ -4687,7 +4690,13 @@ class ShellWindow(QMainWindow):
             self.open_update_sheet()                       # a critical release, once (the service says when)
         if state.updated and state.updated != d.updated_said:
             d.updated_said = state.updated                 # *Updated to v… ✓*, once (the Tk reconcile: IK-23)
-            self.toasts.show(strings.UPDATED.format(version=state.updated))
+            number = preview_number(state.updated)
+            panel = getattr(d, "guide_panel", None)
+            if number and panel is not None:               # BETA-AUTO: a 🔥 preview went in at the last close —
+                self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True,   # its What's new, one press
+                                 buttons=[(strings.PREVIEW_UPDATED_OPEN, strings.PREVIEW_UPDATED_TIP, panel.open)])
+            else:
+                self.toasts.show(strings.UPDATED.format(version=state.updated))
         unseen = tuple(f.text for f in state.needs_you if not f.seen)
         if unseen != d.update_unseen:
             d.update_unseen = unseen

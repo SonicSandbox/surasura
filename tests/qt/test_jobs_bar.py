@@ -88,6 +88,7 @@ class FakeUpdates(_Duty):
     def open_download(self): self._record("updates.open_download")
     def mark_seen(self): self._record("updates.mark_seen")
     def quit(self): self._record("updates.quit")
+    def install_on_close(self): self._record("updates.install_on_close"); return "none"
 
 
 class FakeController(_Duty):
@@ -1872,6 +1873,26 @@ def test_junbans_line_and_the_update_that_landed_are_said_once(world, monkeypatc
     assert wait_until(lambda: len(said) == 3)
     QTest.qWait(30)                                      # window: no fourth toast
     assert said[2] == "順 (automatic): choose one deck" and len(said) == 3
+
+
+def test_a_preview_that_went_in_at_the_close_says_its_number_once_with_whats_new_one_press_away(world, monkeypatch):
+    """BETA-AUTO: the start after a 🔥 preview went in by itself says `🔥 .N — what's new` once (never the plain
+    *Updated to* line), its one button opening the guide's own What's new (each line's *Show me*)."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    opened = []
+    monkeypatch.setattr(world.win.duties.guide_panel, "open", lambda: opened.append(1))
+    world.updates.push(updated="99.0.0.3")
+    assert wait_until(lambda: len(said) == 1)
+    message, kw = said[0]
+    assert message == strings.PREVIEW_UPDATED.format(n="3") and kw.get("long") is True
+    (label, _tip, press), = kw["buttons"]
+    assert label == strings.PREVIEW_UPDATED_OPEN
+    press()
+    assert opened == [1]
+    world.updates.push(state=U.NONE)                     # the same updated version again: never a second toast
+    QTest.qWait(30)
+    assert len(said) == 1
 
 
 def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):

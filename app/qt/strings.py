@@ -2331,12 +2331,7 @@ REPORT_CHANGE_TIP = "Pick another folder for the zip"
 REPORT_PICK = "Where should the zip go?"
 REPORT_RESULTS = "Include my last lists"
 REPORT_RESULTS_TIP = "Your last Generate's lists and journey; they quote lines from your subtitles."
-REPORT_SHOW = "Show me what's in it"
-REPORT_SHOW_TIP = "List every file the zip will hold, and what's left out"
-REPORT_SHOW_SAVES_TIP = REPORT_SHOW_TIP + "\n• What you've typed is saved to your list first"
-REPORT_SHOW_NONE_TIP = "Show me what's in it: write what we can improve first"
-REPORT_CONTENTS_HEADING = "What the zip will hold"
-REPORT_CONTENTS_TIP = "Every file in the zip, its size, and what's left out."
+# (*Show me what's in it* went: Send's *What goes* lists the same — FRICTION-SETTINGS UXC 10)
 REPORT_ZIP = "Make a zip instead"
 REPORT_ZIP_TIP = ("Zip every saved report here, to post on Discord or GitHub yourself.\n• Your Windows name is taken "
                   "out; look it over first")

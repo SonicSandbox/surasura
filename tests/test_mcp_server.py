@@ -78,9 +78,11 @@ def test_the_ai_app_sees_the_read_only_tools_one_that_keeps_rounds_one_that_asks
     # a listening round's own folder (Piyo-LR: its files, a cancel, the learner's player opened); the practice profile
     acts = ("surasura_save_round", "surasura_profile", "surasura_send_report", "surasura_write_translations",
             "surasura_undo_translations", "surasura_listening_round", "surasura_listening_status")
+    # ADAPT-991 (c): today writes last week's report once a week (practice/sessions/): a write, the same again
+    once = ("surasura_today",)
     for tool in tools.tools:
         a = tool.annotations
-        assert a.read_only_hint is (tool.name not in acts)
+        assert a.read_only_hint is (tool.name not in acts + once)
         assert a.destructive_hint is False and a.open_world_hint is False
         # every read gives the same answer again but the round's start: each call is a new round_id
         assert a.idempotent_hint is (tool.name not in ("surasura_practice_start",) + acts)

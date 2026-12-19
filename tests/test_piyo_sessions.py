@@ -15,7 +15,7 @@ from app import practice_rounds as pr
 from app.cli import mcp_server
 from tests.test_mcp_server import _data, _run, _set_up, _state, _write_list
 
-SETUP = {"name": "Mattias", "explain_in": "Swedish", "level": "N4", "target_level": "N2", "target_date": (date.today() + timedelta(days=365)).isoformat(),
+SETUP = {"name": "Sora", "explain_in": "Swedish", "level": "N4", "target_level": "N2", "target_date": (date.today() + timedelta(days=365)).isoformat(),
          "daily_minutes": 30, "goal": "anime without subtitles", "style": "immersive",
          "focus": ["listening", "particles"], "interests": ["Dungeon Meshi", "cooking"],
          "plan": ["Mon-Fri: reviews, then a round on today's Anki words", "Sat: a listening round",
@@ -28,7 +28,7 @@ def test_profile_keeps_every_setup_field_and_refuses_a_bad_date_or_minutes():
     _set_up("ja")
     got = pr.set_profile("ja", **SETUP)
     assert got == SETUP and pr.missing(got) == []
-    assert pr.missing({"name": "Mattias"}) == ["explain_in", "level", "target_level", "daily_minutes", "goal", "plan"]
+    assert pr.missing({"name": "Sora"}) == ["explain_in", "level", "target_level", "daily_minutes", "goal", "plan"]
     for bad, says in (({"target_date": "next spring"}, "YYYY-MM-DD"), ({"daily_minutes": 600}, "5 to 240"),
                       ({"plan": ["x" * 121]}, "120 characters"), ({"focus": list("abcdef")}, "At most 5 focus")):
         with pytest.raises(ValueError, match=says):
@@ -50,7 +50,7 @@ def test_start_over_keeps_the_old_profile_beside_it():
     stamp = datetime.now().strftime("%Y%m%d")
     assert kept == [f"profile-{stamp}-2.json", f"profile-{stamp}.json"]
     old = json.load(open(os.path.join(pr.folder("ja"), f"profile-{stamp}.json"), encoding="utf-8"))
-    assert old["name"] == "Mattias" and old["plan"] == SETUP["plan"]
+    assert old["name"] == "Sora" and old["plan"] == SETUP["plan"]
 
 
 def test_a_done_round_writes_its_session_file_with_mistakes_and_focus_next():
@@ -110,7 +110,11 @@ def test_the_next_brief_carries_the_last_sessions_focus_and_the_end_rule():
     assert mcp_server.END_RULE in first["rules"] and "last_session" not in first
     assert first["set_up"] is False and mcp_server.NOT_SET_UP in first["rules"]
     assert second["set_up"] is False and mcp_server.NOT_SET_UP not in second["rules"]   # once a conversation
-    assert ended["ended"] is True and ended["minutes"] >= 1 and os.path.isfile(ended["session_file"])
+    # ADAPT-991 (b): a name from practice/ on, never the full path (it holds the learner's account name)
+    from app.path_utils import get_user_files_path
+    assert ended["session_file"].startswith("practice/sessions/") and not os.path.isabs(ended["session_file"])
+    assert ended["ended"] is True and ended["minutes"] >= 1
+    assert os.path.isfile(os.path.join(get_user_files_path("ja"), *ended["session_file"].split("/")))
     assert second["last_session"]["focus_next"] == ["に vs で for places"]
     assert mcp_server.LAST_SESSION_RULE in second["rules"]
 

@@ -90,7 +90,8 @@
     comes back as a review. "How am I doing?" also says whether you're on track for your own plan (and how many
     minutes a day would catch up), and which words you keep missing — to look at in Anki; Piyo never changes your
     cards. Each Monday last week's report is written to practice/sessions/week-….md.
-  - Claude Code: the setup's two extra commands add Piyo's commands and hooks. /piyo:learn opens your day (streak,
+  - Claude Code: the setup's two extra commands add Piyo's commands and hooks to Piyo's folder (practice/) only:
+    open Claude Code there to practise. /piyo:learn opens your day (streak,
     reviews due, focus, level → target, and a menu: writing, conversation, words, reading, listening, review,
     surprise me); /piyo:writing, /piyo:speaking, /piyo:vocab, /piyo:reading, /piyo:review, /piyo:listening,
     /piyo:progress and /piyo:setup go straight to one. The hooks: your day when a session starts, a guard that

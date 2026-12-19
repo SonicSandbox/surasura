@@ -262,7 +262,7 @@ def test_the_tools_keep_their_schemas_and_writes_are_told_from_reads():
     # the tools counted as writes: by their annotations, as the AI app's listing shows them
     writes = {name for name, t in tools.items() if t.annotations and t.annotations.read_only_hint is False}
     assert writes == {"surasura_save_round", "surasura_profile", "surasura_send_report", "surasura_write_translations",
-                      "surasura_undo_translations",
+                      "surasura_undo_translations", "surasura_today",       # last week's report (ADAPT-991 c)
                       "surasura_listening_round", "surasura_listening_status"}     # a round's own folder (Piyo-LR)
 
 

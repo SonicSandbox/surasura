@@ -1,8 +1,13 @@
 """Piyo's hooks for Claude Code (PIYO-FLUENT s3, 2026-12-13; after Fluent's hooks, github.com/m98/fluent, MIT — the
 ideas, none of their text; every word PROVISIONAL): `surasura-cli piyo-hook <event>` reads the hook's JSON on stdin
-and answers on stdout, as Claude Code's hooks expect. A plugin Surasura writes into its own folder (`write_plugin`,
-User Files/piyo-plugin/) points Claude Code at it; Settings → Connections' Claude Code setup gives the two commands that
-add it. Surasura never edits Claude Code's own settings.
+and answers on stdout, as Claude Code's hooks expect. A plugin Surasura writes into its own data folder (`write_plugin`,
+the install's local data folder's piyo-plugin/: User Files is the learner's) points Claude Code at it; Settings →
+Connections' Claude Code setup gives the commands that add it to Piyo's folder only (`--scope project` there: the
+practice/ folder of the language the setup was copied in). Surasura never edits Claude Code's own settings.
+
+Piyo's folder (ADAPT-991): session-start, pre-compact and session-end act only in a session opened in a language's
+practice/ folder (or a folder in it), the hook's `cwd` (`in_piyo_folder`): an app whose plugins reach every project
+(Codex's) never greets, reports or backs up in another one.
 
 - session-start: one line of the learner's day (streak, minutes against the goal, reviews due), or how to set up Piyo.
 - prompt: in a Piyo conversation only, a one-line reminder that an exercise ends at its question.
@@ -94,6 +99,13 @@ def practice_folders():
         if os.path.isdir(path):
             out.append((language, path))
     return out
+
+
+def in_piyo_folder(payload):
+    """Whether the hook's session runs in Piyo's folder: its `cwd` a language's practice/ folder or one inside it. No
+    cwd -> no."""
+    cwd = payload.get("cwd")
+    return bool(cwd) and isinstance(cwd, str) and _inside(cwd, practice_folders()) is not None
 
 
 def _forms(path):
@@ -360,6 +372,8 @@ def _codex(payload):
 
 
 def session_start(payload):
+    if not in_piyo_folder(payload):
+        return ""                               # another project's session: Piyo says nothing, writes nothing
     from app import practice_reviews, practice_rounds
     language = _language()
     try:
@@ -470,7 +484,7 @@ def pre_tool_guard(payload):
                     break
             if hit:
                 break
-    return _deny(DENY.format(folder=hit)) if hit else ""
+    return _deny(DENY.format(folder=os.path.basename(hit) + "/")) if hit else ""   # its name: never the full path
 
 
 def _strings(value):
@@ -485,7 +499,9 @@ def _strings(value):
             yield from _strings(v)
 
 
-def pre_compact(_payload):
+def pre_compact(payload):
+    if not in_piyo_folder(payload):
+        return ""
     from app import practice_rounds
     import shutil
     from datetime import datetime
@@ -502,7 +518,9 @@ def pre_compact(_payload):
     return "[Piyo] Practice files backed up before compacting.\n" if saved else ""
 
 
-def session_end(_payload):
+def session_end(payload):
+    if not in_piyo_folder(payload):
+        return ""
     from app import practice_rounds
     for language, _folder in practice_folders():
         practice_rounds.backup_today(language)
@@ -607,12 +625,14 @@ def plugin_files(line):
 
 
 def plugin_folder():
-    from app.path_utils import get_user_files_path
-    return os.path.join(get_user_files_path(), PLUGIN)
+    """The plugin's folder: this install's own local data folder (it names this install's program), never User Files
+    (the learner's data)."""
+    from app.path_utils import get_local_data_path
+    return os.path.join(get_local_data_path(), PLUGIN)
 
 
 def write_plugin(command=None):
-    """Write the plugin into Surasura's own folder (User Files/piyo-plugin/) -> the folder; None when the folder is
+    """Write the plugin into Surasura's own folder (`plugin_folder`) -> the folder; None when the folder is
     there without Surasura's marker (the learner's own: left alone). A file is written only when it would change."""
     from app.anki_sync import _atomic_write_bytes
     root = plugin_folder()

@@ -48,7 +48,7 @@ def test_precompact_backs_up_the_next_language_when_one_has_no_backups_folder(mo
     empty.mkdir()
     folders = [("zh", str(empty))] + list(hooks.practice_folders())
     monkeypatch.setattr(hooks, "practice_folders", lambda: folders)
-    text, code = hooks.handle("pre-compact", {})
+    text, code = hooks.handle("pre-compact", {"cwd": pr.folder("ja")})
     assert code == 0 and "backed up" in text
     assert any(n.startswith("precompact-") for n in os.listdir(os.path.join(pr.folder("ja"), "backups")))
 

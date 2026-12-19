@@ -107,7 +107,7 @@ def test_a_week_missed_while_away_gets_its_report_and_an_empty_week_none():
 
 def test_a_new_daily_goal_counts_from_the_day_it_was_set():
     _set_up("ja")
-    _made(60, name="Mattias")
+    _made(60, name="Sora")
     pr.set_profile("ja", daily_minutes=30)                  # set today, months after set-up
     assert insights.pace("ja")["status"] == "just_started"
     got = insights.pace("ja", datetime.now().replace(hour=8))
@@ -194,7 +194,7 @@ def test_today_and_progress_carry_pace_anki_check_and_the_weekly_report(monkeypa
     _write_list()
     state = _state()
     state.keep_rounds = lambda: True
-    _made(10, daily_minutes=30, name="Mattias")
+    _made(10, daily_minutes=30, name="Sora")
     rid = pr.new_id(datetime.now() - timedelta(days=8))
     pr.save("ja", rid, start={"round": {"kind": "cloze"}, "words": [{"word": "冒険"}]})
     pr.save("ja", rid, results=[{"word": "冒険", "ok": False}])
@@ -240,13 +240,15 @@ def test_todays_plan_lines_are_read_by_their_days():
 
 def test_a_missing_plan_asks_for_the_plan_alone_and_the_profile_offers_claude_codes_hooks():
     _set_up("ja")
-    pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
+    pr.set_profile("ja", name="Sora", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
                    goal="anime")
     from app import piyo_hooks
     piyo_hooks.write_plugin((r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {}))
     got = _data(_run(_state(), lambda client: client.call_tool("surasura_profile", {})))
     assert got["missing"] == ["plan"] and got["how_to_set_up"] == mcp_server.PLAN_ONLY
-    assert got["claude_code_hooks"]["commands"][1] == "claude plugin install piyo@surasura"
+    piyo = pr.folder("ja")                          # ADAPT-991 (a): installed in Piyo's folder only
+    assert got["claude_code_hooks"]["commands"][1] == f'cd "{piyo}" && claude plugin install piyo@surasura --scope project'
+    assert got["claude_code_hooks"]["commands"][0].endswith(f'"{piyo_hooks.plugin_folder()}"')
     assert "Milestone N (YYYY-MM)" in mcp_server.SETUP_PROMPT and "Mon-Fri" in mcp_server.SETUP_PROMPT
 
 

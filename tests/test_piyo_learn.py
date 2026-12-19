@@ -24,7 +24,7 @@ HIT = {"word": "Q2", "ok": True, "score": 9}
 
 def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_lately(monkeypatch):
     state = _kept()
-    pr.set_profile("ja", name="Mattias", level="N3", target_level="N1", daily_minutes=30)
+    pr.set_profile("ja", name="Sora", level="N3", target_level="N1", daily_minutes=30)
     _round("write", datetime.now() - timedelta(days=5), results=[HIT])
     _round("chat", datetime.now() - timedelta(minutes=40), results=[HIT, MISS])
     got = _data(_today(state, monkeypatch))
@@ -32,7 +32,7 @@ def test_the_day_screen_is_fluents_word_for_word_and_says_what_wasnt_practised_l
     assert list(menu) == ["writing", "speaking", "vocabulary", "reading", "review", "surprise", "listening"]
     assert menu["surprise"]["call"] == 'surasura_practice_start(kind="workout")'
     screen = got["screen"]
-    assert "Mattiasさん！ 👋" in screen.splitlines()[0]
+    assert "Soraさん！ 👋" in screen.splitlines()[0]
     for line in ("**Today's Status:**", "- 🔥 Streak: 1 day", f"- 📚 Review items due: {got['reviews_due']}",
                  "- 🎯 Focus area: particles", "- ⭐ Level: N3 → N1 (67% right lately)",
                  "**What would you like to practice today?**", "2. 🗣️ Speaking (typed conversation)",
@@ -133,8 +133,8 @@ def test_a_chat_a_reading_and_a_writing_task_are_run_as_fluents_are(monkeypatch)
 def test_the_greeting_is_in_chinese_for_chinese():
     from app import piyo_screens
     morning = datetime(2026, 1, 5, 8, 0)
-    assert piyo_screens.greeting("zh", "Mattias", morning) == "早上好，Mattias！"
-    assert piyo_screens.greeting("ja", "Mattias", morning) == "おはよう、Mattiasさん！"
+    assert piyo_screens.greeting("zh", "Sora", morning) == "早上好，Sora！"
+    assert piyo_screens.greeting("ja", "Sora", morning) == "おはよう、Soraさん！"
     assert "Chinese Speaking Practice" in piyo_screens.screens("chat", "zh")["opening"]
 
 
@@ -144,7 +144,7 @@ def test_no_ai_voice_means_no_listening_on_the_menu_or_in_the_plan(monkeypatch):
     from app import listening
     monkeypatch.setattr(listening, "why_not", lambda *_a, **_k: listening.NO_VOICE)
     state = _kept()
-    pr.set_profile("ja", name="Mattias", level="N3", target_level="N1", daily_minutes=30)
+    pr.set_profile("ja", name="Sora", level="N3", target_level="N1", daily_minutes=30)
     got = _data(_today(state, monkeypatch, voice=False))
     row = {r["key"]: r for r in got["menu"]}["listening"]
     assert row["call"] is None and row["unavailable"] == listening.NO_VOICE

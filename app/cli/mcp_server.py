@@ -1029,8 +1029,8 @@ def _reviews_due(language):
         return []
 
 
-# A drill on a past mistake gives itself away when it is announced with that mistake (Mattias, 2026-12-13: "Sist gick
-# 従属になる snett, och det ska vara 従属する", then a gap after 拡大 — and 従属する came back as the answer)
+# A drill on a past mistake gives itself away when it is announced with that mistake (a session of 2026-12-13: 従属になる
+# named as last time's slip, then a gap after 拡大 — and 従属する came back as the answer)
 NO_RECALL = ("Before an item, never name the mistake it comes from, its label, its right form or an example of it "
              "(\"last time X went wrong\", \"now the grammar\"): that hands over the answer or primes a wrong one. "
              "Name the step and the item's number only; say which past mistake it was after they answer.")
@@ -1653,8 +1653,9 @@ def plan_for(plan, now):
 
 
 def today_tool(state, language=None):
-    """surasura_today: the learner's day at a glance and a suggested session (read only): reviews first when due, a
-    workout on their top mistakes, a round on today's Anki words, then a listening round of them."""
+    """surasura_today: the learner's day at a glance and a suggested session: reviews first when due, a workout on
+    their top mistakes, a round on today's Anki words, then a listening round of them. It reads, but once a week it
+    writes last week's report (practice_insights.weekly_report): a write tool, the same answer again."""
     from app import practice_reviews, practice_rounds
     lang = state.language(language)
     try:
@@ -1750,22 +1751,23 @@ PLAN_ONLY = ("Only the plan is missing: write it with the learner as step 5 of t
              "and save it with surasura_profile(plan=[…]).")
 
 
-def _claude_code_hooks():
-    """The two commands that add Piyo's hooks to Claude Code (the plugin folder Surasura writes as the server starts),
-    or None when it isn't there. For the AI to offer when it is Claude Code and the hooks aren't installed."""
+def _claude_code_hooks(lang):
+    """The two commands that add Piyo's hooks to Claude Code in Piyo's folder only (the plugin folder Surasura writes
+    as the server starts; `_plugin_commands`), or None when it isn't there. For the AI to offer when it is Claude Code
+    and the hooks aren't installed. The commands keep their paths: a command needs them (the data fields never)."""
     try:
-        from app import piyo_hooks
+        from app import piyo_hooks, practice_rounds
         folder = piyo_hooks.plugin_folder()
         if not os.path.isfile(os.path.join(folder, piyo_hooks.MARKER)):
             return None
-        import subprocess
-        return {"commands": [f"claude plugin marketplace add {subprocess.list2cmdline([folder])}",
-                             "claude plugin install piyo@surasura"],
+        practice_rounds.ensure_folders(lang)
+        return {"commands": _plugin_commands(folder, practice_rounds.folder(lang)),
                 "update": ["claude plugin marketplace update surasura", "claude plugin update piyo@surasura"],
                 "why": "In Claude Code: Piyo's commands (/piyo:learn, /piyo:writing…) and hooks (the day at a "
                        "session's start, the guard that stops an exercise showing its own answer, Piyo's files kept "
-                       "to its tools). If they aren't installed, offer to run `commands`; installed before but no "
-                       "/piyo:learn, `update`. They take effect in a new session."}
+                       "to its tools), only in Piyo's folder, where the second command goes. If they aren't installed, "
+                       "offer to run `commands`; installed before but no /piyo:learn, `update`. They take effect in a "
+                       "new Claude Code session opened in that folder."}
     except Exception:
         return None
 
@@ -1783,7 +1785,7 @@ def profile_tool(state, fields=None, start_over=False, language=None):
         if practice_rounds.missing(view):
             out["missing"] = practice_rounds.missing(view)
             out["how_to_set_up"] = (PLAN_ONLY if practice_rounds.missing(view) == ["plan"] else SETUP_PROMPT)
-        hooks = _claude_code_hooks()
+        hooks = _claude_code_hooks(lang)
         if hooks:
             out["claude_code_hooks"] = hooks
         return out
@@ -1794,7 +1796,7 @@ def profile_tool(state, fields=None, start_over=False, language=None):
         raise ToolError(f"Surasura couldn't write the profile just now ({e.strerror or e}); nothing was changed. "
                         "Try again in a moment.")
     out = {"language": lang, "saved": True, "profile": view, "set_up": not practice_rounds.missing(view),
-           "folder": practice_rounds.folder(lang)}
+           "folder": practice_rounds.shown(lang, practice_rounds.folder(lang))}     # its name, never the full path
     if practice_rounds.missing(view):
         out["missing"] = practice_rounds.missing(view)
         if practice_rounds.missing(view) == ["plan"]:
@@ -1842,7 +1844,7 @@ def save_round(state, round_id, lines=None, notes=None, language=None, results=N
         out["reviews_note"] = data["reviews_note"]
     if done:
         out.update(ended=True, minutes=practice_rounds.minutes_of(data),
-                   session_file=practice_rounds.session_path(lang, data))
+                   session_file=practice_rounds.shown(lang, practice_rounds.session_path(lang, data)))
         judged = [r for r in data.get("results") or [] if isinstance(r, dict) and isinstance(r.get("ok"), bool)]
         if judged:
             out["answers"] = {"right": sum(r["ok"] for r in judged), "of": len(judged)}
@@ -2379,6 +2381,8 @@ def build(state=None, warm=True, serving=False, calls=None):
                              open_world_hint=False)   # reads only; each call gives a new round_id
     keeps = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                             open_world_hint=False)
+    once = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                           open_world_hint=False)    # today: last week's report written once, never again (ADAPT-991)
     asks = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                            open_world_hint=False)    # opens Surasura's Report a problem; the learner sends, never this
 
@@ -2459,9 +2463,10 @@ def build(state=None, warm=True, serving=False, calls=None):
         the top mistakes."""
         return _answered(progress_tool, state, language or None)
 
-    @server.tool(annotations=reads)
+    @server.tool(annotations=once)
     def surasura_today(language: str = "") -> dict:
-        """The learner's day at the start of a practice conversation (read only): their name, streak, minutes today
+        """The learner's day at the start of a practice conversation (it also writes last week's report once a week,
+        in practice/sessions/): their name, streak, minutes today
         against their daily goal, reviews due, top mistakes, last round's focus_next, how many words they learned in
         Anki today, and a suggested session in order (reviews, a workout on their mistakes, a round on today's words, a
         listening round). Call it first when they come to practise without asking for a round."""
@@ -2645,36 +2650,67 @@ def server_command():
     return sys.executable, ["-m", "app.cli", "mcp"], {"PYTHONPATH": root}
 
 
-def _then(app):
-    """The setup's last paragraph: how the learner starts a round once it's added (said to the AI, which tells them)."""
+def _then(app, piyo=None):
+    """The setup's last paragraph: how the learner starts a round once it's added (said to the AI, which tells them);
+    with Piyo's folder (`piyo`), where its commands and hooks are."""
     if app == "claude-code":
-        return (f"Once it's added, tell me how to start a round: in a new Claude Code session, type {SLASH} and four "
-                f"words (how many words, who's talking, chat / reading / quiz / produce, soon / top / mix), e.g. "
-                f"{SLASH_EXAMPLE}; or just say: {STARTER}\n")
+        where = f" opened in Piyo's folder ({piyo})" if piyo else ""
+        return (f"Once it's added, tell me how to start a round: in a new Claude Code session{where}, type {SLASH} "
+                f"and four words (how many words, who's talking, chat / reading / quiz / produce, soon / top / mix), "
+                f"e.g. {SLASH_EXAMPLE}; or just say: {STARTER}\n")
     return f"Once it's added, tell me how to start a round: in a new chat, just say: {STARTER}\n"
 
 
-def _plugin_step(folder):
-    """Claude Code's second step: Piyo's hooks as a plugin from Surasura's own folder (app/piyo_hooks.py)."""
-    import subprocess
-    where = subprocess.list2cmdline([folder])
-    return ("Then add Piyo's hooks (your day when a session starts, the guard that keeps a drill's answer hidden, "
-            "Piyo's files kept to its tools, backups): run these two commands.\n\n"
-            f"claude plugin marketplace add {where}\nclaude plugin install piyo@surasura\n")
+def _quoted(path):
+    """A folder in a command, always in double quotes: Claude Code runs commands in bash, where an unquoted C:\\… loses
+    its backslashes (a Windows path never holds a double quote)."""
+    return f'"{path}"'
 
 
-def _codex_plugin_step(folder):
-    """Codex's second step: the same plugin folder, as Codex reads it (its marketplace in .agents/plugins/)."""
-    import subprocess
-    where = subprocess.list2cmdline([folder])
+def _plugin_commands(folder, piyo):
+    """Claude Code's two commands: Surasura's plugin folder as a marketplace, then Piyo's plugin installed in Piyo's
+    folder only (`--scope project`: its hooks run in no other project; ADAPT-991)."""
+    return [f"claude plugin marketplace add {_quoted(folder)}",
+            f"cd {_quoted(piyo)} && claude plugin install piyo@surasura --scope project"]
+
+
+def _plugin_step(folder, piyo):
+    """Claude Code's second step: Piyo's hooks as a plugin from Surasura's own folder (app/piyo_hooks.py), in Piyo's
+    folder only."""
+    return ("Then add Piyo's commands and hooks (your day when a session starts, the guard that keeps a drill's answer "
+            "hidden, Piyo's files kept to its tools, backups) to Piyo's folder only: run these two commands.\n\n"
+            + "\n".join(_plugin_commands(folder, piyo)) + "\n")
+
+
+def _codex_plugin_step(folder, piyo=None):
+    """Codex's second step: the same plugin folder, as Codex reads it (its marketplace in .agents/plugins/); its day
+    line and backups only in Piyo's folder (piyo_hooks.in_piyo_folder)."""
+    where = _quoted(folder)
     return ("Then add Piyo's commands and hooks as a plugin: run this command, install piyo from Surasura's "
-            "marketplace with /plugins, and approve its hooks with /hooks.\n\n"
-            f"codex plugin marketplace add {where}\n")
+            "marketplace with /plugins, and approve its hooks with /hooks"
+            + (f" (your day and Piyo's backups come in a Codex session opened in Piyo's folder, {piyo})"
+               if piyo else "")
+            + ".\n\n" f"codex plugin marketplace add {where}\n")
 
 
-def setup_text(app, command=None, plugin=None):
+def _piyo_folder():
+    """Piyo's folder for the window's Copy: the practice/ folder of Surasura's language now, made when missing (the
+    setup's `cd` goes there) -> its path, or None when it can't be made (logged)."""
+    try:
+        from app import practice_rounds
+        from app.cli import verbs
+        lang = verbs.language(None, verbs.settings())
+        practice_rounds.ensure_folders(lang)
+        return practice_rounds.folder(lang)
+    except Exception:
+        contract.log.exception("mcp: Piyo's folder wasn't made")
+        return None
+
+
+def setup_text(app, command=None, plugin=None, piyo=None):
     """What *Copy* puts on the clipboard for `app` (APPS): one sentence the learner can paste straight to their AI, and
-    the exact line or entry, this install's path filled in. Surasura never writes another app's settings itself."""
+    the exact line or entry, this install's path filled in; `piyo`, Piyo's folder (the window's Copy: `_piyo_folder`),
+    where Claude Code's plugin goes. Surasura never writes another app's settings itself."""
     import json
     import subprocess
     exe, args, env = command or server_command()
@@ -2687,22 +2723,26 @@ def setup_text(app, command=None, plugin=None):
                 plugin = piyo_hooks.write_plugin()
             except OSError:
                 contract.log.exception("mcp: Piyo's hooks plugin wasn't written")
+            piyo = _piyo_folder() if plugin else None
+        step = plugin and piyo
         return (f"Add {NAME}, Surasura's practice chat, to Claude Code: run this command, then check it with "
                 "`claude mcp list`.\n\n"
                 f"claude mcp add --scope user{flags} surasura -- {line}\n" + "\n"
-                + (_plugin_step(plugin) + "\n" if plugin else "") + _then(app))
+                + (_plugin_step(plugin, piyo) + "\n" if step else "") + _then(app, piyo if step else None))
     if (plugin is None and command is None and app in ("codex", "claude-desktop")):
         try:                                        # the window's Copy: Surasura writes the plugin's folder first
             from app import piyo_hooks
             plugin = piyo_hooks.write_plugin()
         except OSError:
             contract.log.exception("mcp: Piyo's plugin wasn't written")
+        if app == "codex" and plugin:
+            piyo = _piyo_folder()
     if app == "codex":
         flags = "".join(f" --env {k}={subprocess.list2cmdline([v])}" for k, v in env.items())
         return (f"Add {NAME}, Surasura's practice chat, to Codex: run this command, then check it with "
                 "`codex mcp list`.\n\n"
                 f"codex mcp add{flags} surasura -- {line}\n" + "\n"
-                + (_codex_plugin_step(plugin) + "\n" if plugin else "") + _then(app))
+                + (_codex_plugin_step(plugin, piyo) + "\n" if plugin else "") + _then(app))
     if app == "claude-desktop":
         entry = {"command": exe, "args": list(args)}
         if env:

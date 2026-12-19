@@ -56,7 +56,7 @@ def _kept():
 
 def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(monkeypatch):
     state = _kept()
-    pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
+    pr.set_profile("ja", name="Sora", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=30,
                    goal="anime", plan=["Daily: a review round when due, 30 min"])
     miss = {"word": "Q1", "ok": False, "category": "particles", "severity": "yellow", "score": 5,
             "pattern": "は vs が for a new topic"}
@@ -64,7 +64,7 @@ def test_today_suggests_reviews_first_then_mix_then_todays_words_then_listening(
     from tests.test_mcp_piyo_reviews import _due_now
     _due_now()                                                          # the miss's hours have passed
     got = _data(_today(state, monkeypatch))
-    assert got["name"] == "Mattias" and got["set_up"] is True and got["streak"] == 1
+    assert got["name"] == "Sora" and got["set_up"] is True and got["streak"] == 1
     assert got["keeps_streak_today"] is True and got["minutes_today"] >= 20 and got["daily_minutes"] == 30
     assert got["reviews_due"] == 1 and got["todays_words"] == 2 and got["todays_word_list"] == ["冒険", "議事録"] and got["aim_at"][0]["category"] == "particles"
     assert [s["step"] for s in got["suggest"]] == ["review", "workout", "today's words", "listening"]
@@ -124,7 +124,7 @@ def test_trend_reads_the_newest_three_rounds_of_a_skill():
 
 def test_achievements_are_earned_once_with_their_date_and_the_rest_locked():
     _set_up("ja")
-    pr.set_profile("ja", name="Mattias", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=10,
+    pr.set_profile("ja", name="Sora", explain_in="Swedish", level="N4", target_level="N2", daily_minutes=10,
                    goal="anime", plan=["Daily: a review round when due, 30 min"])
     start = datetime(2026, 11, 2, 20, 0)                                 # a Monday
     for n in range(7):

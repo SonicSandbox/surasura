@@ -105,11 +105,14 @@ def test_the_day_line_names_codexs_way_to_start(monkeypatch):
     monkeypatch.setattr(pr, "profile", lambda language: {"name": "M", "daily_minutes": 20})
     monkeypatch.setattr(hooks, "_keeps", lambda: True)
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
-    assert "/piyo:learn" in hooks.handle("session-start", {"transcript_path": "C:/x/abc.jsonl"})[0]
-    codex = hooks.handle("session-start", {"transcript_path": "C:/x/.codex/sessions/rollout-1.jsonl"})[0]
+    pr.ensure_folders("ja")
+    piyo = pr.folder("ja")                          # ADAPT-991 (a): the day line only in Piyo's folder
+    assert "/piyo:learn" in hooks.handle("session-start", {"transcript_path": "C:/x/abc.jsonl", "cwd": piyo})[0]
+    codex = hooks.handle("session-start", {"transcript_path": "C:/x/.codex/sessions/rollout-1.jsonl",
+                                           "cwd": piyo})[0]
     assert "/piyo:learn" not in codex and 'Say "learn with Piyo"' in codex
     monkeypatch.setenv("PLUGIN_ROOT", "C:/plugins/piyo")
-    assert "/piyo:learn" not in hooks.handle("session-start", {})[0]
+    assert "/piyo:learn" not in hooks.handle("session-start", {"cwd": piyo})[0]
 
 
 def test_codex_and_desktop_setups_add_the_plugin_and_the_skill_when_there_is_a_folder():

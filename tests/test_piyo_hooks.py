@@ -146,30 +146,79 @@ def test_pre_tool_is_silent_when_piyo_has_no_folder_yet():
 
 def test_session_start_says_streak_and_reviews_due_or_offers_setup(monkeypatch):
     _set_up("ja")
+    pr.ensure_folders("ja")
     monkeypatch.setattr(hooks, "_language", lambda: "ja")
     monkeypatch.setattr(hooks, "_keeps", lambda: True)
-    text, _ = hooks.handle("session-start", {})
+    text, _ = hooks.handle("session-start", {"cwd": pr.folder("ja")})
     assert "isn't set up yet" in text
-    pr.set_profile("ja", name="Mattias", daily_minutes=30)
+    pr.set_profile("ja", name="Sora", daily_minutes=30)
     round_id = pr.new_id()
     pr.save("ja", round_id, start={"round": {"kind": "cloze", "role": "friend"}, "words": []})
     pr.save("ja", round_id, results=[{"word": "Q1", "ok": False, "category": "particles", "pattern": "は vs が"}])
     from tests.test_mcp_piyo_reviews import _due_now
     _due_now()
-    text, _ = hooks.handle("session-start", {})
-    assert text.startswith("[Piyo] Welcome back, Mattias: 🔥 1 days in a row") and "/30 min today" in text
+    text, _ = hooks.handle("session-start", {"cwd": pr.folder("ja")})
+    assert text.startswith("[Piyo] Welcome back, Sora: 🔥 1 days in a row") and "/30 min today" in text
     assert "1 review due" in text and "learn with Piyo" in text
 
 
 def test_pre_compact_and_session_end_back_up():
     _set_up("ja")
     pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
-    text, _ = hooks.handle("pre-compact", {})
+    text, _ = hooks.handle("pre-compact", {"cwd": pr.folder("ja")})
     copies = [n for n in os.listdir(os.path.join(pr.folder("ja"), "backups")) if n.startswith("precompact-")]
     assert "backed up" in text and len(copies) == 1
     assert os.listdir(os.path.join(pr.folder("ja"), "backups", copies[0]))
-    hooks.handle("session-end", {})
+    hooks.handle("session-end", {"cwd": os.path.join(pr.folder("ja"), "sessions")})     # a folder inside it counts
     assert os.path.isdir(os.path.join(pr.folder("ja"), "backups", datetime.now().strftime("%Y%m%d")))
+
+
+def test_the_day_the_report_and_the_backups_stay_in_piyos_folder(monkeypatch, tmp_path):
+    """ADAPT-991 (a): the plugin's hooks are Piyo's, not every Claude Code session's on the PC. A session opened in
+    another project, or one whose cwd isn't given, gets no day line, writes no weekly report and makes no backup;
+    the same session opened in Piyo's folder (a language's practice/) gets all three."""
+    from app import practice_insights
+    _set_up("ja")
+    monkeypatch.setattr(hooks, "_language", lambda: "ja")
+    monkeypatch.setattr(hooks, "_keeps", lambda: True)
+    pr.set_profile("ja", name="Sora", daily_minutes=30)
+    pr.save("ja", pr.new_id(), start={"round": {"kind": "chat"}, "words": []})
+    backups, sessions = (os.path.join(pr.folder("ja"), sub) for sub in ("backups", "sessions"))
+    before = sorted(os.listdir(backups))
+    elsewhere = tmp_path / "another-project"
+    elsewhere.mkdir()
+    for payload in ({}, {"cwd": str(elsewhere)}, {"cwd": os.path.dirname(pr.folder("ja"))}):
+        assert hooks.handle("session-start", payload) == ("", 0), payload
+        assert hooks.handle("pre-compact", payload) == ("", 0), payload
+        assert hooks.handle("session-end", payload) == ("", 0), payload
+    assert sorted(os.listdir(backups)) == before
+    assert not os.path.exists(os.path.join(sessions, practice_insights.CHECKED))     # no weekly report looked at
+    text, _ = hooks.handle("session-start", {"cwd": pr.folder("ja")})
+    assert text.startswith("[Piyo] Welcome back, Sora")
+    assert os.path.exists(os.path.join(sessions, practice_insights.CHECKED))
+    assert "backed up" in hooks.handle("pre-compact", {"cwd": pr.folder("ja")})[0]
+
+
+def test_the_deny_reason_names_piyos_folder_never_its_full_path():
+    """ADAPT-991 (b): the reason goes to the AI; the full path holds the learner's account name."""
+    _set_up("ja")
+    pr.ensure_folders("ja")
+    folder = pr.folder("ja")
+    for tool in ({"tool_name": "Write", "tool_input": {"file_path": os.path.join(folder, "profile.json")}},
+                 {"tool_name": "Bash", "tool_input": {"command": f'rm "{folder}/reviews.json"'}}):
+        reason = _deny(tool)["permissionDecisionReason"]
+        assert "practice/" in reason and os.path.dirname(folder) not in reason, reason
+
+
+def test_the_plugin_is_written_into_surasuras_own_data_folder_never_user_files():
+    """ADAPT-991 (d): User Files is the learner's data; the plugin is this install's own (it names its program)."""
+    from app import path_utils
+    _set_up("ja")
+    root = hooks.write_plugin((r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {}))
+    assert root == hooks.plugin_folder() == os.path.join(path_utils.get_local_data_path(), hooks.PLUGIN)
+    assert os.path.isfile(os.path.join(root, "piyo", "hooks", "hooks.json"))
+    assert not os.path.exists(os.path.join(path_utils.get_user_files_path(), hooks.PLUGIN))
+    assert hooks.write_desktop_skill() == os.path.join(root, hooks.DESKTOP_ZIP)
 
 
 def test_a_failing_hook_is_silent_and_never_stops_the_ai(monkeypatch):
@@ -201,12 +250,18 @@ def test_the_plugin_is_written_once_with_this_installs_cli_and_kept_when_not_our
 
 
 def test_the_claude_code_setup_adds_the_plugin_step_only_with_a_plugin_folder():
+    """ADAPT-991 (a): the plugin goes into Piyo's folder only (project scope), never every project on the PC."""
     from app.cli import mcp_server
     command = (r"C:\Program Files\Surasura\surasura-cli.exe", ["mcp"], {})
     assert "claude plugin" not in mcp_server.setup_text("claude-code", command)
-    text = mcp_server.setup_text("claude-code", command, plugin=r"C:\Users\x\User Files\piyo-plugin")
-    assert 'claude plugin marketplace add "C:\\Users\\x\\User Files\\piyo-plugin"' in text
-    assert "claude plugin install piyo@surasura" in text
+    plugin = r"C:\Users\sora\AppData\Local\Houseki\Surasura\k\piyo-plugin"   # no space: quoted all the same (bash)
+    piyo = r"C:\Users\sora\User Files\ja\practice"
+    assert "claude plugin" not in mcp_server.setup_text("claude-code", command, plugin=plugin)     # no folder to go in
+    text = mcp_server.setup_text("claude-code", command, plugin=plugin, piyo=piyo)
+    assert f'claude plugin marketplace add "{plugin}"' in text
+    assert f'cd "{piyo}" && claude plugin install piyo@surasura --scope project' in text
+    assert "claude plugin install piyo@surasura\n" not in text                     # user scope: every project
+    assert piyo in text.splitlines()[-1]                                             # where to open Claude Code
     assert text.rstrip("\n").splitlines()[-1].startswith("Once it's added")
 
 
@@ -252,7 +307,7 @@ def test_precompact_keeps_the_newest_five_copies(monkeypatch):
     backups = os.path.join(pr.folder("ja"), "backups")
     for n in range(7):
         os.makedirs(os.path.join(backups, f"precompact-20261201-00000{n}"))
-    hooks.handle("pre-compact", {})
+    hooks.handle("pre-compact", {"cwd": pr.folder("ja")})
     kept = sorted(n for n in os.listdir(backups) if n.startswith("precompact-"))
     assert len(kept) == 5 and kept[0] == "precompact-20261201-000003"
 

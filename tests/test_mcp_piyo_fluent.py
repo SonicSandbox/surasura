@@ -455,6 +455,7 @@ def test_the_profile_is_set_through_its_tool_read_back_and_carried_by_every_brie
     assert "Keeping practice rounds is off" in saved["note"]          # PIYO-FLUENT s3: setup says it
     assert "40 characters at most. Nothing was saved." in _said(bad)
     assert brief["profile"] == profile and mcp_server.PROFILE_RULE in brief["rules"]
+    assert saved["folder"] == "practice"            # ADAPT-991 (b): its name, never the learner's full path
     from app.path_utils import get_user_files_path
     assert os.path.isfile(os.path.join(get_user_files_path(language), "practice", "profile.json"))
 

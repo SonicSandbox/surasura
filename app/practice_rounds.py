@@ -119,6 +119,13 @@ def folder(language):
     return os.path.join(get_user_files_path(language), FOLDER)
 
 
+def shown(language, path):
+    """A path in the language's practice/ as the AI may see it: from practice/ on, / between its parts (practice,
+    practice/sessions/<file>.md) — never the full path, which holds the learner's account name."""
+    from app.path_utils import get_user_files_path
+    return os.path.relpath(path, get_user_files_path(language)).replace(os.sep, "/")
+
+
 def new_id(now=None):
     """A round's id: when it started, and eight random hex digits (rounds started in one second never share one: two
     that did would be saved into one file)."""

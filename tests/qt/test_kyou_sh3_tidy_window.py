@@ -21,11 +21,14 @@ UNSAVED = {"id": 5, "cards": 12, "at": "2026-11-21T07:00:00Z", "why": "auto"}
 
 def test_an_undo_that_left_cards_out_says_how_many(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tidy, "act_undo", lambda settings, lang, tidy_id: {"back": 2, "missing": [], "skipped": [105]})
+    from app.qt import toast                            # C5 (FRICTION-SETTINGS): the tidy is a toast, its Undo there
+    undos = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, undo=None, **k: undos.append(undo))
     _seed, win, _writer, ny = world(connect={"tidied": TIDIED, "needs": [], "gaps": []})
-    entry = next(e for e in ny.entries if e.kind == service.TIDIED)
+    assert wait_until(lambda: undos, 5) and undos[0] is not None
     said = []
     win.say = said.append
-    button(ny, entry.key, "undo_tidy").click()
+    undos[0]()
     assert wait_until(lambda: said, 5)
     assert said == [strings.NEEDS_TIDY_BACK.format(n=2) + strings.NEEDS_TIDY_SKIPPED_ONE]
 

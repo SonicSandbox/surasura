@@ -1772,6 +1772,20 @@ def _tidy_unsaved_entry(connect, seen, answered=frozenset()):
     title = STRINGS["tidy_unsaved_title_one"] if n == 1 else STRINGS["tidy_unsaved_title"].format(n=n)
     return Entry(key=key, kind=TIDIED, title=title, lines=(), actions=("leave_tidy",), unseen=key not in seen,
                  say=STRINGS["tidy_unsaved_say"], data={"id": int(unsaved["id"]), "cards": n, "unsaved": True})
+def toasted(entry):
+    """FRICTION-SETTINGS C5 / UXC 1 / UXC 7 (PROVISIONAL): news of what ran by itself is said in a toast, never asked —
+    an automatic Tidy (its Undo; Settings' *Put back…* keeps it after), a swap that needs no reason said (its Undo),
+    Automatic's level move (*Level…*). A tidy whose backup didn't read back and a swap that fell back to a new card
+    with its reason (`kind_why`) stay cards. -> "gone" (no card: answered once toasted), "quiet" (a swap: its card
+    stays listed, never counted — its Undo has no other home), or None (a card as before)."""
+    data = entry.data or {}
+    if entry.kind == AUTO_MOVED or entry.kind == TIDIED and not data.get("unsaved"):
+        return "gone"
+    if entry.kind == SWAPPED and not data.get("why"):
+        return "quiet"
+    return None
+
+
 def _swap():
     from app.connect import swap
     return swap
@@ -1798,7 +1812,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
         out.append(_swaps_made_entry(made_left, seen))
         made_left = []
     for key, made in made_left:
-        word = made.get("word") or ""
+        word, why = made.get("word") or "", None      # (`why`: a new card's reason — the card stays: `toasted`)
         if made.get("kind") == _swap().IN_PLACE:       # FS-2: the same card, its own Undo (the old sentence back)
             title, actions = STRINGS["swapped_same_title"].format(word=word), ("undo_swap_same", "leave_swap_same")
             say = STRINGS["swapped_same_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_same_say"]
@@ -1815,7 +1829,7 @@ def _swap_entries(connect, seen, answered=frozenset()):
                 say = (STRINGS[why] + " " if why else "") + STRINGS[
                     "swapped_say_journey" if made.get("by") == _swap().BY_JOURNEY else "swapped_say"]
         out.append(Entry(key=key, kind=SWAPPED, title=title, lines=(), actions=actions, unseen=key not in seen,
-                         say=say, data={"id": int(made["id"]), "word": made.get("word")}))
+                         say=say, data={"id": int(made["id"]), "word": made.get("word"), "why": why}))
     waits = list(swaps.get("waits") or ())
     if waits:
         key = f"{SWAP_WAITS}:" + ",".join(str(w["id"]) for w in waits)

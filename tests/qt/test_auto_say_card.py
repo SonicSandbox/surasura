@@ -1,4 +1,5 @@
-"""AUTO-SAY's card on the Needs-you page (PROVISIONAL words; `app/qt/needs.py`'s `generated`, `_do_auto_ok`,
+"""AUTO-SAY's news, said by the Needs-you page (PROVISIONAL words; since FRICTION-SETTINGS UXC 7 a toast with *Level…*,
+its line as the toast's tip — never a card: it's news, not a question; `app/qt/needs.py`'s `generated`, `_news`,
 `_do_auto_level`; `app/qt/shell.py`'s `_show_generate`), in the real window, ja and zh, with the move recorded in a real
 library store as Generate records it (`library_store.record_auto_band(..., was=)`).
 
@@ -28,13 +29,19 @@ AUTO_ON = {"logic": {"selection": {"auto": True}}, "connect_enabled": True, "con
 
 def opened(world, language, monkeypatch, settings=None, move=True):
     """The window on Needs you, Automatic on, Connect on; with `move`, Automatic's move from Common (812 words) to Rare
-    (4,431) recorded in this language's real library store, as a Generate records it."""
+    (4,431) recorded in this language's real library store, as a Generate records it. Every toast shown is recorded
+    (`win.told`: message, buttons, tip)."""
+    from app.qt import toast
+    told = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, undo=None, buttons=(), tip=None, **k:
+                        told.append((message, list(buttons), tip)))
     store = migrated(language)
     data_dir, user_files_dir = roots(language)
     store.close()
     if move:
         assert ls.record_auto_band(language, data_dir, user_files_dir, "rare", 4431, was=("common", 812))
     seed, win, _writer, ny = world(language)
+    win.told = told
     ny.data_dir = data_dir
     box = {"settings": dict(settings or AUTO_ON)}
     ny.read_settings = lambda: box["settings"]
@@ -52,71 +59,64 @@ def card_of(ny):
     return next((e for e in ny.entries if e.kind == service.AUTO_MOVED), None)
 
 
-def button(ny, key, name):
-    return next(b for b in ny.cards.buttons(key) if b.property("action") == name)
-
-
 def settle():
     for _ in range(5):
         QApplication.processEvents()
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_the_move_is_said_with_two_tipped_buttons_and_its_line_behind_a_mark(world, language, monkeypatch):
+def test_the_move_is_a_toast_with_a_tipped_level_button_its_line_as_its_tip_and_never_a_card(world, language,
+                                                                                            monkeypatch):
     win, ny, _said, _at, _box, _dirs = opened(world, language, monkeypatch)
-    e = card_of(ny)
-    assert e is not None and e.title == "Automatic moved to Rare: 4,431 words on your list (was 812)."
-    assert e.say == "More words per episode; your cards waiting stay at your limit (Keep up to 300)."
-    assert e.unseen, "a new move counts on the tab until the page is opened"
-    assert [b.text() for b in ny.cards.buttons(e.key)] == ["OK", "Level…"]
-    assert all(b.toolTip() for b in ny.cards.buttons(e.key))
-    card = ny.cards.card(e.key)
-    assert getattr(card, "about", None) is not None, "its line stands behind a ?, never under the title"
-    assert getattr(card, "more", None) is None, "OK ends it: no ⋯"
+    assert wait_until(lambda: win.told, 5)
+    (message, buttons, tip), = win.told
+    assert message == "Automatic moved to Rare: 4,431 words on your list (was 812)."
+    assert tip == "More words per episode; your cards waiting stay at your limit (Keep up to 300)."
+    assert [(label, bool(t)) for label, t, _cb in buttons] == [("Level…", True)]
+    assert card_of(ny) is None, "news, not a question: nothing waits in Needs you"
+    assert ny.counts() == (0, 0)
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_ok_takes_this_move_off_for_good_and_the_next_move_is_said_again(world, language, monkeypatch):
+def test_this_move_is_said_once_for_good_and_the_next_move_is_said_again(world, language, monkeypatch):
     win, ny, said, _at, _box, (data_dir, user_files_dir) = opened(world, language, monkeypatch)
-    key = card_of(ny).key
-    button(ny, key, "auto_ok").click()
-    assert wait_until(lambda: key in service.read_answered(language), 10)
-    assert wait_until(lambda: strings.NEEDS_AUTO_OK in said, 5)
+    assert wait_until(lambda: win.told, 5)
+    assert wait_until(lambda: any(k.startswith(service.AUTO_MOVED) for k in service.read_answered(language)), 10)
+    ny._toasted.clear()                                          # (a restart: only the answer file remembers)
     gather(ny)
-    assert card_of(ny) is None, "the same move is never said twice"
+    assert len(win.told) == 1, "the same move is never said twice"
     # weeks later, new content grows a commoner level past the line: Automatic moves back
     assert ls.record_auto_band(language, data_dir, user_files_dir, "uncommon", 1180, was=("rare", 4431))
     gather(ny)
-    e = card_of(ny)
-    assert e is not None and e.title == "Automatic moved to Uncommon: 1,180 words on your list (was 4,431)."
-    assert e.say == "Fewer words per episode; the words that left keep their cards."
+    assert wait_until(lambda: len(win.told) == 2, 5)
+    message, _buttons, tip = win.told[1]
+    assert message == "Automatic moved to Uncommon: 1,180 words on your list (was 4,431)."
+    assert tip == "Fewer words per episode; the words that left keep their cards."
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_level_opens_settings_at_the_level_and_the_card_stays(world, language, monkeypatch):
+def test_level_opens_settings_at_the_level(world, language, monkeypatch):
     win, ny, _said, opened_at, _box, _dirs = opened(world, language, monkeypatch)
-    key = card_of(ny).key
-    button(ny, key, "auto_level").click()
+    assert wait_until(lambda: win.told, 5)
+    win.told[0][1][0][2]()                                        # the toast's *Level…*
     settle()
     assert opened_at == ["level"]
-    gather(ny)
-    assert card_of(ny) is not None and key not in service.read_answered(language)
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_a_generate_that_moves_the_level_brings_the_card_in_by_itself(world, language, monkeypatch):
+def test_a_generate_that_moves_the_level_brings_the_toast_by_itself(world, language, monkeypatch):
     # The page is open; a Generate ends (`generated`, the shell's call at a run's end: the next test) and Automatic
-    # moved the level during it — the card comes without anything else happening. A Generate that moved nothing
+    # moved the level during it — the toast comes without anything else happening. A Generate that moved nothing
     # gathers nothing (one row read, not the whole page).
     win, ny, _said, _at, _box, (data_dir, user_files_dir) = opened(world, language, monkeypatch, move=False)
-    assert card_of(ny) is None
+    assert win.told == []
     n = ny.gathers
     ny.generated()                                                # nothing moved
     assert not wait_until(lambda: ny.gathers > n, 1.5), "a Generate that moved nothing: no gather"
     assert ls.record_auto_band(language, data_dir, user_files_dir, "rare", 4431, was=("common", 812))
     ny.generated()                                                # this one moved it
-    assert wait_until(lambda: card_of(ny) is not None and not ny._running, 10)
-    assert card_of(ny).title == "Automatic moved to Rare: 4,431 words on your list (was 812)."
+    assert wait_until(lambda: win.told and not ny._running, 10)
+    assert win.told[0][0] == "Automatic moved to Rare: 4,431 words on your list (was 812)."
     n = ny.gathers
     ny.generated()                                                # the same move: nothing new
     assert not wait_until(lambda: ny.gathers > n, 1.5)
@@ -147,15 +147,11 @@ def test_a_runs_end_in_the_window_asks_the_page_to_look(qapp, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_automatic_switched_off_takes_the_card_away(world, language, monkeypatch):
-    win, ny, _said, _at, box, _dirs = opened(world, language, monkeypatch)
-    assert card_of(ny) is not None
-    n = ny.gathers
-    box["settings"] = dict(AUTO_ON, logic={"selection": {"auto": False, "band": "rare"}})
-    ny._settings_written(("logic.selection.auto", "logic.selection.band"))
-    assert wait_until(lambda: ny.gathers > n and not ny._running, 10)
+def test_a_move_read_with_automatic_off_is_never_said(world, language, monkeypatch):
+    off = dict(AUTO_ON, logic={"selection": {"auto": False, "band": "rare"}})
+    win, ny, _said, _at, _box, _dirs = opened(world, language, monkeypatch, settings=off)
     settle()
-    assert card_of(ny) is None
+    assert win.told == [] and card_of(ny) is None
 
 
 @pytest.mark.parametrize("language,cap", [("ja", 120), ("zh", 45)])
@@ -172,12 +168,12 @@ def test_a_per_language_keep_up_to_read_through_the_window_is_said_as_its_own_nu
     data_dir, user_files_dir = _dirs
     assert ls.record_auto_band(language, data_dir, user_files_dir, "rare", 4431, was=("common", 812))
     gather(ny)
-    e = card_of(ny)
-    assert e is not None and e.say == f"More words per episode; your cards waiting stay at your limit (Keep up to {cap})."
+    assert wait_until(lambda: win.told, 5)
+    assert win.told[0][2] == f"More words per episode; your cards waiting stay at your limit (Keep up to {cap})."
 
 
-def test_with_connect_off_the_card_never_speaks_of_cards(world, monkeypatch):
+def test_with_connect_off_the_toast_never_speaks_of_cards(world, monkeypatch):
     win, ny, _said, _at, _box, _dirs = opened(world, "zh", monkeypatch,
                                               settings={"logic": {"selection": {"auto": True}}})
-    e = card_of(ny)
-    assert e is not None and e.say == "More words per episode."
+    assert wait_until(lambda: win.told, 5)
+    assert win.told[0][2] == "More words per episode."

@@ -265,3 +265,44 @@ def test_an_error_midway_through_undo_all_says_what_went_and_the_card_shows_the_
     two = next(e for e in ny.entries if e.kind == service.SWAPPED)
     assert wait_until(lambda: ny.cards.card(two.key) is not None and ny.cards.card(two.key).isVisible(), 5)
     assert qpress.arc(button(ny, two.key, "undo_swap_all")) is None, "pressed again, it asks again"
+
+
+# --- FRICTION-SETTINGS UXC 1 (PROVISIONAL): a swap is news — a toast with its Undo, its card listed but never counted -- #
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_is_a_toast_with_its_undo_and_its_card_waits_uncounted(world, language, monkeypatch):
+    # The learner asked for the swap and it worked: nothing to decide. The toast says it with an Undo (once); the card
+    # stays listed — a swap's Undo has no other home — but never lights the tab's stone
+    from app.qt import toast
+    told = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, undo=None, **k: told.append((message, undo)))
+    undo = Undo(_connect(language, 1))
+    monkeypatch.setattr(swap, "act_undo", undo)
+    win, ny = world(language, undo.connect)
+    word = WORDS[language][0]
+    assert wait_until(lambda: told, 5)
+    assert [m for m, _u in told] == [f"「{word}」 has a better sentence, on the same card."]
+    card = next(e for e in ny.entries if e.kind == service.SWAPPED)
+    others = tuple(e for e in ny.shown_entries() if e.key != card.key)    # (the seed's own cards count as they did)
+    assert not card.unseen and ny.counts()[1] == service.badge(others), "listed, never counted"
+    assert wait_until(lambda: card.key in service.read_seen(language), 5)
+    ny.refresh()
+    settle(ny)
+    assert len(told) == 1, "once"
+    said = []
+    win.say = said.append
+    told[0][1]()                                                   # the toast's Undo: that swap, off the thread
+    assert wait_until(lambda: said, 5)
+    assert undo.calls == [(language, FIRST_ID, True)] and said == [strings.NEEDS_SWAP_SAME_UNDONE]
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_a_swap_that_fell_back_with_its_reason_is_still_a_counted_card_and_no_toast(world, language, monkeypatch):
+    from app.qt import toast
+    told = []
+    monkeypatch.setattr(toast.ToastHost, "show", lambda self, message, **k: told.append(message))
+    connect = _connect(language, 1)
+    connect["swaps"]["made"][0].update(kind=swap.NEW_CARD, by=swap.BY_SWAP, kind_why=swap.HAND_EDITED)
+    _win, ny = world(language, connect)
+    card = next(e for e in ny.entries if e.kind == service.SWAPPED)
+    others = tuple(e for e in ny.shown_entries() if e.key != card.key)
+    assert card.unseen and ny.counts()[1] > service.badge(others) and told == []

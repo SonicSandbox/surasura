@@ -7,7 +7,7 @@ never the window. Every word is a label or a tooltip; the painted parts paint sh
 name. No motion of its own: the swap is instant (the design's 260 ms fade is phase 2's, with its sweep entry); the
 milestone's glow is `stats_road.Glow`'s. Round 3 (DESIGN3.md): How far leads with the words known and the hours immersed,
 the milestone tile is the road (`stats_road.NextRoad`), Hours shows the newest finished covers."""
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
@@ -165,10 +165,21 @@ class TitleCovers(QWidget):
             return
         self.rows = rows
         self.shown = len(rows)
-        self.hover = None
         self._faded.clear()
         self.setAccessibleDescription("; ".join(r[4] for r in rows))
+        self._moved()
+
+    def _moved(self):
+        """The covers changed or moved under a resting pointer: no ring, and no bubble naming what was there."""
+        self.hover = None
+        tips = getattr(self.window(), "tooltips", None)
+        if tips is not None:
+            tips.hide_part_unless(self, QPoint(-1, -1))
         self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._moved()
 
     def tip(self, k):
         return self.rows[k][4]
@@ -422,6 +433,7 @@ class Board(QWidget):
             if key not in strings.STATS_TILE_UNITS:       # a tile this board has no parts for (JLPT: its own)
                 continue
             t = self.tiles[key] = Tile(key, False, self)
+            t.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)   # a row's tiles one height
             name_line = QHBoxLayout()
             name_line.setSpacing(px(8))
             if key == "piyo":                              # round 5 (Sonic 12-18): Piyo's chick in the corner, in place of its gem
@@ -477,11 +489,10 @@ class Board(QWidget):
         pads = {"overview": (14, 22), "achievements": (8, 22)}
         for key, t in self.tiles.items():
             t.restyle(pads.get(key, (14, 18)))
-            if key not in ("overview", "achievements"):
-                t.setMinimumHeight(size("stats-tile-h"))
+            t.floor = size("stats-tile-h")
         self.c_covers.restyle()
-        # How far and the milestone: their content sets their height (an explicit minimum would let the scroll
-        # squeeze them under it: the road's words were cut at 150 %); `stats-tile-hero` / `stats-strip` are floors
+        # Every tile's content sets its height (an explicit minimum would let the scroll squeeze it under it: the
+        # road's words were cut at 150 %, then Titles' line ran over its covers — TITLES-COVERS); these are floors
         self.tiles["overview"].floor = size("stats-tile-hero")
         self.tiles["achievements"].floor = size("stats-strip")
         self.columns = None

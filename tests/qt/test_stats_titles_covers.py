@@ -201,6 +201,19 @@ def test_open_stats_hover_a_cover_then_press_it_opens_that_title(main, monkeypat
     want = covers.tip(1)
     assert wait_until(lambda: main.tooltips.showing() == want, 3)
     assert covers.hover == 1
+    gap = QPoint(round(covers.rect_of(1).right()) + 12, covers.height() // 2)  # in the covers' row, past the last
+    QTest.mouseMove(covers, gap)
+    QApplication.sendEvent(covers, QHelpEvent(QEvent.Type.ToolTip, gap, covers.mapToGlobal(gap)))
+    tile_tip = page.board.tiles["media"].toolTip()
+    assert wait_until(lambda: main.tooltips.showing() == tile_tip, 3), "off the covers: the tile's own tip"
+    assert covers.hover is None
+    QTest.mouseMove(covers, at)
+    QApplication.sendEvent(covers, QHelpEvent(QEvent.Type.ToolTip, at, covers.mapToGlobal(at)))
+    assert wait_until(lambda: main.tooltips.showing() == want, 3)
+    covers.show_titles(list(reversed(covers.rows)))                          # new rows under the resting pointer
+    assert main.tooltips.showing() is None and covers.hover is None, "never a bubble naming what was there"
+    covers.show_titles(list(reversed(covers.rows)))
+    QTest.mouseMove(covers, at + QPoint(1, 0))
     QTest.mouseClick(covers, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
     assert wait_until(lambda: page.section == "media")
     media = page.sections["media"]
@@ -215,8 +228,31 @@ def test_open_stats_hover_a_cover_then_press_it_opens_that_title(main, monkeypat
     assert wait_until(lambda: page.board.isVisible())
     media.table.clearSelection()
     media.picked = None
-    gap = QPoint(round(covers.rect_of(1).right()) + 12, covers.height() // 2)  # in the covers' row, past the last
     assert covers.at(gap) is None and gap.x() < covers.width()
     QTest.mouseClick(covers, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, gap)
     assert wait_until(lambda: page.section == "media"), "a press beside the covers is the tile's"
     assert media.picked is None, "no title picked by a press on none"
+
+
+
+def test_the_titles_line_never_runs_over_its_covers_when_the_board_is_squeezed(qapp):
+    # Why: at 150 % (real fonts) the scroll gave the small tiles only their old 143.5 px minimum, and the *… grew 62 →
+    # 84 %* line was drawn over the taller covers (the shots); a tile's content sets its height, `stats-tile-h` a floor.
+    # The tall line stands in for Windows' fonts at 150 % (this harness's are smaller).
+    from PyQt6.QtWidgets import QScrollArea
+    from app.qt import stats_board
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    board = stats_board.Board()
+    area.setWidget(board)
+    board.show_figures(dict(FIGURES, titles=EIGHT_JA, then_now={}), lambda _k: "")
+    _fig, covers, state = board.small_parts["media"]
+    state.setMinimumHeight(size("stats-tile-h"))
+    area.resize(700, 300)
+    area.show()
+    assert wait_until(lambda: board.height() >= board.minimumSizeHint().height())     # the layout settled
+    QApplication.processEvents()
+    assert covers.geometry().bottom() < state.geometry().top()
+    assert all(board.tiles[key].height() >= size("stats-tile-h") for key in board.row())
+    first = [board.tiles[key].geometry() for key in board.row()[:2]]            # two by two at 700: one row's pair
+    assert first[0].top() == first[1].top() and first[0].height() == first[1].height(), "a row's tiles one height"

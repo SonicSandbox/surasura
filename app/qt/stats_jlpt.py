@@ -318,11 +318,13 @@ class JlptSection(parts.Slab):
 
     def load(self):
         """The grid's and the grammar's read, on a worker (each open, and each read of the page while open)."""
-        if self.page is None:
+        if self.page is None or self.page.language != "ja":
             return
         from app.qt.stats_page import _settings
         self.asked += 1
         asked, language = self.asked, self.page.language
+        if self.detail is not None and self.detail.get("language") != language:
+            self.detail = None                            # never another language's grid under this one's read
         if self.detail is None:
             parts.set_text(self.state, strings.JLPT_READING)
         bridge.run_in_worker(_detail, language, _settings(self.page.shell),
@@ -333,6 +335,9 @@ class JlptSection(parts.Slab):
         from PyQt6 import sip
         if sip.isdeleted(self) or asked != self.asked or self.page is None or language != self.page.language:
             return
+        if got is None:                                   # a failed read keeps what is drawn (or shows nothing)
+            got = self.detail if self.detail is not None else {"read": None, "grammar": None}
+        got["language"] = language
         self.detail = got
         self._draw()
 
@@ -457,6 +462,7 @@ class JlptSection(parts.Slab):
             if result is None or not getattr(result, "done", False) or getattr(result, "error", None):
                 self.load()                               # the write failed: what the file says
                 return
+            self.load()                                   # what the file now says (a read begun before the write)
             toasts = getattr(self.page.shell, "toasts", None)
             if toasts is not None:
                 toasts.show(strings.JLPT_KNOWN_TOAST.format(pattern=pattern),

@@ -221,7 +221,7 @@ class LevelBars(QWidget):
 
 def jlpt_headline(levels):
     """The tile's level (look.html § A, call 2): the lowest level you know less than `JLPT_BAR` of — counted over the
-    words Surasura can count (`apart` left out) — and its share; the last level when you know them all. None: no
+    words Surasura can count (`apart` left out) — and its share; the last level when none is under it. None: no
     levels."""
     if not levels:
         return None

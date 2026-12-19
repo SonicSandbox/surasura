@@ -2996,7 +2996,7 @@ STATS_TILE_UNITS = {"media": "you know in Current", "hours": "a month, lately", 
 # YARDSTICK (PROVISIONAL: the learner-visible words wait on Sonic's look) — the JLPT tile and its section
 JLPT_WAITING_LINE = "◌ {n} {level} words in your library"
 JLPT_BAR_TIP = "{level} · you know {known} of {total}\n• {waiting} more are in your library"
-JLPT_ALL_KNOWN = "You know every level's words"
+JLPT_ALL_KNOWN = "You know most of every level"
 JLPT_VIEWS = (("words", "Words"), ("grammar", "〜 Grammar"))
 JLPT_VIEW_TIP = {"words": "The level's words: known, coming up in your library, not in it yet",
                  "grammar": "The grammar your content uses that you haven't met yet"}

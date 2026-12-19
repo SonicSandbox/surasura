@@ -401,7 +401,11 @@ class GrammarTally:
     def flush(self):
         if not self.pending:
             return
-        hits = self.store.grammar_hits([path for path, _p, _c, _u in self.pending])
+        try:
+            hits = self.store.grammar_hits([path for path, _p, _c, _u in self.pending])
+        except Exception as e:      # a store that can't be read: the batch counts as unread, the Generate goes on
+            print(f"Warning: could not read the kept grammar: {e}")
+            hits = {}
         rows = self.rows
         for path, place, counted, unclear in self.pending:
             found = hits.get(path)

@@ -169,3 +169,17 @@ def test_a_chinese_generate_writes_no_grammar_table():
     _generate(root, "zh")
     assert not os.path.exists(os.path.join(root, "results", jlpt.GRAMMAR_FILE))
     assert jlpt.read_grammar(os.path.join(root, "results")) is None
+
+
+def test_a_store_that_cant_read_its_kept_grammar_counts_the_files_unread_and_never_stops_a_generate():
+    # Why: the grammar table is a reader of the token store's cache — a locked or damaged store mid-walk must leave
+    # the batch unread (the view says "still reading"), never abort the learner's Generate
+    from app import jlpt
+
+    class Broken:
+        def grammar_hits(self, paths):
+            raise OSError("database is locked")
+    tally = jlpt.GrammarTally(Broken())
+    tally.file("HighPriority/第1話.srt", 0, 12, [0, 1, 2], [1])
+    tally.flush()
+    assert tally.unread == 1 and tally.rows == {} and tally.pending == []

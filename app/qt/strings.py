@@ -48,7 +48,7 @@ FIN_MENU = {
     "cards": ("Its {n} cards in Anki", "What happens to its new cards"),
     "cards-none": ("Its cards in Anki", "What happens to its new cards"),
     # P4.1 L2 (TF fix 10, IK #6; W1.2: "unstudied cards suspended and tagged, never deleted"): what Anki sees
-    "cards-out": ("Leave its new cards out of your order",
+    "cards-out": ("Leave its cards out",                 # FRICTION-WINDOW L5 (54 b): the finish toast's words
                   "Its new cards leave your order: suspended in Anki and tagged, never deleted. Put back brings them "
                   "back"),
     "cards-in": ("Put them back in the order", "Its new cards come back into your order, unsuspended in Anki"),
@@ -95,6 +95,7 @@ FIN_IMPORT_NOTHING = "Nothing new to add: it's in Finished already"
 FIN_IMPORT_STOPPED = "Stopped: nothing was added"
 FIN_IMPORT_LATER = "Still saving what you finished before: it's added once the library can be saved"
 FIN_IMPORT_FAILED = "Couldn't add it to Finished: {why}"
+FIN_MINE_PART = "{title} · {ep}"                      # FRICTION-WINDOW L9: part of a row finished from a pick
 FIN_IMPORT_IN_LIBRARY = "{name} is in your library already: finish it from its row, with the choice for its cards"
 FIN_IMPORT_IN_LIBRARY_N = "{n} of these are in your library already: finish them from their rows"
 # HELP-1213 (PROVISIONAL words): Files…' filter, and what the import couldn't take — by its name, never "nothing new"
@@ -174,12 +175,8 @@ ITEM_RENAME_BOOK_BODY = "Search still finds it by its old name."
 ITEM_RENAME_BOOK_YES_TIP = "Give the book this name"
 ITEM_RENAME_CLEARED = "{title} is named after its shows again"
 ITEM_SAME_SHOW_PICK = "{title} · {where}"
-ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title} (asks first)"
-# the confirm's words as Sonic approved them (GW-1, 2026-10-21): {b} this row's show, {a} the one picked
-ITEM_SAME_SHOW_ASK = "Make {b} part of {a}?"
-ITEM_SAME_SHOW_BODY = "New episodes of {b} will go into {a}. Undo works until you close Surasura."
-ITEM_SAME_SHOW_YES = "Make one show"
-ITEM_SAME_SHOW_YES_TIP = "Make {b} part of {a}: one show from now on"
+ITEM_SAME_SHOW_PICK_TIP = "Make this part of {title}: one show from now on"   # FRICTION-WINDOW L7 (PROVISIONAL):
+# one press, its toast's Undo — as *Join {title}* (Kura-HJ); the confirm (GW-1) retired
 ITEM_SAME_SHOW_DONE = "{b} is now part of {a}"
 ITEM_GROUPED = "Grouped {n} into one row"
 ITEM_TYPES = {"anime": "Anime", "drama": "Drama", "movie": "Movie", "youtube": "YouTube", "podcast": "Podcast",
@@ -205,12 +202,6 @@ ITEM_PINNED = "{title}: its cards come first"
 ITEM_UNPINNED = "{title}: done with its cards"
 ITEM_SEEN_ON = "{title}: seen before, its sentences count as watched"          # SPOILER-SAFE (Q4; PROVISIONAL)
 ITEM_SEEN_OFF = "{title}: not seen before"
-ITEM_REMOVE_ASK = "Remove {title}?"
-ITEM_REMOVE_BODY = "Its {n} files go to the trash for 30 days. Undo puts them back where they were."
-ITEM_REMOVE_BODY_ONE = "Its file goes to the trash for 30 days. Undo puts it back where it was."
-ITEM_REMOVE_YES = "Remove {n} files"
-ITEM_REMOVE_YES_ONE = "Remove 1 file"
-ITEM_REMOVE_YES_TIP = "Remove it; files go to the trash for 30 days."
 ITEM_REMOVED = "{title} is in Removed for 30 days"     # Kantan-B4: + the toast's *Removed…*
 # Kura-AB5 (Sonic's yes, 11-20 report: a book in three rows took three Removes; PROVISIONAL words): the whole book
 ITEM_REMOVE_BOOK_ASK = "Remove 「{title}」?"
@@ -266,6 +257,7 @@ PLAY_NOT_A_PROGRAM = "{program} isn't a program ▶ can start (Settings › Libr
 PLAY_NO_PROGRAM = "{program} isn't there any more (Settings › Library › Videos open in / Books open in)"
 GOAL_ACCESSIBLE = "{name}: {line}"
 ROWS_PCT = "{pct}%"
+ROWS_FIN_PCT_TIP = "{pct}% known · counted before you finished it"     # FRICTION-WINDOW L1 (PROVISIONAL)
 ROWS_MORE_CHIP = "+{n}"
 ROWS_DOT = "·"
 ROWS_NEW_WORD = "new"
@@ -331,6 +323,9 @@ GENERATE_WAITING = "Waiting to start"
 GENERATE_TIP = "Build your list and journey from your library and known words.\n• Click to generate"
 GENERATE_CURRENT_TIP = "Your list is up to date.\n• Click to generate again anyway."
 GENERATE_STALE_TIP = "Something changed; your list is out of date.\n• Click to generate."
+# FRICTION-WINDOW L2 (PROVISIONAL): out of date while the automatic Generate is on (D29): it updates by itself
+GENERATE_SOON = "Generate · soon"
+GENERATE_SOON_TIP = "⏳ Your list updates by itself in a moment.\n• Click to update it now"
 GENERATE_QUEUED_TIP = "{line}\n• Click to cancel"
 GENERATE_RUNNING_TIP = "Generating your list: {step}\n• Click to stop before your list is written"
 GENERATE_WRITING_TIP = "Generating: {step}. It can't stop part-way and ends in a moment."
@@ -343,6 +338,7 @@ JOURNEY_TIP = "Your list with its sentences, in its own window.\n• Click to op
 JOURNEY_NONE_TIP = "Your journey appears after your first Generate"
 JOURNEY_FAILED = "Couldn't open your journey: {why}"
 JOURNEY_NOT_YET = "{ep} isn't in your journey yet: it comes in at the next Generate"    # JO-1 (Sonic 2026-10-24)
+JOURNEY_JOINS = "{ep} joins your journey in a moment"     # FRICTION-WINDOW L4 (PROVISIONAL): D29 on, the keeper asked
 JOURNEY_LOOK_LATER = "Your journey's new look shows after your next Generate"    # a6 #5, A6W-2 (PROVISIONAL)
 # The header's button beside the level ▾ (laptop fixes: the journey never opens by itself, only from here or a link)
 HEADER_JOURNEY = "Journey ↗"
@@ -867,14 +863,14 @@ def yt_transcripts(n):
 DRAG_UP_NEXT = "{title} is up next"
 DRAG_PLACED = "{title} placed at #{n}"
 DRAG_PLACED_MINES = "{title} placed at #{n} · it mines itself"
-DRAG_SOON = "{title} → Soon · #{n}, after the first {files} files"
-DRAG_SOON_NO_COUNT = "{title} → Soon · #{n}"
+DRAG_SOON = "{title} → Soon"                     # FRICTION-WINDOW L11 (PROVISIONAL): no store count, no "#n"
 DRAG_SOON_SHOW = "{title} → Soon · with its show"     # Kura-SO: once saved in its show's episode order (never "#n")
 DRAG_GOAL = "{title} moved to Goal · its cards keep their place"
-DRAG_FINISHED = "{title} finished · its cards stay put"
-DRAG_KEEP = "Keep"
-DRAG_KEEP_TIP = "Keep its new cards in your order, as they are"
-DRAG_TAKE_OUT = "Leave its new cards out of your order"      # IK-1: Finished's ⋯ words, one name for one action
+# FRICTION-WINDOW L5 (54 b, Sonic 2026-12-18 "I would streamline this"): *✓ {title} finished*, its cards kept; one
+# button, *⏸ Leave its cards out* — none, and no cards line, when the title has no cards (a New arrivals title)
+DRAG_FINISHED = "✓ {title} finished"
+DRAG_TAKE_OUT = "⏸ " + FIN_MENU["cards-out"][0]              # IK-1: Finished's ⋯ words, one name for one action
+PICKS_TAKE_OUT = "⏸ Leave their cards out"                   # (many picks: PROVISIONAL)
 # P4.1 L2 (TF fix 10, IK #6)
 DRAG_TAKE_OUT_TIP = "Its new cards: suspended in Anki and tagged, never deleted. Undo brings them back."
 DRAG_TAKEN_OUT = "{title}: its new cards are out of your order"
@@ -882,8 +878,11 @@ ANKI_WAIT_GENERATE_FAILED = "Generate didn't finish, so Anki wasn't changed: {me
 ANKI_WAIT_GENERATE_STOPPED = "Generate was stopped, so Anki wasn't changed"     # ... a Generate stopped from the bar
 ANKI_WAIT_TIP = "Anki moves once its new order is ready"   # FP-1 (PROVISIONAL): the bar's arc, hovered — a finish
 # moves Anki in seconds (Haya-FN), a Put back after its Generate waits for one: words true for both
-DRAG_ADDED = "Added {name} at #{n} · analysed on the next Generate"
-DRAG_ADDED_N = "Added {count} files at #{n} · analysed on the next Generate"
+# FRICTION-WINDOW L3 (PROVISIONAL): while the automatic Generate is on (D29) it counts them by itself, in seconds
+DRAG_ADDED = "Added {name} at #{n} · counted in a moment"
+DRAG_ADDED_N = "Added {count} files at #{n} · counted in a moment"
+DRAG_ADDED_LATER = "Added {name} at #{n} · analysed on the next Generate"          # ... automation off
+DRAG_ADDED_N_LATER = "Added {count} files at #{n} · analysed on the next Generate"
 DRAG_GONE = "That item was removed"
 DRAG_REFUSED = "Your library can't be saved right now: {reason}"
 # W3.2 P0: a language switch, and a library that couldn't be opened
@@ -927,12 +926,15 @@ DONE_WHY_ASKING = "Still asking AniList whether it's airing"     # alpha 9 #JNFJ
 DONE_MOVE_FINISHED = "Move to Finished"
 DONE_MOVE_FINISHED_TIP = "Move it to Finished: a record of what you've worked through"
 # L6.3: what the last file's Done does by itself (its toast's Undo takes it back; the ✓ stays)
-DONE_FINISHED = "✓ {title} finished · its cards stay put"
+DONE_FINISHED = DRAG_FINISHED                      # (the same toast: FRICTION-WINDOW L5)
 DONE_JOINED = "✓ Joined to {line}"                 # a split's part, onto its next part in Current
 DONE_CAME_UP = "✓ {line} came up from Goal"        # its next part, up from Goal after it
 # Help cards (spec §5.2): the *Why?* of a toast for what Surasura did more than the press said — fixed rules, no time
 WHY_DONE = {
     "finish": "Last episode watched: the show moves to Finished. Its cards stay.",
+    # UXDEBT-WINDOW row 4: the Why? says what the toast says — *Leave them out*'s, and a title with no cards' (L5)
+    "finish_out": "Last episode watched: the show moves to Finished. Its new cards leave your order.",
+    "finish_bare": "Last episode watched: the show moves to Finished.",
     "joined": "A watched part of a split show joins its next part.",
     "came_up": "Its next part comes up from Goal after it",
 }
@@ -974,15 +976,14 @@ TRAY_CLOSE = "✕"
 TRAY_CLOSE_NAME = "Close"
 TRAY_CLOSE_TIP = "Close the tray (Esc, Back or a click outside close it too)"
 TRAY_ALL_FINISHED = "✓ All to Finished"
-TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished\n• Then choose about their cards."
+TRAY_ALL_FINISHED_TIP = "Record every watched arrival as finished"     # (an arrival has no cards: L5, no choice)
 TRAY_ALL_TITLES = "{n} watched titles"
 TRAY_MINE_TOO = "Mine them too"
 TRAY_MINE_TOO_TIP = "Make cards from the already-watched arrivals as well"
 TRAY_ICON = {
     "top": ("Top", "Top · Add to the top of Current, the next thing you watch or read\n• An episode of a show "
                    "already there joins it in episode order"),           # Kura-EO (PROVISIONAL)
-    "finished": ("Finished", "Finished · Record it as finished: you've watched it already\n• Then choose whether its "
-                             "new cards stay"),
+    "finished": ("Finished", "Finished · Record it as finished: you've watched it already"),
 }
 TRAY_MORE_NAME = "More"
 TRAY_MORE_TIP = "More · Place it elsewhere, open its folder, or remove it"
@@ -1082,12 +1083,6 @@ GOAL_SOON_ALL = "{title} → Soon · #{n}"
 # Kura-SO (train 44's keeper, note 3): the same, once saved, when the store put it in its show's episode order there
 GOAL_SOON_SHOW = "{title} {first} → Soon · with its show · the rest stays in Goal"
 GOAL_SOON_ALL_SHOW = "{title} → Soon · with its show"
-GOAL_REMOVE_ASK = "Remove {title}?"
-GOAL_REMOVE_BODY = "Its {n} files go to the trash, kept for 30 days. Undo puts them back."
-GOAL_REMOVE_BODY_ONE = "Its file goes to the trash, kept for 30 days. Undo puts it back."
-GOAL_REMOVE_YES = "Remove {n} files"
-GOAL_REMOVE_YES_ONE = "Remove 1 file"
-GOAL_REMOVE_YES_TIP = "Trash them (30 days); the toast's Undo brings them back."
 GOAL_REMOVED = "{title} is in Removed for 30 days · {n} files"
 GOAL_REMOVED_ONE = "{title} is in Removed for 30 days"
 GOAL_FOLDER_FAILED = "Couldn't open the folder of {title}"
@@ -1179,6 +1174,8 @@ STATS_NOTE_NONE = "Generate to see its new words per {unit}."
 STATS_ALL_TIME = "All time"
 STATS_SINCE_SHORT = "since {since}"
 STATS_IN_FINISHED = "In Finished"
+STATS_PARTLY_TIP = "Its hours also count the finished episodes of {names}"     # FRICTION-WINDOW L6 (PROVISIONAL)
+STATS_PARTLY_MORE = " + {n} more"
 STATS_IN_CURRENT = "In Current"
 STATS_N_TITLES = ("{n} title", "{n} titles")
 STATS_N_TITLES_GOING = ("{n} title going", "{n} titles going")
@@ -2499,15 +2496,12 @@ PICKS_DONE = {                                                       # the show'
     "soon": "{title} → Soon",
     "goal": "{title} moved to Goal",
 }
-PICKS_FINISHED = "{title} finished · their cards stay put"
+PICKS_FINISHED = "✓ {title} finished"
 PICKS_TAKEN_OUT = "{title}: their new cards are out of your order"
-# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no question (its Undo takes both
-# back) — each finish toast's words and their *out* twin (`DragController._finish`)
-FINISHED_OUT = {
-    DRAG_FINISHED: "{title} finished · its new cards are out of your order",
-    PICKS_FINISHED: "{title} finished · their new cards are out of your order",
-    DONE_FINISHED: "✓ {title} finished · its new cards are out of your order",
-}
+# Settings' *When you finish something* = *Leave them out*: the finish toast says so, no button (its Undo takes both
+# back) — one title's, many picks' (`DragController._finish`)
+FINISHED_OUT = "✓ {title} finished · its new cards are out of your order"
+PICKS_FINISHED_OUT = "✓ {title} finished · their new cards are out of your order"
 PICKS_REMOVE_ASK = "Remove {title}?"
 PICKS_REMOVE_BODY = "Their {n} files go to the trash for 30 days. Undo puts them back where they were."
 PICKS_REMOVE_YES = "Remove {n} files"

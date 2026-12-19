@@ -316,7 +316,7 @@ def test_up_next_of_picks_saved_in_their_shows_order_says_so(world, language, mo
 @pytest.mark.parametrize("name", ("top", "soon", "goal", "finished"))
 def test_A4_each_entry_on_currents_picks_is_one_command_one_toast_naming_the_count(world, language, name):
     """*Up next* `place(…, "top")`; *Soon* a `move` after the Soon line; *Goal* a `move` to Goal's end; *Finished*
-    `set_tier` with D14's Keep / Leave out — each ONE command with every picked row's files in the list's order, one
+    `set_tier` with D14's *⏸ Leave their cards out* — each ONE command with every picked row's files in the list's order, one
     toast naming the count; the rows move (or go) at once, and the picks go."""
     _seed, win, writer = world(language)
     lst = lst_of(win)
@@ -346,8 +346,10 @@ def test_A4_each_entry_on_currents_picks_is_one_command_one_toast_naming_the_cou
         assert writer.calls == [("set_tier", ids, {"tier": "graduated"})]
         card = win.toasts.card
         assert card.base == strings.PICKS_FINISHED.format(title=title)
-        assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO, strings.DRAG_KEEP,
-                                                                        strings.DRAG_TAKE_OUT]
+        # FRICTION-WINDOW L5 (54 b): *⏸ Leave their cards out* only when a pick has cards (the seed's own record)
+        carded = any(_seed.library._cards.get(i) for i in ids)
+        assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO] + (
+            [strings.PICKS_TAKE_OUT] if carded else [])
     assert not lst.picked_rows
 
 

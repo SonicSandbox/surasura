@@ -868,7 +868,7 @@ OPTIONS = {
     "ukai_youtube_add": {"ukai": "In Ukai", "on": "On", "off": "Off"},
     "open_video": {"default": "Your default player", "program": PROGRAM_PICK},     # "program": its name once chosen
     "open_book": {"default": "Your EPUB reader", "program": PROGRAM_PICK},
-    "finish_cards": {"ask": "Ask each time", "keep": "Keep its cards", "out": "Leave them out"},
+    "finish_cards": {"keep": "Keep its cards", "out": "Leave them out"},
     "junban_off_list": {"leave": "Leave them", "back": "At the back", "aside": "Set aside"},
     "junban_only_markers": {"star": "✦", "lopsided": "⚖", "reading": "📖"},
     "junban_backfill_cards": {"all": "All", "new": "New only"},
@@ -907,8 +907,7 @@ OPTION_TIPS = {
     # watching is *Keep studying watched episodes*' (its row's label, said as it is)
     "spoilers": {"none": "⏳ A waiting word is learned before its next time. For its card right after watching, "
                          f"turn on {ROWS['keep_watched'][0]}."},
-    "finish_cards": {"ask": "Finishing asks: keep its cards in order, or leave them out.",
-                     "keep": "Its new cards stay in your order, as they are",
+    "finish_cards": {"keep": "Its new cards stay in your order; the toast can still leave them out",
                      "out": "Its new cards leave your order: suspended and tagged, never deleted."},
 }
 

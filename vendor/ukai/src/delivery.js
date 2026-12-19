@@ -470,10 +470,18 @@
   // -> {status:'ok', queued, removed?} | {status:'refused', why} (409) | badtoken | busy | offline | {status:'rejected', why}
   // `auto`: Add YouTube videos I open's add (CONTRACT.md v5: one video's watch link; `removed` true when that video is
   // in his Removed and nothing ran)
-  async function postYoutube(token, urls, fetchFn, auto) {
+  // `captions` (CONTRACT.md v11, UKAI-CAPTIONS; src/yt_captions.js forSend): the page's own captions for the one video,
+  // sent beside its link so Surasura writes the transcript with no download -> also {added, from: 'captions', asr, hear,
+  // in}. A body Surasura can't take (400) goes again once as the link alone: today's route.
+  async function postYoutube(token, urls, fetchFn, auto, captions) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
-    const body = auto ? { schema: 1, urls, auto: true } : { schema: 1, urls };
+    const r = await postYoutubeOnce(d, token, urls, fetchFn, auto, captions);
+    if (captions && r.status === 'rejected' && r.code === 400) return postYoutubeOnce(d, token, urls, fetchFn, auto, null);
+    return r;
+  }
+  async function postYoutubeOnce(d, token, urls, fetchFn, auto, captions) {
+    const body = Object.assign({ schema: 1, urls }, auto ? { auto: true } : {}, captions ? { captions } : {});
     let r;
     try {
       const go = fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
@@ -487,10 +495,14 @@
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
-    if (r.status === 200 && j && j.ok) return Object.assign({ status: 'ok', queued: j.queued }, auto ? { removed: j.removed === true } : {});
+    if (r.status === 200 && j && j.ok) {
+      return Object.assign({ status: 'ok', queued: j.queued }, auto ? { removed: j.removed === true } : {},
+        j.from === 'captions' ? { from: 'captions', added: j.added, asr: j.asr === true, hear: j.hear === true } : {},
+        j.in === true ? { in: true } : {});
+    }
     // `risk`: only the downloader's risk tick is missing (v8): the popup offers that tick in place
     if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no', risk: !!(j && j.kind === 'risk') };
-    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status, code: r.status };
   }
 
   // The YouTube risk tick (CONTRACT.md v8, GET / POST /v1/youtube/risk): Surasura's own setting, read and set over the

@@ -3290,6 +3290,10 @@ class ShellWindow(QMainWindow):
         if asked != self._d29_asked:
             return                                      # a newer read is on its way
         self._d29 = bool(on)
+        d = self.duties
+        if d is not None and d.generate_state is not None:          # FRICTION-WINDOW L2: Generate's look and the ▾
+            d.generate.show_state(d.generate_state, self._d29)      # follow the switch
+            self._paint_level()
         if self.duties is not None and self._status_snap is not None:
             self._paint_journey_dot()
 
@@ -4185,7 +4189,7 @@ class ShellWindow(QMainWindow):
     def _show_generate(self, state):
         d = self.duties
         before, d.generate_state = d.generate_state, state
-        d.generate.show_state(state)
+        d.generate.show_state(state, getattr(self, "_d29", True))   # FRICTION-WINDOW L2: calm while D29 runs it
         gen = d.module.gen                                 # W3.1a: its share on the header's hairline, its mark on ▾
         self._share = gen.percent(state) if state.state == gen.RUNNING else None
         self._paint_progress()
@@ -4330,6 +4334,16 @@ class ShellWindow(QMainWindow):
         if self.duties.pop.isVisible():
             self.duties.pop.place()
 
+    def _journey_coming(self):
+        """FRICTION-WINDOW L4: the journey keeper asked for its run now (`Services.journey_brought`: a look waiting for
+        its quiet time is taken at once) -> whether one is on its way (that look, or a background Generate that brings
+        it): only then does the bar promise *in a moment*. Never reopens the journey by itself (laptop fixes)."""
+        s = self.services
+        brought = getattr(s, "journey_brought", None)
+        if brought is None:
+            return False
+        return bool(brought("journey")) or _redraw_coming(s)
+
     def _open_journey(self, *_checked, asked=False, control=None, at=None, episode=None):
         """*Journey ↗* in the header — and (`asked`, W3.1a S5) Up Next's *N new
         words ↗*: with none on disk the entries go, and a click from Up Next says why in the bar. The only ways the
@@ -4342,7 +4356,8 @@ class ShellWindow(QMainWindow):
             if opened and self.duties is not None and self.duties.guide_panel is not None:
                 self._guide_moment("journey")       # the path's first step: the journey really opened
             if opened == JOURNEY_LACKS:             # JO-1: opened where it opens by itself; the bar says why
-                self.say(strings.JOURNEY_NOT_YET.format(ep=episode.label))
+                joins = self._journey_coming() if getattr(self, "_d29", False) else False
+                self.say((strings.JOURNEY_JOINS if joins else strings.JOURNEY_NOT_YET).format(ep=episode.label))
                 return
             if opened == JOURNEY_OLD_LOOK:          # a6 #5 (A6W-2): its new look waits for the Generate that's due
                 self.say(strings.JOURNEY_LOOK_LATER)
@@ -4582,8 +4597,8 @@ class ShellWindow(QMainWindow):
         (amber), stale, or the journey's sentences catching up (`frame.level_mark`); repainted only on a change."""
         d = self.duties
         gen, state = d.module.gen, d.generate_state
-        mark = frame.level_mark(state is not None and state.state == gen.FAILED,
-                                state is not None and state.state == gen.STALE,
+        stale = state is not None and state.state == gen.STALE and not getattr(self, "_d29", True)   # L2: it comes
+        mark = frame.level_mark(state is not None and state.state == gen.FAILED, stale,
                                 self._journey_owed())
         tip = (strings.LEVEL_TIP_MARK.format(level=d.level_tip, mark=strings.LEVEL_MARKS[mark]) if mark
                else strings.LEVEL_TIP.format(level=d.level_tip))

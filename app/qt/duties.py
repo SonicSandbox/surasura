@@ -30,13 +30,17 @@ def _set_prop(widget, name, value):
 
 
 # --- the header: Generate --------------------------------------------------------------------------------------- #
-def generate_look(state):
+def generate_look(state, by_itself=False):
     """(text, tooltip, look, enabled, percent) of the Generate button for the controller's State (E10: `failed` reads
-    as such; a click cancels only before *Writing your list* — on an automatic run it is the user's own run, IK-20)."""
+    as such; a click cancels only before *Writing your list* — on an automatic run it is the user's own run, IK-20).
+    `by_itself` (FRICTION-WINDOW L2): D29's switch on — the journey keeper Generates by itself after a change, so an
+    out of date list is a calm *soon*, never the glow that asks for a press (the press still runs it now)."""
     s = state.state
     if s == gen.CURRENT:
         return strings.GENERATE_CURRENT, strings.GENERATE_CURRENT_TIP, "current", True, None
     if s == gen.STALE:
+        if by_itself:
+            return strings.GENERATE_SOON, strings.GENERATE_SOON_TIP, "idle", True, None
         return strings.GENERATE, strings.GENERATE_STALE_TIP, "stale", True, None
     if s == gen.QUEUED:
         line = state.message or strings.GENERATE_WAITING
@@ -103,9 +107,9 @@ class GenerateControl(QWidget):
         self.button.setEnabled(False)
         self.button.setToolTip(tip)
 
-    def show_state(self, state):
-        """-> True when something on it changed (and was repainted)."""
-        text, tip, look, enabled, pct = generate_look(state)
+    def show_state(self, state, by_itself=False):
+        """-> True when something on it changed (and was repainted). `by_itself`: D29 on (`generate_look`)."""
+        text, tip, look, enabled, pct = generate_look(state, by_itself)
         if self._held is not None:
             tip, enabled = self._held, False
         failed_log = state.state == gen.FAILED and bool(state.log_path)

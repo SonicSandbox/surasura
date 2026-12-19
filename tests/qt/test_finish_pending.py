@@ -34,7 +34,7 @@ from app import replan_preview
 from app.qt import drag, strings
 from app.services import press as press_service
 from tests.qt.conftest import wait_until
-from tests.qt.test_drag import real, settle  # noqa: F401 (real: a fixture)
+from tests.qt.test_drag import _with_cards, real, settle  # noqa: F401 (real: a fixture)
 from tests.qt.test_finished import _fin_row, _finish_outside
 
 
@@ -136,10 +136,11 @@ def test_a_finish_turns_the_bars_arc_painted_before_the_writer_has_it(window, mo
 def test_the_toasts_take_out_is_a_press_of_its_own_painted_before_its_hand_over(window, monkeypatch):
     store, win, writer = window()
     row = win.page_widgets["current"].view_model.rows[2]
+    _with_cards(store, win, drag.ids_of(row))                   # (L5: only a title with cards offers the button)
     win.moves.to_finished(row)
     assert wait_until(lambda: not win.moves.tickets, 5)
     seen = hand_over_looks(monkeypatch, writer, "set_finished", lambda: (win.bar_arc.isVisible(), len(live(win))))
-    win.toasts.card.buttons[2].click()                          # Leave its new cards out of your order
+    win.toasts.card.buttons[1].click()                          # ⏸ Leave its cards out
     assert seen == [(True, 2)]                                  # the drop's still waiting, and this one's own
 
 
@@ -547,13 +548,16 @@ def test_put_them_back_in_the_order_marks_the_rows_more_and_waits_for_the_pins_r
     assert wait_until(lambda: not p.live(), 5) and not lst.marked
 
 
-def test_the_finish_toasts_keep_starts_no_press_of_its_own(window):
-    """Gap 3: *Keep* writes the flag it already has: the drop's press alone, nothing more."""
+def test_the_finish_toasts_kept_cards_start_no_press_of_their_own(window):
+    """Gap 3: keeping its cards writes nothing (FRICTION-WINDOW L5: no *Keep* to press any more — it is what a finish
+    does): the drop's press alone, nothing more, with *⏸ Leave its cards out* still offered."""
     store, win, writer = window()
+    row = win.page_widgets["current"].view_model.rows[2]
+    _with_cards(store, win, drag.ids_of(row))
     finish_one(win)
     assert wait_until(lambda: not win.moves.tickets, 5)
     assert owed(win)
-    win.toasts.card.buttons[1].click()                          # Keep
+    assert strings.DRAG_TAKE_OUT in [b.text() for b in win.toasts.card.buttons if not b.isHidden()]
     settle(200)
     assert len(anki_presses(win)) == 1
 

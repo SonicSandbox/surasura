@@ -1,0 +1,2259 @@
+{
+ "wireMagic": "pb3",
+ "pens": [
+  {}
+ ],
+ "wsWinStyles": [
+  {},
+  {
+   "mhModeHint": 2,
+   "juJustifCode": 0,
+   "sdScrollDir": 3
+  }
+ ],
+ "wpWinPositions": [
+  {},
+  {
+   "apPoint": 6,
+   "ahHorPos": 20,
+   "avVerPos": 100,
+   "rcRows": 2,
+   "ccCols": 40
+  }
+ ],
+ "events": [
+  {
+   "tStartMs": 0,
+   "dDurationMs": 141900,
+   "id": 1,
+   "wpWinPosId": 1,
+   "wsWinStyleId": 1
+  },
+  {
+   "tStartMs": 1000,
+   "dDurationMs": 2200,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "まで、",
+     "tOffsetMs": 366,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "あと三",
+     "tOffsetMs": 732,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "日しか",
+     "tOffsetMs": 1098,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ないよ",
+     "tOffsetMs": 1464,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1830,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 3190,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 3500,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "二時間",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "目の授",
+     "tOffsetMs": 416,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "業、ち",
+     "tOffsetMs": 832,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ゃんと",
+     "tOffsetMs": 1248,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "聞いて",
+     "tOffsetMs": 1664,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "た？",
+     "tOffsetMs": 2080,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 5990,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 6400,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ごめん",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、ぼー",
+     "tOffsetMs": 342,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "っとし",
+     "tOffsetMs": 684,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "てて気",
+     "tOffsetMs": 1026,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "がつか",
+     "tOffsetMs": 1368,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "なかっ",
+     "tOffsetMs": 1710,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "た。",
+     "tOffsetMs": 2052,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 8790,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 9200,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "の準備",
+     "tOffsetMs": 400,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、手伝",
+     "tOffsetMs": 800,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ってく",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "れない",
+     "tOffsetMs": 1600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "？",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 11590,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 12000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしか",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "したら",
+     "tOffsetMs": 357,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、今日",
+     "tOffsetMs": 714,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "は遅く",
+     "tOffsetMs": 1071,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "なるか",
+     "tOffsetMs": 1428,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "もしれ",
+     "tOffsetMs": 1785,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ない。",
+     "tOffsetMs": 2142,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 14490,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 15000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "展示用",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "の大砲",
+     "tOffsetMs": 342,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "が二門",
+     "tOffsetMs": 684,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、校庭",
+     "tOffsetMs": 1026,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "に並ん",
+     "tOffsetMs": 1368,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "でいた",
+     "tOffsetMs": 1710,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 2052,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 17390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 18000,
+   "dDurationMs": 2300,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "先生の",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "説明、",
+     "tOffsetMs": 460,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "やっと",
+     "tOffsetMs": 920,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "腑に落",
+     "tOffsetMs": 1380,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ちた。",
+     "tOffsetMs": 1840,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 20290,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 21000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "文化祭",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "の看板",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "は私が",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "描くね",
+     "tOffsetMs": 1500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 23490,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 24000,
+   "dDurationMs": 2600,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "看板の",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "色はみ",
+     "tOffsetMs": 520,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "んなで",
+     "tOffsetMs": 1040,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "決めよ",
+     "tOffsetMs": 1560,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "う。",
+     "tOffsetMs": 2080,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 26590,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 27000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気がつ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いたら",
+     "tOffsetMs": 400,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、もう",
+     "tOffsetMs": 800,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "外は暗",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "かった",
+     "tOffsetMs": 1600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 29390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 34400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "これ、",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いい感",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "じじゃ",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ない？",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 36890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 37900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "まあ、",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "そんな",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "もんか",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ね。",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 40390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 41400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気にす",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "んなっ",
+     "tOffsetMs": 416,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "て。誰",
+     "tOffsetMs": 832,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "にでも",
+     "tOffsetMs": 1248,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "あるこ",
+     "tOffsetMs": 1664,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "とだ。",
+     "tOffsetMs": 2080,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 43890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 44900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "今回だ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "けは目",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "をつむ",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "るよ。",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 47390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 48400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それじ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ゃあ、",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "また明",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "日な。",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 50890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 51900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "試合に",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "勝って",
+     "tOffsetMs": 357,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、大手",
+     "tOffsetMs": 714,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "を振っ",
+     "tOffsetMs": 1071,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "て帰れ",
+     "tOffsetMs": 1428,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ますね",
+     "tOffsetMs": 1785,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 2142,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 54390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 55400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "早く日",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "本に帰",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "りたい",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "な。",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 57890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 58900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "立川さ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "んが駅",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "で待っ",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "てるっ",
+     "tOffsetMs": 1500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "て。",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 61390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 62400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "この店",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、すご",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "く気に",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "入った",
+     "tOffsetMs": 1500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "よ。",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 64890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 65900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "くくっ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、面白",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "くなっ",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "てきた",
+     "tOffsetMs": 1500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 2000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 68390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 69400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ウッ、",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "頭が痛",
+     "tOffsetMs": 833,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "い……",
+     "tOffsetMs": 1666,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 71890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 72900,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "無理し",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ないで",
+     "tOffsetMs": 416,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "、休ん",
+     "tOffsetMs": 832,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "だほう",
+     "tOffsetMs": 1248,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "がいい",
+     "tOffsetMs": 1664,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "よ。",
+     "tOffsetMs": 2080,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 75390,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 76400,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "いつも",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "どおり",
+     "tOffsetMs": 625,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "でいい",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "から。",
+     "tOffsetMs": 1875,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 78890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 82400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "やっと",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "気がつ",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いた。",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 83890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 84400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼女は",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "すぐに",
+     "tOffsetMs": 250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "気が付",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いて振",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "り返っ",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "た。",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 85890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 86400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "ふと気",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "がつく",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "と、も",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "う夜だ",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "った。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 87890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 88400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "その説",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "明はど",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "うも腑",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "に落ち",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ない。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 89890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 90400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "先生の",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "話を聞",
+     "tOffsetMs": 250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いて、",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "やっと",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "腑に落",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ちた。",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 91890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 92400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "手っ取",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "り早い",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "方法を",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "教えて",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "くれ。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 93890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 94400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "駅まで",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "は歩く",
+     "tOffsetMs": 250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "のが一",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "番手っ",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "取り早",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "い。",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 95890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 96400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしか",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "したら",
+     "tOffsetMs": 214,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "明日は",
+     "tOffsetMs": 428,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "晴れる",
+     "tOffsetMs": 642,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "かもし",
+     "tOffsetMs": 856,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "れない",
+     "tOffsetMs": 1070,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1284,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 97890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 98400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "もしか",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "したら",
+     "tOffsetMs": 250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "彼はも",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "う帰っ",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "たのか",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "な。",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 99890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 100400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "では本",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "題に入",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ろう。",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 101890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 102400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "そろそ",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ろ本題",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "に入り",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ましょ",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "う。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 103890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 104400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼は困",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ったよ",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "うに眉",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "根を寄",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "せた。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 105890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 106400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "少女は",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "黙って",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "眉根を",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "寄せて",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いる。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 107890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 108400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "少年は",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "首を傾",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "げた。",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 109890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 110400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "猫が不",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "思議そ",
+     "tOffsetMs": 250,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "うに首",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "を傾げ",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ている",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1250,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 111890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 112400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それは",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いいと",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "思う。",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 113890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 114400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "それは",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "本当に",
+     "tOffsetMs": 375,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いいと",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "思う。",
+     "tOffsetMs": 1125,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 115890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 116400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "気が、",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ついた",
+     "tOffsetMs": 375,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ら朝だ",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "った。",
+     "tOffsetMs": 1125,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 117890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 118400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "夜道で",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "は気を",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "つけて",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "帰りな",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "さい。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 119890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 120400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "車に気",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "をつけ",
+     "tOffsetMs": 500,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "てね。",
+     "tOffsetMs": 1000,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 121890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 122400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "雨の日",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "は足元",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "に気を",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "つける",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 123890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 124400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "今日は",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "朝から",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "雨が降",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ってい",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "る。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 125890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 126400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "窓の外",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "で鳥が",
+     "tOffsetMs": 375,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "鳴いて",
+     "tOffsetMs": 750,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "いる。",
+     "tOffsetMs": 1125,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 127890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 128400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "駅前の",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "店で温",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "かいお",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "茶を買",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "った。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 129890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 130400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "図書館",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "で古い",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "地図を",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "見つけ",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "た。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 131890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 132400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "週末は",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "友達と",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "山に登",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "る予定",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "だ。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 133890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 134400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "机の上",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "に手紙",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "が置い",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "てあっ",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "た。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 135890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 136400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "彼は毎",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "朝公園",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "を走っ",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "ている",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 137890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 138400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "新しい",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "靴で遠",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "くまで",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "歩いた",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 139890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  },
+  {
+   "tStartMs": 140400,
+   "dDurationMs": 1500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "夕方に",
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "なると",
+     "tOffsetMs": 300,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "風が冷",
+     "tOffsetMs": 600,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "たくな",
+     "tOffsetMs": 900,
+     "acAsrConf": 0
+    },
+    {
+     "utf8": "った。",
+     "tOffsetMs": 1200,
+     "acAsrConf": 0
+    }
+   ]
+  },
+  {
+   "tStartMs": 141890,
+   "dDurationMs": 10,
+   "wWinId": 1,
+   "aAppend": 1,
+   "segs": [
+    {
+     "utf8": "\n"
+    }
+   ]
+  }
+ ]
+}

@@ -10,6 +10,7 @@ function drawScoreLine(box, P, press) {
   const p = document.createElement('p');
   p.className = 'line' + (P.cls ? ' ' + P.cls : '');
   const words = document.createElement('span'); // (one item of the line's flex row: its spaces kept)
+  let list = null;
   if (P.press) {
     const b = document.createElement('button');
     b.className = 'score-press';
@@ -17,12 +18,18 @@ function drawScoreLine(box, P, press) {
     b.onclick = press;
     words.append(b);
   } else {
-    words.append(P.lead);
+    // its *~23 new ›* the press that grows the popup with the words (popup/words.js, UKAI-POPUP)
+    const fold = P.lists && P.lists.length && P.newBit && P.lead.includes(P.newBit) ? self.UkaiWords.make(P.lists, P.newBit, P.lang) : null;
+    if (fold) {
+      const [before, after] = P.lead.split(P.newBit);
+      words.append(before, fold.button, after);
+    } else words.append(P.lead);
     if (P.pct) words.append(Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct }), P.tail);
+    if (fold) list = fold.list;
   }
   p.append(words);
   if (P.hint) p.append(self.UkaiHint.mark(P.hint));
-  box.replaceChildren(p);
+  box.replaceChildren(p, ...(list ? [list] : []));
   box.hidden = false;
 }
 

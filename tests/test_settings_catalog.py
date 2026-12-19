@@ -989,6 +989,8 @@ def _credits_before_the_move():
 ADDED_SINCE_2_4 = (
     "• KANJIDIC2 (EDRDG), with JMdict and CC-CEDICT — CC BY-SA 4.0: the journey's English meanings and each kanji's meanings and readings (app/gloss_ja_data.py, app/gloss_zh_data.py, app/kanji_data.py). Those tables are shared under the same licence.\n",
     "• OpenJLPT 0.3.0 — its contributors (from Jonathan Waller's JLPT lists, CC BY, and JMdict / KANJIDIC2), CC BY-SA 4.0: the JLPT levels of words and grammar points on the Stats page, and with JMdict the loanwords Your words offers (app/jlpt_data.py). That table is shared under the same licence. There is no official JLPT list: the levels are the community's.\n",
+    # Piyo's reviews (PIYO-FLUENT s3): the FSRS-7 port and the practice loop it follows
+    "Piyo's reviews\n• ts-fsrs — Open Spaced Repetition, MIT licence (its FSRS-7, from fsrs-rs): how Piyo schedules a mistake's next review (app/fsrs7.py, licenses/ts-fsrs-MIT.txt).\n• Fluent — m98, MIT licence: the ideas of Piyo's practice loop, setup and hooks.\n\n",
 )
 
 

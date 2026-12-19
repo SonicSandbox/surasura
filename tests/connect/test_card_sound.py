@@ -58,6 +58,9 @@ class Anki(FakeAnki):
         if "nid:" in query:
             ids = {int(x) for x in query.split("nid:")[1].split()[0].split(",")}
             return [n for n in live if n in ids]
+        if f'"{MARKS[0]}:{cs.MARK}"' in query:          # `sounded_sentence_cards`: the sentence mark, sound held
+            return [n for n in live if self.value(n) != "" and
+                    (self.notes_[n]["fields"].get(MARKS[0]) or {}).get("value") == cs.MARK]
         return [n for n in live if self.value(n) == ""]
 
     def due(self, deck, days):
@@ -809,6 +812,39 @@ def test_the_fold_counts_first_and_parses_no_record_while_too_few_are_old(tmp_pa
         monkeypatch.setattr(cs, "_records", lambda *a, **k: pytest.fail("parsed records with too few to fold"))
         assert cs.fold(ledger) == 0
         assert cs._meta_json(ledger, sa.FOLD_UPTO, "") == ""
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_a_sentence_card_voiced_by_another_tool_becomes_the_audio_card(lib, lang, tmp_path):
+    # why: OPEN 66 b (Sonic 2026-12-19; RR-1219 § 4) — the type follows the sound whoever added it. A book mined with no
+    # audiobook is the sentence card (BOOK-CARD); its sound added by another tool or by hand was never a candidate (an
+    # empty field only), so the card stayed the sentence card for good. Only Connect's cards and only the sentence
+    # pair: the learner's own card and a type they set stay as they are; the sound itself is never touched.
+    env = lib(lang)
+    env["anki"] = Anki()
+    said = env["said"]
+    _made(env, EPISODE, [(2100, said[0], None), (2101, said[2], None)])
+    for n in (2100, 2101):
+        env["anki"].notes_[n]["fields"]["SentenceAudio"]["value"] = "[sound:other-tool.mp3]"
+    _marked(env["anki"], 2100, "x", "")                  # Connect's sentence card, voiced elsewhere: flips
+    _marked(env["anki"], 2101, "x", "x")                 # a type the learner set: stays
+    env["anki"].notes_[2102] = json.loads(json.dumps(env["anki"].notes_[2100]))    # not Connect's (no ledger line)
+    env["anki"].notes_[2102]["noteId"] = 2102
+    got = _run(env, tmp_path, ai=False, mapping=MARKED, marks=MARKS)
+    assert got["flipped"] == 1 and got["real"] == 0 and got["id"], got
+    assert (env["anki"].notes_[2100]["fields"][MARKS[0]]["value"], env["anki"].notes_[2100]["fields"][MARKS[1]]["value"]) \
+        == ("", "x"), "the sentence card holding sound is now the audio card"
+    assert env["anki"].value(2100) == "[sound:other-tool.mp3]", "its sound stays exactly as the other tool wrote it"
+    assert env["anki"].notes_[2101]["fields"][MARKS[1]]["value"] == "x" and \
+        env["anki"].notes_[2101]["fields"][MARKS[0]]["value"] == "x"
+    assert env["anki"].notes_[2102]["fields"][MARKS[0]]["value"] == "x", "a card Connect didn't make is never flipped"
+    with Ledger(env["ledger"]) as ledger:                # the run's one Undo takes the flip back
+        cs.undo(env["anki"], ledger, got["id"])
+    assert env["anki"].notes_[2100]["fields"][MARKS[0]]["value"] == "x"
+    # a profile whose card type isn't the audio card: no marks, so nothing is asked or flipped
+    env["anki"].searches.clear()
+    assert _run(env, tmp_path, ai=False, mapping=MARKED, marks=None)["flipped"] == 0
+    assert not any(f'"{MARKS[0]}:' in q for q in env["anki"].searches)
 
 
 # --- the mutants' gaps (AUDIO-FILL e) ------------------------------------------------------------------------------- #

@@ -49,7 +49,7 @@ window.JourneyRail = function (page, box) {
     if (w.ep < 0) return "";
     const e = page.ep(w.ep);
     return `<div class="rs-head">${page.kindIcon(e.kind, e.gem)}<span class="ht" data-tip="${esc(e.title)}">${esc(e.part)}</span>` +
-      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${e.new}</b> new</span>${page.stone(w.ep, true)}</div>` +
+      `<span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span><span class="nn">· <b>${e.new}</b> new</span>${page.mine ? page.mine(w.ep) : ""}${page.stone(w.ep, true)}</div>` +
       `<div class="rs-gb">${page.growth(w.ep)}</div>`;
   }
   /* a row is its class (where you are, its mark, waiting) and its inside (the word): a mark is one class write, and
@@ -112,7 +112,12 @@ window.JourneyRail = function (page, box) {
     if (rows && rowsKey) patchAll(rows, drawnWi);
   }
   function pre(i) {                                     // a stone's mark: that stone, its row, its show's mark
-    if (i === drawnEp) { const st = headEl.querySelector(`[data-pre="${i}"], .st`); if (st) { swap(st, page.stone(i, true)); headEl.__h = null; } }
+    if (i === drawnEp) {
+      const st = headEl.querySelector(`[data-pre="${i}"], .st`);
+      const mine = page.mine ? page.mine(i) : "", was = headEl.querySelector(".minep");   // ⛏ beside the lit stone (FIX-PRESTUDY)
+      if (was && !mine) was.remove(); else if (was) swap(was, mine); else if (mine && st) st.insertAdjacentHTML("beforebegin", mine);
+      if (st) { swap(st, page.stone(i, true)); headEl.__h = null; }
+    }
     if (P.open) {
       const rows = [P.rows.get("e" + i)];                // its row, and its Ready to watch row: the same stone twice
       (P.ready || []).forEach(([j], k) => { if (j === i) rows.push(P.rows.get("r" + k)); });
@@ -151,7 +156,7 @@ window.JourneyRail = function (page, box) {
   }
   function buildList() {                                // the rows, as keys: groups, shows, the open shows' episodes
     const out = [], byTier = [[], [], []], cur = page.where().ep;
-    P.ready = page.readyList ? page.readyList() : [];   // Ready to watch: the fewest new words first, on top
+    P.ready = page.readyList ? page.readyList() : [];   // Ready to watch: each show's next first, on top
     if (P.ready.length) { out.push("gr"); P.ready.forEach((_r, k) => out.push("r" + k)); }
     for (const s of SHOW_EPS.keys()) byTier[Math.min(2, showInfo(s).tier)].push(s);
     for (let t = 0; t < 3; t++) {
@@ -169,11 +174,11 @@ window.JourneyRail = function (page, box) {
     P.list = out;
     P.curRow = out.indexOf("e" + cur);
   }
-  function readyRow(key, top, [i, nw]) {               // a Ready to watch row: its show and part, its new words; opens it
+  function readyRow(key, top, [i, nw]) {               // a Ready to watch row: its show and part, its words to learn; opens it
     const e = page.ep(i), show = page.shows()[e.show], many = showEps(e.show).length > 1;
     const name = many && show ? `${show[1]} · ${e.part}` : e.title;
     const said = nw === 0 ? `<span class="rdy">ready</span>` :
-      `<span class="nw"><b>${nw}</b> new word${nw === 1 ? "" : "s"}</span> · <span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>`;
+      `<span class="nw"><b>${nw}</b> to learn</span> · <span class="pc ${page.pcClass(e.pct)}">${page.fmtPct(e.pct)}</span>`;
     return `<div class="pr e one rl ${i === page.where().ep ? "cur" : ""}" ${top} data-key="${key}" data-ep="${i}" data-tip="${esc(name)}"><span class="car"></span>${page.kindIcon(e.kind, e.gem)}<span class="tt">${esc(name)}</span><span class="r">${said}${page.stone(i, i === page.where().ep)}</span></div>`;
   }
   function rowFor(key, idx) {

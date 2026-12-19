@@ -54,6 +54,10 @@ calls a fixed address, so it has a listener of its own on the same door (`Extens
   route's own `call.note` (a video id, a pairing's state; never a token or a page's text). A 200 to a read (GET) or a
   clip's upload with no note says nothing, nor does a knock that isn't Ukai's (a web page, another program: 403 / 404
   before any route); the same line again within EXT_LOG_SAME_S is left out (a pairing's waiting, polled).
+- **The journey's answers in the log too** (FIX-PRESTUDY: Send report #EWVQYJ couldn't tell why a pre-study press
+  never landed): one line for every journey route answer that isn't ok — its route's name, the refusal's kind and the
+  body's episode id (`_journey_line`; never the token, a word or a key) — and one for every pre-studied write that
+  went through (`episode/prestudied`: on / off, why). The same EXT_LOG_SAME_S rule leaves a repeat out.
 """
 import hmac
 import json
@@ -183,27 +187,45 @@ def _handler(door):
             if not isinstance(body, dict) or not door.token_ok(body.get("token")):
                 return self._send(403, {"ok": False, "error": "refused"})
             path = _path(self.path)
-            route = door.routes.get(path[len("/v1/"):]) if path.startswith("/v1/") else None
+            name = path[len("/v1/"):] if path.startswith("/v1/") else None
+            route = door.routes.get(name) if name is not None else None
             if route is None:
                 return self._send(404, {"ok": False, "error": "no such route"})
             body.pop("token", None)
             if not door.enter():
+                door.said(_journey_line(name, "closed", body))
                 return self._send(503, {"ok": False, "error": "Surasura is closing.", "kind": "closed"})
             try:
                 try:
                     answer = route(body)
                     data = json.dumps(dict({"ok": True}, **(answer or {})), ensure_ascii=False).encode("utf-8")
                 except RouteError as e:
+                    door.said(_journey_line(name, e.kind, body))
                     return self._send(200, {"ok": False, "error": e.message, "kind": e.kind})
                 except Exception as e:              # a route's bug (or an answer JSON can't carry): said, never a crash
                     door.on_error(path, e)
+                    door.said(_journey_line(name, "crashed", body))
                     return self._send(200, {"ok": False, "error": "Something went wrong in Surasura: try again.",
                                             "kind": "crashed"})
+                if name == "episode/prestudied":    # every pre-studied write that went through (FIX-PRESTUDY)
+                    door.said(_journey_line(name, "ok", body, answer))
                 self._send(200, data)
             finally:
                 door.leave()
 
     return Handler
+
+
+def _journey_line(name, kind, body, answer=None):
+    """A journey route's answer as one log line (FIX-PRESTUDY): `journey <route> <kind>`, the body's episode id, and
+    for a pre-studied write that went through its mark now and why. Never the token, a word, a key or a page's text."""
+    item = body.get("id") if isinstance(body, dict) else None
+    line = f"journey {name} {kind}"
+    if isinstance(item, int) and not isinstance(item, bool):
+        line += f" · item {item}"
+    if isinstance(answer, dict) and isinstance(body, dict):
+        line += f" · {'on' if answer.get('on') else 'off'} ({body.get('why') if body.get('why') in ('end', 'press') else '?'})"
+    return line
 
 
 class BodyError(Exception):

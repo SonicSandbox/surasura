@@ -455,14 +455,17 @@ class MineActions(QObject):
 
     # --- Kantan-B2 (a new tester, 2026-11-18: "is there a way to reset the episode to unmined?"; PROVISIONAL words)
     def mined_entries(self, row, ep):
-        """A mined episode's ⋯: *Mine the new words* (TOP-UP: `top_up`), *Mine again* (an ask, as *Mine now* is: the
+        """A mined episode's ⋯: *Mine the new words* (TOP-UP: `top_up`; not while its stone is lit: *⛏ Mine these N*
+        does its job then, FIX-PRESTUDY), *Mine again* (an ask, as *Mine now* is: the
         words whose cards you deleted come back, the cards still in Anki stay — an asked job makes only what Anki
         doesn't hold, `library.made_words_for`) and *Words it won't mine again…* (`unmined_words`, this episode's).
         -> [Entry]"""
         tip = strings.MINE_AGAIN_TIP if not self.off else strings.ROWS_ACTION_OFF.format(tip=strings.MINE_AGAIN_TIP,
                                                                                           why=self.off)
-        return [item_menu.Entry("ep-top-up", strings.TOP_UP, self._off_tip(strings.TOP_UP_TIP), True,
-                                payload=lambda: self.top_up({ep.id: ep.label}), writes=True),
+        top = [] if item_menu.lit_new(ep) else \
+            [item_menu.Entry("ep-top-up", strings.TOP_UP, self._off_tip(strings.TOP_UP_TIP), True,
+                             payload=lambda: self.top_up({ep.id: ep.label}), writes=True)]
+        return top + [
                 item_menu.Entry("ep-mine-again", strings.MINE_AGAIN, tip, True,
                                 payload=lambda: self.mine_again(row, ep), writes=True),
                 item_menu.Entry("ep-unmined-words", strings.UNMINED_ENTRY, strings.UNMINED_ENTRY_TIP, True,

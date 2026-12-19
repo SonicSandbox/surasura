@@ -1175,8 +1175,8 @@ STATS_DETAIL_HOURS_VALUE = "{h:.1f} h"
 STATS_DETAIL_EPS = "New words per {unit}"
 STATS_DETAIL_EP_TIP = ("{unit} {i}: {n} new word", "{unit} {i}: {n} new words")
 STATS_NOTE_FINISHED = "Finished. Its sentences still feed your cards."
-STATS_NOTE_READY = "{n} {units} left with no new words: an easy evening."
-STATS_NOTE_READY_ONE = "1 {unit} left with no new words: an easy evening."
+STATS_NOTE_READY = "{n} {units} ready, every word learned: an easy evening."
+STATS_NOTE_READY_ONE = "1 {unit} ready, every word learned: an easy evening."
 STATS_NOTE_GENTLEST = ("The gentlest {unit} has {n} new word.", "The gentlest {unit} has {n} new words.")
 STATS_NOTE_ZERO = "{n} {units} with no new words already."
 STATS_NOTE_ZERO_ONE = "1 {unit} with no new words already."
@@ -2828,6 +2828,13 @@ ROWS_STONE_STATE_ONE = " · 1 card in Anki"                 # `ROWS_STONE_STATE[
 ROWS_STONE_PRE = "\n✧ Pre-studied on {date}"              # a stone's tip: its words gone through before it was watched
 ROWS_STONE_PRE_NEW = {False: "\n● {n} new words since you pre-studied it",     # PRESTUDY-NEW: the lit core's line
                       True: "\n● 1 new word since you pre-studied it"}         # (PROVISIONAL: Sonic's Q8)
+ROWS_STONE_PRE_MINE = "\n• ⋯ ⛏ Mine these {n}"                # FIX-PRESTUDY: where the lit core's words are mined
+ITEM_EP_MINE_NEW = ("⛏ Mine these {n}", "● {n} new since you pre-studied {ep}\n• Their cards are made now, with its other "
+                    "new words'")                    # (PROVISIONAL; on a mined part it is *Mine the new words* too)
+ITEM_EP_MINING = "⛏ Mining {n} new from {ep}…"                       # at the press: pending
+ITEM_EP_MINED = {"asked": "⛏ {n} new from {ep}: cards on their way", "none": "⛏ Nothing new waits in {ep}",
+                 "later": "⛏ {n} new from {ep}: gone through · cards when it’s mined"}   # (no job queued now)
+ITEM_EP_MINE_FAILED = "⛏ Couldn't mine the new words of {ep}: try again in a moment"
 ROWS_STONE_PRE_NAMES = "✧ Pre-studied: {names}"            # a cut group's, the ore's or a Finished row's hover
 ROWS_STONE_PRE_JOIN = " · "
 ROWS_STONE_PRE_MORE = " …"                                 # past ROWS_STONE_PRE_SHOWN names
@@ -2949,12 +2956,14 @@ STATS_ANSWER = {"overview": "{n} known", "media": ("{n} title", "{n} titles"), "
                 "words": ("{n} card", "{n} cards"), "piyo": ("{n} day", "{n} days"), "achievements": "{n} so far"}
 STATS_STATUS_CHOICE = (("all", "All", "Every title"), ("current", "Current", "Titles with an episode in Current"),
                        ("finished", "Finished", "Titles in Finished"),
-                       ("ready", "✓ Ready", "Titles in Current with an episode that has no new words"))
+                       ("ready", "✓ Ready", "Titles in Current with an episode whose every word you've learned\n"
+                                                    "• None yet: each title's next episode, with its words to learn"))
 STATS_STATUS_CHOICE_NAME = "Which titles"
 STATS_KIND_CHIP_TIP = "Shows only {kind}\n• Press it again for every kind"
 STATS_SORT_TIP = "{help}\n• Press to sort by it; again for the other way"
 STATS_SORT_BY = {1: "known", 2: "lines", 3: "easiest", 4: "hours"}      # a column's head -> its order
 STATS_READY_ROW = "✓ {n} ready"
+STATS_LEARN_ROW = "next: {n} to learn"     # ✓ Ready's fallback (OPEN 72 c): no title has a ready one
 STATS_EPS_NONE = "✓ no new words"
 STATS_FOLD_TIP = "More: {what}"
 STATS_FOLD_FEWER = "Fewer: {what}"

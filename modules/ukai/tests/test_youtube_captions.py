@@ -321,6 +321,40 @@ def test_a_video_already_downloaded_is_in_and_nothing_is_written(lib, window):
     assert open(path, encoding="utf-8").read() == "downloaded before\n" and lib.started == []
 
 
+def test_a_video_in_the_library_under_another_name_is_in_and_nothing_is_written(lib):
+    """Its item found by its `[<id>]` wherever it went (a title YouTube changed since, a file he moved): never a
+    second copy of the same video in his library."""
+    from app.qt import windows
+    elsewhere = os.path.join(core.youtube_dir(os.path.join(lib.data_dir, "Processed")), f"{TITLE[lib.language][:3]} [{VIDEO}].txt")
+    os.makedirs(os.path.dirname(elsewhere), exist_ok=True)
+    with open(elsewhere, "w", encoding="utf-8") as f:
+        f.write(" ".join(text for _s, _e, text in json3_cues(lib.language)) + "\n")
+    told = []
+    assert lib.writer.register([elsewhere], lambda p: windows.youtube_record(p, lib.language), rules={},
+                               done=lambda *c: told.append(c)) is not None
+    assert h.until(lambda: told) and _item(lib) is not None
+    assert _send(lib, captions_body(lib.language)) == (200, {"ok": True, "queued": 0, "added": 0, "in": True})
+    assert not os.path.exists(page.place(lib.data_dir, page.of({"captions": captions_body(lib.language)}, VIDEO)))
+    assert lib.started == []
+
+
+def test_a_video_waiting_to_be_heard_is_in_and_nothing_is_written(lib, monkeypatch):
+    """Held for hearing by an earlier run: the page's captions never land a second, machine copy beside it."""
+    from modules.youtube_downloader import hearing
+    monkeypatch.setattr(hearing, "waiting_ids", lambda language: {VIDEO})
+    assert _send(lib, captions_body(lib.language)) == (200, {"ok": True, "queued": 0, "added": 0, "in": True})
+    assert lib.started == []
+
+
+def test_a_manual_track_comes_in_at_once_with_hearing_on(lib, window):
+    """Hearing is for YouTube's machine captions only: a creator's own track is never held to be heard."""
+    lib.settings["youtube_hear_auto"] = True
+    status, got = _send(lib, captions_body(lib.language))
+    assert status == 200 and got == {"ok": True, "queued": 1, "added": 1, "from": "captions", "asr": False}
+    window.run(lib.started[0])
+    assert h.until(lambda: window.landed) and window.heard == [] and window.fetched == []
+
+
 def test_a_machine_track_with_hearing_wanted_is_held_to_be_heard_first(lib, window, monkeypatch):
     """Michi-YT3's rule, unchanged: switch, tick, no hold, Anki Miner able → held (the sound fetch is the one YouTube
     call left); nothing in the library until it is heard."""

@@ -309,13 +309,13 @@ async function initYoutube() {
     b.textContent = text;
     b.onclick = async () => {
       b.disabled = true;
-      const caps = b === video ? await pageCaptions() : null; // (v11: this video's own captions, no download)
-      const r = await D.postYoutube(token, urls, fetch, false, caps);
+      const page = b === video ? await pageCaptions() : { caps: null, asked: false }; // (v11: this video's own captions, no download)
+      const r = await D.postYoutube(token, urls, fetch, false, page.caps);
       // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
       const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
       const words = {
         ok: r.from === 'captions' ? (r.hear ? CAPTION_WORDS.hear : r.asr ? CAPTION_WORDS.asr : CAPTION_WORDS.manual)
-          : capsAsked && b === video ? ['✓ Sent to Surasura', 'ok', 'This video has no ' + (LANGUAGE_NAMES[lineLanguage] || 'Japanese') +
+          : page.asked ? ['✓ Sent to Surasura', 'ok', 'This video has no ' + (LANGUAGE_NAMES[lineLanguage] || 'Japanese') +
             ' captions on the page, so Surasura downloads them.']
           : ['✓ Sent to Surasura', 'ok', 'It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
           ' in the background; the videos arrive in New arrivals (a playlist can take a few minutes).'],
@@ -370,13 +370,13 @@ async function initYoutube() {
   };
   // UKAI-CAPTIONS (CONTRACT.md v11): his Send carries the captions this page already loaded (the score's ask heard them:
   // no second ask), so Surasura writes the transcript with no download; none heard, an older Surasura → the link alone
-  let lineLanguage = null, capsAsked = false;
+  // -> {caps, asked}: `asked`, this press read the page for them (a Surasura at 11, the line's language known)
+  let lineLanguage = null;
   async function pageCaptions() {
-    capsAsked = false;
-    const v = l.video ? new URL(l.video).searchParams.get('v') : null;
+    let v = null;
+    try { v = l.video ? new URL(l.video).searchParams.get('v') : null; } catch (e) { v = null; }
     const hi = v && lineLanguage ? await D.hello(fetch).catch(() => null) : null;
-    if (!hi || !(hi.contract >= 11)) return null;
-    capsAsked = true;
+    if (!hi || !(hi.contract >= 11)) return { caps: null, asked: false };
     const send = async (m) => { try { return await chrome.tabs.sendMessage(tab.id, m, { frameId: 0 }); } catch (e) { return null; } };
     const got = await self.UkaiYtCaptions.forSend({
       page: async () => ((await send({ type: 'ytPage' })) || {}).page || null,
@@ -386,7 +386,7 @@ async function initYoutube() {
       chrome.runtime.sendMessage({ type: 'runLog', src: 'popup', ev: 'yt-captions', data: { video: v,
         got: got.captions ? (got.captions.asr ? 'asr' : 'manual') : got.none, ladder: (got.log || []).join('; ') || undefined } }).catch(() => {});
     } catch (e) { /* reloaded */ }
-    return got.captions || null;
+    return { caps: got.captions || null, asked: true };
   }
   const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
   const back = l.video ? document.createElement('button') : null;

@@ -400,7 +400,7 @@ VOCABULARY = {
 **Accuracy:** {X}%
 
 **Strong:** {words they got right first time}
-**Need more practice:** {words they missed — Anki brings them back}
+**Need more practice:** {words they missed — your reviews bring the mistakes back (Piyo's own, never Anki)}
 
 {target-language "well done"}! 🌟""",
 }

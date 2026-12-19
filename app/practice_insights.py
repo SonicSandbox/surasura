@@ -24,6 +24,7 @@ ON_TRACK = 0.8                  # share of the daily goal's minutes that counts 
 A_LITTLE_BEHIND = 0.5
 ANKI_MISSES = 2                 # a round word missed this many times (and more often than got right) is listed
 ANKI_MOST = 10
+ANKI_RECENT_DAYS = 14           # … and its last miss this recent, and not got right since (the user, 2026-12-19)
 REPORT_MISTAKES = 3
 _MILESTONE = re.compile(r"\((\d{4})-(\d{2})\)")
 REPORT_AFTER_HOURS = 4          # last week is done on Monday at this hour (a Sunday-night round saved after midnight)
@@ -142,8 +143,10 @@ def pace(language, now=None):
 # --- round words that keep failing ---------------------------------------------------------------------------- #
 def anki_check(language, now=None):
     """Round words the learner keeps missing in Piyo (the rounds of the last PROGRESS_DAYS) -> [{word, misses, right,
-    last}], the most missed first, ANKI_MOST at most: missed ANKI_MISSES times or more, and more often than right.
-    For the learner to look at in Anki; never sent there."""
+    last}], the most missed first, ANKI_MOST at most: missed ANKI_MISSES times or more, more often than right, and
+    missing it still — its newest answer a miss, in the last ANKI_RECENT_DAYS (the user, 2026-12-19: the same four
+    words every day, a month after their misses and got right since). For the learner to look at in Anki; never sent
+    there."""
     now = now or datetime.now()
     cutoff = now - timedelta(days=pr.PROGRESS_DAYS)
     tally = {}
@@ -160,10 +163,15 @@ def anki_check(language, now=None):
             word, when = item.get("word"), pr._when(item.get("at"))
             if word not in words or not when or when < cutoff:
                 continue
-            row = tally.setdefault(word, {"word": word, "misses": 0, "right": 0, "last": ""})
+            row = tally.setdefault(word, {"word": word, "misses": 0, "right": 0, "last": "", "_newest": None})
             row["misses" if not item["ok"] else "right"] += 1
             row["last"] = max(row["last"], when.isoformat(timespec="minutes"))
-    rows = [r for r in tally.values() if r["misses"] >= ANKI_MISSES and r["misses"] > r["right"]]
+            if row["_newest"] is None or when >= row["_newest"][0]:
+                row["_newest"] = (when, item["ok"])     # its newest answer (the later of two at once)
+    recent = now - timedelta(days=ANKI_RECENT_DAYS)
+    rows = [{k: v for k, v in r.items() if k != "_newest"} for r in tally.values()
+            if r["misses"] >= ANKI_MISSES and r["misses"] > r["right"]
+            and not r["_newest"][1] and r["_newest"][0] >= recent]
     rows.sort(key=lambda r: (-r["misses"], r["right"]))
     return rows[:ANKI_MOST]
 

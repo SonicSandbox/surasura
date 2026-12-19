@@ -253,3 +253,37 @@ def test_a_missing_plan_asks_for_the_plan_alone_and_the_profile_offers_claude_co
 def test_drills_on_past_mistakes_never_announce_the_mistake():
     assert mcp_server.NO_RECALL in mcp_server.review_rules("friend", [])
     assert mcp_server.NO_RECALL in mcp_server.workout_rules("friend", [])
+
+
+def _answers(now, *answers):
+    """One cloze round with `answers`: (word, ok, days ago) each, its time its own."""
+    rid = pr.new_id()
+    words = sorted({w for w, _ok, _ago in answers})
+    pr.save("ja", rid, start={"round": {"kind": "cloze"}, "words": [{"word": w} for w in words]})
+    pr.save("ja", rid, results=[{"word": w, "ok": ok} for w, ok, _ago in answers])
+    path = os.path.join(pr.folder("ja"), rid + ".json")        # `save` stamps each answer now: set each its own time
+    data = json.load(open(path, encoding="utf-8"))
+    for item, (_w, _ok, ago) in zip(data["results"], answers):
+        item["at"] = (now - timedelta(days=ago)).isoformat(timespec="seconds")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def test_anki_check_lets_a_word_go_once_it_is_answered_right_after_its_misses():
+    # the user (2026-12-19): the same four words every day, though they were answered right since. A word got right
+    # after its misses is no longer one they keep missing
+    _set_up("ja")
+    now = datetime.now()
+    _answers(now, ("冒険", False, 3), ("冒険", False, 3), ("冒険", False, 3), ("冒険", True, 2), ("冒険", True, 2),
+             ("議事録", False, 3), ("議事録", False, 3), ("議事録", True, 2),
+             ("夕立", False, 3), ("夕立", True, 3), ("夕立", False, 2), ("夕立", False, 1))
+    assert [r["word"] for r in insights.anki_check("ja", now)] == ["夕立"]
+
+
+def test_anki_check_lets_a_word_go_when_its_last_miss_is_old():
+    # missed twice a month ago and not met since: not one they keep missing *now*
+    _set_up("ja")
+    now = datetime.now()
+    assert insights.ANKI_RECENT_DAYS == 14
+    _answers(now, ("冒険", False, 30), ("冒険", False, 30), ("議事録", False, 20), ("議事録", False, 13))
+    assert [r["word"] for r in insights.anki_check("ja", now)] == ["議事録"]

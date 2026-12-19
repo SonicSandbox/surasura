@@ -150,3 +150,14 @@ def test_no_ai_voice_means_no_listening_on_the_menu_or_in_the_plan(monkeypatch):
     assert row["call"] is None and row["unavailable"] == listening.NO_VOICE
     assert "7. 🎧 Listening (type what Surasura says) — not available: " + listening.NO_VOICE in got["screen"]
     assert "listening" not in [s["step"] for s in got["suggest"]]
+
+
+def test_a_sessions_missed_words_come_back_in_piyos_reviews_never_said_to_be_anki():
+    # the user (2026-12-19): Piyo said "Need more practice: … Anki brings them back", meaning its own reviews. Piyo's
+    # reviews bring a miss's mistake back (practice_reviews); Anki's schedule is Anki's, and Piyo can't see it
+    from app import piyo_screens
+    screens = [text for table in (piyo_screens.WRITING, piyo_screens.SPEAKING, piyo_screens.READING,
+                                  piyo_screens.VOCABULARY, piyo_screens.REVIEW, piyo_screens.MIX)
+               for text in table.values()]
+    assert not [t for t in screens if re.search(r"Anki (brings|will bring|takes|shows)", t)]
+    assert "your reviews bring" in piyo_screens.VOCABULARY["summary"]

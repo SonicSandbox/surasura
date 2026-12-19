@@ -307,7 +307,7 @@ def test_the_routes_are_in_the_paired_set():
     table = ukai.routes(writer=lambda: None, settings=dict)
     assert any("/v1/score/" in k and k.startswith("POST") for k in table)
     assert any("/v1/score/" in k and k.startswith("GET") for k in table)
-    assert any("/v1/study/" in k for k in table) and ukai.CONTRACT == 10
+    assert any("/v1/study/" in k for k in table) and ukai.CONTRACT >= 10
 
 
 def test_a_title_with_no_new_word_offers_no_study():

@@ -532,9 +532,10 @@ def test_A2_20_a_drop_on_soon_moves_it_to_the_top_of_soon(world):
 @pytest.mark.parametrize("how", ["menu", "well"])
 @pytest.mark.parametrize("joined", [True, False])
 def test_a_soon_move_saved_in_its_shows_episode_order_says_so_never_its_number(world, how, joined, monkeypatch):
-    """(Kura-SO; train 44's intent keeper, note 3) Current's ⋯ *Soon* and a drop on the Soon well say "#n" as they go;
-    the store may put the row in its show's episode order instead (`Change.show_order`) — once saved, the toast says
-    it went to Soon with its show, never a number it doesn't hold. Saved where asked, the number stays."""
+    """(Kura-SO; train 44's intent keeper, note 3) Current's ⋯ *Soon* and a drop on the Soon well say *{title} → Soon*
+    as they go (FRICTION-WINDOW L11: no "#n" any more); the store may put the row in its show's episode order instead
+    (`Change.show_order`) — once saved, the toast says it went to Soon with its show. Saved where asked, the words
+    stay."""
     seed, win, writer = world()
     land = writer._land
 
@@ -556,7 +557,7 @@ def test_a_soon_move_saved_in_its_shows_episode_order_says_so_never_its_number(w
         assert wait_until(lambda: win.toasts.card.base == shown, 3), win.toasts.card.base
     else:
         assert wait_until(lambda: win.moves.expect is None, 3)
-        assert win.toasts.card.base != shown and "#" in win.toasts.card.base
+        assert win.toasts.card.base == strings.DRAG_SOON.format(title=moved.title) != shown
 
 
 def test_A2_19_a_drop_on_goal_sends_it_to_goals_end_and_leaves_current_at_once(world):
@@ -575,7 +576,8 @@ def test_A2_19_a_drop_on_goal_sends_it_to_goals_end_and_leaves_current_at_once(w
     assert win.toasts.card.base == strings.DRAG_GOAL.format(title=moved.title)
 
 
-def test_A2_17_a_drop_on_finished_finishes_it_with_keep_and_take_out_live(world):
+def test_A2_17_a_drop_on_finished_finishes_it_keeping_its_cards_and_leave_out_live(world):
+    """FRICTION-WINDOW L5 (54 b): *✓ {title} finished*, its cards kept; one button, *⏸ Leave its cards out*, live."""
     seed, win, writer = world()
     moved = rows_of(win)[5]
     fin = win.page_widgets["current"].view_model.counts.finished
@@ -590,10 +592,11 @@ def test_A2_17_a_drop_on_finished_finishes_it_with_keep_and_take_out_live(world)
     card = win.toasts.card
     assert card.base == strings.DRAG_FINISHED.format(title=moved.title)
     labels = [b.text() for b in card.buttons if not b.isHidden()]
-    assert labels == [strings.TOAST_UNDO, strings.DRAG_KEEP, strings.DRAG_TAKE_OUT]
+    assert labels == [strings.TOAST_UNDO, strings.DRAG_TAKE_OUT]                     # no *Keep*: it is what happens
     assert all(b.isEnabled() for b in card.buttons if not b.isHidden())          # live, never greyed
     settle()
-    card.buttons[2].click()                                                         # Take its new cards out
+    assert calls(writer, "finish") == []                                            # kept: nothing written of cards
+    card.buttons[1].click()                                                         # ⏸ Leave its cards out
     op = calls(writer, "finish")[0]
     assert op[1] == drag.ids_of(moved) and op[2]["keep_cards"] is False
     assert op[2]["follows"] is writer.saved[0] and writer.saved[0].op == "set_tier"     # the drop's Undo takes both
@@ -609,7 +612,7 @@ def test_a_choice_made_while_the_drop_waits_for_a_busy_store_follows_it_once_it_
     move_global(win, at)
     release_global(win, at)
     settle()
-    win.toasts.card.buttons[2].click()
+    win.toasts.card.buttons[1].click()
     assert calls(writer, "finish") == []                              # waits for the drop's change
     writer.free()
     assert wait_until(lambda: calls(writer, "finish"), 3)
@@ -626,7 +629,7 @@ def test_a_drop_undone_before_it_lands_takes_its_waiting_choice_with_it(world):
     release_global(win, at)
     settle()
     drop = win.moves.toasted
-    win.toasts.card.buttons[2].click()                                # the choice waits for the drop …
+    win.toasts.card.buttons[1].click()                                # the choice waits for the drop …
     win.moves.undo(drop)                                              # … and the drop is taken back first
     writer.free()
     assert wait_until(lambda: writer.undone, 3)
@@ -645,7 +648,7 @@ def test_a_choice_waiting_for_a_drop_that_lands_as_nothing_is_given_on_its_own(w
     move_global(win, at)
     release_global(win, at)
     settle()
-    win.toasts.card.buttons[2].click()
+    win.toasts.card.buttons[1].click()
     writer.nothing = {"set_tier"}
     writer.free()
     assert wait_until(lambda: calls(writer, "finish"), 3)
@@ -657,15 +660,19 @@ def calls_change(writer, op):
     return next(c for c in writer.saved if c.op == op)
 
 
-def test_the_finished_toasts_keep_writes_the_choice_to_keep(world):
+def test_an_older_ask_each_time_reads_as_keep_its_cards_and_asks_nothing(world):
+    """FRICTION-WINDOW L5 (54 b retired *Ask each time* and *Keep*): a settings.json still holding "ask" finishes as
+    *Keep its cards* — the drop alone written, the one *Leave its cards out* button, never a *Keep* to press."""
     seed, win, writer = world()
+    _finish_set(win, "ask")
     lift(win, 5)
     at = well_point(win, "finished")
     move_global(win, at)
     release_global(win, at)
     settle()
-    win.toasts.card.buttons[1].click()
-    assert calls(writer, "finish")[0][2]["keep_cards"] is True
+    assert [b.text() for b in win.toasts.card.buttons if not b.isHidden()] == [strings.TOAST_UNDO,
+                                                                                strings.DRAG_TAKE_OUT]
+    assert [op[0] for op in calls(writer)] == ["set_tier"] and calls(writer, "finish") == []
 
 
 def _finish_set(win, how):
@@ -681,27 +688,27 @@ def _drop_on_finished(win, i=5):
     release_global(win, at)
 
 
-def test_finish_set_to_keep_asks_nothing_and_writes_only_the_drop(world):
+def test_finish_set_to_keep_writes_only_the_drop_and_offers_leave_out(world):
     seed, win, writer = world()
     _finish_set(win, "keep")
     moved = rows_of(win)[5]
     _drop_on_finished(win)
     card = win.toasts.card
     assert card.base == strings.DRAG_FINISHED.format(title=moved.title)
-    assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO]     # no question
+    assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO, strings.DRAG_TAKE_OUT]
     settle()
     assert [op[0] for op in calls(writer)] == ["set_tier"] and calls(writer, "finish") == []
 
 
 def test_finish_set_to_out_leaves_the_cards_out_with_the_drop_and_one_undo_takes_both(world):
-    """*Leave them out*: the toast says so and asks nothing; the choice is the store's `finish(keep_cards=False)`,
+    """*Leave them out*: the toast says so, no button; the choice is the store's `finish(keep_cards=False)`,
     linked to the drop (`follows`), so the toast's one Undo takes both back (AD-6)."""
     seed, win, writer = world()
     _finish_set(win, "out")
     moved = rows_of(win)[5]
     _drop_on_finished(win)
     card = win.toasts.card
-    assert card.base == strings.FINISHED_OUT[strings.DRAG_FINISHED].format(title=moved.title)
+    assert card.base == strings.FINISHED_OUT.format(title=moved.title)
     assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO]
     assert wait_until(lambda: calls(writer, "finish"), 3)
     op = calls(writer, "finish")[0]
@@ -753,13 +760,16 @@ def test_finish_set_to_out_waits_for_a_busy_stores_drop_then_follows_it(world):
     assert calls(writer, "finish")[0][2]["follows"] is calls_change(writer, "set_tier")
 
 
-def test_a_title_finished_by_itself_says_out_in_its_own_words(world):
-    """L6.3's finish by itself keeps its ✓ words, in their *out* twin when that is the setting."""
+def test_a_title_finished_by_itself_says_out_in_its_own_words_and_its_why_says_so_too(world):
+    """L6.3's finish by itself keeps its ✓ words, in their *out* twin when that is the setting — and its *Why?* says
+    the same (UXDEBT-WINDOW row 4: it said "Its cards stay" under a toast saying they are out)."""
     seed, win, writer = world()
     _finish_set(win, "out")
     row = rows_of(win)[5]
-    win.moves.to_finished(row, text=strings.DONE_FINISHED)
-    assert win.toasts.card.base == strings.FINISHED_OUT[strings.DONE_FINISHED].format(title=row.title)
+    win.moves.to_finished(row, done=True)
+    assert win.toasts.card.base == strings.FINISHED_OUT.format(title=row.title)
+    assert win.moves.toasted.why.line == strings.WHY_DONE["finish_out"]
+    assert "stay" not in win.moves.toasted.why.line
     assert wait_until(lambda: calls(writer, "finish"), 3)
 
 
@@ -767,8 +777,9 @@ def test_a_title_with_braces_finishes_by_itself_without_breaking_its_toast(world
     """The ✓ words are a template formatted once (they were formatted twice: a title holding "{…}" raised)."""
     seed, win, writer = world()
     row = rows_of(win)[5]._replace(title="Re:ゼロ {Director's Cut}")
-    win.moves.to_finished(row, text=strings.DONE_FINISHED)
+    win.moves.to_finished(row, done=True)
     assert win.toasts.card.base == strings.DONE_FINISHED.format(title=row.title)
+    assert win.moves.toasted.why.line == strings.WHY_DONE["finish"]                # kept: "Its cards stay"
 
 
 def test_A2_21_the_finished_tab_takes_a_drop_too(world):
@@ -2648,7 +2659,7 @@ def _all_but_one(seed, win, i):
 def test_the_last_files_done_finishes_the_title_by_itself_through_the_finish_path(world):
     """L6.3 R3 (was: the offer, *finished with it?*): the seed's titles came in together, nothing of this one waits
     anywhere — the last file's Done marks it watched, then finishes it through the Finish path: the row leaves at
-    once, one toast with Undo and D14's *Keep* / *Leave its new cards out*."""
+    once, one toast with Undo and *⏸ Leave its cards out* (FRICTION-WINDOW L5: no *Keep*)."""
     seed, win, writer = world()
     row = _all_but_one(seed, win, 4)
     win.moves.done(row, row.episodes[-1])
@@ -2658,8 +2669,10 @@ def test_the_last_files_done_finishes_the_title_by_itself_through_the_finish_pat
     assert row.key not in [r.key for r in rows_of(win)]
     card = win.toasts.card
     assert card.base == strings.DONE_FINISHED.format(n=len(row.episodes), title=row.title)
-    assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO, strings.DRAG_KEEP,
-                                                                    strings.DRAG_TAKE_OUT]
+    # FRICTION-WINDOW L5 (54 b): *⏸ Leave its cards out* only for a title with cards (the seed's own record)
+    carded = any(seed.library._cards.get(i) for i in drag.ids_of(row))
+    assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO] + (
+        [strings.DRAG_TAKE_OUT] if carded else [])
 
 
 def test_the_last_files_done_on_a_splits_first_part_joins_it_forward_and_hatos_mix_only_marks(world):
@@ -3147,17 +3160,48 @@ def test_real_store_ctrl_z_puts_the_order_back(real):
     assert wait_until(lambda: [r.key for r in rows_of(win)] == [r.key for r in rs], 5)
 
 
+def _with_cards(store, win, ids):
+    """FRICTION-WINDOW L5: a card Connect made for the first of `ids` (`record_made`, the store's own record), read
+    by the window's reader — its finish toast then offers *⏸ Leave its cards out*."""
+    store.record_made(ids[0], [("海辺", [987_654_321])])
+    reader = win.services.library
+    assert wait_until(lambda: reader.has_cards(ids) and ids[0] in reader._cards, 10)
+
+
 def test_real_store_finished_with_its_new_cards_taken_out(real):
     store, win, writer = real()
     moved = rows_of(win)[2]
+    _with_cards(store, win, drag.ids_of(moved))
     lift(win, 2)
     at = well_point(win, "finished")
     move_global(win, at)
     release_global(win, at)
     assert wait_until(lambda: all(store.item(i)["tier"] == "graduated" for i in drag.ids_of(moved)), 5)
     settle()
-    win.toasts.card.buttons[2].click()                                # Take its new cards out
+    win.toasts.card.buttons[1].click()                                # Take its new cards out
     assert wait_until(lambda: all(store.item(i)["in_learning_order"] == 0 for i in drag.ids_of(moved)), 5)
+
+
+@pytest.mark.parametrize("how", ["keep", "out"])
+def test_real_store_L5_a_title_with_no_cards_finishes_with_no_cards_line_or_button_whatever_the_setting(real, how):
+    """FRICTION-WINDOW L5 (54 b, Sonic: "if the cards are in new arrivals, they have no cards anyway … just
+    confusing"): a title the reader counted with no card finishes as *✓ {title} finished* with its Undo alone — even
+    set to *Leave them out*, nothing is said or written of cards — and its finish by itself's *Why?* says nothing of
+    cards either (UXDEBT-WINDOW row 4)."""
+    store, win, writer = real()
+    _finish_set(win, how)
+    assert win.moves.finish_how() == how
+    moved = rows_of(win)[2]
+    reader = win.services.library
+    assert not reader.has_cards(drag.ids_of(moved)), "the real store's seed: no card made"
+    win.moves.to_finished(moved, done=True)
+    card = win.toasts.card
+    assert card.base == strings.DRAG_FINISHED.format(title=moved.title)
+    assert [b.text() for b in card.buttons if not b.isHidden()] == [strings.TOAST_UNDO]
+    assert win.moves.toasted.why.line == strings.WHY_DONE["finish_bare"]
+    assert wait_until(lambda: all(store.item(i)["tier"] == "graduated" for i in drag.ids_of(moved)), 5)
+    settle(150)
+    assert all(store.item(i)["in_learning_order"] == 1 for i in drag.ids_of(moved)), "no cards write"
 
 
 def test_real_store_files_dropped_from_explorer_are_copied_and_placed(real, tmp_path):
@@ -3313,7 +3357,7 @@ def test_AD2_5_ctrl_z_while_a_finished_choice_waits_takes_the_choice_back_never_
     move_global(win, at)
     release_global(win, at)
     settle()
-    win.toasts.card.buttons[2].click()                                # *Take its new cards out*, waiting on the drop
+    win.toasts.card.buttons[1].click()                                # *Take its new cards out*, waiting on the drop
     QTest.keyClick(win, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     writer.free()
     settle(150)
@@ -3493,12 +3537,13 @@ def _holding(win, ids):
 def test_real_store_LM11b_G5_a_show_finished_inside_a_group_lands_in_finished_under_its_own_name(real, monkeypatch):
     """GW-2 ⭐ A on the real store: the first show's last episode marked while the second's wait — its watched written
     as any Done and the toast offers *Move <show> to Finished*. Pressed: only its four ids go, in one call, with the
-    Finished toast's Keep / Leave its new cards out (D14); they land in Finished as a run of their own show, and
+    Finished toast's *⏸ Leave its cards out* (D14, L5); they land in Finished as a run of their own show, and
     Current's row holds the second show's four, built by the view's own rule (its cover and work the second show's).
     Wrong, a finished show would sit in Current until the whole group is done — or the press would finish the second
     show unwatched too."""
     store, win, writer, first, second, row = _real_group(real)
     a, b = drag.ids_of(first), drag.ids_of(second)
+    _with_cards(store, win, a)
     show = row.episodes[3].show
     card = win.toasts.card
     assert card.base == strings.DONE_SHOW_IN_GROUP.format(show=show, n=4)
@@ -3520,7 +3565,7 @@ def test_real_store_LM11b_G5_a_show_finished_inside_a_group_lands_in_finished_un
     assert (kept.work_id, kept.cover.work_id, kept.group) == (second.work_id, second.work_id, False)
     assert not any(set(a) & {e.id for e in r.episodes} for r in rows_of(win))
     assert win.toasts.card.base == strings.DRAG_FINISHED.format(title=show)
-    win.toasts.card.buttons[2].click()                                # Leave its new cards out
+    win.toasts.card.buttons[1].click()                                # Leave its new cards out
     assert wait_until(lambda: all(store.item(i)["in_learning_order"] == 0 for i in a), 5)
     assert all(store.item(i)["in_learning_order"] == 1 for i in b)
 

@@ -225,8 +225,16 @@ def test_the_pop_shows_the_band_and_automatics_state(world):
     assert world.d.level.toolTip().startswith(strings.BAR_LEVEL_TIP.format(band="Rare"))
 
 
+def automation_off(win):
+    """D29 off, as its read on a worker would say (a read still on its way is dropped: `_d29_read`): the stale mark
+    and Generate's glow ask for a press only then (FRICTION-WINDOW L2)."""
+    win._d29_asked += 1
+    win._d29 = False
+
+
 def test_the_level_mark_follows_generate_and_the_journey(world):
     level = world.d.level
+    automation_off(world.win)
     world.controller.push(state=G.STALE)
     assert wait_until(lambda: level.mark == "stale")
     assert strings.LEVEL_MARKS["stale"] in level.toolTip()
@@ -244,6 +252,26 @@ def test_the_level_mark_follows_generate_and_the_journey(world):
     world.status.refresh_soon("journey")
     assert wait_until(lambda: level.mark == "journey")
     assert strings.LEVEL_MARKS["journey"] in level.toolTip()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_an_out_of_date_list_is_a_calm_soon_while_it_generates_by_itself(world, on):
+    """FRICTION-WINDOW L2 (Sonic 12-18: "things happen by themselves"): with D29 on, the journey keeper Generates by
+    itself seconds after a move, an arrival or a sync — so the button never glows "out of date · Click" for work already
+    lined up, and the ▾ carries no stale mark; off, both ask for the press as before. Switching it repaints at once."""
+    level, button = world.d.level, world.d.generate.button
+    if not on:
+        automation_off(world.win)
+    world.controller.push(state=G.STALE)
+    want = ("idle", strings.GENERATE_SOON, strings.GENERATE_SOON_TIP, None) if on else \
+        ("stale", strings.GENERATE, strings.GENERATE_STALE_TIP, "stale")
+    assert wait_until(lambda: (button.property("look"), button.text(), button.toolTip(), level.mark) == want)
+    assert button.isEnabled(), "a press still runs it now"
+    if on:
+        world.win._d29_read((world.win._d29_asked, False))     # the switch turned off: the glow comes back
+        assert (button.property("look"), level.mark) == ("stale", "stale")
+    button.click()
+    assert wait_until(lambda: world.controller.called("controller.request"))
 
 
 # --- laptop fixes: the journey opens only when asked (*Journey ↗* beside the level ▾) -------------------------------- #
@@ -704,6 +732,7 @@ def test_the_level_mark_shows_failed_over_stale_over_the_journey_all_at_once(wor
     assert wait_until(lambda: level.mark == "failed")
     arr = rgb_array(level.grab())
     assert count(arr, theme.STATUS["warn"], 12) > 0 and strings.LEVEL_MARKS["failed"] in level.toolTip()
+    automation_off(world.win)
     world.controller.push(state=G.STALE)
     assert wait_until(lambda: level.mark == "stale")
     assert count(rgb_array(level.grab()), theme.STATUS["warn"], 12) == 0

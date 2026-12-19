@@ -64,10 +64,10 @@ DEFAULT_SETTINGS = {
     "open_video_program": "",
     "open_book": "default",
     "open_book_program": "",
-    # When you finish something (Settings → Content; the mock's *When something is finished*, N7): "ask" — the toast
-    # asks *Keep* or *Leave its new cards out of your order* (D14) — or always "keep", or always "out" (the toast then
-    # says so, its Undo takes both back). Read by `finish_cards()`. Never in a signature.
-    "finish_cards": "ask",
+    # When you finish something (Settings → Content; the mock's *When something is finished*, N7): "keep" — its cards
+    # stay, the toast's one button *⏸ Leave its cards out* (FRICTION-WINDOW L5, 54 b: *Ask each time* and *Keep*
+    # retired) — or "out" (the toast says so, its Undo takes both back). Read by `finish_cards()`. Never in a signature.
+    "finish_cards": "keep",
     "target_language": "ja",
     # Chinese only: read the whole library as "s" (Simplified) or "t" (Traditional); "asis" leaves
     # every file's script as written. Files are never converted on disk (app/zh_script.py).
@@ -1118,15 +1118,15 @@ def mine_mode(settings, language=None) -> str:
     return "unknown" if connect_every_word(settings) else "list"
 
 
-FINISH_CARDS = ("ask", "keep", "out")
+FINISH_CARDS = ("keep", "out")
 
 
 def finish_cards(settings) -> str:
-    """*When you finish something* (`finish_cards`) as every finish reads it: "ask", "keep" or "out"; absent, a
-    hand-edited value no choice names, or no settings: "ask" (the toast's question, as before the setting). Takes a
+    """*When you finish something* (`finish_cards`) as every finish reads it: "keep" or "out"; absent, a hand-edited
+    value no choice names, an older "ask" (54 b retired it: the toast asks no more) or no settings: "keep". Takes a
     settings dict, a window's frozen copy, or None."""
     value = settings.get("finish_cards") if hasattr(settings, "get") else None
-    return value if value in FINISH_CARDS else "ask"
+    return value if value in FINISH_CARDS else "keep"
 
 
 def update_check_on(settings) -> bool:

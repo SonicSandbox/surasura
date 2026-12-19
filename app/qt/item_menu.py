@@ -725,10 +725,8 @@ class ItemActions(QObject):
             self.ask_rename_book(row)
         elif name == "ungroup":
             self.ungroup(row)
-        elif name == "same-show" and payload is not None:
-            self.ask_same_show(row, payload)
-        elif name == "join-show" and payload is not None:   # Kura-HJ: the same merge, no question (its toast's Undo)
-            self.same_show(row, payload)
+        elif name in ("same-show", "join-show") and payload is not None:   # Kura-HJ; FRICTION-WINDOW L7: the one
+            self.same_show(row, payload)                    # merge, no question either way (its toast's Undo)
         elif name.startswith(HOOKED) and callable(payload):     # TOP-UP: a row hook's entry
             payload()
 
@@ -1029,7 +1027,6 @@ class ItemActions(QObject):
             self._ask_remove(row, got)
 
     def _ask_remove(self, row, book):
-        n = len(row.episodes)
         ids = drag.ids_of(row)
         every = list(dict.fromkeys(list(book["ids"]) + list(ids))) if book and book.get("ids") else list(ids)
         if len(every) > len(set(ids)):                   # Kura-AB5: the whole book, its other rows' parts too
@@ -1038,17 +1035,14 @@ class ItemActions(QObject):
             yes, yes_tip = strings.ITEM_REMOVE_BOOK_YES, strings.ITEM_REMOVE_BOOK_YES_TIP
             check = strings.ITEM_REMOVE_BOOK_ONLY.format(k=f"{len(set(ids)):,}")
             check_tip = strings.ITEM_REMOVE_BOOK_ONLY_TIP
-        else:
-            title = strings.ITEM_REMOVE_ASK.format(title=row.title)
-            body = strings.ITEM_REMOVE_BODY_ONE if n == 1 else strings.ITEM_REMOVE_BODY.format(n=f"{n:,}")
-            yes = strings.ITEM_REMOVE_YES_ONE if n == 1 else strings.ITEM_REMOVE_YES.format(n=f"{n:,}")
-            yes_tip, check, check_tip, every = strings.ITEM_REMOVE_YES_TIP, None, None, None
+        else:                                            # FRICTION-WINDOW L8: one title, no question — its files
+            self.question = None                         # go to the trash for 30 days and the toast holds its Undo
+            return self.remove(row)
 
         def answered(said_yes):
             self.question = None
             if said_yes:
-                self.remove(row, None if every is None or card.checked else every,
-                            title=book.get("title") if every is not None and not card.checked else None)
+                self.remove(row, None if card.checked else every, title=None if card.checked else book.get("title"))
         card = confirm.ask(self.win, title, body, yes, yes_tip, default_no=True, danger=True, on_answer=answered,
                            check=check, check_tip=check_tip)
         self.question = card
@@ -1185,21 +1179,6 @@ class ItemActions(QObject):
             strings.ITEM_RENAME_CLEARED.format(title=row.title)
         return self.moves._give(drag.Ticket(words, (row.key,), drag.ids_of(row)),
                                 lambda t: self.writer.rename_piece(piece, name, label=t))
-
-    def ask_same_show(self, row, show):
-        """*Same show as…* › `show`: asked first (Cancel the default; Esc / Back / a click outside: nothing written)."""
-        if self.moves.refused() is not None:
-            return None
-
-        def answered(said_yes):
-            self.question = None
-            if said_yes:
-                self.same_show(row, show)
-        self.question = confirm.ask(
-            self.win, strings.ITEM_SAME_SHOW_ASK.format(b=row.title, a=show.title),
-            strings.ITEM_SAME_SHOW_BODY.format(b=row.title, a=show.title), strings.ITEM_SAME_SHOW_YES,
-            strings.ITEM_SAME_SHOW_YES_TIP.format(b=row.title, a=show.title), default_no=True, on_answer=answered)
-        return self.question
 
     def same_show(self, row, show):
         """`row`'s show made part of `show`: one `Writer.merge_works(show, [row's])` — the titles alone, `show`'s name

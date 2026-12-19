@@ -1,0 +1,127 @@
+{
+ "wireMagic": "pb3",
+ "pens": [
+  {}
+ ],
+ "wsWinStyles": [
+  {},
+  {
+   "mhModeHint": 2
+  }
+ ],
+ "wpWinPositions": [
+  {},
+  {
+   "apPoint": 7
+  }
+ ],
+ "events": [
+  {
+   "tStartMs": 0,
+   "dDurationMs": 29400,
+   "id": 1,
+   "wpWinPosId": 1,
+   "wsWinStyleId": 1
+  },
+  {
+   "tStartMs": 1000,
+   "dDurationMs": 2200,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "We've only got three days left until the school festival."
+    }
+   ]
+  },
+  {
+   "tStartMs": 3500,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Were you actually listening in second period?"
+    }
+   ]
+  },
+  {
+   "tStartMs": 6400,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Sorry, I was spacing out and didn't notice."
+    }
+   ]
+  },
+  {
+   "tStartMs": 9200,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Will you help me get ready for the festival?"
+    }
+   ]
+  },
+  {
+   "tStartMs": 12000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "I might be late today, actually."
+    }
+   ]
+  },
+  {
+   "tStartMs": 15000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Two cannons for the display stood in a row in the schoolyard."
+    }
+   ]
+  },
+  {
+   "tStartMs": 18000,
+   "dDurationMs": 2300,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "I finally understood what the teacher meant."
+    }
+   ]
+  },
+  {
+   "tStartMs": 21000,
+   "dDurationMs": 2500,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "I'll paint the festival sign, okay?"
+    }
+   ]
+  },
+  {
+   "tStartMs": 24000,
+   "dDurationMs": 2600,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Let's all decide on the colour of the sign together."
+    }
+   ]
+  },
+  {
+   "tStartMs": 27000,
+   "dDurationMs": 2400,
+   "wWinId": 1,
+   "segs": [
+    {
+     "utf8": "Before I knew it, it was already dark outside."
+    }
+   ]
+  }
+ ]
+}

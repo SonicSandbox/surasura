@@ -2341,16 +2341,14 @@ class ArrivalsTray(motion.Overlay):
             give_place(moves, self._placed_words([arrival], name, arrival.title), ids, name)
 
     def finish(self, title, ids):
-        """To Finished (`place(…, "finished")`) and the finish toast's choice, D14 (IK-11), as Settings' *When you
-        finish something* says — W3.1a's `DragController.finish_choice`, through the arrivals' own command."""
+        """To Finished (`place(…, "finished")`) and the finish toast, *✓ {title} finished* with its Undo —
+        FRICTION-WINDOW L5 (54 b): an arrival has no cards, so no cards line and no button (`finish_choice`'s None)."""
         from app.qt import drag
         moves = self._moves()
-        how = moves.finish_how()
-        template = strings.FINISHED_OUT[strings.DRAG_FINISHED] if how == "out" else strings.DRAG_FINISHED
-        ticket = drag.Ticket(template.format(title=title), (), ids)
+        ticket = drag.Ticket(drag.finish_words(None).format(title=title), (), ids)
         if moves._give(ticket, lambda t: moves.writer.place(list(ids), "finished", label=t), toast=False) is None:
             return
-        moves.finish_choice(ticket, ids, title, how=how, anki=False)
+        moves.finish_choice(ticket, ids, title, how=None, anki=False)
 
     def all_to_finished(self):
         """*Already watched › ✓ All to Finished* (A2 behaviour 100): every watched arrival recorded, in one command, with D14's
@@ -2370,24 +2368,15 @@ class ArrivalsTray(motion.Overlay):
             self.mine_too(ids)
 
     def ask_remove(self, arrival):
-        from app.qt import confirm, drag
-        n = len(arrival.item_ids)
-        one = n == 1
+        from app.qt import drag
         moves = self._moves()
         ids = list(arrival.item_ids)
-
-        def answered(yes):
-            self.question = None
-            if not yes or moves.refused() is not None:
-                return
-            ticket = drag.Ticket(strings.TRAY_REMOVED.format(title=arrival.title), ids=ids)
-            ticket.buttons = removed_door(self.win)             # Kantan-B4: the way to Put back, at the Remove
-            moves._give(ticket, lambda t: moves.writer.remove(ids, label=t))
-        self.question = confirm.ask(
-            self.win, strings.TRAY_REMOVE_TITLE.format(title=arrival.title),
-            strings.TRAY_REMOVE_BODY_ONE if one else strings.TRAY_REMOVE_BODY.format(n=n),
-            strings.TRAY_REMOVE_YES_ONE if one else strings.TRAY_REMOVE_YES.format(n=n), strings.TRAY_REMOVE_YES_TIP,
-            default_no=True, danger=True, on_answer=answered)
+        self.question = None                     # FRICTION-WINDOW L8: one title, no question — the trash for 30 days,
+        if moves is None or moves.refused() is not None:     # the toast's Undo and its way to Put back
+            return None
+        ticket = drag.Ticket(strings.TRAY_REMOVED.format(title=arrival.title), ids=ids)
+        ticket.buttons = removed_door(self.win)                 # Kantan-B4: the way to Put back, at the Remove
+        return moves._give(ticket, lambda t: moves.writer.remove(ids, label=t))
 
     def folder_of(self, arrival):
         """(A worker.) The folder *Open its folder* opens: the content's own (`own_folder`, a7) -> (folder, how)."""

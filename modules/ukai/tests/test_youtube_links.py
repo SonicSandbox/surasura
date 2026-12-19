@@ -125,8 +125,19 @@ def test_a_body_that_isnt_the_contracts_is_a_400(run):
     for body in ({"urls": LINKS}, {"schema": 2, "urls": LINKS}):
         assert _ask(d, body)[0] == 400
     assert _ask(d, None, raw=b"[1, 2]")[0] == 400
-    assert _ask(d, None, raw=b"{" + b" " * youtube.MAX_BODY + b"}")[0] == 413, "read no further than 64 KB"
+    assert _too_large(d, youtube.MAX_BODY + 1).startswith(("HTTP/1.0 413", "HTTP/1.1 413")), "read no further"
     assert started == []
+
+
+def _too_large(d, length):
+    """A body past the route's cap, announced by its Content-Length: refused before a byte of it is read (UKAI-CAPTIONS
+    raised the cap to the door's 4 MB, so the body itself is never sent)."""
+    with socket.create_connection((door.HOST, d.ext_port), timeout=10) as s:
+        s.sendall((f"POST /v1/youtube HTTP/1.1\r\nHost: {door.HOST}:{d.ext_port}\r\nOrigin: {ORIGIN}\r\n"
+                   f"{door.EXT_TOKEN_HEADER}: {TOKEN}\r\nContent-Type: application/json\r\n"
+                   f"Content-Length: {length}\r\n\r\n{{").encode())
+        s.shutdown(socket.SHUT_WR)
+        return s.recv(4096).decode("utf-8", "replace")
 
 
 def test_links_sent_again_while_their_run_goes_on_start_no_second_run(run):

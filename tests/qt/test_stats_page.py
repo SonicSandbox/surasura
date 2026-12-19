@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("PyQt6")
 
-from app.qt import settings_catalog, shell, strings, windows
+from app.qt import stats_parts, settings_catalog, shell, strings, windows
 from app.qt import stats_page
 from app.qt.stats_page import StatsPage
 from app.services import stats
@@ -438,8 +438,13 @@ def test_hours_draws_its_readout_months_kinds_and_in_finished_by_title(main, mon
     hours = page.sections["hours"]
     # In Current: 夜市の味's 0.4 h less its 0.2 h already In Finished, and こころ's 3.0 (round 6: never counted twice)
     assert _texts(hours.readout.cells) == ["≈ 12.5 h", "≈ 3.2 h", "≈ 2.0 h", "≈ 4.2 h"]
+    done = [t for t in TITLES + [READING] if t["status"] == "finished"]
+    partly = [t for t in TITLES + [READING] if t["status"] != "finished" and t["finished_hours"] > 0]
     assert hours.readout.cells[2][2].text() == strings.STATS_IN_FINISHED + " · " + \
-        strings.STATS_N_TITLES[1].format(n=2), "a show half in Finished is one of them"
+        stats_parts.plural(strings.STATS_N_TITLES, len(done)).format(n=len(done)), \
+        "FRICTION-WINDOW L6: titles finished, the strip's one count"
+    assert partly and all(t["title"] in hours.readout.cells[2][0].toolTip() for t in partly), \
+        "a show half in Finished is named in the cell's tip"
     assert hours.months.bars.months[-1] == ["2026-12", 2.5] and len(hours.months.bars.months) == 12
     assert [name.text() for name, _b, _f in hours.kinds.lines] == ["Reading", "Films", "Shows"], "a 0 left out"
     figures = [f.text() for _n, _b, f in hours.kinds.lines]

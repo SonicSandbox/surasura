@@ -153,6 +153,18 @@ def test_the_read_counts_the_decks_sharing_its_options_group_and_says_none_when_
     assert options.read_new_per_day({}, DECK).shared_with is None
 
 
+def test_a_count_anki_answers_short_or_with_no_deck_in_the_group_says_none(anki, monkeypatch):
+    """C2: a `multi` answering fewer parts than decks asked, or no deck naming the group (the deck's own read and the
+    count disagree) is Anki not saying — the question asks, never a "just this deck" that isn't sure."""
+    anki.groups[JA_DECK] = copy.deepcopy(GROUP)                         # two decks in the group: one part answered
+    real = options.anki_connect.multi
+    monkeypatch.setattr(options.anki_connect, "multi", lambda actions, *a, **k: real(actions, *a, **k)[:1])
+    assert options.read_new_per_day({}, DECK).shared_with is None
+    monkeypatch.setattr(options.anki_connect, "multi",
+                        lambda actions, *a, **k: [{"result": dict(GROUP, id=99), "error": None} for _ in actions])
+    assert options.read_new_per_day({}, DECK).shared_with is None
+
+
 def test_a_japanese_deck_name_reaches_anki_as_written():
     anki = FakeAnki(decks=(JA_DECK,))
     with mock.patch("urllib.request.urlopen", anki):

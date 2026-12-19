@@ -43,6 +43,9 @@ def _connect(language, n):
     return {"jobs": [], "gaps": [], "needs": [], "swaps": {"made": list(reversed(made)), "waits": [], "asks": []}}
 
 
+_SEEN_WINDOW = NeedsYou._seen_window      # (the real rule, before `_swap_cards` stands in for it)
+
+
 @pytest.fixture(autouse=True)
 def _swap_cards(monkeypatch):
     # FRICTION-SETTINGS UXC 1: a swap seen is a toast, its card gone; these tests press the card's own buttons, which a
@@ -350,3 +353,18 @@ def test_a_swap_that_fell_back_with_its_reason_is_still_a_counted_card_and_no_to
     card = next(e for e in ny.entries if e.kind == service.SWAPPED)
     others = tuple(e for e in ny.shown_entries() if e.key != card.key)
     assert card.unseen and ny.counts()[1] > service.badge(others) and told == []
+
+
+def test_a_toast_is_seen_only_in_a_shown_window_never_a_minimised_or_hidden_one(world):
+    # (C5) the rule a news toast waits on: a minimised or hidden window would say an Undo to no one
+    win, ny = world("ja", _connect("ja", 1))
+    win.showNormal()
+    settle(ny)
+    assert _SEEN_WINDOW(ny) is True
+    win.showMinimized()
+    settle(ny)
+    assert _SEEN_WINDOW(ny) is False
+    win.showNormal()
+    win.hide()
+    settle(ny)
+    assert _SEEN_WINDOW(ny) is False

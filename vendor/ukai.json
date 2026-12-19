@@ -14,7 +14,7 @@
   "popup/mining.js": "bb36ba9eab5d930cade40e9eca257dbdb9f1d3892f7bb5fa615b52ee407de8bb",
   "popup/pair.js": "c9018496d28ec670c05edf669589b35aeac1b3d1b2b3643f4a0968fa1c442755",
   "popup/popup.html": "9aba1e5fe6ee818846d39904d9351962b084b5fa3c08bd6dfc756339f975327c",
-  "popup/popup.js": "c94ebb34b1314aafa1a4737ddebe4fa63aaba56badd6f3a2d947eb4ee8d59754",
+  "popup/popup.js": "ed9f44e4015c6f724fd609b91196d41285794b3ae934bcddf409a14b20ce256b",
   "popup/score.js": "9bdcf4fc2069e6a5c304a6b76842929335e90f6a9dd5d70b3937cf13a9ca9142",
   "popup/words.js": "30b593c309c60947e225fdd97f6c2bd4af2a8374365b043bc1d11b5794bfb55b",
   "src/auto.js": "af3642c310c762ee310fcc0118263c87e8c03cdb7762e934491dd12bcca75025",
@@ -34,7 +34,7 @@
   "src/sites/netflix.js": "81ebb17122c4fb390979fd03de56200d26238d5630bdad9a303ab31408485a30",
   "src/sites/netflix_page.js": "9b38849d7428e92da5472def9efd8003ae068d762b275729bf869631434171c4",
   "src/sites/youtube_page.js": "9029a6912dfbbfbb4f213eddeecec6b6ec9c31f79d378383fb766c22ff8b3a65",
-  "src/stats.js": "db7662febf7a0bc9eee8c90d02418c0bf2530469afb940043e6ca4b1a2814d10",
+  "src/stats.js": "e12a0b3d6bdd8acee03b804b78a32be3fee43a514ff9ea987e7295d7c815ddb4",
   "src/walk.js": "3d76d947e50d0b3b3946beaffeca0dde4c0b6fb484bb9ffcc0f929525c8dc196",
   "src/watch_log.js": "2e836c8550c6a1b91482a9be83eb55d91ccd821d9fd96825ec2ee2d384174cc9",
   "src/youtube.js": "85b5d9352cc6b2349a0740dbe576f4d8441fb46e1378d563e5e449f685840c93",
@@ -47,7 +47,7 @@
   "ui/ukai.css": "4561510b61a208df7dc1e91dd61fd900e42e05ad737a05722f7894c2697a27c1"
  },
  "ukai": {
-  "commit": "fcc43bfcdac4eb108f28efeddad590a326e75be5",
+  "commit": "3775d2199842da04714da416f262bf8ed154ef75",
   "id": "anmealdhabopknliojdjdmpnlndimgac",
   "repo": "https://github.com/SonicSandbox/ukai",
   "version": "0.2.0"

@@ -21,7 +21,8 @@ RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 def _place_before(line_text, spelling, found, unit=None):
     """`lineup.place` as a Python pass over the cues for each word — the reference (BOOK-ONCE's old pass; since
     LINEUP-NEAREST with its order: the first cue that is the line or the first of its cues in a row saying it whole,
-    else the first cue holding it, else the one place saying the most of it — `near_walk`)."""
+    else the first cue holding it, else the one place saying the most of it — `near_walk`; since LINEUP-CUT the card
+    is cut from that place's cues first to last, any length, as the ▶ plays them: `pick_walk`)."""
     MIN_CHARS, clean = lineup.MIN_CHARS, lineup.clean
     hold = clean(spelling)
     if isinstance(unit, int) and not isinstance(unit, bool):
@@ -41,13 +42,17 @@ def _place_before(line_text, spelling, found, unit=None):
     cue = found[k]
     if cue.text == want or (len(want) >= MIN_CHARS and want in cue.text):
         return cue if not hold or hold in cue.text else None
-    run = [cue]
-    for nxt in found[k + 1:]:
-        if not nxt.text or nxt.text not in want or len(nxt.text) < MIN_CHARS:
-            break
-        run.append(nxt)
-    holding = [c for c in run if not hold or hold in c.text]
-    return holding[0] if len(holding) == 1 else None
+    _a, _b, _ks, lo, hi = best[0]
+    return pick_walk(found[lo:hi + 1], hold)
+
+
+def pick_walk(cues, hold):
+    """LINEUP-CUT's pick as a plain walk — the reference: of a sentence's cues, the one holding `hold` among those
+    MIN_CHARS or longer; none of those → the one among the short ones; two at a step → None (B-14)."""
+    long = [c for c in cues if len(c.text) >= lineup.MIN_CHARS and (not hold or hold in c.text)]
+    short = [c for c in cues if len(c.text) < lineup.MIN_CHARS and (not hold or hold in c.text)]
+    hits = long or short
+    return hits[0] if len(hits) == 1 else None
 
 
 def _book_cues(language, names):
@@ -185,9 +190,10 @@ def test_a_card_with_no_letters_in_its_sentence_never_takes_a_no_letters_cue(boo
     assert all(got[n["noteId"]].kind == ss.AUDIOBOOK for n in notes[1:])
 
 
-def test_the_walks_own_edges_a_short_cue_ends_a_run_a_cue_is_its_own_line_the_first_answer_and_a_shared_unit():
-    """Hand-made books for the walk's edges (each answer the old pass's too): a run of the sentence's cues ends at a
-    short cue (はい); a cue that is the sentence answers itself though a later cue sits inside it; the sentence's own cue
+def test_the_walks_own_edges_a_short_cue_never_ends_a_run_a_cue_is_its_own_line_the_first_answer_and_a_shared_unit():
+    """Hand-made books for the walk's edges (each answer the old pass's too): a run of the sentence's cues goes on past
+    a short cue (はい; before LINEUP-CUT it ended there: the first cue answered for the whole line, and a word of the
+    last cue had no clip) — no word and two long cues is no answer, the last cue's word its own cue; a cue that is the sentence answers itself though a later cue sits inside it; the sentence's own cue
     answers though a cue inside it comes earlier in the book (before LINEUP-NEAREST the earlier one did: another line's
     words); a unit on two cues names only the first."""
     def book_of(*texts, units=None):
@@ -195,7 +201,9 @@ def test_the_walks_own_edges_a_short_cue_ends_a_run_a_cue_is_its_own_line_the_fi
                 for k, t in enumerate(texts)]
     x, yes, z = "今日はとても良い天気ですね", "はい", "明日も晴れるといいですね"
     found = book_of(x, yes, z)
-    assert lineup.place(x + yes + z, None, lineup.Book(found)) == found[0] == _place_before(x + yes + z, None, found)
+    assert lineup.place(x + yes + z, None, lineup.Book(found)) is None is _place_before(x + yes + z, None, found)
+    assert lineup.place(x + yes + z, "明日", lineup.Book(found)) == found[2] == _place_before(x + yes + z, "明日", found)
+    assert lineup.place(x + yes + z, "はい", lineup.Book(found)) == found[1] == _place_before(x + yes + z, "はい", found)
     whole, part = "本当にありがとうございました", "ありがとうございました"
     found = book_of(whole, part)
     assert lineup.place(whole, None, lineup.Book(found)) == found[0] == _place_before(whole, None, found)

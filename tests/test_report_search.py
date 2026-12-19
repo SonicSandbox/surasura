@@ -6,14 +6,12 @@ Two halves:
   in (食べ, 食べた …). It is what lets a search for 食べた find the 食べる card from real data rather
   than a guessed de-inflection. Measured on the live library when this was written: 342 of 3,704
   priority rows had a surface form that never appeared literally in their own Context 1.
-* **Template** — the tab itself, in `templates/web_app.html`. There is no JS engine in this suite
-  (node isn't installed), so, as with the other report features, the template is held to string
-  contracts, and the two pieces of matching logic that decide results are mirrored in Python below.
-  The behaviour was verified end to end in headless Edge against the real 42 MB report.
+* **Page** — the journey page's search folds the query and each word's spellings (its lemma, spelling,
+  readings and Forms) one way: `fold`, mirrored in Python below (there is no JS engine in this suite).
+  The old page's 🔍 tab (`templates/web_app.html`) retired with that page (WEBAPP-RETIRE, 3.0.29).
 """
 import csv
 import os
-import re
 import sys
 import unicodedata
 from collections import Counter
@@ -25,7 +23,6 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import analyzer
-from app.unicode_ranges import HAN
 
 
 # --------------------------------------------------------------------------- #
@@ -208,12 +205,10 @@ def _sig_args():
     return SimpleNamespace()
 
 
-def _fake_templates(tmp_path, page_text, web_text="<p>予告</p>"):
-    """The journey page's folder (`templates/journey/`, what the render signature hashes since J-RETIRE) and the
-    YouTube preview's page beside it."""
+def _fake_templates(tmp_path, page_text):
+    """The journey page's folder (`templates/journey/`, what the render signature hashes since J-RETIRE)."""
     (tmp_path / "templates" / "journey").mkdir(parents=True, exist_ok=True)
     (tmp_path / "templates" / "journey" / "page.html").write_text(page_text, encoding="utf-8")
-    (tmp_path / "templates" / "web_app.html").write_text(web_text, encoding="utf-8")
     return lambda rel: str(tmp_path / rel)
 
 
@@ -225,8 +220,6 @@ def test_render_signature_changes_when_the_template_changes(tmp_path):
     with patch("app.analyzer.get_resource", side_effect=_fake_templates(tmp_path, "<p>新版</p>")):
         after = analyzer.compute_render_signature(_sig_args())
     assert before != after
-    with patch("app.analyzer.get_resource", side_effect=_fake_templates(tmp_path, "<p>新版</p>", "<p>別</p>")):
-        assert analyzer.compute_render_signature(_sig_args()) == after,             "the YouTube preview's page (web_app.html) is not the journey's: it re-renders nothing"
 
 
 def test_render_signature_is_stable_when_nothing_changes(tmp_path):
@@ -248,106 +241,6 @@ def test_the_template_fingerprint_is_render_only_not_analysis():
     assert "_template_fingerprint" not in inspect.getsource(analyzer.run_signature_parts)
 
 
-# --------------------------------------------------------------------------- #
-# Template contract (string pins — there is no JS engine in this suite)
-# --------------------------------------------------------------------------- #
-
-@pytest.fixture
-def web_html(project_root):
-    with open(os.path.join(project_root, "templates", "web_app.html"), encoding="utf-8") as f:
-        return f.read()
-
-
-def _rs_css(web_html):
-    start = web_html.index("/* --- Report Search")
-    return web_html[start:web_html.index("/* --- Priority Filter", start)]
-
-
-def test_the_tab_button_uses_the_exact_onclick_form_switchmaintab_looks_up(web_html):
-    """switchMainTab finds its button with an attribute selector on this exact string; any other
-    form throws on null.classList the moment the tab is clicked."""
-    assert "onclick=\"switchMainTab('search')\"" in web_html
-    assert 'aria-label="Search"' in web_html
-
-
-def test_the_search_view_has_a_word_list_container(web_html):
-    """Card hotkeys target `.view.active .word-list-container` — this is what makes Space / arrows /
-    z / v work on search results with no handler changes."""
-    view = web_html[web_html.index('<div id="view-search" class="view">'):]
-    view = view[:view.index("</div>\n    </div>")]
-    assert 'class="word-list-container" id="rs-results"' in view
-    assert '<input id="rs-input" type="search"' in view
-
-
-def test_no_identifier_collides_with_the_online_lookup(web_html):
-    """searchWord / isSearch / .btn-search / #hint-search belong to the Nadeshiko button and are
-    pinned by tests/test_word_search_button.py."""
-    assert web_html.count("function searchWord(") == 1
-    assert web_html.count("const isSearch =") == 1
-    assert not re.search(r"function (search|isSearch)\w*\(", web_html.replace("function searchWord(", ""))
-    for name in re.findall(r"function (rs\w+)\(", web_html):
-        assert name.startswith("rs")
-
-
-def test_the_input_restores_the_caret_the_body_hides(web_html):
-    """body{caret-color:transparent} would leave the search box with an invisible caret."""
-    css = _rs_css(web_html)
-    rule = css[css.index("#rs-input {"):]
-    rule = rule[:rule.index("}")]
-    assert "caret-color: var(--primary)" in rule
-    assert "cursor: text" in rule
-
-
-def test_search_styles_use_only_theme_variables(web_html):
-    """modern-light is a light theme; a hard-coded white would vanish on it."""
-    css = _rs_css(web_html)
-    assert "#fff" not in css.lower()
-    assert "rgba(255" not in css.replace(" ", "")
-    assert "var(--surface)" in css and "var(--primary)" in css
-
-
-def test_the_show_filter_never_hides_a_search_result(web_html):
-    assert 'body[class*="filter-"] #view-search .card' in _rs_css(web_html)
-
-
-def test_slash_opens_search_and_is_not_typed(web_html):
-    block = web_html[web_html.index("`/` opens the search tab"):]
-    block = block[:block.index("return;")]
-    assert "e.key === '/'" in block
-    assert "e.preventDefault();" in block
-    assert "rsOpen();" in block
-    assert "e.target.tagName !== 'INPUT'" in block
-
-
-def test_slash_is_listed_in_the_hotkey_reference(web_html):
-    hint = web_html[web_html.index('<div id="nav-hint">'):web_html.index("</header>")]
-    assert "<b>/</b> : Search This Report" in hint
-
-
-def test_the_ime_owns_enter_and_escape_while_composing(web_html):
-    """Enter confirms a Japanese IME conversion. Without this guard it would also run the search and
-    blur the box mid-word."""
-    assert "if (e.isComposing || e.keyCode === 229) return;" in web_html
-
-
-def test_the_index_guards_against_nan_fields(web_html):
-    """pandas NaN survives decompression as a JS number; escapeHtml(NaN) throws."""
-    build = web_html[web_html.index("function rsBuildIndex()"):web_html.index("function rsMark(")]
-    assert "typeof row.Word !== 'string'" in build
-    assert "typeof row.Forms === 'string'" in build
-    assert "typeof k === 'string'" in build
-
-
-def test_session_ignored_words_are_skipped(web_html):
-    run = web_html[web_html.index("function rsRun("):web_html.index("function rsSearchFor(")]
-    assert "!ignoredWords.has(e.row.Word)" in run
-
-
-def test_the_hash_deep_link_is_wired(web_html):
-    assert "location.hash.startsWith('#search=')" in web_html
-    assert "rsFromHash();" in web_html
-
-
 def test_generated_report_carries_forms_to_the_browser():
     """The column must survive into the journey page's word record (its 5th cell, what its search folds in), not
     just the CSV (the old page's {keys, rows} payload before J-RETIRE)."""
@@ -363,29 +256,23 @@ def test_generated_report_carries_forms_to_the_browser():
 
 
 # --------------------------------------------------------------------------- #
-# Python mirror of the two matching rules (precedent: test_context_display_trim.py)
+# Python mirror of the page's fold
 # --------------------------------------------------------------------------- #
 
 def rs_norm(s):
-    """Mirror of rsNorm: NFKC, katakana -> hiragana, lower-case."""
-    if not isinstance(s, str):
-        return ""
-    s = unicodedata.normalize("NFKC", s).strip()
+    """Mirror of the journey page's `fold` (a Japanese page): NFKC, katakana -> hiragana, lower-case."""
+    s = unicodedata.normalize("NFKC", s if isinstance(s, str) else "")
     s = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in s)
     return s.lower()
 
 
-def rs_keep_needle(s):
-    """Mirror of rsKeepNeedle: a kanji is any Han character (app/unicode_ranges.py)."""
-    return bool(re.search(f"[{HAN}]", s)) or len(s) >= 3
-
-
-def test_the_mirrors_match_the_template(web_html):
-    """If either JS rule changes, this fails until the mirror above is updated with it."""
-    assert "s.normalize('NFKC').trim()" in web_html
-    assert ".replace(/[\\u30A1-\\u30F6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))" in web_html
-    assert ("return /[々〇\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u{20000}-\\u{3FFFF}]/u.test(s) "
-            "|| s.length >= 3;") in web_html
+def test_the_mirror_matches_the_page(project_root):
+    """If the page's rule changes, this fails until the mirror above is updated with it."""
+    with open(os.path.join(project_root, "templates", "journey", "page.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert 'const fold = (s) => kana(String(s || "").normalize("NFKC")).toLowerCase();' in page
+    assert ('function kana(s) { return LANG === "ja" ? String(s || "").replace(/[\\u30a1-\\u30f6]/g, (c) => '
+            'String.fromCharCode(c.charCodeAt(0) - 0x60)) : String(s || ""); }') in page
 
 
 def test_a_hiragana_query_matches_a_katakana_reading_and_back():
@@ -398,22 +285,16 @@ def test_half_and_full_width_normalise_together():
     assert rs_norm("ＳＮＯＷ") == rs_norm("snow")
 
 
-def test_variant_needles_keep_kanji_stems_and_drop_short_kana():
-    """Kana stems like し / さ / で (forms of する / だ) would hit nearly every sentence."""
-    assert rs_keep_needle("食べ")
-    assert rs_keep_needle("仕方な")
-    assert rs_keep_needle("ください")
-    for stem in ("し", "さ", "で", "いっ"):
-        assert not rs_keep_needle(stem)
-    # A kanji is any Han character (app/unicode_ranges.py): 〇, and 𠮟 past U+FFFF, which String.length
-    # counts as 2 — short of 3, so only the kanji test keeps it.
-    assert rs_keep_needle("〇") and rs_keep_needle("𠮟")
 
 
-def test_primary_is_an_exact_match_not_a_prefix():
-    """D3: what the user typed, exactly. 食べ alone does not primary-match 食べる unless 食べ is one
-    of that row's real Forms."""
-    keys_without_form = {rs_norm(k) for k in ("食べる", "食べる", "タベル")}
-    keys_with_form = keys_without_form | {rs_norm("食べ")}
-    assert rs_norm("食べ") not in keys_without_form
-    assert rs_norm("食べ") in keys_with_form
+def test_a_query_finds_a_word_by_any_part_of_its_spellings_readings_or_forms(project_root):
+    """The page's search: the query folded and trimmed, found inside each word's folded index line (its lemma,
+    spelling, reading, kana and Forms joined) — so 食べよ finds 食べる by its Forms, たべ by its reading."""
+    with open(os.path.join(project_root, "templates", "journey", "page.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert "q = fold(q).trim();" in page and "if (a[j].includes(q))" in page
+    assert 'fold([w[0], w[1], w[2], w[3], ...(Array.isArray(w[4]) ? w[4] : [])].join("\\u0001"))' in page
+    line = rs_norm("\u0001".join(["食べる", "", "タベル", "", "食べ", "食べよ"]))
+    for query in ("食べよ", " たべ ", "ﾀﾍﾞﾙ"):
+        assert rs_norm(query).strip() in line, query
+    assert rs_norm("飲む").strip() not in line

@@ -2960,6 +2960,20 @@ class Numbers:
             self._publish(table, changed)
         self._call_change()
 
+    def _marks_since(self, run_signature, plan_ns):
+        """FIRST-START: the time the plan's Generate read the marks (`analyzer.MARKS_READ_META`, kept beside its run's
+        signature), or the plan's own time (`plan_ns`) when that isn't this plan's run — before, a mark made while the
+        Generate ran was older than its plan, so the word showed as new again until the follow-up Generate."""
+        try:
+            from app import analyzer, token_index
+            kept = token_index.read_meta_text(self.language, analyzer.MARKS_READ_META) or ""
+            signature, _, ns = kept.rpartition("|")
+            if run_signature and signature == run_signature:
+                return min(int(ns), plan_ns)
+        except Exception as e:
+            print(f"Window numbers: when the marks were read couldn't be read: {e!r}")
+        return plan_ns
+
     def _marked_now(self, since_ns=None):
         """The words marked Known or Ignore since the plan (`since_ns`, its time; an empty set when they can't be
         read)."""
@@ -3140,11 +3154,13 @@ class Numbers:
         if why is not None:
             self._set(None, self._kept(counts), why, key)
             return
+        run_signature = plan.header.get("run_signature")
         try:
             eng = plan_engine.Engine(plan, ids, numbers_only=True)  # an i+1 plan: its numbers (row 36)
             del plan                                # the per-file lines go: the engine keeps its own tables
             eng._numbers(order)
-            marked = self._marked_now(key[0])       # Kotoba-K: words marked since the plan, out of it at once
+            marked = self._marked_now(self._marks_since(run_signature, key[0]))   # Kotoba-K: words marked since the
+            #                                         plan's Generate read them (FIRST-START), out of it at once
             if marked:
                 eng.leave_out(marked)
         except plan_engine.PlanError as e:

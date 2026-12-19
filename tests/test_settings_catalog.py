@@ -988,6 +988,7 @@ def _credits_before_the_move():
 # Lines added to the credits since 2.4, each with the data it credits (a new shipped table must be credited).
 ADDED_SINCE_2_4 = (
     "• KANJIDIC2 (EDRDG), with JMdict and CC-CEDICT — CC BY-SA 4.0: the journey's English meanings and each kanji's meanings and readings (app/gloss_ja_data.py, app/gloss_zh_data.py, app/kanji_data.py). Those tables are shared under the same licence.\n",
+    "• OpenJLPT 0.3.0 — its contributors (from Jonathan Waller's JLPT lists, CC BY, and JMdict / KANJIDIC2), CC BY-SA 4.0: the JLPT levels of words and grammar points on the Stats page, and with JMdict the loanwords Your words offers (app/jlpt_data.py). That table is shared under the same licence. There is no official JLPT list: the levels are the community's.\n",
 )
 
 

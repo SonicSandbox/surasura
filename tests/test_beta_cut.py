@@ -76,6 +76,8 @@ def test_a_beta_on_a_landed_trains_tested_tree_with_only_its_release_files_is_pr
                                                       "conclusion": None}]}))}, "core 1"),
     ({("git", "diff", "--name-only"): (0, "app/__init__.py\napp/analyzer.py\n")}, "app/analyzer.py"),
     ({("git", "diff", "--name-only"): (0, "app/assets/whats_new/3.0.29.json\n")}, "whats_new/3.0.29.json"),
+    ({("git", "diff", "--name-only"): (0, "app/__init__.py\napp/qt/shell.py\n")}, "app/qt/shell.py"),
+    ({("git", "diff", "--name-only"): (0, "docs/releases/RELEASE_v3.0.29.md\n")}, "RELEASE_v3.0.29.md"),   # another's
     ({("git", "show"): (0, '__version__ = "3.0.29"\n')}, "not 3.0.30"),
     ({("git", "show"): (0, '__version__ = "3.0.30"\n__version__ = "3.0.31"\n')}, "not 3.0.30"),   # the last binds
 ])
@@ -195,6 +197,7 @@ def test_the_promote_record_passes_only_whole_and_only_for_its_own_commit():
     assert not B.promote_ok(B.promote_record(BETA, []), BETA)
     assert not B.promote_ok(text.replace("2/2", "1/2"), BETA) and not B.promote_ok("", BETA)
     assert not B.promote_ok(f"commit {BETA}\nPROMOTE: 3/3 PASS\n", BETA)                # counts no check at all
+    assert not B.promote_ok(f"commit {BETA}\nPASS R1: ok\nPROMOTE: 2/2 PASS\n", BETA)   # counts a check not there
     assert not B.promote_ok(f"commit {BETA}\nFAIL R1: boom\ncommit {BASE}\nPROMOTE: 1/1 PASS\n", BETA)
 
 

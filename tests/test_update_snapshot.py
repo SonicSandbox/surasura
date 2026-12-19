@@ -175,7 +175,8 @@ def _old_copy(backups, to_version, at, newer=(), from_version="3.0.29", name=Non
 def test_the_newest_ten_copies_stay_and_the_one_before_a_format_change_is_never_removed(tmp_path, monkeypatch):
     """OPEN 63 (4), Sonic 2026-12-18: the newest 10 copies + the one kept before an update that moved a data format
     (the only copy in the older format: never removed); older ones go. A folder that isn't one of keep's own whole
-    copies (the learner's, one without a readable snapshot.json) is never counted or touched."""
+    copies (the learner's, even one holding a copied snapshot.json; one without a readable snapshot.json) is never
+    counted or touched."""
     backups = tmp_path / "Backups"
     monkeypatch.setattr(snap, "backups_dir", lambda: str(backups))
     monkeypatch.setattr(snap, "_sources", lambda languages=snap.LANGUAGES: [])
@@ -184,6 +185,7 @@ def test_the_newest_ten_copies_stay_and_the_one_before_a_format_change_is_never_
     learners = backups / "before-the move (mine)"
     learners.mkdir()
     (learners / "notes.txt").write_text("宮沢賢治の本", encoding="utf-8")
+    copied = _old_copy(backups, "3.0.25", "20261001-120000", name="my copy of 3.0.25")  # keep's shape, theirs
     unreadable = backups / "before-3.0.10-20261001-120000"
     unreadable.mkdir()
     (unreadable / snap.SNAPSHOT_NAME).write_text("{half", encoding="utf-8")
@@ -191,7 +193,7 @@ def test_the_newest_ten_copies_stay_and_the_one_before_a_format_change_is_never_
     kept = sorted(os.listdir(backups))
     assert os.path.basename(made) in kept and len([n for n in kept if n.startswith("before-3.0.")]) == 12
     assert not old[0].exists() and not old[1].exists() and all(c.exists() for c in old[2:])
-    assert before_format.exists() and learners.exists() and unreadable.exists()
+    assert before_format.exists() and learners.exists() and unreadable.exists() and copied.exists()
     assert not [n for n in kept if n.endswith(".part")]
 
 

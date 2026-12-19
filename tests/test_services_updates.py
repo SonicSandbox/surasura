@@ -1342,6 +1342,7 @@ def test_the_test_versions_tick_is_passed_to_the_check_only_with_the_check_on(wo
     (None, "99.1", "99.1"),                # GitHub has nothing (or is offline): the feed still answers
     (None, "0.0.1", None),                 # a preview below this version: never offered (nothing downgrades)
     (NEWER, None, NEWER),                  # no feed (no switch, half synced, unsigned): GitHub's
+    (NEWER, NEWER, NEWER),                 # the same version from both: GitHub's own release, never the feed's
 ])
 def test_a_preview_is_offered_only_when_newer_than_both_github_and_this_version(world, monkeypatch, github, preview,
                                                                                 offered):
@@ -1352,8 +1353,8 @@ def test_a_preview_is_offered_only_when_newer_than_both_github_and_this_version(
     svc.check(now=True)
     s = svc.state()
     assert (s.version or None if s.state == U.AVAILABLE else None) == offered
-    if offered == "99.1":
-        assert s.body.startswith(U.PREVIEW_LINE)
+    if offered is not None:
+        assert s.body.startswith(U.PREVIEW_LINE) is (offered == preview and github != preview)
 
 
 def test_the_sheet_names_a_test_version_and_warns_when_it_moves_a_data_format(monkeypatch):

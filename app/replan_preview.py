@@ -94,7 +94,7 @@ PRESS_GENERATE = "New content or settings: press Generate, then Anki is re-order
 REPLAN_THEN_GENERATE = "Anki re-ordered · refreshing your list (Generate)…"
 REPLAN_THEN_GENERATE_CM = "Anki re-ordered · your list refreshes (Generate) when you close the Content Manager"
 # 3.0's gate (`stands_aside`): why the host does nothing now.
-AUTOMATION_OFF = "Automation is off — Anki is re-ordered only when you run 順 yourself"
+AUTOMATION_OFF = "Everything is paused — Anki is re-ordered only when you run 順 yourself"     # C7 (PROVISIONAL)
 JUNBAN_OFF = "順 is off — switch it on to re-order Anki as you move"
 JUNBAN_PAUSED = "順 is paused — click its circle to re-order Anki as you move again"     # Mado-PZ
 JUNBAN_ABSENT = "順 isn't installed — Anki isn't re-ordered as you move"

@@ -283,8 +283,8 @@ def test_updates_on_the_page_writes_its_two_keys_and_reset_leaves_them(qapp):
     assert catalog.control_value(catalog.ROW["updates"], store.get(), "ja") == "off"     # never turned back on
 
 
-def test_app_has_no_picture_and_its_four_rows_in_sight():
+def test_app_has_no_picture_and_its_five_rows_in_sight():
     assert catalog.ROW["app_picture"].when is not None             # hidden: App's rows are its chapter (r7)
     assert "app_picture" in shelf.NO_PICTURE
     assert [r.id for r in catalog.rows("app") if not r.adv and r.id not in catalog.PICTURES] == \
-        ["text_size", "updates", "app_motion", "telemetry_enabled"]
+        ["text_size", "updates", "update_test_versions", "app_motion", "telemetry_enabled"]   # (🧪: while checking)

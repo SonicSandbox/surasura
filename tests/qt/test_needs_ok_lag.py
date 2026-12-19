@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app.qt import press as qpress
 from app.qt import strings
+from app.qt.needs import NeedsYou
 from app.services import needs as service
 from tests.qt.conftest import wait_until
 from tests.qt.test_needs_you import _stones_sheet, button, closed, world  # noqa: F401  (fixtures)
@@ -52,6 +53,13 @@ def _connect(made=(41,)):
 
 
 _HOLDS = []                     # every Event a test holds a backend with: let go at its end (no pool thread left blocked)
+
+
+@pytest.fixture(autouse=True)
+def _swap_cards(monkeypatch):
+    # FRICTION-SETTINGS UXC 1: a swap seen is a toast, its card gone; these tests press the card's own buttons, which a
+    # swap keeps while no window shows its toast (hidden, minimised) — so the window here is one no toast is seen in
+    monkeypatch.setattr(NeedsYou, "_seen_window", lambda self: False)
 
 
 @pytest.fixture(autouse=True)

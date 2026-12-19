@@ -431,7 +431,7 @@ def test_the_card_says_deleted_with_a_copy_kept_never_set_aside_and_the_help_say
     assert "deleted" in needs.STRINGS["tidied_title"] and "copy" in needs.STRINGS["tidied_title"]
     assert "down to your limit" in needs.STRINGS["tidied_say"]
     from app.qt import settings_strings as S
-    assert "down to your limit" in S.ROWS["connect_tidy"][1]
+    assert "down to Keep up to" in S.ROWS["connect_tidy"][1]        # (C8: the limit by its row's name)
 
 
 # --------------------------------------------------------------------------- #

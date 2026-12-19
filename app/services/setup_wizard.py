@@ -231,6 +231,9 @@ def writes(page, answers, settings, language):
         was = None if _new(settings) else _current(settings, language, *_reads(settings, language))["known"]
         if was is None or was["how"] != "anki" or list(was["decks"]) != decks:
             out["anki_sync_auto"] = True
+            # FRICTION-SETTINGS (C3): with it the Generate after new known words — the keeper never hears of a sync,
+            # so without it a card marked known in Anki left the list and levels as they were until a press
+            out["anki_auto_generate"] = True
         return out
     if page == "shows":
         return {"covers_download": bool(answers.get("covers"))}

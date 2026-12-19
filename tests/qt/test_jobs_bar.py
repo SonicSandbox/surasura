@@ -410,6 +410,29 @@ def test_update_waiting_on_ankis_reorder_says_what_it_waits_for_never_restart(wo
     assert wait_until(lambda: mark.text() == strings.UPDATE_HANDING)
 
 
+def test_back_says_going_back_to_its_version_in_the_chip_and_the_sheet_never_downloading(world):
+    """BETA-CHANNEL's ↩ Back (no download: the kept version's files are checked): the chip and the sheet say *going
+    back to v…* at each step — its title, its progress, its wait for running jobs — never *Downloading the update* or
+    *restarts to install*, which would read as a new version coming in."""
+    mark, sheet = world.d.update_mark, world.d.sheet
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=40, total=100)
+    assert wait_until(lambda: mark.text() == strings.UPDATE_BACK_MARK.format(pct=40))
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=None, total=None)
+    assert wait_until(lambda: mark.text() == strings.UPDATE_BACK_MARK_NO_PCT)
+    mark.click()
+    assert wait_until(lambda: sheet.isVisible())
+    assert sheet.title.text() == strings.UPDATE_BACK_TITLE.format(version="3.0.29")
+    assert sheet.body.text() == strings.UPDATE_BACK_LINE_NO_PCT.format(version="3.0.29")
+    world.updates.push(state=U.DOWNLOADING, version="3.0.29", cls="BACK", back=True, done=3, total=4)
+    assert wait_until(lambda: sheet.body.text() == strings.UPDATE_BACK_LINE.format(pct=75, version="3.0.29"))
+    world.updates.push(state=U.WAITING, version="3.0.29", cls="BACK", back=True,
+                       programs=(U.Program(1, "Content Manager", True),))
+    assert wait_until(lambda: sheet.body.text() == strings.UPDATE_BACK_WAITING_LINE.format(version="3.0.29"))
+    assert mark.toolTip() == strings.UPDATE_BACK_MARK_WAIT_TIP.format(version="3.0.29")
+    for said in (mark.text(), mark.toolTip(), sheet.title.text(), sheet.body.text()):
+        assert "download" not in said.lower() and "install" not in said.lower()
+
+
 def test_a_download_the_connection_let_down_offers_try_again_and_the_releases_page(world):
     """A Send report (2026-11-18): after WinError 10060 the sheet said nothing but the raw error. The release stays on
     offer: the sheet says what happened in words, its main button reads *Try again* (the same *Update now*), *Download*

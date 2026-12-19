@@ -661,7 +661,7 @@ def described(row, text):
 
 
 # Help cards (§4.1, §6.4): the rows whose ? opens their area's help card on a click (its description stays the hover)
-ROW_CARDS = {"connect_enabled": "cards", "mine_line": "current", "anki_sync_auto": "known", "automation": "automation",
+ROW_CARDS = {"connect_enabled": "cards", "mine_line": "current", "anki_sync_auto": "known",
              "placing_rules": "arrivals", "keep_watched": "stones", "finish_cards": "finished",
              "enable_junban": "junban", "card_adds": "backfill",
              "level": "level"}
@@ -942,6 +942,11 @@ class RowView(QWidget):
         line = self.layout()
         line.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
         line.setAlignment(self.slot, self._slot_align(stacked))
+        # stacked, a cell taller than the row (its neighbour in the fold's line) gives its slack to the slot, whose
+        # control sits at its top — never to the words above it: that moved the control, and the page's anchor scrolled
+        # every row above in view (FRICTION-SETTINGS: *Videos kept elsewhere* beside *Tidy now*, a folder taken off)
+        line.setStretchFactor(self.words, 0 if stacked else 1)
+        line.setStretchFactor(self.slot, 1 if stacked else 0)
         least = 0 if stacked else self._words_least()
         self._least = least
         self.help.setMinimumWidth(least)

@@ -30,9 +30,9 @@ from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                              QToolButton, QWidget)
 
-from app import anki_connect, anki_sync, theme
+from app import anki_connect, ankiconnect_addon, anki_sync, theme
 from app import anki_window as AW
-from app.qt import applog, bridge, confirm, strings, style, windows
+from app.qt import addon_steps, applog, bridge, confirm, strings, style, windows
 from app.qt import press as qpress
 from app.services import jobs as jobs_module
 
@@ -185,6 +185,18 @@ class AnkiWindow(windows.SecondaryWindow):
                                         name=strings.ANKI_RECHECK_NAME, glyph=True)
         head.addWidget(self.btn_recheck)
         self.body.addLayout(head)
+        # UXC 4 (FRICTION-SETTINGS, PROVISIONAL): Settings' connection part — AnkiConnect missing: *Copy code* + the
+        # steps (`AddonSteps`); Anki closed: *▶ Open Anki* (`open_anki.for_you`); either way the look again by itself
+        self.btn_open_anki = self._button(strings.ANKI_OPEN, strings.ANKI_OPEN_TIP, self.open_anki)
+        self.btn_open_anki.setVisible(False)
+        head.insertWidget(head.indexOf(self.btn_recheck), self.btn_open_anki)
+        url = lambda: anki_connect.address(self._settings())                  # noqa: E731
+        self.addon_steps = addon_steps.AddonSteps(lambda text, tip: self._button(text, tip, lambda: None),
+                                                  "windowline", self.say, self, url=url,
+                                                  checked=self.refresh_connection,
+                                                  timer=addon_steps.ticker(self.shell))
+        self.body.addWidget(self.addon_steps)
+        self.watch = addon_steps.Watch(self.state, addon_steps.ticker(self.shell), url, self.refresh_connection)
 
         # the decks
         self.body.addWidget(self._label("windowline", strings.ANKI_DECKS))
@@ -466,6 +478,7 @@ class AnkiWindow(windows.SecondaryWindow):
             return
         kind, detail = AW.connection(probe.report)
         self._connected = kind == "connected"
+        self._paint_addon(probe.report)
         if self._connected:
             self._paint_state("connected", strings.ANKI_STATE_CONNECTED)
             self.state.setToolTip(strings.ANKI_STATE_TIP_VERSION.format(version=detail) if detail
@@ -481,8 +494,35 @@ class AnkiWindow(windows.SecondaryWindow):
         else:
             self._paint_state("closed", strings.ANKI_STATE_CLOSED)
             self.state.setToolTip(detail or strings.ANKI_CLOSED_LINE)
-            self.say(detail if kind == "problem" else strings.ANKI_CLOSED_LINE)
+            if kind == "problem" or not ankiconnect_addon.needs_addon(probe.report):
+                self.say(detail if kind == "problem" else strings.ANKI_CLOSED_LINE)
         self._render()
+
+    def _paint_addon(self, report):
+        """UXC 4: the connection part as Settings' row paints it (`settings_live._paint_anki`): the add-on's steps
+        while an Anki seen didn't answer (`needs_addon`; can't tell: *Open Anki* first), *▶ Open Anki* while none
+        runs, and the look again by itself (`Watch`) until Anki answers."""
+        report = report or {}
+        steps = ankiconnect_addon.needs_addon(report)
+        if steps:
+            self.addon_steps.set_unsure(report.get("running") is None)
+        elif report.get("ok"):
+            addon_steps.answered()                        # an install's done line goes: AnkiConnect is in
+        self.addon_steps.want(steps)
+        closed = not report.get("ok") and report.get("running") is False
+        self.btn_open_anki.setVisible(closed)
+        self.watch.arm(steps or closed, report.get("running", False))
+
+    def open_anki(self):
+        """*▶ Open Anki*: Anki started on the cards' profile on a worker (the press never waits for it); the Watch
+        looks again by itself once it answers."""
+        from app.connect import open_anki
+
+        def started(got):
+            if got is False:
+                self.say(strings.ANKI_OPEN_FAILED)
+        qpress.run(self.btn_open_anki, "anki:open", open_anki.for_you, self._settings(), win=self,
+                   then=self.alive(started), failed=self.alive(lambda info: self.say(strings.ANKI_OPEN_FAILED)))
 
     def _scope_changed(self):
         """A deck added or removed, or a field changed here: saved, then Anki read for the new scope."""

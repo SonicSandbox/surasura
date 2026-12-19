@@ -1254,8 +1254,9 @@ def new_fields(info, rendered, mapping):
     value}: the sentence, its audio and picture (render's; a field render left out is emptied — a book's line has no
     picture); the sentence furigana emptied (Backfill's ふりがな refills it; AJT's colours of the old line never stay
     under a new sentence); the translation render's when it gives one, else the old one kept behind `MARK`; the source
-    field only while it holds what Anki Miner wrote (`MINER_SOURCE`, decision 4). Never another field: the word's side,
-    pitch, パターン / 例文, a ヒント, `Is*Card` (an allow-list)."""
+    field only while it holds what Anki Miner wrote (`MINER_SOURCE`), else a ヒント there kept behind `MARK`
+    (Sonic's 54 a: never rewritten, never cleared). Never another field: the word's side, pitch, パターン / 例文,
+    `Is*Card` (an allow-list)."""
     have = _values(info)
     out = {}
     for role in SENTENCE_SIDE:
@@ -1277,7 +1278,20 @@ def new_fields(info, rendered, mapping):
     if source and source in have and source not in out and MINER_SOURCE.match(have[source] or "") \
             and str(rendered.get(source) or "").strip():
         out[source] = str(rendered[source])
+    elif source and source in have and source not in out and have[source].strip() \
+            and not MINER_SOURCE.match(have[source]) and not have[source].startswith(MARK):
+        # FRICTION-SETTINGS (Sonic's 54 a, 2026-12-18): a ヒント written for the old line is kept behind `MARK`, as the
+        # old translation is, so the hint run (/anki-miscinfo, the AI card fill: `hint_waits`) finds it first and
+        # writes it fresh. Swap never writes its own words there (the 12-10 guard): the learner's text, marked
+        out[source] = MARK + have[source]
     return out
+
+
+def hint_waits(value):
+    """Does a ヒント field's `value` wait for the hint run — empty, or the old line's kept behind `MARK` by a swap
+    (`new_fields`)? The one rule the hint run's pickers read (FRICTION-SETTINGS, Sonic's 54 a)."""
+    value = str(value or "").strip()
+    return not value or value.startswith(MARK)
 
 
 def first_met_tag(ledger, note, open_store):

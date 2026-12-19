@@ -31,6 +31,7 @@ PLACED = {
     "only_i_plus_one": "neither",            # retired (SETTINGS-PASS, 3.0.22): no run reads it (`run_args`)
     "ensure_audio_example": "analysis",
     "add_graduated_words": "neither", "auto_update_enabled": "neither", "update_check_enabled": "neither", "skipped_version": "neither",
+    "update_test_versions": "neither",       # 🧪 Test versions (BETA-CHANNEL): the update check reads it
 "source_display": "neither", "word_search_enabled": "report", "line_player": "report",
     "word_search_category": "report", "sentence_dictionary_source": "neither", "index_pool_workers": "neither",
     "use_every_core": "neither",

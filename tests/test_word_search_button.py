@@ -1,13 +1,10 @@
-"""The ⌕ word-lookup button and its `\\` hotkey, in the main report template.
+"""The ⌕ word lookup (Nadeshiko), on the journey page, and its two settings.
 
-There is no JS engine in this suite, so the template is a string contract: these tests assert the
-literal identifiers, classes and URL survive. That is the established convention here (see
-test_modality_badge.py / test_sort_filter_feature.py), and it is what stops a rename from silently
-removing a feature from the shipped report.
-
-Zen's page (which had no ⌕, on purpose) retired with the old journey page (J-RETIRE, 2026-11-23). The journey page's
-⌕ — its switch and category reaching the page and re-rendering it — is test_journey_cutover's
-`test_the_lookups_switch_and_category_reach_the_page_and_re_render_it`.
+There is no JS engine in this suite, so the page is a string contract: these tests assert the literal rules survive
+(test_journey_page.py holds that the lookup is the page's one link off the machine). The journey page's switch and
+category reaching the page and re-rendering it is test_journey_cutover's
+`test_the_lookups_switch_and_category_reach_the_page_and_re_render_it`. The old page's ⌕ button and its `\\` hotkey
+(`templates/web_app.html`) retired with that page (WEBAPP-RETIRE, 3.0.29; Zen's, which had none, with J-RETIRE).
 """
 
 import os
@@ -16,110 +13,9 @@ import pytest
 
 
 @pytest.fixture
-def web_html(project_root):
-    with open(os.path.join(project_root, "templates", "web_app.html"), encoding="utf-8") as f:
+def page(project_root):
+    with open(os.path.join(project_root, "templates", "journey", "page.html"), encoding="utf-8") as f:
         return f.read()
-
-
-# --- the button ------------------------------------------------------------------------------- #
-
-def test_button_renders_in_the_card_footer(web_html):
-    assert 'class="btn-search"' in web_html
-    assert "searchWord(this.dataset.word)" in web_html
-
-
-def test_button_sits_to_the_left_of_ignore(web_html):
-    """Placement is the requirement, not an accident — assert the order inside .actions."""
-    stmt = web_html[web_html.index("footer.innerHTML ="):]
-    stmt = stmt[:stmt.index("</div>`;") + len("</div>`;")]
-    assert stmt.index("searchBtnHtml") < stmt.index("btn-ignore"), \
-        "the lookup button must be concatenated before Ignore in the footer"
-
-
-def test_word_travels_in_a_data_attribute_not_an_inline_js_string(web_html):
-    """The documented rule for this file (see data-audio): a word interpolated into an onclick
-    string breaks on any quote it contains, truncating the attribute."""
-    assert 'data-word="${safeWord}"' in web_html, "must use the escaped word in a data-attribute"
-    assert "searchWord('${" not in web_html, "word must not be interpolated into the onclick string"
-
-
-def test_button_is_quiet_and_theme_tracking(web_html):
-    """'Grayed out, out of the way' — borderless, half opacity, and coloured from the theme
-    variable rather than a hard-coded hex, so it stays legible on the light theme too."""
-    assert ".btn-search {" in web_html
-    assert ".btn-search:hover {" in web_html
-    css = web_html[web_html.index(".btn-search {"):web_html.index(".btn-search:hover {")]
-    assert "border: none;" in css
-    assert "opacity: 0.5;" in css
-    assert "color: var(--text-secondary);" in css
-    assert "fill: currentColor;" in web_html, "the icon must inherit the themed colour"
-
-
-def test_button_carries_a_search_icon(web_html):
-    """An icon button, not a text button — an inline SVG like .btn-audio, no external asset."""
-    assert ".btn-search svg {" in web_html
-    button_line = next(l for l in web_html.splitlines() if 'class="btn-search"' in l)
-    idx = web_html.index(button_line)
-    assert "<svg viewBox=\"0 0 24 24\">" in web_html[idx:idx + 1200]
-
-
-# --- the URL ---------------------------------------------------------------------------------- #
-
-def test_search_url_is_nadeshiko(web_html):
-    assert "const WORD_SEARCH_URL = 'https://nadeshiko.co/en/search/';" in web_html
-
-
-def test_word_is_url_encoded(web_html):
-    """A lemma can carry a space or a slash; raw interpolation would truncate or re-path the URL.
-    Japanese survives encodeURIComponent unchanged in the address bar."""
-    assert "WORD_SEARCH_URL + encodeURIComponent(word)" in web_html
-
-
-def test_opens_in_a_new_tab(web_html):
-    """Reuses openInNewTab — window.open is unreliable from a file:// report."""
-    fn = web_html[web_html.index("function searchWord(word)"):]
-    fn = fn[:fn.index("\n        }")]
-    assert "openInNewTab(" in fn
-
-
-def test_blank_word_opens_nothing(web_html):
-    """A row with no Word must not open a bare search page."""
-    fn = web_html[web_html.index("function searchWord(word)"):]
-    assert "if (!word) return;" in fn[:200]
-
-
-# --- the hotkey ------------------------------------------------------------------------------- #
-
-def test_backslash_is_declared_in_the_keydown_handler(web_html):
-    assert "const isSearch = e.key === '\\\\';" in web_html
-
-
-def test_backslash_survives_the_early_return_guard(web_html):
-    """The real regression risk. The handler bails early on any key it doesn't know, so a flag
-    declared but left out of that guard is dead — the button works and the hotkey silently doesn't.
-    """
-    guard = next(l for l in web_html.splitlines()
-                 if "if (!isNext && !isPrev" in l and "return;" in l)
-    assert "!isSearch" in guard, "isSearch missing from the keydown guard — the hotkey is dead"
-
-
-def test_backslash_clicks_the_centered_cards_button(web_html):
-    """Routes through the same button, so the two paths can't diverge."""
-    block = web_html[web_html.index("if (isSearch) {"):]
-    assert "querySelector('.btn-search')" in block[:400]
-
-
-def test_backslash_does_not_advance_the_card(web_html):
-    """Unlike `z`, you stay on the word you just looked up. `isNext` folds in `z` only."""
-    is_next = next(l for l in web_html.splitlines() if "const isNext =" in l)
-    assert "\\\\" not in is_next
-
-
-def test_hotkey_is_listed_in_the_help_dialogue(web_html):
-    hint = web_html[web_html.index('<div id="nav-hint">'):]
-    hint = hint[:hint.index("</div>", hint.index("hint-tooltip"))]
-    assert "<b>\\</b>" in hint, "the `\\` hotkey is missing from the Hotkeys Reference"
-    assert "Search Word Online" in hint
 
 
 # --- the settings: toggle + category ----------------------------------------------------------- #
@@ -131,7 +27,7 @@ def test_defaults_exist_and_are_on_and_unfiltered():
     assert DEFAULT_SETTINGS["word_search_category"] == "all"
 
 
-def test_dashboard_offers_every_category(web_html):
+def test_dashboard_offers_every_category():
     """The stored keys are sent to Nadeshiko verbatim as ?category=, so they are a contract."""
     from app.main import MasterDashboardApp
     assert list(MasterDashboardApp.WORD_SEARCH_LABELS) == ["all", "anime", "liveaction", "youtube"]
@@ -143,39 +39,27 @@ def test_unknown_category_label_falls_back_to_all():
     assert MasterDashboardApp._word_search_key("Not a real option") == "all"
 
 
-def test_toggle_hides_the_button_entirely(web_html):
-    """'If not, it wont show' — the markup is never built, which is also what makes the hotkey
-    correctly inert without needing its own check."""
-    assert "const searchBtnHtml = !wordSearchEnabled() ? '' :" in web_html
+def test_toggle_hides_the_button_entirely(page):
+    """'If not, it wont show' — the link is never built, which is also what makes its key inert."""
+    assert "const look = lookOn() ? `<a class=\"ib\" href=\"https://nadeshiko.co/en/search/${encodeURIComponent(w[0])}" in page
 
 
-def test_disabled_also_drops_the_hotkey_from_the_help_dialogue(web_html):
-    assert 'id="hint-search"' in web_html
-    assert "hintSearch.remove()" in web_html
+def test_all_appends_no_query_other_categories_do(page):
+    """'all' is the absence of a filter, so the plain URL must stay plain; a kind the page doesn't offer adds nothing."""
+    assert 'const LOOK_KINDS = ["all", "anime", "liveaction", "youtube"];' in page
+    assert ('const lookQuery = () => { const k = HS.lookup_category; return LOOK_KINDS.includes(k) && k !== "all" ? '
+            '`?category=${encodeURIComponent(k)}` : ""; };') in page
 
 
-def test_all_appends_no_query_other_categories_do(web_html):
-    """'all' is the absence of a filter, so the plain URL must stay plain."""
-    fn = web_html[web_html.index("function searchWord(word)"):]
-    fn = fn[:fn.index("\n        }")]
-    assert "category !== 'all' ? '?category=' + encodeURIComponent(category) : ''" in fn
-    assert "WORD_SEARCH_URL + encodeURIComponent(word) + query" in fn
+def test_missing_setting_keeps_the_old_behaviour(page):
+    """A page whose head has no `lookup` (rendered before the switch reached it) shows the ⌕: only `false` hides it."""
+    assert 'HS.lookup !== false' in page
 
 
-def test_missing_global_keeps_the_old_behaviour(web_html):
-    """A report rendered before this option existed carries no globalWordSearch."""
-    assert "typeof globalWordSearch !== 'undefined'" in web_html
-    assert "wordSearchConfig().enabled !== false" in web_html, "absent config must mean 'shown'"
-
-
-def test_zh_s_a_chinese_report_has_no_lookup_button(web_html):
+def test_zh_s_a_chinese_report_has_no_lookup_button(page):
     """Zh-S (2026-11-09): Nadeshiko holds Japanese sentences only, so a Chinese word sent there finds nothing (or a
-    Japanese word written alike). The one switch the button and its backslash key share says no for a Chinese
-    report; a report with no language (older than the global) keeps the button."""
-    fn = web_html[web_html.index("function wordSearchEnabled()"):]
-    fn = fn[:fn.index("\n        }")]
-    assert "globalLanguage !== 'zh'" in fn
-    assert "typeof globalLanguage === 'undefined'" in fn
+    Japanese word written alike). The one switch the ⌕ and its key share says no for a Chinese journey."""
+    assert 'const lookOn = () => LANG === "ja" && HS.lookup !== false;' in page
 
 
 def test_category_is_validated_before_injection():

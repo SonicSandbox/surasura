@@ -3,23 +3,15 @@ column names each file as a show and its episode (*Hoshikuzu Station · Ep 1*), 
 (`Hoshikuzu Station S01E01.ja.srt`, `H_priority_sample_1.txt`); a word's *Score* is called *Worth*; the reference-list
 tier badge (*G-1*: a list's first letter and its band, read by nobody) is gone.
 
-The file name stays the report's key (`#file=`, the marks, Completed): only what is shown changes. The templates have no
-JS engine here, so they are string contracts (test_modality_badge.py's convention); the name itself is the generator's
-(`shown_name`), tested as data.
+The file name stays the report's key (`#file=`, the marks, Completed): only what is shown changes. The name itself is
+the generator's (`shown_name`), tested as data; the old page's own strings (`templates/web_app.html`) retired with it
+(WEBAPP-RETIRE, 3.0.29).
 """
-import os
 from unittest.mock import patch
 
 import pytest
 
 from app import static_html_generator as gen
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _template(name):
-    with open(os.path.join(ROOT, "templates", name), encoding="utf-8") as f:
-        return f.read()
 
 
 @pytest.mark.parametrize("filename, shown", [
@@ -81,22 +73,3 @@ def test_fresh_u_a_file_already_met_is_named_too(tmp_path):
         ("Hoshikuzu Station S01E02.ja.srt", "Hoshikuzu Station · Ep 2")]
 
 
-def test_fresh_u_the_sidebar_and_panels_show_the_name_and_keep_the_file_name_in_the_hover():
-    """Why: every place the YouTube preview's page (web_app.html, `modules/youtube_downloader/preview.py`) wrote
-    `fileData.filename` as words now writes its name (an old report's data has none: the file name, as before); the
-    file name stays findable in the row's hover. (Zen's page retired with the old journey, J-RETIRE.)"""
-    html = _template("web_app.html")
-    assert "function shownName(fileData)" in html
-    assert html.count('data-content="${safeName}"') == 3                 # counted · set aside · target met
-    assert 'data-content="${safeFilename}"' not in html
-    assert 'tab.title = item.data.filename' in html
-    assert "<strong>${fileData.filename}</strong>" not in html            # the Target Met panel
-    assert "<strong>${escapeHtml(shownName(fileData))}</strong>" in html
-
-
-def test_fresh_u_score_is_called_worth_and_the_tier_badge_is_gone():
-    html = _template("web_app.html")
-    assert "<span>Score: ${data.Score}</span>" not in html
-    assert "<span>Worth: ${data.Score}</span>" in html
-    assert "${tierBadgesHtml}" not in html                                # G-1, A-2 …: never drawn
-    assert "data.Score" in html                                           # the low-leverage tint still reads it

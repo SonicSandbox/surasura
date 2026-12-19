@@ -8,44 +8,10 @@ import os
 
 import pytest
 
-from app import extract, static_html_generator as shg
+from app import extract
 from tests.test_extract import _store_library
 
-# The buckets as they were before the content folder: the "before" every unchanged answer is held to.
-_OLD_BUCKETS = ("HighPriority", "LowPriority", "GoalContent", "Graduated", "Processed")
-
-_TIER_PATHS = [
-    "HighPriority/星の旅人/第01話.srt",
-    "HighPriority/第01話.srt",                              # a loose file in a tier
-    "LowPriority/深夜特急/巻1/ch01.txt",                     # a show's sub-folder kept
-    "GoalContent/三体/chapter_1.txt",
-    "Graduated/旅/ep01.ass",
-    "Processed/旅/part_001.txt",
-    "HighPriority/Library/ep01.srt",                       # a show named Library under a tier: only the tier goes
-    "stray.txt",                                           # an unbucketed path is left alone
-    "HighPriority\\星の旅人\\第02話.srt",            # Windows separators
-]
-
-
-# --- the report: a file's group label ----------------------------------------------------------------------------- #
-@pytest.mark.parametrize("rel", _TIER_PATHS)
-def test_the_report_labels_every_tier_path_as_it_did_before_the_content_folder(rel, monkeypatch):
-    """No `Library` in the path: the label is the one the old bucket list gave, character for character."""
-    now = shg._group_label(rel)
-    monkeypatch.setattr(shg, "_TIER_BUCKETS", _OLD_BUCKETS)
-    assert now == shg._group_label(rel)
-
-
-@pytest.mark.parametrize("tier", ["HighPriority", "LowPriority", "GoalContent", "Graduated"])
-@pytest.mark.parametrize("rel", ["星の旅人/第01話.srt", "深夜特急/巻1/ch01.txt", "三体/chapter_1.txt"])
-def test_a_library_copy_is_labelled_by_its_show_as_its_tier_twin_is(tier, rel):
-    """The content folder is plumbing like a tier folder: the learner sees the show and the file."""
-    assert shg._group_label(f"Library/{rel}") == shg._group_label(f"{tier}/{rel}") == rel
-    assert shg._group_label(f"Library\\{rel}".replace("/", "\\")) == rel
-
-
-def test_a_loose_file_in_the_content_folder_is_just_itself():
-    assert shg._group_label("Library/第01話.srt") == "第01話.srt"
+# The old page's group label (`static_html_generator._group_label`) retired with that page (WEBAPP-RETIRE, 3.0.29).
 
 
 # --- Extract: the names already taken ----------------------------------------------------------------------------- #

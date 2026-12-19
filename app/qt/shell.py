@@ -1274,6 +1274,15 @@ def fit_on_screens(rect, screens, default=DEFAULT_SIZE):
 
 
 # --- small parts ---------------------------------------------------------------------------------------------------- #
+def preview_number(version=None):
+    """A 🔥 preview's own number (`3.0.29.1` -> "1": `<published>.<n>`, BETA-CHANNEL), else "" (a release, a beta, a
+    source checkout's odd version)."""
+    if version is None:
+        from app import __version__ as version
+    parts = str(version).split(".")
+    return parts[3] if len(parts) == 4 and all(p.isdigit() for p in parts) else ""
+
+
 class Wordmark(QWidget):
     """*Surasura*, the second half in the iris (painted: a stylesheet has no gradient text)."""
 
@@ -2064,6 +2073,17 @@ class ShellWindow(QMainWindow):
         self.subline.setText(strings.LANGUAGE_NAMES.get(self.language, ""))
         names.addWidget(self.subline.holder)
         row.addLayout(names)
+        # --- BETA-CHANNEL (Sonic 2026-12-18, OPEN 62 d): a 🔥 preview's chip after the name (`🔥 .N`, N its number past
+        # the release it builds on); no widget at all in any other build
+        self.preview_chip = None
+        number = preview_number()
+        if number:
+            self.preview_chip = QLabel(strings.PREVIEW_CHIP.format(n=number), header)
+            self.preview_chip.setObjectName("previewchip")
+            from app import __version__
+            self.preview_chip.setToolTip(strings.PREVIEW_CHIP_TIP.format(version=__version__))
+            row.addWidget(self.preview_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        # --- end BETA-CHANNEL
         # --- W3.2 Q3: the search cut after the name (shown with a library); + Add at the right, before ? (the level ▾
         # goes before it: `_attach_duties`)
         from app.qt import add_menu, search as search_ui

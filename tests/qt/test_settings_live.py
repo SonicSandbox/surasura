@@ -152,6 +152,18 @@ class Updates:
     def offer_again(self):
         self.offered.append(threading.current_thread() is threading.main_thread())
 
+    back = ""                                           # BETA-CHANNEL: the version ↩ Back goes to ("" = no door)
+    went = None
+
+    def back_version(self):
+        return self.back
+
+    goes = True                                         # go_back's answer (False: another update under way)
+
+    def go_back(self):
+        type(self).went = threading.current_thread() is threading.main_thread()
+        return self.goes
+
 
 class Shell:
     """The shell's parts the page reaches: its services, the bottom bar, and (when given) its text-size method."""
@@ -738,6 +750,41 @@ def test_offer_again_shows_only_for_a_newer_skipped_version_and_calls_offer_agai
         assert wait_until(lambda: not pending & live.bridge._pending, 5)  # hidden before the answer, too
         assert ("read_skipped", False, (shell.services.updates,)) in fakes.calls
         assert not other.live.parts["updates"]["offer"].isVisibleTo(other), old
+
+
+def test_back_shows_on_the_test_versions_row_only_after_a_test_update_and_goes_back_on_a_worker(qapp, fakes,
+                                                                                             monkeypatch):
+    """BETA-CHANNEL: *↩ Back to <version>* is on the 🧪 row while the update service names a way back (after a test or
+    preview update), its press the service's `go_back` on a worker; no way back, no door; *Updates* Off, no 🧪 row."""
+    monkeypatch.setattr(Updates, "back", "3.0.29")
+    monkeypatch.setattr(Updates, "went", None)
+    page, store, shell = make(fakes)
+    back = page.live.parts["update_test_versions"]["back"]
+    assert wait_until(lambda: back.isVisibleTo(page))
+    assert back.text() == "↩ Back to 3.0.29" and "3.0.29" in back.toolTip()
+    back.click()
+    assert wait_until(lambda: Updates.went is False)            # the press's worker, never the window's thread
+    monkeypatch.setattr(Updates, "back", "")
+    other, store, shell = make(fakes)
+    settle()
+    assert not other.live.parts["update_test_versions"]["back"].isVisibleTo(other)
+    off, store, shell = make(fakes, {"update_check_enabled": False})
+    assert wait_until(lambda: off.row("updates") is not None and off.row("update_test_versions") is not None)
+    assert off.row("updates").isVisibleTo(off) and off.row("update_test_versions").isHidden()   # built, not shown
+
+
+def test_a_back_press_the_service_refuses_says_why_in_the_bar_and_nothing_else_happens(qapp, fakes, monkeypatch):
+    """↩ Back pressed while another update is under way (or the kept version went): the service says no, the bar says
+    so plainly (BACK_NOT_NOW), and the door stays for later."""
+    monkeypatch.setattr(Updates, "back", "3.0.29")
+    monkeypatch.setattr(Updates, "goes", False)
+    monkeypatch.setattr(Updates, "went", None)
+    page, store, shell = make(fakes)
+    back = page.live.parts["update_test_versions"]["back"]
+    assert wait_until(lambda: back.isVisibleTo(page))
+    back.click()
+    assert wait_until(lambda: S.BACK_NOT_NOW in shell.bar_line.lines)
+    assert Updates.went is False and back.isVisibleTo(page)
 
 
 def test_logs_and_the_data_folder_open_their_folders(qapp, fakes, monkeypatch):

@@ -82,6 +82,7 @@ DEFAULT_SETTINGS = {
     "add_graduated_words": True,
     "update_check_enabled": True,  # ask GitHub at start whether a new version is out (off: no request at all)
     "auto_update_enabled": True,   # one-click in-place updates for minor releases
+    "update_test_versions": False,  # 🧪 Test versions: pre-releases offered too (BETA-CHANNEL; read with the check on)
     "skipped_version": "",          # a version the user skipped — never offered again
     # Per-sentence source badge in the report: "off" | "icon" | "filename" | "full".
     # Presentation only — it never changes the analysis, just how each example sentence is labelled.
@@ -1135,6 +1136,15 @@ def update_check_on(settings) -> bool:
     copy, or None (on). The test switch `SURASURA_NO_UPDATE_CHECK` is each caller's own, as before."""
     value = settings.get("update_check_enabled", True) if hasattr(settings, "get") else True
     return value is not False
+
+
+def update_test_versions_on(settings) -> bool:
+    """🧪 *Test versions* (Settings → App, under *Updates*; off by default): is a pre-release (a beta) offered too — the
+    releases' list read in place of the latest release (`update_checker.get_update_info(test_versions=True)`). True
+    only while *Check for updates* is on as well; a settings dict, a window's frozen copy or None (off)."""
+    if not hasattr(settings, "get") or not update_check_on(settings):
+        return False
+    return settings.get("update_test_versions", False) is True
 
 
 def get_default_settings() -> Dict[str, Any]:

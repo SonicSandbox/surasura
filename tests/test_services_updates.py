@@ -1292,3 +1292,220 @@ def test_the_teardown_waits_for_a_turn_of_the_wait_list_still_scanning_after_a_c
         assert settled.wait(30) and _update_threads() == []
     finally:
         release.set()
+
+
+# --- BETA-CHANNEL: 🧪 test versions, 🔥 previews, the copy before, ↩ Back ------------------------------------------ #
+from app import data_formats              # noqa: E402 (this section's own)
+from app import update_snapshot           # noqa: E402
+
+BACK_TO = "3.0.1"                         # the version kept before this one (older than any __version__ here)
+
+
+def _beta(version=NEWER, channel="beta", formats=None):
+    info = _app_release(version)
+    info.channel, info.data_formats = channel, formats
+    return info
+
+
+class Snap:
+    """`update_snapshot.keep` / `record` recorded in the world's log (or `keep` raising `error`)."""
+
+    def __init__(self, world, monkeypatch, error=None):
+        self.error = error
+        monkeypatch.setattr(update_snapshot, "keep", self._keep)
+        monkeypatch.setattr(update_snapshot, "record", lambda *a, **k: world.log.append(("record",) + a[:3]))
+        monkeypatch.setattr(update_snapshot, "forget", lambda: world.log.append("forget"))
+        self.world = world
+
+    def _keep(self, from_version, to_version, channel, newer=()):
+        self.world.log.append(("keep", from_version, to_version, channel, tuple(newer)))
+        if self.error is not None:
+            raise self.error
+        return "Backups/before-" + to_version
+
+
+def test_the_test_versions_tick_is_passed_to_the_check_only_with_the_check_on(world, monkeypatch):
+    """🧪 *Test versions* asks the releases' list (`test_versions=True`) only while it is on; off (the default), the
+    check is today's, byte for byte."""
+    asked = []
+    monkeypatch.setattr(update_checker, "get_update_info", lambda *a, **k: (asked.append(k.get("test_versions")),
+                                                                          world.release)[1])
+    world.service(FakeSettings({"update_test_versions": True})).check(now=True)
+    world.service(FakeSettings({})).check(now=True)
+    world.service(FakeSettings({"update_test_versions": "yes"})).check(now=True)     # only True turns it on
+    assert asked == [True, False, False]
+
+
+@pytest.mark.parametrize("github, preview, offered", [
+    (NEWER, "99.1", "99.1"),               # the feed's newer than GitHub's: the preview
+    (NEWER, "98.5", NEWER),                # GitHub's newer: GitHub's
+    (None, "99.1", "99.1"),                # GitHub has nothing (or is offline): the feed still answers
+    (None, "0.0.1", None),                 # a preview below this version: never offered (nothing downgrades)
+    (NEWER, None, NEWER),                  # no feed (no switch, half synced, unsigned): GitHub's
+    (NEWER, NEWER, NEWER),                 # the same version from both: GitHub's own release, never the feed's
+])
+def test_a_preview_is_offered_only_when_newer_than_both_github_and_this_version(world, monkeypatch, github, preview,
+                                                                                offered):
+    world.release = _app_release(github) if github else OSError("getaddrinfo failed")
+    monkeypatch.setattr(update_checker, "preview_info",
+                        lambda timeout=10: _beta(preview, "preview") if preview else None)
+    svc = world.service()
+    svc.check(now=True)
+    s = svc.state()
+    assert (s.version or None if s.state == U.AVAILABLE else None) == offered
+    if offered is not None:
+        assert s.body.startswith(U.PREVIEW_LINE) is (offered == preview and github != preview)
+
+
+def test_the_sheet_names_a_test_version_and_warns_when_it_moves_a_data_format(monkeypatch):
+    """The sheet's first line says what kind of version it is; a test version moving a **data** format (the library
+    store's schema) says ↩ Back can't undo it instead of promising it; a cache number moving says nothing (one
+    re-read); a stable release's words are today's."""
+    now = {"library_store": 5, "library_copy": 1, "connect_ledger": 2, "word_store": 3, "engine": 70}
+    monkeypatch.setattr(data_formats, "current", lambda: dict(now))
+    plain = U.body("APP", _app_release())
+    assert U.body("APP", _beta()) == U.TEST_LINE + "\n" + plain
+    assert U.body("APP", _beta(channel="preview")) == U.PREVIEW_LINE + "\n" + plain
+    assert U.body("APP", _beta(formats={**now, "engine": 71, "word_store": 4})) == U.TEST_LINE + "\n" + plain
+    warned = U.body("APP", _beta(formats={**now, "library_store": 6}))
+    assert warned == "🧪 Test version\n" + U.FORMAT_LINE + "\n" + plain and "stays one press away" not in warned
+    stable = _app_release()
+    stable.data_formats = {**now, "library_store": 6}
+    assert U.body("APP", stable) == plain                       # (a stable release offers no ↩ Back: no warning)
+
+
+def test_a_test_update_keeps_a_copy_of_the_library_after_its_locks_and_before_the_hand_over(world, monkeypatch):
+    """The copy is made with the library's locks held (nothing writes the stores) and before the install note and the
+    swap; the way back is recorded with what moved."""
+    now = {"library_store": 5, "engine": 70}
+    monkeypatch.setattr(data_formats, "current", lambda: dict(now))
+    world.release = _beta(formats={"library_store": 6, "engine": 71})
+    Snap(world, monkeypatch)
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    tail = world.log[world.log.index("hold library"):]
+    assert tail == ["hold library", ("keep", __version__, NEWER, "beta", (("library_store", 5, 6),)),
+                    ("record", __version__, NEWER, "beta"), "install note", ("arm", NEWER, None), "quit"]
+
+
+def test_a_stable_update_keeps_no_copy(world, monkeypatch):
+    Snap(world, monkeypatch)
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    assert not [e for e in world.log if isinstance(e, tuple) and e[0] in ("keep", "record")]
+
+
+def test_a_stable_update_forgets_the_old_way_back_only_once_armed(world, monkeypatch):
+    """A stable update (or ↩ Back) makes the beta's way back stale, so back.json goes — but only once the swap is
+    armed: one that fails to arm leaves the learner on the beta, and its ↩ Back must still be there (review s3)."""
+    Snap(world, monkeypatch)                              # (its forget is logged)
+    world.arm_error = OSError("the updater couldn't be started")
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert "forget" not in world.log and not world.quits and _lock_is_free()
+    world.arm_error = None
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: world.quits, seconds=10)
+    assert world.log.count("forget") == 1
+
+
+def test_a_copy_that_cant_be_made_stops_the_update_and_lets_go_of_everything(world, monkeypatch):
+    """Disk full (or a locked file) while the copy is made: no swap, the library's locks, the update lock and the held
+    children all let go, the download discarded, and the sheet says nothing changed."""
+    world.release = _beta()
+    Snap(world, monkeypatch, error=OSError("No space left on device"))
+    held = object()
+    world.library = [held]
+    svc = world.offered(world.service())
+    assert svc.start()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    s = svc.state()
+    assert s.message.startswith("Couldn't keep a copy of your library first: No space left on device. Nothing changed.")
+    assert ("release library", held) in world.log and "discard" in world.log
+    assert not [e for e in world.log if isinstance(e, tuple) and e[0] in ("arm", "record")] and world.quits == []
+    assert _lock_is_free() and not updater.children_held()
+    assert svc.failures()[0].text == s.message
+
+
+def _back_world(world, monkeypatch, marker=None):
+    monkeypatch.setattr(updater, "previous_version", lambda: BACK_TO)
+    monkeypatch.setattr(update_snapshot, "back_version", lambda current, previous: previous)
+    stage = Stage(marker=marker or {"target_version": BACK_TO, "targets": [], "from_version": __version__})
+    monkeypatch.setattr(updater, "prepare_go_back", lambda progress_cb=None, window=True: stage(
+        UpdateInfo(version=BACK_TO), progress_cb))
+    Snap(world, monkeypatch)
+    return stage
+
+
+def test_back_goes_the_updates_own_way_and_skips_the_version_it_leaves(world, monkeypatch):
+    """↩ Back: the updater's Go back staged (never a download), the wait list, the library's locks, then this version
+    skipped (so the older one never offers it again by itself) and the hand-over; no copy is made for it."""
+    _back_world(world, monkeypatch)
+    world.children = [{"pid": 4242, "name": "Content Manager", "stop": lambda: None}]
+    settings = FakeSettings({"skipped_version": "2.0"})
+    registry = JobRegistry()
+    svc = world.service(settings, registry=registry)
+    assert svc.back_version() == BACK_TO
+    seen = _states(svc)
+    assert svc.go_back() is True
+    assert svc.go_back() is False                               # never twice
+    assert svc.start() is False                                 # nor *Update now* beside it
+    assert h.until(lambda: svc.state().state == U.WAITING, seconds=10)
+    s = svc.state()
+    assert (s.back, s.version, s.cls, s.body) == (True, BACK_TO, "BACK", "")
+    assert [j.kind for j in registry.live()] == ["update"] and "v" + BACK_TO in registry.live()[0].label
+    world.children = []
+    assert h.until(lambda: world.quits, seconds=10)
+    tail = world.log[world.log.index("hold library"):]
+    assert tail == ["hold library", "install note", ("arm", BACK_TO, None), "forget", "quit"]   # (armed: forgotten)
+    assert settings.calls == [{"skipped_version": __version__}] and "check" not in world.log
+    assert all(x.back for x in seen if x.state in (U.DOWNLOADING, U.WAITING, U.READY))
+
+
+def test_back_that_cant_start_the_swapper_puts_the_skip_back(world, monkeypatch):
+    _back_world(world, monkeypatch)
+    world.arm_error = OSError("access denied")
+    settings = FakeSettings({"skipped_version": "2.0"})
+    svc = world.service(settings)
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert settings.calls == [{"skipped_version": __version__}, {"skipped_version": "2.0"}]
+    assert _lock_is_free() and not updater.children_held()
+
+
+def test_back_whose_kept_version_cant_be_staged_says_so_and_lets_go(world, monkeypatch):
+    stage = _back_world(world, monkeypatch)
+    stage.error = updater.UpdateError("there is no earlier version to go back to")
+    svc = world.service()
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.FAILED, seconds=10)
+    assert svc.state().message.startswith("Couldn't go back: there is no earlier version to go back to. Nothing "
+                                          "changed.")
+    assert _lock_is_free() and not updater.children_held() and world.quits == []
+
+
+def test_no_way_back_no_go_back_and_a_cancel_returns_to_the_offer(world, monkeypatch):
+    """No record (a stable update, a data format moved, the kept version gone): no door, `go_back` False. A cancelled
+    ↩ Back gives the offer that was on the sheet its words back."""
+    monkeypatch.setattr(updater, "previous_version", lambda: None)
+    svc = world.offered(world.service())
+    assert svc.back_version() == "" and svc.go_back() is False
+    stage = _back_world(world, monkeypatch)
+    stage.gate.clear()
+    assert svc.go_back()
+    assert h.until(lambda: svc.state().state == U.DOWNLOADING, seconds=10)
+    assert svc.cancel()
+    s = svc.state()
+    assert (s.state, s.version, s.back) == (U.AVAILABLE, NEWER, False)
+    stage.gate.set()
+
+
+def test_back_version_never_raises(world, monkeypatch):
+    def broken():
+        raise OSError("the update folder is gone")
+    monkeypatch.setattr(updater, "previous_version", broken)
+    assert world.service().back_version() == ""

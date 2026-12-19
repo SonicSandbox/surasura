@@ -1249,7 +1249,7 @@ IN_SIGHT = {
     "flags": ("loop_swap_flag", "loop_ignore_flag", "known_from_anki"),
     "library": ("library_folders", "new_episode", "finish_cards", "covers_download"),        # S11
     "journey": ("journey_word_size", "journey_sentence_size", "journey_pitch", "journey_meanings", "journey_source"),
-    "app": ("text_size", "updates", "app_motion", "telemetry_enabled"),                       # S11: the 2 × 2
+    "app": ("text_size", "updates", "update_test_versions", "app_motion", "telemetry_enabled"),   # S11 + 🧪 (BETA-CHANNEL)
 }
 
 

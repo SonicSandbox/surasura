@@ -100,18 +100,19 @@ class Stopped(Exception):
 POLL = 0.2              # how often a running child's owner is asked whether to stop
 
 
-def run(cmd, timeout, should_stop=None, tick=None, stop_on=None):
+def run(cmd, timeout, should_stop=None, tick=None, stop_on=None, below=False):
     """`cmd` (yt-dlp) as a child, answered as `subprocess.run(capture_output=True, text=True)` answered — but asked
     every POLL s whether to stop: `should_stop()` true ends the child (terminate, then kill) and raises Stopped; past
     `timeout` it is ended and TimeoutExpired raised, as `subprocess.run` did. `tick()` is asked every POLL s too
     (alpha 8: a download's progress and its stall check): what it raises ends the child and is raised. `stop_on(err)`
     (Yt-B: YouTube's refusal) is asked of what the child said on stderr so far, every POLL s: true ends the child and
-    answers what came (its stderr in a file of its own meanwhile, read through a handle of ours). Never a child left
+    answers what came (its stderr in a file of its own meanwhile, read through a handle of ours). `below` (YTDLP-AUTO:
+    the weekly update) starts the child below normal priority (`power.popen_below_normal`). Never a child left
     running."""
     if stop_on is not None:
         return _run_watching(cmd, timeout, should_stop, tick, stop_on)
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
-                            encoding="utf-8", errors="replace", creationflags=no_window_flag())
+    proc = _popen(below)(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
+                         encoding="utf-8", errors="replace", creationflags=no_window_flag())
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -133,6 +134,14 @@ def run(cmd, timeout, should_stop=None, tick=None, stop_on=None):
         except BaseException:
             _end(proc)
             raise
+
+
+def _popen(below):
+    """`subprocess.Popen`, or (`below`) the same started below normal priority."""
+    if not below:
+        return subprocess.Popen
+    from app.connect import power
+    return lambda cmd, **kw: power.popen_below_normal(cmd, popen=subprocess.Popen, **kw)
 
 
 def _run_watching(cmd, timeout, should_stop, tick, stop_on):
@@ -205,15 +214,17 @@ def current_version(log=print):
         return None
 
 
-def update(log=print, should_stop=None):
+def update(log=print, should_stop=None, below=False):
     """Self-update via `yt-dlp -U`; fall back to re-downloading the latest. `should_stop()` true (3.0: the job
-    cancelled, the app quitting) ends the self-update's child; nothing is re-downloaded then."""
+    cancelled, the app quitting) ends the self-update's child; nothing is re-downloaded then. `below`: its child below
+    normal priority (YTDLP-AUTO's weekly update, `auto_update`; the press's stays at normal)."""
     if not is_available():
         log("yt-dlp not installed yet — fetching the latest version ...")
         return ensure_available(log)
     try:
         log("Updating yt-dlp (self-update) ...")
-        res = run([get_ytdlp_path(), "-U"], 180, should_stop=should_stop)
+        res = run([get_ytdlp_path(), "-U"], 180, should_stop=should_stop,
+                  **({"below": True} if below else {}))     # (the press's call as it was)
         out = ((res.stdout or "") + (res.stderr or "")).strip()
         log(out or "yt-dlp is up to date.")
         return get_ytdlp_path()

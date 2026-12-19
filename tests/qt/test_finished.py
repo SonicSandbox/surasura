@@ -19,7 +19,7 @@ import time
 import pytest
 
 pytest.importorskip("PyQt6")
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
@@ -479,6 +479,27 @@ def _finish_outside(store, win, row, keep_cards=False, pin=False):
     store.finish(ids, keep_cards=keep_cards)
     assert wait_until(lambda: _fin_row(win, ids) is not None, 10)
     return ids
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_real_store_L1_a_finished_title_paints_the_pct_its_last_generate_counted(real, language):
+    """FRICTION-WINDOW L1, the whole way a learner meets it: a Generate counted a Current title's files (the store's
+    growth snapshots), the learner finishes it, and its Finished row paints that % before its date — never the
+    empty column it had (Generate counts no Finished file, so the plan holds none for it)."""
+    store, win, writer = real(language)
+    row = win.page_widgets["current"].view_model.rows[2]
+    ids = drag.ids_of(row)
+    store.record_growth({store.item(i)["rel_path"]: (80 + n, 100, 12) for n, i in enumerate(ids)})
+    win.moves.to_finished(row)
+    assert wait_until(lambda: _fin_row(win, ids) is not None, 10)
+    want = 100 * sum(80 + n for n in range(len(ids))) / (100 * len(ids))
+    assert wait_until(lambda: _fin_row(win, ids).pct is not None, 10), "the % from before the finish"
+    fin = _fin_row(win, ids)
+    assert fin.pct == pytest.approx(want, abs=0.5)
+    delegate = win.page_widgets["finished"].list.delegate
+    cols = {"date": QRect(600, 0, 64, 40), "stat": QRect(680, 0, 90, 40), "acts": QRect(780, 0, 60, 40),
+            "text_right": 590}
+    assert delegate.fin_pct_rect(fin, cols) is not None, "painted: its slot before the date"
 
 
 def test_real_store_put_back_brings_it_and_its_cards_back_and_one_undo_takes_both_back(real):

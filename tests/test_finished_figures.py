@@ -130,6 +130,24 @@ def test_the_reader_keeps_each_finished_items_figure_from_before_its_finish(lang
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_the_newest_generates_figure_wins_over_the_one_kept_at_the_finish(language):
+    """'last' (the newest Generate's) before 'done' (kept at the finish): a show re-watched and counted again after
+    its first finish shows its newer %."""
+    store = migrated(language)
+    try:
+        ids = [r[0] for r in store.conn.execute("SELECT id FROM items ORDER BY id")][:1]
+        reader, h = _Reader(store), _Counting(store)
+        h.growth_of = lambda ids=None, kinds=("added", "done"): {ids[0]: {"done": {"known": 50, "counted": 100},
+                                                                         "last": {"known": 70, "counted": 100}}}
+        store.set_tier(ids, "graduated")
+        reader.reload()
+        reader._read_finished(h, "v1")
+        assert reader.finished_figures() == {ids[0]: (70, 100)}
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_a_store_without_the_growth_read_or_a_busy_one_keeps_what_was_read(language):
     """An older store (no `growth_of`): nothing read, nothing shown; a read that fails keeps the last figures and asks
     again at the next look (never a crash in the reader's thread)."""

@@ -1147,8 +1147,10 @@ class LibraryReader:
         arrival has no cards), or one being mined now. False only when none can: the finish toast then says nothing of
         cards."""
         cards, asked, items = self._cards, self._cards_asked, self._items
-        if any(i in cards or (i not in asked and (items.get(i) or {}).get("tier") != "arrivals") for i in ids):
-            return True
+        for i in ids:
+            n = asked.get(i)            # (written before the new counts are: a card counted there is never missed)
+            if i in cards or n or (n is None and (items.get(i) or {}).get("tier") != "arrivals"):
+                return True
         mining = set(self.mining())
         return any(i in mining for i in ids)
 

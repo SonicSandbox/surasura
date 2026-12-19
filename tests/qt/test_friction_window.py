@@ -68,6 +68,9 @@ def test_L5_has_cards_is_false_only_when_every_title_was_counted_with_none_or_is
     assert _reader(asked={1}, tiers={1: "now", 7: "goal"}).has_cards([1, 7]) is True, "never counted: may have"
     assert _reader(tiers={7: "arrivals", 8: "arrivals"}).has_cards([7, 8]) is False, "an arrival has none"
     assert _reader(asked={1}, mining={1}).has_cards([1]) is True, "being mined: its cards are coming"
+    racing = _reader(asked={1})
+    racing._cards_asked[1] = 3              # the reader thread counted a first card, its new counts not out yet
+    assert racing.has_cards([1]) is True
     assert _reader().has_cards([]) is False
 
 
@@ -112,6 +115,8 @@ def test_L6_the_in_finished_tip_names_the_shows_partly_finished_and_counts_the_r
     tip = stats_figures.partly_tip(partly)
     assert all(t["title"] in tip for t in partly[:3]) and partly[3]["title"] not in tip
     assert tip.endswith(strings.STATS_PARTLY_MORE.format(n=1))
+    three = stats_figures.partly_tip(partly[:3])                    # exactly the shown three: never "+ 0 more"
+    assert three == strings.STATS_PARTLY_TIP.format(names=" · ".join(t["title"] for t in partly[:3]))
 
 
 # --- L9 ---------------------------------------------------------------------------------------------------------- #

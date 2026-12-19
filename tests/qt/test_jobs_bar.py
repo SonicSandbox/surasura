@@ -342,7 +342,7 @@ def test_header_the_journey_waits_for_a_journey_and_opens_on_a_worker(world, mon
     world.start()
     journey = world.d.journey_button
     QTest.qWait(50)                                      # window: no journey file, so nothing may enable it
-    assert not journey.isEnabled() and journey.toolTip() == strings.JOURNEY_NONE_TIP
+    assert not journey.isEnabled() and journey.toolTip() in (strings.JOURNEY_NONE_TIP, strings.JOURNEY_NONE_TIP_AUTO)   # (D29: UX 6)
     assert journey.isHidden()                            # W3.1a: in the header only while there is one to open
     report.write_text("<html></html>", encoding="utf-8")
     world.controller.push(state=G.RUNNING, step="Writing the journey")

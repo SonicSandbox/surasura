@@ -264,7 +264,7 @@ def test_A2_95_118_each_row_has_one_icon_square_named_first_and_every_control_is
         assert r.rect("icon").width() > 0 and r.rect("more").width() > 0
         name = strings.TRAY_ICON[r.icon_kind][0]
         assert r.tip("icon").startswith(name + " · ")
-        assert r.tip("more").startswith(strings.TRAY_MORE_NAME)
+        assert r.tip("more").startswith("More")
     assert rs[0].tip("icon").startswith("Top · Add to the top of Current")
     tray_of(win).menu(rs[1].key)                                      # the ⋯ menu's actions join the walk
     found, _n = problems(win)
@@ -359,7 +359,7 @@ def test_only_tops_toast_names_its_show_and_never_for_two_titles_at_once(world, 
     assert tray._placed_words(two[:1], "top", "x") == strings.TRAY_PLACED_WITH_SHOW.format(title="x")
 
 
-@pytest.mark.parametrize("name", ["top", "after-show", "soon", "goal"])
+@pytest.mark.parametrize("name", ["top", "soon", "goal"])
 def test_each_menu_place_calls_the_writer_with_its_place(world, name, monkeypatch):
     monkeypatch.setattr(arrivals.ArrivalsTray, "_has_show", lambda _self, _a: True)    # (its show in Current)
     seed, win, writer = world()
@@ -381,7 +381,8 @@ def test_the_menu_lists_its_entries_in_order_and_disables_the_moves_on_a_read_on
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     # --- W3.2 L3: *Change cover…* (a submenu) after the moves, before *Open its folder*
     want = [strings.TRAY_MENU[n][0] for n in arrivals.MENU]
-    assert labels == want[:5] + [strings.ITEM_MENU["cover"][0]] + want[5:]
+    at = arrivals.MENU.index("folder")
+    assert labels == want[:at] + [strings.ITEM_MENU["cover"][0]] + want[at:]
     menu.close()
     writer.writable = False
     menu = tray_of(win).menu(row.key)
@@ -489,15 +490,17 @@ def test_open_its_folder_opens_the_arrivals_own_folder(world, monkeypatch):
     assert wait_until(lambda: opened == [above, want], 5) and calls(writer) == []
 
 
-def test_N1_after_its_show_is_greyed_while_none_of_its_show_is_in_current_and_N4_the_menu_holds_nothing_once_hidden(world):
+def test_UX1_no_after_its_show_entry_and_N4_the_menu_holds_nothing_once_hidden(world):
     """N4, as R5 has it since 2026-11-06 (WC found-B B2): the tray keeps one menu — closed, it hides and lets its
-    entries go (nothing of the closed row's is left in it), and the next ⋯ opens the same menu, no new one."""
+    entries go (nothing of the closed row's is left in it), and the next ⋯ opens the same menu, no new one.
+    UXDEBT-WINDOW 1: *After its show* is gone (*Top* already joins its show in episode order; N1's greyed line with it)."""
     seed, win, writer = world()
     open_tray(win)
     row = tray_rows(win)[0]                                           # a YouTube video: no part of it in Current
     menu = tray_of(win).menu(row.key)
-    act = next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["after-show"][0])
-    assert not act.isEnabled() and act.toolTip() == strings.TRAY_NO_SHOW
+    texts = [a.text() for a in menu.actions()]
+    assert "After its show" not in texts and strings.TRAY_MENU["top"][0] in texts
+    assert all(a.isEnabled() for a in menu.actions() if a.text() in [v[0] for v in strings.TRAY_MENU.values()])
     menu.close()
     assert wait_until(lambda: not menu.isVisible(), 3) and menu.actions() == []
     assert not sip.isdeleted(menu) and tray_of(win).menu(tray_rows(win)[1].key) is menu
@@ -1613,8 +1616,9 @@ def test_real_store_IK_L2_3_the_check_and_all_to_finished_land_watched_and_after
     assert wait_until(lambda: win.arrivals_tray.groups, 10)
     tray = open_tray(win)
     row = next(r for r in tray_rows(win) if ids[0] in r.arrival.item_ids)
-    menu = tray.menu(row)                                             # N1: its show is in Current: offered
-    assert next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["after-show"][0]).isEnabled()
+    menu = tray.menu(row)                                             # its show is in Current: *Top* joins it there
+    assert next(a for a in menu.actions() if a.text() == strings.TRAY_MENU["top"][0]).isEnabled()
+    assert "After its show" not in [a.text() for a in menu.actions()]      # UXDEBT-WINDOW 1
     menu.close()
     store.set_watched(ids)                                            # watched elsewhere: ✓ and All to Finished
     assert wait_until(lambda: tray.watched(), 10)

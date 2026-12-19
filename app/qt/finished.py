@@ -366,7 +366,7 @@ class WhatIfCard(motion.Overlay):
             if numbers["state"] == "none":
                 text = strings.WHATIF_NONE
             elif numbers["state"] == "no-plan":
-                text = strings.WHATIF_NO_PLAN
+                text = strings.by_itself(self.window(), strings.WHATIF_NO_PLAN, strings.WHATIF_NO_PLAN_AUTO)
             elif not numbers["words"]:
                 text = strings.WHATIF_NO_WORDS
             else:

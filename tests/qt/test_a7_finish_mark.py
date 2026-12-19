@@ -340,7 +340,7 @@ def test_done_many_as_the_librarys_first_mark_says_their_words_left_the_list_onc
     win.moves.done_many(row, row.episodes[:4])
     card = win.toasts.card
     assert card.base == strings.DONE_MANY_LEFT.format(title=row.title, n=4)
-    assert _shown_buttons(card)[-2:] == [strings.DONE_KEEP, strings.DONE_OK]
+    assert _shown_buttons(card)[-1:] == [strings.DONE_KEEP] and "OK" not in _shown_buttons(card)   # UXDEBT 11
     assert win.services.settings.get().get("hints_seen")
 
 

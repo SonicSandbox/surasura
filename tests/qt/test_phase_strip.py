@@ -222,7 +222,7 @@ def test_the_hover_names_the_circle_each_job_under_way_and_the_last_that_ended(s
     gen.progress("Reading your files", 3, 12)
     strip.set_jobs(registry.snapshot())
     text = strip.hover_text(P.SURASURA)
-    at = time.strftime(strings.PHASE_TIME, time.localtime(old.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(old.view().ended_at))
     assert "<b>Surasura</b>" in text and strings.PHASE_ABOUT[P.SURASURA] in text
     assert ("Generating · Reading your files 3 / 12" in text
             and strings.PHASE_DONE.format(what="Generating", time=at) in text)
@@ -480,7 +480,7 @@ def test_a3_the_hover_is_name_and_what_it_does_then_now_then_the_last_run_named_
     strip.set_jobs(registry.snapshot())
     strip.set_opens({P.SURASURA})
     text = strip.hover_text(P.SURASURA)
-    at = time.strftime(strings.PHASE_TIME, time.localtime(old.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(old.view().ended_at))
     parts = text.split("<br>")
     assert "<b>Surasura</b>" in parts[0] and strings.PHASE_ABOUT[P.SURASURA] in parts[0]   # one line: name · what
     assert strings.PHASE_IDLE in parts[1]                               # nothing now, said once
@@ -497,7 +497,7 @@ def test_a3_the_hover_is_name_and_what_it_does_then_now_then_the_last_run_named_
     assert "Generating · Reading your files 3 / 12" in text and strings.PHASE_IDLE not in text
     gen.finish(ok=False, message="the analyzer stopped")
     strip.set_jobs(registry.snapshot())
-    at = time.strftime(strings.PHASE_TIME, time.localtime(gen.view().ended_at))
+    at = time.strftime("%H:%M", time.localtime(gen.view().ended_at))
     assert strings.PHASE_FAILED.format(what="Generating", time=at, why="the analyzer stopped") in \
         strip.hover_text(P.SURASURA)
 

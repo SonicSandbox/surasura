@@ -20,7 +20,6 @@ COMING_LATER = "coming later"
 COMING_WITH_HATO = "coming with hato"
 SET_UP_MINER = "Set up Anki Miner ›"                                  # row 13: the needs-Anki-Miner line's door
 SET_UP_MINER_TIP = "Goes to Anki Miner in Tools: install it or point to it."
-CONNECTED = "connected"
 CHECK = "Check"
 INSTALLED = "installed · {version}"
 # Michi-HD (Mattias 2026-11-11; lean taken, PROVISIONAL): hato installed where Surasura can't see it — *Find hato…*
@@ -89,7 +88,6 @@ HATO_UPDATE_TIPS = {
 OPEN = "Open"
 LEVEL_AUTOMATIC = "Automatic"
 LEVEL_AUTOMATIC_TIP = "Picks your level: the commonest one holding at least {n} words."
-LEVEL_READOUT = "≈{words} words · {coverage}% of your content · every {hours} hours"    # S4: never "% known"
 NEW_CARDS_FROM_ANKI = "· from Anki (deck: {deck})"
 CHANGE_IN_ANKI = "Change in Anki…"
 CHANGE_IN_ANKI_TIP = "Asks first, naming the deck"
@@ -242,7 +240,6 @@ SOURCE_SPOKEN_GREY = "Set a line ▲ or ▼ first"
 # needs line only while something is missing, with *Show me* where that is (the page's `reveal`)
 SECTION_TAGS = {"junban": "順 Junban", "backfill": "Backfill"}   # the old sections' (S2: search finds their rows by it)
 TAGGED_NAMES = {"junban": "Card order", "backfill": "Fill your cards"}       # and by their old names (`catalog.find`)
-NAV_TAGS = {}                                                  # a chapter's tag in the nav (順's went with Card order)
 SECTION_WHY = {
     "card": "Adds to your Anki cards how each word is usually used (パターン), two more sentences from your own "
                 "content (例文), and the furigana and pitch a card is missing. Restore puts every card back",
@@ -324,7 +321,7 @@ ROWS = {
     # card in Anki (the control); the ? line says what happens at the next sync. Known keeps *Count as known in Anki*'s
     # key and its search words (it moved here from Known words' More options)
     "known_from_anki": ("✓ Known",
-                        "Default: Suspended + Marked. A plain suspend never counts; once synced, delete freely",
+                        "A plain suspend never counts; once synced, delete freely",      # FRICTION-SETTINGS C9
                         "A card in every state you pick turns its word known.",     # Kotoba-WS2: ≤ 12 words (rule 8)
                         "known from anki suspended marked flag count as known in anki count suspended cards as known "
                         "include suspended studied then suspended review loop daily loop move phone"),
@@ -419,10 +416,11 @@ ROWS = {
                                 "Makes an episode's cards only once you pre-study it in the journey",
                                 "pre-studied prestudied journey ready first only marked study before mine wait"),
     # Kyou-SH2 (PROVISIONAL): Tidy — by itself past 1.5 × the limit; this press past the limit
-    "connect_tidy": ("Tidy waiting cards", "Past 1.5 × your limit, Surasura deletes the cards it made that you never "
-                                           "studied, down to your limit, lowest first. A copy is kept: Undo in Needs "
-                                           "you.",
-                     "Deletes now its never-studied cards past your limit; Undo brings them back.",
+    # FRICTION-SETTINGS C8 (PROVISIONAL words): the limit by the name of the row that sets it
+    "connect_tidy": ("Tidy waiting cards", "Past 1.5 × Keep up to, Surasura deletes the cards it made that you never "
+                                           "studied, down to Keep up to, lowest first. A copy is kept: its toast's "
+                                           "Undo, or Put back…, brings them back.",       # (C5: no Needs-you card)
+                     "Deletes never-studied cards past Keep up to now; Undo brings them back.",
                      "tidy clean clear delete cards waiting backlog clutter limit cap overflow put back undo restore"),
     # REMAKE (3.0.19, PROVISIONAL): *Make my new cards again…* — every never-studied card in Surasura's deck deleted
     # (a copy kept), then made again by Connect with the best sentence
@@ -439,7 +437,7 @@ ROWS = {
                               "video folders more videos other drive nas moved pair where videos looked for card clips "
                               "pictures elsewhere"),
     "connect_trust_timing": ("Trust my subtitles’ timing",
-                             "No checker here: mine at the subtitles' own times.",
+                             "On: cards are cut at the subtitles' own times, unchecked.",     # FRICTION-SETTINGS C9
                              "Mine only once subtitles are checked in sync. On: trust them.",
                              "trust timing synced subtitles not timed tsubasa"),
     # Kantan-B2 (PROVISIONAL words)
@@ -455,26 +453,12 @@ ROWS = {
                                    "languages.",
                                    "Listens to every episode's audio before its cards; needs the speech model",
                                    "audio check every episode dub language listen speech safe"),
-    # Q29 / S12: one switch — your own cards first — and the tag that marks them under it
+    # Q29 / S12: one switch — your own cards first (its tag found by itself: FRICTION-SETTINGS, not shown)
     "junban_order_all": ("Your own cards first",
                          "On: yours go ahead of the made-for-you cards, in the order you made them. Off: among them, "
                          "by your list. Either way, never marked or suspended as not on your list",
                          "Either way, never marked or suspended as not on your list",
                          "own cards first order all list manual yomitan"),
-    "junban_own_tag": ("Their tag", "Every card carrying it is yours too, whenever you made it",
-                       "Your own cards' tag: never suspended. Empty: after the first auto card.",
-                       "own cards tag immersion manual yomitan"),
-    "anki_sync_delay_min": ("Sync Anki after tomorrow's cards change",
-                            "Syncs before the first write, then this long after a change.",
-                            "Syncs with AnkiWeb before the first write, then this long after changes.",
-                            "sync ankiweb delay minute phone"),
-    "automation": ("Run things by themselves",
-                   "Off stops all background re-ordering and Generate.",
-                   "Turn off only on a slow computer.", "automation automatic background off slow"),
-    "connect_anki_miner_profile": ("Anki Miner profile", "The Anki Miner profile your cards are made with",
-                                   "The Anki Miner profile the cards made for you use", "anki miner profile"),
-    "anki_connect_url": ("AnkiConnect address", "Only this computer’s own address (127.0.0.1) is used",
-                         "AnkiConnect on this computer only: any other address is refused", "address url ankiconnect"),
 
     # Junban
     "enable_junban": ("Order your backlog with Surasura",
@@ -506,13 +490,13 @@ ROWS = {
     "put_back": ("Put Anki back", "The way it was before Surasura first changed it",
                  "New cards back in their old order; Surasura's tags, flags, suspensions off",
                  "put back undo restore first touch"),
-    "junban_write_frequency": ("Write Surasura’s rank into a field", "Beside JPDB’s, never instead of it",
-                               "Adds your list's rank to the note's frequencies; nothing there is removed",
+    "junban_write_frequency": ("Write Surasura’s rank onto the card", "Into its Frequency, beside the note's own",
+                               "Adds your list's rank to the note's frequencies; nothing there is removed",  # C13
                                "frequency rank field write"),
     "junban_frequency_field": ("Field", "", "Which field holds it. Notes without that field are skipped.",
                                "frequency field"),
-    "junban_write_freqsort": ("…and overwrite the FreqSort sort number", "Replaces the number Anki’s browser sorts by",
-                              "Overwrites Anki's sort number. Restore puts it back. Off by default.",
+    "junban_write_freqsort": ("…and the number Anki sorts by", "Replaces the number Anki’s browser sorts by",
+                              "Overwrites Anki's sort number. Restore puts it back.",      # FRICTION-SETTINGS C9
                               "freqsort sort number overwrite"),
     # IK-4: glyph tablets again — a tick on each one picked (Q31's rule), never a choice's vein
     "junban_only_markers": ("Only words marked", "None picked: every word",
@@ -713,7 +697,7 @@ ROWS = {
                     "piyo ぴよ practice practise ai claude codex desktop mcp chat tutor copy setup"),
     "practice_keep_rounds": ("Keep practice rounds",
                              "Rounds stay on this PC to redo. Off: nothing is kept.",
-                             "Keep each practice round in User Files, to redo and build on.",
+                             "Keep each practice round on this PC, to redo and build on.",    # FRICTION-SETTINGS C9
                              "practice rounds keep save again history context ai"),
     "jimaku": ("jimaku", "Subtitles for anime. Its key will come from hato", "jimaku's key, through hato",
                "jimaku key api subtitles"),
@@ -788,14 +772,6 @@ ROWS = {
                    "short fades stay",
                    "How much the window moves", "motion animation reduced less follow windows slide "
                    "fade"),
-    # SETTINGS-PASS (3.0.22, PROVISIONAL words): Michi-LP's *Clips cut at once* and Beta's *Run Anki Miner at low
-    # priority* as one choice (More options); the battery rule in its ?, never as a number on a choice
-    "connect_card_pace": ("While cards are made",
-                          "Each card's sound and picture are cut from your episode. Automatic works out how many at "
-                          "once from this PC, fewer on battery.",
-                          "How hard your PC works while your cards are made",
-                          "clips cut at once parallel quiet automatic fast low priority anki miner ffmpeg cpu fans "
-                          "laptop battery load speed workers"),
     # Iro-AA, moved to *Card sound* by VOICE-SETUP (PROVISIONAL words): the AI voice, still a beta
     "ai_audio": ("AI voice", "A voice made on this computer reads a card's sentence when no real sound is found for it. "
                  "Nothing is sent anywhere.",
@@ -891,7 +867,6 @@ OPTIONS = {
     "text_size": {"S": "S", "M": "M", "L": "L"},                   # (r7: the full names in their tips, S12)
     # S12: short words, so the three fit half of App's grid at M (r7's half column)
     "app_motion": {"follow": "Windows", "full": "Full", "reduced": "Less"},
-    "connect_card_pace": {"quiet": "Quiet", "auto": "Automatic", "fast": "Fast"},      # SETTINGS-PASS (PROVISIONAL)
 }
 # The line under each choice card (Connect's own words, P3.1)
 OPTION_LINES = {}
@@ -901,9 +876,6 @@ OPTION_TIPS = {
     "junban_only_markers": {"star": "High leverage: the words your journey stars",
                             "lopsided": "Lopsided: words that come almost entirely from one part of your library",
                             "reading": "Reading: words you'll read but essentially never hear"},
-    "connect_card_pace": {"quiet": "One clip at a time, only when nothing else needs your PC",
-                          "auto": "As many at once as this PC can spare; fewer on battery",
-                          "fast": "As many at once as this PC holds: cards sooner, louder fans"},  # SETTINGS-PASS
     "swap_in_place": {True: "The card keeps its reviews and due date; its sentence, audio and picture change.",
                       False: "A new card from the better sentence; the old one leaves your reviews."},     # FS-2
     "swap_not_ours": {"suspend": "A new card; yours is suspended. Undo brings it back.",            # SWAP-KEEP
@@ -987,8 +959,8 @@ TEXT_SIZE_RESTART_NO_TIP = "Keep working: the new size shows the next time Suras
 EXPORT = "Export"
 COVERS_REMOVE = "Remove"                    # --- W3.2 L3: *Remove downloaded covers*' button
 TIDY_NOW = "Tidy now"                       # --- Kyou-SH2: *Tidy waiting cards*' button (PROVISIONAL)
-TIDY_DONE = "{n} cards tidied · Undo in Needs you"
-TIDY_DONE_ONE = "A card tidied · Undo in Needs you"
+TIDY_DONE = "{n} cards tidied · a copy kept"       # C5 (PROVISIONAL): Undo on its toast
+TIDY_DONE_ONE = "A card tidied · a copy kept"
 TIDY_NONE = "Nothing to tidy: {why}"
 TIDY_CANT = "Not tidied: {why}"
 # Kyou-SH3 part 2 (PROVISIONAL): *Put back…* — the last 10 tidies, each with its Undo
@@ -1177,7 +1149,9 @@ MINER_UPDATE = "Anki Miner {version} is out"
 MINER_UPDATE_TIP = "Opens Anki Miner's releases page in your browser"
 # *New cards a day* (G1.2-5; NEW_CARDS_FROM_ANKI, CHANGE_IN_ANKI and its tip are above)
 NEW_CARDS_READING = "Reading Anki…"
-NEW_CARDS_NO_DECK = "Junban’s deck"
+# UXDEBT-CONNECT 6 (FRICTION-SETTINGS, PROVISIONAL): with no deck to read, the number is the journey's pace — said so
+NEW_CARDS_PACE_LINE = "Your journey's pace"
+NEW_CARDS_PACE_TIP = "Your journey's new words a day."
 NEW_CARDS_DECK = "“{deck}”"
 NEW_CARDS_FIELD_TIP = "The number to set in Anki; nothing changes until you press Change."
 NEW_CARDS_UNREAD_TIP = "{why} Until Anki is readable: your journey's new words a day."

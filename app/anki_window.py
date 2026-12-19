@@ -154,7 +154,8 @@ def read_probe(url, decks, suspended, chosen=(), language="ja"):
     """(A worker.) Is Anki there, which decks has it, and — with no deck chosen yet — the first open's pick; the
     studied counts, the note types of the decks in scope and those whose word field (`chosen`) holds sentences.
     -> Probe. Never raises: an Anki that answered the probe and went away mid-read is a report that says so."""
-    report = anki_connect.probe(url)
+    from app import ankiconnect_addon
+    report = ankiconnect_addon.look(url)      # UXC 4: Settings' look — an Anki open without AnkiConnect is told apart
     if not report.get("ok"):
         return Probe(report, [], None, {}, {})
     try:

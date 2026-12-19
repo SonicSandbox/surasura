@@ -200,13 +200,17 @@ def test_remove_then_undo(main):
     assert not w.undo_button.isVisible()
 
 
-def test_show_me_lists_every_file_before_the_zip(main):
+def test_what_goes_lists_every_file_before_the_send_and_there_is_no_second_list(main):
+    # UXC 10 (FRICTION-SETTINGS): *Show me what's in it* listed the same files as Send's *What goes*: one list now,
+    # What goes, with Back — every file, the library's summary and what's left out, nothing sent until its Send
     w = _press(main)
     _save(w, JA_WHAT)
-    w.show_button.click()
-    assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
-    text = w.contents.toPlainText()
+    assert not hasattr(w, "show_button") and not hasattr(w, "CONTENTS")
+    _look(w)
+    text = w.goes_files.text()
     assert f"reports/{w.reports[0].id}/report.txt" in text and "library/summary.json" in text and "Left out:" in text
+    w.goes_back.click()
+    assert w.pages.currentIndex() == w.FORM
 
 
 def test_make_a_zip_instead_writes_it_where_asked_shows_it_selected_offers_the_invite_and_empties_the_list(
@@ -571,7 +575,7 @@ def test_a_sent_report_read_late_never_takes_the_page_back_after_back(main, monk
     assert w.pages.currentIndex() == w.FORM and w.sent_lines.count() == 0
 
 
-def test_a_sent_report_read_late_never_takes_the_page_from_show_me(main, monkeypatch, tmp_path):
+def test_a_sent_report_read_late_never_takes_the_page_from_what_goes(main, monkeypatch, tmp_path):
     import threading
     gate = threading.Event()
     real = report_ui.sent_contents
@@ -582,12 +586,12 @@ def test_a_sent_report_read_late_never_takes_the_page_from_show_me(main, monkeyp
     w = _press(main)
     _save(w, ZH_WHAT)
     w.open_sent("K3Q7PM", "2026-11-02 02:05", str(path))
-    w.show_button.click()
-    assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
+    w.send_button.click()                                              # (UXC 10: What goes is the one look now)
+    assert wait_until(lambda: w.pages.currentIndex() == w.GOES)
     gate.set()
     assert wait_until(lambda: not report_ui.qpress.live(w, "report:sent:K3Q7PM"))
-    QTest.qWait(50)        # a window, kept on purpose: the late read must not take the page from Show me
-    assert w.pages.currentIndex() == w.CONTENTS
+    QTest.qWait(50)        # a window, kept on purpose: the late read must not take the page from What goes
+    assert w.pages.currentIndex() == w.GOES
 
 
 def test_sent_reports_wait_while_what_goes_is_up(main, receiver):
@@ -1214,13 +1218,14 @@ def test_the_first_press_builds_the_form_and_the_other_pages_after_its_first_fra
     w = report_ui.ReportWindow(main)
     assert w.pages.count() == 1                                        # the form alone at the press
     w.show()
-    assert wait_until(lambda: w.pages.count() == 5)                    # after its first frame
+    assert wait_until(lambda: w.pages.count() == 4)                    # after its first frame (UXC 10: no Show me)
     assert w.pages.indexOf(w.opened_text.parentWidget()) == w.OPENED
-    assert w.pages.indexOf(w.contents.parentWidget()) == w.CONTENTS
+    assert w.pages.widget(w.GOES).isAncestorOf(w.goes_files)          # the indices follow the pages
+    assert w.pages.widget(w.SENT).isAncestorOf(w.sent_opened_heading)
     w.close()
 
 
-@pytest.mark.parametrize("ask", ["open", "hold", "goes", "contents", "gather"])
+@pytest.mark.parametrize("ask", ["open", "hold", "goes", "gather"])
 def test_whatever_needs_a_page_before_the_first_frame_builds_it_first(main, ask):
     from app import send_report
     w = _press(main)
@@ -1242,14 +1247,11 @@ def test_whatever_needs_a_page_before_the_first_frame_builds_it_first(main, ask)
         w._show_goes(ob, [])
         assert w.pages.currentIndex() == w.GOES and w.goes_files.text()
         w.back()
-    elif ask == "gather":                                              # (#279: What goes opens at the press)
+    else:                                                              # (#279: What goes opens at the press)
         w._gather()
         assert w.pages.currentIndex() == w.GOES and w.goes_gathering.isVisibleTo(w)
         w.back()
-    else:
-        w.show_contents()
-        assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
-    assert w.pages.count() == 5
+    assert w.pages.count() == 4
     w.close()
 
 
@@ -1265,7 +1267,7 @@ def test_kept_hidden_it_holds_no_picture_and_opens_again_at_a_fresh_ones_size(ma
     _close(w)
     assert w.pictures == [] and w._thumbs is None and w.picture_row.count() == 0
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert w.goes_pictures.count() == 0 and w.opened_pictures.count() == 0 and w.contents.toPlainText() == ""
+    assert w.goes_pictures.count() == 0 and w.opened_pictures.count() == 0 and w.goes_files.text() == ""
     assert _press(main) is w
     _read(w)
     after_goes = w.size()
@@ -1323,8 +1325,8 @@ def test_send_report_opens_what_goes_in_the_press_frame_saying_it_is_gathering(m
     assert all(x.isHidden() for x in (w.goes_placeholders, w.goes_name, w.goes_kept, w.goes_files))
     assert not w.goes_send.isEnabled() and not w.goes_open.isEnabled()  # nothing to send or open until it's made
     assert wait_until(lambda: w.reports is not None and len(w.reports) == 1)   # saved meanwhile: still no second press
-    assert not w.send_button.isEnabled()                               # ... nor Show me / Make a zip beside it
-    assert not w.show_button.isEnabled() and not w.zip_button.isEnabled()
+    assert not w.send_button.isEnabled()                               # ... nor Make a zip beside it
+    assert not w.zip_button.isEnabled()
     assert w.goes_back.isEnabled() and receiver.got == []
     gate.set()
     assert wait_until(lambda: w.outbox is not None, 15)                # made: the page fills in, the same page
@@ -1509,22 +1511,20 @@ def test_kept_with_nothing_saved_a_report_saved_since_takes_the_empty_line_away(
 
 
 # --- Fresh-U row 3 (2026-11-10): no grey button without its reason; never past the screen ------------------------------ #
-def test_fresh_u_show_me_works_straight_after_typing_saving_the_draft_first(main):
-    # A new user typed what happened and pressed *Show me what's in it*: it waited, grey, for *Save to my list* (only a
-    # hover said so). Now it lights up with the words, says in its tip that they are saved first, and shows the plan
-    # with the typed report in it
+def test_fresh_u_send_works_straight_after_typing_saving_the_draft_first_and_what_goes_holds_it(main):
+    # A new user typed what happened: Send and Make a zip light up with the words, say in their tips that they are saved
+    # first, and What goes (UXC 10: the one list of what goes, *Show me* gone) holds the typed report
     w = _press(main)
-    assert not w.show_button.isEnabled() and w.show_button.toolTip() == strings.REPORT_SHOW_NONE_TIP
+    assert not w.zip_button.isEnabled() and w.zip_button.toolTip() == strings.REPORT_ZIP_NONE_TIP
     w.what.setPlainText(JA_WHAT)
-    assert w.show_button.isEnabled() and w.zip_button.isEnabled() and w.send_button.isEnabled()
-    assert w.show_button.toolTip() == strings.REPORT_SHOW_SAVES_TIP
+    assert w.zip_button.isEnabled() and w.send_button.isEnabled()
     assert w.zip_button.toolTip() == strings.REPORT_ZIP_SAVES_TIP
-    w.show_button.click()
-    assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
+    _look(w)
     assert wait_until(lambda: w.reports and len(w.reports) == 1)
     assert core.listed()[0].what == JA_WHAT and w.what.toPlainText() == ""
-    assert f"reports/{core.listed()[0].id}/report.txt" in w.contents.toPlainText()
-    assert w.show_button.toolTip() == strings.REPORT_SHOW_TIP          # saved: the plain tip again
+    assert f"reports/{core.listed()[0].id}/report.txt" in w.goes_files.text()
+    w.goes_back.click()
+    assert wait_until(lambda: w.zip_button.toolTip() == strings.REPORT_ZIP_TIP)   # saved: the plain tip again
 
 
 def test_fresh_u_make_a_zip_straight_after_typing_saves_it_and_zips_it_with_the_ones_saved_before(main, sent, tmp_path):
@@ -1541,9 +1541,9 @@ def test_fresh_u_make_a_zip_straight_after_typing_saves_it_and_zips_it_with_the_
     assert len(texts) == 2 and any(JA_WHAT in t for t in texts) and any(ZH_WHAT in t for t in texts)
 
 
-def test_fresh_u_words_typed_during_shows_save_stay_on_the_form_and_are_never_saved_twice(main, monkeypatch):
-    # The adversary's S7: typed while *Show me*'s save ran, the form kept the new words (as Send's save does) — the
-    # plan must follow without saving again (it saved them as a second report holding the first one's words too)
+def test_fresh_u_words_typed_during_sends_save_stay_on_the_form_and_are_never_saved_twice(main, monkeypatch):
+    # The adversary's S7 (asked of *Show me* first; UXC 10 leaves Send's save): typed while the save ran, the form keeps
+    # the new words — What goes follows without saving again (never a second report holding the first one's words too)
     w = _press(main)
     real_save = core.save
     gate = threading.Event()
@@ -1553,12 +1553,12 @@ def test_fresh_u_words_typed_during_shows_save_stay_on_the_form_and_are_never_sa
         return real_save(*a, **k)
     monkeypatch.setattr(core, "save", slow)
     w.what.setPlainText(JA_WHAT)
-    w.show_button.click()
+    w.send_button.click()
     w.what.setPlainText(JA_WHAT + "\nもう一つ：Soonに戻った")              # typed meanwhile
     w.make_zip()                                                       # a second press meanwhile: says why, does nothing
     assert w.status.text() == strings.REPORT_ZIP_BUSY
     gate.set()
-    assert wait_until(lambda: w.pages.currentIndex() == w.CONTENTS)
+    assert wait_until(lambda: w.pages.currentIndex() == w.GOES and w.outbox is not None, 15)
     assert wait_until(lambda: w.reports is not None and len(w.reports) == 1)
     assert [r.what for r in core.listed()] == [JA_WHAT]
     assert w.what.toPlainText().endswith("Soonに戻った")                 # kept for the learner, not saved
@@ -1569,9 +1569,9 @@ def test_fresh_u_with_nothing_typed_or_saved_the_grey_buttons_reason_is_in_plain
     w = _press(main)
     assert wait_until(lambda: w.status.text() == strings.REPORT_EMPTY) and w.status.isVisibleTo(w)
     assert "write what we can improve" in strings.REPORT_EMPTY
-    assert not any(b.isEnabled() for b in (w.save_button, w.show_button, w.zip_button, w.send_button))
+    assert not any(b.isEnabled() for b in (w.save_button, w.zip_button, w.send_button))
     w.what.setPlainText("   ")                                         # blanks are not words
-    assert not w.show_button.isEnabled() and not w.zip_button.isEnabled()
+    assert not w.zip_button.isEnabled() and not w.send_button.isEnabled()
 
 
 def test_fresh_u_a_short_screen_gets_a_window_that_fits_and_scrolls_to_the_privacy_line(main, monkeypatch):

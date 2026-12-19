@@ -60,7 +60,8 @@ def test_no_field_the_layout_names_is_ever_dropped(names):
     for name in set(names) & swap.LAYOUT_FIELDS - new_line:
         assert got[name] == VALUES[name], name
     assert got["Sentence"] == RENDERED["Sentence"] and got["SentenceAudio"] == "[sound:new-line.mp3]"
-    assert got["MiscInfo"] == VALUES["MiscInfo"]    # the old card's ヒント kept (the MiscInfo guard, below)
+    assert got["MiscInfo"] == swap.MARK + VALUES["MiscInfo"]    # the old card's ヒント kept, marked as the old
+    #                                                     line's (Sonic's 54 a: the hint run finds it first)
     assert got["Hint"] == ""                        # the old line's translation never goes on the new line
 
 
@@ -69,8 +70,10 @@ def test_sonics_cards_lose_only_the_migaku_id():
     before = {k: v["value"] for k, v in _info(SONIC)["fields"].items()}
     got = swap.twin_fields(_info(SONIC), RENDERED, MAPPING)
     changed = {k for k in SONIC if got[k] != before[k]}
-    assert changed - {"MigakuCardId"} == {"Sentence", "SentenceAudio", "Picture", "SentenceFurigana", "Hint"}
-    #                                                        the new line's side, as before; MiscInfo's ヒント kept
+    assert changed - {"MigakuCardId"} == {"Sentence", "SentenceAudio", "Picture", "SentenceFurigana", "Hint",
+                                          "MiscInfo"}
+    #                                     the new line's side, as before; MiscInfo's ヒント kept behind the mark (54 a)
+    assert got["MiscInfo"] == swap.MARK + before["MiscInfo"]
     assert got["MigakuCardId"] == ""
 
 
@@ -86,9 +89,9 @@ def test_a_field_only_connects_mapping_names_is_kept():
 # --- the MiscInfo guard (Sonic's yes, 2026-12-10) ---------------------------------------------------------------------
 # Anki Miner's default mapping puts the source line in MiscInfo, and /anki-miscinfo fills an empty MiscInfo with an easy
 # Japanese ヒント. A Swap's new card writes the new line's source only where the old card held Anki Miner's own source
-# line (or nothing) — never over a ヒント (the new card keeps it, as every other word-side field).
+# line (or nothing) — never over a ヒント (the new card keeps it behind （前の文）: Sonic's 54 a, 2026-12-18).
 @pytest.mark.parametrize("old, want", [
-    ("ふりそそぐ：上から たくさん おちてくること。", "ふりそそぐ：上から たくさん おちてくること。"),     # a ヒント: kept
+    ("ふりそそぐ：上から たくさん おちてくること。", "（前の文）ふりそそぐ：上から たくさん おちてくること。"),  # a ヒント: kept, marked
     ("Frieren - 03 @ 00:04:11", RENDERED["MiscInfo"]),          # Anki Miner's source line: the new line's
     ("Frieren - 03 @ 00:04:11.250", RENDERED["MiscInfo"]),
     # (review B4) a release group's or a video id's brackets are Anki Miner's own line too (a file's or YouTube's name)
@@ -96,8 +99,10 @@ def test_a_field_only_connects_mapping_names_is_kept():
     ("ゆっくり日本語 (playlist) — 第3話 天気の話 [dQw4w9WgXcQ] @ 0:01:02", RENDERED["MiscInfo"]),
     # (review B5) a ヒント of several lines whose last ends like a time is still a ヒント; a sound tag is no source line
     ("ふりそそぐ：上から たくさん おちてくること。\nFrieren - 03 @ 00:04:11",
-     "ふりそそぐ：上から たくさん おちてくること。\nFrieren - 03 @ 00:04:11"),
-    ("<b>ふりそそぐ</b> @ 00:04:11", "<b>ふりそそぐ</b> @ 00:04:11"),
+     "（前の文）ふりそそぐ：上から たくさん おちてくること。\nFrieren - 03 @ 00:04:11"),
+    ("<b>ふりそそぐ</b> @ 00:04:11", "（前の文）<b>ふりそそぐ</b> @ 00:04:11"),
+    # a ヒント a swap marked already: never marked twice
+    ("（前の文）ふりそそぐ：上から たくさん おちてくること。", "（前の文）ふりそそぐ：上から たくさん おちてくること。"),
     ("", RENDERED["MiscInfo"]),                                  # nothing there: the new line's
     ("   ", RENDERED["MiscInfo"]),
 ])
@@ -114,7 +119,7 @@ def test_the_guard_reads_the_old_cards_value_never_the_mappings_name():
         "value": "上から たくさん おちてくること。"}, "MiscInfo": {"value": "Frieren - 03 @ 00:04:11"}}}
     rendered = dict(RENDERED, Source="Dr.Stone New World - 04 @ 00:12:40")
     got = swap.twin_fields(info, rendered, mapping)
-    assert got["Source"] == "上から たくさん おちてくること。"
+    assert got["Source"] == swap.MARK + "上から たくさん おちてくること。"
 
 
 def test_an_in_place_swap_rewrites_a_bracketed_source_line_too():
@@ -123,3 +128,45 @@ def test_an_in_place_swap_rewrites_a_bracketed_source_line_too():
     info = _info(SONIC)
     info["fields"]["MiscInfo"]["value"] = "[SubsPlease] Sousou no Frieren - 03 (1080p) @ 00:04:11"
     assert swap.new_fields(info, RENDERED, MAPPING)["MiscInfo"] == RENDERED["MiscInfo"]
+
+
+# --- FRICTION-SETTINGS (Sonic's 54 a, 2026-12-18): an in-place swap keeps the old ヒント behind （前の文） --------------
+@pytest.mark.parametrize("hint", [
+    "ふりそそぐ：上から たくさん おちてくること。",                       # ja: /anki-miscinfo's easy Japanese
+    "夜市：晚上才开的市场，有很多小吃。",                                 # zh: a learner's own note in Chinese
+])
+def test_an_in_place_swap_keeps_the_old_hint_behind_the_mark(hint):
+    # why: the ヒント explained the old sentence; under the new one it would explain the wrong line until the hint run
+    # writes it again — kept (never lost), marked like the old translation so that run finds it first
+    info = _info(SONIC)
+    info["fields"]["MiscInfo"]["value"] = hint
+    got = swap.new_fields(info, RENDERED, MAPPING)
+    assert got["MiscInfo"] == swap.MARK + hint
+    assert swap.hint_waits(got["MiscInfo"])
+
+
+def test_an_in_place_swap_never_writes_its_own_words_into_the_hint():
+    # why (the 12-10 guard): the only text a swap leaves in MiscInfo is the learner's own (marked) or Anki Miner's
+    # source line for the new line — rendered text never lands over a ヒント
+    info = _info(SONIC)
+    info["fields"]["MiscInfo"]["value"] = "ふりそそぐ：上から たくさん おちてくること。"
+    got = swap.new_fields(info, dict(RENDERED, MiscInfo="これは書かれない"), MAPPING)
+    assert "これは書かれない" not in got["MiscInfo"]
+
+
+def test_an_empty_hint_stays_empty_and_waits_for_the_hint_run():
+    info = _info(SONIC)
+    info["fields"]["MiscInfo"]["value"] = ""
+    rendered = {k: v for k, v in RENDERED.items() if k != "MiscInfo"}
+    assert "MiscInfo" not in swap.new_fields(info, rendered, MAPPING)
+
+
+@pytest.mark.parametrize("value, waits", [
+    ("", True), ("  ", True), (None, True),
+    ("（前の文）ふりそそぐ：上から たくさん おちてくること。", True),
+    ("  （前の文）夜市：晚上才开的市场。", True),
+    ("ふりそそぐ：上から たくさん おちてくること。", False),
+    ("ここに（前の文）がある", False),                 # the mark only counts at the start, as the swap writes it
+])
+def test_hint_waits_is_empty_or_marked(value, waits):
+    assert swap.hint_waits(value) is waits

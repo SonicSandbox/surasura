@@ -504,14 +504,14 @@ def test_a_hand_edit_between_the_look_and_the_write_falls_back_to_a_new_card(led
 
 
 def test_a_source_field_holding_a_hint_and_a_rendered_translation(ledger, tmp_path, monkeypatch):
-    """The source field holds the learner's ヒント, not Anki Miner's line: kept (decision 4). The new line comes with
+    """The source field holds the learner's ヒント, not Anki Miner's line: kept behind the mark (Sonic's 54 a). The new line comes with
     its own translation (a second subtitle track): it replaces the old one, no mark."""
     anki = _card(Anki(), "ja", misc="借りる＝to borrow（自分のメモ）")
     _made_by_connect(ledger, "ja")
     _entry, row = _to_job(ledger, "ja", anki, monkeypatch)
     swap.write_in_place(anki, ledger, row, _rendered(tmp_path, "ja", translation="May I borrow a pen?"), MAPPING,
                         str(tmp_path / "k"))
-    assert _value(anki, "MiscInfo") == "借りる＝to borrow（自分のメモ）"
+    assert _value(anki, "MiscInfo") == swap.MARK + "借りる＝to borrow（自分のメモ）"    # kept, marked (54 a)
     assert _value(anki, "Hint") == "May I borrow a pen?"
 
 

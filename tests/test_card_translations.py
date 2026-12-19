@@ -77,6 +77,8 @@ class Reads(FakeAnki):
                     hit = value not in (None, "")
                 elif v.startswith("re:"):
                     hit = value is not None and re.search(v[3:], value) is not None
+                elif v.endswith("*"):                  # a prefix (a swap's mark: FRICTION-SETTINGS)
+                    hit = value is not None and value.startswith(v[:-1])
                 else:
                     raise AssertionError(f"a search term the fake doesn't know: {k}:{v}")
                 ok &= hit != neg
@@ -602,3 +604,38 @@ def test_a_card_cut_from_another_episodes_line_takes_that_episodes_neighbours(tm
     conn.commit()
     conn.close()
     assert ct.context([7], "ja", 1, *src)[7] == (["この先は迷宮だよ。"], ["気をつけて進もう。"])
+
+
+# --- FRICTION-SETTINGS (Sonic's 54 a, 2026-12-18): a swap's kept old translation is written again, first ---------- #
+from app.connect import swap as _swap
+
+
+@pytest.mark.parametrize("language, old, new, line", [
+    ("ja", "その<b>地獄</b>の底に、犍陀多と云う男が一人", "In the depths of that <b>hell</b>, a man named Kandata",
+     "The old line's translation"),
+    ("zh", "我们一起去<b>夜市</b>吧。", "Let's go to the <b>night market</b> together.", "An older line, translated"),
+])
+def test_a_swapped_cards_old_translation_is_offered_first_and_written_over(ledger, language, old, new, line):
+    # why: after an in-place swap the card shows the old line's translation behind （前の文） "until Piyo writes the new
+    # one's" — the fill must find those cards first and write them; the Undo puts the old one back, never empties it
+    anki = _anki()
+    anki.put(10, "Lapis", {"Expression": "x", "Sentence": old})
+    anki.put(11, "Lapis", {"Expression": "y", "Sentence": old}, tags=["Surasura::connect::4b52091b-7"])
+    marked = _swap.MARK + line
+    anki.put(5, "Lapis", {"Expression": "z", "Sentence": old, "Hint": marked})
+    anki.put(6, "Lapis", {"Expression": "w", "Sentence": old, "Hint": "the learner's own"})
+    got = ct.cards(anki, language, around=0)
+    assert [c["id"] for c in got["cards"]] == [5, 11, 10], "the marked card first, a filled one never"
+    done = ct.write(anki, anki, ledger, [{"id": 5, "translation": new}, {"id": 6, "translation": new}], language)
+    assert done["written"] == [5]
+    assert done["refused"] == {6: sa.HAS_TEXT.format(field="Hint")}
+    assert anki.value(5, "Hint") == new and anki.value(6, "Hint") == "the learner's own"
+    back = ct.undo(anki, ledger, done["undo"])
+    assert back["emptied"] == [5] and anki.value(5, "Hint") == marked
+
+
+def test_the_mark_counts_only_at_the_start_and_only_for_texts():
+    assert ct.waits("") and ct.waits(_swap.MARK + "old") and not ct.waits("old " + _swap.MARK)
+    assert not ct.waits(None), "a note without the field is never offered"
+    with pytest.raises(ValueError):
+        sa.fill(None, None, {1: "a.mp3"}, marked=_swap.MARK)    # a clip is never written over a kept text

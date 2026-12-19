@@ -1611,7 +1611,8 @@ def test_the_real_rules_take_every_pages_answers_as_the_contract_says(make):
         go_to(wiz, W.PAGES[W.PAGES.index(page) + 1])
     keys = [set(c) for c in settings.calls]
     assert keys[0] == {"target_language"}
-    assert keys[1] == {"anki_sync_decks", "anki_sync_auto"} and settings.calls[1]["anki_sync_auto"] is True
+    assert keys[1] == {"anki_sync_decks", "anki_sync_auto", "anki_auto_generate"}
+    assert settings.calls[1]["anki_sync_auto"] is True and settings.calls[1]["anki_auto_generate"] is True
     assert settings.calls[1]["anki_sync_decks"]["ja"] == ["日本語::Mining", "Core 2k"]
     assert keys[2] == {"covers_download"}
     assert {"junban_auto_actions", "junban_deck", "junban_later_tag", "junban_later_flag",

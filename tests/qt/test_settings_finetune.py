@@ -135,7 +135,7 @@ def test_a_changed_row_carries_no_mark_and_the_list_no_gem_the_mark_is_ruled_b(q
     page.fold("card")
     page.fold("ahead")
     QApplication.processEvents()
-    for row_id in ("connect_send_grammar", "connect_backlog_cap", "anki_connect_url"):
+    for row_id in ("connect_send_grammar", "connect_backlog_cap", "junban_tag"):
         view = page.rows[row_id]
         assert not hasattr(view, "dot") and not hasattr(page, "back_to_default")
         assert not view.findChildren(QWidget, "settingsdot")

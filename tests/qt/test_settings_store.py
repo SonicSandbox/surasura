@@ -210,20 +210,34 @@ def turned(monkeypatch):
     return calls, done
 
 
-def test_the_automation_row_turned_on_asks_for_connects_watermarks_on_a_worker(qapp, turned):
+def test_an_old_files_automation_off_reads_all_paused_and_its_resume_clears_it_and_asks_for_the_watermarks(
+        qapp, turned):
+    """FRICTION-SETTINGS C7 (2026-12-18): *Run things by themselves* is not shown — *Pause all* is the one switch. An
+    old file's D29 off reads as all five circles paused; resuming at the strip (all, or one) writes the pause and D29
+    back on in one write, and asks for Connect's watermarks on a worker, as the retired row's on did — nothing that
+    came while it was off is mined. A pause with D29 already on writes the pause alone."""
+    from types import SimpleNamespace
+    from app import settings_manager
+    from app.qt import shell
     calls, done = turned
-    data = dict(ALL_ON, logic={"automation": False})
-    page, _rows, _shell, store = make({"soon_line": 25, "mine_line": 20, "arrivals_on": 1}, data=data)
-    try:
-        view = page.rows["automation"]
-        change(view.controls[0], True)
-        assert store.calls[-1][0] == {"logic.automation": True}
+    off = dict(ALL_ON, logic={"automation": False}, paused=["miner"])
+    assert settings_manager.paused(off) == frozenset(settings_manager.PAUSABLE)
+    assert settings_manager.paused(off, "arrivals") is True
+    for resumed_to in (frozenset(), frozenset({"junban"})):
+        written = []
+        fake = SimpleNamespace(paused=settings_manager.paused(off),
+                               settings=SimpleNamespace(get=lambda: off, set=written.append))
+        done.clear()
+        assert shell.Services.set_paused(fake, resumed_to) == frozenset(settings_manager.PAUSABLE) - resumed_to
+        assert written == [{"paused": sorted(resumed_to), "logic.automation": True}]
         assert wait_until(done.is_set)
-        before, after, on_main = calls[0]
-        assert before["logic"]["automation"] is False and after["logic"]["automation"] is True
-        assert before["connect_enabled"] is True and on_main is False
-    finally:
-        _close(page)
+        before, after, on_main = calls[-1]
+        assert before["logic"]["automation"] is False and after["logic"]["automation"] is True and not on_main
+    on = dict(ALL_ON, logic={"automation": True})
+    written, asked = [], len(calls)
+    fake = SimpleNamespace(paused=frozenset(), settings=SimpleNamespace(get=lambda: on, set=written.append))
+    shell.Services.set_paused(fake, frozenset({"miner"}))
+    assert written == [{"paused": ["miner"]}] and len(calls) == asked, "a plain pause moves no watermark"
 
 
 def test_a_write_of_no_connect_key_asks_for_no_watermark(qapp, turned):
@@ -528,15 +542,17 @@ def _turn_on(rows):
     QTest.keyClick(rows.side, Qt.Key.Key_Space)
 
 
-def test_side_the_row_sits_first_in_aheads_fold_after_the_pace_and_shows_the_librarys_choice(qapp):
+def test_side_the_row_sits_in_aheads_fold_after_keep_up_to_and_shows_the_librarys_choice(qapp):
     """In Anki & mining (Sonic: reuse what exists, sorted where it belongs) — since SETTINGS-PASS (3.0.22, PROVISIONAL)
     in *How mining runs*, after *When Anki is closed* (which shows are mined from is how mining runs; it stood under
     *New cards a day*); one switch named *Learn two shows at once* (on: Current's first two titles side by side; off:
     Current in order) — its explainer is the row's ?, never a visible line under it; a library without the option
-    reads off. (S2: Ahead's fold, after the pace — how mining runs; *Unmined words* went to Flags.)"""
+    reads off. (S2: Ahead's fold, after the pace — how mining runs; *Unmined words* went to Flags. FRICTION-SETTINGS:
+    the pace is not shown, so it follows *Keep up to*.)"""
     from app.qt import settings_catalog as catalog
     ahead = [row.id for row in catalog.ROWS if row.section == "ahead"]
-    assert ahead.index("new_cards_from") == ahead.index("connect_card_pace") + 1
+    assert ahead.index("new_cards_from") == ahead.index("connect_backlog_cap") + 1
+    assert "connect_card_pace" not in ahead
     assert ahead.index("connect_open_anki") < ahead.index("mine_line") < ahead.index("new_cards_from")   # S10: the fold
     assert catalog.ROW["new_cards_from"].adv and not catalog.ROW["connect_open_anki"].adv
     assert catalog.ROW["new_cards_from"].label == "Learn two shows at once"

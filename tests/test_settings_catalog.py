@@ -294,6 +294,8 @@ def test_each_rows_change_writes_its_own_keys_and_nothing_else(language):
         # S10: Swap on Ignore's flag (or Ignore on Swap's) swaps the two — never one flag for both
         riders |= {"loop_swap_flag", "loop_ignore_flag"} if row.id in catalog.FLAG_KEYS_OF else set()
         riders |= {row.id + "_at"} if row.id in catalog.UKAI_SYNCED else set()      # UKAI-SYNC-2WAY: the change's time
+        riders |= {"junban_write_freqsort", "junban_frequency_field"} if row.id == "junban_write_frequency" else set()
+        #                                                       (C13: the rank's one switch writes the layout's two fields)
         if row.id == "sentence_length" and plan_rules.SENTENCE_TABLE >= 1:      # E-LENGTH: with the table on, the
             riders |= {settings_manager.SENTENCE_LENGTH_CHOSEN}               # pair and the learner's mark
         assert set(changes) <= set(row.keys) | riders, f"{row.id} wrote {sorted(changes)}"
@@ -1421,8 +1423,9 @@ def test_the_rank_is_one_switch_writing_the_layouts_two_fields_and_field_shows_o
     shows only for a field the learner named that isn't the layout's; FreqSort's own row is gone (NOT_SHOWN)."""
     row = catalog.ROW["junban_write_frequency"]
     assert "junban_write_freqsort" not in catalog.ROW and "junban_write_freqsort" in catalog.NOT_SHOWN
-    assert catalog.change(row, {}, language, True)[0] == {"junban_write_frequency": True, "junban_write_freqsort": True,
-                                                         "junban_frequency_field": "Frequency"}
+    assert catalog.change(row, {}, language, True)[0] == {"junban_write_frequency": True, "junban_write_freqsort": True}
+    assert catalog.change(row, {"junban_frequency_field": " "}, language, True)[0] == \
+        {"junban_write_frequency": True, "junban_write_freqsort": True, "junban_frequency_field": "Frequency"}
     assert catalog.change(row, {"junban_frequency_field": "Back"}, language, True)[0] == \
         {"junban_write_frequency": True, "junban_write_freqsort": True}          # a named field is kept
     on = {"junban_write_frequency": True, "junban_write_freqsort": True}

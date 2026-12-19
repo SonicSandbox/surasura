@@ -486,7 +486,7 @@ ROWS = {
                  "New cards back in their old order; Surasura's tags, flags, suspensions off",
                  "put back undo restore first touch"),
     "junban_write_frequency": ("Write Surasura’s rank onto the card", "Into its Frequency and FreqSort",     # C13
-                               "Your rank beside the note's own; Anki sorts by it. Restore puts it back",
+                               "Your rank beside the note's own; Anki sorts by it",
                                "frequency rank field write freqsort sort number overwrite"),
     "junban_frequency_field": ("Field", "", "Which field holds it. Notes without that field are skipped.",
                                "frequency field"),

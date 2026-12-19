@@ -240,15 +240,17 @@ def shape(est, lines, partial, asr, source, score="words"):
     pct, band = view_rows.shown(SimpleNamespace(pct=view_rows.pct_of(est.get("known") or 0, est["counted"]),
                                                 ks=est.get("ks")), score)
     no_plan = est.get("reason") == "no-plan" or est.get("n_new_top") is None
-    words = []
+    pairs = []
     if not no_plan:
         listed = list(zip(est.get("words") or (), est.get("uses") or ()))
         order = sorted(range(len(listed)), key=lambda i: -(listed[i][1] or 0))     # (stable: the order met next)
-        words = [listed[i][0][0] for i in order][:est["n_new_top"]]     # (never longer than the count it shows)
-    new_words, _more = stats._capped(words)
+        pairs = [tuple(listed[i][0][:2]) for i in order][:est["n_new_top"]]     # (never longer than the count it shows)
+    new_words, _more = stats._capped([w for w, _r in pairs])
+    new_list, _rest = stats._listed(pairs)              # (UKAI-POPUP: the popup's list, each word with its reading)
     return {"pct": None if pct is None else round(pct), "band": band, "score": score,
             "new": None if no_plan else est["n_new_top"], "new_words": new_words,
             "new_more": 0 if no_plan else est["n_new_top"] - len(new_words),   # (`new_words` + `new_more` == `new`)
+            "new_list": new_list, "new_list_more": 0 if no_plan else est["n_new_top"] - len(new_list),
             "lines": lines, "partial": bool(partial), "asr": bool(asr), "fresh": not no_plan,
             "why": stats.NOT_COUNTED if no_plan else None, "study": not no_plan and bool(est["n_new_top"]),
             "source": source}

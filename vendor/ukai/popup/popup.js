@@ -63,6 +63,7 @@ async function showStats() {
   statsHeard(s);
   const p = document.createElement('p');
   p.className = 'line';
+  let fold = null;
   if (!s.in_library && !s.removed && scoreLine) return scoreLine(s); // (it draws the box)
   if (scoreNow) scoreNow.stop(); // in Surasura now (sent meanwhile): its own line is the figure
   if (!s.in_library && !s.removed) {
@@ -78,14 +79,17 @@ async function showStats() {
     if (P.bare) words.append(ok, (P.removed ? '' : ' In Surasura') + (P.pending ? ' · ' + P.pending : '') + (P.cards ? ' · ' + P.cards : ''));
     else {
       const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
-      words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · ${P.rest}`);
+      // *17 new ›*: the press that grows the popup with its words (popup/words.js, UKAI-POPUP)
+      fold = P.lists.length ? self.UkaiWords.make(P.lists, P.newBit, P.lang) : null;
+      if (fold) words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · `, fold.button, P.cards ? ' · ' + P.cards : '');
+      else words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · ${P.rest}`);
     }
     p.append(words, Q.mark(P.hint));
     if (P.pending) statsAgain = setTimeout(() => { if (alive()) showStats(); }, STATS_AGAIN_MS);
   }
   // ▶ Study this now under the line of a video in Surasura (its figures say it can open; an older Surasura never does)
   if (s.study === true && studyMake && !(studyIn && studyIn.gone)) studyIn = studyIn || studyMake();
-  box.replaceChildren(p, ...(s.study === true && studyIn && !studyIn.gone ? [studyIn] : []));
+  box.replaceChildren(p, ...(fold ? [fold.list] : []), ...(s.study === true && studyIn && !studyIn.gone ? [studyIn] : []));
   box.hidden = false;
 }
 

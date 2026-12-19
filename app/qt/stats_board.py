@@ -7,8 +7,8 @@ never the window. Every word is a label or a tooltip; the painted parts paint sh
 name. No motion of its own: the swap is instant (the design's 260 ms fade is phase 2's, with its sweep entry); the
 milestone's glow is `stats_road.Glow`'s. Round 3 (DESIGN3.md): How far leads with the words known and the hours immersed,
 the milestone tile is the road (`stats_road.NextRoad`), Hours shows the newest finished covers."""
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QPainter, QPen
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractButton, QBoxLayout, QGridLayout, QHBoxLayout, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
@@ -17,6 +17,9 @@ from app.qt import rows, strings, style, tooltip
 from app.qt import settings_controls as sc
 from app.qt.stats_parts import Face, Gem, label, n, plural, px, set_text, show, size
 
+# The board's row of small tiles, left to right (Sonic, 2026-12-18): the one place its order lives — the board's grid,
+# its Tab order and the rail (`stats_page.SECTIONS`) all follow it. A key this build has no tile for is skipped.
+ROW = ("jlpt", "media", "words", "hours", "piyo")
 
 
 class Tile(QAbstractButton):
@@ -94,8 +97,8 @@ class Tile(QAbstractButton):
 
 
 class MiniBars(QWidget):
-    """A small tile's bars: each value's share of the tallest, in the accent on its wash (Titles: Current's titles by
-    words known; Hours: twelve months)."""
+    """A small tile's bars: each value's share of the tallest, in the accent on its wash (Hours: twelve months; Titles'
+    are its covers, `TitleCovers`)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -126,6 +129,199 @@ class MiniBars(QWidget):
             p.drawRoundedRect(QRectF(x, 0, w, self.height()), 2, 2)
             p.setBrush(rows.c("accent"))
             p.drawRoundedRect(QRectF(x, self.height() - h, w, h), 2, 2)
+        p.end()
+
+
+class TitleCovers(QWidget):
+    """Titles' tile (TITLES-COVERS, Sonic's look-titles-2, 2026-12-18): each Current title's cover IS its bar — one
+    portrait height, the part up to the title's known % (0–100) at full strength, the part above it the same cover
+    faded (`theme.STATS_COVER_FADE`), a quiet edge where the two meet (none at 0 or 100 %); no numbers. Up to six, side
+    by side, trimmed narrower when the tile is. The picture is the one already on this computer (`covers.decoded`,
+    never asked online, as `stats_road.CoverStrip`), else the app's generated cover, faded the same way. The pointer on
+    a cover rings it and says *<title> · 84 % you know*; a press on it opens that title (`opened(key)`); a press or a
+    pause anywhere else is the tile's."""
+
+    opened = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows = []                                    # [(key, title, cover record, known %, tip)], highest first
+        self.shown = 0
+        self.hover = None
+        self._faded = {}                                  # a picture's cacheKey → its faded copy (the shown covers')
+        self.setAccessibleName(strings.STATS_TILES["media"])
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.restyle()
+
+    def restyle(self):
+        self.margin = px(3)                               # room for the hover ring round the first cover and the edges
+        self.setFixedHeight(size("stats-title-cover-h") + 2 * self.margin)
+        self.update()
+
+    def show_titles(self, rows):
+        rows = [tuple(r) for r in rows]
+        if rows == self.rows:
+            return
+        self.rows = rows
+        self.shown = len(rows)
+        self._faded.clear()
+        self.setAccessibleDescription("; ".join(r[4] for r in rows))
+        self._moved()
+
+    def _moved(self):
+        """The covers changed or moved under a resting pointer: no ring, and no bubble naming what was there."""
+        self.hover = None
+        tips = getattr(self.window(), "tooltips", None)
+        if tips is not None:
+            tips.hide_part_unless(self, QPoint(-1, -1))
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._moved()
+
+    def tip(self, k):
+        return self.rows[k][4]
+
+    # --- where each cover is ------------------------------------------------------------------------------------ #
+    def rect_of(self, k):
+        gap = size("stats-title-cover-gap")
+        w = float(size("stats-title-cover-w"))
+        if self.shown and self.width():                   # six trimmed to fit (Sonic's Q2): narrower, never fewer
+            w = min(w, (self.width() - 2 * self.margin - gap * (self.shown - 1)) / self.shown)
+        w = max(1.0, w)
+        return QRectF(self.margin + k * (w + gap), self.margin, w, self.height() - 2 * self.margin)
+
+    def known_rect(self, k):
+        """The full-strength part: the title's known % of the cover's height, from its bottom."""
+        r = self.rect_of(k)
+        h = r.height() * max(0.0, min(100.0, self.rows[k][3])) / 100
+        return QRectF(r.left(), r.bottom() - h, r.width(), h)
+
+    def edge(self, k):
+        """The y where the known part meets the fade, or None (all known, or none: no meeting)."""
+        pct = self.rows[k][3]
+        return None if pct <= 0 or pct >= 100 else self.known_rect(k).top()
+
+    def at(self, pos):
+        for k in range(self.shown):
+            if self.rect_of(k).contains(QPointF(pos)):
+                return k
+        return None
+
+    # --- the pointer ---------------------------------------------------------------------------------------------- #
+    def mouseMoveEvent(self, event):
+        k = self.at(event.position())
+        if k != self.hover:
+            self.hover = k
+            self.update()
+        tips = getattr(self.window(), "tooltips", None)
+        if tips is not None:
+            tips.hide_part_unless(self, event.position().toPoint())
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self.hover is not None:
+            self.hover = None
+            self.update()
+        super().leaveEvent(event)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ToolTip:
+            k = self.at(e.pos())
+            if k is None:                                 # off the covers: the tile's own tip
+                e.ignore()
+                return False
+            tips = getattr(self.window(), "tooltips", None)
+            if tips is not None:
+                tips.request(self, self.rect_of(k).toAlignedRect(), self.tip(k))
+            return True
+        return super().event(e)
+
+    def mousePressEvent(self, event):
+        k = self.at(event.position()) if event.button() == Qt.MouseButton.LeftButton else None
+        if k is None:
+            event.ignore()                                # the tile's press: Titles opened as a whole
+            return
+        self.opened.emit(self.rows[k][0])
+
+    def mouseReleaseEvent(self, event):
+        event.ignore()
+
+    # --- painting ------------------------------------------------------------------------------------------------- #
+    def _picture(self, title, ref, r, dpr):
+        from app.qt import covers as qcovers
+        from app.services.view_rows import CoverRef
+        w, h = round(r.width()), round(r.height())
+        held = CoverRef(*ref) if ref else None
+        pix = qcovers.decoded(held, w, h, dpr, "tile", on_ready=self.update, online=False) if held is not None else None
+        return pix if pix is not None else rows.cover(title, w, h, dpr, large=True)
+
+    def _greyed(self, pix):
+        """`pix` greyed by the fade's `grey` (its own alpha kept), made once a picture."""
+        key = pix.cacheKey()
+        hit = self._faded.get(key)
+        if hit is not None:
+            return hit
+        image = pix.toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        grey = image.convertToFormat(QImage.Format.Format_Grayscale8)
+        out = QImage(image.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.drawImage(0, 0, image)
+        p.setOpacity(theme.STATS_COVER_FADE["grey"])
+        p.drawImage(0, 0, grey)
+        p.setOpacity(1.0)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        p.drawImage(0, 0, image)                          # the grey has no alpha: the picture's own corners again
+        p.end()
+        faded = QPixmap.fromImage(out)
+        faded.setDevicePixelRatio(pix.devicePixelRatio())
+        if len(self._faded) >= 12:                        # a decode landing replaces a cover's picture: keep it small
+            self._faded.clear()
+        self._faded[key] = faded
+        return faded
+
+    def paintEvent(self, _event):
+        if not self.shown:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        dpr = self.devicePixelRatioF()
+        fade = theme.STATS_COVER_FADE
+        radius = theme.RADII["cover-stack"]
+        for k in range(self.shown):
+            _key, title, ref, _pct, _tip = self.rows[k]
+            r = self.rect_of(k)
+            pix = self._picture(title, ref, r, dpr)
+            path = QPainterPath()
+            path.addRoundedRect(r, radius, radius)
+            p.save()
+            p.setClipPath(path)
+            p.fillRect(r, rows.c("cut"))
+            p.setOpacity(fade["strength"])
+            p.drawPixmap(r.toRect(), self._greyed(pix))
+            p.setOpacity(1.0)
+            known = self.known_rect(k)
+            if known.height() > 0:
+                p.save()
+                p.setClipRect(known, Qt.ClipOperation.IntersectClip)
+                p.drawPixmap(r.toRect(), pix)
+                p.restore()
+            edge = self.edge(k)
+            if edge is not None:
+                p.setPen(QPen(rows.faded("ink", fade["edge"]), 1))
+                y = round(edge) + 0.5
+                p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
+            p.restore()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(rows.faded("ink", fade["ring"]), 1))
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            if k == self.hover:
+                p.setPen(QPen(rows.c("accent"), 1.5))
+                p.drawRoundedRect(r.adjusted(-1.75, -1.75, 1.75, 1.75), radius + 1.5, radius + 1.5)
         p.end()
 
 
@@ -233,8 +429,11 @@ class Board(QWidget):
         self.small = QGridLayout()
         self.small.setContentsMargins(0, 0, 0, 0)
         self.small_parts = {}
-        for key in ("media", "hours", "words", "piyo"):
+        for key in ROW:                                   # built in the row's order: Tab walks it as it reads
+            if key not in strings.STATS_TILE_UNITS:       # a tile this board has no parts for (JLPT: its own)
+                continue
             t = self.tiles[key] = Tile(key, False, self)
+            t.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)   # a row's tiles one height
             name_line = QHBoxLayout()
             name_line.setSpacing(px(8))
             if key == "piyo":                              # round 5 (Sonic 12-18): Piyo's chick in the corner, in place of its gem
@@ -257,6 +456,8 @@ class Board(QWidget):
                 picture.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             elif key == "piyo":
                 picture = WeekCells(t)
+            elif key == "media":                          # TITLES-COVERS: each cover the bar
+                picture = self.c_covers = TitleCovers(t)
             else:
                 picture = MiniBars(t)
             t.box.addWidget(picture)
@@ -276,6 +477,7 @@ class Board(QWidget):
             _transparent_children(t)
             t.clicked.connect(lambda _c=False, k=key: self.opened.emit(k))
         self.a_why.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self.c_covers.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)   # a cover's press is its title's
         self.columns = None
         self.restyle()
 
@@ -287,28 +489,35 @@ class Board(QWidget):
         pads = {"overview": (14, 22), "achievements": (8, 22)}
         for key, t in self.tiles.items():
             t.restyle(pads.get(key, (14, 18)))
-            if key not in ("overview", "achievements"):
-                t.setMinimumHeight(size("stats-tile-h"))
-        # How far and the milestone: their content sets their height (an explicit minimum would let the scroll
-        # squeeze them under it: the road's words were cut at 150 %); `stats-tile-hero` / `stats-strip` are floors
+            t.floor = size("stats-tile-h")
+        self.c_covers.restyle()
+        # Every tile's content sets its height (an explicit minimum would let the scroll squeeze it under it: the
+        # road's words were cut at 150 %, then Titles' line ran over its covers — TITLES-COVERS); these are floors
         self.tiles["overview"].floor = size("stats-tile-hero")
         self.tiles["achievements"].floor = size("stats-strip")
         self.columns = None
         self._lay(self.width() or size("stats-board"))
 
+    def row(self):
+        """The small tiles this board has, in `ROW`'s order."""
+        return [key for key in ROW if key in self.tiles]
+
     def _lay(self, width):
-        """Four in a row, or two by two under `stats-reflow`; How far's two figures under its question there too."""
-        columns = 4 if width >= size("stats-reflow") else 2
+        """The row's tiles side by side, or two by two under `stats-reflow`; How far's two figures under its question
+        there too."""
+        keys = self.row()
+        wide = width >= size("stats-reflow")
+        columns = len(keys) if wide else 2
         if columns == self.columns:
             return
         self.columns = columns
-        for k, key in enumerate(("media", "hours", "words", "piyo")):
+        for k, key in enumerate(keys):
             t = self.tiles[key]
             self.small.removeWidget(t)
             self.small.addWidget(t, k // columns, k % columns)
-        for c in range(4):
+        for c in range(len(ROW)):
             self.small.setColumnStretch(c, 1 if c < columns else 0)
-        self.a_head.setDirection(QBoxLayout.Direction.LeftToRight if columns == 4 else QBoxLayout.Direction.TopToBottom)
+        self.a_head.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
         for t in self.tiles.values():                     # a tile's own height follows what it now holds
             t.box.invalidate()
             t.updateGeometry()
@@ -345,11 +554,13 @@ class Board(QWidget):
     def _tile_media(self, figures):
         titles = figures.get("titles") or []
         current = figures.get("current") or {}
-        fig, bars, state = self.small_parts["media"]
+        fig, covers, state = self.small_parts["media"]
         set_text(fig, strings.STATS_PCT.format(pct=int(current["pct"])) if current.get("pct") is not None else "–")
         going = sorted((t for t in titles if t.get("status") == "current" and t.get("pct") is not None),
                        key=lambda t: -t["pct"])[:6]
-        bars.set_values([t["pct"] for t in going])
+        covers.show_titles([(t.get("key") or "", t["title"], tuple(t.get("cover") or ()) or None, float(t["pct"]),
+                             strings.STATS_TITLE_COVER_TIP.format(title=t["title"], pct=int(t["pct"])))
+                            for t in going])
         count = sum(1 for t in titles if t.get("status") == "current")
         set_text(state, then_now_line(figures) or (plural(strings.STATS_N_TITLES_GOING, count).format(n=count)
                                                    if count else strings.STATS_TILE_EMPTY))

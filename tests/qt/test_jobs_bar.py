@@ -89,6 +89,7 @@ class FakeUpdates(_Duty):
     def mark_seen(self): self._record("updates.mark_seen")
     def quit(self): self._record("updates.quit")
     def install_on_close(self): self._record("updates.install_on_close"); return "none"
+    def go_back(self): self._record("updates.go_back"); return True
 
 
 class FakeController(_Duty):
@@ -1890,6 +1891,21 @@ def test_a_preview_that_went_in_at_the_close_says_its_number_once_with_whats_new
     assert label == strings.PREVIEW_UPDATED_OPEN
     press()
     assert opened == [1]
+
+
+def test_the_preview_toast_offers_back_when_there_is_a_way_back_and_its_press_goes_back_off_the_window_thread(
+        world, monkeypatch):
+    """BETA-AUTO (the ruling's *Go back*): with ↩ Back's version in the state, the 🔥 toast's second button names it;
+    its press runs BETA-CHANNEL's `go_back` on a worker, never on the window's thread."""
+    said = []
+    monkeypatch.setattr(world.win.toasts, "show", lambda message, **kw: said.append((message, kw)))
+    world.updates.push(updated="99.0.0.3", back_to="99.0.0.2")
+    assert wait_until(lambda: len(said) == 1)
+    (_open, _t1, _p1), (label, _tip, press) = said[0][1]["buttons"]
+    assert label == strings.PREVIEW_UPDATED_BACK.format(version="99.0.0.2")
+    press()
+    assert wait_until(lambda: world.updates.called("updates.go_back"))
+    assert world.updates.threads["updates.go_back"] is not threading.main_thread()
 
 
 def test_the_level_is_read_again_only_after_what_it_reads(world, monkeypatch):

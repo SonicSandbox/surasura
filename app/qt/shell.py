@@ -4693,8 +4693,11 @@ class ShellWindow(QMainWindow):
             number = preview_number(state.updated)
             panel = getattr(d, "guide_panel", None)
             if number and panel is not None:               # BETA-AUTO: a 🔥 preview went in at the last close —
-                self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True,   # its What's new, one press
-                                 buttons=[(strings.PREVIEW_UPDATED_OPEN, strings.PREVIEW_UPDATED_TIP, panel.open)])
+                buttons = [(strings.PREVIEW_UPDATED_OPEN, strings.PREVIEW_UPDATED_TIP, panel.open)]   # its What's
+                if state.back_to:                          # new one press away, and ↩ Back while there is one
+                    buttons.append((strings.PREVIEW_UPDATED_BACK.format(version=state.back_to),
+                                    strings.PREVIEW_UPDATED_BACK_TIP, self._go_back_from_toast))
+                self.toasts.show(strings.PREVIEW_UPDATED.format(n=number), long=True, buttons=buttons)
             else:
                 self.toasts.show(strings.UPDATED.format(version=state.updated))
         unseen = tuple(f.text for f in state.needs_you if not f.seen)
@@ -4703,6 +4706,13 @@ class ShellWindow(QMainWindow):
             self.services.status.refresh_soon()            # its newest unseen failure on, or off, the bar (HR-23)
         if d.cards.show_state(state, logs=bool(self._logs_folder)) or force_cards:
             self._paint_needs()
+
+    def _go_back_from_toast(self):
+        """The 🔥 toast's ↩ Back (BETA-AUTO): BETA-CHANNEL's `go_back` on a worker — the update's own path, its sheet's
+        wait and hand-over states."""
+        updates = self.services.updates
+        if updates is not None:
+            bridge.run_in_worker(updates.go_back)
 
     def open_update_sheet(self):
         d = self.duties

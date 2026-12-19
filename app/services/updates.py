@@ -71,7 +71,10 @@ _MB = 1 << 20
 Program = namedtuple("Program", "key name can_stop")
 Failure = namedtuple("Failure", "text at seen version report")
 State = namedtuple("State", "state version cls body notes_url critical open_now done total programs message report "
-                            "needs_you updated seq retry check_failed back", defaults=(False, None, False))
+                            "needs_you updated seq retry check_failed back back_to",
+              defaults=(False, None, False, ""))
+# `back_to` (BETA-AUTO): after an update landed, ↩ Back's version (`back_version`, read by `reconcile` on its worker),
+# or "": the next start's 🔥 toast offers it.
 # A check that couldn't check (UPDATE-SAYS): `why` "busy" · "offline" · "error" (update_checker.CheckFailure's), `at`
 # when (epoch seconds), `reset` when GitHub answers again (or None), `detail` the error as the app log has it.
 CheckFailed = namedtuple("CheckFailed", "why at reset detail")
@@ -198,6 +201,7 @@ class UpdateService:
         self._quitting = False
         self._held_at_quit = False      # closed while an update waited: the jobs it held stay held
         self._updated = None
+        self._back_to = ""              # BETA-AUTO: ↩ Back's version, read once an update landed
         self._staging = None            # BETA-AUTO: the version being copied for the close, or None
         self._ready = None              # BETA-AUTO: (info, marker) staged, put in when the window closes
         self._kept = None               # BETA-AUTO: the locks an armed close holds until this process ends
@@ -261,8 +265,9 @@ class UpdateService:
                 telemetry.send_update_event(res.get("from") or res.get("to") or "")
             except Exception:
                 pass
+            back_to = self.back_version()         # (a file read: this worker's)
             with self._lock:
-                self._updated = __version__
+                self._updated, self._back_to = __version__, back_to
                 snap = self._assign(self._state.state, keep=True)
             self._send(snap)
             return "ok"
@@ -1046,13 +1051,13 @@ class UpdateService:
         now = self._state
         if keep:
             self._state = now._replace(needs_you=tuple(self._needs), updated=self._updated, open_now=False,
-                                       seq=now.seq + 1, check_failed=self._check_failed)
+                                       seq=now.seq + 1, check_failed=self._check_failed, back_to=self._back_to)
             return self._state
         update = self._update
         if update is not None and update.back and not update.ended:   # ↩ Back under way: its version, no offer's words
             self._state = State(state, version if version is not None else update.info.version, "BACK", "", "", False,
                                 False, done, total, tuple(programs), message, report, tuple(self._needs),
-                                self._updated, now.seq + 1, False, self._check_failed, True)
+                                self._updated, now.seq + 1, False, self._check_failed, True, self._back_to)
             return self._state
         info = self._info
         cls = self._cls if info is not None else "NONE"
@@ -1060,7 +1065,7 @@ class UpdateService:
             state, version if version is not None else getattr(info, "version", ""), cls,
             body(cls, info, self._failed_version) if info is not None else "", getattr(info, "notes_url", "") or "",
             bool(getattr(info, "critical", False)), open_now, done, total, tuple(programs), message, report,
-            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed)
+            tuple(self._needs), self._updated, now.seq + 1, retry, self._check_failed, False, self._back_to)
         return self._state
 
     def _send(self, snap):

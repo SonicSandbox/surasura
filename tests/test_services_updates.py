@@ -1777,3 +1777,16 @@ def test_piyos_mcp_server_steps_aside_by_itself_once_the_close_holds_the_update_
     finally:
         over.set()
         server.join(5)
+
+
+@pytest.mark.parametrize("back", [BACK_TO, ""])
+def test_an_update_that_landed_carries_back_s_version_for_the_next_starts_toast(world, monkeypatch, back):
+    """The 🔥 toast's ↩ Back (BETA-AUTO) needs the version without a file read on the window's thread: `reconcile`
+    reads it on its worker and the state carries it (`back_to`), kept through later states; none → ""."""
+    monkeypatch.setattr(updater, "consume_result", lambda: {"status": "success", "from": BACK_TO, "to": __version__})
+    monkeypatch.setattr(update_snapshot, "back_version", lambda current, previous: back)
+    svc = world.service()
+    assert svc.reconcile() == "ok"
+    assert svc.state().back_to == back and svc.state().updated == __version__
+    svc.check(now=True)                                  # a later state (an offer) keeps it
+    assert svc.state().back_to == back

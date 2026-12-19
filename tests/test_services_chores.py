@@ -344,8 +344,8 @@ def test_koe_absent_the_chores_still_run(monkeypatch, timers_on):
     chores.activated()
     chores.koe_changed()
     assert chores.worker.idle(5)
-    assert len(timers) == 6, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, the "
-                              "helper's debounce")
+    assert len(timers) == 7, ("the indexer, the store's helper, Connect's notice, the warm-up, hato's daily update, "
+                              "yt-dlp's weekly update, the helper's debounce")
     assert settings.writes == [], "nothing automatic writes settings.json"
     chores.close()
 
@@ -365,7 +365,8 @@ def test_each_start_chore_runs_once_per_start(monkeypatch, timers_on):
     assert chores.worker.idle(5)
     assert notes == [1] and warm == []                      # not at once: its timer
     assert not chores.warmed.is_set()                       # (the start probe's wait: FLAKES row 140)
-    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT]
+    assert sorted(t.delay for t in timers) == [C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT, C.WARM_AT, C.HATO_AT,
+                                               C.YTDLP_AT]
     assert C.WARM_AT > max(C.START_INDEX, C.START_MAINTAIN, C.ARRIVALS_AT)
     [t for t in timers if t.delay == C.WARM_AT][0].call()
     assert chores.worker.idle(5)
@@ -412,6 +413,50 @@ def test_hatos_daily_update_starts_once_on_its_own_thread_and_ends_at_the_quit(m
     late._hato_update()                                             # a timer that rang as the quit began
     assert len(started) == 1
     late.close()
+
+
+def test_ytdlps_weekly_update_starts_once_on_its_own_thread_and_ends_at_the_quit(monkeypatch, timers_on):
+    """YTDLP-AUTO: 25 s on (after hato's look), the YouTube downloader's weekly yt-dlp look (`auto_update.start`) on its
+    own thread — once a window, never for a closing one — given the settings now, the window's registry (one yt-dlp
+    run at a time) and the stop the quit sets."""
+    from modules.youtube_downloader import auto_update
+    started = []
+    monkeypatch.setattr(auto_update, "start",
+                        lambda settings, registry, stop: started.append((settings(), registry, stop)) or "thread")
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    timers = _Timers()
+    chores, registry, _p = _make(settings=_Settings(target_language="zh", update_check_enabled=True), timers=timers)
+    chores.started()
+    assert chores.worker.idle(5)
+    ring = [t for t in timers if t.delay == C.YTDLP_AT][0]
+    assert C.YTDLP_AT > C.HATO_AT and started == []
+    ring.call()
+    ring.call()                                                     # a second ring: still one thread
+    assert len(started) == 1 and started[0][0]["update_check_enabled"] is True and started[0][1] is registry
+    stop = started[0][2]
+    assert not stop.is_set()
+    chores.halt()
+    assert stop.is_set()
+    chores.close()
+    late, _r2, _p2 = _make(timers=_Timers())
+    late.halt()
+    late._ytdlp_update()                                            # a timer that rang as the quit began
+    assert len(started) == 1
+    late.close()
+
+
+def test_without_the_youtube_module_the_weekly_update_is_nothing(monkeypatch, timers_on):
+    # The module removed (CLAUDE.md §2's modularity rule): its timer rings, nothing starts, nothing raises.
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader", None)
+    monkeypatch.setitem(sys.modules, "modules.youtube_downloader.auto_update", None)
+    monkeypatch.setitem(sys.modules, "modules.koe", None)
+    timers = _Timers()
+    chores, _r, _p = _make(timers=timers)
+    chores.started()
+    assert chores.worker.idle(5)
+    [t for t in timers if t.delay == C.YTDLP_AT][0].call()
+    assert chores._ytdlp_thread is None
+    chores.close()
 
 
 def test_under_test_no_timer_and_no_warm_up(monkeypatch):

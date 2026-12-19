@@ -1624,27 +1624,39 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
     run_id = f"{job}-{attempt}"
     tags = " ".join(t for t in (runfile.job_tag(job), *runfile.card_tags(show, place),
                                 runfile.FROM_AUDIO_TAG if from_audio else "") if t)
+    # KOTOBA-33: a word the episode writes another way first (`pick.first_spelling`: かつお節 before its 鰹節) is
+    # merged into that spelling by Anki Miner and never made from its line: it goes apart — an episode of the same
+    # call on the same file, handed its own lines only (`runfile.near_lines(tight=True)`); its outcome back in its place
+    apart = [w for w in words if w.get("first_spelling")] if reading is None else []
+    own = [w for w in words if not w.get("first_spelling")] if apart else list(words)
+    more = list(more or ()) + ([{"video": video, "subtitle": subtitle, "words": apart, "subtitle_offset": subtitle_offset,
+                                 "audio": audio, "names": names, "tags": tags, "tight": True}] if apart and own else [])
     if reading is not None:
         episode = runfile.reading_episode(run_id, reading, runfile.word_requests(words, named, book=True), tags)
     else:
-        episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(words, named, app=info.get("app")), tags=tags,
+        episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(own or apart, named, app=info.get("app")), tags=tags,
                                   subtitle_offset=subtitle_offset, audio=audio, names=names, features=named,
                                   language=language)
+        if apart and not own:           # every word apart: the episode itself is handed their lines only
+            episode["subtitle_file"] = os.path.abspath(runfile.near_lines(
+                episode["subtitle_file"], episode["words"], os.path.join(run_dir, "near", run_id), tight=True))
     episodes, others = [episode], []
-    for n, extra in enumerate(more or (), 1):
+    for n, extra in enumerate(more, 1):
         # Kantan-SD 6: a Best sentence's episode, cut in the same call (one start, one dictionary load) — its own run
         # folder and result, the job's tag, its own show's and episode's (TAGS-118)
         other = f"{run_id}-s{n}"
         borrowed = runfile.episode(
             other, extra["video"], extra["subtitle"],
             runfile.word_requests(extra["words"], named, app=info.get("app")),
-            tags=" ".join(t for t in (runfile.job_tag(job), *runfile.card_tags(extra.get("show"), extra.get("place")))
-                          if t),
-            subtitle_offset=float(extra.get("subtitle_offset") or 0.0), features=named, language=language)
+            tags=extra.get("tags") or " ".join(t for t in (runfile.job_tag(job),
+                                                          *runfile.card_tags(extra.get("show"), extra.get("place"))) if t),
+            subtitle_offset=float(extra.get("subtitle_offset") or 0.0), audio=bool(extra.get("audio")),
+            names=extra.get("names"), features=named, language=language)
         # CONNECT-28 s3: its words named on the whole file, it is sent the lines near theirs only (Anki Miner reads
         # every line it is handed: ~0.9 s an episode saved) — the same lines at the same times, the same cards
         borrowed["subtitle_file"] = os.path.abspath(runfile.near_lines(
-            borrowed["subtitle_file"], borrowed["words"], os.path.join(run_dir, "near", other)))
+            borrowed["subtitle_file"], borrowed["words"], os.path.join(run_dir, "near", other),
+            tight=bool(extra.get("tight"))))
         episodes.append(borrowed)
         others.append((other, extra["words"]))
     # BOOK-CARD: a book's or a text's run cuts no sound — under the audio card it makes the sentence card (Card sound
@@ -1707,8 +1719,10 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
         # a review's cancel, unless a Stop is pressed too (the Stop wins: the episode stops, not only waits)
         return bool(paused) and not (should_stop is not None and should_stop())
     try:
-        got = _mine_call(path, run_dir, run_id, run_path, data, done, words, named, timeout, poll, cancelled,
+        got = _mine_call(path, run_dir, run_id, run_path, data, done, own or apart, named, timeout, poll, cancelled,
                          others)
+        if apart and own:               # KOTOBA-33: the apart words' outcomes (the call's last run) back in their place
+            got["outcomes"] = _in_place(words, got["outcomes"], len(own), len(apart))
         got["paused"] = review_only() and bool(got.get("stopped"))
         got["stopped"] = bool(got.get("stopped")) and not got["paused"]
         return got
@@ -1723,6 +1737,15 @@ def _mine_held(path, language, job, video, subtitle, words, mapping, profile_nam
                     os.remove(os.path.join(run_dir, each, "cancel"))
                 except OSError:
                     pass
+
+
+def _in_place(words, outcomes, own, apart):
+    """KOTOBA-33: a call's outcomes — the episode's own words that stayed (`own` of them) first, then the other
+    episodes' in turn, the apart words' (`apart`, `pick.first_spelling`) last — put back in `words`' order, then the
+    other episodes' as before (the order the caller reads them in)."""
+    stayed, gone = iter(outcomes[:own]), iter(outcomes[len(outcomes) - apart:])
+    return ([next(gone) if w.get("first_spelling") else next(stayed) for w in words]
+            + list(outcomes[own:len(outcomes) - apart]))
 
 
 def _working(run_dir, ids, had):
@@ -1773,6 +1796,9 @@ def render_line(path, language, job, video, subtitle, words, mapping, profile_na
         episode = runfile.episode(run_id, video, subtitle, runfile.word_requests(words, named, app=info.get("app")),
                                   tags=runfile.job_tag(job), subtitle_offset=subtitle_offset, audio=audio,
                                   features=named, language=language)
+        if any(w.get("first_spelling") for w in words):      # KOTOBA-33: its line apart, as `_mine_held` hands it
+            episode["subtitle_file"] = os.path.abspath(runfile.near_lines(
+                episode["subtitle_file"], episode["words"], os.path.join(run_dir, "near", run_id), tight=True))
     data = runfile.build(run_dir, language, [episode], profile=profile,
                          run_config=runfile.config(mapping, info.get("app"), named, word_audio=word_audio,
                                                    workers=workers, quiet=reading is not None))

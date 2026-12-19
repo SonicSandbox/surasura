@@ -190,8 +190,9 @@ _PLAIN = (
 
 
 RATE_LIMITED = "YouTube is turning requests away for now (too many, or its bot check): try again later"
-# (HOLD-WHY) one request YouTube turned away (HTTP 429), when its video's wait isn't known: that video's alone
-VIDEO_BUSY = youtube_hold.VIDEO_HEAD + ": try it again later"
+# (HOLD-WHY) one request YouTube turned away (HTTP 429), when its video's wait isn't known: that video's alone (s3:
+# asked again by itself soon, `qt_window._again`)
+VIDEO_BUSY = youtube_hold.VIDEO_HEAD + " — again soon"
 BILIBILI_RATE_LIMITED = ("bilibili.com is turning requests away for now (too many, or its risk control): try again "
                          "later")                       # (s3, PROVISIONAL) its refusal with no hold kept (unwritable)
 

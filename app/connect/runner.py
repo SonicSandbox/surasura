@@ -4383,6 +4383,11 @@ class Steps:
                 else:
                     self._not_heard = getattr(self, "_not_heard", set()) | {str(job["id"])}
                 return self.download(lang, job, web, on_progress)
+            if youtube_hold.soon(t.say):
+                # (HOLD-WHY s3, Sonic 2026-12-18: "they should have the ability to try again soon anyway") a video's own
+                # wait or the session limit's hour ends by itself: the episode looks again while Connect runs (its
+                # 2-minute look; `fetch` asks YouTube nothing until the wait is over), never parked for the next start
+                raise Wait(t.say) from None
             if t.standing:
                 if t.say in online.HELD or youtube_hold.is_words(t.say):    # offline, a bot check (its hold,
                     # Yt-B), no room: no other fetch this run (review r2 S1)

@@ -1348,3 +1348,106 @@ def test_a_busy_anki_miner_keeps_the_video_waiting_and_asks_again_later(main, he
     assert hearing_run["handed"] == [] and hearing.read("ja"), "held meanwhile"
     assert wait_until(lambda: hearing_run["handed"], 10)
     assert hearing_run["runs"] == 2 and not hearing.read("ja")
+
+
+# ====================================================================================================================
+# HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is clutter
+# in the UI and too many options to pick"): what YouTube made wait is asked again by itself, once its wait is over
+# ====================================================================================================================
+@pytest.fixture
+def short_wait(monkeypatch):
+    """A video's wait of half a second, and its try right at its end (no button, no setting: the timer alone)."""
+    from app import youtube_hold
+    monkeypatch.setattr(youtube_hold, "VIDEO_S", 0.5)
+    monkeypatch.setattr(qt_window, "AGAIN_S", 0.0)
+    monkeypatch.setattr(ytdlp_manager, "ensure_available", lambda log: "yt-dlp.exe")
+    return youtube_hold
+
+
+@pytest.mark.parametrize("language", ["ja", "zh"])
+def test_s3_ukais_video_youtube_turned_away_comes_in_by_itself_after_its_wait(main, short_wait, monkeypatch, language):
+    # why: "try it again later" left it to the learner; the wait is the video's own and short. One more run, only the
+    # videos not in yet (`new_only`), after the wait's end — never before it — and its transcript reaches New arrivals
+    calls, handed = [], []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append((list(urls), new_only, time.time()))
+        if len(calls) == 1:
+            until = short_wait.back_off("lecture0001", said="ERROR: [youtube] lecture0001: HTTP Error 429")
+            log(f"  ! video lecture0001: {short_wait.video_words(until)}")
+            return
+        with open(os.path.join(folder, f"{names(language)[0]} [lecture0001].txt"), "w", encoding="utf-8") as f:
+            f.write(names(language)[1])
+    monkeypatch.setattr(core, "extract", extract)
+    monkeypatch.setattr(windows, "youtube_arrivals", lambda shell, **_k: handed.append)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], language, lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10) and short_wait.soon(ended[0][0])
+    waits = short_wait._videos(short_wait._read(), 0)["lecture0001"]["until"]
+    assert wait_until(lambda: handed, 10), "asked again by itself"
+    assert len(calls) == 2 and calls[1][1] and calls[1][2] >= waits, "once, only what isn't in, after the wait"
+    assert [os.path.basename(p) for p in handed[0]] == [f"{names(language)[0]} [lecture0001].txt"]
+    assert not wait_until(lambda: len(calls) > 2, 1.0), "nothing more once it came"
+
+
+def test_s3_a_run_with_no_wait_that_ends_by_itself_is_never_asked_again(main, short_wait, monkeypatch):
+    # why: a private video, no captions or the bot check's hold are never tried again by themselves (the bot check's
+    # steps lengthen when asked sooner)
+    calls = []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append(new_only)
+        log("  ! could not read https://www.youtube.com/watch?v=lecture0001: the video is private or no longer there")
+        log(f"  ! {short_wait.words(short_wait.hold())}")
+    monkeypatch.setattr(core, "extract", extract)
+    ended = []
+    yt.fetch_links(main, ["https://www.youtube.com/watch?v=lecture0001"], "ja", lambda _l: None,
+                   lambda created, problems: ended.append(problems))
+    assert wait_until(lambda: ended, 10)
+    assert not wait_until(lambda: len(calls) > 1, 1.5)
+
+
+def test_s3_a_playlists_rest_youtube_made_wait_goes_on_by_itself_after_the_wait_spending_no_try(main, rest_run,
+                                                                                               short_wait):
+    # why: the rest said "it goes on the next time Surasura starts" for a quarter hour's wait; now it goes on once the
+    # wait is over (no fruitless try counted: a wait, never the playlist's trouble), and the bar says when
+    def say(run):
+        if run == 1:
+            until = short_wait.back_off("RestVid0002", said="ERROR: [youtube] RestVid0002: HTTP Error 429")
+            return [f"  ! video RestVid0002: {short_wait.video_words(until)}"]
+        return []
+    rest_run["say"] = say
+    yt.bring_in_rest(main, "ja", [PLAYLIST])
+    assert wait_until(lambda: S.REST_SOON.split("{")[0] in main.bar_line.full(), 10)
+    assert "next time" not in main.bar_line.full()
+    assert wait_until(lambda: len(rest_run["calls"]) == 2, 10), "the rest asked again by itself"
+    assert rest_run["calls"][1][1], "only the videos not in yet"
+    assert wait_until(lambda: not os.path.exists(view.rest_path("ja")), 5)
+
+
+def test_s3_the_windows_own_download_youtube_turned_away_comes_in_by_itself_in_its_captions(main, short_wait,
+                                                                                            monkeypatch):
+    # why: the window said "try it again later"; now the video comes in by itself once its wait is over, in the
+    # captions the learner picked, into New arrivals
+    calls, handed = [], []
+
+    def extract(urls, folder, lang, keep_timestamps, channel_first, log, should_stop=None, first_only=False,
+                new_only=False, hearing=None):
+        calls.append((list(urls), lang, new_only))
+        if len(calls) == 1:
+            log(f"  ! video dQw4w9WgXcQ: {short_wait.video_words(short_wait.back_off('dQw4w9WgXcQ'))}")
+            return
+        with open(os.path.join(folder, f"{names('ja')[0]} [dQw4w9WgXcQ].txt"), "w", encoding="utf-8") as f:
+            f.write(names("ja")[1])
+    monkeypatch.setattr(core, "extract", extract)
+    monkeypatch.setattr(windows, "youtube_arrivals", lambda shell, **_k: handed.append)
+    w = _downloader(main, ack=True)
+    w.links.setPlainText(VIDEO)
+    w.caption.setCurrentIndex(w.caption.findData("English"))
+    w.download.click()
+    assert wait_until(lambda: w.running is None, 10)
+    assert wait_until(lambda: handed, 10), "asked again by itself"
+    assert calls[1] == ([VIDEO], "English", True), "the same link, its captions, only what isn't in"

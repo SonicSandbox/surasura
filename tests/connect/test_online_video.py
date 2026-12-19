@@ -834,11 +834,13 @@ def test_a_429_is_that_videos_own_wait_never_every_youtube_calls_hold(fake_miner
     message = "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests"
     with pytest.raises(online.Trouble) as raised:
         _fetch(fake_miner, monkeypatch, error="FETCH_FAILED", message=message, transient=True)
-    assert raised.value.say == online.TURNED_AWAY and not raised.value.standing, "the video's own, not the language's"
-    assert youtube_hold.held() is None and youtube_hold.backed_off("dQw4w9WgXcQ")
+    waits = youtube_hold.backed_off("dQw4w9WgXcQ")
+    assert youtube_hold.held() is None and waits
+    assert raised.value.say == youtube_hold.video_words(waits) and not raised.value.standing, "the video's own, with when"
     with pytest.raises(online.Trouble) as again:
         online.fetch(fake_miner.path, "p-surasura", "ja", 8, LINK)
-    assert again.value.say == online.TURNED_AWAY and fake_miner.commands().count("fetch") == 1, "not asked again yet"
+    assert again.value.say == youtube_hold.video_words(waits) and fake_miner.commands().count("fetch") == 1, \
+        "not asked again yet"
 
 
 def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(fake_miner, monkeypatch):
@@ -853,3 +855,46 @@ def test_youtubes_session_limit_holds_every_youtube_call_for_an_hour(fake_miner,
     assert raised.value.say == youtube_hold.words(until) and raised.value.say.startswith(youtube_hold.LIMITED_HEAD)
     assert online.plain(message)[0] == online.LIMITED, "said as itself when no hold could be noted"
 
+
+
+# --- HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway"): a wait that ends by
+# itself is the episode's look again while Connect runs, never parked for the next start --------------------------- #
+TOO_MANY = "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests"
+SESSION_LIMIT = ("ERROR: [youtube] dQw4w9WgXcQ: This content isn't available, try again later. The current session has "
+                 "been rate-limited by YouTube for up to an hour.")
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_s3_a_turned_away_video_waits_for_connects_next_look_never_its_next_start(steps, fake_miner, monkeypatch, lang):
+    # why: a Needs parked the episode until Connect started again (hours, days); its wait is 15 minutes. A Wait that
+    # looks again (Connect's 2-minute look) asks YouTube once its wait is over — and not before it: no call meanwhile
+    monkeypatch.setattr(anki_miner, "POLL_S", 0.1)
+    fake_miner.plan(app="3.11.0", features=["fetch"], fetch={"error": "FETCH_FAILED", "message": TOO_MANY,
+                                                             "transient": True})
+    with pytest.raises(runner.Wait) as raised:
+        steps.download(lang, JOB, WEB)
+    waits = youtube_hold.backed_off("dQw4w9WgXcQ")
+    assert raised.value.look and raised.value.reason == youtube_hold.video_words(waits)
+    assert not runner.holds_every(raised.value.reason), "every other episode goes on"
+    with pytest.raises(runner.Wait):
+        steps.download(lang, JOB, WEB)
+    assert fake_miner.commands().count("fetch") == 1, "its next look before the wait's end asks YouTube nothing"
+    assert not getattr(steps, "_online_trouble", {}).get(lang), "never the language's trouble for this run"
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh"])
+def test_s3_youtubes_session_limit_waits_an_hour_then_looks_again_never_for_the_next_start(steps, fake_miner,
+                                                                                          monkeypatch, lang):
+    # why: the session limit ends by itself within the hour; parked for the next start, every YouTube title waited
+    # until Surasura was opened again. Each episode's look meets the hold first: nothing asked of YouTube meanwhile
+    monkeypatch.setattr(anki_miner, "POLL_S", 0.1)
+    fake_miner.plan(app="3.11.0", features=["fetch"], fetch={"error": "FETCH_FAILED", "message": SESSION_LIMIT,
+                                                             "transient": True})
+    with pytest.raises(runner.Wait) as raised:
+        steps.download(lang, JOB, WEB)
+    until = youtube_hold.held()
+    assert until and raised.value.look and raised.value.reason == youtube_hold.words(until)
+    other = dict(WEB, url="https://www.youtube.com/watch?v=a429bcdefgh")
+    with pytest.raises(runner.Wait):
+        steps.download(lang, dict(JOB, id=22), other)
+    assert fake_miner.commands().count("fetch") == 1, "the other video's look asks YouTube nothing during the hour"

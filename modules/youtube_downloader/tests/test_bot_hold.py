@@ -422,5 +422,5 @@ def test_a_429_is_said_as_its_videos_own_wait():
     message = "ERROR: [youtube] lecture0001: Unable to download webpage: HTTP Error 429: Too Many Requests"
     youtube_hold.back_off("lecture0001", said=message)
     said = core.plain_reason(message)
-    assert said.startswith(youtube_hold.VIDEO_HEAD) and " until " in said and not youtube_hold.is_words(said)
+    assert said.startswith(youtube_hold.VIDEO_HEAD) and " again at " in said and not youtube_hold.is_words(said)
 

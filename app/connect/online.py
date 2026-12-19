@@ -93,9 +93,9 @@ NO_FETCH = "This Anki Miner can't download videos: update it from Settings → T
 OFFLINE = "YouTube couldn't be reached (is this computer online?): Connect tries again at its next start."
 BOT = ("YouTube asked to prove this computer isn't a bot, so its video wasn't downloaded: Connect tries again at its "
        "next start.")
-# (HOLD-WHY s2) YouTube limited the whole session for up to an hour (`youtube_hold.LIMITED`) — PROVISIONAL words
-LIMITED = ("⏳ YouTube is limiting this computer's requests for up to an hour, so its video wasn't downloaded: Connect "
-           "tries again at its next start.")
+# (HOLD-WHY s2) YouTube limited the whole session for up to an hour (`youtube_hold.LIMITED`), its end not noted; with
+# it, `youtube_hold.words`. Either waits while Connect runs and is asked again once over (s3: `runner.download`)
+LIMITED = youtube_hold.LIMITED_HEAD + " about an hour"
 # … and a video's own, once for its episode
 PRIVATE = "This video is private: its video can't be downloaded."
 REMOVED = "This video isn't on YouTube any more (removed, or unavailable here)."
@@ -113,8 +113,8 @@ FAILED = "Its video couldn't be downloaded ({why})."
 # log (`_refused`), never to the learner (PROVISIONAL words)
 FORBIDDEN = "⏳ YouTube refused its download for now: tried again at the next start."
 # (HOLD-WHY) YouTube turned this one video away (HTTP 429, too many requests): it alone waits, every other video goes
-# on (PROVISIONAL words)
-TURNED_AWAY = "⏳ YouTube turned this video away just now (too many requests): tried again at the next start."
+# on; its end noted, `youtube_hold.video_words` (s3: asked again once it is over, while Connect runs)
+TURNED_AWAY = youtube_hold.VIDEO_HEAD + " — again soon"
 # (BILIBILI s2) a bilibili.com title (`of`'s site), fetched by the downloader's yt-dlp signed in — PROVISIONAL words
 BILIBILI_COM = "bilibili.com"
 SITE_CAPTIONS = "site"                  # `Steps.fetched_with` for it: the subtitle came with the video from its site
@@ -438,8 +438,9 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
     if until:                               # (Yt-B) YouTube's bot check holds every YouTube call: nothing asked
         raise Trouble(youtube_hold.words(until), standing=True)
     video = _video_of(url)
-    if video and youtube_hold.backed_off(video):    # (HOLD-WHY) turned away a moment ago: it alone waits
-        raise Trouble(TURNED_AWAY)
+    waits = youtube_hold.backed_off(video) if video else None
+    if waits:                               # (HOLD-WHY) turned away a moment ago: it alone waits
+        raise Trouble(youtube_hold.video_words(waits))
     if not room():
         raise Trouble(NO_ROOM, standing=True)
     rid = run_id(job_id)
@@ -500,6 +501,9 @@ def fetch(exe, profile, language, job_id, url, on_progress=None, should_end=None
         until = youtube_hold.held()
         if t.say in (BOT, LIMITED) and until:   # the bot check said as the hold it began, with when it ends
             raise Trouble(youtube_hold.words(until), standing=True) from None
+        waits = youtube_hold.backed_off(video) if t.say == TURNED_AWAY and video else None
+        if waits:                           # (HOLD-WHY s3) the video's own wait, with when it is asked again
+            raise Trouble(youtube_hold.video_words(waits)) from None
         raise
 
 

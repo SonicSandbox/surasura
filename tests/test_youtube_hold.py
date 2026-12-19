@@ -432,7 +432,7 @@ def test_a_videos_wait_keeps_a_running_hold_and_a_hold_keeps_the_waiting_videos(
 def test_a_video_words_say_when_it_is_asked_again():
     now = time.mktime((2026, 12, 18, 3, 11, 45, 0, 0, -1))           # a Friday
     said = youtube_hold.video_words(now + youtube_hold.VIDEO_S)
-    assert said.startswith(youtube_hold.VIDEO_HEAD) and "until Friday at 03:26" in said
+    assert said.startswith(youtube_hold.VIDEO_HEAD) and "again at" in said and "03:26" in said  # (s3: short)
     assert not youtube_hold.is_words(said), "never said as every download's hold"
 
 
@@ -453,7 +453,7 @@ def test_the_session_limit_is_said_as_itself_never_as_the_bot_check(root):
     now = time.mktime((2026, 12, 18, 3, 11, 45, 0, 0, -1))           # a Friday
     until = youtube_hold.hold(now, said=RATE_LIMITED)
     said = youtube_hold.words(until)
-    assert said.startswith(youtube_hold.LIMITED_HEAD) and "until Friday at 04:11" in said
+    assert said.startswith(youtube_hold.LIMITED_HEAD) and "until" in said and "04:11" in said  # (s3: short)
     assert youtube_hold.HEAD not in said and youtube_hold.is_words(said), "every download's hold, said once"
     assert youtube_hold.words(youtube_hold.hold(until + 1, said=BOT)).startswith(youtube_hold.HEAD), \
         "the bot check after it is said as the bot check"
@@ -554,3 +554,58 @@ def test_a_video_turned_away_again_after_its_wait_waits_anew(root):
     assert youtube_hold.back_off("dQw4w9WgXcQ", again, said=TOO_MANY) == again + youtube_hold.VIDEO_S
     assert youtube_hold.backed_off("dQw4w9WgXcQ", again + 1) == again + youtube_hold.VIDEO_S
 
+
+
+# --- HOLD-WHY s3 (Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is
+# clutter in the UI and too many options to pick"): short words, and what waited is asked again by itself ---------- #
+def _short_words():
+    from app.connect import online
+    from modules.youtube_downloader import downloader
+    now = time.time()
+    return {"video": youtube_hold.video_words(now + 900), "limited": youtube_hold.LIMITED_WORDS.format(when="21:42"),
+            "busy": downloader.VIDEO_BUSY, "turned-away": online.TURNED_AWAY, "connect-limited": online.LIMITED}
+
+
+@pytest.mark.parametrize("key", ["video", "limited", "busy", "turned-away", "connect-limited"])
+def test_s3_each_waits_words_are_a_glyph_and_a_few_words_never_later_or_the_next_start(key):
+    # why: Sonic wants no clutter; the wait ends by itself and is asked again then, so "try it again later" or "at the
+    # next start" would be untrue as well as long
+    words = _short_words()[key]
+    assert words.startswith("⏳") and len(words) <= 60, words
+    assert "later" not in words and "next start" not in words and "Connect" not in words
+    assert youtube_hold.soon(words), "each is read back as a wait that ends by itself"
+
+
+def test_s3_a_short_waits_end_is_its_clock_today_and_its_day_on_another():
+    # why: "again at Thursday at 21:42" for a quarter hour's wait is clutter; a wait past midnight still names its day
+    now = time.mktime((2026, 12, 18, 21, 0, 0, 0, 0, -1))
+    assert youtube_hold._at(now + 42 * 60, now) == "21:42"
+    assert youtube_hold._at(now + 4 * 3600, now) == "Saturday 01:00"
+
+
+def test_s3_the_bot_checks_words_are_never_a_short_wait():
+    # why: the bot check's hold grows when asked sooner: it is never asked again by itself
+    assert not youtube_hold.soon(youtube_hold.words(time.time() + 900))
+    assert not youtube_hold.soon(None) and not youtube_hold.soon("")
+
+
+def test_s3_again_at_is_the_end_of_the_waits_begun_since_the_run_began(root):
+    # why: a run asks again once, at the end of the waits it met; an older wait (another run's) is not this run's
+    now = 1_800_000_000.0
+    youtube_hold.back_off("oldVideo001", now=now - 60)
+    assert youtube_hold.again_at(now, now) is None, "begun before the run: not its"
+    youtube_hold.back_off("dQw4w9WgXcQ", now=now + 5)
+    youtube_hold.back_off("a429bcdefgh", now=now + 9)
+    assert youtube_hold.again_at(now, now + 10) == now + 9 + youtube_hold.VIDEO_S, "the last one's end: one try"
+    assert youtube_hold.again_at(now, now + 9 + youtube_hold.VIDEO_S) is None, "over: nothing to wait for"
+
+
+def test_s3_again_at_takes_a_session_limit_begun_since_but_never_the_bot_checks_hold(root):
+    # why: the session limit ends by itself in an hour; the bot check's steps lengthen when asked sooner
+    now = 1_800_000_000.0
+    youtube_hold.back_off("dQw4w9WgXcQ", now=now + 1)
+    until = youtube_hold.hold(now + 2, said=LIMITED["session"])
+    assert youtube_hold.again_at(now, now + 3) == until == now + 2 + youtube_hold.LIMITED_S
+    assert youtube_hold.again_at(now + 10, now + 11) is None, "a session limit begun before the run: not its"
+    youtube_hold.hold(until + 1, said=BOT)
+    assert youtube_hold.again_at(until, until + 2) is None, "the bot check's hold: nothing asked again by itself"

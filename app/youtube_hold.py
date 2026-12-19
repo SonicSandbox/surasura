@@ -20,6 +20,10 @@ with "Sign in to confirm you're not a bot" or HTTP 429, and asking again straigh
 - `busy(text)`: YouTube turned one request away (HTTP 429, too many requests, its session rate limit) — never the bot
   check: `back_off(video)` holds that video alone for VIDEO_S, every other video goes on; `backed_off(video)` -> its
   end while it runs; `video_words(until)`.
+- (HOLD-WHY s3, Sonic 2026-12-18) both waits that end by themselves — a video's, the session limit's hour — are said
+  short (a glyph, a few words: `soon` reads them back) and asked again by themselves once over, one call a wait: the
+  YouTube window's runs at `again_at`'s end (`qt_window._again`), Connect's episode at its next look (`runner.download`).
+  The bot check's hold never: asking sooner lengthens it.
 - `turn(should_stop)`: one YouTube call at a time on this computer (the `youtube` lock, `app/locks.py`: the window,
   Preview's child and Connect alike), at least GAP_S after the last one ended. Inside a turn the caller checks
   `held()` first and calls `hold()` on a refusal, so both writes happen under the lock.
@@ -92,12 +96,14 @@ _WORDS = {YOUTUBE: WORDS,   # PROVISIONAL (learner-visible), as YouTube's
           BILIBILI: BILIBILI_HEAD + ", so every bilibili.com download waits until {when} (asking again sooner makes "
                                     "it last longer)."}
 _VERBS = {YOUTUBE: "YouTube download", BILIBILI: "bilibili.com download"}
-LIMITED_HEAD = "YouTube is limiting this computer's requests for up to an hour"
-# PROVISIONAL (learner-visible): the session limit's hold (`LIMITED`)
-LIMITED_WORDS = LIMITED_HEAD + ", so every YouTube download waits until {when}."
-VIDEO_HEAD = "YouTube turned this video away just now (too many requests)"
-# PROVISIONAL (learner-visible): a video waiting on its own (`back_off`)
-VIDEO_WORDS = VIDEO_HEAD + ", so it waits until {when}; every other video goes on."
+# (HOLD-WHY s3, Sonic 2026-12-18: "they should have the ability to try again soon anyway. what we don't want is
+# clutter in the UI") a glyph and a few words: both waits end by themselves, and what waited is asked again then
+LIMITED_HEAD = "⏳ YouTube: every download waits"
+# the session limit's hold (`LIMITED`)
+LIMITED_WORDS = LIMITED_HEAD + " until {when}"
+VIDEO_HEAD = "⏳ This video: YouTube said wait"
+# a video waiting on its own (`back_off`)
+VIDEO_WORDS = VIDEO_HEAD + " — again at {when}"
 
 
 def _on(site):
@@ -266,7 +272,7 @@ def back_off(video, now=None, said=""):
     if str(video) in videos:
         return _number(videos[str(video)]["until"])
     lines = refusal_lines(said, YOUTUBE, BUSY)
-    videos[str(video)] = {"until": now + VIDEO_S, "said": lines}
+    videos[str(video)] = {"until": now + VIDEO_S, "since": now, "said": lines}
     data["videos"] = dict(sorted(videos.items(), key=lambda kv: _number(kv[1].get("until")) or 0)[-VIDEOS_KEPT:])
     _write(data)
     path_utils.write_app_log(f"youtube video {video} waits until {_stamp(now + VIDEO_S)}, turned away by: "
@@ -282,19 +288,51 @@ def _when(until):
     return f"{_DAYS[end.tm_wday]} at {time.strftime('%H:%M', end)}"
 
 
+def _at(until, now=None):
+    """(HOLD-WHY s3) A short wait's end: "21:42" today, "Thursday 21:42" on another day (the computer's own clock)."""
+    end, today = time.localtime(until), time.localtime(time.time() if now is None else now)
+    clock = time.strftime('%H:%M', end)
+    return clock if end[:3] == today[:3] else f"{_DAYS[end.tm_wday]} {clock}"
+
+
 def words(until, site=YOUTUBE):
     """The hold said, with when it ends: "Thursday at 21:42" (the computer's own clock) — the same words all through
     the hold, so Connect's Needs you counts it once; YouTube's session limit (the record's "kind") as itself."""
     if site == YOUTUBE:
         data = _read() or {}
         if data.get("kind") == SESSION and _number(data.get("until")) == until:
-            return LIMITED_WORDS.format(when=_when(until))
+            return LIMITED_WORDS.format(when=_at(until))
     return _WORDS[site].format(when=_when(until))
 
 
 def video_words(until):
     """A video waiting on its own (`back_off`) said, with when it is asked again."""
-    return VIDEO_WORDS.format(when=_when(until))
+    return VIDEO_WORDS.format(when=_at(until))
+
+
+def soon(text):
+    """(HOLD-WHY s3) Does this line say a wait that ends by itself within the hour — a video's own (`back_off`) or the
+    session limit's (`LIMITED`)? What waited is asked again by itself once it is over (`again_at`); never the bot
+    check's hold, which asking sooner only makes longer."""
+    return any(head in str(text or "") for head in (VIDEO_HEAD, LIMITED_HEAD))
+
+
+def again_at(since, now=None):
+    """(HOLD-WHY s3) The end of the last wait begun at or after `since` that ends by itself — a video YouTube turned
+    away (`back_off`), or the session limit (`hold`, SESSION) — while it still runs -> epoch seconds, or None (none
+    begun since, or the bot check's hold runs: its own steps, never asked sooner). One call at its end is the one
+    retry per wait: a video turned away again waits anew."""
+    now = time.time() if now is None else now
+    data = _read() or {}
+    ends = [_number(v.get("until")) for v in _videos(data, now).values()
+            if (_number(v.get("since")) or 0) >= since]
+    running = held(now)
+    if running is not None:
+        if data.get("kind") != SESSION or (_number(data.get("since")) or 0) < since:
+            return None
+        ends.append(running)
+    ends = [e for e in ends if e is not None and e <= now + LIMITED_S + SLACK_S]
+    return max(ends) if ends else None
 
 
 def is_words(text):

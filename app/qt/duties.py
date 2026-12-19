@@ -135,7 +135,11 @@ def update_mark_look(state):
         return strings.UPDATE_READY, strings.UPDATE_MARK_TIP.format(version=version)
     if state.state == upd.DOWNLOADING:
         pct = upd.percent(state)
-        text = strings.UPDATE_DOWNLOADING.format(pct=pct) if pct is not None else strings.UPDATE_DOWNLOADING_NO_PCT
+        if getattr(state, "back", False):
+            text = strings.UPDATE_BACK_MARK.format(pct=pct) if pct is not None else strings.UPDATE_BACK_MARK_NO_PCT
+        else:
+            text = (strings.UPDATE_DOWNLOADING.format(pct=pct) if pct is not None
+                    else strings.UPDATE_DOWNLOADING_NO_PCT)
         return text, strings.UPDATE_MARK_DOWNLOADING_TIP.format(version=version)
     if state.state == upd.WAITING:
         # What it waits for (a row's name up to its " — " note), never a "Restart" a click doesn't do: the click opens
@@ -255,12 +259,17 @@ class UpdateSheet(motion.Overlay):
         s = state.state
         offered = s == upd.AVAILABLE
         manual = state.cls not in ("APP", "INSTALLER")
-        title = (strings.UPDATE_SHEET_CRITICAL if state.critical else strings.UPDATE_SHEET_TITLE).format(
-            version=state.version or "")
+        back = getattr(state, "back", False)
+        title = (strings.UPDATE_BACK_TITLE if back else strings.UPDATE_SHEET_CRITICAL if state.critical
+                 else strings.UPDATE_SHEET_TITLE).format(version=state.version or "")
         self.title.setText(title)
         self.setAccessibleName(title)
         if offered:
             body = state.body
+        elif s == upd.DOWNLOADING and back:
+            pct = upd.percent(state)
+            body = (strings.UPDATE_BACK_LINE.format(pct=pct, version=state.version or "") if pct is not None
+                    else strings.UPDATE_BACK_LINE_NO_PCT.format(version=state.version or ""))
         elif s == upd.DOWNLOADING:
             pct = upd.percent(state)
             body = (strings.UPDATE_DOWNLOADING_LINE.format(pct=pct) if pct is not None

@@ -242,3 +242,17 @@ def test_the_freeze_records_the_data_formats_in_build_info(monkeypatch, tmp_path
         text = info.read_text(encoding="utf-8")
     assert f"DATA_FORMATS = {data_formats.from_source(data_formats._read_here)!r}" in text
     assert info.read_bytes() == b'RELEASE_BUILD = False\nBUILD_ID = None\n'
+
+
+# --- the 🧪 tick's own rule (settings_manager) -------------------------------------------------------------------- #
+@pytest.mark.parametrize("settings, on", [
+    ({}, False),                                                         # off by default
+    ({"update_test_versions": True}, True),
+    ({"update_test_versions": True, "update_check_enabled": False}, False),   # the check off: nothing asked at all
+    ({"update_test_versions": 1}, False),                                 # only True turns it on
+    (None, False),
+])
+def test_test_versions_is_on_only_with_the_check_on(settings, on):
+    from app import settings_manager
+    assert settings_manager.update_test_versions_on(settings) is on
+    assert settings_manager.get_default_settings()["update_test_versions"] is False

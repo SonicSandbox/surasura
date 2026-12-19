@@ -283,6 +283,10 @@ def read_update_state(updates):
     return updates.state()
 
 
+def read_back(updates):
+    return updates.back_version()
+
+
 def read_licence():
     from app import credits
     return credits.licence_line()
@@ -876,6 +880,13 @@ class Live(QObject):
             self._slot(row_id).layout().insertWidget(0, offer)
             self.parts[row_id] = {"offer": offer}
             self._paint_offer(self.facts.get("skipped", ""))
+        elif row_id == "update_test_versions":        # BETA-CHANNEL: ↩ Back to <version>, after a test update only
+            back = qpress.room(sc.Door(S.BACK_TO.format(version=""), tooltip=S.BACK_TIP))
+            back.clicked.connect(lambda _c=False: self.go_back())
+            back.setVisible(False)
+            self._slot(row_id).layout().insertWidget(0, back)
+            self.parts[row_id] = {"back": back}
+            self._read_back()
         elif row_id == "logs":                          # a9.1: *Data folder* · *Logs*, the one way to either
             data = qpress.room(sc.Door(S.DATA_FOLDER, tooltip=S.DATA_FOLDER_TIP, name=S.DATA_FOLDER))
             data.clicked.connect(lambda _c=False: self.open_data_folder())
@@ -1645,6 +1656,41 @@ class Live(QObject):
         if offer.isHidden() == bool(version):
             with self.page._keeping(self.page._last):
                 offer.setVisible(bool(version))
+
+    def _read_back(self):
+        updates = getattr(self.services, "updates", None)
+        if updates is None or not hasattr(updates, "back_version"):
+            return
+        self._run(read_back, updates, then=self._paint_back)
+
+    def _paint_back(self, version):
+        """The 🧪 row's *↩ Back to <version>*: shown while the update service names a way back (read once a page, when
+        the row is built: it changes only across an update, which restarts the app)."""
+        self.facts["back"] = version or ""
+        back = self.parts.get("update_test_versions", {}).get("back")
+        if back is None:
+            return
+        text = S.BACK_TO.format(version=version or "")
+        if version and back.text() != text:
+            back.setText(text)
+            back.setAccessibleName(text)
+            back.setToolTip(S.BACK_TIP.format(version=version))
+        if back.isHidden() == bool(version):
+            with self.page._keeping(self.page._last):
+                back.setVisible(bool(version))
+
+    def go_back(self):
+        """↩ Back pressed: the update service's `go_back` on the press's worker; its progress is the update's own
+        (the bar's mark and the sheet)."""
+        updates = getattr(self.services, "updates", None)
+        if updates is None or not hasattr(updates, "go_back"):
+            return
+        self._press("update_test_versions", "back", updates.go_back, then=self._went_back,
+                    key="settings:update-back")
+
+    def _went_back(self, started):
+        if not started:
+            self.say(S.BACK_NOT_NOW, "update_test_versions")
 
     def _update_changed(self, state):
         if not self._alive():

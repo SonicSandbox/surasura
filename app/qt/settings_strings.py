@@ -101,6 +101,11 @@ RANGE_TO = "to"
 README_POINTER = "Each source's files and licence are in README's Data Credits."
 OFFER_AGAIN = "Offer {version} again"
 OFFER_AGAIN_TIP = "You chose Skip this version. Offer it again as a one-click update."
+# BETA-CHANNEL's ↩ Back door on the 🧪 row (PROVISIONAL, the spec's § 3.1 / 3.2): only after a test or preview update
+BACK_TO = "↩ Back to {version}"
+BACK_TIP = ("Put Surasura {version} back. Your words, cards and library stay as they are now; "
+            "a copy from before the update is in Backups.")
+BACK_NOT_NOW = "Can't go back right now: another update is under way, or the older version isn't kept any more."
 SEARCH_KEY = "/"
 SEARCH_NAME = "Search settings"
 NAV_NAME = "Settings chapters"
@@ -804,6 +809,10 @@ ROWS = {
                                                     "so Undo puts them back.",
                              "Removes the AI voice's sound from your cards; your own audio stays.",
                              "remove ai audio voice tts clips delete undo sound"),
+    # BETA-CHANNEL (PROVISIONAL words, the spec's § 3.5)
+    "update_test_versions": ("🧪 Test versions", "New versions a few days early. ↩ Back is one press.",
+                             "Get test versions of Surasura before everyone else",
+                             "test versions beta pre-release early updates back go back channel"),
     "telemetry_enabled": ("Anonymous usage counts", "No words, files or content — ever",
                           "Send anonymous usage counts", "telemetry anonymous usage"),
     # a9.1: the one way to the logs (the bar's *Open the logs folder* went; Send report carries them), beside the

@@ -211,6 +211,11 @@ def _road(road):
     return lambda settings, language, ctx: known_road(settings, language, ctx) == road
 
 
+def _checking_updates(settings, language, ctx):
+    """*Updates* is not Off: 🧪 *Test versions* means something only while the check runs."""
+    return settings_manager.update_check_on(settings)
+
+
 def _anki_set_up(settings, language, ctx):
     """2.4's rule (`main.anki_sync_is_set_up`): decks chosen for any language."""
     decks = _get(settings, "anki_sync_decks")
@@ -702,6 +707,8 @@ ROWS = (
     _row("text_size", "app", "choice", ("text_size",), options=("S", "M", "L")),
     # S11: *Updates* — Off · Tell me · One click, one choice over the check and *Update automatically* (`UPDATES`)
     _row("updates", "app", "choice", ("update_check_enabled", "auto_update_enabled"), options=("off", "tell", "auto")),
+    # BETA-CHANNEL: 🧪 *Test versions* under it, while the check is on; its ↩ Back door after a test update (live)
+    _row("update_test_versions", "app", "toggle", ("update_test_versions",), sub=True, when=_checking_updates),
     _row("app_motion", "app", "choice", ("app_motion",), options=("follow", "full", "reduced")),
     _row("telemetry_enabled", "app", "toggle", ("telemetry_enabled",)),
     _row("version", "app", "custom", adv=True),                  # a9.1: the version, *Copy*
@@ -1391,7 +1398,8 @@ VALUE_KINDS = ("toggle", "choice", "cards", "select", "tablets", "list", "slider
 # What *Reset section* never touches (EZ-4): usage counts, the update check, *Update automatically*, *Run things by
 # themselves* and 順's own switch (each sends data or runs by itself: a reset never turns one back on), the language and
 # every per-language value (the video folders, the cap). Each keeps its own dot and *back to it*.
-RESET_KEEPS = frozenset({"telemetry_enabled", "update_check_enabled", "auto_update_enabled", "logic.automation",
+RESET_KEEPS = frozenset({"telemetry_enabled", "update_check_enabled", "auto_update_enabled", "update_test_versions",
+                         "logic.automation",
                          "enable_junban", "target_language"}) | frozenset(PER_LANGUAGE)
 
 

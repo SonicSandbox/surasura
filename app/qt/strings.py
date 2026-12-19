@@ -401,6 +401,12 @@ UPDATE_MARK_WAIT_TIP = "v{version} is downloaded; waiting for running jobs.\n•
 UPDATE_MARK_HANDING_TIP = "Surasura closes, the update installs, and Surasura opens again by itself"
 UPDATE_SHEET_TITLE = "Surasura v{version}"
 UPDATE_SHEET_CRITICAL = "Surasura v{version}: an important update"
+# BETA-CHANNEL's ↩ Back (the update's own path, no download: this version's files are checked first)
+UPDATE_BACK_TITLE = "↩ Back to Surasura v{version}"
+UPDATE_BACK_LINE = "Getting v{version} ready… {pct} %"
+UPDATE_BACK_LINE_NO_PCT = "Getting v{version} ready…"
+UPDATE_BACK_MARK = "↩ Going back {pct} %"
+UPDATE_BACK_MARK_NO_PCT = "↩ Going back…"
 UPDATE_DOWNLOADING_LINE = "Downloading the update… {pct} %"
 UPDATE_DOWNLOADING_LINE_NO_PCT = "Downloading the update…"
 UPDATE_WAITING_LINE = "The update is downloaded. Surasura restarts by itself to install it once these finish:"

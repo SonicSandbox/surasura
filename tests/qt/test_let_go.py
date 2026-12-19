@@ -292,6 +292,7 @@ def test_the_window_with_settings_open_shows_no_widget_only_a_cycle_holds(window
     # Chinese one), leaves the collector nothing shown
     window.services.settings.set({"target_language": language})
     gc.collect()
+    on = gc.isenabled()
     gc.disable()                                        # (what the build lets go stays for the look below: no
     try:                                                # ... collection meanwhile, on any thread, frees it first)
         page = window.mount_settings()
@@ -301,15 +302,17 @@ def test_the_window_with_settings_open_shows_no_widget_only_a_cycle_holds(window
             QApplication.processEvents()
         assert page.built
         was = gc.get_debug()
+        start = len(gc.garbage)
         gc.set_debug(was | gc.DEBUG_SAVEALL)
         try:
             gc.collect()
-            found = list(gc.garbage)
-            del gc.garbage[:]
+            found = gc.garbage[start:]
+            del gc.garbage[start:]
         finally:
             gc.set_debug(was)
     finally:
-        gc.enable()
+        if on:
+            gc.enable()
     shown = [type(o).__name__ for o in found
              if isinstance(o, QWidget) and not sip.isdeleted(o) and sip.ispyowned(o) and o.isVisible()]
     for o in found:

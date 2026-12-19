@@ -227,12 +227,14 @@ def test_a_toggle_painted_while_a_collection_frees_its_garbage_page_is_painted_w
         return real(*a, **k)
     monkeypatch.setattr(sc, "paint_gem", gem)
     gc.collect()
+    on = gc.isenabled()
     gc.disable()                                        # (the one collection is the paint's: none frees it before)
     try:
         toggle = _a_shown_page_only_a_cycle_holds()
         shot = toggle.grab()                            # its paintEvent, now
     finally:
-        gc.enable()
+        if on:
+            gc.enable()
     assert seen == [False] and not shot.isNull(), "the page went while its toggle was painted"
     monkeypatch.setattr(sc, "paint_gem", real)
     assert harness_guards._free_worker_garbage() > 0    # (the teardown's: the page freed here, outside any paint)

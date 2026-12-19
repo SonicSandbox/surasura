@@ -100,6 +100,31 @@ def fetch_links(shell, urls, language, said, ended):
     return qt_window.fetch_links(shell, urls, language, said, ended)
 
 
+def fetch_transcript(url, lang, folder, extract=None, ensure=None):
+    """(A worker; 鵜 Ukai's score, UKAI-SCORE §1.2 rung 3.) One YouTube video's caption text fetched into `folder` —
+    no video, no audio: yt-dlp made ready, then the downloader's own `extract` (paced and held by YouTube's bot check,
+    `app/youtube_hold.py`, like every YouTube run). The retired preview's `fetch_here`, re-homed (PREVIEW-RETIRE).
+    -> (the .txt paths, sorted; why there are none or None): why is "no-ytdlp", "held" (YouTube's hold is set: its
+    words are `youtube_hold.words`) or "no-captions"."""
+    import glob
+    import os
+    from modules.youtube_downloader import downloader as core
+    from modules.youtube_downloader import ytdlp_manager
+    extract = extract or core.extract
+    ensure = ensure or ytdlp_manager.ensure_available
+    quiet = lambda *_a: None                                    # noqa: E731  (the score says nothing in the bar)
+    if not ensure(quiet):
+        return [], "no-ytdlp"
+    processed = os.path.join(folder, "Processed")
+    os.makedirs(processed, exist_ok=True)
+    extract([url], processed, lang=core.LANG_BY_CODE.get(lang, core.DEFAULT_LANG), channel_first=True, log=quiet)
+    txts = sorted(glob.glob(os.path.join(folder, "**", "*.txt"), recursive=True))
+    if txts:
+        return txts, None
+    from app import youtube_hold
+    return [], "held" if youtube_hold.held(site=youtube_hold.YOUTUBE) else "no-captions"
+
+
 from modules.youtube_downloader.qt_strings import STOPPED  # noqa: E402  (3.0, alpha 8: a run's stop line, words only)
 
 

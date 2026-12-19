@@ -270,12 +270,13 @@ def test_each_generate_and_each_indexer_run_ask_the_counter_to_read_the_known_wo
     assert read == ["resync", "growth"]
     got = []
     chips = types.SimpleNamespace(language="zh", known_moved=lambda: got.append("zh"))
-    services = types.SimpleNamespace(library=types.SimpleNamespace(language="zh", chips=chips))
+    services = types.SimpleNamespace(library=types.SimpleNamespace(language="zh", chips=chips),
+                                     _rebank_stats=lambda _language: None)     # the Stats bank: its own test
     Services._known_moved(services, "ja")
     assert got == []
     Services._known_moved(services, "zh")
     assert got == ["zh"]
-    Services._known_moved(types.SimpleNamespace(library=None), "zh")
+    Services._known_moved(types.SimpleNamespace(library=None, _rebank_stats=lambda _language: None), "zh")
     assert got == ["zh"]
 
 

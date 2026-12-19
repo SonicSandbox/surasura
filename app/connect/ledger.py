@@ -270,14 +270,20 @@ LEFT_WAITS = "no sentence yet from what you've watched: its card comes after you
 # SPOILER-SAFE (Sonic, 12-09; PROVISIONAL words): a waiting word that left the list (learned, ignored, its watched
 # episode no longer counting) — never a card, so it no longer waits (`Ledger.unwait_gone`)
 LEFT_OFF_LIST = "no longer on your list"
+# NOTHING-WHY (§ 58 d ⭐ 2026-11-22, a tester's report #PZW73B; PROVISIONAL words): a word of this episode Connect
+# carded from another one (`level.not_here`) — {label}: that episode's file name
+LEFT_CARDED = "its card is from {label}"
+LEFT_CARDED_ANY = "its card is from another episode"      # (that episode's record unreadable)
 BEST_SOURCE = "best-sentence"                   # `level.BEST` (level imports the ledger: named here too)
 
 
 def left_of(language, item_ids, db_path=None):
     """{item_id: [{"word", "why"}]} — the words of each item's newest pick that have no card from it, and why: the
-    pick's `left` (left out before Anki Miner, or turned down by it in an earlier job) and that job's own words Anki
-    Miner turned down (`LEFT_WHY`). Read-only, without the ledger's own open, as `listed_of`; [] for an item with no
-    such pick, every item [] with no ledger, one from a newer Surasura or one older than `picked`. Raises
+    pick's `left` (left out before Anki Miner, or turned down by it in an earlier job), then every word Anki Miner
+    turned down for the item in any of its jobs (NOTHING-WHY: the press counts them, `refusals`): its newest answer
+    decides — a refusal (`LEFT_WHY`) names it, a later `made` (a refused card *Try again* made), `has-card` or
+    `undone` never. Read-only, without the ledger's own open, as `listed_of`; [] for an item with neither, every item
+    [] with no ledger, one from a newer Surasura or one older than `picked`. Raises
     sqlite3.Error when it can't be read just now."""
     db_path = db_path or path()
     out = {i: [] for i in item_ids}
@@ -296,29 +302,30 @@ def left_of(language, item_ids, db_path=None):
             raise
         if (schema and str(schema[0]).isdigit() and int(schema[0]) > SCHEMA) or "picked" not in cols:
             return out
-        newest, ids = {}, list(out)
+        named, ids = {i: {} for i in out}, list(out)
         for k in range(0, len(ids), 500):
-            chunk = ids[k:k + 500]
-            for job_id, item_id, raw in conn.execute(     # only the newest pick of each item is read
-                    f"SELECT id, item_id, picked FROM jobs WHERE id IN (SELECT MAX(id) FROM jobs WHERE language = ? "
-                    f"AND picked IS NOT NULL AND item_id IN ({','.join('?' * len(chunk))}) GROUP BY item_id)",
-                    [language] + chunk):
-                newest[item_id] = (job_id, raw)
-        for item_id, (job_id, raw) in newest.items():
-            try:
-                left = (json.loads(raw) or {}).get("left") or ()
-            except (ValueError, AttributeError):
-                left = ()
-            named = {}
-            for w in left if isinstance(left, list) else ():
-                if isinstance(w, dict) and w.get("word") and w.get("why"):
-                    named.setdefault(str(w["word"]), str(w["why"]))
-            for word, outcome in conn.execute(
-                    f"SELECT word, outcome FROM outcomes WHERE job_id = ? AND outcome IN "
-                    f"({','.join('?' * len(LEFT_WHY))}) ORDER BY rowid", (job_id,) + tuple(LEFT_WHY)):
-                if word:
-                    named.setdefault(word, LEFT_WHY[outcome])
-            out[item_id] = [{"word": w, "why": why} for w, why in named.items()]
+            chunk, marks = ids[k:k + 500], ",".join("?" * min(500, len(ids) - k))
+            for item_id, raw in conn.execute(     # only the newest pick of each item is read
+                    f"SELECT item_id, picked FROM jobs WHERE id IN (SELECT MAX(id) FROM jobs WHERE language = ? "
+                    f"AND picked IS NOT NULL AND item_id IN ({marks}) GROUP BY item_id)", [language] + chunk):
+                try:
+                    left = (json.loads(raw) or {}).get("left") or ()
+                except (ValueError, AttributeError):
+                    left = ()
+                for w in left if isinstance(left, list) else ():
+                    if isinstance(w, dict) and w.get("word") and w.get("why"):
+                        named[item_id].setdefault(str(w["word"]), str(w["why"]))
+            decided = set()                 # (item, word) its newest answer read: it decides (`refusals`)
+            for item_id, word, outcome in conn.execute(     # every job's answers, the newest first
+                    f"SELECT j.item_id, o.word, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
+                    f"j.language = ? AND j.item_id IN ({marks}) ORDER BY o.rowid DESC", [language] + chunk):
+                if not word or (item_id, word) in decided or outcome in ("uncertain", "not_attempted"):
+                    continue
+                decided.add((item_id, word))
+                if outcome in LEFT_WHY:
+                    named[item_id].setdefault(str(word), LEFT_WHY[outcome])
+        for item_id, words in named.items():
+            out[item_id] = [{"word": w, "why": why} for w, why in words.items()]
     finally:
         conn.close()
     return out
@@ -1251,6 +1258,24 @@ class Ledger:
                 f"SELECT j.item_id, o.word, o.reading FROM outcomes o JOIN jobs j ON j.id = o.job_id WHERE "
                 f"j.language = ? AND o.outcome NOT IN ({marks})", (language,) + _NOT_MADE):
             out.setdefault(item_id, set()).add((w, r))
+        return out
+
+    def refusals(self, language, item_ids):
+        """NOTHING-WHY: {item id: {(word, reading): answer}} — the words of `item_ids` whose newest answer (past
+        `uncertain` / `not_attempted`) is Anki Miner's refusal (`LEFT_WHY`): never one a later job made, nor `has-card`
+        / `undone` (it has, or had, its card) — the rule `left_of` lists by. One read a 500 items."""
+        out, ids = {}, list(dict.fromkeys(item_ids))
+        for k in range(0, len(ids), 500):
+            chunk, decided = ids[k:k + 500], set()
+            for item_id, w, r, o in self.conn.execute(
+                    f"SELECT j.item_id, o.word, o.reading, o.outcome FROM outcomes o JOIN jobs j ON j.id = o.job_id "
+                    f"WHERE j.language = ? AND j.item_id IN ({','.join('?' * len(chunk))}) ORDER BY o.rowid DESC",
+                    [language] + chunk):
+                if (item_id, w, r) in decided or o in ("uncertain", "not_attempted"):
+                    continue
+                decided.add((item_id, w, r))
+                if o in LEFT_WHY:
+                    out.setdefault(item_id, {})[(w, r)] = o
         return out
 
     def declined_outcomes(self, language, item_id):

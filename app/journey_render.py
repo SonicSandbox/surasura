@@ -40,6 +40,8 @@ SHAPE_MINOR = 3                 # 1.1 (2026-11-22): additive only — the head's
 #                                 settings, `stamp` in ms; a v1 reader reads a 1.1 page as before. 1.2 (PRESTUDY-NEW,
 #                                 2026-12-10): the head's `pn` and a word's mark 16 (`prestudy`), additive the same way.
 #                                 1.3 (2026-12-13): the head's `ready_list` (Ready to watch's list), additive the same way
+SHAPE_SCOPE = 4                 # 1.4 (UKAI-SCORE, 2026-12-17): the head's `scope`, one title's page opened from 鵜 Ukai's
+#                                 ▶ Study this now (`arrivals_worker.Worker.study`), additive: a page without it is 1.3
 MARKER = "<!--JOURNEY-DATA-->"  # where the page's template takes the data, once
 WORD_MEMO = "journey_words.json"   # in results/, beside the ▶'s memos: `WordMemo`
 SHOWN_FILE = "shown.json.gz"        # in results/: the list reader's shown lines (`analyzer.SHOWN_FILE`), its silent ones
